@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "A visszaállítás ezzel a biztonsági másolattal helyettesíti a világot. A jelenlegi világ nem törlődik: átkerül a biztonsági mentések mappába. Egy futó szerver leáll, és újraindul a visszaállított világgal.",
   "Retry": "Próbálja újra",
   "Reusing patched game source": "A javított játékforrás újrafelhasználása",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Futtassa a `horizon-launcher install latest` parancsot egy letöltéséhez.",
   "Run the game through": "Futtassa végig a játékot",
   "Running": "Futás",

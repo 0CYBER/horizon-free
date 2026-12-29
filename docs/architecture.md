@@ -174,7 +174,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-mod-wasm-wire-loopback` | Loopback tests of the generated wasm wire proxies and service without wasm; one module per `tests/wire_loopback/` file |
 | `launcher/` | GPUI launcher: `main.rs` (UI), `backend.rs` (installs, updates), `cli.rs`, `mcp.rs`, `*_page.rs` |
 
-Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python unit tests: `python3 -m unittest discover -s tests`), `mods/horizon/src/test/java/dev/horizonlab/parity/` (Java oracles), `docs/`, `.github/workflows/`. The website (playhorizon.dev) is the private `horizon-rust/horizon-site`: its build reads `README.md`, `launcher/links.json`, `docs/api/`, `roadmap/roadmap.json` and `crates/horizon-theme/tokens.css` from main.
+Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python unit tests: `python3 -m unittest discover -s tests`), `mods/horizon/src/test/java/dev/horizonlab/parity/` (Java oracles), `docs/`, `.github/workflows/`. The [website](https://playhorizon.dev) lives in [horizon-site](https://github.com/horizon-rust/horizon-site) and reads the API reference from `docs/api/` on main.
 
 ## `horizon-client`: where things live
 

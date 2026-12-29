@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Palauttaminen korvaa maailman tällä varmuuskopiolla. Nykyistä maailmaa ei poisteta, vaan se siirretään varmuuskopiot-kansioon. Käynnissä oleva palvelin pysähtyy ja alkaa uudelleen palautetusta maailmasta.",
   "Retry": "Yritä uudelleen",
   "Reusing patched game source": "Korjatun pelilähteen uudelleenkäyttö",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Hanki se ajamalla `horizon-launcher install latest`.",
   "Run the game through": "Aja peli läpi",
   "Running": "Juoksemassa",

@@ -1437,7 +1437,7 @@ mod tests {
             Some("https://playhorizon.dev")
         ));
         assert!(from_the_site(
-            "https://playhorizon.dev/hub/",
+            "https://playhorizon.dev/docs/",
             Some("https://PlayHorizon.dev")
         ));
         // The scheme, the host and the port are all the origin's.

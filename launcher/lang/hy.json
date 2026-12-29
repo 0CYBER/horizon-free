@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Վերականգնումը աշխարհը փոխարինում է այս կրկնօրինակով: Աշխարհն այնպիսին, ինչպիսին հիմա է, չի ջնջվել, այն տեղափոխվել է կրկնօրինակների թղթապանակ: Գործող սերվերը կանգ է առնում և նորից սկսում է վերականգնված աշխարհը:",
   "Retry": "Կրկին փորձեք",
   "Reusing patched game source": "Կարկատված խաղի աղբյուրի կրկնակի օգտագործում",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Գործարկեք `horizon-launcher install latest`՝ այն ստանալու համար։",
   "Run the game through": "Անցկացրեք խաղը",
   "Running": "Վազում",

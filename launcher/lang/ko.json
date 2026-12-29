@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "복원 시 현재 월드가 이 백업으로 대체됩니다. 현재 월드는 삭제되지 않고 백업 폴더로 이동됩니다. 실행 중인 서버는 중지된 후 복원된 월드로 다시 시작됩니다.",
   "Retry": "다시 시도",
   "Reusing patched game source": "패치된 게임 소스 재사용 중",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "`horizon-launcher install latest`를 실행하여 받으세요.",
   "Run the game through": "게임 실행 방식:",
   "Running": "실행 중",

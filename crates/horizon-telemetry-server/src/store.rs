@@ -291,7 +291,6 @@ impl Store {
     pub fn open(path: &str) -> rusqlite::Result<Self> {
         let mut db = Connection::open(path)?;
         db.execute_batch(SCHEMA)?;
-        db.execute_batch(crate::hub::SCHEMA)?;
         db.execute_batch(crate::intake::SCHEMA)?;
         db.execute_batch(crate::history::SCHEMA)?;
         migrate(&mut db)?;

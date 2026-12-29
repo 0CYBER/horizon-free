@@ -860,7 +860,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Geri yükleme, dünyayı bu yedekle değiştirir. Dünyanın mevcut hali silinmez: yedekler klasörüne taşınır. Çalışan bir sunucu durur ve geri yüklenen dünyayla yeniden başlar.",
   "Retry": "Tekrar dene",
   "Reusing patched game source": "Değiştirilmiş oyun kaynak kodu yeniden kullanılıyor",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Bir tane edinmek için `horizon-launcher install latest` komutunu çalıştırın.",
   "Run the game through": "Oyunu şununla çalıştır",
   "Running": "Çalışıyor",

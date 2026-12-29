@@ -982,7 +982,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "恢复将使用此备份替换当前世界。当前世界不会被删除，而是移入备份文件夹。运行中的服务器将停止并使用恢复后的世界重新启动。",
   "Retry": "重试",
   "Reusing patched game source": "正在复用已修改的游戏源代码",
-  "Roadmap": "路线图",
   "Run `horizon-launcher install latest` to get one.": "运行 `horizon-launcher install latest` 即可获取一个。",
   "Run the game through": "通过以下程序运行游戏",
   "Running": "运行中",

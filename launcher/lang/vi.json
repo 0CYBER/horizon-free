@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Việc khôi phục sẽ thay thế thế giới bằng bản sao lưu này. Thế giới hiện tại không bị xóa: nó được chuyển vào thư mục sao lưu. Máy chủ đang chạy dừng và bắt đầu lại với thế giới được khôi phục.",
   "Retry": "Thử lại",
   "Reusing patched game source": "Sử dụng lại nguồn trò chơi đã vá",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Hãy chạy `horizon-launcher install latest` để lấy một bản.",
   "Run the game through": "Chạy trò chơi thông qua",
   "Running": "Đang chạy",

@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Weromsette ferfangt de wrâld mei dizze reservekopy. De wrâld sa't it no is, wurdt net wiske: it is ferpleatst nei de reservekopymap. In rinnende tsjinner stopt en begjint wer mei de restaurearre wrâld.",
   "Retry": "Opnij besykje",
   "Reusing patched game source": "Opnij brûke patched spultsje boarne",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Rin `horizon-launcher install latest` om ien te krijen.",
   "Run the game through": "Run it spultsje troch",
   "Running": "Rint",

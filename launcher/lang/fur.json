@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Il restaurâ al rimplace il mont cun chest backup. Il mont come che al è cumò nol è cancelât: al è spostât inte cjarte dai backup. Un servidôr in cors al si ferme e al scomence di gnûf cul mont restaurât.",
   "Retry": "Tornâ a provâ",
   "Reusing patched game source": "Riutilizâ la font dal zûc corezionât",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Eseguî `horizon-launcher install latest` par otignî une compilazion.",
   "Run the game through": "Fâ corî il zûc",
   "Running": "Corint",

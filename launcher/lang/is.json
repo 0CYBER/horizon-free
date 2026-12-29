@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Endurheimt kemur í stað heimsins með þessu öryggisafriti. Heiminum eins og hann er núna er ekki eytt: hann er færður í öryggisafritsmöppuna. Netþjónn sem er í gangi stoppar og byrjar aftur með endurheimta heiminum.",
   "Retry": "Reyndu aftur",
   "Reusing patched game source": "Endurnýtir lagfærðan leikjauppsprettu",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Keyrðu `horizon-launcher install latest` til að fá eina.",
   "Run the game through": "Keyrðu leikinn í gegn",
   "Running": "Hlaupandi",

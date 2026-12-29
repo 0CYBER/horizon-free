@@ -415,7 +415,7 @@ holder or an org owner removes GitHub access when the Team role ends.
 | **Performance** | Frame rate, memory, server tick, benchmarks | Label `perf`; `horizon-bench`, the benchmark tools | #performance |
 | **Horizon GUI** | The launcher (GPUI: installs, updates, instances, pages), in-game menus, HUD, settings, controller navigation, and the design system | Labels `launcher`, `ui`, `accessibility`; `launcher/`, `title/`, `settings_shell.rs`, `hud*`, `ui.rs`, `docs/design-system.md`, `horizon-theme` | #horizon-gui |
 | **Server and SMP** | Dedicated server, hosting, the anticheat, multiplayer, and the official SMP | Labels `server`, `multiplayer`; `horizon-server*`, `horizon-anticheat`, `lan/`, `dedicated*`; horizon-rust/horizon-server | #server (plus #join-server, #survival-chat, #server-chat) |
-| **Translations** | The game's and the launcher's languages | Label `roadmap:languages`; `launcher/lang/`, `crates/horizon-client/assets/horizon/lang/` | #translations and the language channels (Translations & languages) |
+| **Translations** | The game's and the launcher's languages | Label `translations`; `launcher/lang/`, `crates/horizon-client/assets/horizon/lang/` | #translations and the language channels (Translations & languages) |
 | **Website** | playhorizon.dev | horizon-rust/horizon-site; label `website`. The site's design stays as it is unless the council decides otherwise | #website |
 | **Vanilla accuracy** | Parity with vanilla 26.3: harnesses, oracles, the port ledger | Labels `parity`, `parity-regression`, `full-parity`; `tools/test_*_parity.py`, the Java oracles | #vanilla-accuracy |
 
@@ -433,7 +433,7 @@ the council decides.
 Inside their group's topic, and within this document, the contributing guide, the vanilla-first rule, the layers and
 the design system:
 
-- the group's priorities and the order of its roadmap items;
+- the group's priorities and the order of its work;
 - which issues are `good first issue`, and triage of the group's issues;
 - technical and design direction inside the area, when vanilla behaviour and the default look don't change;
 - accepting or declining an idea or a proposal in the area. Any two active group members or one council member can
@@ -575,7 +575,7 @@ fiscal host for open-source projects).
   step-down, with its date and result. It is public and machine-readable, so the agents can check a decision there.
 - **This document** lives in horizon-rust/horizon as `GOVERNANCE.md`. A short summary is pinned in #rules and in
   #polls-and-decisions.
-- **Who holds which role:** the people page of playhorizon.dev's hub shows the council, the Team, the group leads,
+- **Who holds which role:** the [public staff directory](https://playhorizon.dev/people) shows the council, the Team, the group leads,
   the Chief of Mods, the moderators and Support.
 - **#council** is private for discussion and for polls about people. Everything the council decides is published.
 

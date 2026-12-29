@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Restauracyjo zastympuje świat tym kopijōm zapasowōm. Świat taki, jak je teroz, niy ma usuniynty: je przeniesiōny do katalogu kopijōw zapasowych. Bieżōncy serwer sztymuje i zaczyno zaś z ôdbudowanym światym.",
   "Retry": "Prōbuj powtōrz",
   "Reusing patched game source": "Ponowne użycie załaczōnego zdrzōdła gry",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Uruchōm `horizon-launcher install latest`, coby jedyn dostać.",
   "Run the game through": "Przejdź gra",
   "Running": "Biyganie",

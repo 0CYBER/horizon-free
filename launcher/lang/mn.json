@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Сэргээх нь энэ нөөцөөр дэлхийг орлоно. Одоо байгаа ертөнц устгагдаагүй байна: энэ нь нөөцлөлтийн хавтас руу шилжсэн. Ажиллаж буй сервер зогсч, сэргээгдсэн ертөнцөөр дахин эхэлнэ.",
   "Retry": "Дахин оролдоно уу",
   "Reusing patched game source": "Тоглоомын засварласан эх сурвалжийг дахин ашиглаж байна",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Авахын тулд `horizon-launcher install latest`-ийг ажиллуулна уу.",
   "Run the game through": "Тоглоомыг гүйцэлдүүл",
   "Running": "Гүйж байна",

@@ -6,20 +6,17 @@ everything is that **it plays like vanilla**: first exactly like it, then better
 welcome on [Discord](https://discord.gg/playhorizon).
 
 This repository holds the game and the launcher, plus the tools, tests and docs that build, check and release them.
-The website (playhorizon.dev) is built in a separate repository from this one's README, `docs/api/` and roadmap. Anything
-else (videos, Discord and other community material) lives elsewhere.
+Start with the [open issues](https://github.com/horizon-rust/horizon/issues) and
+[claim a task](#claim-before-you-start) before you start work. The
+[website](https://playhorizon.dev) lives in [horizon-site](https://github.com/horizon-rust/horizon-site).
+Its API reference comes from this repository's `docs/api/`.
 
-**Where to start: [playhorizon.dev/hub](https://playhorizon.dev/hub).** It shows what is being done now and next
-([ROADMAP.md](ROADMAP.md) in the repository), the work board, good first tasks, and the forms to report a bug or
-suggest something. A pull request for a roadmap item carries its `roadmap:<id>` label.
-
-Where to report and suggest:
-
-- **A bug:** a GitHub issue.
-- **A hook or call your mod needs that the mod API lacks:** a GitHub issue titled `mod API: ...`, naming the call or
-  hook and what your mod does with it.
-- **Any other idea:** the suggestion queue (the hub, or `/suggest` and #suggestions on Discord), where others can vote
-  on it. A GitHub issue labelled `suggestion` works too.
+- **Bugs** belong in [GitHub issues](https://github.com/horizon-rust/horizon/issues). Include the steps to
+  reproduce, what you expected, what happened, your Horizon version and your operating system.
+- **Missing mod API hooks or calls** go in a GitHub issue titled `mod API: ...`. Name the call or hook and
+  explain what your mod does with it.
+- **Other ideas** go in #suggestions on [Discord](https://discord.gg/playhorizon) or in an issue labelled
+  `suggestion`.
 
 **Mod-related pull requests are opened here, like every other.** That covers the mod API, native hooks and events
 for mods, native mods, content mods (`.hmod`), mixins, wasm mods, `cargo horizon-mod`, `horizon-mods`, mod builds and

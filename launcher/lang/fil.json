@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Pinapalitan ng pagpapanumbalik ang mundo ng backup na ito. Ang mundo sa kasalukuyan ay hindi natanggal: inilipat ito sa folder ng mga backup. Humihinto ang tumatakbong server at magsisimulang muli sa naibalik na mundo.",
   "Retry": "Subukan muli",
   "Reusing patched game source": "Muling paggamit ng naka-patch na pinagmulan ng laro",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Patakbuhin ang `horizon-launcher install latest` para makakuha ng isa.",
   "Run the game through": "Patakbuhin ang laro",
   "Running": "Tumatakbo",

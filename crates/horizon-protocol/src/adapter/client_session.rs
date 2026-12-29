@@ -1,5 +1,5 @@
 //! One connection from a client of an older release to a Horizon server: [`super::Session`] run the other
-//! way (roadmap `older-clients`). What the client sends is renumbered to the pinned ids before the server
+//! way. What the client sends is renumbered to the pinned ids before the server
 //! reads it; what the server sends is renumbered to the client's, registry ids included, with a stand-in
 //! ([`ids::Substitutes`]) for a block, item, entity, particle or sound the client's version lacks.
 //!

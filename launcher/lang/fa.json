@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "بازیابی دنیا را با این پشتیبان جایگزین می کند. دنیایی که اکنون هست حذف نشده است: به پوشه پشتیبان‌گیری منتقل شده است. یک سرور در حال اجرا متوقف می شود و دوباره با دنیای بازیابی شده شروع به کار می کند.",
   "Retry": "دوباره امتحان کنید",
   "Reusing patched game source": "استفاده مجدد از منبع بازی وصله شده",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "برای گرفتن یکی، `horizon-launcher install latest` را اجرا کنید.",
   "Run the game through": "بازی را اجرا کنید",
   "Running": "در حال دویدن",

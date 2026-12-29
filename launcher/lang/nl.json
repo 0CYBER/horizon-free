@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Herstellen vervangt de wereld met deze back-up. De wereld zoals die nu is, wordt niet verwijderd: hij wordt verplaatst naar de map Back-ups. Een draaiende server stopt en begint opnieuw met de herstelde wereld.",
   "Retry": "Opnieuw proberen",
   "Reusing patched game source": "Hergebruik van de gepatchte gamebron",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Voer `horizon-launcher install latest` uit om er een te halen.",
   "Run the game through": "Voer het spel door",
   "Running": "Rennen",

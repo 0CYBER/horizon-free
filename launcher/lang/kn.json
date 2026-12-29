@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "ಮರುಸ್ಥಾಪನೆಯು ಈ ಬ್ಯಾಕಪ್‌ನೊಂದಿಗೆ ಜಗತ್ತನ್ನು ಬದಲಾಯಿಸುತ್ತದೆ. ಈಗಿರುವ ಪ್ರಪಂಚವನ್ನು ಅಳಿಸಲಾಗಿಲ್ಲ: ಅದನ್ನು ಬ್ಯಾಕ್‌ಅಪ್‌ಗಳ ಫೋಲ್ಡರ್‌ಗೆ ಸರಿಸಲಾಗಿದೆ. ಚಾಲನೆಯಲ್ಲಿರುವ ಸರ್ವರ್ ನಿಲ್ಲುತ್ತದೆ ಮತ್ತು ಮರುಸ್ಥಾಪಿಸಿದ ಪ್ರಪಂಚದೊಂದಿಗೆ ಮತ್ತೆ ಪ್ರಾರಂಭವಾಗುತ್ತದೆ.",
   "Retry": "ಮರುಪ್ರಯತ್ನಿಸಿ",
   "Reusing patched game source": "ಪ್ಯಾಚ್ ಮಾಡಿದ ಆಟದ ಮೂಲವನ್ನು ಮರುಬಳಕೆ ಮಾಡಲಾಗುತ್ತಿದೆ",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "ಒಂದನ್ನು ಪಡೆಯಲು `horizon-launcher install latest` ರನ್ ಮಾಡಿ.",
   "Run the game through": "ಆಟದ ಮೂಲಕ ರನ್ ಮಾಡಿ",
   "Running": "ಓಡುತ್ತಿದೆ",

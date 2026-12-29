@@ -798,7 +798,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.",
   "Retry",
   "Reusing patched game source",
-  "Roadmap",
   "Run `horizon-launcher install latest` to get one.",
   "Run the game through",
   "Running",

@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Atkūrimas pakeičia pasaulį šia atsargine kopija. Toks pasaulis, koks yra dabar, nėra ištrintas: jis perkeliamas į atsarginių kopijų aplanką. Veikiantis serveris sustoja ir vėl paleidžiamas su atkurtu pasauliu.",
   "Retry": "Bandykite dar kartą",
   "Reusing patched game source": "Pakartotinai naudojamas pataisytas žaidimo šaltinis",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Vykdykite `horizon-launcher install latest`, kad ją gautumėte.",
   "Run the game through": "Vykdykite žaidimą",
   "Running": "Bėgimas",

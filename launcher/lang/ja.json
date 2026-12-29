@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "復元するとワールドがこのバックアップに置き換わります。現在のワールドは削除されず、バックアップフォルダーに退避されます。稼働中のサーバーは停止し、復元されたワールドで再起動します。",
   "Retry": "再試行",
   "Reusing patched game source": "変更済みゲームソースを再利用中",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "入手するには `horizon-launcher install latest` を実行してください。",
   "Run the game through": "ゲームを起動する方法",
   "Running": "実行中",

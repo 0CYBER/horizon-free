@@ -154,8 +154,8 @@ UNKNOWN_CHANGE = "Cargo.lock"
 def needs_tooling(changes):
     paths = [path for _, path in changes]
     return needs_rust(paths) or any(
-        path.startswith(("tools/", "tests/", ".github/", "docs/modding/", "roadmap/"))
-        or path in {"README.md", "ROADMAP.md", "docs/README.md"}
+        path.startswith(("tools/", "tests/", ".github/", "docs/modding/"))
+        or path in {"README.md", "docs/README.md"}
         # Tests check linked target existence, even when they do not read its contents.
         or status != "M"
         for status, path in changes

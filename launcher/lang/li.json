@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "‘t Hersjtèlle vervangt de wereld door dees reservekopie. De wereld wie ze noe is is neet gewies: ze is nao de map backups verplaats. ‘n Loopende server stopt en begint weer mit de hersjtèlde wereld.",
   "Retry": "Probeer nog ummer",
   "Reusing patched game source": "Hergebruuk vaan gepatchde spelbron",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Veer `horizon-launcher install latest` oet um d'r ein te hole.",
   "Run the game through": "Laat ut sjpel door",
   "Running": "Lope",

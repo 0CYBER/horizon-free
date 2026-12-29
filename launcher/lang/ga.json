@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Tagann an cúltaca seo in ionad an domhain le hathchóiriú. Ní scriostar an domhan mar atá sé anois: bogtar isteach san fhillteán cúltaca é. Stopann freastalaí reatha agus tosaíonn sé arís leis an domhan athchóirithe.",
   "Retry": "Bain triail eile as",
   "Reusing patched game source": "Foinse cluiche paiste a athúsáid",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Rith `horizon-launcher install latest` chun ceann a fháil.",
   "Run the game through": "Rith an cluiche tríd",
   "Running": "Rith",

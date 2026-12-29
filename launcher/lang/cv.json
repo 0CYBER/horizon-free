@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Реставраци тӗнчене ҫак резерв копийӗпе улӑштарать. Хальхи тӗнчене пӗтермен: ӑна резерв копийӗсен папкине куҫарнӑ. Ӗҫлекен сервер чарӑнать те ҫӗнӗрен ҫӗнӗрен йӗркеленнӗ тӗнчепе пуҫлать.",
   "Retry": "Тепӗр хут тытӑнса пӑхӑр",
   "Reusing patched game source": "Патчланӑ вӑйӑ ҫӑлкуҫӗпе тепӗр хут усӑ курни",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Пӗрне илме `horizon-launcher install latest` ятлӑ командӑна пурнӑҫлӑр.",
   "Run the game through": "Вӑййа вӗҫне ҫитермелле",
   "Running": "Чупни",

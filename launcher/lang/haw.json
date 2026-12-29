@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Hoʻololi ka hoʻihoʻi i ka honua me kēia waihona. ʻAʻole holoi ʻia ka honua e like me ia i kēia manawa: ua neʻe ʻia i loko o ka waihona waihona. Kū ke kikowaena holo a hoʻomaka hou me ka honua i hoʻihoʻi ʻia.",
   "Retry": "E hoao hou",
   "Reusing patched game source": "Ke hoʻohana hou ʻana i ke kumu pāʻani paʻi",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "E holo i `horizon-launcher install latest` e loaʻa ai kekahi.",
   "Run the game through": "Holo i ka pāʻani ma",
   "Running": "Ke holo nei",

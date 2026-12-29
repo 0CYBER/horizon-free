@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Тергеҙеү донъяны был резерв копияһы менән алмаштыра. Донъя хәҙерге кеүек юйылмаған: ул резерв копиялары папкаһына күсерелгән. Йүгергән сервер туҡтай һәм тергеҙелгән донъя менән яңынан башлана.",
   "Retry": "Ҡабаттан ҡара",
   "Reusing patched game source": "Ямалған уйын сығанағын ҡабаттан ҡулланыу",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Алыу өсөн `horizon-launcher install latest` эшләтегеҙ.",
   "Run the game through": "Уйынды үткәреү",
   "Running": "Йүгереү .",

@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Ukubuyisela esikhundleni somhlaba ngalesi sipele. Umhlaba njengoba unjalo manje awususiwe: uthuthelwa kufolda yezipele. Iseva esebenzayo iyama futhi iqale futhi ngomhlaba obuyiselwe.",
   "Retry": "Zama futhi",
   "Reusing patched game source": "Ukusebenzisa kabusha umthombo womdlalo opheshiwe",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Gijima `horizon-launcher install latest` ukuze uthole esinye.",
   "Run the game through": "Qalisa umdlalo",
   "Running": "Ukugijima",

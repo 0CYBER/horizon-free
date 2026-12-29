@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Пры аднаўленні свет замяняецца гэтай рэзервовай копіяй. Свет, які ён ёсць цяпер, не выдаляецца: ён перамешчаны ў тэчку рэзервовых копій. Працуючы сервер спыняецца і запускаецца зноў з адноўленым светам.",
   "Retry": "Паўтарыць",
   "Reusing patched game source": "Выкарыстанне падрыхтаванага зыходнага кода гульні",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Выканайце `horizon-launcher install latest`, каб атрымаць яе.",
   "Run the game through": "Запускаць гульню праз",
   "Running": "Працуе",

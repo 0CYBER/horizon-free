@@ -1288,7 +1288,7 @@ fn connect_failed(e: &horizon_protocol::Error, lang: &Language) -> Reason {
     }
 }
 
-/// Whether joining servers of older releases is on (roadmap `older-servers`): on by default;
+/// Joining servers of older releases is on by default.
 /// `HORIZON_OLDER_SERVERS=0` turns it off.
 pub fn older_servers_enabled() -> bool {
     older_servers_setting(std::env::var_os("HORIZON_OLDER_SERVERS").as_deref())

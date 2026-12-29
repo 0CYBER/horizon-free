@@ -178,7 +178,7 @@ MCP: `notes`.
 
 ## `horizon-launcher links`
 
-Show the website, roadmap and documentation links.
+Show the website, documentation, Discord and sponsor links.
 
     horizon-launcher links
 

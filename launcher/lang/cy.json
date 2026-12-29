@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Mae adfer yn disodli'r byd gyda'r copi wrth gefn hwn. Nid yw'r byd fel y mae ar hyn o bryd yn cael ei ddileu: mae'n cael ei symud i'r ffolder copïau wrth gefn. Mae gweinydd sy'n rhedeg yn stopio ac yn dechrau eto gyda'r byd wedi'i adfer.",
   "Retry": "Ceisiwch eto",
   "Reusing patched game source": "Ailddefnyddio ffynhonnell gêm glytiog",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Rhedwch `horizon-launcher install latest` i gael un.",
   "Run the game through": "Rhedeg y gêm drwodd",
   "Running": "Rhedeg",

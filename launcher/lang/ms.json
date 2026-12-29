@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Pemulihan menggantikan dunia dengan sandaran ini. Dunia seperti sekarang tidak dipadamkan: ia dipindahkan ke dalam folder sandaran. Pelayan yang sedang berjalan berhenti dan bermula semula dengan dunia yang dipulihkan.",
   "Retry": "Cuba semula",
   "Reusing patched game source": "Menggunakan semula sumber permainan yang ditampal",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Jalankan `horizon-launcher install latest` untuk mendapatkannya.",
   "Run the game through": "Jalankan permainan melalui",
   "Running": "Berlari",

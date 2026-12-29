@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Pada sipo rọpo agbaye pẹlu afẹyinti yii. Aye bi o ti wa ni bayi ko paarẹ: o ti gbe sinu folda awọn afẹyinti. Olupin ti nṣiṣẹ duro ati bẹrẹ lẹẹkansi pẹlu aye ti o tun pada.",
   "Retry": "Tun gbiyanju",
   "Reusing patched game source": "Atunlo orisun patched game",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Ṣiṣẹ́ `horizon-launcher install latest` láti gbà á.",
   "Run the game through": "Ṣiṣe awọn ere nipasẹ",
   "Running": "Nṣiṣẹ",

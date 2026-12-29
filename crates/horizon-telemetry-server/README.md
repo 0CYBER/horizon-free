@@ -1,6 +1,6 @@
 # horizon-telemetry-server
 
-This server receives what players choose to send (performance summaries, crash and bug reports, benchmark uploads: [docs/telemetry.md](../../docs/telemetry.md)) and stores it in one SQLite file. It serves anonymous totals to the website. It also keeps the live player count from the games' anonymous "I'm playing" pings, in memory only, and takes what players send from the hub (playhorizon.dev/hub): votes and bug reports. It is one small Rust process, about 7 MB of memory when idle.
+This server receives what players choose to send (performance summaries, crash and bug reports, benchmark uploads: [docs/telemetry.md](../../docs/telemetry.md)) and stores it in one SQLite file. It serves anonymous totals to the website. It also keeps the live player count from the games' anonymous "I'm playing" pings in memory only. It is one small Rust process, about 7 MB of memory when idle.
 
     cargo run --release                     # in this folder: its own workspace, like the launcher's
     PORT=8080 HORIZON_TELEMETRY_DB=/data/telemetry.sqlite3 horizon-telemetry-server
@@ -20,13 +20,8 @@ It runs at **https://telemetry.playhorizon.dev** (`DEFAULT_ENDPOINT` in `crates/
 | `POST /v1/live` | A game's "I'm playing" ping (JSON, at most 512 bytes). Returns 204. Returns 400 for a bad ping, 413 for one too large, 429 over the address's limit, 503 when it holds `LIVE_MAX_SESSIONS` already. |
 | `GET /v1/live` | How many play now, exactly: `playing`, `lan`, `versions` (the 12 most played, the rest under `other`), `platforms`. Made again at most every 15 seconds, with the same `Access-Control-Allow-Origin`. |
 | `GET /v1/live/history?range=24h\|7d\|30d\|all&series=players\|official` | The live count (`players`, the default) or the official server's player count (`official`) over time for playhorizon.dev/stats: `series` of `[start, average, peak]`, the range's `peak` and the `all_time` one with their minute, the `latest` minute, the average per platform ([docs/telemetry.md](../../docs/telemetry.md)). Made again at most every minute (`Cache-Control: max-age=60`), on the live count's rate limit. 400 for another range or series. |
-| `POST /hub/vote` | `{"item": "<roadmap id>", "voter": "<the browser's random id>", "up": true}`: a 👍 on a roadmap item, one per voter; `"up": false` takes it back. Returns `{"item", "votes"}`. 400 for a bad id, 429 over the address's limit. |
-| `GET /hub/votes` | `{"votes": {"<item>": n}}`. Made again at most every minute. |
-| `POST /hub/report` | A bug report from the hub's form: `{"title", "did", "happened", "expected", "version"?, "system", "name"?}`. Opens a GitHub issue at once (labels `bug` and `from-website`, the `#bugs` template, "Reported on playhorizon.dev") and returns 201 `{"id", "issue": "<url>"}`. If GitHub fails: 202 `{"id", "issue": null}`, and the upkeep tries again for a week. The same report twice in a day returns the first one's issue. 400 for an empty or too long field, 429 over the address's limit, 503 past the day's cap or without `GITHUB_TOKEN`. |
-| `POST /v1/report` | A bug or performance report from the game: the fields in docs/telemetry.md "Bug reports from the game". Opens a GitHub issue in the game's template (labels `from-game`, and `bug` with the player's area or `perf`) and answers as `POST /hub/report` does. Its own daily cap; the same per-address limit as the hub's form. |
+| `POST /v1/report` | Opens a GitHub issue for a [game report](../../docs/telemetry.md#bug-reports-from-the-game). Issues get `from-game` and either `bug` with the player's area or `perf`. Returns 201 `{"id", "issue": "<url>"}` or 202 `{"id", "issue": null}` while filing is pending. The server retries failed filings for a week. A matching report from today or yesterday reuses the same entry. Returns 400 for invalid input, 429 over the address's limit and 503 at the global daily cap or without a GitHub token. |
 | `GET /healthz` | `ok` |
-
-The hub's posts take JSON from the website (`OPTIONS` preflights answer with its origin). A form's hidden `website` field filled in (a bot) gets 202 and is dropped.
 
 The totals are grouped per version, OS, GPU vendor and render distance. Each group has its sessions, install-days, hours played, the 14 frame-time buckets summed, and the mean p50 and p99 frame times. Groups with fewer than 5 install-days are left out. The totals also list crash counts per version. Benchmark uploads are published only through the summary below, never one by one.
 
@@ -71,7 +66,7 @@ The live count is a table in memory: a session ID, when it last pinged, its vers
 
 The day stored is the day the server received an item. The sender's IP address is never written down. The per-address rate limit keeps addresses in memory for an hour at most.
 
-The hub keeps votes as an item ID and the browser's random ID, and bug reports as their text, for `HORIZON_TELEMETRY_HUB_KEEP_DAYS` (90). Its rate limits key their buckets by a hash of the address with a key drawn at each start, in memory.
+The server keeps game reports as text for `HORIZON_TELEMETRY_HUB_KEEP_DAYS` (90 days by default). Report limits use a hash of the address with a key drawn at each start, in memory only.
 
 Raw rows are deleted after `HORIZON_TELEMETRY_RETENTION_DAYS` (180). The `perf_daily` totals stay; they hold no install ID. The breakdown and slow-frame daily tables go with the raw rows.
 
@@ -92,13 +87,11 @@ All are environment variables:
 - `HORIZON_TELEMETRY_LIVE_MAX_SESSIONS` (200 000)
 - `HORIZON_TELEMETRY_OFFICIAL_SERVER` (`play.playhorizon.dev:24454`; `off` asks no server): the server whose player count is kept as the `official` series
 - `HORIZON_TELEMETRY_LIVE_MINUTE_DAYS` (7) and `…_LIVE_HOUR_DAYS` (90, at least 31): how long the history keeps minute and hourly samples; daily ones stay
-- `HORIZON_TELEMETRY_HUB_PER_HOUR` votes and vote reads per address (600, bursts of 60: a page load is one read, and several players can share an address)
-- `HORIZON_TELEMETRY_HUB_POSTS_PER_HOUR` bug reports per address (20, bursts of 2)
-- `HORIZON_TELEMETRY_HUB_REPORTS_PER_DAY` from everyone (30): each opens an issue
-- `HORIZON_TELEMETRY_GAME_REPORTS_PER_DAY` reports from the game, from everyone (20): each opens an issue
-- `HORIZON_TELEMETRY_REPORTS_PER_ADDRESS_PER_DAY` of each kind (the website's, the game's) per address (3), so one sender can't use up either daily cap
-- `HORIZON_TELEMETRY_HUB_KEEP_DAYS` (90)
-- `HORIZON_TELEMETRY_GITHUB_TOKEN`: a fine-grained token with Issues read and write on the repository only (unset: `POST /hub/report` answers 503 and the form points to GitHub and Discord)
+- `HORIZON_TELEMETRY_HUB_POSTS_PER_HOUR` game reports per address (20, bursts of 2)
+- `HORIZON_TELEMETRY_GAME_REPORTS_PER_DAY` game reports from everyone (20)
+- `HORIZON_TELEMETRY_REPORTS_PER_ADDRESS_PER_DAY` game reports per address (3)
+- `HORIZON_TELEMETRY_HUB_KEEP_DAYS` days to keep reports (90)
+- `HORIZON_TELEMETRY_GITHUB_TOKEN` a fine-grained token with Issues read and write on the repository only. Without it, `POST /v1/report` answers 503.
 - `HORIZON_TELEMETRY_GITHUB_REPO` (`horizon-rust/horizon`)
 - `HORIZON_TELEMETRY_READS_PER_HOUR` per address, for `/v1/aggregate` and `/v1/benchmarks/summary` (600, bursts of 60)
 - `HORIZON_TELEMETRY_AGGREGATE_BUILDS_PER_HOUR` from everyone (600, bursts of 60): totals built from the database on a cache miss; past it a miss answers 503

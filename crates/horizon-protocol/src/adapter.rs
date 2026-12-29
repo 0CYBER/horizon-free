@@ -1,11 +1,11 @@
-//! Speaking to servers of an older release: the first layer of the native protocol adapter (roadmap
-//! `older-servers`). Horizon's packets are 26.4's; a server on another protocol numbers them differently.
+//! Speaking to servers of an older release: the first layer of the native protocol adapter.
+//! Horizon's packets are 26.4's; a server on another protocol numbers them differently.
 //! This maps packet ids per connection state, both ways; a [`Session`] follows one connection's states
 //! and renumbers what goes through it. [`ids`] renumbers the registry ids inside packets as the shared
 //! readers decode them, and `translate` rewrites the packets whose layout changed. An older version is
 //! translated a release at a time (26.2 to 26.3, then 26.3 to 26.4), with its ids mapped straight to the
 //! pinned ones. A Horizon server runs the ids the other way for a client of an older release
-//! ([`ClientSession`], roadmap `older-clients`), when its owner lets such clients join.
+//! ([`ClientSession`]), when its owner lets such clients join.
 pub mod client_session;
 pub mod ids;
 pub mod layout_1_20_1;

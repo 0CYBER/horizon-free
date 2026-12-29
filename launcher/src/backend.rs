@@ -893,8 +893,6 @@ pub struct Links {
     pub discord: String,
     pub sponsor: String,
     pub website: String,
-    /// A roadmap page (empty: no button).
-    pub roadmap: String,
     /// The modding book.
     pub docs: String,
     /// The official server's address, as servers.dat lists it (`server_list::add_official`).
@@ -934,7 +932,6 @@ impl Links {
                 ("discord", &mut links.discord),
                 ("sponsor", &mut links.sponsor),
                 ("website", &mut links.website),
-                ("roadmap", &mut links.roadmap),
                 ("docs", &mut links.docs),
                 ("official_server", &mut links.official_server),
             ] {
@@ -8939,9 +8936,9 @@ pub fn {f}("
         assert_eq!(defaults.sponsor, "https://opencollective.com/horizonrust");
         assert_eq!(defaults.website, "https://playhorizon.dev");
         assert_eq!(
-            Links::parse(r#"{"roadmap":"https://example.org/tasks","docs":" "}"#),
+            Links::parse(r#"{"website":"https://example.org","docs":" "}"#),
             Links {
-                roadmap: "https://example.org/tasks".into(),
+                website: "https://example.org".into(),
                 docs: String::new(),
                 ..defaults.clone()
             }
@@ -9002,7 +8999,7 @@ pub fn {f}("
         ] {
             assert_eq!(
                 Links::parse(&format!(
-                    r#"{{"discord": "{bad}", "sponsor": "{bad}", "website": "{bad}", "roadmap": "{bad}", "docs": "{bad}"}}"#
+                    r#"{{"discord": "{bad}", "sponsor": "{bad}", "website": "{bad}", "docs": "{bad}"}}"#
                 )),
                 defaults
             );

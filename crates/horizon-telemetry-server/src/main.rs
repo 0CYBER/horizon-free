@@ -48,7 +48,7 @@ async fn main() {
                 Err(e) => eprintln!("horizon-telemetry-server: upkeep stopped: {e}"),
                 Ok(Ok(_)) => {}
             }
-            // The hub's reports GitHub refused before: their issues, off the async workers.
+            // Game reports GitHub refused before: their issues, off the async workers.
             let filing = upkeep.clone();
             let _ = tokio::task::spawn_blocking(move || filing.file_pending()).await;
         }

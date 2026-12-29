@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Restaurar substitui o mundo por este backup. O mundo atual não é excluído: é movido para a pasta de backups. Um servidor em execução será parado e reiniciado com o mundo restaurado.",
   "Retry": "Tentar novamente",
   "Reusing patched game source": "Reutilizando o código-fonte modificado do jogo",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Execute `horizon-launcher install latest` para instalar uma.",
   "Run the game through": "Rodar o jogo através de",
   "Running": "Em execução",

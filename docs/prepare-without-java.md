@@ -4,8 +4,7 @@
 version's tables (facts, models, collision, world generator data, command registries...). A
 phone has no JDK, and on a PC that means finding or downloading Java just to prepare. Since the
 tables are the same for every player of a version, they can be computed once and published, then
-combined locally with each player's own game files (#1750, the "prepare-without-java" roadmap
-item).
+combined locally with each player's own game files (#1750).
 
 ## The two commands
 

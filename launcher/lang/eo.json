@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Restarigo anstataŭigas la mondon per ĉi tiu sekurkopio. La mondo kiel ĝi nun estas ne estas forigita: ĝi estas movita en la dosierujon de sekurkopioj. Kuranta servilo haltas kaj rekomencas kun la restarigita mondo.",
   "Retry": "Reprovi",
   "Reusing patched game source": "Reuzante flikitan ludfonton",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Rulu `horizon-launcher install latest` por akiri unu.",
   "Run the game through": "Kuru la ludon tra",
   "Running": "Kurante",

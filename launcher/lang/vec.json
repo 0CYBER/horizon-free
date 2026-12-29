@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "El restauro el sostituise el mondo co sto backup. El mondo come che el xe deso no l’è stà cancełà: l’è stà spostà neła cartèła dei backup. Un server in funsion el se ferma e el scominsia da novo col mondo restaurà.",
   "Retry": "Prova da novo",
   "Reusing patched game source": "Riutilizzare la fonte del gioco correttato",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Fa ndar `horizon-launcher install latest` par gaverne uno.",
   "Run the game through": "Fa ndar vanti el zogo",
   "Running": "Corer",

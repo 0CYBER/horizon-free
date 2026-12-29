@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Restaurarea înlocuiește lumea cu această copie de rezervă. Lumea așa cum este acum nu este ștearsă: este mutată în folderul de copii de rezervă. Un server care rulează se oprește și începe din nou cu lumea restaurată.",
   "Retry": "Reîncercați",
   "Reusing patched game source": "Reutilizarea sursei de joc corecţionate",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Rulați `horizon-launcher install latest` pentru a obține unul.",
   "Run the game through": "Executați jocul",
   "Running": "Alergarea",

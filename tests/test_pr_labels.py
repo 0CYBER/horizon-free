@@ -90,7 +90,6 @@ class AreaTests(unittest.TestCase):
             "crates/horizon-client/src/title/worlds.rs": "ui",
             "crates/horizon-client-render/src/options_ui.rs": "ui",
             "docs/api/shaders.md": "website",
-            "roadmap/roadmap.toml": "website",
             "crates/horizon-client/assets/horizon/lang/en_us.json": "translations",
             "launcher/lang/de.json": "translations",
             "crowdin.yml": "translations",

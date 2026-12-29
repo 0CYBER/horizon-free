@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Restauréieren ersetzt d'Welt mat dësem Backup. D'Welt wéi se elo ass gëtt net geläscht: se gëtt an de Backup-Dossier geplënnert. E lafende Server stoppt a fänkt erëm mat der restauréierter Welt un.",
   "Retry": "Nach eng Kéier probéieren",
   "Reusing patched game source": "Neibenotzen vun patched Spill Quell",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Féiert `horizon-launcher install latest` aus fir een ze kréien.",
   "Run the game through": "Run d'Spill duerch",
   "Running": "Lafen",

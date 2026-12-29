@@ -901,7 +901,7 @@ enum Cmd {
     },
     /// Show a release's patch notes (default: the newest)
     Notes { tag: Option<String> },
-    /// Show the website, roadmap and documentation links
+    /// Show the website, documentation, Discord and sponsor links
     Links,
     /// Microsoft accounts: list them (the default), sign in, sign out, or pick the one that plays
     Account {
@@ -1915,7 +1915,6 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             } else {
                 for (name, url) in [
                     ("Website", &links.website),
-                    ("Roadmap", &links.roadmap),
                     ("Documentation", &links.docs),
                     ("Discord", &links.discord),
                     ("Sponsor", &links.sponsor),

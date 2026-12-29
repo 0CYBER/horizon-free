@@ -169,7 +169,7 @@ def touched_crates(paths, packages):
 
 def area(path):
     """The part of the project a path belongs to; None for what goes with any change (docs, tests, harnesses)."""
-    if is_doc(path) or path.startswith(("tests/", "mods/", "docs/", "roadmap/")) or path == "research-lock.json" or \
+    if is_doc(path) or path.startswith(("tests/", "mods/", "docs/")) or path == "research-lock.json" or \
             (path.startswith("tools/") and not path.startswith("tools/ci/")):
         return None
     if path.startswith(("launcher/", "crates/horizon-prepare/")):
@@ -918,7 +918,6 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
     """The checks for these changed files, in the order they run."""
     rust = any(workspace_rust(path) for path in changed)
     launcher = any(launcher_rust(path) for path in changed)
-    # The Python tests also hold ROADMAP.md to roadmap/roadmap.toml (tests/test_roadmap.py).
     crates = touched_crates(changed, crates_of) if rust else []
     # An unrecognised Rust path must not silently skip validation.
     if rust and crates == []:
@@ -951,7 +950,7 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
         Step("Test stand-ins", "python3 tools/hotspots/check_stand_ins.py", where="here"),
         Step("Scoped review records", "python3 tools/check_security_review.py --base "
              + shlex.quote(review_base or base) + " --against HEAD --worktree", where="here"),
-        # Always, as in CI: some read the crates, the roadmap or the workflows.
+        # Always, as in CI: some read the crates or the workflows.
         python_tests,
         # Cargo fmt, then the files no `mod` line reaches, checked by path.
         Step("rustfmt", "python3 tools/ci/format_scan.py", skip=None if rust else no_rust),

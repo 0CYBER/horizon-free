@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Soo celinta waxay ku beddeshaa adduunka kaydkan. Dunidu sida ay hadda tahay lama tirtirin: waxa loo raray galka kaydinta. Server-ka ordaya wuu joogsadaa oo mar kale ayuu ku bilaabmaa aduunka la soo celiyay.",
   "Retry": "Isku day",
   "Reusing patched game source": "Dib u isticmaalida isha ciyaarta ee la dhejiyay",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Wad `horizon-launcher install latest` si aad mid u hesho.",
   "Run the game through": "Ciyaarta dhex mari",
   "Running": "ordaya",

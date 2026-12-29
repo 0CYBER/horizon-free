@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "تستبدل عملية الاستعادة العالم بهذا النسخ الاحتياطي. لن يتم حذف العالم الحالي: بل يُنقل إلى مجلد النسخ الاحتياطي. سيتوقف الخادم قيد التشغيل ويعيد التشغيل بالعالم المستعاد.",
   "Retry": "إعادة المحاولة",
   "Reusing patched game source": "إعادة استخدام مصدر اللعبة المُصحح",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "شغّل `horizon-launcher install latest` للحصول على واحد.",
   "Run the game through": "تشغيل اللعبة عبر",
   "Running": "قيد التشغيل",

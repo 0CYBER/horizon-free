@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Η επαναφορά αντικαθιστά τον κόσμο με αυτό το αντίγραφο ασφαλείας. Ο κόσμος όπως είναι τώρα δεν έχει διαγραφεί: έχει μετακινηθεί στον φάκελο αντιγράφων ασφαλείας. Ένας διακομιστής που λειτουργεί σταματά και ξεκινά ξανά με τον κόσμο που έχει αποκατασταθεί.",
   "Retry": "Επανάληψη",
   "Reusing patched game source": "Επαναχρησιμοποίηση ενημερωμένης πηγής παιχνιδιού",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Εκτελέστε `horizon-launcher install latest` για να αποκτήσετε μία.",
   "Run the game through": "Τρέξτε το παιχνίδι",
   "Running": "Τρέξιμο",

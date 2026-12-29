@@ -1,6 +1,5 @@
-//! A website bug report as the issue GitHub gets: the template, and people's text made inert.
-use horizon_telemetry_server::github::{issue, neutralise};
-use serde_json::{Map, Value, json};
+//! Player text in GitHub issues.
+use horizon_telemetry_server::github::neutralise;
 
 #[test]
 fn people_text_mentions_and_references_nothing() {
@@ -23,31 +22,4 @@ fn gh_references_link_nothing_either() {
         neutralise("high-5 GH-pages laugh-1 aGH-3"),
         "high-5 GH-pages laugh-1 aGH-3"
     );
-}
-
-#[test]
-fn a_report_reads_as_the_template() {
-    let fields: Map<String, Value> = serde_json::from_value(json!({
-        "title": "Water is black\non AMD", "did": "Opened a world", "happened": "Black water",
-        "expected": "Blue water", "system": "Windows 11, RX 6600", "name": "steve_"
-    }))
-    .unwrap();
-    let issue = issue(&fields);
-    assert_eq!(issue.title, "Water is black on AMD");
-    assert!(
-        issue
-            .body
-            .starts_with("> **What I did:**\n> Opened a world\n> **What happened:**")
-    );
-    assert!(
-        issue
-            .body
-            .contains("> **Horizon version:** not given\n> **OS, CPU, GPU:** Windows 11, RX 6600")
-    );
-    assert!(
-        issue
-            .body
-            .contains("Reported on playhorizon.dev by **steve**")
-    );
-    assert_eq!(issue.labels, ["bug", "from-website"]);
 }

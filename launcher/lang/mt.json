@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Ir-restawr jissostitwixxi d-dinja b'din il-backup. Id-dinja kif inhi issa mhix imħassra: hija mċaqalqa fil-folder tal-backups. Server li jaħdem jieqaf u jerġa 'jibda bid-dinja restawrata.",
   "Retry": "Ipprova mill-ġdid",
   "Reusing patched game source": "L-użu mill-ġdid tas-sors tal-logħba patched",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Esegwi `horizon-launcher install latest` biex tikseb wieħed.",
   "Run the game through": "Mexxi l-logħba permezz",
   "Running": "Għaddej",

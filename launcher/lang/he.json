@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "שחזור מחליף את העולם בגיבוי זה. העולם כפי שהוא עכשיו לא נמחק: הוא מועבר לתיקיית הגיבויים. שרת פועל עוצר ומתחיל שוב עם העולם המשוחזר.",
   "Retry": "נסה שוב",
   "Reusing patched game source": "שימוש חוזר במקור משחק מתוקן",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "הרץ `horizon-launcher install latest` כדי לקבל אחד.",
   "Run the game through": "הפעל את המשחק עד הסוף",
   "Running": "ריצה",

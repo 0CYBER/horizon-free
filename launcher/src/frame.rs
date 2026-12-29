@@ -741,7 +741,6 @@ impl Launcher {
             ));
         }
         let links = [
-            ("roadmap", tr("Roadmap"), "map", self.links.roadmap.clone()),
             ("docs", tr("Documentation"), "book", self.links.docs.clone()),
             (
                 "website",

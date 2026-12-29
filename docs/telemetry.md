@@ -141,10 +141,10 @@ takes it and opens a public issue in horizon-rust/horizon:
 | `capture` | no | the measurement's link on `playhorizon.dev/perf/c/` |
 | `log` | no | the end of the log, up to 40,000 characters, without chat |
 
-The issue gets `from-game`, plus `bug` and the area, or `perf`. Each piece of the player's text is made inert as
-the website's reports are (no mentions, cross-references or HTML); the log and the measurement sit in code
-blocks, and the log's start goes when the issue would pass GitHub's size limit. The server takes 20 a day from
-everyone (`HORIZON_TELEMETRY_GAME_REPORTS_PER_DAY`), apart from the website's 30, at most 20 an hour and 3 a day from one
+The issue gets `from-game`, plus `bug` and the area, or `perf`. The server prevents player text from triggering mentions,
+cross-references or HTML. It puts the log and measurement in code blocks and trims the start of the log
+if the issue would exceed GitHub's size limit. The server takes 20 a day from
+everyone (`HORIZON_TELEMETRY_GAME_REPORTS_PER_DAY`), with a limit of 20 an hour and 3 a day from one
 address (`HORIZON_TELEMETRY_REPORTS_PER_ADDRESS_PER_DAY`), and the same report twice in a day gets the first one's issue. It keeps the report's text for 90 days and
 never the sender's address. The answer is the issue's link, which the game shows; the player gets no GitHub
 notifications.

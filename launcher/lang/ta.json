@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "இந்த காப்புப்பிரதி மூலம் உலகை மீட்டமைத்தல். இப்போது உள்ள உலகம் நீக்கப்படவில்லை: இது காப்பு கோப்புறையில் நகர்த்தப்பட்டது. இயங்கும் சர்வர் நின்று, மீட்டெடுக்கப்பட்ட உலகத்துடன் மீண்டும் தொடங்குகிறது.",
   "Retry": "மீண்டும் முயற்சிக்கவும்",
   "Reusing patched game source": "இணைக்கப்பட்ட கேம் மூலத்தை மீண்டும் பயன்படுத்துதல்",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "ஒன்றைப் பெற `horizon-launcher install latest` ஐ இயக்கவும்.",
   "Run the game through": "விளையாட்டை இயக்கவும்",
   "Running": "ஓடுகிறது",

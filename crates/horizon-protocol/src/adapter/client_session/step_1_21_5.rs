@@ -1,5 +1,5 @@
 //! 1.21.6 to 1.21.5: the mirror of `translate`'s `v1_21_5` (1.21.5 to 1.21.6), for a [`super::ClientSession`] whose
-//! client is 1.21.5 (roadmap `older-clients`).
+//! client is 1.21.5.
 //!
 //! Clientbound, a hanging entity's data loses the direction 1.21.6 added at index 8 ([`entity_data`]); no packet
 //! is laid out differently. Serverbound, a

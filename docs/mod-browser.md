@@ -1,6 +1,6 @@
 # The launcher's mod browser
 
-Search Horizon's registry and Modrinth for available packs; see how well each one runs before installing it, and install it with its checksum checked. This is item 16 of the roadmap and issue #577. The code is in
+Search Horizon's registry and Modrinth for available packs; see how well each one runs before installing it, and install it with its checksum checked. See issue #577. The code is in
 `launcher/src/browser.rs` and `launcher/src/browser/`.
 
 ## What it offers

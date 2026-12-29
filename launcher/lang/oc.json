@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "La restauracion remplaça lo mond per aquesta còpia de seguretat. Lo mond tal coma es ara es pas suprimit: es desplaçat dins lo dorsièr de còpias de seguretat. Un servidor en cors s'arrèsta e torna començar amb lo mond restablit.",
   "Retry": "Tornatz ensajar",
   "Reusing patched game source": "Reutilizacion de la font de jòc corregida",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Executatz `horizon-launcher install latest` per ne obténer una.",
   "Run the game through": "Executar lo jòc a travèrs",
   "Running": "En cors",

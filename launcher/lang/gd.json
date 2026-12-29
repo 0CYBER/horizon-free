@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Bidh ath-nuadhachadh a’ toirt an cùl-taic seo an àite an t-saoghail. Chan eil an saoghal mar a tha e an-dràsta air a dhubhadh às: tha e air a ghluasad a-steach don phasgan cùl-taic. Bidh frithealaiche ruith a’ stad agus a’ tòiseachadh a-rithist leis an t-saoghal ath-nuadhaichte.",
   "Retry": "Feuch a-rithist",
   "Reusing patched game source": "Ag ath-chleachdadh stòr geama paiste",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Ruith `horizon-launcher install latest` gus fear fhaighinn.",
   "Run the game through": "Ruith an geama troimhe",
   "Running": "A' ruith",

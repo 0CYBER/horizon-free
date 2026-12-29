@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "ריסטאָרינג ריפּלייסיז די וועלט מיט דעם באַקאַפּ. די וועלט ווי עס איז איצט איז נישט אויסגעמעקט: עס איז אריבערגעפארן אין די באַקאַפּס טעקע. א פליסנדיק סערווער סטאַפּס און סטאַרץ ווידער מיט די געזונט וועלט.",
   "Retry": "פרובירט ווידער",
   "Reusing patched game source": "ריוזינג פּאַטשט שפּיל מקור",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "לויפֿט `horizon-launcher install latest` צו באַקומען איינעם.",
   "Run the game through": "לויפן די שפּיל דורך",
   "Running": "פליסנדיק",

@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "ການຟື້ນຟູແທນທີ່ໂລກທີ່ມີການສໍາຮອງຂໍ້ມູນນີ້. ໂລກດັ່ງທີ່ມັນບໍ່ໄດ້ຖືກລຶບຖິ້ມ: ມັນຖືກຍ້າຍໄປຢູ່ໃນໂຟເດີສໍາຮອງຂໍ້ມູນ. ເຊີບເວີທີ່ເຮັດວຽກຢຸດ ແລະເລີ່ມຕົ້ນອີກຄັ້ງກັບໂລກທີ່ໄດ້ຮັບການຟື້ນຟູ.",
   "Retry": "ລອງໃໝ່",
   "Reusing patched game source": "ນຳໃຊ້ແຫຼ່ງເກມທີ່ອັບເດດແລ້ວຄືນໃໝ່",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "ລັນ `horizon-launcher install latest` ເພື່ອເອົາອັນໜຶ່ງ.",
   "Run the game through": "ແລ່ນເກມຜ່ານ",
   "Running": "ແລ່ນ",

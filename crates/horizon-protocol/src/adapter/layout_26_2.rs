@@ -1,5 +1,5 @@
 //! The pinned (26.3) clientbound packets a 26.2 client reads in another layout, written in 26.2's: the
-//! mirror of `translate`'s 26.2 readers for a [`super::ClientSession`] (roadmap `older-clients`). Registry ids
+//! mirror of `translate`'s 26.2 readers for a [`super::ClientSession`]. Registry ids
 //! inside these packets are renumbered here too, since they never reach the id layer's generic rewrite.
 //!
 //! On by default ([`set_enabled`] switches it off): the older steps ([`super::client_session`]'s `step_26_1` and

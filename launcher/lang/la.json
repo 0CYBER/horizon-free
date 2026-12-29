@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Restituit hoc tergum mundumque reponit. Mundus ut nunc est, non deletur: in tergum folder movetur. Currens servo sistit et rursus restaurato mundo incipit.",
   "Retry": "Iterum conare",
   "Reusing patched game source": "Reusing perantiqua quae ad ludum fontem",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Curre `horizon-launcher install latest` ut unam accipias.",
   "Run the game through": "Ludum currere per",
   "Running": "Currit",

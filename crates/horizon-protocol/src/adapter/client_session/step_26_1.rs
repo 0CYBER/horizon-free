@@ -1,5 +1,5 @@
 //! 26.2 to 26.1: the mirror of `translate`'s `v26_1` (26.1 to 26.2), for a [`super::ClientSession`] whose client
-//! is 26.1 (roadmap `older-clients`). What the pinned release sends is in 26.2's layout by then ([`super::world`]
+//! is 26.1. What the pinned release sends is in 26.2's layout by then ([`super::world`]
 //! and [`super::super::layout_26_2`]); this writes 26.1's.
 //!
 //! Only the packets `v26_1` changes are here; translate's `v26_1` renumbers no id itself, so none is added or

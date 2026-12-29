@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Obnovení nahradí svět touto zálohou. Svět tak, jak je nyní, není odstraněn: je přesunut do složky záloh. Běžící server se zastaví a znovu spustí s obnoveným světem.",
   "Retry": "Zkusit znovu",
   "Reusing patched game source": "Opětovné použití opraveného zdroje hry",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Pro získání spusťte příkaz `horizon-launcher install latest`.",
   "Run the game through": "Spustit hru přes",
   "Running": "Spuštěno",

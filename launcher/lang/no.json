@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Gjenoppretting erstatter verden med denne sikkerhetskopien. Verden slik den er nå blir ikke slettet: den er flyttet inn i sikkerhetskopieringsmappen. En kjørende server stopper og starter på nytt med den gjenopprettede verdenen.",
   "Retry": "Prøv på nytt",
   "Reusing patched game source": "Gjenbruker lappet spillkilde",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Kjør `horizon-launcher install latest` for å hente en.",
   "Run the game through": "Kjør spillet gjennom",
   "Running": "Løper",

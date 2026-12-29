@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Adderaouekaat a erlec'h ar bed gant ar gwarez-mañ. N'eo ket diverket ar bed evel m'emañ bremañ : dilec'hiet eo bet e teuliad ar gwareziñ. Ur servijer o vont en-dro a baouez hag a grog en-dro gant ar bed adsavet.",
   "Retry": "Adklask",
   "Reusing patched game source": "O adimplijout mammenn ar c'hoari kemmet",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Lañsit `horizon-launcher install latest` da gaout unan.",
   "Run the game through": "Lakaat ar c'hoari da vont en-dro",
   "Running": "O redek",

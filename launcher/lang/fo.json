@@ -857,7 +857,6 @@
   "Restoring replaces the world with this backup. The world as it is now isn't deleted: it's moved into the backups folder. A running server stops and starts again with the restored world.": "Endurnýggjan avloysir heimin við hesum backup. Heimurin sum hann er nú er ikki strikaður: hann er fluttur inn í backups mappuna. Ein koyrandi ambætari steðgar og byrjar aftur við tí endurreista heiminum.",
   "Retry": "Royn aftur",
   "Reusing patched game source": "Endurnýta lappaða spælkeldu",
-  "Roadmap": "Roadmap",
   "Run `horizon-launcher install latest` to get one.": "Koyr `horizon-launcher install latest` fyri at fáa eina.",
   "Run the game through": "Koyr spælið ígjøgnum",
   "Running": "Renning",
