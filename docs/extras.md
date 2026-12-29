@@ -242,8 +242,8 @@ and the container screen tests are unchanged).
   it moves every frame and not 20 times a second.
 - Only the unfocused chat (the HUD's) animates: with the chat screen open the
   history is drawn as vanilla draws it, so clicking a line lands on its text.
-- `chatIndicator` off removes the coloured bar at the left of a line. It hides
-  the bar only, never the message.
+- **Message indicator** (`chatIndicator`) works independently of **Smooth chat**.
+  Turning it off hides the coloured bar at the left of a line and keeps the message visible.
 
 ### Scroll wheel changes settings (`wheelCyclesListSettings`, default off)
 - Off, as in vanilla, the wheel scrolls the list under the cursor, on every settings page, Video's

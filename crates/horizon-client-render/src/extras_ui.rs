@@ -22,7 +22,7 @@ const ZOOM_INSTALL: &str = "horizon.extras.zoom_mod_install";
 const MOD_SETTINGS: &str = "horizon.mods.settings";
 /// Its descriptions run long, as tooltips they were: most need more than two lines.
 const NOTE_LINES: usize = 5;
-/// The official native mod that took over from the Zoom extra (#8713).
+/// The official mod that took over from the Zoom extra (#8713).
 const ZOOM_ID: &str = "zoom";
 
 /// A row of the page.
@@ -217,8 +217,7 @@ pub(crate) fn item_row<R>(id: R, item: Item, s: &Settings) -> Row<R> {
         .live(live)
 }
 
-/// Zoom, the FPS counter, Keystrokes and the Minimap are official mods now; Extras keeps a way to
-/// the one players look for here.
+/// Keep a shortcut to the Zoom mod where players used to find the built-in extra.
 fn zoom_rows(s: &Settings) -> Vec<Row<ExtraRow>> {
     let installed = &s.mods.installed;
     let found = installed
@@ -428,34 +427,17 @@ mod tests {
         groups.flat_map(|group| group.rows).collect()
     }
 
-    /// Greyed exactly while its own switch is off, so it takes no press then.
     #[test]
-    fn a_setting_of_a_switch_that_is_off_is_greyed_and_takes_no_press() {
+    fn the_message_indicator_can_be_restored_without_enabling_smooth_chat() {
         let mut s = Settings::default();
-        let live = |s: &Settings| {
-            let child = ExtraRow::Item(Item::ChatIndicator);
-            rows_of(s).iter().find(|r| r.id == child).unwrap().live
-        };
         s.extras.chat_animation = false;
-        assert!(!live(&s));
+        s.extras.chat_indicator = false;
         let mut shell = Shell::<ExtrasScreen>::default();
-        let row = ExtraRow::Item(Item::ChatIndicator);
-        let at = shell.point_at(&s, SIZE, row);
-        let before = s.extras.chat_indicator;
-        assert!(
-            shell
-                .click(&mut s, at, SIZE, false, false, false)
-                .is_empty()
-        );
-        assert_eq!(s.extras.chat_indicator, before);
-        s.extras.chat_animation = true;
-        assert!(live(&s));
-        assert!(
-            !shell
-                .click(&mut s, at, SIZE, false, false, false)
-                .is_empty()
-        );
-        assert_ne!(s.extras.chat_indicator, before);
+        let at = shell.point_at(&s, SIZE, ExtraRow::Item(Item::ChatIndicator));
+        let events = shell.click(&mut s, at, SIZE, false, false, false);
+        assert!(events.contains(&Output::Event(Event::Changed)));
+        assert!(s.extras.chat_indicator);
+        assert!(!s.extras.chat_animation);
     }
 
     /// The shader pack key binds instead of cycling; the wheel leaves it be.
