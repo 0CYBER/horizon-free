@@ -22,6 +22,21 @@ the effect even with a pack. **Fast** uses the top texture without checking neig
 **Fancy** checks neighboring blocks to blend terrain edges. Fast and Fancy use built-in rules if no
 pack supplies the file. The selected mode is saved in `horizon-extras.txt` and is not changed by graphics presets.
 
+**Video Settings → Quality → Textures → Texture Filtering** changes how the game samples block textures.
+**None** uses the usual block texture with its mipmaps. **RGSS** blends four samples in a rotated grid
+as textures recede.
+**Anisotropic** preserves detail at shallow angles. Select it to enable the **Anisotropic Filtering**
+slider (2×, 4× or 8×). Close-up blocks keep their sharp pixel edges in all three modes.
+Classic shader packs use their own shaders and keep nearest-neighbor sampling on the block atlas
+at 1× anisotropy in all three modes. The pack controls how that texture looks.
+
+To compare, turn off shader packs and distant terrain, set **Mipmap Levels** to 4 and look along a long
+brick floor from just above it. Keep the camera still and compare **None**, **RGSS** and **Anisotropic**
+at 8×. Look at the mortar lines several blocks ahead. If 8× looks identical to **None**, run
+`horizon-client --gpu-diag` and find the entry matching both the GPU name and backend in the game log.
+Without `ANISOTROPIC_FILTERING` in that entry's `downlevel_flags`, the terrain sampler uses 1× even
+when the slider says 8×. **RGSS** works in the shader and does not require that hardware support.
+
 With VSync off, **Present Mode: Mailbox** uses FIFO on surfaces that do not support Mailbox, so
 the explicit tear-free choice never becomes Immediate where FIFO is offered; only a surface
 offering neither tear-free mode falls back to Immediate. **Auto** still follows vanilla's selection.
@@ -203,8 +218,6 @@ Horizon's downloads hold no NVIDIA binary, header or SDK file. The game's side, 
 [Frame generation](modding/src/how-to/client/render-pipelines.md#frame-generation)).
 
 **Frame Generation** (`frameGeneration` in `horizon-graphics.txt`, Off or FSR 3.1, off by default) shows a made frame between each two real ones: AMD FidelityFX Super Resolution 3.1's optical flow and frame interpolation (FidelityFX SDK 1.1.4, MIT), ported to WGSL, so it runs on every GPU Horizon does. Each frame keeps the world without the hand and HUD at the screen's size; the optical flow finds how its 8×8 blocks moved since the last one, and the interpolation builds the frame halfway from those and the motion vectors, fills what neither frame shows from a pyramid of the result, and the hand and HUD are drawn over it as over the real frame, the hand at its halfway pose. The motion vectors are the camera's (from the depth and the camera's movement), except on mobs and dropped items: the game tags each one's vertices with its entity id, and one whose model has the same shape as last frame gets each vertex's own motion (walking, limbs, bobbing and spin) where the world shows it (its depth, or a translucent item's texture). Other moving things (boats, minecarts, projectiles) follow the optical flow. A present thread copies the made frame to the swapchain, then the real one half a real frame later, so frames show about half a frame later than without it. With VSync on, real frames run at half the refresh rate and the screen gets one frame per refresh. With HDR output it runs on the float frame with the HUD's layer (HDR, above): the world it keeps is light before the tone curve, and the made frame goes through the tone curve, the HUD's layer and the last pass as the real one does, so the two match in brightness and HUD; the optical flow reads that light as perceived brightness up to the Peak Brightness. It is off under a shader pack, with HDR output on another frame, on the title screen and over menus that blur the world. The F3 screen's first line adds the frames per second reaching the screen while it runs. `HORIZON_FRAMEGEN_DEBUG=generated` shows (and screenshots) only made frames; `motion` paints, on each made frame, what has motion vectors of its own in blue. What differs from AMD's code is listed at the top of `gfx/frame_gen/*.rs`: WGSL has no image atomics, wave operations or 16-bit floats everywhere, so those are storage buffers, workgroup atomics and integer packing, with the same results.
-
-Not implemented: anisotropic filtering (wgpu needs linear magnification for it, which blurs close blocks).
 
 **Exclusive Fullscreen** sets the display to the picked mode, or the desktop's size with none picked. It is borderless on Wayland, whose windows can't set a mode, and on a Mac whenever the mode is the desktop's own: a Retina display lists that size only as its 1x mode, and switching to it left the game in part of the screen ([#16768](https://github.com/horizon-rust/horizon/issues/16768)).
 
