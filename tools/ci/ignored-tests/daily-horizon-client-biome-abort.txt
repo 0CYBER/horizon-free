@@ -1,0 +1,2 @@
+# Resource-backed test of a biome write undone by a transaction abort.
+horizon-client game::native_level_notify_tests::an_aborted_biome_write_puts_back_every_block_of_a_mixed_cell lib daily resources

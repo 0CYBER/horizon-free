@@ -198,8 +198,7 @@ impl Game<'_> {
         {
             return None;
         }
-        let old = chunk.biome(pos[0], pos[1], pos[2]);
-        self.journal_biome(pos, old);
+        self.journal_biome(pos);
         let qy =
             ((pos[1] - self.world.bottom_y()) >> 2).clamp(0, self.world.layout().height() / 4 - 1);
         self.world.chunks.mutate_chunk(key, |chunk| {

@@ -1861,11 +1861,8 @@ impl Chunk {
     pub fn set_biome_cell(&mut self, qx: i32, qy: i32, qz: i32, biome: u16) {
         let section = Arc::make_mut(&mut self.sections[(qy >> 2) as usize]);
         if section.biomes.strategy().kind == horizon_core::paletted::Kind::BlockBiomes {
-            let [x, y, z] = [qx & 3, qy & 3, qz & 3].map(|q| q * 4);
-            for i in 0..64 {
-                let (dx, dy, dz) = (i & 3, i >> 4, i >> 2 & 3);
-                let at = (y + dy) << 8 | (z + dz) << 4 | (x + dx);
-                section.biomes.set(at as usize, u32::from(biome));
+            for at in biome_cell_blocks(qx, qy, qz) {
+                section.biomes.set(at, u32::from(biome));
             }
             return;
         }
@@ -1874,6 +1871,49 @@ impl Chunk {
             u32::from(biome),
         );
     }
+    /// What [`Self::set_biome_cell`] would overwrite, for [`Self::restore_biome_cell`].
+    pub fn biome_cell(&self, qx: i32, qy: i32, qz: i32) -> BiomeCell {
+        let biomes = &self.sections[(qy >> 2) as usize].biomes;
+        if biomes.strategy().kind == horizon_core::paletted::Kind::BlockBiomes {
+            let blocks = biome_cell_blocks(qx, qy, qz).map(|at| biomes.get(at) as u16);
+            if blocks.iter().any(|biome| *biome != blocks[0]) {
+                return BiomeCell::Mixed(Box::new(blocks));
+            }
+            return BiomeCell::Uniform(blocks[0]);
+        }
+        let at = (qy & 3) << 4 | (qz & 3) << 2 | (qx & 3);
+        BiomeCell::Uniform(biomes.get(at as usize) as u16)
+    }
+    /// Puts back what [`Self::biome_cell`] read. The section keeps its resolution.
+    pub fn restore_biome_cell(&mut self, qx: i32, qy: i32, qz: i32, cell: &BiomeCell) {
+        match cell {
+            BiomeCell::Uniform(biome) => self.set_biome_cell(qx, qy, qz, *biome),
+            BiomeCell::Mixed(blocks) => {
+                let section = Arc::make_mut(&mut self.sections[(qy >> 2) as usize]);
+                debug_assert!(
+                    section.biomes.strategy().kind == horizon_core::paletted::Kind::BlockBiomes
+                );
+                for (at, biome) in biome_cell_blocks(qx, qy, qz).into_iter().zip(blocks.iter()) {
+                    section.biomes.set(at, u32::from(*biome));
+                }
+            }
+        }
+    }
+}
+
+/// The biomes one quart cell held ([`Chunk::biome_cell`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BiomeCell {
+    /// One biome in the whole cell.
+    Uniform(u16),
+    /// A biome per block, in the order of `biome_cell_blocks`.
+    Mixed(Box<[u16; 64]>),
+}
+
+/// Where a quart cell's 64 blocks are in a section that holds a biome per block.
+fn biome_cell_blocks(qx: i32, qy: i32, qz: i32) -> [usize; 64] {
+    let [x, y, z] = [qx & 3, qy & 3, qz & 3].map(|q| q as usize * 4);
+    std::array::from_fn(|i| (y + (i >> 4)) << 8 | (z + (i >> 2 & 3)) << 4 | (x + (i & 3)))
 }
 
 /// [`Chunk::biome`] over a detached column snapshot.
@@ -2703,6 +2743,19 @@ mod tests {
         assert_eq!(chunk.biome(-2, 1, 2), 7);
         assert_eq!(chunk.biome(-5, 1, 2), 0);
         assert_eq!(chunk.biome(-3, -1, 2), 0);
+    }
+
+    #[test]
+    fn restoring_a_quart_cell_keeps_the_section_at_quart_resolution() {
+        let mut chunk = Chunk::with_layout(0, 0, ColumnLayout::new(-16, 32).unwrap());
+        chunk.set_biome_cell(1, 5, 2, 7);
+        let kept = chunk.biome_cell(1, 5, 2);
+
+        chunk.set_biome_cell(1, 5, 2, 9);
+        chunk.restore_biome_cell(1, 5, 2, &kept);
+
+        assert_eq!(chunk.biome(4, 4, 8), 7);
+        assert!(!chunk.block_biomes_at_y(4));
     }
 
     #[cfg(test)]

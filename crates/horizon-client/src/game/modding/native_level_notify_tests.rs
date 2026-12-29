@@ -194,6 +194,40 @@ fn bone_meal_on_an_invalid_block_changes_nothing() {
 
 #[test]
 #[ignore = "daily"]
+fn an_aborted_biome_write_puts_back_every_block_of_a_mixed_cell() {
+    with_game(|game| {
+        let mut chunk = Chunk::empty(0, 0);
+        // Two biomes inside the cell at (0, 64, 0), and one block of the cell next to it.
+        chunk.set_biome_block(1, 65, 2, 2);
+        chunk.set_biome_block(3, 67, 3, 3);
+        chunk.set_biome_block(4, 64, 0, 2);
+        game.world.chunks.insert((0, 0), Arc::new(chunk));
+        let biomes = |chunk: &Chunk| -> Vec<u16> {
+            (64..68)
+                .flat_map(|y| (0..4).flat_map(move |z| (0..8).map(move |x| [x, y, z])))
+                .map(|[x, y, z]| chunk.biome(x, y, z))
+                .collect()
+        };
+        let before = biomes(&game.world.chunks[&(0, 0)]);
+        let level = game.level(game.dim.id()).unwrap();
+        let [first, second] = [1, 4].map(|id| world_biomes!(game).list[id].name.clone());
+        let host: &mut dyn mod_api::ServerHost = game;
+        let aborted: Result<(), ()> = host.transaction(|host, _| {
+            // The nested edit commits into the outer one, which then aborts.
+            host.transaction(|host, _| {
+                assert!(level.set_biome(host, [0, 64, 0], &first));
+                Ok::<_, ()>(())
+            })?;
+            assert!(level.set_biome(host, [0, 64, 0], &second));
+            Err(())
+        });
+        assert!(aborted.is_err());
+        assert_eq!(biomes(&game.world.chunks[&(0, 0)]), before);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn biome_writes_roll_back_and_only_the_root_commit_notifies_clients() {
     use super::native_guest_turn_tests::with_guests;
     use horizon_client::lan::PlayerSender;

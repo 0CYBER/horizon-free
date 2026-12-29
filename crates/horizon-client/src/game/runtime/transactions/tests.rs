@@ -1355,7 +1355,7 @@ fn nested_nether_block_entity_removal_keeps_overworld_block_entity_untouched() {
         let outer = game.transaction_open();
         game.enter_level(Dim::Nether).unwrap();
         assert!(game.journal_set_block([pos.0, pos.1, pos.2], stone));
-        game.journal_biome([pos.0, pos.1, pos.2], 7);
+        game.journal_biome([pos.0, pos.1, pos.2]);
         game.after_commit_here(After::Capabilities(pos));
         assert_eq!(game.world.block(pos.0, pos.1, pos.2), stone);
         assert!(

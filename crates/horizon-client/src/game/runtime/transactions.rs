@@ -138,7 +138,7 @@ pub(super) struct Level {
     /// Composter-local random streams before this depth first evaluated their layers.
     composter_randoms: ComposterRandoms,
     /// Each quart cell before this transaction first wrote it.
-    biomes: HashMap<Pos, u16>,
+    biomes: HashMap<Pos, horizon_client_render::chunk::BiomeCell>,
     /// Each player's inventory before this transaction first wrote it, by UUID.
     players: HashMap<u128, KeptPlayer>,
     /// Synced player health and its unpublished update events before set_health.
@@ -1319,13 +1319,17 @@ impl Game<'_> {
         true
     }
     /// Keep the original cell without publishing the tentative write.
-    pub(in crate::game) fn journal_biome(&mut self, pos: [i32; 3], old: u16) {
+    pub(in crate::game) fn journal_biome(&mut self, pos: [i32; 3]) {
         let dim = self.dim;
-        if let Some(level) = entities::open_in(&mut self.transactions, dim) {
+        let (qx, qy, qz) = (pos[0] >> 2, pos[1] >> 2, pos[2] >> 2);
+        let bottom_quart = self.world.bottom_y() >> 2;
+        if let Some(level) = entities::open_in(&mut self.transactions, dim)
+            && let Some(chunk) = self.world.chunks.get(&(qx >> 2, qz >> 2))
+        {
             level
                 .biomes
-                .entry((pos[0] >> 2, pos[1] >> 2, pos[2] >> 2))
-                .or_insert(old);
+                .entry((qx, qy, qz))
+                .or_insert_with(|| chunk.biome_cell(qx & 3, qy - bottom_quart, qz & 3));
         }
     }
     /// Queue a reusable interaction effect for the outermost successful commit.
@@ -1754,13 +1758,13 @@ impl Game<'_> {
             }
         }
         let bottom_quart = self.world.bottom_y() >> 2;
-        for ((qx, qy, qz), biome) in level.biomes {
+        for ((qx, qy, qz), cell) in level.biomes {
             self.world.chunks.mutate_chunk((qx >> 2, qz >> 2), |chunk| {
-                std::sync::Arc::make_mut(chunk).set_biome_cell(
+                std::sync::Arc::make_mut(chunk).restore_biome_cell(
                     qx & 3,
                     qy - bottom_quart,
                     qz & 3,
-                    biome,
+                    &cell,
                 );
             });
         }
