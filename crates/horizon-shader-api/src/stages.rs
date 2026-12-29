@@ -2291,6 +2291,8 @@ pub const POST_ALBEDO_BINDING: u32 = 12;
 /// The frontmost translucent terrain's surface in post and compute stages under `[material]
 /// translucent_surface`, past the LabPBR maps' 82 and 83 (binding 12 is `scene_albedo`'s).
 pub const POST_TRANSLUCENT_SURFACE_BINDING: u32 = 84;
+/// The nearest translucent caster's untinted sprite under `[shadow] sprite`.
+pub const POST_SHADOW_SPRITE_BINDING: u32 = 87;
 /// Where the first-person hand drew in post and compute stages under `[entity] hand = "scene"`.
 pub const POST_HAND_MASK_BINDING: u32 = 64;
 
@@ -3038,6 +3040,11 @@ pub(crate) fn compose_traced(
     ) + &texture_declarations(&pack.manifest.textures);
     if matches!(kind, StageKind::Post | StageKind::Compute) {
         prelude += &post_target_declarations(&pack.manifest);
+        if m.shadow.as_ref().is_some_and(|s| s.sprite) {
+            prelude += &format!(
+                "@group({GROUP}) @binding({POST_SHADOW_SPRITE_BINDING}) var horizon_shadow_sprite: texture_2d<f32>;\n"
+            );
+        }
         if m.post_opaque {
             prelude += &format!(
                 "@group({GROUP}) @binding({POST_OPAQUE_DEPTH_BINDING}) var opaque_depth: texture_depth_2d;\n\

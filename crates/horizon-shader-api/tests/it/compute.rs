@@ -527,6 +527,31 @@ fn a_file_naming_a_resource_it_did_not_list_is_refused() {
     check(&example_with("ray_length.wgsl", ray)).unwrap();
 }
 
+#[test]
+fn only_post_compute_can_read_the_opted_in_shadow_sprite() {
+    let pass = compute("writes = [\"buf\"]");
+    let before = pass
+        .replace("[[post]]", "[[before_world]]")
+        .replace("compute = true\n", "");
+    let source = "fn compute(input: ComputeInput) {
+        if input.in_bounds { buf[0] = textureDimensions(horizon_shadow_sprite).x; }
+    }";
+    let last = "fn post(input: PostInput) -> vec4<f32> { return input.color; }";
+    let build = |stage: &str, enabled: bool| {
+        let manifest = format!("[shadow]\nsprite = {enabled}\n{RES}{stage}{LAST}");
+        check(&pack(&manifest, &[("c.wgsl", source), ("last.wgsl", last)]))
+    };
+    build(&pass, true).unwrap();
+    for (stage, enabled) in [(&pass, false), (&before, true)] {
+        let errors = build(stage, enabled).err().unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.to_string().contains("horizon_shadow_sprite"))
+        );
+    }
+}
+
 /// Two entries may share a file and differ in the rest: each is built as its own entry says.
 #[test]
 fn a_file_reused_by_two_entries_is_built_for_each() {

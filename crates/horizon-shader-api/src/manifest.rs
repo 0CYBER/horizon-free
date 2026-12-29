@@ -450,6 +450,9 @@ pub struct Shadow {
     /// the terrain is drawn, and entities keep vanilla's round shadows as without a map.
     #[serde(default)]
     pub entities_option: Option<String>,
+    /// Also retain the untinted translucent terrain sample for post passes.
+    #[serde(default)]
+    pub sprite: bool,
 }
 
 impl Default for Shadow {
@@ -463,6 +466,7 @@ impl Default for Shadow {
             resolution_option: None,
             distance_option: None,
             entities_option: None,
+            sprite: false,
         }
     }
 }

@@ -91,10 +91,21 @@ fn horizon_shadow_cutout(in: HorizonShadowOut) {
 }
 // Translucent terrain: its colour where it is the nearest thing the light passes through;
 // alpha 1 marks a fluid, other surfaces keep their alpha below it.
-@fragment fn horizon_shadow_fs_translucent(in: HorizonShadowOut) -> @location(0) vec4<f32> {
+struct HorizonShadowSample {
+    @location(0) transmission: vec4<f32>,
+    @location(1) sprite: vec4<f32>,
+}
+fn horizon_shadow_sample(in: HorizonShadowOut) -> HorizonShadowSample {
     let color = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu);
     if color.a < 0.01 { discard; }
-    return vec4(horizon_line_in(color.rgb * in.tint), select(min(color.a, 0.99), 1.0, in.fluid != 0u));
+    let transmission = vec4(horizon_line_in(color.rgb * in.tint), select(min(color.a, 0.99), 1.0, in.fluid != 0u));
+    return HorizonShadowSample(transmission, color);
+}
+@fragment fn horizon_shadow_fs_translucent(in: HorizonShadowOut) -> @location(0) vec4<f32> {
+    return horizon_shadow_sample(in).transmission;
+}
+@fragment fn horizon_shadow_fs_sprite(in: HorizonShadowOut) -> HorizonShadowSample {
+    return horizon_shadow_sample(in);
 }
 ";
 
@@ -256,6 +267,7 @@ pub struct ShadowMap {
     translucent: wgpu::Texture,
     pub translucent_view: wgpu::TextureView,
     pub color_view: wgpu::TextureView,
+    pub sprite_view: Option<wgpu::TextureView>,
     pub sampler: wgpu::Sampler,
     /// The 1×1 map still holds the zeroes it was made with.
     blank_uncleared: bool,
@@ -313,6 +325,14 @@ impl ShadowMap {
             translucent_view: translucent.create_view(&Default::default()),
             translucent,
             color_view: color.create_view(&Default::default()),
+            sprite_view: settings.filter(|s| s.sprite).map(|_| {
+                texture(
+                    "Native shader pack shadow sprite",
+                    SHADOW_COLOR,
+                    wgpu::TextureUsages::empty(),
+                )
+                .create_view(&Default::default())
+            }),
             sampler,
             blank_uncleared: settings.is_none(),
         }
@@ -405,18 +425,27 @@ impl ShadowMap {
             self.translucent.as_image_copy(),
             self.depth.size(),
         );
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(label),
-            timestamp_writes: timing.and_then(|t| t.writes(label)),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.color_view,
+        let attachment = |view, clear| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
                 resolve_target: None,
                 depth_slice: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    load: wgpu::LoadOp::Clear(clear),
                     store: wgpu::StoreOp::Store,
                 },
-            })],
+            })
+        };
+        let colors = [
+            attachment(&self.color_view, wgpu::Color::WHITE),
+            self.sprite_view
+                .as_ref()
+                .and_then(|v| attachment(v, wgpu::Color::TRANSPARENT)),
+        ];
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            timestamp_writes: timing.and_then(|t| t.writes(label)),
+            color_attachments: &colors[..1 + usize::from(self.sprite_view.is_some())],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.translucent_view,
                 depth_ops: Some(wgpu::Operations {
@@ -724,16 +753,23 @@ impl NativeShadow {
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &instance_attributes,
                 };
-                let color_target = [Some(wgpu::ColorTargetState {
+                let sprite = frame.shadow_map.sprite_view.is_some();
+                let target = Some(wgpu::ColorTargetState {
                     format: SHADOW_COLOR,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
-                })];
+                });
+                let targets = [target.clone(), target];
                 let pipeline_with = |layout: &wgpu::PipelineLayout,
                                      vertex: &str,
                                      buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
                                      fragment: &str| {
                     let translucent = fragment == "horizon_shadow_fs_translucent";
+                    let fragment = if translucent && sprite {
+                        "horizon_shadow_fs_sprite"
+                    } else {
+                        fragment
+                    };
                     // The vertex stage's (`DISPLACE_PACK`): a fluid of this pass is water.
                     let mut constants = constants.clone();
                     if staged {
@@ -777,7 +813,11 @@ impl NativeShadow {
                             module: &module,
                             entry_point: Some(fragment),
                             compilation_options: options,
-                            targets: if translucent { &color_target } else { &[] },
+                            targets: if translucent {
+                                &targets[..1 + usize::from(sprite)]
+                            } else {
+                                &[]
+                            },
                         }),
                         multiview_mask: None,
                         cache: None,

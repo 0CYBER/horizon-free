@@ -2172,6 +2172,25 @@ fn looks_are_read_through_pointers_copies_and_other_files() {
     assert!(!reads_looks(PLAIN, &[], Some(plain)));
 }
 
+#[test]
+fn shadow_sprite_is_opt_in_and_keeps_the_transmission_map() {
+    let source = "fn post(input: PostInput) -> vec4<f32> {
+        let p = vec2<i32>(input.uv * vec2<f32>(textureDimensions(shadow_color)));
+        return textureLoad(shadow_color, p, 0) + textureLoad(horizon_shadow_sprite, p, 0);
+    }";
+    for settings in ["", "[shadow]\n", "[shadow]\nsprite = false\n"] {
+        assert!(post_pack(source, TONEMAP, settings).is_err());
+    }
+    let report = post_pack(source, TONEMAP, "[shadow]\nsprite = true\n").unwrap();
+    assert!(
+        report
+            .stages
+            .iter()
+            .any(|s| s.reads("horizon_shadow_sprite") && s.reads("shadow_color"))
+    );
+    assert!(!report.looks());
+}
+
 /// What doesn't read a look field leaves the looks off, however near it comes: a post pass
 /// that samples `shadow_color` (it holds the vertex colour, looks or none), and a traced post
 /// pass reading a hit's `tint`, `shade`, `ao` and `emission` (the ray scene's own store holds

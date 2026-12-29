@@ -481,6 +481,11 @@ Both are at the world's render size. Use the pass's UV and the texture's dimensi
 at a different size. The engine captures them only when a stage reads them. `scene_color` and
 `scene_depth` still contain the scene after translucency.
 
+With `sprite = true` in `[shadow]`, raster and compute post passes can also read `horizon_shadow_sprite` (binding 87,
+`texture_2d<f32>`). While `frame.has_shadow` is 1, it holds the nearest translucent terrain sprite sample
+before vertex tint, colour conversion and fluid alpha encoding, or transparent black where none passed.
+Use the same texel as `shadow_color`. The additional map costs 8 bytes per shadow texel.
+
 ### Ray tracing
 
 With `[ray_tracing]` in the manifest (it needs a `[[post]]` pass, a `[[before_world]]` pass, a `[material]` or an

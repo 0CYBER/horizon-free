@@ -824,6 +824,13 @@ pub fn markdown() -> String {
             out += "Both are at the world's render size. Use the pass's UV and the texture's dimensions when the pass runs\n\
                     at a different size. The engine captures them only when a stage reads them. `scene_color` and\n\
                     `scene_depth` still contain the scene after translucency.\n\n";
+            out += &format!(
+                "With `sprite = true` in `[shadow]`, raster and compute post passes can also read `horizon_shadow_sprite` (binding {},\n\
+                 `texture_2d<f32>`). While `frame.has_shadow` is 1, it holds the nearest translucent terrain sprite sample\n\
+                 before vertex tint, colour conversion and fluid alpha encoding, or transparent black where none passed.\n\
+                 Use the same texel as `shadow_color`. The additional map costs 8 bytes per shadow texel.\n\n",
+                crate::stages::POST_SHADOW_SPRITE_BINDING,
+            );
             out += &ray_tracing();
             out += &kept();
             out += &blocks();
