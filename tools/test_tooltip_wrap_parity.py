@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Compare the rows of an inventory tooltip with Tooltip.createForItem (#30908).
+"""Compare the rows of an inventory tooltip with Tooltip.createForItem (#30908, #30971).
 
 The Rust probe is the offscreen game. A single leading space before a word wider
 than the line can leave a blank first row. Include the same word without the
 space and with wrapping disabled to distinguish a break from an extra margin.
+Between lore entries a wrapping space can leave the separator on its own row.
 """
 import argparse
 from itertools import groupby
@@ -31,9 +32,9 @@ def vanilla(folder, cases, resources):
     return [json.loads(line) for line in results.read_text().splitlines()]
 
 
-def rendered_rows(image, size, cursor):
+def rendered_rows(image, size, cursor, has_lore):
     # Every M has two vertical strokes through its middle. Count runs of the
-    # name's green pixels on each row, keeping even an empty first row.
+    # green pixels on each row. The one-line titles above lore have a 2 px gap.
     sx, sy = image.width / size[0], image.height / size[1]
     left, top = cursor[0] + 12, cursor[1] - 12
     # The entire unwrapped name fits in 192 px, with room for an italic overhang.
@@ -46,7 +47,8 @@ def rendered_rows(image, size, cursor):
 
     rows = []
     for line in range(4):
-        y = round((top + 10 * line + 4) * sy)
+        gap = 2 if has_lore and line else 0
+        y = round((top + 10 * line + gap + 4) * sy)
         strokes = sum(lit for lit, _ in groupby(green(x, y) for x in scan))
         if strokes % 2:
             raise AssertionError(f'Incomplete M at row {line}: {strokes} strokes')
@@ -96,7 +98,7 @@ def horizon(folder, cases, resources, bins):
             ctl('wait', 3)
             path = folder / f'slot-{i}.png'
             ctl('screenshot', path)
-            rows.append(rendered_rows(read_png(path), ui['gui_size'], cursor))
+            rows.append(rendered_rows(read_png(path), ui['gui_size'], cursor, 'minecraft:lore' in cases[i]))
     finally:
         ctl('quit')
     return rows
@@ -113,11 +115,16 @@ def main():
     cases = [{'minecraft:custom_name': {'text': prefix + 'M' * 30, 'color': '#00ff00'}}
              for prefix in ('', ' ', ' ')]
     cases[-1]['minecraft:tooltip_display'] = {'split_lines': False}
+    # 28 Ms fit at 168 px. A following space takes the first message past 170.
+    for count in (27, 28):
+        cases.append({'minecraft:custom_name': {'text': 'M', 'color': '#00ff00'},
+                      'minecraft:lore': [{'text': 'M' * count + ' ', 'color': '#00ff00'},
+                                         {'text': 'M', 'color': '#00ff00'}]})
     with tempfile.TemporaryDirectory(prefix='tip-') as tmp:
         expected = vanilla(Path(tmp), cases, args.resources.resolve())
         actual = horizon(Path(tmp), cases, args.resources.resolve(), args.bin_dir.resolve())
         if actual != expected:
-            raise AssertionError(f'Tooltip title rows: vanilla {expected}, Horizon {actual}')
+            raise AssertionError(f'Tooltip rows: vanilla {expected}, Horizon {actual}')
         print(f'{len(cases)} rendered item tooltips match vanilla: {actual}')
 
 

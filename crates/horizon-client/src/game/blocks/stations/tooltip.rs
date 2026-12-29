@@ -357,7 +357,8 @@ impl Game<'_> {
         let font = &self.gui.atlas.font;
         let mut result = Vec::new();
         let mut title_lines = None;
-        for element in elements {
+        let mut elements = elements.into_iter().peekable();
+        while let Some(element) = elements.next() {
             match element {
                 TooltipElement::Text(text, color) => {
                     let text = text.try_into_engine(&()).ok()?.resolve_legacy();
@@ -368,13 +369,17 @@ impl Game<'_> {
                                 .map(|line| Element::Text(line, color)),
                         );
                     } else if split && !text.is_empty() {
-                        // LineBreakFinder accepts a space even at the start of a line.
-                        // Keep empty rows as separators in the joined tooltip messages.
-                        result.extend(
-                            font.split_lines(&text, MAX_WIDTH)
-                                .into_iter()
-                                .map(|(line, _)| Element::Text(line, color)),
-                        );
+                        // Tooltip.toCharSequence joins messages with newlines after the title.
+                        // A trailing space can wrap just before that newline, leaving a blank row.
+                        let separator = title_lines.is_some()
+                            && matches!(elements.peek(), Some(TooltipElement::Text(..)))
+                            && text.chars().last().is_some_and(|(c, _)| c == ' ');
+                        let text = if separator { text.append("\n") } else { text };
+                        let mut rows = font.split_lines(&text, MAX_WIDTH);
+                        if separator {
+                            rows.pop(); // The next message supplies the row after the newline.
+                        }
+                        result.extend(rows.into_iter().map(|(line, _)| Element::Text(line, color)));
                     } else {
                         result.push(Element::Text(text, color));
                     }
