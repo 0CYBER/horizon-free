@@ -253,7 +253,7 @@ fn the_frame_s_wgsl_layout_is_the_uploaded_struct_s() {
         .zip(Frame::OFFSETS)
         .map(|(f, &o)| (f.name.to_owned(), o))
         .collect();
-    let size = std::mem::size_of::<Frame>();
+    let size = std::mem::offset_of!(Frame, camera_minus_eye);
     let size_without_biome = size - 16;
     // Every field a pack may declare sits where the uploaded struct has it, whichever of the
     // keys bringing fields it sets: a field it doesn't declare is a gap, or the end.
@@ -285,8 +285,10 @@ fn the_frame_s_wgsl_layout_is_the_uploaded_struct_s() {
             biome_key,
             float_atomics: false,
             held_light: false,
+            camera_references: false,
         };
         let mut want = rust.clone();
+        want.drain(Frame::CAMERA_REFERENCE_FIELDS);
         want.drain(Frame::HELD_LIGHT_FIELDS);
         want.drain(Frame::FLOAT_ATOMICS_FIELDS);
         let left = |range: std::ops::Range<usize>, on: bool| (!on).then_some(range);
@@ -399,6 +401,32 @@ fn has_float_atomics_sits_where_the_uploaded_struct_has_it() {
         let at = Frame::OFFSETS[Frame::FLOAT_ATOMICS_FIELDS.start];
         assert_eq!(wgsl.last(), Some(&("has_float_atomics".to_owned(), at)));
         assert_eq!(wgsl.iter().any(|(name, _)| name == "biome_key"), biome_key);
+        assert_eq!(span, std::mem::offset_of!(Frame, camera_minus_eye));
+    }
+}
+
+#[test]
+fn camera_references_have_the_uploaded_offsets_with_or_without_the_biome_slot() {
+    for biome_key in [false, true] {
+        let optional = OptionalFrameFields {
+            biome_key,
+            camera_references: true,
+            ..Default::default()
+        };
+        let (fields, span) = frame_layout(false, false, false, false, false, false, optional);
+        assert_eq!(
+            &fields[fields.len() - 2..],
+            &[
+                (
+                    String::from("camera_minus_eye"),
+                    std::mem::offset_of!(Frame, camera_minus_eye)
+                ),
+                (
+                    String::from("cloud_height"),
+                    std::mem::offset_of!(Frame, cloud_height)
+                ),
+            ]
+        );
         assert_eq!(span, std::mem::size_of::<Frame>());
     }
 }

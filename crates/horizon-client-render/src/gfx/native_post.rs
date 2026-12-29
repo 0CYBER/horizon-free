@@ -2500,6 +2500,8 @@ pub fn frame_inputs(
         view_inverse: m(view.inverse()),
         projection_inverse: m(projection.inverse()),
         camera_position: frame.camera.as_vec3().to_array(),
+        camera_minus_eye: (frame.camera - frame.eye).as_vec3().to_array(),
+        cloud_height: super::pack_uniforms::cloud_height(&frame.sky),
         time: seconds,
         sun_direction: body(frame.sky.sun_angle).to_array(),
         day_time: pack.day_time.rem_euclid(24000) as f32 / 24000.0,
