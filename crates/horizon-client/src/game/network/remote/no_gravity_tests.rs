@@ -1,3 +1,4 @@
+use horizon_core::position::BlockPos;
 use horizon_protocol::{
     entity_data::{Value, serializer},
     item::Stack,
@@ -157,5 +158,65 @@ fn client_applies_no_gravity_to_mobs_dropped_items_and_pending_items() {
                 < 70.0,
             "dropped item falls once NoGravity is cleared"
         );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_falling_block_waits_for_the_server_to_clear_no_gravity() {
+    super::super::native_entity_refs::tests::with_client_game(|game| {
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "no-gravity").unwrap();
+        let kind = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .builtin
+            .registries
+            .get("minecraft:entity_type")
+            .unwrap()
+            .id("minecraft:falling_block")
+            .unwrap();
+        let sand = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:sand")
+            .unwrap();
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 101,
+            uuid: 101,
+            kind,
+            position: [0.5, 70.0, 0.5],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: sand.0 as i32,
+        }))
+        .unwrap();
+        game.handle_packet(C::SetEntityData(play::SetEntityData {
+            id: 101,
+            values: vec![
+                (5, serializer::BOOLEAN, Value::Bool(true)),
+                (8, serializer::BLOCK_POS, Value::Pos([3, 80, -7])),
+            ],
+        }))
+        .unwrap();
+
+        // No position updates arrive between these ticks.
+        for _ in 0..5 {
+            game.tick_remote_entities(true);
+        }
+        assert_eq!(game.falling[0].position.y, 70.0);
+
+        game.handle_packet(C::SetEntityData(play::SetEntityData {
+            id: 101,
+            values: vec![(5, serializer::BOOLEAN, Value::Bool(false))],
+        }))
+        .unwrap();
+        game.tick_remote_entities(true);
+        assert_eq!(game.falling[0].position.y, 69.96);
+        assert_eq!(game.falling[0].start_pos, BlockPos::new(3, 80, -7));
     });
 }

@@ -1069,6 +1069,8 @@ impl ServerEntity {
             for (index, kind, _) in &self.meta {
                 let default = match (*index, *kind) {
                     (0, serializer::BYTE) => Value::Byte(0),
+                    // Entity.DATA_NO_GRAVITY, shared with falling blocks.
+                    (5, serializer::BOOLEAN) => Value::Bool(false),
                     (6, serializer::POSE) => Value::Id(0),
                     (14, serializer::OPTIONAL_BLOCK_POS) => Value::OptPos(None),
                     (9, serializer::ITEM_STACK) if frame => Value::Item(None),
@@ -2969,6 +2971,23 @@ mod tests {
                     .any(|p| matches!(p, play::Clientbound::SetEntityData(_)))
             );
         }
+    }
+
+    #[test]
+    fn a_falling_block_sends_gravity_restored_between_position_updates() {
+        let mut sand = state(0.0);
+        sand.kind = "minecraft:falling_block".into();
+        sand.on_ground = false;
+        sand.meta.push((5, serializer::BOOLEAN, Value::Bool(true)));
+        let mut tracker = added(&sand);
+        // Tick zero is a position update. The flag changes on the next tick.
+        changes(&mut tracker, &sand);
+        sand.meta.clear();
+        let packets = changes(&mut tracker, &sand);
+        assert!(packets.iter().any(|packet| matches!(packet,
+            play::Clientbound::SetEntityData(data)
+                if data.values == [(5, serializer::BOOLEAN, Value::Bool(false))]
+        )));
     }
 
     #[test]

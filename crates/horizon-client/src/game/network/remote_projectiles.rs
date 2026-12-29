@@ -663,10 +663,14 @@ impl Game<'_> {
                     super::tnt_sync::apply_tnt_data(t, *index, value, self.pack.assets.registry);
                 }
             } else if let Some(i) = self.falling_index.find(&self.falling, |f| f.id, id) {
-                // FallingBlockEntity.DATA_START_POS (the model's seed).
-                if let (8, Value::Pos(p)) = (index, value) {
-                    self.falling
-                        .update(i, |f| f.start_pos = BlockPos::new(p[0], p[1], p[2]));
+                match (index, value) {
+                    // Entity.DATA_NO_GRAVITY applies between the server's position updates.
+                    (5, Value::Bool(flag)) => self.falling.update(i, |f| f.no_gravity = *flag),
+                    // FallingBlockEntity.DATA_START_POS (the model's seed).
+                    (8, Value::Pos(p)) => self
+                        .falling
+                        .update(i, |f| f.start_pos = BlockPos::new(p[0], p[1], p[2])),
+                    _ => {}
                 }
             } else if let Some(c) = self.crystals.iter_mut().find(|c| c.id == id) {
                 // EndCrystal.DATA_BEAM_TARGET and DATA_SHOW_BOTTOM.
