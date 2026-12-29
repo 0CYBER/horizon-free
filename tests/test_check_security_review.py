@@ -47,9 +47,12 @@ class ScopedReviewTests(unittest.TestCase):
                               capture_output=True, text=True).stdout
 
     def commit_record(self, document=None, path="docs/security-reviews/new.json"):
+        return self.commit_json(path, json.dumps(self.record if document is None else document))
+
+    def commit_json(self, path, data):
         record = self.root / path
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps(self.record if document is None else document), encoding="utf-8")
+        record.write_text(data, encoding="utf-8")
         self.git("add", path)
         self.git("commit", "-qm", "record fixture")
         return self.git("rev-parse", "HEAD").strip()
@@ -86,6 +89,21 @@ class ScopedReviewTests(unittest.TestCase):
         result = self.cli("--base", self.commit)
         self.assertEqual(result.returncode, 1)
         self.assertIn("SHA-256 differs", result.stderr)
+
+    def test_duplicate_keys_fail_for_explicit_and_committed_records(self):
+        path = "docs/security-reviews/new.json"
+        for key, extra, args in (
+            ("schema_version", '"schema_version": 999', (path,)),
+            ("independent_human_review", '"independent_human_review": true', ("--base", self.commit)),
+            ("question", r'"quest\u0069on": "Another question"', ("--all",)),
+        ):
+            with self.subTest(key=key):
+                # The last value is valid, so silently keeping it would accept the record.
+                self.commit_json(path, json.dumps(self.record).replace(f'"{key}":', f'{extra}, "{key}":'))
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("duplicate key", result.stderr)
+                self.assertIn(key, result.stderr)
 
     def test_changed_candidate_source_bytes_or_mode_fail(self):
         self.commit_record()

@@ -20,6 +20,19 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORDS = "docs/security-reviews/"
 
 
+def parse_record(path, data):
+    """Reject ambiguous fields in every object before validating the record."""
+    def unique_keys(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(f"{path}: duplicate key {key!r}")
+            obj[key] = value
+        return obj
+
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_keys)
+
+
 def fields(value, expected, where):
     if not isinstance(value, dict) or set(value) != set(expected.split()):
         raise ValueError(f"{where}: expected fields {expected}")
@@ -140,7 +153,7 @@ def check_committed(root, base=None, against="HEAD", worktree=False):
     paths = [name.decode("utf-8") for name in names.split(b"\0") if name.endswith(b".json")]
     for path in paths:
         _, data = source(root, target, path)
-        document = json.loads(data.decode("utf-8"))
+        document = parse_record(path, data)
         count = verify(document, root, against=target if base is not None else None)
         if worktree and git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--",
                             *(entry["path"] for entry in document["files"])):
@@ -172,7 +185,7 @@ def main(argv=None):
             check_committed(ROOT, args.base, args.against or "HEAD", args.worktree)
             return 0
         for record in args.records:
-            count = verify(json.loads(record.read_text(encoding="utf-8")), against=args.against)
+            count = verify(parse_record(record, record.read_bytes()), against=args.against)
             print(f"{record}: {count} scoped record(s) match source; whole-file security remains pending")
     except (OSError, ValueError, TypeError) as error:
         print(f"security review: {error}", file=sys.stderr)
