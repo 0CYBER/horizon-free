@@ -98,6 +98,7 @@ pub mod raider;
 pub mod random_textures;
 pub mod ravager;
 pub mod render;
+pub mod renderer_facts;
 pub mod riders;
 pub mod seen_grid;
 pub mod sheep_dye;

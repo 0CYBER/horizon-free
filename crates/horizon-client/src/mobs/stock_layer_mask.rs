@@ -159,6 +159,7 @@ pub const fn supported_for_species(species: Species) -> StockLayerMask {
         Species::Zombie
         | Species::Husk
         | Species::Drowned
+        | Species::Frostbite
         | Species::ZombieVillager
         | Species::Skeleton
         | Species::Stray
@@ -243,6 +244,34 @@ mod tests {
         }
         assert_eq!(seen, StockLayerMask::ALL);
         assert_eq!(seen.to_vec(), ALL_STOCK_LAYERS);
+    }
+
+    #[test]
+    fn the_wings_and_head_bits_follow_the_renderer_tables() {
+        use super::super::renderer_facts::{has_wings_layer, head_transforms};
+        for def in super::super::species::ALL {
+            let species = def.species;
+            let mask = supported_for_species(species);
+            assert_eq!(
+                mask.contains(StockLayer::Wings),
+                has_wings_layer(species),
+                "{species:?}: the mask's Wings bit and the wings table disagree"
+            );
+            // The mannequin's head layer is the player renderer's, which the mask names
+            // without a table entry.
+            if species != Species::Mannequin {
+                assert_eq!(
+                    mask.contains(StockLayer::CustomHead),
+                    head_transforms(species).is_some(),
+                    "{species:?}: the mask's CustomHead bit and the head transforms table disagree"
+                );
+            }
+            assert!(
+                !mask.contains(StockLayer::HeldItem(Hand::Off))
+                    || mask.contains(StockLayer::HeldItem(Hand::Main)),
+                "{species:?}: an off-hand item without a main-hand one"
+            );
+        }
     }
 
     #[test]

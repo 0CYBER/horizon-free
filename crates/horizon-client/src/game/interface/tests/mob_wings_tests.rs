@@ -53,6 +53,7 @@ fn humanoid_mobs_draw_the_elytra_they_wear() {
         "minecraft:zombie",
         "minecraft:husk",
         "minecraft:drowned",
+        "minecraft:frostbite",
         "minecraft:zombie_villager",
         "minecraft:skeleton",
         "minecraft:stray",

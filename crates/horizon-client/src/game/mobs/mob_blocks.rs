@@ -2,6 +2,7 @@
 //! block state an enderman holds (`CarriedBlockLayer`). Also the block
 //! models mobs wear (`SnowGolemHeadLayer`, `MushroomCowMushroomLayer`).
 use super::Game;
+use horizon_client::mobs::renderer_facts::head_transforms;
 use horizon_client::{
     items::ItemStack,
     mesher::Vertex,
@@ -89,41 +90,23 @@ impl HeadTransforms {
 }
 
 /// The `CustomHeadLayer.Transforms` the mob's renderer adds its head layer with, or `None` for a
-/// renderer with no `CustomHeadLayer`: in 26.3 only `HumanoidMobRenderer` (zombies, skeletons,
-/// piglins and their kin), `IllagerRenderer`, `VillagerRenderer`, `WanderingTraderRenderer`,
-/// `CopperGolemRenderer`, `SulfurCubeRenderer` and `AvatarRenderer` add one (`ArmorStandRenderer`
-/// too, drawn in `armor_stands.rs`). A creeper, pig, enderman, witch or giant draws nothing in its
-/// head slot.
+/// renderer with no `CustomHeadLayer`: in 26.4.1 only `HumanoidMobRenderer` (zombies, the frostbite,
+/// skeletons, piglins and their kin), `IllagerRenderer`, `VillagerRenderer`, `WanderingTraderRenderer`,
+/// `CopperGolemRenderer` and `SulfurCubeRenderer` add one, `ArmorStandRenderer` and `AvatarRenderer`
+/// too (`renderer_facts::head_transforms` has the species' renderers; an avatar's head layer is
+/// `render::avatar`'s, and a stand's is drawn in `armor_stands.rs`). A creeper, pig, enderman, witch
+/// or giant draws nothing in its head slot.
 fn custom_head_transforms(mob: &Mob) -> Option<HeadTransforms> {
     if render::avatar(mob) {
         return Some(HeadTransforms::DEFAULT);
     }
-    Some(match mob.species() {
-        Species::Zombie
-        | Species::Husk
-        | Species::Drowned
-        | Species::Skeleton
-        | Species::Stray
-        | Species::Bogged
-        | Species::Parched
-        | Species::WitherSkeleton
-        | Species::Pillager
-        | Species::Vindicator
-        | Species::Evoker
-        | Species::Illusioner
-        | Species::WanderingTrader
-        | Species::CopperGolem => HeadTransforms::DEFAULT,
-        // `VillagerRenderer.CUSTOM_HEAD_TRANSFORMS`, which `ZombieVillagerRenderer` shares.
-        Species::Villager | Species::ZombieVillager => {
-            HeadTransforms::new(-0.117_187_5, -0.074_218_75, 1.0, 1.0)
-        }
-        // `PiglinRenderer.PIGLIN_CUSTOM_HEAD_TRANSFORMS`, which `ZombifiedPiglinRenderer` shares.
-        Species::Piglin | Species::PiglinBrute | Species::ZombifiedPiglin => {
-            HeadTransforms::new(0.0, 0.0, 1.001_953_1, 1.0)
-        }
-        // `SulfurCubeRenderer.CUSTOM_HEAD_TRANSFORMS`: a skull fills the cube.
-        Species::SulfurCube => HeadTransforms::new(0.0, 0.625, 0.842_105_27, 0.842_105_27),
-        _ => return None,
+    head_transforms(mob.species()).map(|t| {
+        HeadTransforms::new(
+            t.y_offset,
+            t.skull_y_offset,
+            t.horizontal_scale,
+            t.vertical_scale,
+        )
     })
 }
 

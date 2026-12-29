@@ -105,6 +105,7 @@ mod recipe_book_render_fixture;
 mod recipe_book_view_fixture;
 mod recipe_fixture;
 mod remote_attack_probe;
+mod renderer_facts_fixture;
 mod scene_collision_probe;
 mod scene_motion_probe;
 mod scoreboard_fixture;
@@ -234,6 +235,7 @@ probes! {
     recipe_book_view_fixture,
     recipe_fixture,
     remote_attack_probe,
+    renderer_facts_fixture,
     scene_collision_probe,
     scene_motion_probe,
     scoreboard_fixture,

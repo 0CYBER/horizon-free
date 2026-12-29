@@ -1367,22 +1367,7 @@ struct Wearer<'a> {
 /// `ZombieVillagerRenderer`, `PiglinRenderer` and `ZombifiedPiglinRenderer`.
 /// The illagers, villagers and other humanoid shapes draw no wings.
 fn has_wings_layer(species: horizon_client::mobs::Species) -> bool {
-    use horizon_client::mobs::Species;
-    matches!(
-        species,
-        Species::Zombie
-            | Species::Husk
-            | Species::Drowned
-            | Species::ZombieVillager
-            | Species::Skeleton
-            | Species::Stray
-            | Species::WitherSkeleton
-            | Species::Bogged
-            | Species::Parched
-            | Species::Piglin
-            | Species::PiglinBrute
-            | Species::ZombifiedPiglin
-    )
+    horizon_client::mobs::renderer_facts::has_wings_layer(species)
 }
 
 impl Game<'_> {
@@ -1418,7 +1403,7 @@ impl Game<'_> {
         };
         self.worn_wings_geometry(m, partial, chest, stack, wearer, base, light, out);
     }
-    /// `HumanoidMobRenderer` adds a `WingsLayer`: a zombie, husk, drowned,
+    /// `HumanoidMobRenderer` adds a `WingsLayer`: a zombie, husk, drowned, frostbite,
     /// zombie villager, skeleton, stray, wither skeleton, bogged, parched,
     /// piglin, piglin brute or zombified piglin draws the elytra its chest slot
     /// holds, on the baby elytra model while it is a baby. A mob never glides or

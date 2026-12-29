@@ -37,6 +37,7 @@ fn only_a_renderer_with_a_custom_head_layer_draws_the_head_slot() {
     super::native_entity_refs::tests::with_client_game(|game| {
         for kind in [
             "minecraft:zombie",
+            "minecraft:frostbite",
             "minecraft:skeleton",
             "minecraft:piglin",
             "minecraft:pillager",
