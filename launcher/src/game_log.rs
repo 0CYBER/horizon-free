@@ -414,10 +414,10 @@ pub fn fit(text: &str) -> &str {
     }
     while text.len() - start > MAX_BYTES {
         match text[start..].find('\n') {
-            Some(i) => start += i + 1,
-            // One line longer than the byte cap: keep its last MAX_BYTES,
-            // starting at the next character boundary.
-            None => {
+            Some(i) if start + i + 1 < text.len() => start += i + 1,
+            // One line longer than the byte cap (with or without a terminal newline):
+            // keep its last MAX_BYTES, starting at the next character boundary.
+            _ => {
                 start = text.len() - MAX_BYTES;
                 while !text.is_char_boundary(start) {
                     start += 1;

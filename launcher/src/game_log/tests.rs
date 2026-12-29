@@ -245,6 +245,9 @@ fn a_long_log_sends_its_end() {
     assert_eq!(sent.lines().count(), MAX_LINES);
     assert!(sent.starts_with("line 5000\n") && sent.ends_with("line 29999\n"));
     assert_eq!(fit("short\n"), "short\n");
+    // Prefer the last complete line over a partial tail of an earlier huge line.
+    let log = format!("{}\nlast complete line\r\n", "x".repeat(MAX_BYTES));
+    assert_eq!(fit(&log), "last complete line\r\n");
 }
 
 #[test]
@@ -257,6 +260,30 @@ fn a_single_huge_line_still_sends_its_end() {
     let text = "€".repeat(4_000_000);
     let sent = fit(&text);
     assert_eq!(sent.len(), MAX_BYTES - 1, "cut at the next char boundary");
+}
+
+#[test]
+fn a_huge_final_line_with_newline_still_sends_its_end() {
+    // A terminal line ending belongs to that line, rather than a following empty line.
+    let text = format!("{}end\n", "x".repeat(11 << 20));
+    let sent = fit(&text);
+    assert_eq!(sent.len(), MAX_BYTES);
+    assert!(sent == &text[text.len() - MAX_BYTES..]);
+
+    let text = format!("earlier line\r\n{}end\r\n", "x".repeat(11 << 20));
+    let sent = fit(&text);
+    assert_eq!(sent.len(), MAX_BYTES);
+    assert!(sent == &text[text.len() - MAX_BYTES..]);
+}
+
+#[test]
+fn a_huge_final_unicode_line_with_newline_keeps_whole_characters() {
+    // 12,000,002 bytes: the byte cap starts one byte into a 3-byte character.
+    let text = format!("{}x\n", "\u{20ac}".repeat(4_000_000));
+    let sent = fit(&text);
+    assert_eq!(sent.len(), MAX_BYTES - 2);
+    let expected = format!("{}x\n", "\u{20ac}".repeat((MAX_BYTES - 4) / 3));
+    assert!(sent == expected);
 }
 
 #[test]
