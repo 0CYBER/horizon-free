@@ -780,14 +780,7 @@ impl Game<'_> {
         lights: (glam::Vec3, glam::Vec3),
         out: &mut Vec<Vertex>,
     ) {
-        let mut sink = WorldSink {
-            out,
-            light: item_hdr_light_level(hdr_light, light),
-            lights: (hdr_light == 0).then_some(lights),
-            glint: self.glint(),
-            tier: hdr_tier,
-            core: self.gui.atlas.core_models(),
-        };
+        let mut sink = self.item_world_sink((hdr_tier, hdr_light), light, lights, out);
         state.submit(
             &self.pack.item_renderer,
             &self.gui.atlas.sprites,
@@ -795,6 +788,22 @@ impl Game<'_> {
             pose,
             &mut sink,
         );
+    }
+    pub(super) fn item_world_sink<'a>(
+        &self,
+        (hdr_tier, hdr_light): (u8, u8),
+        light: u32,
+        lights: (glam::Vec3, glam::Vec3),
+        out: &'a mut Vec<Vertex>,
+    ) -> WorldSink<'a> {
+        WorldSink {
+            out,
+            light: item_hdr_light_level(hdr_light, light),
+            lights: (hdr_light == 0).then_some(lights),
+            glint: self.glint(),
+            tier: hdr_tier,
+            core: self.gui.atlas.core_models(),
+        }
     }
     /// [`Self::submit_item_world`] without the level's diffuse shading.
     pub(super) fn submit_item_unlit(

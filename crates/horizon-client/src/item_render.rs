@@ -8,6 +8,8 @@
 //! into entity vertices with the level's lighting.
 use horizon_assets::resource_source::{ResourceRoot, ResourceSource};
 pub mod cit;
+mod display;
+pub use display::ItemDisplayFrame;
 #[cfg(test)]
 mod core_tag_tests;
 mod glint_atlas;
@@ -86,7 +88,7 @@ pub struct ItemQuad {
     pub entity_sprite: Option<[f32; 2]>,
 }
 /// `TextureTransform.setupGlintTexturing`'s inputs.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glint {
     /// `options.glintSpeed` (vanilla default 0.5).
     pub speed: f32,

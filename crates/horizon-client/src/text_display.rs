@@ -418,7 +418,8 @@ impl Lines {
 
 /// Local geometry, independent of the display's interpolated world pose.
 pub struct CachedQuads {
-    key: (Arc<Text>, i32, i32, i8, u8, u32, u64, u64, bool),
+    layout_key: (Arc<Text>, i32, u64, u64, bool),
+    paint_key: (i32, i8, u8, u32),
     /// Drawn differently every frame: obfuscated (`§k`) glyphs, legacy codes
     /// included, or an inline object (a head whose skin arrives later).
     animated: bool,
@@ -430,60 +431,85 @@ pub struct CachedQuads {
 }
 
 impl CachedQuads {
+    fn same_layout(&self, d: &TextDisplayData, epoch: u64, revision: u64) -> bool {
+        let (text, width, font, atlas, bidi) = &self.layout_key;
+        *width == d.line_width
+            && *font == epoch
+            && *atlas == revision
+            && *bidi == crate::lang::bidirectional()
+            && text == &d.text
+    }
+
+    fn same_paint(&self, d: &TextDisplayData, background: u32) -> bool {
+        !self.animated && self.paint_key == (d.background, d.opacity, d.flags, background)
+    }
+
     pub fn matches(&self, d: &TextDisplayData, background: u32, epoch: u64, revision: u64) -> bool {
-        !self.animated
-            && self.key
-                == (
-                    d.text.clone(),
-                    d.line_width,
-                    d.background,
-                    d.opacity,
-                    d.flags,
-                    background,
-                    epoch,
-                    revision,
-                    crate::lang::bidirectional(),
-                )
+        self.same_paint(d, background) && self.same_layout(d, epoch, revision)
+    }
+
+    /// `TextDisplay.clientDisplayCache` keeps the wrapped lines. Obfuscation draws
+    /// new glyphs each frame, but `Font.split` measures the original characters.
+    /// Fading text and inline objects also repaint without changing the wrap.
+    pub fn refresh(&mut self, atlas: &crate::hud::HudAtlas, d: &TextDisplayData, background: u32) {
+        if !self.same_layout(d, atlas.font.epoch(), atlas.revision) {
+            *self = Self::new(atlas, d, background);
+        } else if !self.same_paint(d, background) {
+            self.batch.reset(
+                [1, 1],
+                crate::hud::GuiScale {
+                    requested: 0,
+                    unicode: false,
+                },
+            );
+            self.paint(atlas, d, background);
+        }
     }
 
     pub fn new(atlas: &crate::hud::HudAtlas, d: &TextDisplayData, background: u32) -> Self {
         let lines = Lines::split(&atlas.font, &d.text, d.line_width);
-        let mut batch = crate::hud::HudBatch::scratch([1, 1]);
-        let behind = draw(&mut batch, atlas, d, &lines, background);
-        // `canRenderAsSolid` looks at the text's colour alone: a translucent shadow stays with it.
-        let opaque = d.opacity as u8 == u8::MAX;
-        let solid = if opaque { behind } else { batch.vertices.len() };
-        let mut lo = glam::Vec3::splat(f32::INFINITY);
-        let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
-        for v in &batch.vertices {
-            let p = glam::Vec3::new(v.pos[0], v.pos[1], v.depth);
-            lo = lo.min(p);
-            hi = hi.max(p);
-        }
         let animated = d
             .text
             .resolved()
             .spans
             .iter()
             .any(|s| s.style.obfuscated == Some(true) || s.style.inline_object.is_some());
-        Self {
-            key: (
+        let mut cached = Self {
+            layout_key: (
                 d.text.clone(),
                 d.line_width,
-                d.background,
-                d.opacity,
-                d.flags,
-                background,
                 atlas.font.epoch(),
                 atlas.revision,
                 crate::lang::bidirectional(),
             ),
+            paint_key: Default::default(),
             animated,
             lines,
-            batch,
-            solid,
-            bounds: (lo, hi),
+            batch: crate::hud::HudBatch::scratch([1, 1]),
+            solid: 0,
+            bounds: Default::default(),
+        };
+        cached.paint(atlas, d, background);
+        cached
+    }
+
+    fn paint(&mut self, atlas: &crate::hud::HudAtlas, d: &TextDisplayData, background: u32) {
+        self.paint_key = (d.background, d.opacity, d.flags, background);
+        let behind = draw(&mut self.batch, atlas, d, &self.lines, background);
+        // `canRenderAsSolid` looks at the text's colour alone: a translucent shadow stays with it.
+        self.solid = if d.opacity as u8 == u8::MAX {
+            behind
+        } else {
+            self.batch.vertices.len()
+        };
+        let mut lo = glam::Vec3::splat(f32::INFINITY);
+        let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
+        for v in &self.batch.vertices {
+            let p = glam::Vec3::new(v.pos[0], v.pos[1], v.depth);
+            lo = lo.min(p);
+            hi = hi.max(p);
         }
+        self.bounds = (lo, hi);
     }
 
     /// `SubmitNodeCollection.submitTextPart`: what blends (the background, and the lines of a
