@@ -1,1 +1,3 @@
 horizon-client game::shader_packs::entity_bodies_reach_the_pack_in_level_insertion_order lib daily resources
+horizon-client game::shader_packs::joined_bodies_tests::declared_and_living_bodies_share_the_owners_draw_order lib daily child-process
+horizon-client game::shader_packs::joined_bodies_tests::tracked_bodies_keep_spawn_order_until_destroyed lib daily child-process

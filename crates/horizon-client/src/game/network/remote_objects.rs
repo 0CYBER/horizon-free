@@ -627,6 +627,16 @@ impl Game<'_> {
     }
 
     pub(super) fn remove_remote_object(&mut self, id: u32) {
+        self.remove_remote_vanilla_object(id);
+        let rows = &mut self.resident_entities.general.rows;
+        if !rows.is_empty() {
+            rows.retain(|row| row.id != id);
+        }
+    }
+
+    /// The packet path filters the resident general rows once for the whole
+    /// batch; a single object replacement above must still retire its old row.
+    pub(super) fn remove_remote_vanilla_object(&mut self, id: u32) {
         self.text_displays.remove(&(id as i32));
         self.interactions.remove(&(id as i32));
         self.ominous_spawners.retain(|s| s.id != id);
@@ -649,10 +659,6 @@ impl Game<'_> {
         self.item_frames.retain(|f| f.id != id);
         self.paintings.retain(|p| p.id != id);
         self.bolts.retain(|b| b.id != id);
-        self.resident_entities
-            .general
-            .rows
-            .retain(|row| row.id != id);
     }
 }
 

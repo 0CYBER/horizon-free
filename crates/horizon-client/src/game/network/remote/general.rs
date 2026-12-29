@@ -4,17 +4,16 @@
 //! `Spawn`, is recorded in `Remote::entities` so vanilla id-keyed movement,
 //! velocity, teleport and removal packets apply, and becomes shown only once
 //! both its spawn and its first `replace = true` attachment snapshot have
-//! arrived (in either order). No mod code runs on the client.
+//! arrived (in either order). The spawn, not the snapshot, sets its draw order.
 use super::*;
 use horizon_client::fast_hash::{FxHashMap, FxHashSet};
+use horizon_client::join_seq::{JoinList, JoinSeq};
 use horizon_protocol::general_entity::{self, Message, Spawn};
 
 /// One general entity row tracked by the client.
-///
-/// The snapshot-gated pose and type slot are read by stage 5b's renderer handoff.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::game) struct RemoteGeneralEntity {
+    join: JoinSeq,
     pub id: i32,
     pub uuid: u128,
     pub type_slot: usize,
@@ -33,10 +32,15 @@ pub(in crate::game) struct RemoteGeneralEntity {
     pub ready: bool,
 }
 
+horizon_client::impl_joined!(RemoteGeneralEntity);
+
 /// All general entity rows currently tracked by the client connection.
 #[derive(Default)]
 pub(in crate::game) struct RemoteGeneralEntities {
-    rows: FxHashMap<i32, RemoteGeneralEntity>,
+    // Keep the interpolated poses in ClientLevel insertion order. Packet lookups
+    // use stable stamps, so removal need not renumber the remaining entities.
+    rows: JoinList<RemoteGeneralEntity>,
+    by_id: FxHashMap<i32, JoinSeq>,
     /// Entity ids whose first `replace = true` attachment snapshot arrived
     /// before their `horizon:general_entity` `Spawn`.
     pending_snapshots: FxHashSet<i32>,
@@ -45,30 +49,42 @@ pub(in crate::game) struct RemoteGeneralEntities {
 }
 
 impl RemoteGeneralEntities {
+    pub(in crate::game) fn joined(&self) -> &[RemoteGeneralEntity] {
+        &self.rows
+    }
+
+    fn index(&self, id: i32) -> Option<usize> {
+        self.rows.locate(*self.by_id.get(&id)?)
+    }
+
+    fn get_mut(&mut self, id: i32) -> Option<&mut RemoteGeneralEntity> {
+        let index = self.index(id)?;
+        Some(&mut self.rows[index])
+    }
+
     /// Whether `id` is present in the table (whether or not its first
     /// attachment snapshot has arrived yet).
     #[cfg(test)]
     pub(in crate::game) fn contains(&self, id: i32) -> bool {
-        self.rows.contains_key(&id)
+        self.by_id.contains_key(&id)
     }
 
     /// The row for `id` if it is shown (both spawn and first attachment
     /// snapshot have arrived).
-    #[allow(dead_code)]
     pub(in crate::game) fn shown(&self, id: i32) -> Option<&RemoteGeneralEntity> {
-        self.rows.get(&id).filter(|row| row.ready)
+        let row = &self.rows[self.index(id)?];
+        row.ready.then_some(row)
     }
 
     /// All shown rows (those whose spawn and first attachment snapshot have
     /// both arrived).
-    #[allow(dead_code)]
     pub(in crate::game) fn shown_iter(&self) -> impl Iterator<Item = &RemoteGeneralEntity> {
-        self.rows.values().filter(|row| row.ready)
+        self.rows.iter().filter(|row| row.ready)
     }
 
     /// Record that a `replace = true` attachment snapshot arrived for entity `id`.
     pub(in crate::game) fn note_attachment_snapshot(&mut self, id: i32) {
-        if let Some(row) = self.rows.get_mut(&id) {
+        if let Some(row) = self.get_mut(id) {
             row.ready = true;
         } else {
             self.pending_snapshots.insert(id);
@@ -79,7 +95,7 @@ impl RemoteGeneralEntities {
     /// `false` (logging once) if the id is already occupied or the type key is
     /// not in the client's frozen catalog.
     pub(in crate::game) fn spawn(&mut self, spawn: Spawn, id_occupied: bool) -> bool {
-        if id_occupied || self.rows.contains_key(&spawn.id) {
+        if id_occupied || self.by_id.contains_key(&spawn.id) {
             if self.warned_duplicate_ids.insert(spawn.id) {
                 log::warn!(
                     "Horizon: ignoring duplicate general entity id {} ({})",
@@ -99,31 +115,31 @@ impl RemoteGeneralEntities {
             return false;
         };
         let ready = self.pending_snapshots.remove(&spawn.id);
-        self.rows.insert(
-            spawn.id,
-            RemoteGeneralEntity {
-                id: spawn.id,
-                uuid: spawn.uuid,
-                type_slot,
-                kind: spawn.kind,
-                position: spawn.position,
-                previous_position: spawn.position,
-                yaw: spawn.yaw,
-                pitch: spawn.pitch,
-                previous_yaw: spawn.yaw,
-                previous_pitch: spawn.pitch,
-                velocity: spawn.velocity,
-                on_ground: false,
-                pickable: None,
-                ready,
-            },
-        );
+        let join = JoinSeq::next();
+        self.by_id.insert(spawn.id, join);
+        self.rows.push(RemoteGeneralEntity {
+            join,
+            id: spawn.id,
+            uuid: spawn.uuid,
+            type_slot,
+            kind: spawn.kind,
+            position: spawn.position,
+            previous_position: spawn.position,
+            yaw: spawn.yaw,
+            pitch: spawn.pitch,
+            previous_yaw: spawn.yaw,
+            previous_pitch: spawn.pitch,
+            velocity: spawn.velocity,
+            on_ground: false,
+            pickable: None,
+            ready,
+        });
         true
     }
 
     /// Update the row's velocity from `SetEntityMotion`.
     pub(in crate::game) fn set_motion(&mut self, id: i32, velocity: [f64; 3]) -> bool {
-        let Some(row) = self.rows.get_mut(&id) else {
+        let Some(row) = self.get_mut(id) else {
             return false;
         };
         row.velocity = velocity;
@@ -132,14 +148,14 @@ impl RemoteGeneralEntities {
 
     /// Update the row's crosshair-pickable override from `SetEntityData`.
     pub(in crate::game) fn set_pickable(&mut self, id: i32, pickable: bool) {
-        if let Some(row) = self.rows.get_mut(&id) {
+        if let Some(row) = self.get_mut(id) {
             row.pickable = Some(pickable);
         }
     }
 
     /// Update the row's `on_ground` flag from a move/sync/teleport packet.
     pub(in crate::game) fn set_on_ground(&mut self, id: i32, on_ground: bool) {
-        if let Some(row) = self.rows.get_mut(&id) {
+        if let Some(row) = self.get_mut(id) {
             row.on_ground = on_ground;
         }
     }
@@ -147,12 +163,37 @@ impl RemoteGeneralEntities {
     /// Remove a row when `RemoveEntities` drops it or `AddEntity` reuses its id.
     pub(in crate::game) fn remove(&mut self, id: i32) -> bool {
         self.pending_snapshots.remove(&id);
-        self.rows.remove(&id).is_some()
+        let Some(join) = self.by_id.remove(&id) else {
+            return false;
+        };
+        let index = self.rows.locate(join).expect("tracked general entity");
+        self.rows.remove(index);
+        true
+    }
+
+    /// Drop a packet's ids from the index first, then compact the join list
+    /// once. In particular, a chunk unload need not shift one tail per row.
+    pub(in crate::game) fn remove_all(&mut self, ids: &[i32]) {
+        if self.rows.is_empty() && self.pending_snapshots.is_empty() {
+            return;
+        }
+        if let [id] = ids {
+            self.remove(*id);
+            return;
+        }
+        for id in ids {
+            self.pending_snapshots.remove(id);
+            self.by_id.remove(id);
+        }
+        if self.rows.len() != self.by_id.len() {
+            self.rows.retain(|row| self.by_id.contains_key(&row.id));
+        }
     }
 
     /// Clear all rows on world change, login, or reconfiguration.
     pub(in crate::game) fn clear(&mut self) {
         self.rows.clear();
+        self.by_id.clear();
         self.pending_snapshots.clear();
         self.warned_unknown_keys.clear();
         self.warned_duplicate_ids.clear();
@@ -161,7 +202,7 @@ impl RemoteGeneralEntities {
     /// Advance one client tick: snapshot the previous pose for partial-tick
     /// rendering, then step the 3-step non-living interpolation (`lerps`).
     pub(in crate::game) fn tick(&mut self, lerps: &mut HashMap<i32, Lerp>) {
-        for row in self.rows.values_mut() {
+        for row in &mut self.rows {
             row.previous_position = row.position;
             row.previous_yaw = row.yaw;
             row.previous_pitch = row.pitch;
@@ -383,6 +424,42 @@ mod tests {
                 send(game, next);
                 assert!(game.remote.as_ref().unwrap().general_entities.contains(8));
             });
+        });
+    }
+
+    #[test]
+    fn a_batch_despawn_keeps_survivors_in_motion_and_retires_early_snapshots() {
+        with_declared_type("widget", || {
+            let mut table = RemoteGeneralEntities::default();
+            let spawn = |id| spawn_msg(id, "testmod:widget", [0.0, 64.0, 0.0]);
+            for id in [33, 4, 91, 9, 47] {
+                assert!(table.spawn(spawn(id), false));
+                table.note_attachment_snapshot(id);
+            }
+            table.note_attachment_snapshot(6);
+            let mut lerps = HashMap::from([(
+                91,
+                Lerp {
+                    target: [6.0, 64.0, 0.0],
+                    rotation: None,
+                    steps: 3,
+                },
+            )]);
+            table.tick(&mut lerps);
+            table.remove_all(&[9, 6, 4]);
+            table.tick(&mut lerps);
+            let survivor = table.shown(91).unwrap();
+            assert_eq!(survivor.previous_position[0], 2.0);
+            assert_eq!(survivor.position[0], 4.0);
+            for id in [6, 4] {
+                assert!(table.spawn(spawn(id), false));
+                assert!(table.shown(id).is_none());
+                table.note_attachment_snapshot(id);
+            }
+            assert_eq!(
+                table.shown_iter().map(|row| row.id).collect::<Vec<_>>(),
+                [33, 91, 47, 6, 4]
+            );
         });
     }
 

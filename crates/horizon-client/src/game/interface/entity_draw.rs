@@ -2,7 +2,7 @@
 //! (the linked `EntityLookup`); `LevelRenderer.submitEntities` consumes that order
 //! before block entities. This is submission order, not a sort of the GPU batches.
 
-use super::{Game, Vertex, frames};
+use super::{Game, Vertex, frames, native_entity_renderers::GeneralBody};
 use horizon_client::join_seq::{JoinSeq, Joined};
 
 #[derive(Default)]
@@ -132,12 +132,31 @@ impl Game<'_> {
             // Mob setup also resets the visible counter on frames with no mobs.
             let mobs = self.mob_geometry(camera, alpha);
             let bobber = std::cell::LazyCell::new(|| self.fishing_geometry(camera, alpha));
+            // A declared body can be resident (including AddEntity) or paired by
+            // Horizon's general-entity payload. Neither stream is ordered by id.
+            let (resident, tracked) = if super::native_entity_renderers::any_general_renderer() {
+                (
+                    &self.resident_entities.general.rows[..],
+                    self.remote
+                        .as_ref()
+                        .map_or(&[][..], |r| r.general_entities.joined()),
+                )
+            } else {
+                (&[][..], &[][..])
+            };
+            let general = std::cell::LazyCell::new(|| self.general_entity_geometry(camera, alpha));
             let post = |out: &mut Vec<Vertex>| self.mod_entity_post(camera, out);
             let post =
                 super::native_thing_draw::post_listened().then_some(&post as &dyn Fn(&mut Vec<_>));
             self.submit_runs(
                 [
                     &mut family(post, &self.mobs, || mobs),
+                    &mut family(post, resident, || {
+                        |row, out| general(GeneralBody::Resident(row), out)
+                    }),
+                    &mut family(post, tracked, || {
+                        |row, out| general(GeneralBody::Tracked(row), out)
+                    }),
                     &mut family(post, self.player_model.as_slice(), || {
                         |_, out| self.own_geometry(camera, view, out)
                     }),

@@ -12,6 +12,9 @@ impl Game<'_> {
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         let removed: horizon_client::fast_hash::FxHashSet<u32> =
             ids.iter().map(|&id| id as u32).collect();
+        if let Some(remote) = &mut self.remote {
+            remote.general_entities.remove_all(ids);
+        }
         let mut vehicles = horizon_client::fast_hash::FxHashSet::default();
         let mut include = |id| {
             if removed.contains(&id) {
@@ -71,7 +74,7 @@ impl Game<'_> {
             // Before the crystals go: the dragon's beam index follows them.
             self.remove_remote_dragon(id);
             self.crystals.retain(|c| c.id != id as u32);
-            self.remove_remote_object(id as u32);
+            self.remove_remote_vanilla_object(id as u32);
             self.remove_remote_small_projectiles(id as u32);
             self.persist.uuids.remove(&(id as u32));
             if let Some(r) = self.remote.as_mut() {
@@ -98,6 +101,10 @@ impl Game<'_> {
                 ids.first().is_none_or(|&removed| id != removed as u32)
             }
         };
+        let rows = &mut self.resident_entities.general.rows;
+        if !rows.is_empty() {
+            rows.retain(|row| keep(row.id));
+        }
         self.mobs.retain(|m| keep(m.id));
         self.orbs.retain(|o| keep(o.id));
         self.dropped.retain(|d| keep(d.id));

@@ -688,7 +688,6 @@ impl Game<'_> {
                         r.level_player_names.remove(&id);
                         r.level_player_textures.remove(&id);
                         r.attachments.remove(&Holder::Entity(id as u32));
-                        r.general_entities.remove(id);
                     }
                 }
                 self.remove_entities(&p.ids);

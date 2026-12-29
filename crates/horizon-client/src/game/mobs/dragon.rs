@@ -5768,6 +5768,13 @@ impl Game<'_> {
         let _ = self.activate_exit_portal();
         self.fight.dirty = true;
     }
+    /// Run the healing-beam search without waiting for a random tick.
+    #[cfg(test)]
+    pub(super) fn choose_test_healing_crystal(&mut self) {
+        let at = self.dragon.as_ref().unwrap().position;
+        self.dragon.as_mut().unwrap().nearest_crystal = self.nearest_crystal_to(at);
+    }
+
     /// `EnderDragon.checkCrystals`' search: the nearest crystal whose box
     /// meets the dragon's box grown by 32.
     fn nearest_crystal_to(&self, p: Vec3) -> Option<horizon_client::join_seq::JoinSeq> {

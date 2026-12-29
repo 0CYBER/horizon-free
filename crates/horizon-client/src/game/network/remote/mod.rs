@@ -11,7 +11,7 @@ use selector_metadata::hurt_sound_for;
 mod attack_target;
 mod break_prediction;
 mod fall_sound;
-mod general;
+pub(super) mod general;
 mod interaction_actions;
 mod interaction_prediction;
 mod level_format;

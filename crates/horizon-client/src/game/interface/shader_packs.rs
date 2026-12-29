@@ -550,6 +550,10 @@ mod tag_source_tests {
         assert_eq!(ids.entities.id("minecraft:cow"), Some(4));
     }
 }
+#[cfg(test)]
+#[path = "tests/joined_bodies_tests.rs"]
+mod joined_bodies_tests;
+
 #[test]
 #[ignore = "daily"]
 fn entity_bodies_reach_the_pack_in_level_insertion_order() {
