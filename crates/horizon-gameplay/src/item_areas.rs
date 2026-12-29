@@ -69,6 +69,7 @@ impl ItemAreas {
         let all = ItemScan {
             near: None,
             passed: 0,
+            shift: 0,
             len: items.len(),
         };
         if !self.may_meet(items, next_entity, area) {
@@ -135,10 +136,12 @@ impl ItemAreas {
 /// meet. Told of each item the walk removes, it keeps up; if the list changes
 /// any other way (an item joins), the walk tests every item from there on.
 pub struct ItemScan {
-    /// The items in the cells the reach meets, by index; `None`: every item.
+    /// Original indices in the cells the reach meets. `None` visits every item.
     near: Option<Vec<usize>>,
     /// The first of `near` not yet passed.
     passed: usize,
+    /// Each earlier removal moves all remaining candidates left by one.
+    shift: usize,
     /// The list's length as the walk knows it.
     len: usize,
 }
@@ -156,19 +159,28 @@ impl ItemScan {
         let Some(near) = &self.near else {
             return j;
         };
-        while near.get(self.passed).is_some_and(|&i| i < j) {
+        while let Some(&original) = near.get(self.passed) {
+            let index = original - self.shift;
+            if index >= j {
+                return index;
+            }
             self.passed += 1;
         }
-        near.get(self.passed).copied().unwrap_or(len).max(j)
+        len.max(j)
     }
     /// The walk removed item `j`: the items after it moved down one.
     pub fn removed(&mut self, j: usize) {
-        self.len -= 1;
-        if let Some(near) = &mut self.near {
-            for i in near.iter_mut().filter(|i| **i > j) {
-                *i -= 1;
-            }
+        let Some(near) = &self.near else {
+            return;
+        };
+        // A removal elsewhere may shift only some of the remaining candidates.
+        if near.get(self.passed).is_none_or(|&i| i - self.shift != j) {
+            self.near = None;
+            return;
         }
+        self.passed += 1;
+        self.shift += 1;
+        self.len -= 1;
     }
 }
 
@@ -338,16 +350,53 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_pickups_keep_the_walk_in_order_across_distant_items() {
+        // The reach spans just one cell, and every item in that cell is in reach.
+        let mut items: Vec<_> = [2.0, 2.25, 30.0, 3.0, 2.5, 31.0, 2.75, 3.5]
+            .into_iter()
+            .map(|x| item_at(x, 3.0, 3.0))
+            .collect();
+        let area = Aabb::new(Vec3::new(1.0, 2.0, 2.0), Vec3::new(4.0, 4.0, 4.0));
+        let mut scan = ItemAreas::default().scan(&items, 1, area);
+        let mut j = 0;
+        loop {
+            let next = items[j..]
+                .iter()
+                .position(|e| area.intersects(e.bounds()))
+                .map_or(items.len(), |i| j + i);
+            assert_eq!(scan.next_from(j, items.len()), next);
+            let Some(e) = items.get(next) else {
+                break;
+            };
+            if e.position.x < 3.0 {
+                items.remove(next);
+                scan.removed(next);
+                j = next;
+            } else {
+                j = next + 1;
+            }
+        }
+    }
+
+    #[test]
     fn a_walk_tests_an_item_that_joins_during_it() {
-        let mut items = vec![item_at(1.0, 64.0, 1.0), item_at(40.0, 64.0, 1.0)];
-        let area = Aabb::new(Vec3::new(0.0, 63.0, 0.0), Vec3::new(3.0, 65.0, 2.0));
-        let mut cells = ItemAreas::default();
-        let mut scan = cells.scan(&items, 1, area);
-        assert_eq!(scan.next_from(0, items.len()), 0);
-        // One joins at the end, inside the reach, after the walk began.
-        items.push(item_at(2.0, 64.0, 1.0));
-        assert_eq!(scan.next_from(1, items.len()), 1);
-        assert_eq!(scan.next_from(2, items.len()), 2);
+        let area = Aabb::new(Vec3::new(0.5, 65.0, 0.5), Vec3::new(3.0, 67.0, 2.0));
+        for take in [false, true] {
+            let mut items = vec![item_at(1.0, 66.0, 1.0), item_at(40.0, 66.0, 1.0)];
+            let mut scan = ItemAreas::default().scan(&items, 1, area);
+            assert_eq!(scan.next_from(0, items.len()), 0);
+            // Equipping the first item can drop old equipment before the pickup finishes.
+            items.push(item_at(2.0, 66.0, 1.0));
+            let next = if take {
+                items.remove(0);
+                scan.removed(0);
+                0
+            } else {
+                1
+            };
+            assert_eq!(scan.next_from(next, items.len()), next);
+            assert_eq!(scan.next_from(next + 1, items.len()), next + 1);
+        }
     }
 
     #[test]
