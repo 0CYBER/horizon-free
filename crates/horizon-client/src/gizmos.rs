@@ -3,6 +3,8 @@
 //! debug renderers the F3 keys switch on: `ChunkBorderRenderer` (F3+G) and
 //! `EntityHitboxDebugRenderer` (F3+B).
 
+use horizon_hooks::look::Hitboxes;
+
 /// A line: world-space ends, ARGB colour, width in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {
@@ -18,6 +20,8 @@ pub struct Line {
 pub struct Gizmos {
     pub lines: Vec<Line>,
     pub on_top: Vec<Line>,
+    /// How [`Self::show_hitboxes`] draws: vanilla's until a crate above restyles it.
+    pub hitboxes: Hitboxes,
 }
 
 /// `CommonColors`.
@@ -361,14 +365,17 @@ impl Gizmos {
     /// eye slab of a living entity, every dragon part, the blue view arrow
     /// and, for a server entity, the yellow delta-movement arrow. The centre
     /// point (`Gizmos.point`) has no primitive in this line pipeline and is
-    /// skipped.
+    /// skipped. [`Self::hitboxes`] may leave out the eye slab and the view arrow, recolour the
+    /// client entity's box and thin the lines; the shapes are vanilla's in every style.
     pub fn show_hitboxes(&mut self, h: &HitboxView<'_>) {
+        let style = self.hitboxes;
+        let width = style.line_width();
         let main = if h.server_entity {
             SERVER_ENTITY
         } else {
-            WHITE
+            style.colour
         };
-        self.cuboid(h.min, h.max, main, STROKE_WIDTH);
+        self.cuboid(h.min, h.max, main, width);
         if let Some((riding, vehicle_width, entity_width)) = h.vehicle_slab {
             // Half the narrower width either side, 0.0625 high, `-256`.
             let half = f64::from(vehicle_width.min(entity_width) / 2.0);
@@ -376,41 +383,43 @@ impl Gizmos {
                 [riding[0] - half, riding[1], riding[2] - half],
                 [riding[0] + half, riding[1] + 0.0625, riding[2] + half],
                 YELLOW,
-                STROKE_WIDTH,
+                width,
             );
         }
-        if h.living {
+        if h.living && !style.hide_eye_line {
             let eye = h.min[1] + f64::from(h.eye_height);
             let d = 0.009999999776482582;
             self.cuboid(
                 [h.min[0], eye - d, h.min[2]],
                 [h.max[0], eye + d, h.max[2]],
                 RED,
-                STROKE_WIDTH,
+                width,
             );
         }
         for &(min, max) in h.dragon_parts {
-            self.cuboid(min, max, DRAGON_PART, STROKE_WIDTH);
+            self.cuboid(min, max, DRAGON_PART, width);
         }
-        let eye = [
-            h.position[0],
-            h.position[1] + f64::from(h.eye_height),
-            h.position[2],
-        ];
-        let v = view_vector(h.view.0, h.view.1);
-        let end = [
-            eye[0] + v[0] * 2.0,
-            eye[1] + v[1] * 2.0,
-            eye[2] + v[2] * 2.0,
-        ];
-        self.arrow(eye, end, BLUE, STROKE_WIDTH);
+        if !style.hide_look_line {
+            let eye = [
+                h.position[0],
+                h.position[1] + f64::from(h.eye_height),
+                h.position[2],
+            ];
+            let v = view_vector(h.view.0, h.view.1);
+            let end = [
+                eye[0] + v[0] * 2.0,
+                eye[1] + v[1] * 2.0,
+                eye[2] + v[2] * 2.0,
+            ];
+            self.arrow(eye, end, BLUE, width);
+        }
         if h.server_entity && h.delta_movement != [0.0; 3] {
             let end = [
                 h.position[0] + h.delta_movement[0],
                 h.position[1] + h.delta_movement[1],
                 h.position[2] + h.delta_movement[2],
             ];
-            self.arrow(h.position, end, YELLOW, STROKE_WIDTH);
+            self.arrow(h.position, end, YELLOW, width);
         }
     }
 }
@@ -668,6 +677,45 @@ mod tests {
         let mut g = Gizmos::default();
         g.hitbox([0.0, 0.0, 0.0], (0.25, 0.25), 0.2125, false, (0.0, 0.0));
         assert_eq!(g.lines.len(), 12 + 5);
+    }
+
+    #[test]
+    fn a_hitbox_style_only_drops_recolours_or_thins_vanillas_lines() {
+        let draw = |hitboxes: Hitboxes| {
+            let mut g = Gizmos {
+                hitboxes,
+                ..Default::default()
+            };
+            g.hitbox([0.5, 64.0, 0.5], (0.6, 1.8), 1.62, true, (0.0, 0.0));
+            assert!(g.on_top.is_empty(), "walls still hide it");
+            g.lines
+        };
+        let vanilla = draw(Hitboxes::default());
+        assert!(vanilla.iter().all(|l| l.width == 2.5));
+
+        let mut style = Hitboxes::default();
+        style.hide_eye_line = true;
+        assert_eq!(draw(style), [&vanilla[..12], &vanilla[24..]].concat());
+
+        let mut style = Hitboxes::default();
+        style.hide_look_line = true;
+        assert_eq!(draw(style), vanilla[..24]);
+
+        let mut style = Hitboxes::default();
+        style.colour = 0xFF40_FFFF;
+        style.width = 1.0;
+        let lines = draw(style);
+        assert!(lines[..12].iter().all(|l| l.color == 0xFF40_FFFF));
+        assert_eq!((lines[12].color, lines[24].color), (RED, BLUE));
+        assert!(lines.iter().all(|l| l.width == 1.0));
+        let ends = |lines: &[Line]| -> Vec<_> { lines.iter().map(|l| (l.start, l.end)).collect() };
+        assert_eq!(ends(&lines), ends(&vanilla));
+
+        // Nothing draws wider than vanilla, whatever a crate asks for.
+        for width in [10.0, -10.0, f32::NAN] {
+            style.width = width;
+            assert!(draw(style).iter().all(|l| l.width == 2.5), "{width}");
+        }
     }
 
     #[test]

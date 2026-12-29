@@ -1112,6 +1112,7 @@ impl Game<'_> {
             g.chunk_borders(block, min_y, min_y + self.world.layout().height() - 1);
         }
         if show_entity_hitboxes {
+            g.hitboxes = self.hitbox_look();
             let singleplayer_server = self.has_singleplayer_server();
             let show_local_server = show_local_server_entity_hitboxes();
             self.for_each_debug_hitbox(alpha, |_, _, part_of, shape| {
@@ -1540,7 +1541,7 @@ fn draw_dragon_part(gizmos: &mut Gizmos, [min, max]: [[f64; 3]; 2]) {
         min,
         max,
         horizon_client::gizmos::DRAGON_PART,
-        horizon_client::gizmos::STROKE_WIDTH,
+        gizmos.hitboxes.line_width(),
     );
 }
 

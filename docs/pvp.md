@@ -1,7 +1,8 @@
 # PvP & HUD
 
 Settings PvP players expect from a client, on **Options → Horizon Settings... → PvP & HUD...**. Every one is
-off by default: a fresh install looks exactly like vanilla 26.4.1, and turning one off restores vanilla.
+off by default (the hitbox options start at vanilla's look): a fresh install looks exactly like vanilla 26.4.1, and
+turning one off restores vanilla.
 
 ## Fair play
 
@@ -9,7 +10,8 @@ Nothing here tells the player more than vanilla does or plays for them, so the g
 that ban unfair clients. That rules out, on purpose: entities on the minimap, freelook, auto-clicking or any
 other automatic action, seeing through walls, and hitboxes beyond vanilla's F3+B. The HUD widgets read only
 what this client already has: they send no packet and ask the server nothing, so an anticheat sees nothing new.
-The reach widget measures your own last hit and never changes reach.
+The reach widget measures your own last hit and never changes reach. The hitbox options only restyle what F3+B
+already shows, and no line gets wider than vanilla's.
 Three options do see further than vanilla would at that moment, and some strict servers ban fog or light
 changes: clear water and clear lava (below), and a fixed time of day, whose sky light brightens a night.
 They are off by default; check a server's rules before turning them on there.
@@ -49,6 +51,21 @@ Each feature is built from what it visibly does, never from another client's or 
   vanilla's: `OverlayTexture`'s red over 30%.
 - The texel rides in the frame's uniforms (`colored_count.y`, 0 for vanilla's), so changing it costs nothing.
 - Shader packs keep vanilla's red (`pack_entities::entity_color`).
+
+## Hitboxes (default vanilla's)
+
+How the hitboxes F3+B shows are drawn. F3+B still turns them on and off, for the same entities, and walls hide them
+as before.
+
+- **Eye height line** (`hitboxEyeLine`, default on): the red line at a living entity's eyes.
+- **Look direction line** (`hitboxLookLine`, default on): the blue arrow along an entity's view.
+- **Line thickness** (`hitboxThickness`, in tenths of a pixel, 10 to 25, default 25): every line's width. Below 1
+  pixel a line has gaps. Vanilla's 2.5 is the most: a line is centred on the box's edge, so a wider one would show
+  past the hitbox and past a wall's corner. The engine holds that limit too (`look::Hitboxes::line_width`).
+- **Hitbox colour** (`hitboxColour`, default white): the box's, solid. The eye and look lines, a rider's yellow
+  slab and the ender dragon's green parts keep vanilla's colours.
+
+A mod that replaces the F3+B renderer draws its own. Code: `Gizmos::show_hitboxes`, styled by `Look::hitboxes`.
 
 ## HUD widgets (each default off)
 

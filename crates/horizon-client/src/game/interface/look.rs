@@ -3,7 +3,7 @@
 //! (`game/entities/pvp.rs`, whose `pvp_*` methods, the mod points mods know, read through these).
 use super::Game;
 use horizon_client::particles::ParticleType;
-use horizon_hooks::look::{Chat, Frame, Look, engine};
+use horizon_hooks::look::{Chat, Frame, Hitboxes, Look, engine};
 
 /// Whether `look` leaves out a particle of kind `ty`: with the attack particles hidden, the
 /// sweep and the damage hearts, which 1.9 added to a hit (1.8.9's show crits only).
@@ -87,6 +87,10 @@ impl Game<'_> {
     /// The rain and thunder levels the look shows; `None` for the world's.
     pub(super) fn look_weather(&self) -> Option<(f32, f32)> {
         self.look().weather
+    }
+    /// How F3+B's hitboxes are drawn.
+    pub(super) fn hitbox_look(&self) -> Hitboxes {
+        self.look().hitboxes
     }
 }
 

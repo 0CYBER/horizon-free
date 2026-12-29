@@ -335,6 +335,28 @@ fn combat_feel_reaches_the_look() {
 }
 
 #[test]
+fn hitbox_options_start_as_vanillas_and_stay_within_its_width() {
+    let mut pvp = Pvp::default();
+    assert_eq!(pvp.look().hitboxes, Look::default().hitboxes);
+    // No click and no line of the file goes over vanilla's 2.5 pixels, or under one.
+    for _ in 0..12 {
+        Opt::HitboxThickness.cycle(&mut pvp, true);
+        assert!((1.0..=2.5).contains(&pvp.look().hitboxes.width));
+    }
+    assert!(pvp.parse_line("hitboxThickness", "200"));
+    assert_eq!(pvp.look().hitboxes.width, 2.5);
+    assert!(pvp.parse_line("hitboxThickness", "5"));
+    assert!(pvp.parse_line("hitboxEyeLine", "false"));
+    assert!(pvp.parse_line("hitboxLookLine", "false"));
+    assert!(pvp.parse_line("hitboxColour", "cyan"));
+    // The crosshair's blend is no colour for a line.
+    assert!(pvp.parse_line("hitboxColour", "inverted"));
+    let style = pvp.look().hitboxes;
+    assert!(style.hide_eye_line && style.hide_look_line);
+    assert_eq!((style.width, style.colour), (1.0, 0xFF40_FFFF));
+}
+
+#[test]
 fn view_time_weather_and_sizes_reach_the_look() {
     let mut pvp = Pvp::default();
     pvp.tweaks.time = Some(ViewTime::Midnight);

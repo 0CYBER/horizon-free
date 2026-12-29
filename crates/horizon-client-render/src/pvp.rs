@@ -522,6 +522,38 @@ impl Hit {
     }
 }
 
+/// The hitboxes F3+B shows. Its first settings are vanilla's; it only restyles them, so there is
+/// no thickness over vanilla's (docs/pvp.md, Fair play).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hitboxes {
+    /// The red line at the eye height.
+    pub eye_line: bool,
+    /// The blue line along the view.
+    pub look_line: bool,
+    /// The lines' width, in tenths of a pixel.
+    pub thickness: u8,
+    /// A solid colour.
+    pub colour: Colour,
+}
+/// From one pixel, as a thinner line misses pixels and shows gaps, to vanilla's.
+pub const HITBOX_THICKNESSES: (u8, u8) = (10, 25);
+impl Default for Hitboxes {
+    fn default() -> Self {
+        Self {
+            eye_line: true,
+            look_line: true,
+            thickness: HITBOX_THICKNESSES.1,
+            colour: Colour::White,
+        }
+    }
+}
+impl Hitboxes {
+    /// The lines' width in pixels.
+    pub fn width(&self) -> f32 {
+        f32::from(self.thickness) / 10.0
+    }
+}
+
 impl Pvp {
     /// What the engine reads of these options (`horizon_hooks::look`): all it draws differently.
     /// Sets PvP & HUD's fields of `look`, the others' stay.
@@ -546,6 +578,11 @@ impl Pvp {
         look.hide_effect_icons = self.hud.effects;
         look.time_of_day = t.time.map(ViewTime::day_time);
         look.weather = t.weather.map(ViewWeather::levels);
+        let b = &self.hitboxes;
+        look.hitboxes.hide_eye_line = !b.eye_line;
+        look.hitboxes.hide_look_line = !b.look_line;
+        look.hitboxes.colour = b.colour.argb();
+        look.hitboxes.width = b.width();
     }
     /// [`Pvp::apply`] on vanilla's look.
     pub fn look(&self) -> Look {
@@ -776,6 +813,7 @@ pub struct Pvp {
     pub crosshair: Crosshair,
     pub outline: Outline,
     pub hit: Hit,
+    pub hitboxes: Hitboxes,
     pub hud: Hud,
     pub tweaks: Tweaks,
     pub chat: ChatOptions,
@@ -793,6 +831,7 @@ impl Default for Pvp {
             crosshair: Crosshair::default(),
             outline: Outline::default(),
             hit: Hit::default(),
+            hitboxes: Hitboxes::default(),
             hud: Hud::default(),
             tweaks: Tweaks::default(),
             chat: ChatOptions::default(),
@@ -817,7 +856,7 @@ impl Pvp {
     pub fn parse_line(&mut self, key: &str, value: &str) -> bool {
         let c = &mut self.crosshair;
         let (o, h, u) = (&mut self.outline, &mut self.hit, &mut self.hud);
-        let t = &mut self.tweaks;
+        let (t, b) = (&mut self.tweaks, &mut self.hitboxes);
         match key {
             "crosshair" => c.custom = flag(value, c.custom),
             "crosshairShape" => c.shape = Shape::parse(value).unwrap_or(c.shape),
@@ -846,6 +885,14 @@ impl Pvp {
             "hit" => h.custom = flag(value, h.custom),
             "hitColour" => h.colour = Colour::parse(value).unwrap_or(h.colour),
             "hitOpacity" => h.opacity = num(value, HIT_OPACITIES, h.opacity),
+            "hitboxEyeLine" => b.eye_line = flag(value, b.eye_line),
+            "hitboxLookLine" => b.look_line = flag(value, b.look_line),
+            "hitboxThickness" => b.thickness = num(value, HITBOX_THICKNESSES, b.thickness),
+            "hitboxColour" => {
+                b.colour = Colour::parse(value)
+                    .filter(|c| *c != Colour::Inverted)
+                    .unwrap_or(b.colour)
+            }
             "hudArmour" => u.armour = flag(value, u.armour),
             "hudArmourCorner" => u.armour_corner = Corner::parse(value, u.armour_corner),
             "hudArmourPercent" => u.armour_percent = flag(value, u.armour_percent),
@@ -954,6 +1001,15 @@ impl Pvp {
             h.custom,
             h.colour.name(),
             h.opacity,
+        );
+        let b = &self.hitboxes;
+        let _ = write!(
+            out,
+            "hitboxEyeLine:{}\nhitboxLookLine:{}\nhitboxThickness:{}\nhitboxColour:{}\n",
+            b.eye_line,
+            b.look_line,
+            b.thickness,
+            b.colour.name(),
         );
         let u = &self.hud;
         let _ = write!(
@@ -1114,6 +1170,14 @@ opts! {
         "Changes the colour mobs and players flash when they are hurt. Red at 30% is vanilla's.";
     HitColour, "hit_colour", "Colour", "The colour hurt mobs and players flash.";
     HitOpacity, "hit_opacity", "Opacity", "How much of the colour covers them.";
+    HitboxEyeLine, "hitbox_eye_line", "Eye height line",
+        "The red line at the eye height of mobs and players, in the hitboxes F3+B shows.";
+    HitboxLookLine, "hitbox_look_line", "Look direction line",
+        "The blue line along where an entity looks, in the hitboxes F3+B shows.";
+    HitboxThickness, "hitbox_thickness", "Line thickness",
+        "The width of the hitboxes' lines, in pixels. 2.5 is vanilla's and the widest, so a box never looks bigger than vanilla's.";
+    HitboxColour, "hitbox_colour", "Hitbox colour",
+        "The box's colour. White is vanilla's. The other lines keep theirs.";
     HudArmour, "hud_armour", "Armour",
         "The armour you wear, head first, with how many uses each piece has left.";
     HudArmourCorner, "hud_armour_corner", "Armour corner", "Where the armour shows.";
@@ -1224,6 +1288,8 @@ pub fn rows() -> Vec<Result<Opt, &'static str>> {
     );
     rows.push(Err("horizon.pvp.header.hit"));
     rows.extend([Hit, HitColour, HitOpacity].map(Ok));
+    rows.push(Err("horizon.pvp.header.hitboxes"));
+    rows.extend([HitboxEyeLine, HitboxLookLine, HitboxThickness, HitboxColour].map(Ok));
     rows.push(Err("horizon.pvp.header.hud"));
     rows.extend(
         [
@@ -1294,6 +1360,7 @@ impl Opt {
             Crosshair | Outline | Hit => None,
             OutlineColour | OutlineOpacity | OutlineThickness | OutlineFill => Some(Outline),
             HitColour | HitOpacity => Some(Hit),
+            HitboxEyeLine | HitboxLookLine | HitboxThickness | HitboxColour => None,
             HudArmour | HudEffects | HudHeld | HudPing | HudCoords | HudServer | HudCombo
             | HudFps | HudCps | HudKeys | HudClock | HudReach | HudSpeed | HudBackground
             | HudTextColour | HudShadow | HudEditorKey | NumericEnchants => None,
@@ -1327,6 +1394,8 @@ impl Opt {
             Opt::CrosshairDot => c.dot,
             Opt::Outline => p.outline.custom,
             Opt::Hit => p.hit.custom,
+            Opt::HitboxEyeLine => p.hitboxes.eye_line,
+            Opt::HitboxLookLine => p.hitboxes.look_line,
             Opt::HudArmour => p.hud.armour,
             Opt::HudArmourPercent => p.hud.armour_percent,
             Opt::HudEffects => p.hud.effects,
@@ -1380,6 +1449,8 @@ impl Opt {
             },
             Opt::HitColour => p.hit.colour.label(),
             Opt::HitOpacity => format!("{}%", p.hit.opacity),
+            Opt::HitboxThickness => format!("{:.1}", p.hitboxes.width()),
+            Opt::HitboxColour => p.hitboxes.colour.label(),
             Opt::HudArmourCorner => corner_label(p.hud.armour_corner),
             Opt::HudEffectsCorner => corner_label(p.hud.effects_corner),
             Opt::HudHeldCorner => corner_label(p.hud.held_corner),
@@ -1422,7 +1493,7 @@ impl Opt {
     pub fn cycle(self, p: &mut Pvp, back: bool) {
         let c = &mut p.crosshair;
         let (o, h, u) = (&mut p.outline, &mut p.hit, &mut p.hud);
-        let t = &mut p.tweaks;
+        let (t, b) = (&mut p.tweaks, &mut p.hitboxes);
         let corner = |c: Corner| step(&Corner::ALL, c, back);
         // Off, then every solid colour.
         let solid_or_off = |v: Option<Colour>| {
@@ -1459,6 +1530,10 @@ impl Opt {
             Opt::Hit => h.custom = !h.custom,
             Opt::HitColour => h.colour = h.colour.step_solid(back),
             Opt::HitOpacity => h.opacity = step_by(h.opacity, HIT_OPACITIES, 10, back),
+            Opt::HitboxEyeLine => b.eye_line = !b.eye_line,
+            Opt::HitboxLookLine => b.look_line = !b.look_line,
+            Opt::HitboxThickness => b.thickness = step_by(b.thickness, HITBOX_THICKNESSES, 5, back),
+            Opt::HitboxColour => b.colour = b.colour.step_solid(back),
             Opt::HudArmour => u.armour = !u.armour,
             Opt::HudArmourCorner => u.armour_corner = corner(u.armour_corner),
             Opt::HudArmourPercent => u.armour_percent = !u.armour_percent,
