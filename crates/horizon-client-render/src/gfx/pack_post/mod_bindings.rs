@@ -29,6 +29,8 @@ pub enum WorldBoundary {
 #[derive(Clone, Copy, Default)]
 pub struct ModFrame<'a> {
     pub primitives: Option<&'a WorldPrimitives>,
+    /// The renderer has ruled out all later readers of the scaled world's depth.
+    pub skip_depth_export: bool,
     pub uniforms: &'a [(&'static str, PackUniformValue)],
 }
 

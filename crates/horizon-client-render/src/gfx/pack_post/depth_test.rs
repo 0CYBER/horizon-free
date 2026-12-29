@@ -423,18 +423,51 @@ fn check(sampler: &str, stage: Stage, scene: Scene, expected: [u8; 4]) {
     if hand {
         frame.hand = &quad;
     }
-    let actual = gpu.render(
-        &mut post,
-        &color,
-        &depth,
-        &frame,
-        &mut |rp, list, _, _, _| {
-            if list == TerrainList::Solid || (water && list == TerrainList::Translucent) {
-                rp.set_vertex_buffer(0, vertices.slice(..));
-                rp.draw(0..6, 0..1);
-            }
-        },
-    );
+    let draw: &mut TerrainDraw<'_> = &mut |rp, list, _, _, _| {
+        if list == TerrainList::Solid || (water && list == TerrainList::Translucent) {
+            rp.set_vertex_buffer(0, vertices.slice(..));
+            rp.draw(0..6, 0..1);
+        }
+    };
+    let copies = wgpu::DownlevelFlags::DEPTH_TEXTURE_AND_BUFFER_COPIES;
+    let read_depth = || {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let buf = super::weather_depth_tests::readback(&gpu.device, &mut encoder, depth.texture());
+        gpu.queue.submit([encoder.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let bytes = buf.slice(..).get_mapped_range().unwrap();
+        f32::from_le_bytes(bytes[..4].try_into().unwrap())
+    };
+    let skipped = (hand
+        && stage == Stage::Fragment
+        && gpu
+            .adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(copies))
+    .then(|| {
+        let pixels = gpu.render_with_mods(
+            &mut post,
+            (&color, &depth),
+            &frame,
+            draw,
+            ModFrame {
+                skip_depth_export: true,
+                ..Default::default()
+            },
+        );
+        assert!((read_depth() - 0.3).abs() < 1e-6, "seeded world depth");
+        pixels
+    });
+    let actual = gpu.render(&mut post, &color, &depth, &frame, draw);
+    if let Some(skipped) = skipped {
+        // A reader joining after a skipped export sees the hand (GL depth .2).
+        assert!((read_depth() - 0.8).abs() < 1e-6, "exported hand depth");
+        assert_eq!(skipped, actual);
+    }
     all_pixels(&actual, expected, &format!("{sampler} {stage:?} {scene:?}"));
 }
 

@@ -8494,9 +8494,8 @@ impl Renderer {
                 || self.config.usage.contains(wgpu::TextureUsages::COPY_DST));
         // A mod's frames, whatever the player's setting is, else Horizon's own. HDR's last pass
         // and a bent world's motion are not what a mod is told it gets.
-        let config = self.surface_config();
         let mod_can = fg && self.hdr.is_none() && frame.world_warp.is_none();
-        let by_mod = self.frame_gen.ask_mod(&self.device, &config, mod_can) > 0;
+        let by_mod = self.frame_gen.ask_mod(&self.device, &self.config, mod_can) > 0;
         let own = self.frame_gen.on && self.frame_gen.supported && !self.frame_gen.no_room;
         let fg = fg && (by_mod || own);
         // Why frame generation stayed off while the player asked for it, once per
@@ -8550,6 +8549,7 @@ impl Renderer {
         // Its frames and world target are made here, before the frame is drawn: without the room
         // for them (#13624) whoever makes them is off until the surface is configured again.
         let fg_frames = if fg {
+            let config = self.surface_config();
             // The world target takes the frame's format: a pack's output pass draws
             // its composed picture onto it directly, and the engine's resolve does
             // the same without a pack.
@@ -13591,7 +13591,11 @@ impl Renderer {
             .flatten()
             .filter(|_| !self.world_post.has_camera_cut())
             .map(|(reproject, _)| reproject);
-        if upscale_motion && let Some(guide) = &motion_view {
+        // Keep tracking the guide across warped frames for the next flat frame, but
+        // resolve_upscaler_with skips the external upscaler while either view is bent.
+        if (by_mod || (upscale_motion && !self.world_post.warped_motion()))
+            && let Some(guide) = &motion_view
+        {
             (self.world_post).resolve_motion(
                 &self.device,
                 &self.queue,
@@ -13621,6 +13625,8 @@ impl Renderer {
                     fov_y: frame.fov_degrees.to_radians(),
                 },
             );
+        let raw_world = !frame.title && native_render::world_drawn_hooked();
+        let msaa_depth = !fg && self.msaa_samples() > 1;
         if let Some((color, depth)) = &scaled
             && pack_post
             && let Some((dimension, Some(mut post))) = self.pack_post.take()
@@ -13854,6 +13860,9 @@ impl Renderer {
                 pack_post::ModFrame {
                     primitives: routed_in_pack.then_some(&self.world_primitives),
                     uniforms: frame.world_primitives.pack_uniforms,
+                    // Only the raw hook and MSAA post chains (post_depth) can read scaled
+                    // depth here. Text and primitives below convert depthtex0 separately.
+                    skip_depth_export: !(raw_world || msaa_depth && post_reads_depth),
                 },
             );
             // Keep the capacity, not the buffers: a page the arena frees must not stay alive
@@ -14053,7 +14062,7 @@ impl Renderer {
         }
         if !frame.title {
             self.draw_world_views(&mut encoder, frame, globals, flat_frame, entity_quads);
-            if native_render::world_drawn_hooked() {
+            if raw_world {
                 let (depth, depth_size) = match &scaled {
                     Some((_, depth)) => (depth, self.world_post.size().unwrap_or(size)),
                     None => (self.depth.as_ref().expect(WINDOW_DEPTH), size),
@@ -14113,7 +14122,7 @@ impl Renderer {
             crosshair,
             first_crosshair: debug_depth + debug_top,
             world_depth: scaled.is_none(),
-            msaa_depth: !fg && self.msaa_samples() > 1,
+            msaa_depth,
             real: true,
             hand_drawn: !pack_draws_hand,
             hand_view_proj,

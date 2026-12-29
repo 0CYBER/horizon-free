@@ -1051,13 +1051,8 @@ impl Post {
     }
 
     /// The command buffers to submit ahead of the frame's encoder, in order.
-    pub(super) fn take_head(&self) -> Vec<wgpu::CommandBuffer> {
-        std::mem::take(
-            &mut *self
-                .head
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+    pub(super) fn take_head(&mut self) -> Vec<wgpu::CommandBuffer> {
+        std::mem::take(self.head())
     }
 
     /// Draw the scaled world onto `screen`, through an external upscaler or TAA when this frame's
@@ -1273,6 +1268,10 @@ impl Post {
     /// Whether the camera has cut this frame (`camera_cut`), from `jitter` on.
     pub(super) fn has_camera_cut(&self) -> bool {
         self.camera_cut
+    }
+
+    pub(super) fn warped_motion(&self) -> bool {
+        self.taa_this_frame.motion.is_warped()
     }
 
     /// Whether this frame's upscaler reads per-pixel motion (a hooked `native_upscale`): the game

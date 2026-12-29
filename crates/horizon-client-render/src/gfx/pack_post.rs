@@ -6816,7 +6816,7 @@ impl PackPost {
 
     /// Runs the pack with optional mod world geometry (`WorldPrimitives` + `ModPipelines`)
     /// routed through pack targets and compiled `PackBinding` mod programs, and exports pack
-    /// depth back to `world_depth` for post-pack draws.
+    /// depth back to `world_depth` unless the renderer knows it is unused.
     pub fn run_with_mod_geometry(
         &mut self,
         gpu: (&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder),
@@ -7307,9 +7307,9 @@ impl PackPost {
         if !water_drawn {
             self.draw_translucent(device, queue, encoder, size, terrain, mod_primitives);
         }
-        // Export pack depthtex0 back into Horizon's reversed-Z world_depth so post-pack draws
-        // (AfterLevel, raw world_drawn mods) depth-test against pack-drawn geometry.
-        self.export_depth_to_world(device, encoder, world_depth);
+        if !mods.skip_depth_export {
+            self.export_depth_to_world(device, encoder, world_depth);
+        }
         let targets = self.targets.as_ref().expect("resized");
         // depthtex0 as the frame leaves it, for next frames' `centerDepthSmooth`.
         if let Some(center) = &mut self.center_depth {

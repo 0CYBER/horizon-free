@@ -246,7 +246,7 @@ fn geometry(device: &wgpu::Device) -> Weather {
     }
 }
 
-fn readback(
+pub(super) fn readback(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     texture: &wgpu::Texture,
