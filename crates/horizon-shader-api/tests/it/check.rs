@@ -1642,6 +1642,18 @@ fn a_ray_from_a_vertex_shader_is_refused() {
     traced_material(&both, &keys, &[("vertex.wgsl", plain)]).unwrap();
 }
 
+#[test]
+fn vertex_pass_is_available_with_and_without_shaded_tint() {
+    let keys = "[vertex]\nfile = \"vertex.wgsl\"\n";
+    for tint in ["tint", "shaded_tint"] {
+        let vertex = format!(
+            "fn vertex(i: VertexInput) -> vec3f {{\n\
+             return i.position + select(vec3f(0.), i.{tint}.rgb, i.translucent);\n}}\n"
+        );
+        traced_material(MATERIAL, keys, &[("vertex.wgsl", &vertex)]).unwrap();
+    }
+}
+
 /// A post pass that reads the entity layer: what of an entity the sun's ray meets first.
 const ENTITY_SHADOWED: &str = "fn post(input: PostInput) -> vec4<f32> {
     let p = view_position(input.uv, input.depth);

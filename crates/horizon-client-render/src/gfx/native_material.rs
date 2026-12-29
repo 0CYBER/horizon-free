@@ -674,7 +674,7 @@ fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: v
     let horizon_shaded = vec4(horizon_line_in(color.rgb), 1.0);
     return vertex(VertexInput(pos, uv, horizon_sprite_material(layer & 0x7fffu), lit,
         vec4(horizon_line_in(tint), 1.0), horizon_line_in(vec3(horizon_look_shade(code))).x,
-        horizon_line_in(vec3(ao)).x, face, kind@shaded_tint@));
+        horizon_line_in(vec3(ao)).x, face, kind@shaded_tint@, horizon_material_translucent));
 }
 ";
 
@@ -1969,7 +1969,7 @@ mod tests {
         let material = "fn material(input: MaterialInput) -> Surface {\n    \
                 return Surface(input.albedo * input.tint * vec4(input.colored_light, 1.0));\n}\n";
         let vertex = "fn vertex(input: VertexInput) -> vec3<f32> {\n    \
-                return input.position + input.tint.rgb;\n}\n";
+                return input.position + select(input.tint.rgb, vec3(0.0), input.translucent);\n}\n";
         let files = [
             (MANIFEST, manifest),
             ("material.wgsl", material),
