@@ -487,6 +487,19 @@ impl Game<'_> {
     pub(super) fn item_hdr(&self, item: &str, hdr_on: bool) -> (u8, u8) {
         self.luminance().item_hdr(item, hdr_on)
     }
+    /// Keep lighting local to this draw, even when the model is shared across frames.
+    pub(super) fn static_item_for_draw(
+        &self,
+        stack: &ItemStack,
+        display: DisplayContext,
+    ) -> Option<(Arc<item_render::CachedStaticItem>, (u8, u8))> {
+        let cached = self
+            .pack
+            .item_renderer
+            .resolve_static_stack(stack, display)?;
+        let hdr_on = self.renderer.as_ref().is_some_and(|r| r.hdr_on());
+        Some((cached, self.item_hdr(&stack.item, hdr_on)))
+    }
     fn level_state_now(&self, dimension: &'static str) -> LevelState {
         let sky = self
             .dim_environment()
@@ -586,11 +599,8 @@ impl Game<'_> {
         seed: i32,
         hand: CitHand,
     ) -> ItemRenderState {
-        let renderer = &self.pack.item_renderer;
-        if let Some(cached) = renderer.resolve_static_stack(stack, display) {
+        if let Some((cached, (hdr_tier, hdr_light))) = self.static_item_for_draw(stack, display) {
             let mut state = cached.state.clone();
-            let hdr_on = self.renderer.as_ref().is_some_and(|r| r.hdr_on());
-            let (hdr_tier, hdr_light) = self.item_hdr(&stack.item, hdr_on);
             state.hdr_tier = hdr_tier;
             state.hdr_light = hdr_light;
             return state;

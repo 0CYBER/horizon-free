@@ -511,7 +511,21 @@ impl Game<'_> {
             } else {
                 horizon_client::cit::Hand::Main
             };
-            let state = self.resolve_item_in_hand(&stack, context, Some(&owner), seed, cit_hand);
+            let cached = self.static_item_for_draw(&stack, context);
+            let resolved;
+            let (state, hdr) = if let Some((model, hdr)) = &cached {
+                (&model.state, *hdr)
+            } else {
+                resolved = self.resolve_item_uncached_into(
+                    &stack,
+                    context,
+                    Some(&owner),
+                    seed,
+                    cit_hand,
+                    Vec::new(),
+                );
+                (&resolved, (resolved.hdr_tier, resolved.hdr_light))
+            };
             // Combat feel Legacy: 1.8.9's pose for a flat item drawn with vanilla's display.
             if self.pvp_legacy_look()
                 && !state.layers.is_empty()
@@ -536,8 +550,9 @@ impl Game<'_> {
                 eye[1].floor() as i32,
                 eye[2].floor() as i32,
             );
-            self.submit_item_world(
-                &state,
+            self.submit_item_world_hdr(
+                state,
+                hdr,
                 m,
                 block_entity_render::vertex_light(light),
                 &mut out,
