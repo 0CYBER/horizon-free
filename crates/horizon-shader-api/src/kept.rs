@@ -309,6 +309,16 @@ pub(crate) struct RawKept {
     reach: u32,
 }
 
+/// Read the entire TOML array: a tuple visitor can leave extra components unread.
+pub(crate) fn dimensions<'de, D: serde::Deserializer<'de>, const N: usize>(
+    deserializer: D,
+) -> Result<Option<[u32; N]>, D::Error> {
+    let values = Vec::<u32>::deserialize(deserializer)?;
+    values.try_into().map(Some).map_err(|v: Vec<u32>| {
+        serde::de::Error::custom(format!("expected {N} components, got {}", v.len()))
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawResource {
@@ -316,6 +326,7 @@ pub(crate) struct RawResource {
     buffer: Option<u64>,
     element: Option<String>,
     format: Option<String>,
+    #[serde(default, deserialize_with = "dimensions")]
     size: Option<[u32; 2]>,
     scale: Option<f32>,
     keep: String,

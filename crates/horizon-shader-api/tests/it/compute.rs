@@ -32,6 +32,21 @@ fn resource(name: &str, shape: &str) -> String {
     format!("[[resource]]\nname = \"{name}\"\n{shape}\nkeep = \"view\"\n")
 }
 
+#[test]
+fn size_and_workgroup_require_exact_dimensions() {
+    let pass = compute("");
+    parse(&format!("{RES}{pass}")).unwrap();
+    for size in ["[4, 4, 0]", "[4, 4, 4, 4]", "[4]"] {
+        refused(&RES.replace("[4, 4]", size), "expected 2 components");
+    }
+    for group in ["[4, 4]", "[4, 4, 1, 0]", "[4, 4, 1, 2]"] {
+        refused(
+            &pass.replace("workgroup = [4, 4, 1]", &format!("workgroup = {group}")),
+            "expected 3 components",
+        );
+    }
+}
+
 /// The design's example: a world cache, a 1×1 exposure and two histories.
 const EXAMPLE: &str = r#"
 [kept]

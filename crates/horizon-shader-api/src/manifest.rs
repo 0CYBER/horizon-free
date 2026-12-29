@@ -824,7 +824,7 @@ pub struct Stage {
     #[serde(default)]
     pub dispatch: Option<crate::kept::Dispatch>,
     /// 0.2, a compute pass only: its workgroup's size.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::kept::dimensions")]
     pub workgroup: Option<[u32; 3]>,
     /// 0.2: the `[[resource]]` names the pass reads, `x` this frame's, `x_previous` last frame's.
     #[serde(default)]
