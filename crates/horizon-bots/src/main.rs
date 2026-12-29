@@ -444,12 +444,25 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 }
                 o.survive_at = Some([x, y, z]);
             }
-            "--join-every" => o.join_every = value.parse().map_err(|_| number("seconds"))?,
-            "--seconds" => o.seconds = value.parse().map_err(|_| number("seconds"))?,
+            "--join-every" => {
+                o.join_every = value.parse().map_err(|_| number("seconds"))?;
+                if Duration::try_from_secs_f64(o.join_every).is_err() {
+                    return Err(number("0 or more finite seconds"));
+                }
+            }
+            "--seconds" => {
+                o.seconds = value.parse().map_err(|_| number("seconds"))?;
+                if o.seconds > MAX_SECONDS {
+                    return Err(number(&format!("at most {MAX_SECONDS} seconds")));
+                }
+            }
             "--view-distance" => o.view_distance = value.parse().map_err(|_| number("2 to 32"))?,
             "--seed" => o.seed = value.parse().map_err(|_| number("a number"))?,
             "--explore-speed" => {
                 o.explore_speed = value.parse().map_err(|_| number("blocks a second"))?;
+                if !o.explore_speed.is_finite() || o.explore_speed <= 0.0 {
+                    return Err(number("positive finite blocks a second"));
+                }
             }
             "--explore-distance" => {
                 o.explore_distance = value.parse().map_err(|_| number("positive blocks"))?;
@@ -774,6 +787,8 @@ impl Random {
 /// Vanilla's bare-hand attack speed is 4 a second: a full-strength swing every 20 / 4 ticks.
 /// The farthest `--far`: what a server offers at most (`horizon-lod-distance`, 1024 chunks).
 const FAR_MAX: u32 = 1024;
+/// The longest `--seconds`: a century. The clock can't hold a time much further off.
+const MAX_SECONDS: u64 = 100 * 365 * 24 * 60 * 60;
 
 const ATTACK_COOLDOWN_TICKS: u32 = 5;
 /// How far, in blocks, a fight bot strikes (the survival entity interaction range is 3).
@@ -2553,6 +2568,39 @@ mod tests {
                 options(["--server", bad].map(str::to_owned).into_iter()).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn times_and_speeds_a_run_cannot_use_are_refused() {
+        let one = |flag: &str, value: &str| {
+            options([flag, value].map(str::to_owned).into_iter())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        for (flag, bad) in [
+            ("--join-every", "-1"),
+            ("--join-every", "NaN"),
+            ("--join-every", "inf"),
+            ("--join-every", "1e300"),
+            ("--seconds", "18446744073709551615"),
+            ("--explore-speed", "NaN"),
+            ("--explore-speed", "-22"),
+            ("--explore-speed", "0"),
+            ("--explore-speed", "inf"),
+        ] {
+            let error = one(flag, bad).expect_err(&format!("{flag} {bad}"));
+            assert!(error.contains(flag) && error.contains(bad), "{error}");
+        }
+        for (flag, good) in [
+            ("--join-every", "0"),
+            ("--join-every", "0.08"),
+            ("--seconds", "0"),
+            ("--seconds", "31536000"),
+            ("--explore-speed", "0.5"),
+            ("--explore-speed", "200"),
+        ] {
+            one(flag, good).unwrap_or_else(|e| panic!("{flag} {good}: {e}"));
         }
     }
 

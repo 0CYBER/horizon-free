@@ -8,6 +8,16 @@ fn names_become_folder_slugs() {
 }
 
 #[test]
+fn a_replay_timeout_the_clock_cannot_hold_is_refused() {
+    assert_eq!(replay_timeout(Some("300")).unwrap(), 300);
+    assert_eq!(replay_timeout(Some("86400")).unwrap(), 86400);
+    for bad in [None, Some("x"), Some("-1"), Some("18446744073709551615")] {
+        let error = replay_timeout(bad).unwrap_err().to_string();
+        assert!(error.contains("--timeout"), "{bad:?}: {error}");
+    }
+}
+
+#[test]
 fn a_world_copy_skips_the_lock_and_symlinks() {
     let root = std::env::temp_dir().join(format!("horizon-repro-test-{}", std::process::id()));
     let src = root.join("src");

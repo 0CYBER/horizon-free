@@ -58,6 +58,8 @@ const MAX_INPUT_EVENTS: u64 = 1_000_000;
 const MAX_RECORDING_SECS: u64 = 2 * 60 * 60;
 /// How long a replay may take by default.
 const REPLAY_TIMEOUT_SECS: u64 = 300;
+/// How long a replay may be given (a day): the clock can't hold every `u64` of seconds from now.
+const MAX_REPLAY_TIMEOUT_SECS: u64 = 24 * 60 * 60;
 /// Recordings and bundles kept; the oldest beyond these are pruned.
 const KEPT_RECORDINGS: usize = 10;
 
@@ -205,6 +207,15 @@ fn saves_dir() -> PathBuf {
 }
 fn stamp() -> String {
     chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
+}
+/// `record-replay`'s `--timeout` value.
+fn replay_timeout(value: Option<&str>) -> Result<u64> {
+    value
+        .and_then(|seconds| seconds.parse().ok())
+        .filter(|seconds| *seconds <= MAX_REPLAY_TIMEOUT_SECS)
+        .ok_or_else(|| {
+            format!("--timeout takes whole seconds, at most {MAX_REPLAY_TIMEOUT_SECS}").into()
+        })
 }
 fn slug(name: &str) -> String {
     let slug: String = name
@@ -957,10 +968,7 @@ impl Game<'_> {
                 "--in-place" => in_place = true,
                 "--keep-world" => keep_world = true,
                 "--timeout" => {
-                    timeout = args
-                        .get(i + 1)
-                        .and_then(|t| t.parse().ok())
-                        .ok_or("--timeout takes whole seconds")?;
+                    timeout = replay_timeout(args.get(i + 1).copied())?;
                     i += 1;
                 }
                 other if other.starts_with("--") => {
