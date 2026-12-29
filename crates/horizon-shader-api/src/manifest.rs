@@ -364,6 +364,8 @@ pub struct Manifest {
     /// 0.2: `blocks = true`: the post, compute and `[[before_world]]` stages whose files name
     /// them get the blocks around the camera (`block_at`, `stages::BLOCK_NAMES`).
     pub blocks: bool,
+    /// Width, height and depth of the optional block grid in blocks.
+    pub block_grid_size: [u32; 3],
     /// 0.2: kept resources and compute passes.
     pub kept: crate::kept::Kept,
 }
@@ -973,6 +975,8 @@ struct Raw {
     post_opaque: bool,
     #[serde(default)]
     blocks: bool,
+    #[serde(default, deserialize_with = "crate::kept::dimensions")]
+    block_grid_size: Option<[u32; 3]>,
     kept: Option<crate::kept::RawKept>,
     #[serde(default)]
     resource: Vec<crate::kept::RawResource>,
@@ -1492,6 +1496,21 @@ impl Manifest {
             return Err(err(
                 "[motion] needs a [[post]] pass: the motion guide is the post stage's".into(),
             ));
+        }
+        let block_grid_size = raw
+            .block_grid_size
+            .unwrap_or([crate::stages::BLOCK_GRID; 3]);
+        if raw.block_grid_size.is_some() && !raw.blocks {
+            return Err("block_grid_size needs blocks = true".into());
+        }
+        // Validate each dimension before multiplying. Even the largest permitted
+        // grid takes at most 16 MiB for the GPU texture and as much for staging.
+        if block_grid_size
+            .iter()
+            .any(|&s| !(32..=256).contains(&s) || s % 32 != 0)
+            || block_grid_size.iter().product::<u32>() > 4 * 1024 * 1024
+        {
+            return Err("block_grid_size needs three multiples of 32 from 32 to 256 and at most 4194304 cells".into());
         }
         if raw.blocks && raw.post.is_empty() && kept.before_world.is_empty() {
             return Err(err(
@@ -2182,6 +2201,7 @@ impl Manifest {
             motion: raw.motion,
             post_opaque: raw.post_opaque,
             blocks: raw.blocks,
+            block_grid_size,
             kept,
         })
     }

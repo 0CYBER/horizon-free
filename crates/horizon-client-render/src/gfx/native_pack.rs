@@ -565,7 +565,10 @@ impl NativePack {
         // The blocks around the camera, for the post, compute and `[[before_world]]` passes whose
         // files name them: their groups take the grid as they are made, and the game feeds it.
         if report.stages.iter().any(CheckedStage::reads_blocks) {
-            frame.block_grid = Some(super::block_grid::BlockGrid::new(device));
+            frame.block_grid = Some(super::block_grid::BlockGrid::new(
+                device,
+                report.manifest.block_grid_size,
+            ));
         }
         let reach = report.manifest.kept.reach;
         frame.epochs = (kept.as_ref()).map(|_| super::native_post::kept::Epochs::new(reach));

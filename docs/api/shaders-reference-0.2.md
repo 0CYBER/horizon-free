@@ -772,8 +772,10 @@ compute pass, `[[before_world]]` and `[[post]]` together, counted as whole workg
 
 With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute
 and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack
-without the key, have none of them, and pay nothing for the grid. They read a grid of 128³ blocks around the
-player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game
+without the key, have none of them, and pay nothing for the grid. The default is 128³ blocks.
+At the root, `block_grid_size = [192, 96, 192]` sets width, height and depth. Each must be a multiple of
+32 from 32 to 256, with at most 4,194,304 cells in all. Use `textureDimensions(block_ids)` for the size.
+Each cell holds one block. The grid moves in steps of 16 blocks with the camera near its middle. The game
 builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks
 change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an
 edit.

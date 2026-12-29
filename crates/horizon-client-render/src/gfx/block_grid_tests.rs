@@ -1,6 +1,9 @@
 use super::*;
 use crate::chunk::Chunk;
 
+use horizon_shader_api::stages::BLOCK_GRID;
+const SECTIONS: usize = BLOCK_GRID as usize / 16;
+
 /// State 1 stone (material 5), 2 a water source, 3 a waterlogged slab (material 7, water 8),
 /// 4 flowing lava at amount 3, past them unknown (air).
 fn words() -> Words {
@@ -38,10 +41,11 @@ fn map(columns: &[(i32, i32)], blocks: &[([i32; 3], u32)]) -> ChunkMap {
 fn built(chunks: &ChunkMap, origin: [i32; 3]) -> Vec<u32> {
     let mut job = Job {
         words: words(),
-        slices: [true; SECTIONS],
+        size: [BLOCK_GRID; 3],
+        slices: vec![true; SECTIONS],
         ..Job::default()
     };
-    gather(chunks, origin, &mut job.sections);
+    gather(chunks, origin, [SECTIONS; 3], &mut job.sections);
     build(&mut job, &mut Box::new([0; 4096]));
     job.texels
 }
@@ -78,7 +82,7 @@ fn a_block_s_material_is_its_first_face_s_with_one() {
 #[test]
 fn the_grid_holds_the_blocks_of_the_loaded_sections() {
     let camera = DVec3::new(8.5, 70.0, 8.5);
-    let origin = grid_origin(camera);
+    let origin = grid_origin(camera, [BLOCK_GRID; 3]);
     assert_eq!(origin, [-64, 0, -64]);
     let blocks = [
         ([0, 64, 0], 1),
@@ -111,8 +115,8 @@ fn a_uniform_section_fills_its_cells() {
     let chunks = map(&[(0, 0)], &blocks);
     let origin = [0, 0, 0];
     let mut job = Job::default();
-    gather(&chunks, origin, &mut job.sections);
-    let section = job.sections[slot(0, 2, 0)].as_ref().unwrap();
+    gather(&chunks, origin, [SECTIONS; 3], &mut job.sections);
+    let section = job.sections[slot([SECTIONS; 3], 0, 2, 0)].as_ref().unwrap();
     assert_eq!(section.blocks.uniform(), Some(1));
     let texels = built(&chunks, origin);
     assert_eq!(texels.iter().filter(|&&t| t == words()[1]).count(), 4096);
@@ -124,23 +128,28 @@ fn a_uniform_section_fills_its_cells() {
 /// an edit makes the world copy the section the last rebuild holds.
 #[test]
 fn only_the_slices_with_changed_sections_rebuild() {
+    let changed = |a: &[Option<Arc<Section>>], b: &[Option<Arc<Section>>], moved| {
+        let mut out = [false; SECTIONS];
+        super::changed(a, b, moved, &mut out);
+        out
+    };
     let mut chunks = map(&[(0, 0), (0, 3)], &[]);
     let origin = [0, 0, 0];
     let mut sent = Vec::new();
-    gather(&chunks, origin, &mut sent);
+    gather(&chunks, origin, [SECTIONS; 3], &mut sent);
     let mut now = Vec::new();
-    gather(&chunks, origin, &mut now);
+    gather(&chunks, origin, [SECTIONS; 3], &mut now);
     assert_eq!(changed(&now, &sent, false), [false; SECTIONS]);
     assert_eq!(changed(&now, &sent, true), [true; SECTIONS]);
     let mut chunk = (**chunks.get(&(0, 3)).unwrap()).clone();
     chunk.set(1, 20, 50, 1);
     chunks.insert((0, 3), Arc::new(chunk));
-    gather(&chunks, origin, &mut now);
+    gather(&chunks, origin, [SECTIONS; 3], &mut now);
     let mut want = [false; SECTIONS];
     want[3] = true;
     assert_eq!(changed(&now, &sent, false), want);
     let gone = ChunkMap::default();
-    gather(&gone, origin, &mut now);
+    gather(&gone, origin, [SECTIONS; 3], &mut now);
     assert_eq!(
         changed(&now, &sent, false),
         [true, false, false, true, false, false, false, false]
@@ -163,11 +172,49 @@ fn block_only_rebuilds_wait_100_ms() {
 #[test]
 fn the_corner_keeps_the_camera_near_the_middle() {
     for camera in [DVec3::new(0.0, 0.0, 0.0), DVec3::new(-0.5, 100.2, 1234.9)] {
-        let o = grid_origin(camera);
+        let o = grid_origin(camera, [BLOCK_GRID; 3]);
         for i in 0..3 {
             assert_eq!(o[i].rem_euclid(STEP), 0);
             let from = camera[i] - f64::from(o[i]);
             assert!((64.0..80.0).contains(&from), "{camera} {o:?}");
         }
     }
+}
+
+#[test]
+fn a_rectangular_grid_keeps_the_axes_and_slice_stride_separate() {
+    let size = [192, 96, 160];
+    let origin = grid_origin(DVec3::new(-0.5, 96.0, 0.5), size);
+    assert_eq!(origin, [-112, 48, -80]);
+    let chunks = map(
+        &[(-7, -5), (4, 4)],
+        &[([-112, 48, -80], 1), ([79, 143, 79], 2)],
+    );
+    let mut job = Job {
+        size,
+        words: words(),
+        slices: vec![true; 10],
+        ..Job::default()
+    };
+    gather(&chunks, origin, [12, 6, 10], &mut job.sections);
+    build(&mut job, &mut Box::new([0; 4096]));
+    assert_eq!(job.texels.len(), 192 * 96 * 160);
+    assert_eq!(job.texels[0], words()[1]);
+    assert_eq!(job.texels.last(), Some(&words()[2]));
+    let old = job.sections.clone();
+    gather(
+        &map(&[(-7, -5)], &[]),
+        origin,
+        [12, 6, 10],
+        &mut job.sections,
+    );
+    changed(&job.sections, &old, false, &mut job.slices);
+    assert_eq!(
+        job.slices,
+        [
+            true, false, false, false, false, false, false, false, false, true
+        ]
+    );
+    build(&mut job, &mut Box::new([0; 4096]));
+    assert!(job.texels.iter().all(|&t| t == 0));
 }

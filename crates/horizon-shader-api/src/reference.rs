@@ -619,8 +619,10 @@ fn blocks() -> String {
         "### Blocks around the camera\n\n\
          With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute\n\
          and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack\n\
-         without the key, have none of them, and pay nothing for the grid. They read a grid of {BLOCK_GRID}³ blocks around the\n\
-         player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game\n\
+         without the key, have none of them, and pay nothing for the grid. The default is {BLOCK_GRID}³ blocks.\n\
+         At the root, `block_grid_size = [192, 96, 192]` sets width, height and depth. Each must be a multiple of\n\
+         32 from 32 to 256, with at most 4,194,304 cells in all. Use `textureDimensions(block_ids)` for the size.\n\
+         Each cell holds one block. The grid moves in steps of 16 blocks with the camera near its middle. The game\n\
          builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks\n\
          change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an\n\
          edit.\n\n\

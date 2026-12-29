@@ -879,6 +879,32 @@ fn blocks_bring_their_names_to_the_stages_that_name_them() {
     check(&Pack::from_files(files).unwrap()).unwrap();
 }
 
+#[test]
+fn block_grid_size_is_bounded_and_requires_blocks() {
+    let text = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n[[post]]\nfile = \"p.wgsl\"\n";
+    let parse = |keys: &str| horizon_shader_api::Manifest::parse(&format!("{keys}\n{text}"));
+    assert_eq!(parse("blocks = true").unwrap().block_grid_size, [128; 3]);
+    assert!(parse("block_grid_size = [192,96,192]").is_err());
+    for (dimensions, expected) in [
+        ("[192,96,192]", [192, 96, 192]),
+        ("[256,64,256]", [256, 64, 256]),
+        ("[32,32,32]", [32, 32, 32]),
+        ("[64,96,160]", [64, 96, 160]),
+    ] {
+        let manifest = parse(&format!("blocks = true\nblock_grid_size = {dimensions}")).unwrap();
+        assert_eq!(manifest.block_grid_size, expected);
+    }
+    for dimensions in [
+        "[0,32,32]",
+        "[32,48,32]",
+        "[256,96,256]",
+        "[4294967295,32,32]",
+        "[32,32,32,32]",
+    ] {
+        assert!(parse(&format!("blocks = true\nblock_grid_size = {dimensions}")).is_err());
+    }
+}
+
 /// `blocks = true` needs a pass to read them.
 #[test]
 fn blocks_need_a_post_or_before_world_pass() {

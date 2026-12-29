@@ -1,5 +1,5 @@
 //! The blocks around the camera a `blocks = true` pack's passes read (docs/api/shaders.md, the
-//! prelude's `block_at`): a `BLOCK_GRID`³ `r32uint` texture, one texel a block, holding the pack's
+//! prelude's `block_at`): an optional rectangular `r32uint` texture, one texel a block, holding the pack's
 //! `[[materials]]` id of the block's model and its fluid (`word`).
 //!
 //! The grid moves in 16-block steps, the camera near its middle. It is rebuilt on a worker thread
@@ -13,7 +13,7 @@ use crate::chunk_map::ChunkMap;
 use glam::{DVec3, IVec3};
 use horizon_items::blocks::Fluid;
 use horizon_shader_api::stages::{
-    BLOCK_FILLED, BLOCK_FLUID_SHIFT, BLOCK_GRID, BLOCK_LEVEL_SHIFT, BLOCK_MATERIAL_MASK,
+    BLOCK_FILLED, BLOCK_FLUID_SHIFT, BLOCK_LEVEL_SHIFT, BLOCK_MATERIAL_MASK,
 };
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -21,12 +21,8 @@ use std::time::{Duration, Instant};
 
 /// The grid moves in steps of this many blocks, a section's side.
 const STEP: i32 = 16;
-/// Sections along each side of the grid.
-const SECTIONS: usize = BLOCK_GRID as usize / 16;
 /// The least time between two rebuilds for changed blocks alone (the grid not moved).
 const BLOCK_REBUILDS: Duration = Duration::from_millis(100);
-/// The grid's texels.
-const TEXELS: usize = (BLOCK_GRID * BLOCK_GRID * BLOCK_GRID) as usize;
 /// Where the corner goes while the texture holds nothing of this world yet: every cell lies
 /// outside, and the cell side (`w`) is 0, which `block_at` reads as air whatever the cell, so
 /// texels left from an earlier world never show.
@@ -63,6 +59,7 @@ pub fn material(layers: impl IntoIterator<Item = u32>, materials: &[(u32, u32)])
 pub type Words = Arc<[u32]>;
 
 pub struct BlockGrid {
+    size: [u32; 3],
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
     /// The corner of the grid the texture holds, camera-relative, and the side of a cell.
@@ -86,31 +83,20 @@ pub struct BlockGrid {
 
 /// A rebuild: the world it is for, the grid's corner, the sections in reach by slot
 /// (`slot`), which 16-deep slices of z to build, and the texels.
+#[derive(Default)]
 struct Job {
+    size: [u32; 3],
     epoch: u64,
     origin: [i32; 3],
     words: Words,
     sections: Vec<Option<Arc<Section>>>,
-    slices: [bool; SECTIONS],
+    slices: Vec<bool>,
     texels: Vec<u32>,
 }
 
-impl Default for Job {
-    fn default() -> Self {
-        Self {
-            epoch: 0,
-            origin: [0; 3],
-            words: Arc::from([]),
-            sections: vec![None; SECTIONS * SECTIONS * SECTIONS],
-            slices: [false; SECTIONS],
-            texels: Vec::new(),
-        }
-    }
-}
-
 /// The slot of the section `(x, y, z)` sections from the grid's corner.
-fn slot(x: usize, y: usize, z: usize) -> usize {
-    x + SECTIONS * (y + SECTIONS * z)
+fn slot([nx, ny, _]: [usize; 3], x: usize, y: usize, z: usize) -> usize {
+    x + nx * (y + ny * z)
 }
 
 struct Worker {
@@ -141,19 +127,20 @@ impl Worker {
 
 /// Builds `job`'s texels in the slices it names, x fastest, then y, then z.
 fn build(job: &mut Job, states: &mut [u32; 4096]) {
-    let side = BLOCK_GRID as usize;
-    job.texels.resize(TEXELS, 0);
+    let [width, height, depth] = job.size.map(|s| s as usize);
+    let dims = job.size.map(|s| s as usize / 16);
+    job.texels.resize(width * height * depth, 0);
     let word = |id: u32| job.words.get(id as usize).copied().unwrap_or(0);
-    for sz in (0..SECTIONS).filter(|&z| job.slices[z]) {
-        for sy in 0..SECTIONS {
-            for sx in 0..SECTIONS {
-                let base = sx * 16 + side * (sy * 16 + side * sz * 16);
-                let section = job.sections[slot(sx, sy, sz)].as_deref();
+    for sz in (0..dims[2]).filter(|&z| job.slices[z]) {
+        for sy in 0..dims[1] {
+            for sx in 0..dims[0] {
+                let base = sx * 16 + width * (sy * 16 + height * sz * 16);
+                let section = job.sections[slot(dims, sx, sy, sz)].as_deref();
                 let uniform = section.map_or(Some(0), |s| s.blocks.uniform());
                 if let Some(id) = uniform {
                     let w = word(id);
                     for (y, z) in (0..16).flat_map(|y| (0..16).map(move |z| (y, z))) {
-                        let row = base + side * (y + side * z);
+                        let row = base + width * (y + height * z);
                         job.texels[row..row + 16].fill(w);
                     }
                     continue;
@@ -161,7 +148,7 @@ fn build(job: &mut Job, states: &mut [u32; 4096]) {
                 section.expect("not uniform").unpack(states);
                 for (i, &id) in states.iter().enumerate() {
                     let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);
-                    job.texels[base + x + side * (y + side * z)] = word(id);
+                    job.texels[base + x + width * (y + height * z)] = word(id);
                 }
             }
         }
@@ -169,13 +156,13 @@ fn build(job: &mut Job, states: &mut [u32; 4096]) {
 }
 
 impl BlockGrid {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, size: [u32; 3]) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Native shader pack blocks"),
             size: wgpu::Extent3d {
-                width: BLOCK_GRID,
-                height: BLOCK_GRID,
-                depth_or_array_layers: BLOCK_GRID,
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: size[2],
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -195,12 +182,13 @@ impl BlockGrid {
             },
         );
         Self {
+            size,
             texture,
             view,
             corner,
             words: Arc::from([]),
             built: None,
-            sent: vec![None; SECTIONS * SECTIONS * SECTIONS],
+            sent: Vec::new(),
             shown: None,
             worker: None,
             running: false,
@@ -244,7 +232,7 @@ impl BlockGrid {
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
-        let (origin, now) = (grid_origin(camera), Instant::now());
+        let (origin, now) = (grid_origin(camera, self.size), Instant::now());
         if !self.running && due(self.built, origin, revision, now) {
             self.send(chunks, origin, revision, now);
         }
@@ -262,8 +250,11 @@ impl BlockGrid {
     fn send(&mut self, chunks: &ChunkMap, origin: [i32; 3], revision: (u64, u64), now: Instant) {
         let mut job = std::mem::take(&mut self.spare);
         let moved = self.built.is_none_or(|(o, ..)| o != origin);
-        gather(chunks, origin, &mut job.sections);
-        job.slices = changed(&job.sections, &self.sent, moved);
+        job.size = self.size;
+        let dims = self.size.map(|s| s as usize / 16);
+        gather(chunks, origin, dims, &mut job.sections);
+        job.slices.resize(dims[2], false);
+        changed(&job.sections, &self.sent, moved, &mut job.slices);
         self.built = Some((origin, revision, now));
         if !job.slices.contains(&true) {
             self.spare = job;
@@ -307,9 +298,9 @@ impl BlockGrid {
 
     /// Writes the slices `job` built.
     fn upload(&self, queue: &wgpu::Queue, job: &Job) {
-        let side = BLOCK_GRID as usize;
-        let slice = side * side * 16;
-        for z in (0..SECTIONS).filter(|&z| job.slices[z]) {
+        let [width, height, depth] = self.size;
+        let slice = (width * height * 16) as usize;
+        for z in (0..depth as usize / 16).filter(|&z| job.slices[z]) {
             let texels = &job.texels[z * slice..(z + 1) * slice];
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -325,12 +316,12 @@ impl BlockGrid {
                 bytemuck::cast_slice(texels),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(BLOCK_GRID * 4),
-                    rows_per_image: Some(BLOCK_GRID),
+                    bytes_per_row: Some(width * 4),
+                    rows_per_image: Some(height),
                 },
                 wgpu::Extent3d {
-                    width: BLOCK_GRID,
-                    height: BLOCK_GRID,
+                    width,
+                    height,
                     depth_or_array_layers: 16,
                 },
             );
@@ -365,8 +356,8 @@ fn due(
 }
 
 /// The grid's world corner for `camera`: on the 16-block steps, the camera near its middle.
-fn grid_origin(camera: DVec3) -> [i32; 3] {
-    let half = f64::from(BLOCK_GRID) / 2.0;
+fn grid_origin(camera: DVec3, size: [u32; 3]) -> [i32; 3] {
+    let half = DVec3::from(size.map(f64::from)) / 2.0;
     ((camera - half) / f64::from(STEP))
         .floor()
         .as_ivec3()
@@ -380,34 +371,40 @@ fn changed(
     sections: &[Option<Arc<Section>>],
     sent: &[Option<Arc<Section>>],
     moved: bool,
-) -> [bool; SECTIONS] {
-    let mut slices = [moved; SECTIONS];
+    slices: &mut [bool],
+) {
+    slices.fill(moved);
+    let plane = sections.len() / slices.len();
     for (i, (now, before)) in sections.iter().zip(sent).enumerate() {
         let same = match (now, before) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        slices[i / (SECTIONS * SECTIONS)] |= !same;
+        slices[i / plane] |= !same;
     }
-    slices
 }
 
 /// The sections of the grid at `origin`, by `slot`: none where no chunk is loaded or its column
 /// doesn't reach.
-fn gather(chunks: &ChunkMap, origin: [i32; 3], sections: &mut Vec<Option<Arc<Section>>>) {
+fn gather(
+    chunks: &ChunkMap,
+    origin: [i32; 3],
+    dims: [usize; 3],
+    sections: &mut Vec<Option<Arc<Section>>>,
+) {
     sections.clear();
-    sections.resize(SECTIONS * SECTIONS * SECTIONS, None);
-    for sz in 0..SECTIONS {
-        for sx in 0..SECTIONS {
+    sections.resize(dims.iter().product(), None);
+    for sz in 0..dims[2] {
+        for sx in 0..dims[0] {
             let (cx, cz) = ((origin[0] >> 4) + sx as i32, (origin[2] >> 4) + sz as i32);
             let Some(chunk) = chunks.get_chunk(cx, cz) else {
                 continue;
             };
-            for sy in 0..SECTIONS {
+            for sy in 0..dims[1] {
                 let y = origin[1] + 16 * sy as i32;
                 if let Some(s) = chunk.section_index(y) {
-                    sections[slot(sx, sy, sz)] = Some(chunk.sections[s].clone());
+                    sections[slot(dims, sx, sy, sz)] = Some(chunk.sections[s].clone());
                 }
             }
         }
