@@ -1091,7 +1091,9 @@ impl Chat {
         let visible = total
             .saturating_sub(self.scroll)
             .min(self.lines_per_page(focused));
-        let lines: Vec<(usize, &Line, f32, f32)> = (0..visible)
+        // Both passes share one inline page (180 px at 9 px per line).
+        // Larger custom pages spill without clipping rows.
+        let lines: smallvec::SmallVec<[(usize, &Line, f32, f32); 20]> = (0..visible)
             .rev()
             .map(|i| (i, &self.lines[i + self.scroll]))
             .map(|(i, line)| {
@@ -1249,15 +1251,7 @@ impl Chat {
         offset: [f32; 2],
     ) {
         let paint = |batch: &mut HudBatch, draws: Vec<GuiDraw>| {
-            if offset == [0.0; 2] {
-                hud_layout::paint(batch, atlas, &draws);
-            } else {
-                let mut moved = Vec::with_capacity(draws.len() + 2);
-                moved.push(GuiDraw::Push(vec![PoseOp::Translate(offset[0], offset[1])]));
-                moved.extend(draws);
-                moved.push(GuiDraw::Pop);
-                hud_layout::paint(batch, atlas, &moved);
-            }
+            hud_layout::paint_translated(batch, atlas, &draws, offset);
         };
         paint(batch, self.layout(batch.height as i32, ticks, focused));
         let restricted = focused && self.abilities.any_restriction();
