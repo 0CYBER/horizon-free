@@ -28,6 +28,9 @@ RELEASE = "https://github.com/horizon-rust/horizon/releases/download/recordings/
 SYSTEMS = ("linux", "windows")
 # An older one still works, but after a week only half of what runs most still has its counts (docs/tuned-build.md).
 OLD_DAYS = 7
+# Far more than a recording needs. More could end the build for want of memory, which `fetch` can't catch.
+MAX_PACKED = 256 << 20
+MAX_RECORDING = 1 << 30
 
 
 def rust_version() -> str:
@@ -38,11 +41,25 @@ def download(url: str) -> bytes:
     for attempt in range(3):
         try:
             with urllib.request.urlopen(url, timeout=120) as answer:
-                return answer.read()
+                packed = answer.read(MAX_PACKED + 1)
+                if len(packed) > MAX_PACKED:
+                    raise ValueError(f"{url} is larger than {MAX_PACKED} bytes")
+                if answer.length:  # only a read of everything raises this by itself
+                    raise http.client.IncompleteRead(packed, answer.length)
+            return packed
         except (OSError, http.client.HTTPException):
             if attempt == 2:
                 raise
             time.sleep(5)
+
+
+def unpack(packed: bytes) -> bytes:
+    unpacking = lzma.LZMADecompressor(memlimit=256 << 20)
+    recording = unpacking.decompress(packed, max_length=MAX_RECORDING + 1)
+    # What `pack` writes is one stream: anything after it would be lost here.
+    if len(recording) > MAX_RECORDING or not unpacking.eof or unpacking.unused_data:
+        raise ValueError(f"the recording isn't one whole stream of at most {MAX_RECORDING} bytes")
+    return recording
 
 
 def fetch(system: str, out: Path, manifest: Path, rust: str, today: datetime.date) -> str | None:
@@ -62,10 +79,12 @@ def checked(system: str, out: Path, stored: dict, rust: str, today: datetime.dat
     if entry["rust"] != rust:
         return f"the stored recording is from Rust {entry['rust']}, this build uses {rust}"
     days = (today - datetime.date.fromisoformat(entry["made"])).days
+    if days < 0:
+        return f"the stored recording is from {entry['made']}, which is yet to come"
     packed = download(RELEASE + entry["file"])
     if hashlib.sha256(packed).hexdigest() != entry["sha256"]:
         return f"{entry['file']} is not the file that recordings.json names"
-    recording = lzma.decompress(packed)
+    recording = unpack(packed)
     print(f"the recording of {entry['commit'][:10]}, {days} days old")
     if days > OLD_DAYS:
         print(f"::warning::the {system} recording is {days} days old: make a new one (docs/tuned-build.md)")

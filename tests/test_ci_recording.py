@@ -59,6 +59,7 @@ class RecordingTests(unittest.TestCase):
     def test_a_missing_or_wrong_one_leaves_no_file_not_even_an_earlier_one(self):
         url, = self.assets
         good, entry, broken = self.assets[url], self.stored["linux"], b"no xz file"
+        two = good + good
         for name, asset, entry_now, how in (
                 ("none is stored", good, entry, {"system": "windows"}),
                 ("another Rust", good, entry, {"rust": "2.0.0"}),
@@ -66,8 +67,10 @@ class RecordingTests(unittest.TestCase):
                 ("a download that ends early", http.client.IncompleteRead(b"x"), entry, {}),
                 ("other content", good + b"x", entry, {}),
                 ("the named file, but no xz", broken, {**entry, "sha256": hashlib.sha256(broken).hexdigest()}, {}),
+                ("two streams in one file", two, {**entry, "sha256": hashlib.sha256(two).hexdigest()}, {}),
                 ("a missing key", good, {"rust": "1.99.1"}, {}),
                 ("a wrong date", good, {**entry, "made": "yesterday"}, {}),
+                ("a date to come", good, {**entry, "made": "2036-12-28"}, {}),
                 ("a wrong type", good, "linux.xz", {}),
                 ("no JSON", good, entry, {"manifest": "{"}),
                 ("a list", good, entry, {"manifest": "[]"})):
@@ -77,6 +80,43 @@ class RecordingTests(unittest.TestCase):
                 problem, _ = self.fetch(**how)
                 self.assertTrue(problem)
                 self.assertFalse(self.out.exists())
+
+    def download(self, *answers):
+        """recording.download() of answers of (what arrives, how much was still to come), and the answers it read."""
+        opened = []
+
+        def urlopen(url, timeout):
+            opened.append(io.BytesIO(answers[len(opened)][0]))
+            read = mock.MagicMock(length=answers[len(opened) - 1][1])
+            read.__enter__.return_value = read
+            read.__exit__.return_value = False
+            read.read = opened[-1].read
+            return read
+        with mock.patch.object(recording, "MAX_PACKED", 8), mock.patch.object(recording.time, "sleep"), \
+                mock.patch.object(recording.urllib.request, "urlopen", urlopen):
+            try:
+                return recording.download("https://example.org/a"), opened
+            except (ValueError, http.client.HTTPException) as error:
+                return error, opened
+
+    def test_a_download_stops_past_its_limit(self):
+        self.assertEqual(self.download((b"x" * 8, 0))[0], b"x" * 8)
+        problem, (opened,) = self.download((b"x" * 20, 11))
+        self.assertIn("larger than 8", str(problem))
+        self.assertEqual(opened.tell(), 9)
+
+    def test_a_download_that_ends_early_is_tried_again(self):
+        self.assertEqual(self.download((b"x", 7), (b"x" * 8, 0))[0], b"x" * 8)
+        problem, opened = self.download(*[(b"x", 7)] * 3)
+        self.assertIsInstance(problem, http.client.IncompleteRead)
+        self.assertEqual(len(opened), 3)
+
+    def test_a_recording_that_unpacks_past_its_limit_is_not_used(self):
+        for limit, usable in ((len(COUNTS), True), (len(COUNTS) - 1, False)):
+            with self.subTest(limit=limit), mock.patch.object(recording, "MAX_RECORDING", limit):
+                problem, _ = self.fetch()
+                self.assertEqual(problem is None, usable, problem)
+                self.assertEqual(self.out.exists(), usable)
 
     def test_the_workflow_hears_of_a_usable_recording_only(self):
         outputs = self.folder / "outputs"
