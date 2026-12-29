@@ -735,14 +735,18 @@ impl Game<'_> {
     ) {
         for m in &self.mobs {
             if m.is_on_fire_by_type() && !m.removed {
-                let at = m.previous.lerp(m.position, alpha);
+                let frame = m.render_pose(alpha as f32);
+                let at = frame.feet;
+                let origin = frame.origin(camera).to_array();
+                let (width, height, _) = m.dims();
+                let (width, height) = (width as f32, height as f32);
                 if !fire_view.is_none_or(|view| {
                     horizon_client::fire_render::in_view(
                         view,
-                        camera,
-                        [at.x, at.y, at.z],
-                        m.width(),
-                        m.height(),
+                        glam::DVec3::ZERO,
+                        origin,
+                        width,
+                        height,
                     )
                 }) {
                     continue;
@@ -752,10 +756,10 @@ impl Game<'_> {
                 }
                 self.mark_entity(out.len(), &m.kind.id);
                 horizon_client::fire_render::flames(
-                    [at.x, at.y, at.z],
-                    m.width(),
-                    m.height(),
-                    camera,
+                    origin,
+                    width,
+                    height,
+                    glam::DVec3::ZERO,
                     fire_yaw,
                     &self.gui.atlas.sprites,
                     self.world.light(

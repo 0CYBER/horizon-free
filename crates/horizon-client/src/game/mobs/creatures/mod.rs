@@ -9974,13 +9974,9 @@ impl Game<'_> {
             }
             Who::Mob(id) => {
                 let m = self.mobs.iter().find(|m| m.id == id)?;
-                Some(glam::DVec3::new(
-                    m.previous.x + (m.position.x - m.previous.x) * alpha,
-                    m.previous.y
-                        + (m.position.y - m.previous.y) * alpha
-                        + f64::from(m.height()) * 0.5,
-                    m.previous.z + (m.position.z - m.previous.z) * alpha,
-                ))
+                let mut target = m.presentation_pose().feet(alpha as f32);
+                target.y += f64::from(m.height()) * 0.5;
+                Some(target)
             }
         }
     }
@@ -10626,12 +10622,9 @@ impl Game<'_> {
                 && let Some(target) = self.beam_target(mob.ai.target, alpha)
                 && let Some(uv) = lookup("entity/guardian/guardian_beam")
             {
-                let a = alpha;
-                let eye = glam::DVec3::new(
-                    mob.previous.x + (mob.position.x - mob.previous.x) * a,
-                    mob.previous.y + (mob.position.y - mob.previous.y) * a + mob.eye_height(),
-                    mob.previous.z + (mob.position.z - mob.previous.z) * a,
-                ) - camera;
+                let mut eye = mob.presentation_pose().feet(alpha as f32);
+                eye.y += mob.eye_height();
+                let eye = eye - camera;
                 self.mark_motion(out.len(), 0);
                 self.mark_entity(out.len(), "minecraft:guardian_beam");
                 horizon_client::mobs::guardian::beam_geometry(

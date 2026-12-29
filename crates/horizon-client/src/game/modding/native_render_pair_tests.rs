@@ -526,7 +526,7 @@ fn a_canceled_burning_mob_keeps_flames_and_shadow_while_hiding_model_tag_and_lea
         game.mob_flame_geometry(CAMERA, 1.0, 0.0, None, &mut flames);
         assert!(!flames.is_empty(), "uncanceled burning mob draws flames");
         assert_eq!(
-            game.entity_shadow_casters(1.0).len(),
+            game.entity_shadow_casters(1.0).count(),
             2,
             "both mobs cast shadows"
         );
@@ -559,12 +559,12 @@ fn a_canceled_burning_mob_keeps_flames_and_shadow_while_hiding_model_tag_and_lea
             "canceled burning mob still submits flame geometry"
         );
 
-        let casters = game.entity_shadow_casters(1.0);
+        let casters: Vec<_> = game.entity_shadow_casters(1.0).collect();
         let zombie_pos = glam::DVec3::new(0.5, 64.0, 0.5);
         assert!(
             casters
                 .iter()
-                .any(|(pos, radius, _)| *pos == zombie_pos && *radius > 0.0),
+                .any(|c| c.position == zombie_pos && c.radius > 0.0),
             "canceled mob still casts a shadow: {casters:?}"
         );
 

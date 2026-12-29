@@ -669,7 +669,17 @@ impl Mob {
     /// tick's. A mob walking across a cell boundary is drawn lit by the cell it
     /// is drawn in.
     pub fn light_probe(&self, partial: f64) -> [i32; 3] {
-        eye_probe_cell(self.previous, self.position, self.eye_height(), partial)
+        self.presentation_pose()
+            .eye_probe_cell(self.eye_height(), partial as f32)
+    }
+    /// The client copy's last tick, not the packet codec's base or the destination
+    /// of its stepped interpolation. Spawn and snap already set both ends alike;
+    /// borrowing them leaves no history to carry across an entity ID replacement.
+    pub fn presentation_pose(&self) -> PresentationPose<'_> {
+        PresentationPose {
+            previous: &self.previous,
+            current: &self.position,
+        }
     }
     pub fn width(&self) -> f32 {
         self.dims().0 as f32
@@ -2804,17 +2814,43 @@ impl horizon_world::water_splash::WaterSplashWorld for Splash<'_> {
     }
 }
 
-/// `Entity.getEyePosition(partialTick)` as the cell the renderer lights an
-/// entity from (`Entity.getLightProbePosition` is that position and
-/// `EntityRenderer.getPackedLightCoords` takes `BlockPos.containing` of it):
-/// `Mth.lerp(partialTick, xo, x)` on each axis, plus `getEyeHeight()` on y.
-pub fn eye_probe_cell(previous: Vec3, position: Vec3, eye_height: f64, partial: f64) -> [i32; 3] {
-    let at = previous.lerp(position, partial);
-    [
-        at.x.floor_i32(),
-        (at.y + eye_height).floor_i32(),
-        at.z.floor_i32(),
-    ]
+/// A mob's feet, sampled either by a frame or by a tick consumer.
+#[derive(Clone, Copy)]
+pub struct PresentationPose<'a> {
+    previous: &'a Vec3,
+    current: &'a Vec3,
+}
+
+impl PresentationPose<'_> {
+    /// `ProjectileUtil.getEntityHitResult` and `LivingEntity.tickEffects` use
+    /// the current box. Read the endpoint exactly, without even a lerp at 1.
+    #[inline]
+    pub fn current(self) -> Vec3 {
+        *self.current
+    }
+
+    /// `Entity.getPosition`: the partial tick is a float, the coordinates doubles.
+    #[inline]
+    pub fn position(self, partial: f32) -> Vec3 {
+        self.previous.lerp(self.current(), f64::from(partial))
+    }
+
+    /// `EntityRenderer.extractRenderState`: world space, before renderer offsets.
+    #[inline]
+    pub fn feet(self, partial: f32) -> glam::DVec3 {
+        glam::DVec3::from_array(self.position(partial).components())
+    }
+
+    /// `Entity.getEyePosition(partialTick)` as the cell the renderer lights an
+    /// entity from (`EntityRenderer.getPackedLightCoords`).
+    fn eye_probe_cell(self, eye_height: f64, partial: f32) -> [i32; 3] {
+        let at = self.position(partial);
+        [
+            at.x.floor_i32(),
+            (at.y + eye_height).floor_i32(),
+            at.z.floor_i32(),
+        ]
+    }
 }
 
 /// `Entity.doWaterSplashEffect` for a mob this window is drawing.
@@ -3181,16 +3217,22 @@ mod tests {
         let eye = 1.62;
         // Walking from x = 0.9 to 1.1: the eye is in the cell at 0 until the
         // frame reaches the boundary, and in the cell at 1 from there on.
-        let (previous, position) = (Vec3::new(0.9, 64.0, 0.5), Vec3::new(1.1, 64.0, 0.5));
-        assert_eq!(eye_probe_cell(previous, position, eye, 0.0), [0, 65, 0]);
-        assert_eq!(eye_probe_cell(previous, position, eye, 0.5), [1, 65, 0]);
-        assert_eq!(eye_probe_cell(previous, position, eye, 1.0), [1, 65, 0]);
+        let walking = PresentationPose {
+            previous: &Vec3::new(0.9, 64.0, 0.5),
+            current: &Vec3::new(1.1, 64.0, 0.5),
+        };
+        assert_eq!(walking.eye_probe_cell(eye, 0.0), [0, 65, 0]);
+        assert_eq!(walking.eye_probe_cell(eye, 0.5), [1, 65, 0]);
+        assert_eq!(walking.eye_probe_cell(eye, 1.0), [1, 65, 0]);
         // Falling a block: the eye is at 71.62 at the start of the frame and
         // 70.62 at its end.
-        let (previous, position) = (Vec3::new(0.5, 70.0, 0.5), Vec3::new(0.5, 69.0, 0.5));
-        assert_eq!(eye_probe_cell(previous, position, eye, 0.0), [0, 71, 0]);
-        assert_eq!(eye_probe_cell(previous, position, eye, 0.5), [0, 71, 0]);
-        assert_eq!(eye_probe_cell(previous, position, eye, 1.0), [0, 70, 0]);
+        let falling = PresentationPose {
+            previous: &Vec3::new(0.5, 70.0, 0.5),
+            current: &Vec3::new(0.5, 69.0, 0.5),
+        };
+        assert_eq!(falling.eye_probe_cell(eye, 0.0), [0, 71, 0]);
+        assert_eq!(falling.eye_probe_cell(eye, 0.5), [0, 71, 0]);
+        assert_eq!(falling.eye_probe_cell(eye, 1.0), [0, 70, 0]);
     }
     /// A pig dropped hard onto a block bounces by that block's restitution
     /// (`Entity.getBlockBounciness`): landing on a slime block sends it back

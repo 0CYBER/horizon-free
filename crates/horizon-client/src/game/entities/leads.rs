@@ -239,7 +239,7 @@ fn leash_ends(
         }
         ropes.push(Rope {
             holder,
-            here: lerp3(m.previous, m.position),
+            here: m.presentation_pose().feet(alpha as f32),
             body: body_of(m.previous_body_yaw, m.body_yaw),
             offset: leash::leash_offset(m),
             quad: leash::supports_quad_leash(m.species()).then(|| leash::quad_leash_offsets(m)),
@@ -309,7 +309,7 @@ fn leash_ends(
                     && let Some(holder_points) = leash::quad_holder_offsets(o)
                 {
                     let roper_body = body_of(o.previous_body_yaw, o.body_yaw);
-                    let holder_pos = lerp3(o.previous, o.position);
+                    let holder_pos = o.presentation_pose().feet(alpha as f32);
                     let mut pairs = [(glam::DVec3::ZERO, glam::DVec3::ZERO); 4];
                     for (pair, (mine, theirs)) in
                         pairs.iter_mut().zip(offsets.into_iter().zip(holder_points))
@@ -321,7 +321,7 @@ fn leash_ends(
                     ends.push(RopeEnds::Quad(pairs));
                     continue;
                 }
-                lerp3(o.previous, o.position) + glam::DVec3::new(0.0, o.eye_height() * 0.7, 0.0)
+                o.presentation_pose().feet(alpha as f32) + glam::DVec3::Y * (o.eye_height() * 0.7)
             }
             Holder::Boat(id) => {
                 let Some(o) = boat_index.get(id).map(|i| &boats[i]) else {

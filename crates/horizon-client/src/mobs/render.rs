@@ -1556,16 +1556,38 @@ impl super::MobType {
         super::species::def(self.species).model
     }
 }
+
+/// `EntityRenderer.extractRenderState` samples the world at the interpolated
+/// feet. `EntityRenderDispatcher.submit` then translates the model and its
+/// effects together, without moving the light probe or the entity's hitbox.
+pub struct MobFrame {
+    pub feet: glam::DVec3,
+    pub(crate) offset: glam::DVec3,
+}
+
+impl MobFrame {
+    pub fn origin(&self, camera: glam::DVec3) -> glam::DVec3 {
+        self.feet - camera + self.offset
+    }
+}
+
+impl Mob {
+    pub fn render_pose(&self, partial: f32) -> MobFrame {
+        let offset = match self.species() {
+            Species::Enderman if self.extra.flag => enderman_render_offset(self, partial),
+            Species::Shulker => super::shulker::render_offset(self, partial),
+            _ => glam::DVec3::ZERO,
+        };
+        MobFrame {
+            feet: self.presentation_pose().feet(partial),
+            offset,
+        }
+    }
+}
+
 /// The mob's root transform (LivingEntityRenderer.submit + setupRotations).
 pub fn base_transform(m: &Mob, alpha: f32, camera: glam::DVec3) -> glam::Mat4 {
-    let a = f64::from(alpha);
-    let p = glam::DVec3::new(
-        m.previous.x + (m.position.x - m.previous.x) * a,
-        m.previous.y + (m.position.y - m.previous.y) * a,
-        m.previous.z + (m.position.z - m.previous.z) * a,
-    ) - camera
-        + enderman_render_offset(m, alpha)
-        + super::shulker::render_offset(m, alpha);
+    let p = m.render_pose(alpha).origin(camera);
     base_transform_at(m, alpha, glam::Mat4::from_translation(p.as_vec3()))
 }
 /// `EndermanRenderer.getRenderOffset`: a creepy (angry) enderman is moved by
@@ -1574,9 +1596,6 @@ pub fn base_transform(m: &Mob, alpha: f32, camera: glam::DVec3) -> glam::Mat4 {
 /// age, so the body, its carried block and its eyes agree within a frame.
 fn enderman_render_offset(m: &Mob, alpha: f32) -> glam::DVec3 {
     use horizon_core::random::{LegacyRandom, RandomSource};
-    if m.species() != Species::Enderman || !m.extra.flag {
-        return glam::DVec3::ZERO;
-    }
     let frame = (m.age as f32 + alpha).to_bits();
     let mut random = LegacyRandom::new((i64::from(m.id) << 32) ^ i64::from(frame));
     // `0.02 * state.scale`.
@@ -2379,12 +2398,7 @@ pub fn cape(
     let mut poses = Poses::pooled();
     poses.reset(model);
     anim::setup(m, &s, &mut poses, &data.animations);
-    let a = f64::from(alpha);
-    let at = [
-        m.previous.x + (m.position.x - m.previous.x) * a,
-        m.previous.y + (m.position.y - m.previous.y) * a,
-        m.previous.z + (m.position.z - m.previous.z) * a,
-    ];
+    let at = m.presentation_pose().position(alpha).components();
     let body = anim::body_rot(m, alpha);
     // LivingEntityRenderState.fallFlyingScale.
     let ticks = m.extra.fall_fly_ticks as f32 + alpha;
@@ -6545,10 +6559,10 @@ mod random_texture_tests {
         // Enderman.isCreepy: the angry flag that adds the offset.
         m.extra.flag = true;
         m.extra.model_scale = 1.0;
-        let one = enderman_render_offset(&m, 0.5);
+        let one = m.render_pose(0.5).origin(glam::DVec3::ZERO);
         assert!(one.length() > 0.0, "the offset is the renderer's gaussian");
         m.extra.model_scale = 2.0;
-        let two = enderman_render_offset(&m, 0.5);
+        let two = m.render_pose(0.5).origin(glam::DVec3::ZERO);
         assert!((two.x - 2.0 * one.x).abs() < 1.0e-12, "{two:?} vs {one:?}");
         assert!((two.z - 2.0 * one.z).abs() < 1.0e-12, "{two:?} vs {one:?}");
         assert_eq!(two.y, 0.0);

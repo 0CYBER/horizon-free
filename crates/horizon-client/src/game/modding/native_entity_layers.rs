@@ -555,8 +555,7 @@ impl Game<'_> {
         out: &mut Vec<Vertex>,
     ) -> Vec<Range<usize>> {
         let entity = self.modified_entity_render_state(mob, id, partial);
-        let feet = mob.previous.lerp(mob.position, f64::from(partial));
-        let feet = DVec3::new(feet.x, feet.y, feet.z);
+        let feet = mob.presentation_pose().feet(partial);
         let pose = mob_pose(
             feet - camera,
             entity.living.expect("mob living state").body_rot,

@@ -1077,11 +1077,9 @@ fn named_by_player_list(players: &[(&Mob, &str)]) -> FxHashSet<u32> {
 /// shortcut: the scale attribute is not in the tag height, add `model_scale`
 /// when tags on scaled players matter.
 pub(super) fn name_tag_at(m: &Mob, alpha: f64) -> glam::DVec3 {
-    glam::DVec3::new(
-        m.previous.x + (m.position.x - m.previous.x) * alpha,
-        m.previous.y + (m.position.y - m.previous.y) * alpha + m.name_tag_height() + 0.5,
-        m.previous.z + (m.position.z - m.previous.z) * alpha,
-    )
+    let mut at = m.render_pose(alpha as f32).origin(glam::DVec3::ZERO);
+    at.y += m.name_tag_height() + 0.5;
+    at
 }
 
 /// Horizon: how far a player's name tag goes up so that it clears the tallest cosmetic drawn on

@@ -378,8 +378,7 @@ impl Game<'_> {
             return false;
         };
         let entity = self.modified_entity_render_state(mob, mob.id, partial);
-        let feet = mob.previous.lerp(mob.position, f64::from(partial));
-        let feet = DVec3::new(feet.x, feet.y, feet.z);
+        let feet = mob.presentation_pose().feet(partial);
         let block = [feet.x, feet.y, feet.z].map(|c| c.floor() as i32);
         self.mod_entity_renderer_geometry(
             &resolved,
@@ -462,8 +461,7 @@ impl Game<'_> {
         hook: impl FnOnce(&MobRender<'_>, &mut BlockEntityDraw),
     ) {
         let render = mob_render(mob, render_id(mob.id, local, self.own_entity_id()), partial);
-        let feet = mob.previous.lerp(mob.position, f64::from(partial));
-        let feet = DVec3::new(feet.x, feet.y, feet.z);
+        let feet = mob.presentation_pose().feet(partial);
         self.mod_living_draw(&render, feet, camera, light, out, |draw| {
             hook(&render, draw);
         });

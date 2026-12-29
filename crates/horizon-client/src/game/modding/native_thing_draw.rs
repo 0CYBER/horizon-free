@@ -462,7 +462,7 @@ mod tests {
         let log = with_hider("minecraft:oak_boat", |game| {
             boats(game, &["oak", "spruce"], 4.0);
             assert_eq!(frame(game), spruce + 3 * QUAD);
-            assert_eq!(game.entity_shadow_casters(1.0).len(), 1);
+            assert_eq!(game.entity_shadow_casters(1.0).count(), 1);
         });
         assert_eq!(
             log,
@@ -518,7 +518,7 @@ mod tests {
             game.glowing_vertices.get_mut().clear();
             let mut out = whole_frame(game);
             let glowing = game.glowing_vertices.get_mut().len();
-            let casters = game.entity_shadow_casters(1.0).len();
+            let casters = game.entity_shadow_casters(1.0).count();
             let item = out.split_off(flames.len()).len();
             // The flames come first in the frame, whoever listens.
             let shown = out.as_chunks::<4>().0.iter();

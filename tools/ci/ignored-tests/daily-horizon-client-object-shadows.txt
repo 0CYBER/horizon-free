@@ -1,2 +1,4 @@
 # Entity shadows of boats, minecarts, primed TNT, falling blocks, end crystals and the dragon (#20863), using prepared vanilla resources.
 horizon-client game::entity_shadows::tests::boats_carts_tnt_falling_blocks_crystals_and_the_dragon_cast_shadows lib daily resources
+# The remote client draws a burning mob and its shadow between two server updates (#30541).
+horizon-client game::client_ambient::effect_particle_tests::remote_mob_frame_and_tick_sample_the_same_step lib daily resources

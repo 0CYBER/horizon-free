@@ -302,7 +302,10 @@ impl Game<'_> {
             if !m.alive() || (m.extra.effect_particles.is_empty() && m.extra.effects.is_empty()) {
                 continue;
             }
-            let size = (f64::from(m.width()), f64::from(m.height()));
+            // `getRandomX/Y/Z` sample this tick's box, not a render frame.
+            let feet = m.presentation_pose().current();
+            let (width, height, _) = m.dims();
+            let size = (width, height);
             let invisible = m.is_invisible();
             if m.extra.effect_particles.is_empty() {
                 // A mob of this game: its own effects, visible and not ambient.
@@ -313,25 +316,11 @@ impl Game<'_> {
                     .filter(|e| !m.extra.hidden_effects.contains(&e.id))
                     .filter_map(|e| effect_particle(e.id, m.extra.ambient_effects.contains(&e.id)))
                     .collect();
-                swirl(
-                    &mut self.particles,
-                    m.position,
-                    size,
-                    &list,
-                    false,
-                    invisible,
-                );
+                swirl(&mut self.particles, feet, size, &list, false, invisible);
             } else {
                 let list = &m.extra.effect_particles;
                 let ambient = m.extra.effect_ambient;
-                swirl(
-                    &mut self.particles,
-                    m.position,
-                    size,
-                    list,
-                    ambient,
-                    invisible,
-                );
+                swirl(&mut self.particles, feet, size, list, ambient, invisible);
             }
         }
     }

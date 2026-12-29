@@ -447,7 +447,7 @@ impl RenderEntityBounds for Mob {
         // dimensions. Equipment and custom rendering bypass this pre-check at
         // the call site.
         let (width, height, _) = self.awake_dims();
-        let at = self.previous.lerp(self.position, f64::from(alpha as f32));
+        let at = self.presentation_pose().position(alpha as f32);
         if matches!(
             self.species(),
             Species::Guardian | Species::ElderGuardian | Species::Phantom

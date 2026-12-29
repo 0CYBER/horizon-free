@@ -107,6 +107,27 @@ pub fn mob_shadow_radius(m: &Mob) -> f32 {
     }
 }
 
+/// `EntityRenderer.extractShadow` samples at `position`. Only the submitted
+/// quads follow the renderer offset (`EntityRenderDispatcher.submit`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caster {
+    pub position: DVec3,
+    pub radius: f32,
+    pub strength: f32,
+    offset: DVec3,
+}
+
+impl Caster {
+    pub fn new(position: DVec3, radius: f32, strength: f32) -> Self {
+        Self {
+            position,
+            radius,
+            strength,
+            offset: DVec3::ZERO,
+        }
+    }
+}
+
 /// The mobs that cast a shadow, at their feet position interpolated by
 /// `alpha`, with their type's shadow radius and strength.
 /// `EntityRenderer.extractShadow` skips an entity whose
@@ -114,17 +135,20 @@ pub fn mob_shadow_radius(m: &Mob) -> f32 {
 pub fn mob_casters<'a>(
     mobs: impl IntoIterator<Item = &'a Mob>,
     alpha: f64,
-) -> impl Iterator<Item = (DVec3, f32, f32)> {
+) -> impl Iterator<Item = Caster> {
+    let partial = alpha as f32;
     mobs.into_iter()
         .filter(|m| !m.is_invisible())
         .map(move |m| {
-            let (p, q) = (m.previous, m.position);
-            let pos = DVec3::new(
-                p.x + (q.x - p.x) * alpha,
-                p.y + (q.y - p.y) * alpha,
-                p.z + (q.z - p.z) * alpha,
-            );
-            (pos, mob_shadow_radius(m), mob_shadow_params(m).1)
+            let frame = m.render_pose(partial);
+            Caster {
+                position: frame.feet,
+                radius: mob_shadow_radius(m),
+                strength: mob_shadow_params(m).1,
+                // AvatarRenderState undoes the offset before submitShadow. Only
+                // non-avatar renderers currently supply a nonzero offset here.
+                offset: frame.offset,
+            }
         })
 }
 
@@ -157,17 +181,15 @@ fn shadow_gates(radius: f32, strength: f32, dist_sq: f64) -> Option<(f32, f32)> 
 /// Whether a blob shadow can meet the view, independently of its caster's
 /// model bounds. Keep the distance/strength gate before the frustum test: most
 /// entities are too far away to cast a shadow at all.
-pub fn in_view(
-    view: &crate::gfx::JoinedFrusta,
-    camera: DVec3,
-    pos: DVec3,
-    radius: f32,
-    strength: f32,
-) -> bool {
-    let Some((radius, _)) = shadow_gates(radius, strength, pos.distance_squared(camera)) else {
+pub fn in_view(view: &crate::gfx::JoinedFrusta, camera: DVec3, caster: &Caster) -> bool {
+    let Some((radius, _)) = shadow_gates(
+        caster.radius,
+        caster.strength,
+        caster.position.distance_squared(camera),
+    ) else {
         return false;
     };
-    let (min, max) = bounds(camera, pos, radius);
+    let (min, max) = bounds(camera - caster.offset, caster.position, radius);
     view.intersects(min, max)
 }
 
@@ -184,7 +206,8 @@ fn bounds(camera: DVec3, pos: DVec3, radius: f32) -> (glam::Vec3, glam::Vec3) {
     (min.as_vec3() - margin, max.as_vec3() + margin)
 }
 
-/// Shadow quads for an entity at `pos` (interpolated feet position).
+/// `ShadowFeatureRenderer.prepare`: sample the unshifted block tops, then
+/// translate the clipped pieces with the model, leaving their UVs intact.
 pub fn shadow(
     world: &World,
     facts: &BlockFacts,
@@ -193,16 +216,18 @@ pub fn shadow(
     ) -> Option<horizon_core::geometry::Aabb>,
     sprite: Rect,
     camera: DVec3,
-    pos: DVec3,
-    radius: f32,
-    strength: f32,
+    caster: &Caster,
     ambient_light: f32,
     sky_darken: i32,
     out: &mut Vec<Vertex>,
 ) {
-    let Some((radius, pow)) = shadow_gates(radius, strength, pos.distance_squared(camera)) else {
+    let pos = caster.position;
+    let Some((radius, pow)) =
+        shadow_gates(caster.radius, caster.strength, pos.distance_squared(camera))
+    else {
         return;
     };
+    let draw_camera = camera - caster.offset;
     let r = f64::from(radius);
     let (x0, x1) = ((pos.x - r).floor() as i32, (pos.x + r).floor() as i32);
     let (z0, z1) = ((pos.z - r).floor() as i32, (pos.z + r).floor() as i32);
@@ -261,7 +286,7 @@ pub fn shadow(
                 // itself. A model's feet sit 0.001 above it (LivingEntityRenderer's
                 // translate(0, -1.501, 0)), so a lifted shadow fights with them.
                 for (wx, wz) in [(bx0, bz0), (bx0, bz1), (bx1, bz1), (bx1, bz0)] {
-                    let p = DVec3::new(wx, top, wz) - camera;
+                    let p = DVec3::new(wx, top, wz) - draw_camera;
                     out.push(Vertex {
                         normal: [0; 4],
                         pos: p.as_vec3().to_array(),
@@ -339,9 +364,7 @@ mod tests {
                         &|_| Some(Aabb::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0))),
                         sprite,
                         camera,
-                        pos,
-                        radius,
-                        strength,
+                        &Caster::new(pos, radius, strength),
                         0.0,
                         0,
                         &mut vertices,
@@ -411,9 +434,7 @@ mod tests {
             },
             sprite,
             camera,
-            pos,
-            0.3,
-            1.0,
+            &Caster::new(pos, 0.3, 1.0),
             0.0,
             0,
             &mut out,
@@ -459,9 +480,7 @@ mod tests {
                 },
                 sprite,
                 camera,
-                DVec3::new(8.5, 64.0, 8.5),
-                0.3,
-                1.0,
+                &Caster::new(DVec3::new(8.5, 64.0, 8.5), 0.3, 1.0),
                 0.0,
                 0,
                 &mut out,
@@ -497,7 +516,7 @@ mod tests {
         let casters: Vec<_> = mob_casters(&mobs, 0.5).collect();
         assert_eq!(
             casters,
-            vec![(DVec3::new(0.5, 64.0, 1.0), 0.7, 1.0)],
+            vec![Caster::new(DVec3::new(0.5, 64.0, 1.0), 0.7, 1.0)],
             "only the visible mob casts a shadow"
         );
     }
@@ -630,7 +649,7 @@ mod content_shadow_tests {
         };
         let declared = make("minecraft:zombie", Some(0.2), Some(0.6));
         assert_eq!(mob_shadow_params(&declared), (0.2, 0.6));
-        assert_eq!(mob_casters([&declared], 0.0).next().unwrap().2, 0.6);
+        assert_eq!(mob_casters([&declared], 0.0).next().unwrap().strength, 0.6);
         let ghast = make("minecraft:ghast", None, None);
         assert_eq!(mob_shadow_radius(&ghast), 1.5);
         let mut scaled = make("minecraft:zombie", Some(0.4), None);

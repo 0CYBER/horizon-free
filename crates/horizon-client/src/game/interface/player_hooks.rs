@@ -280,13 +280,7 @@ impl PlayerDraw for DrawPlayer<'_, '_> {
 
     fn motion(&self) -> Motion {
         let (m, a) = (self.m, self.alpha);
-        let t = f64::from(a);
-        let (p, n) = (m.previous, m.position);
-        let feet = [
-            p.x + (n.x - p.x) * t,
-            p.y + (n.y - p.y) * t,
-            p.z + (n.z - p.z) * t,
-        ];
+        let feet = m.presentation_pose().position(a).components();
         let turn = horizon_client::mobs::living::wrap(m.head_yaw - m.previous_head_yaw);
         let yaw = m.previous_head_yaw + turn * a;
         let pitch = m.previous_head_pitch + (m.head_pitch - m.previous_head_pitch) * a;

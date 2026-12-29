@@ -529,11 +529,7 @@ pub fn cull_box_with_dims(
         height,
         mob.extra.head_id() == Some("minecraft:dragon_head"),
     );
-    let pos = glam::DVec3::new(
-        mob.previous.x + (mob.position.x - mob.previous.x) * alpha,
-        mob.previous.y + (mob.position.y - mob.previous.y) * alpha,
-        mob.previous.z + (mob.position.z - mob.previous.z) * alpha,
-    );
+    let pos = mob.presentation_pose().feet(alpha as f32);
     grown_box(pos, width, height, grow)
 }
 
