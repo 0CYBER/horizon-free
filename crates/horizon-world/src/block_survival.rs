@@ -767,8 +767,12 @@ impl<'r> BlockSurvivalRegistry<'r> {
                         return Ok(false);
                     }
                 }
-                let neighbor = self.read(world, relative(position, Direction::Down))?;
-                if !self.same_block(neighbor, state) && !self.cactus_support.contains(&neighbor) {
+                let below = relative(position, Direction::Down);
+                let neighbor = self.read(world, below)?;
+                if !self.same_block(neighbor, state)
+                    && !crate::native_worldgen_hooks::can_sustain_plant(state, neighbor, below)
+                        .unwrap_or_else(|| self.cactus_support.contains(&neighbor))
+                {
                     return Ok(false);
                 }
                 let above = self.read(world, relative(position, Direction::Up))?;
@@ -783,7 +787,15 @@ impl<'r> BlockSurvivalRegistry<'r> {
             // (`canSpreadTo`), not survival.
             Rule::Mushroom => {
                 let below = relative(position, Direction::Down);
-                self.support(world, below, Direction::Up, SupportType::Center, true)
+                let ground = self.read(world, below)?;
+                if let Some(answer) =
+                    crate::native_worldgen_hooks::can_sustain_plant(state, ground, below)
+                {
+                    return Ok(answer);
+                }
+                self.support
+                    .is_face_sturdy(world, ground, below, Direction::Up, SupportType::Center)
+                    .map_err(SurvivalError::Support)
             }
             Rule::Multiface(faces) => {
                 for direction in Direction::ALL {
@@ -1074,10 +1086,13 @@ impl<'r> BlockSurvivalRegistry<'r> {
             Rule::SugarCane => {
                 let below = relative(position, Direction::Down);
                 let neighbor = self.read(world, below)?;
-                if self.registry.state(neighbor).unwrap().name
-                    == self.registry.state(state).unwrap().name
-                {
+                if self.same_block(neighbor, state) {
                     return Ok(true);
+                }
+                if let Some(answer) =
+                    crate::native_worldgen_hooks::can_sustain_plant(state, neighbor, below)
+                {
+                    return Ok(answer);
                 }
                 if !self.sugar_cane.contains(&neighbor) {
                     return Ok(false);
@@ -1324,9 +1339,18 @@ impl<'r> BlockSurvivalRegistry<'r> {
                         || self.support(world, below, Direction::Up, SupportType::Center, true)?,
                 )
             }
-            Rule::SupportsBamboo => Ok(self
-                .supports_bamboo
-                .contains(&self.read(world, relative(position, Direction::Down))?)),
+            Rule::SupportsBamboo => {
+                let below = relative(position, Direction::Down);
+                let ground = self.read(world, below)?;
+                if !self.is_named(ground, "minecraft:bamboo")
+                    && !self.is_named(ground, "minecraft:bamboo_sapling")
+                    && let Some(answer) =
+                        crate::native_worldgen_hooks::can_sustain_plant(state, ground, below)
+                {
+                    return Ok(answer);
+                }
+                Ok(self.supports_bamboo.contains(&ground))
+            }
         }
     }
 }

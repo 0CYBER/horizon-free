@@ -48,7 +48,7 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                 self.sturdy(rel(pos, facing.opposite()), facing)
             }
             Class::BambooSapling | Class::BambooStalk => {
-                b.in_set(self.below_state(pos), &t.supports_bamboo)
+                self.supports_bamboo(state, self.below_state(pos), below(pos))
             }
             Class::Banner | Class::Cake | Class::CandleCake | Class::StandingSign => {
                 b.is_solid(self.below_state(pos))
@@ -93,8 +93,11 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                         return Some(false);
                     }
                 }
-                let below = self.below_state(pos);
-                (b.is_block(below, block) || b.in_set(below, &t.supports_cactus))
+                let ground = self.below_state(pos);
+                (b.is_block(ground, block)
+                    || self
+                        .soil_answer(state, ground, below(pos))
+                        .unwrap_or_else(|| b.in_set(ground, &t.supports_cactus)))
                     && !b.liquid(self.above_state(pos))
             }
             Class::Carpet => !self.is_empty_block(below(pos)),
@@ -264,8 +267,13 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                 }
                 any
             }
-            // 26.4 `MushroomBlock.canSurvive`: `canSupportCenter(level, below, UP)`.
-            Class::Mushroom => self.can_support_center(below(pos), Direction::Up),
+            // `MushroomBlock.canSurvive`: light only matters for spreading.
+            Class::Mushroom => {
+                let below = below(pos);
+                let ground = self.state(below);
+                self.soil_answer(state, ground, below)
+                    .unwrap_or_else(|| self.can_support_center_on(below, ground, Direction::Up))
+            }
             Class::Path => {
                 let above = self.above_state(pos);
                 !b.is_solid(above) || b.instance_of(above, Class::FenceGate)
@@ -315,8 +323,12 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                 if b.is_block(below_state, block) {
                     return Some(true);
                 }
+                let below = below(pos);
+                // A planter can supply its own water. Only vanilla soil needs a wet neighbour.
+                if let Some(answer) = self.soil_answer(state, below_state, below) {
+                    return Some(answer);
+                }
                 if b.in_set(below_state, &t.supports_sugar_cane) {
-                    let below = below(pos);
                     for direction in HORIZONTAL {
                         let at = rel(below, direction);
                         // Read block state before fluid state, matching vanilla's call order.
@@ -350,6 +362,58 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
         })
     }
 
+    /// The soil can replace a ground rule even where vanilla never calls `mayPlaceOn`.
+    pub(super) fn soil_answer(
+        &self,
+        state: BlockStateId,
+        ground: BlockStateId,
+        ground_pos: BlockPos,
+    ) -> Option<bool> {
+        let mut sustains = None;
+        self.level
+            .before_can_sustain_plant(state, ground, ground_pos, &mut sustains);
+        sustains
+    }
+
+    /// `BambooStalkBlock.canSurvive` and `BambooSaplingBlock.canSurvive`: check the
+    /// ground's support tag unless non-bamboo soil supplies an answer. Placement
+    /// also checks this support after choosing the candidate stalk or sapling.
+    pub(super) fn supports_bamboo(
+        &self,
+        state: BlockStateId,
+        ground: BlockStateId,
+        ground_pos: BlockPos,
+    ) -> bool {
+        self.bamboo_soil_answer(state, ground, ground_pos)
+            .unwrap_or_else(|| self.b.in_set(ground, &self.b.tags.supports_bamboo))
+    }
+
+    fn bamboo_soil_answer(
+        &self,
+        state: BlockStateId,
+        ground: BlockStateId,
+        ground_pos: BlockPos,
+    ) -> Option<bool> {
+        let b = self.b;
+        if b.is_block(ground, b.named.bamboo) || b.is_block(ground, b.named.bamboo_sapling) {
+            return None;
+        }
+        self.soil_answer(state, ground, ground_pos)
+    }
+
+    /// Placing bamboo above a sapling turns its base into a default stalk. Check
+    /// that replacement before writing the upper block or consuming bone meal.
+    pub(super) fn can_grow_bamboo_sapling(&self, pos: BlockPos) -> bool {
+        let b = self.b;
+        let ground = self.below_state(pos);
+        let answer = |plant| self.bamboo_soil_answer(b.default_of(plant), ground, below(pos));
+        answer(b.named.bamboo).unwrap_or_else(|| {
+            // A sapling-only grant on nonstandard soil cannot support the stalk.
+            // With no answers vanilla leaves survival to the shape update.
+            b.in_set(ground, &b.tags.supports_bamboo) || answer(b.named.bamboo_sapling).is_none()
+        })
+    }
+
     /// `VegetationBlock.mayPlaceOn` (virtual) for `state`'s block.
     pub fn may_place_on(
         &self,
@@ -358,10 +422,7 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
         ground_pos: BlockPos,
     ) -> bool {
         // NeoForge's `BushBlock.canSurvive`: the soil's answer first, the plant's second.
-        let mut sustains = None;
-        self.level
-            .before_can_sustain_plant(state, ground, ground_pos, &mut sustains);
-        if let Some(sustains) = sustains {
+        if let Some(sustains) = self.soil_answer(state, ground, ground_pos) {
             return sustains;
         }
         let mut may = None;

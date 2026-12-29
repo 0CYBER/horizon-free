@@ -68,6 +68,7 @@ StemBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::stem_rand
 StonecutterBlock.getMenuProvider	inline	crates/horizon-world/src/level/interact.rs::Sim::use_without_item	station menu opened by the use arm
 StonecutterBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 StonecutterBlock.useWithoutItem	port	crates/horizon-world/src/level/interact.rs::Sim::use_without_item
+SugarCaneBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Cane below supports the column. Otherwise a soil answer replaces the ground and adjacent block or fluid tag checks.
 SugarCaneBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::random_tick_block	growth arm of the random tick
 SugarCaneBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block
 SugarCaneBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class

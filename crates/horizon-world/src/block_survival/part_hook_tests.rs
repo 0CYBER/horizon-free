@@ -28,8 +28,8 @@ use std::{
 /// plant no rule in the table covers, the mushroom, its light-overriding ground, the
 /// pickle whose three rules ask a part about the ground, the soul fire that shares
 /// the vegetation rule without asking its ground, and a mod lantern the table has no
-/// rule for either and whose template asks no ground.
-const NAMES: [&str; 12] = [
+/// rule for either and whose template asks no ground, followed by the column plants.
+const NAMES: [&str; 16] = [
     "minecraft:air",
     "minecraft:grass_block",
     "minecraft:sand",
@@ -42,6 +42,10 @@ const NAMES: [&str; 12] = [
     "minecraft:sea_pickle",
     "minecraft:soul_fire",
     "mymod:lantern",
+    "minecraft:cactus",
+    "minecraft:sugar_cane",
+    "minecraft:bamboo",
+    "minecraft:bamboo_sapling",
 ];
 const AIR: BlockStateId = BlockStateId(0);
 const GRASS: BlockStateId = BlockStateId(1);
@@ -55,6 +59,10 @@ const MYCELIUM: BlockStateId = BlockStateId(8);
 const SEA_PICKLE: BlockStateId = BlockStateId(9);
 const SOUL_FIRE: BlockStateId = BlockStateId(10);
 const LANTERN: BlockStateId = BlockStateId(11);
+const CACTUS: BlockStateId = BlockStateId(12);
+const CANE: BlockStateId = BlockStateId(13);
+const BAMBOO: BlockStateId = BlockStateId(14);
+const SAPLING: BlockStateId = BlockStateId(15);
 /// Where a plant stands and where the ground under it is: somewhere no other test of
 /// this binary reads, so an answer set here reaches no other test's query.
 const PLANT: [i32; 3] = [7, 70, 7];
@@ -115,8 +123,7 @@ fn shapes_tag(registry: &BlockRegistry, kind: Option<&str>) -> Tag {
     tag
 }
 
-/// The property table beside the collision shapes: no block is solid, liquid or
-/// replaceable in it, which these rules never ask about.
+/// No block here is solid, liquid or replaceable. A cactus has clear surroundings.
 fn properties_tag(occlusion: Tag, names: &[&str]) -> Tag {
     let blocks = names.iter().map(|name| (*name, Tag::Byte(0)));
     Tag::compound([
@@ -157,9 +164,7 @@ fn tags() -> BTreeMap<String, Vec<String>> {
     ])
 }
 
-/// The rules the table holds: short grass stands on the vegetation tag, wheat on the
-/// crops' one, the mushroom on light and its own ground, the pickle on its support, the
-/// soul fire on its base blocks, and the two mod blocks have no rule at all.
+/// Ground rules for the test plants and soul fire. The two mod blocks have no rule.
 fn definitions() -> SurvivalDefinitions {
     SurvivalDefinitions {
         rules: BTreeMap::from([
@@ -168,6 +173,13 @@ fn definitions() -> SurvivalDefinitions {
                 SurvivalRule::TagBelow("minecraft:supports_vegetation".to_owned()),
             ),
             ("minecraft:wheat".to_owned(), SurvivalRule::Crop),
+            ("minecraft:cactus".to_owned(), SurvivalRule::Cactus),
+            ("minecraft:sugar_cane".to_owned(), SurvivalRule::SugarCane),
+            ("minecraft:bamboo".to_owned(), SurvivalRule::SupportsBamboo),
+            (
+                "minecraft:bamboo_sapling".to_owned(),
+                SurvivalRule::SupportsBamboo,
+            ),
             (
                 "minecraft:brown_mushroom".to_owned(),
                 SurvivalRule::Mushroom,
@@ -810,10 +822,59 @@ fn the_soils_answer_comes_before_the_plants() {
     }));
 }
 
-/// 26.4 `MushroomBlock.canSurvive` is `canSupportCenter(level, below, UP)`: the light
-/// requirement (and its override tag) gates spreading only, survival asks the ground
-/// question of no part, and in this table every shape is empty so no ground holds one
-/// at any light.
+/// Unlike `VegetationBlock`, these rules ask only the soil, not `mayPlaceOn`.
+#[test]
+fn special_plant_soil_answers_replace_the_worldgen_ground_rule() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    install_hooks();
+    let mut tags = tags();
+    for tag in ["supports_cactus", "supports_sugar_cane", "supports_bamboo"] {
+        tags.insert(format!("minecraft:{tag}"), vec!["minecraft:sand".into()]);
+    }
+    tags.insert(
+        "minecraft:supports_sugar_cane_adjacently".into(),
+        vec!["minecraft:grass_block".into()],
+    );
+    let survival = survival(&tags);
+    for plant in [CACTUS, CANE, BAMBOO, SAPLING, MUSHROOM] {
+        let ask = Asked {
+            state: plant,
+            ground: Some(CRYSTAL),
+            at: GROUND,
+            answer: Some(true),
+        };
+        let mut world = TestWorld::new(plant, CRYSTAL);
+        assert!(!survives(&survival, &mut world, plant));
+        world.reads.clear();
+        assert!(answers(&SUSTAINS, ask, || survives(
+            &survival, &mut world, plant
+        )));
+        assert_eq!(world.reads.iter().filter(|&&pos| pos == GROUND).count(), 1);
+        assert!(!answers(&PLACE_ON, ask, || survives(
+            &survival, &mut world, plant
+        )));
+    }
+    for plant in [CACTUS, CANE, BAMBOO, SAPLING] {
+        let mut world = TestWorld::new(plant, SAND);
+        if plant == CANE {
+            assert!(!survives(&survival, &mut world, plant));
+            world.blocks.insert([8, 69, 7], GRASS);
+        }
+        assert!(survives(&survival, &mut world, plant));
+        let deny = Asked {
+            state: plant,
+            ground: Some(SAND),
+            at: GROUND,
+            answer: Some(false),
+        };
+        assert!(!answers(&SUSTAINS, deny, || survives(
+            &survival, &mut world, plant
+        )));
+    }
+}
+
+/// 26.4 `MushroomBlock.canSurvive`: absent a soil answer, empty shapes
+/// never support a mushroom, even when the light requirement is overridden.
 #[test]
 fn a_mushroom_stands_on_center_support_at_any_light() {
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -841,7 +902,7 @@ fn a_mushroom_stands_on_center_support_at_any_light() {
     assert_eq!(
         ASKS.load(Ordering::SeqCst),
         before,
-        "a mushroom asks no part about its ground"
+        "a mushroom does not ask the plant's may_place_on"
     );
 }
 

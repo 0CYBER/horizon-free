@@ -267,7 +267,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             Class::BambooSapling => {
                 if !self.can_survive(state, pos) {
                     air
-                } else if dir == Direction::Up && b.is_block(nstate, n.bamboo) {
+                } else if dir == Direction::Up
+                    && b.is_block(nstate, n.bamboo)
+                    && self.can_survive(b.default_of(n.bamboo), pos)
+                {
                     b.default_of(n.bamboo)
                 } else {
                     sup!()

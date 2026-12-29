@@ -1,0 +1,4 @@
+horizon-world level::survive_tests::bamboo_growth_needs_support_for_the_replacement_stalk lib daily resources
+horizon-world level::survive_tests::bamboo_placement_uses_the_candidate_state_and_rechecks_when_the_soil_changes lib daily resources
+horizon-world level::survive_tests::mushroom_spread_asks_for_the_spreading_state_but_still_checks_light_and_space lib daily resources
+horizon-world level::survive_tests::special_plants_obey_the_soil_without_losing_their_other_guards lib daily resources

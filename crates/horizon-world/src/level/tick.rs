@@ -1236,6 +1236,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn sapling_advance_tree(&mut self, pos: BlockPos, state: BlockStateId) {
         self.advance_tree(pos, state);
     }
+    /// `MushroomBlock.randomTick`.
     fn mushroom_random_tick(&mut self, state: BlockStateId, mut pos: BlockPos) {
         let b = self.b;
         if self.rand_int(25) != 0 {
@@ -1258,33 +1259,36 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         let mut offset = self.mushroom_offset(pos);
         for _ in 0..4 {
-            if self.mushroom_can_spread_to(offset) {
+            if self.mushroom_can_spread_to(state, offset) {
                 pos = offset;
             }
             offset = self.mushroom_offset(pos);
         }
-        if self.mushroom_can_spread_to(offset) {
+        if self.mushroom_can_spread_to(state, offset) {
             self.set_block(offset, state, 2);
         }
     }
     /// `MushroomBlock.canSpreadTo` (26.4): empty, and either a light-overriding
     /// ground or light below 13 on a center-supporting ground. Survival itself
     /// (`canSurvive`) no longer asks about light.
-    fn mushroom_can_spread_to(&self, pos: BlockPos) -> bool {
+    fn mushroom_can_spread_to(&self, state: BlockStateId, pos: BlockPos) -> bool {
         if !self.is_empty_block(pos) {
             return false;
         }
         let below = below(pos);
-        if self.b.in_set(
-            self.state(below),
-            &self.b.tags.overrides_mushroom_light_requirement,
-        ) {
-            return true;
-        }
-        if self.raw_brightness(pos, 0) >= 13 {
+        let ground = self.state(below);
+        let overrides_light = self
+            .b
+            .in_set(ground, &self.b.tags.overrides_mushroom_light_requirement);
+        if !overrides_light && self.raw_brightness(pos, 0) >= 13 {
             return false;
         }
-        self.signals().can_support_center(below, Direction::Up)
+        let signals = self.signals();
+        signals
+            .soil_answer(state, ground, below)
+            .unwrap_or_else(|| {
+                overrides_light || signals.can_support_center_on(below, ground, Direction::Up)
+            })
     }
     fn mushroom_offset(&mut self, pos: BlockPos) -> BlockPos {
         let x = self.rand_int(3) - 1;
@@ -1393,7 +1397,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.set_block_and_update(grow, state);
         }
     }
+    /// `BambooSaplingBlock.growBamboo`.
     pub(crate) fn bamboo_sapling_grow(&mut self, pos: BlockPos) {
+        if !self.signals().can_grow_bamboo_sapling(pos) {
+            return;
+        }
         let b = self.b;
         let bamboo = b.default_of(b.named.bamboo);
         let state = b.table.set_text(bamboo, b.props.leaves, "small");

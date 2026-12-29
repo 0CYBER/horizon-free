@@ -468,7 +468,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     && self.fluid_at(up) == FluidState::EMPTY
             }
             Kind::Grass | Kind::Nylium | Kind::BambooSapling => {
-                b.is_air(self.state(up)) && self.is_inside_build_height(up.y)
+                b.is_air(self.state(up))
+                    && self.is_inside_build_height(up.y)
+                    && (kind != Kind::BambooSapling || self.signals().can_grow_bamboo_sapling(pos))
             }
             Kind::Netherrack => {
                 if !b.has_flag(self.state(up), super::data::state_flags::SKYLIGHT_DOWN) {

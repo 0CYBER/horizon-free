@@ -95,7 +95,7 @@ AnvilBlock.getMenuProvider	inline	crates/horizon-world/src/level/interact.rs::Si
 AnvilBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	facing rotated through the state transform table
 BambooStalkBlock.createBlockStateDefinition	skip:data		state definition comes from the block data tables
 BambooStalkBlock.getShape	skip:data		the stalk box comes from the block data tables by leaves size
-BambooStalkBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	no placement in fluid, age and stage from the bamboo below
+BambooStalkBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Reject fluid. Above a sapling use age zero. Otherwise copy the stalk age below or above, or place a sapling. Check support for that candidate. Stage stays at its default.
 BambooStalkBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	breaks the stalk when it cannot survive on the scheduled tick
 BambooStalkBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	schedules the survive check and cycles age when the bamboo above grows
 BambooStalkBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	height and stage limits for growth

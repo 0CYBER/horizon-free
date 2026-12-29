@@ -68,9 +68,9 @@ AttachedStemBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim
 AzaleaBlock.isBonemealSuccess	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_success
 AzaleaBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid
 AzaleaBlock.performBonemeal	port	crates/horizon-world/src/level/bonemeal.rs::Sim::perform_bonemeal
-BambooSaplingBlock.growBamboo	port	crates/horizon-world/src/level/tick.rs::Sim::bamboo_grow	sets the stalk above with small leaves
+BambooSaplingBlock.growBamboo	port	crates/horizon-world/src/level/tick.rs::Sim::bamboo_sapling_grow	sets the stalk above with small leaves
 BambooSaplingBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid
-BambooSaplingBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::bamboo_sapling_grow
+BambooSaplingBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::random_tick_block	The sapling arm checks the one-in-three roll, empty space and brightness before growth.
 BambooSaplingBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 BarrelBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
 BarrelBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate

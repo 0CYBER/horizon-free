@@ -424,12 +424,20 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
     }
     /// `Block.canSupportCenter(level, pos, direction)`.
     pub fn can_support_center(&self, pos: BlockPos, direction: Direction) -> bool {
-        let state = self.support_state(pos);
+        self.can_support_center_on(pos, self.state(pos), direction)
+    }
+    /// `Block.canSupportCenter` with the raw state already read by the caller.
+    pub(super) fn can_support_center_on(
+        &self,
+        pos: BlockPos,
+        raw: BlockStateId,
+        direction: Direction,
+    ) -> bool {
+        let state = self.support_state_for(pos, raw);
         if direction == Direction::Down && self.b.in_set(state, &self.b.tags.unstable_bottom_center)
         {
             return false;
         }
-        let raw = self.state(pos);
         if let Some(center) = self.moving_block_supports(pos, raw, direction, SupportType::Center) {
             return center;
         }
@@ -438,6 +446,7 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         }
         self.b.is_face_sturdy_center(state, direction)
     }
+    /// `LevelReader.isEmptyBlock`.
     pub fn is_empty_block(&self, pos: BlockPos) -> bool {
         self.b.is_air(self.state(pos))
     }
