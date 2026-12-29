@@ -4,7 +4,8 @@ use crate::game::native_entity_refs::tests::with_client_game;
 use horizon_client::{command::args::GameMode, gfx::entity_pixel_test::render_hud};
 use mod_api::{
     ClientHost, Flow, GuiLayerPostEvent, GuiLayerPreEvent, Hooks, ItemDecorationsEvent, ItemPart,
-    ModEntry, RecipeBookRenderEvent, Registrar, RegistrationContext, ScreenRenderPreEvent,
+    ModEntry, RecipeBookRenderEvent, Registrar, RegistrationContext,
+    ScreenRecipeBookButtonPreEvent, ScreenRenderPreEvent,
 };
 use mod_platform::testing::with_mods;
 use std::{
@@ -109,8 +110,7 @@ fn inventory_animation_draw_book_and_controls() {
             assert!(seen().is_empty(), "a closed book does not fire");
 
             // The book button still opens it, and page arrows and the filter still own input.
-            let (x, _) = game.inventory_origin(&batch);
-            let (bx, by) = game.book_button_pos(book, x, &batch);
+            let [bx, by, ..] = game.book_button_rect(book, &batch);
             game.cursor = (bx + 2.0, by + 2.0).into();
             assert!(game.recipe_book_click(false));
             let [x, y, w, h] = game.recipe_book_rect(&batch).unwrap();
@@ -167,6 +167,124 @@ fn inventory_animation_draw_book_and_controls() {
                 "Screen Render.Pre suppresses the book stage too"
             );
             assert!(game.book_open(book), "the underlying open flag stays set");
+        });
+    });
+}
+
+#[derive(Default)]
+struct ButtonProbe {
+    cancel: AtomicBool,
+    seen: Mutex<Vec<(Option<String>, [f32; 4])>>,
+}
+
+struct ButtonPainter(Arc<ButtonProbe>);
+
+#[mod_api::__subscriptions]
+impl Hooks for ButtonPainter {
+    fn screen_recipe_book_button_pre(
+        &self,
+        _: &dyn ClientHost,
+        event: &mut ScreenRecipeBookButtonPreEvent<'_>,
+    ) -> Flow {
+        assert_eq!(event.screen.id, "inventory");
+        self.0
+            .seen
+            .lock()
+            .unwrap()
+            .push((event.screen.menu.map(str::to_owned), event.rect));
+        event.draw.fill(event.rect, 0xFFFF00FF);
+        if self.0.cancel.load(Ordering::Relaxed) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn recipe_book_button_pre_replaces_only_the_stock_toggle_sprite() {
+    use crate::game::remote::tests::{connect_menu_test, spawn_menu_test};
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+
+    let button = Arc::new(ButtonProbe::default());
+    let panel = Arc::new(BookProbe::default());
+    let mods = vec![
+        ModEntry::new("book-toggle", Box::new(ButtonPainter(button.clone()))),
+        ModEntry::new("book-panel", Box::new(BookPainter(panel.clone()))),
+    ]
+    .into();
+    with_mods(mods, || {
+        with_client_game(|game| {
+            let _server = connect_menu_test(game);
+            spawn_menu_test(game);
+            game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+                teleport: 1,
+                position: [8.5, 65.0, 8.5],
+                delta: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                relatives: 0,
+            }))
+            .unwrap();
+            game.remote.as_mut().unwrap().level_load.finish();
+            let size = [500, 240];
+            game.title = None;
+            game.settings.gui_scale = 1;
+            game.recipe_ui.test_viewport = Some(size);
+            game.ui.hide_gui = true;
+            game.level.recipe_book.open = [false; 4];
+            game.set_screen(Screen::Inventory);
+            game.cursor = (276.0, 107.0).into();
+            let seen = || std::mem::take(&mut *button.seen.lock().unwrap());
+            let closed = [266.0, 98.0, 20.0, 18.0];
+
+            // Continuing paints the hovered sprite over our fill. Cancelling leaves the fill.
+            let stock = frame(game, size);
+            assert_eq!(seen(), [(None, closed)]);
+            assert_ne!(pixel(&stock, size, 276, 107), MAGENTA);
+            button.cancel.store(true, Ordering::Relaxed);
+            let replaced = frame(game, size);
+            assert_eq!(seen(), [(None, closed)]);
+            assert_eq!(pixel(&replaced, size, 276, 107), MAGENTA);
+            assert!(panel.seen.lock().unwrap().is_empty());
+
+            // The replacement still opens and closes the book, moving with the inventory.
+            assert!(game.recipe_book_click(false));
+            game.hud_layers(size);
+            assert_eq!(seen(), [(None, [343.0, 98.0, 20.0, 18.0])]);
+            assert_eq!(panel.seen.lock().unwrap().len(), 1);
+            game.cursor = (353.0, 107.0).into();
+            assert!(game.recipe_book_click(false));
+            assert!(!game.book_open(BookType::Crafting));
+
+            panel.cancel.store(true, Ordering::Relaxed);
+            game.hud_layers(size);
+            assert!(seen().is_empty(), "a cancelled screen has no toggle draw");
+            panel.cancel.store(false, Ordering::Relaxed);
+
+            let builtin = game.remote.as_ref().unwrap().builtin.clone();
+            let menus = builtin.get("minecraft:menu").unwrap();
+            for (name, x) in [
+                ("minecraft:crafting", Some(167.0)),
+                ("minecraft:furnace", Some(182.0)),
+                ("minecraft:blast_furnace", Some(182.0)),
+                ("minecraft:smoker", Some(182.0)),
+                ("minecraft:generic_9x3", None),
+            ] {
+                game.handle_packet(C::OpenScreen(play::OpenScreen {
+                    container: 7,
+                    menu: menus.id(name).unwrap(),
+                    title: horizon_core::nbt::Tag::String(name.into()),
+                }))
+                .unwrap();
+                game.hud_layers(size);
+                if let Some(x) = x {
+                    assert_eq!(seen(), [(Some(name.to_owned()), [x, 71.0, 20.0, 18.0])]);
+                } else {
+                    assert!(seen().is_empty(), "a chest has no book");
+                }
+            }
         });
     });
 }
@@ -387,8 +505,7 @@ fn recipe_book_time_advances_by_the_clocks_delta_ticks() {
         let batch = HudBatch::scratch(SIZE);
         let book = BookType::Crafting;
         game.hud_layers(SIZE);
-        let (x, _) = game.inventory_origin(&batch);
-        let (bx, by) = game.book_button_pos(book, x, &batch);
+        let [bx, by, ..] = game.book_button_rect(book, &batch);
         game.cursor = (bx + 2.0, by + 2.0).into();
         assert!(game.recipe_book_click(false));
         assert!(game.book_open(book));

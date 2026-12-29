@@ -30,6 +30,17 @@ impl Game<'_> {
         self.fire_screen_render_foreground(draw, screen);
     }
 
+    /// Before the stock recipe book toggle. Cancellation only replaces its drawing.
+    pub(in crate::game) fn native_screen_recipe_book_button_pre(
+        &self,
+        draw: &mut HudBatch,
+        screen: &ScreenView<'_>,
+        rect: [f32; 4],
+        canceled: &mut bool,
+    ) {
+        self.fire_screen_recipe_book_button_pre(draw, screen, rect, canceled);
+    }
+
     /// After the open stock book's panel, page and alternatives, before the screen's tooltips.
     pub(in crate::game) fn native_recipe_book_render(
         &self,

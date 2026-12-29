@@ -1,0 +1,6 @@
+ids = [
+    "hook:screen_recipe_book_button_pre",
+    "method:Hooks::screen_recipe_book_button_pre",
+    "type:ScreenRecipeBookButtonPreEvent",
+]
+why = "Mods can draw over or hide the stock recipe book toggle and use its current GUI bounds and screen identity to intercept mouse clicks without hardcoding offsets (#30625)."

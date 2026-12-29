@@ -1,0 +1,1 @@
+horizon-client game::recipe_book::animation_draw_tests::recipe_book_button_pre_replaces_only_the_stock_toggle_sprite lib daily resources

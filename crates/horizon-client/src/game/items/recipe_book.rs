@@ -262,13 +262,13 @@ fn sprite(name: &str) -> String {
 
 /// `ImageButton.extractContents`: draw the sprite in the 20×18 bounds set by
 /// `AbstractRecipeBookScreen.initButton`, not at its atlas dimensions.
-fn draw_book_button(batch: &mut HudBatch, atlas: &HudAtlas, x: f32, y: f32, hovered: bool) {
+fn draw_book_button(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], hovered: bool) {
     let sprite = if hovered {
         "gui/sprites/recipe_book/button_highlighted"
     } else {
         "gui/sprites/recipe_book/button"
     };
-    blit_sprite(batch, atlas, sprite, x, y, 20.0, 18.0, u32::MAX);
+    blit_sprite(batch, atlas, sprite, x, y, w, h, u32::MAX);
 }
 
 impl Game<'_> {
@@ -885,6 +885,12 @@ impl Game<'_> {
             _ => (ox + 20.0, mid - 49.0),
         }
     }
+    /// The stock toggle's bounds for drawing, input, controller focus and narration.
+    fn book_button_rect(&self, book: BookType, batch: &HudBatch) -> [f32; 4] {
+        let (ox, _) = self.inventory_origin(batch);
+        let (x, y) = self.book_button_pos(book, ox, batch);
+        [x, y, 20.0, 18.0]
+    }
     fn tab_pos(&self, xo: f32, yo: f32, index: usize) -> (f32, f32) {
         (xo - 30.0, yo + 3.0 + 27.0 * index as f32)
     }
@@ -926,7 +932,6 @@ impl Game<'_> {
         };
         self.ensure_book();
         let cursor = self.cursor.input();
-        let (ox, _) = self.inventory_origin(&batch);
         // Clicking a crafting slot drops the ghost recipe (`slotClicked`).
         if let Some(slot) = self.slot_at(&batch, cursor.0, cursor.1)
             && self.is_book_slot(book_type, slot)
@@ -934,8 +939,8 @@ impl Game<'_> {
             self.recipe_ui.last_placed = None;
             self.recipe_ui.ghost.clear();
         }
-        let (bx, by) = self.book_button_pos(book_type, ox, &batch);
-        if inside(cursor, bx, by, 20.0, 18.0) {
+        let [bx, by, bw, bh] = self.book_button_rect(book_type, &batch);
+        if inside(cursor, bx, by, bw, bh) {
             let open = !self.book_open(book_type);
             self.level.recipe_book.open[book_type.index()] = open;
             // The open book moves the menu beside it: the build follows now,
@@ -1312,9 +1317,7 @@ impl Game<'_> {
             rect,
             kind: Kind::Button,
         };
-        let (ox, _) = self.inventory_origin(&batch);
-        let (bx, by) = self.book_button_pos(book_type, ox, &batch);
-        let mut out = vec![button([bx, by, 20.0, 18.0])];
+        let mut out = vec![button(self.book_button_rect(book_type, &batch))];
         if !self.book_open(book_type) || self.spectator() {
             return out;
         }
@@ -2081,11 +2084,17 @@ impl Game<'_> {
             // `getGameTimeDeltaTicks` from `Gui.extractRenderState`.
             self.recipe_ui.time += self.clock.game_time_delta_ticks();
         }
-        let (ox, _) = self.inventory_origin(batch);
-        let cursor = self.cursor.pixel();
-        let (bx, by) = self.book_button_pos(book_type, ox, batch);
-        let hover = inside(cursor, bx, by, 20.0, 18.0);
-        draw_book_button(batch, &self.gui.atlas, bx, by, hover);
+        let button = self.book_button_rect(book_type, batch);
+        let mut canceled = false;
+        if mod_api::__private::listened(mod_api::HookId::ScreenRecipeBookButtonPre) {
+            let screen = self.screen_view(batch, self.screen);
+            self.native_screen_recipe_book_button_pre(batch, &screen, button, &mut canceled);
+        }
+        if !canceled {
+            let [x, y, w, h] = button;
+            let hover = inside(self.cursor.pixel(), x, y, w, h);
+            draw_book_button(batch, &self.gui.atlas, button, hover);
+        }
         self.draw_ghost(batch, book_type);
         let tooltip = if self.book_open(book_type) {
             self.refresh_book_view(book_type);
@@ -2093,7 +2102,7 @@ impl Game<'_> {
         } else {
             None
         };
-        self.narrate_recipe_book(batch, book_type, [bx, by, 20.0, 18.0]);
+        self.narrate_recipe_book(batch, book_type, button);
         tooltip
     }
     /// `AbstractRecipeBookScreen`'s narratables: the book button (an
@@ -2671,7 +2680,7 @@ mod tests {
         }
         for (hovered, u0) in [(false, 0.0), (true, 0.25)] {
             let mut batch = HudBatch::scratch([320, 240]);
-            draw_book_button(&mut batch, &atlas, 5.0, 7.0, hovered);
+            draw_book_button(&mut batch, &atlas, [5.0, 7.0, 20.0, 18.0], hovered);
             assert_eq!(batch.vertices.len(), 6);
             assert_eq!(batch.vertices[0].pos, [5.0, 7.0]);
             assert_eq!(batch.vertices[0].uv, [u0, 0.0]);
