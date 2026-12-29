@@ -857,6 +857,15 @@ impl GeneratorData {
 }
 
 impl GeneratorData {
+    /// `dimension`'s level stem in world preset `preset`, null if the preset has none.
+    pub fn preset_stem(&self, preset: &str, dimension: &str) -> Result<Value, GeneratorError> {
+        let preset: Value = serde_json::from_str(
+            self.world_presets
+                .get(preset)
+                .ok_or_else(|| GeneratorError::Missing("world preset", preset.to_owned()))?,
+        )?;
+        Ok(preset["dimensions"][dimension].clone())
+    }
     /// The loaded worldgen registry's retained table, not files present in a resource pack.
     /// Lazily retain successful codec results. Raw bundles are resources, not registry entries.
     fn named_registry(&self, registry: &str) -> Option<&RegistryNames> {
