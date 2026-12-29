@@ -37,6 +37,8 @@ pub struct QuadShape {
     /// order: down, up, north, south, west, east), and `1.0 - the bound`.
     pub bounds: [f32; 12],
     pub partial: bool,
+    /// Corner order of a whole face, for compact terrain records and side sorting.
+    pub(crate) cube: crate::mesher::packed::CubeHint,
     /// Only this decision depends on `isCollisionShapeFullBlock`.
     cubic: [bool; 2],
 }
@@ -88,6 +90,7 @@ impl QuadShape {
         QuadShape {
             bounds,
             partial,
+            cube: crate::mesher::packed::CubeHint::bake(positions),
             cubic: [flat && at_boundary, flat],
         }
     }

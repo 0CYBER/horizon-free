@@ -649,8 +649,8 @@ pub struct SectionMesh {
     /// Pre-built sub-section meshlets (`meshlet`) when hardware mesh shaders are enabled
     /// (`meshlet::packing_meshlets()`), built on the meshing worker thread in `sort_solid`.
     pub meshlets: Vec<meshlet::MeshletDesc>,
-    /// The tint of each solid quad as the mesher multiplied it (`packed::UNKNOWN_TINT` where
-    /// it does not say), for `packed`; dropped once that is made.
+    /// Each solid quad's RGB tint and, in the high byte, its baked corner order
+    /// (`packed::CubeHint`), or `packed::UNKNOWN_TINT` where unknown. Dropped after packing.
     pub(crate) solid_tints: Vec<u32>,
     /// Per-quad `[size_u, size_w]` dimensions for greedy-merged solid quads; empty when no
     /// quads were merged.
@@ -4464,7 +4464,8 @@ impl Mesher<'_> {
         match pick {
             Pick::Keep => {
                 let v = vertices(face_colors, uv_fixed);
-                self.quad(out, force_solid, own, v, tint, look)
+                let tagged = shape.cube.with_tint(tint.unwrap_or(packed::WHITE));
+                self.quad(out, force_solid, own, v, Some(tagged), look)
             }
             Pick::Tile(t) => {
                 let v = vertices(face_colors, uv_fixed);

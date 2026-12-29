@@ -345,6 +345,72 @@ fn cube_faces_go_to_their_buckets_in_order() {
 }
 
 #[test]
+fn baked_faces_keep_their_draw_order_and_records_after_vertex_edits() {
+    // All seven faces start with the same model. The two at the origin are a
+    // base and overlay. A fractional plane comes after integral ones, and edits
+    // turn the last two faces downward and off-axis respectively.
+    let top = [[0., 1., 0.], [0., 1., 1.], [1., 1., 1.], [1., 1., 0.]];
+    let tint = packed::CubeHint::bake(&top).with_tint(packed::WHITE);
+    let uv = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]];
+    let mut solid = Vec::new();
+    let mut sources = Vec::new();
+    let mut looks = Vec::new();
+    for (layer, x, y) in [
+        (1u16, 7., 4.),
+        (2, 0., 4.),
+        (3, 0., 16.),
+        (4, 0., 4.5),
+        (5, 0., 4.),
+        (6, 0., 8.),
+        (7, 0., 8.),
+    ] {
+        let mut corners = top.map(|[u, _, v]| [x + u, y, v]);
+        if layer == 6 {
+            corners.reverse();
+        } else if layer == 7 {
+            corners[1][1] -= 1.;
+            corners[2][1] -= 1.;
+        }
+        for (i, p) in corners.into_iter().enumerate() {
+            let at = uv[(i + usize::from(layer)) % 4];
+            solid.push(TerrainVertex::new(p, at, layer, 0xFF80_8080, 0xF0F0));
+        }
+        sources.push(TerrainSource::new(layer.into(), [0; 3], 0, false));
+        looks.push(QuadLook([0, layer.into()]));
+    }
+    let emitted = solid.clone();
+    let mut tints = [tint; 7];
+    sort_sourced(
+        &mut solid,
+        &mut tints,
+        &mut sources,
+        &mut looks,
+        &mut Vec::new(),
+    );
+    // Other, +Y outside-in then Morton order, -Y.
+    let order = [7u16, 3, 4, 2, 5, 1, 6];
+    assert_eq!(layer_ids(&solid), order);
+    let records = packed::layout(&solid, &tints);
+    for (i, layer) in order.into_iter().enumerate() {
+        assert_eq!(sources[i].state, u32::from(layer));
+        assert_eq!(looks[i].0[1], u32::from(layer));
+        let words = &records[i];
+        for corner in 0..4 {
+            let decoded = if words[5] & packed::FULL == 0 {
+                packed::packed_vertex(words, corner)
+            } else if words[5] & packed::BOX != 0 {
+                let ends = i + (words[5] & 0xFFFF) as usize;
+                packed::box_vertex(words, &records[ends], corner)
+            } else {
+                bytemuck::cast(records[i + words[0] as usize + corner])
+            };
+            let expected = &emitted[4 * usize::from(layer - 1) + corner];
+            assert_eq!(bytemuck::bytes_of(&decoded), bytemuck::bytes_of(expected));
+        }
+    }
+}
+
+#[test]
 fn the_drawn_runs_hold_every_quad_that_faces_the_eye() {
     // Blocks across a section, with a sloped quad and a bowtie.
     let mut solid = Vec::new();

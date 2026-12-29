@@ -29,7 +29,7 @@
 //! cutout ones, so one pass over all of them draws the runs it drew before.
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{OPAQUE_LAYER, QuadLook, TerrainSource, TerrainVertex};
+use super::{OPAQUE_LAYER, QuadLook, TerrainSource, TerrainVertex, packed};
 
 /// The buckets in mesh order: +X, +Z, other, +Y, -Z, -X, -Y. Seen from
 /// above (+Y, the commonest case), each pair of horizontal sides with a
@@ -281,11 +281,12 @@ pub enum Part {
     Cutout,
 }
 
+const SIDE_BUCKET: [[usize; 2]; 3] = [[5, 0], [6, 3], [4, 1]];
+
 /// The bucket of a quad: the axis plane it lies in and the side its
 /// triangles (corners 0, 1, 2 and 0, 2, 3, as the renderer draws them) face.
 #[inline]
 fn bucket(quad: &[TerrainVertex; 4]) -> usize {
-    const SIDE_BUCKET: [[usize; 2]; 3] = [[5, 0], [6, 3], [4, 1]];
     let p0 = quad[0].pos;
     let p1 = quad[1].pos;
     let p2 = quad[2].pos;
@@ -401,6 +402,7 @@ struct SortScratch {
     /// computed in `sort_with`'s first loop where `bucket` already loaded the
     /// positions, so the scatter loop reuses it instead of recomputing bounds.
     /// `256` (axis) / `4096` (`Other`) marks a quad crossing a cell boundary.
+    /// For an axis key, the bits above the low nine hold the integer plane bin.
     morton_keys: Vec<u16>,
     order: Vec<u32>,
     keys: Vec<u64>,
@@ -562,6 +564,8 @@ fn axis_span(quad: &[TerrainVertex; 4], axis: usize) -> AxisSpan {
 
 const OUTSIDE_2D: u16 = 256;
 const OUTSIDE_3D: u16 = 4096;
+const BIN_SHIFT: u32 = 9;
+const CELL_MASK: u16 = (1 << BIN_SHIFT) - 1;
 /// Maximum quad count whose zero-based indices (`0..=(1 << 24) - 1`) fit in the
 /// 24-bit index field of the compact packed-key fast path.
 const MAX_COMPACT_QUADS: usize = 1 << 24;
@@ -966,18 +970,30 @@ fn sort_with_compact_limit(
     let mut planes = [0f32; 7];
     let mut int_planes = [use_compact; 14];
     let mut bin_counts = [[0u32; 17]; 14];
-    for quad in quads {
-        let b = bucket(quad);
-        let is_cutout = cutout(quad);
-        let part = position(b, is_cutout);
-        slots.push(part as u8);
-        if use_compact {
+    for (i, quad) in quads.iter().enumerate() {
+        let face = tints
+            .get(i)
+            .and_then(|&tint| packed::baked_face(quad, tint));
+        let (b, mut key, plane) = if let Some(face) = face {
+            let axis = face.axis;
+            let (u, v) = plane_axes(axis);
+            let key = morton2d(face.block[u] as u8, face.block[v] as u8);
+            (
+                SIDE_BUCKET[axis][usize::from(face.dir == 0)],
+                u16::from(key),
+                Some(face.block[axis] as usize),
+            )
+        } else {
+            let b = bucket(quad);
             let key = match BUCKETS[b] {
                 Bucket::Side(axis, _) => single_cell_morton2d(quad, axis).map_or(256, u16::from),
                 Bucket::Other => single_cell_morton3d(quad).unwrap_or(4096),
             };
-            morton_keys.push(key);
-        }
+            (b, key, None)
+        };
+        let is_cutout = cutout(quad);
+        let part = position(b, is_cutout);
+        slots.push(part as u8);
         slot_counts[part] += 1;
         if let Bucket::Side(axis, positive) = BUCKETS[b] {
             let p = canonical_plane(quad[0].pos[axis]);
@@ -987,14 +1003,18 @@ fn sort_with_compact_limit(
                 (_, false) => planes[b].max(p),
             };
             if int_planes[part] {
-                match integer_plane(p) {
+                match plane.or_else(|| integer_plane(p)) {
                     Some(plane_idx) => {
                         let bin = if positive { 16 - plane_idx } else { plane_idx };
+                        key |= (bin as u16) << BIN_SHIFT;
                         bin_counts[part][bin] += 1;
                     }
                     None => int_planes[part] = false,
                 }
             }
+        }
+        if use_compact {
+            morton_keys.push(key);
         }
         counts[b] += 1;
     }
@@ -1059,12 +1079,8 @@ fn sort_with_compact_limit(
             let p = usize::from(part);
             let b = slot(grouped, p).0;
             if use_int_bins[p] {
-                let Bucket::Side(axis, positive) = BUCKETS[b] else {
-                    unreachable!();
-                };
-                let plane_idx = canonical_plane(quad[0].pos[axis]) as usize;
-                let bin = if positive { 16 - plane_idx } else { plane_idx };
-                let stored = morton_keys[i];
+                let bin = usize::from(morton_keys[i] >> BIN_SHIFT);
+                let stored = morton_keys[i] & CELL_MASK;
                 let m2 = if stored == 256 {
                     bin_has_crosser[p] |= 1u32 << bin;
                     0
@@ -1082,7 +1098,8 @@ fn sort_with_compact_limit(
                     Bucket::Side(axis, positive) => {
                         let plane = total_order_key(canonical_plane(quad[0].pos[axis]));
                         let plane = if positive { !plane } else { plane };
-                        let stored = morton_keys[i];
+                        // Earlier quads may have a bin even if this part later left the integer path.
+                        let stored = morton_keys[i] & CELL_MASK;
                         let m2 = if stored == 256 {
                             part_has_crosser[p] = true;
                             0
