@@ -1,5 +1,6 @@
 use super::Game;
 use super::api_values::{TryIntoApi, TryIntoEngine};
+use super::attachment_sync::server_attachment_listener;
 use horizon_client::health::HitWrite;
 use mod_api::{AttachmentAccess, BlockPos, Direction};
 use {
@@ -718,6 +719,12 @@ impl mod_api::AttachmentHost for Game<'_> {
     ) -> Result<&mut mod_api::Attachments, mod_api::AttachmentError> {
         self.attachment_map(holder, access)
     }
+    fn attachment_listener(&self, namespace: &str) -> Option<&'static str> {
+        if !self.native_authoritative() {
+            return None;
+        }
+        server_attachment_listener(namespace)
+    }
 }
 
 impl mod_api::AttachmentHost for super::GameLevel<'_> {
@@ -731,6 +738,9 @@ impl mod_api::AttachmentHost for super::GameLevel<'_> {
         }
         self.world.attachment_syncs.insert(holder);
         world_attachments(self.world, holder)
+    }
+    fn attachment_listener(&self, namespace: &str) -> Option<&'static str> {
+        server_attachment_listener(namespace)
     }
 }
 
@@ -830,6 +840,9 @@ impl mod_api::AttachmentHost for super::native_hooks::HitLevel<'_> {
         }
         let _ = access;
         self.0.attachments(holder)
+    }
+    fn attachment_listener(&self, namespace: &str) -> Option<&'static str> {
+        server_attachment_listener(namespace)
     }
     fn read_only_attachments(&self, holder: mod_api::Holder) -> Option<&mod_api::Attachments> {
         static EMPTY: std::sync::OnceLock<mod_api::Attachments> = std::sync::OnceLock::new();

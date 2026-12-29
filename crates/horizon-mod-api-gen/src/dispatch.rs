@@ -928,11 +928,10 @@ pub(super) fn emit<'a>(
             Some(owner) if answered => {
                 format!("super::entered_owned_with_id(HookId::{hook_id}, \"{name}\", {owner})")
             }
-            Some(owner) => format!("super::entered_owned(HookId::{hook_id}, \"{name}\", {owner})"),
-            None if answered || hook.collect_validator.is_some() => {
+            _ if answered || hook.collect_validator.is_some() => {
                 format!("super::entered_with_id(HookId::{hook_id}, \"{name}\")")
             }
-            None => format!("super::entered(HookId::{hook_id}, \"{name}\")"),
+            _ => format!("super::entered(HookId::{hook_id}, \"{name}\")"),
         };
         // One callee's call: a mod's, or a scoped hook's part's.
         let call = |callee: &str, exit: &str| {
@@ -1062,20 +1061,14 @@ pub(super) fn emit<'a>(
                 ),
             ),
             // The one mod the hook names (its `owner` argument) is the only one told.
-            None if matches!(
-                name,
-                "setting_changed" | "http_response" | "client_http_response" | "websocket_event"
-            ) =>
-            {
-                (
-                    String::new(),
-                    format!(
-                        "{{ let mut {entered} = super::runtime::ListenerScope::new(); for (_, owner) in super::listening(HookId::{hook_id}) {{ if owner.id != {event}.{field} {{ continue; }} let {mod_item} = {entered}.enter(owner, \"{name}\"); {} }} }}",
-                        call(&mod_item, "break"),
-                        field = hook.owner.as_deref().unwrap_or("mod_id"),
-                    ),
-                )
-            }
+            None if contract == Contract::Listen && hook.owner.is_some() => (
+                String::new(),
+                format!(
+                    "{{ let mut {entered} = super::runtime::ListenerScope::new(); for (_, owner) in super::listening(HookId::{hook_id}) {{ if owner.id != {event}.{field} {{ continue; }} let {mod_item} = {entered}.enter(owner, \"{name}\"); {} }} }}",
+                    call(&mod_item, "break"),
+                    field = hook.owner.as_deref().unwrap(),
+                ),
+            ),
             None if name == "apply_effect_tick" => (
                 String::new(),
                 format!(

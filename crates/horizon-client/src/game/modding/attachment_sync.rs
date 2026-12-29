@@ -16,6 +16,27 @@ use horizon_client::{fast_hash::FxHashMap, raw_payloads::Endpoint};
 use horizon_mod_runtime::attachments::{Attachments, Holder};
 use horizon_protocol::attachment_sync::{self, Message};
 use mod_api::{PayloadBytes, PayloadId, PayloadSendError};
+use std::{cell::Cell, collections::BTreeSet};
+
+thread_local! {
+    static IN_ATTACHMENT_CHANGED: Cell<bool> = const { Cell::new(false) };
+}
+
+// A listener can synchronously enter other hooks, changing the innermost
+// mod call. Keep the entire reaction in scope and restore it even on unwind.
+struct AttachmentReaction(bool);
+
+impl Drop for AttachmentReaction {
+    fn drop(&mut self) {
+        IN_ATTACHMENT_CHANGED.set(self.0);
+    }
+}
+
+/// Writes during a reaction still sync, but never queue a further server notice.
+pub(super) fn server_attachment_listener(namespace: &str) -> Option<&'static str> {
+    let owner = mod_api::__private::attachment_listener(namespace)?;
+    (!IN_ATTACHMENT_CHANGED.get()).then_some(owner)
+}
 
 /// Whether `guest` reads attachment sync: placed, and its connection's play epoch
 /// has the channel negotiated. A vanilla client never offers it.
@@ -272,10 +293,8 @@ impl Game<'_> {
 
     /// The holders players started seeing are sent whole to them, in the pass
     /// of the level they are in (another's stay queued), then the block
-    /// entities a piston landed whole to the players who see them, then the
-    /// synced changes of the holders lent to mods since the last pass to the
-    /// players who see them.
-    pub(super) fn flush_attachment_sync(&mut self) {
+    /// entities a piston landed whole to the players who see them.
+    fn flush_attachment_snapshots(&mut self) {
         let landings = std::mem::take(&mut self.world.attachment_landings);
         let Some(host) = self.lan.as_mut() else {
             return;
@@ -308,12 +327,30 @@ impl Game<'_> {
                 self.send_attachment_sync(&senders, message);
             }
         }
+    }
+
+    /// Drain the level's updates before entering any listener. A mod may read
+    /// or edit the same holder here, including from the Wasm instance that
+    /// made the original write. Its new syncs belong to the next pass.
+    pub(super) fn flush_attachment_sync(&mut self) {
+        let listening = mod_api::__private::listened(mod_api::HookId::AttachmentChanged);
+        if listening && self.transaction_open_here() {
+            return;
+        }
+        self.flush_attachment_snapshots();
+        if self.lan.is_none() && !listening {
+            return;
+        }
+        let mut notices = Vec::new();
         let mut messages = Vec::new();
         for holder in std::mem::take(&mut self.world.attachment_syncs) {
             let Ok(map) = self.attachment_map_quiet(holder, mod_api::AttachmentAccess::Existing)
             else {
                 continue;
             };
+            if listening {
+                notices.extend(map.take_notices().map(|notice| (holder, notice)));
+            }
             // The owner's own values follow what everyone is sent.
             for (own, changes) in [
                 (false, map.take_sync_changes()),
@@ -329,6 +366,14 @@ impl Game<'_> {
                 }
             }
         }
+        self.send_attachment_changes(messages);
+        for (holder, (owner, namespace, name)) in notices {
+            let _reaction = AttachmentReaction(IN_ATTACHMENT_CHANGED.replace(true));
+            self.native_attachment_changed(holder, &namespace, &name, owner);
+        }
+    }
+
+    fn send_attachment_changes(&mut self, messages: Vec<(bool, Message)>) {
         if messages.is_empty() {
             return;
         }
@@ -438,6 +483,35 @@ fn refused(error: &PayloadSendError) -> bool {
     )
 }
 
+/// A replacement also removes keys the message omits. Capture their names
+/// before replacing the map and report each affected key just once.
+fn sync_notices(map: &Attachments, message: &Message) -> BTreeSet<(&'static str, String, String)> {
+    let mut notices = BTreeSet::new();
+    if !mod_api::__private::listened(mod_api::HookId::AttachmentChanged) {
+        return notices;
+    }
+    let mut record = |namespace: &horizon_core::nbt::JavaString,
+                      name: &horizon_core::nbt::JavaString,
+                      removing: bool| {
+        if let Ok(namespace) = namespace.to_string()
+            && let Some(owner) = mod_api::__private::attachment_listener(&namespace)
+            && let Ok(name) = name.to_string()
+            && (!removing || matches!(map.entry(&namespace, &name), Ok(Some(_))))
+        {
+            notices.insert((owner, namespace, name));
+        }
+    };
+    if message.replace {
+        for (namespace, name) in map.keys() {
+            record(namespace, name, false);
+        }
+    }
+    for change in &message.changes {
+        record(&change.namespace, &change.name, change.value.is_none());
+    }
+    notices
+}
+
 impl Game<'_> {
     /// A `horizon:attachment_sync` payload the server sent the window.
     pub(super) fn remote_attachment_sync(&mut self, data: &[u8]) {
@@ -449,6 +523,7 @@ impl Game<'_> {
             return;
         };
         let map = remote.attachments.entry(message.holder).or_default();
+        let notices = sync_notices(map, &message);
         if message.replace {
             map.replace_contents(Attachments::default());
         }
@@ -461,6 +536,9 @@ impl Game<'_> {
             remote.general_entities.note_attachment_snapshot(id as i32);
         }
         self.bind_remote_attachment(message.holder);
+        for (owner, namespace, name) in notices {
+            self.native_attachment_changed(message.holder, &namespace, &name, owner);
+        }
     }
 
     /// Publish a synced copy once its scoped client holder can be named.
@@ -505,6 +583,9 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+#[path = "attachment_sync/changed_tests.rs"]
+mod changed_tests;
 #[cfg(test)]
 #[path = "attachment_sync/owner_tests.rs"]
 mod owner_tests;

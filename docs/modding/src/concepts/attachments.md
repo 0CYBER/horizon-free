@@ -161,6 +161,39 @@ decodes; `set` and `remove` change only that copy, which is dropped when the chu
 entity or player goes. A client keeps no copy for the level hosts (`LevelRandomHost`):
 they stay server-only there, though their changes on a server are synced.
 
+## Reacting to changes
+
+Implement `Hooks::attachment_changed` to refresh a cache, animation or other
+state when an attachment changes. Only the mod that owns the key's namespace
+receives the event. Match both parts of the key, then read the current value
+from `event.holder`. Using `get_existing` lets you detect a removal without
+creating the default again.
+
+```rust,ignore
+fn attachment_changed(&self, host: HostSide<'_>, event: &mut AttachmentChangedEvent<'_>) {
+    if (event.namespace, event.name) != (COUNTER.namespace, COUNTER.name) {
+        return;
+    }
+    let value = match host {
+        HostSide::Client(host) => COUNTER.get_existing(host, event.holder),
+        HostSide::Server(host) => COUNTER.get_existing(host, event.holder),
+    };
+    if let Ok(count) = value {
+        self.update_counter(event.holder, count); // None means removed.
+    }
+}
+```
+
+The server reports sets, default insertions and removals at the next attachment
+flush. Several writes to a surviving holder and key in one pass produce one
+event with the final state, even for an unsynced type. A failed or rolled-back
+write, decoding a saved value and `sync_data` alone produce no server event.
+Edits made in this callback still sync without triggering another server event.
+
+The client receives the event after applying the entire sync message. This
+includes initial snapshots, resends, and keys a replacement snapshot removes.
+Editing the client's local copy produces no event.
+
 ## Copying on respawn and conversion
 
 `copy_on_death` requires a codec. Player respawn copies opted-in entries via their

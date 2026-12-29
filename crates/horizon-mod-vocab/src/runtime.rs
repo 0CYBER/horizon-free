@@ -64,6 +64,8 @@ pub(crate) struct Installed {
     pub(crate) mods: Mods,
     pub(crate) subscribers: horizon_mod_runtime::subscribers::Subscribers,
     pub(crate) disabled: Box<[std::sync::atomic::AtomicBool]>,
+    /// Built on first use, after the loader has published the package namespaces.
+    pub(crate) attachment_owners: OnceLock<std::collections::HashMap<String, usize>>,
     /// The poison sets of the hooks whose dispatch isolates every listener
     /// (arismoko/horizon#2414 ruling): a listener that unwound is skipped by that one hook
     /// for the rest of the session. One set per hook, filled only on a panic;
@@ -104,6 +106,7 @@ impl Installed {
             mods,
             subscribers,
             disabled,
+            attachment_owners: OnceLock::new(),
             poisons: std::sync::Mutex::new(None),
             poison_free: std::sync::atomic::AtomicBool::new(true),
         }
@@ -684,6 +687,60 @@ impl ListenerScope {
         );
         &*entry.hooks
     }
+}
+
+#[test]
+fn attachment_changes_follow_the_enabled_package_owning_an_extra_namespace() {
+    use crate::testing::FakeHost;
+    use std::sync::Mutex;
+
+    struct Watch(&'static str, Arc<Mutex<Vec<(&'static str, String)>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Watch {
+        fn attachment_changed(&self, _: HostSide<'_>, event: &mut AttachmentChangedEvent<'_>) {
+            self.1
+                .lock()
+                .unwrap()
+                .push((self.0, event.namespace.to_owned()));
+        }
+    }
+    let package = PackageInfo::new(
+        "machines".into(),
+        "1".into(),
+        PackageKind::Code,
+        Side::Both,
+        vec!["machines".into(), "motors".into()],
+        vec![],
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mods = ["other", "machines"].map(|id| ModEntry::new(id, Box::new(Watch(id, seen.clone()))));
+    world::phase::with_test_package_inventory(vec![package], || {
+        testing::with_dispatch(Vec::from(mods).into(), || {
+            let notify = |namespace| {
+                if let Some(owner) = __private::attachment_listener(namespace) {
+                    dispatch_attachment_changed(
+                        HostSide::Client(&mut FakeHost::new()),
+                        Holder::Level,
+                        namespace,
+                        "speed",
+                        owner,
+                    );
+                }
+            };
+            notify("absent");
+            notify("motors");
+            assert!(__private::set_mod_enabled("machines", false));
+            notify("motors");
+            notify("other");
+        });
+    });
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            ("machines", "motors".to_owned()),
+            ("other", "other".to_owned())
+        ]
+    );
 }
 
 #[cfg(test)]

@@ -175,6 +175,11 @@ pub trait AttachmentHost {
         let _ = holder;
         None
     }
+    /// Resolve a subscribed owner on a live server. Detached maps and local client
+    /// writes have no listener. Never call mod code while storage is borrowed.
+    fn attachment_listener(&self, _namespace: &str) -> Option<&'static str> {
+        None
+    }
 }
 
 /// A value of a mod's own type, as the holder keeps it: shared, so a copy of the holder's map
@@ -351,8 +356,13 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         if matches!(holder, Holder::OriginalPlayer(_)) {
             return Err(AttachmentError::MissingHolder);
         }
+        let listener = match write {
+            AttachmentWrite::Decoded => None,
+            _ => self.attachment_listener(namespace),
+        };
+        let map = self.attachments(holder, AttachmentAccess::Store)?;
         Attachments::store(
-            self.attachments(holder, AttachmentAccess::Store)?,
+            map,
             namespace,
             name,
             Decoded {
@@ -363,6 +373,9 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
             },
             write,
         );
+        if let Some(owner) = listener {
+            map.queue_notice(owner, namespace, name);
+        }
         Ok(())
     }
     fn discard(
@@ -378,12 +391,14 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         if matches!(holder, Holder::OriginalPlayer(_)) {
             return Err(AttachmentError::MissingHolder);
         }
-        Attachments::discard(
-            self.attachments(holder, AttachmentAccess::Existing)?,
-            namespace,
-            name,
-            sync,
-        );
+        let listener = self.attachment_listener(namespace);
+        let map = self.attachments(holder, AttachmentAccess::Existing)?;
+        if let Some(owner) = listener
+            && Attachments::holds(map, namespace, name)
+        {
+            map.queue_notice(owner, namespace, name);
+        }
+        Attachments::discard(map, namespace, name, sync);
         Ok(())
     }
     fn queue_sync(
@@ -844,6 +859,10 @@ impl AttachmentRegistration {
     }
 }
 
+// The recipient's mod ID and the two parts of the attachment key. Kept in
+// the map so transaction rollback restores queued notices along with values.
+type Notice = (&'static str, String, String);
+
 /// The data held by one entity, block entity, chunk or level.
 #[derive(Default)]
 // no wire: host-local canonical map and publication authority; only saved values cross the boundary.
@@ -856,6 +875,12 @@ pub struct Attachments {
     pending: BTreeSet<(JavaString, JavaString)>,
     // The same for the holder player's own client.
     owner_pending: BTreeSet<(JavaString, JavaString)>,
+    // Only a subscribed write allocates the set.
+    #[expect(
+        clippy::box_collection,
+        reason = "Boxing the optional notice set keeps the cost per idle holder to one pointer"
+    )]
+    notices: Option<Box<BTreeSet<Notice>>>,
     registration: Option<AttachmentRegistration>,
 }
 
@@ -867,6 +892,7 @@ impl Clone for Attachments {
             raw: self.raw.clone(),
             pending: self.pending.clone(),
             owner_pending: self.owner_pending.clone(),
+            notices: self.notices.clone(),
             registration: None,
         }
     }
@@ -892,6 +918,24 @@ impl AttachmentHost for Attachments {
 }
 
 impl Attachments {
+    fn queue_notice(&mut self, owner: &'static str, namespace: &str, name: &str) {
+        self.notices
+            .get_or_insert_default()
+            .insert((owner, namespace.into(), name.into()));
+    }
+
+    /// Server-side notices to deliver once all storage borrows have ended.
+    #[doc(hidden)]
+    pub fn take_notices(&mut self) -> impl Iterator<Item = Notice> + use<> {
+        self.notices.take().into_iter().flat_map(|set| *set)
+    }
+
+    /// Names a client's next replacement snapshot can retire, without decoding values.
+    #[doc(hidden)]
+    pub fn keys(&self) -> impl Iterator<Item = &(JavaString, JavaString)> {
+        self.entries.keys()
+    }
+
     /// Whether stored attachment memberships exist, excluding preserved unknown NBT.
     #[doc(hidden)]
     pub fn has_index_entries(&self) -> bool {

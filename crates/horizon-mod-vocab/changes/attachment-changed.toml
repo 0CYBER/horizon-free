@@ -1,0 +1,3 @@
+ids = ["hook:attachment_changed", "method:Hooks::attachment_changed", "type:AttachmentChangedEvent"]
+why = "Mods had to poll their attachments every tick to detect a server write or a value arriving from the server."
+migrate = "Additive. Implement attachment_changed and read the changed key with get_existing on the supplied host and holder."

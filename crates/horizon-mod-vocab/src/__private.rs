@@ -116,6 +116,33 @@ pub fn listened(hook: HookId) -> bool {
     crate::listened(hook)
 }
 
+/// Resolve only subscribers to attachment changes. Manifest namespaces are fixed
+/// for an installation, while the player can still disable an individual mod.
+#[inline]
+pub fn attachment_listener(namespace: &str) -> Option<&'static str> {
+    let hook = HookId::AttachmentChanged;
+    if !listened(hook) {
+        return None;
+    }
+    let installed = crate::runtime::installed()?;
+    let owners = installed.attachment_owners.get_or_init(|| {
+        let packages = LoadedMods::new();
+        let mut owners = std::collections::HashMap::new();
+        for index in installed.subscribers.indices(hook as usize) {
+            let id = installed.mods[index].id;
+            owners.insert(id.to_owned(), index);
+            if let Some(package) = packages.get(id) {
+                for namespace in package.namespaces() {
+                    owners.insert(namespace.to_owned(), index);
+                }
+            }
+        }
+        owners
+    });
+    let index = *owners.get(namespace)?;
+    mod_index_on(index).then_some(installed.mods[index].id)
+}
+
 /// Whether the named mod registered this hook, for manifest checks at load.
 pub fn subscribes_to(id: &str, hook: HookId) -> bool {
     crate::mods().iter().any(|entry| {
