@@ -186,7 +186,7 @@ pub(in crate::gfx) fn wanted(switch: Switch, traces: bool) -> bool {
 /// ray queries should not be enabled automatically under `Auto`. `RayTracingMode::On` or
 /// `HORIZON_RAY_TRACING=1` (`Switch::On`) can still force them on.
 pub(in crate::gfx) fn is_software_adapter(info: &wgpu::AdapterInfo) -> bool {
-    info.device_type == wgpu::DeviceType::Cpu
+    crate::gfx::spares_software(info)
 }
 
 /// The features to request on `adapter`: ray queries, when `wanted` and offered on a non-CPU

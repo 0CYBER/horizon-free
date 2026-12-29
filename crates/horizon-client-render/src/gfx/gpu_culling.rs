@@ -615,7 +615,7 @@ pub(super) fn offer(
     supported: bool,
     flat_page_groups: bool,
 ) -> GpuCullingOffer {
-    match (supported, super::is_software(info.device_type)) {
+    match (supported, super::spares_software(info)) {
         (false, _) if loses_base_vertex(info, flat_page_groups) => GpuCullingOffer::Dx12,
         (false, _) => GpuCullingOffer::Unsupported,
         (true, true) => GpuCullingOffer::Software,

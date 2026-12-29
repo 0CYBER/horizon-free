@@ -314,7 +314,7 @@ pub(in crate::gfx) fn dispatch_fits_frame(limits: &wgpu::Limits) -> bool {
 
 /// Computes the adapter offer status for hardware mesh shaders (`MeshPipelineOffer`).
 pub(super) fn adapter_offer(adapter: &wgpu::Adapter) -> crate::graphics::MeshPipelineOffer {
-    if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+    if crate::gfx::spares_software(&adapter.get_info()) {
         crate::graphics::MeshPipelineOffer::Software
     } else if adapter.features().contains(MESH_SHADER) && dispatch_fits_frame(&adapter.limits()) {
         crate::graphics::MeshPipelineOffer::Offered

@@ -30,7 +30,9 @@ secret and neither publish nor release: `checks`' `verify` ([below](#verify-on-b
 `test` (Windows ARM64 on GitHub's),
 `cargo-horizon-mod`'s `plan`, `wasm std hosts`, `needs-info`, `stale pull requests`, `l10n (changed paths)`, and the bots whenever `SELF_HOSTED_CI=off` sends them away from ours.
 One exception holds secrets there: [hosted parity](#hosted-parity), started by hand, whose fetch step reads the
-maintainers' vanilla data.
+maintainers' vanilla data. `recordings` ([tuned-build.md](tuned-build.md#in-the-nightlies)) has that step too. It passes the
+prepared resources on to its Windows job sealed for a key pair made before the checkout, so no step has a secret of the data
+once code of the commit has run in its job, on main or on a `dry-run/recordings-*` branch.
 
 ## What stays on GitHub, and why
 

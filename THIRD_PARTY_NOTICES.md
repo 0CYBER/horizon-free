@@ -93,7 +93,8 @@ not refused. Its GL backend offers compute shaders and storage buffers only from
 (ES 3.10), where naga can write their binding slots, and below that assigns every slot after
 linking: a 3.3 context that listed `GL_ARB_compute_shader` left them all at zero and drew the
 world wrong. Its GL backend copies depth and stencil textures with a framebuffer blit, where
-`glCopyTexSubImage` read only colour and left the copy empty. Its DirectX 12 backend leaves out
+`glCopyTexSubImage` read only colour and left the copy empty. On Windows, threads wait 6 seconds for
+the GL context and not 1, as elsewhere: a slow driver holds it that long, and the game ended. Its DirectX 12 backend leaves out
 an adapter that offers neither `IDXGIAdapter4` nor `IDXGIAdapter3`, where an `unwrap` ended the
 program. Its Metal backend offers mesh shaders only with Metal 3 (macOS 13 / iOS 16) on physical
 devices, where older systems lack the mesh encoder selectors (#26623). It also skips the indirect

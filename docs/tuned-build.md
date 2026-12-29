@@ -17,14 +17,42 @@ folder, and not beside `tools/server_bench.py`: they share folders. It needs the
 
 1. It builds the programs with counters in them.
 2. It plays them: 10 bots explore, build and walk among mobs on a server, then the game flies over three landscapes and
-   looks at mobs, frames, chests, signs and particles. It stops when a part of this is missing. The recording holds Horizon's function names and counts,
-   nothing of Minecraft's.
+   looks at mobs, frames, chests, signs and particles. After this main part come
+   [shorter flights](#graphics-apis-and-settings) with the other graphics APIs and settings. It stops when a part of this
+   is missing. The recording holds Horizon's function names and counts, nothing of Minecraft's.
 3. It builds the programs again with the recording. Only this step counts for players, and it is shorter than a normal
    release build, since code that never ran gets less work.
 
 Make the recording on the system the build is for. Rust names functions differently on Windows than on Linux, so a
 recording from one doesn't fit the other as it is. A Linux recording with its names translated gained
 less on Windows than one made there.
+
+### Graphics APIs and settings
+
+A tuned build doesn't trade one graphics API for another: each has its own code, and what a recording says about one takes
+nothing from the others. But code that a recording never reaches is compiled for size. The first recordings played one API
+with the default settings, and the Windows one ran DirectX 12, as its machine had no Vulkan driver: 6 of Vulkan's 613
+functions had counts, and Vulkan is what players on Windows get first.
+
+So the game is played with every API of the system (Vulkan and OpenGL, on Windows DirectX 12 too), and with each:
+
+- all five presets, and the larger settings one after the other: anti-aliasing, upscaling, frame generation, resolution
+  scale, Improved Transparency, leaf culling, GPU culling, reduced far terrain and simple distant chunks and mobs;
+- mesh shaders, indirect draws and flat draws, and HDR;
+- a classic shader pack, and Horizon's own packs, traced ones included. OpenGL refuses Horizon's own.
+
+Not every combination of them: code only has to run to count as used, and two settings at once run the code of both. The
+server and the main game, on the API that most players get, weigh 8 times as much as each of these flights.
+
+It needs a driver for each API, and Mesa's software ones will do: `mesa-vulkan-drivers`, `libegl1` and `libgl1-mesa-dri`
+on Linux; on Windows, what `recordings.yml` downloads. When the game draws with another API than asked for, or refuses a
+pack, the tool stops. It also stops when mesh shaders, flat draws or GPU culling never drew on Vulkan: the game leaves them
+out without a word when a limit of the driver rules them out. Only a traced pack that crashes the driver three times is left
+out, with a warning: traced water does that with Ubuntu 24.04's Mesa 25.2, and runs with 26.3 on Windows.
+
+The game leaves out on a software adapter what only pays off on a graphics card (mesh shaders, occlusion culling, GPU
+clouds); the tool sets `HORIZON_SOFTWARE_AS_CARD=1`, which turns it on there. Flat draws, on which mesh shaders build, then
+also accept the 128 MiB buffers of Mesa's software driver. Windows' own DirectX 12 one has no mesh shaders.
 
 ### With a stored recording
 
@@ -72,19 +100,25 @@ them as a hint. All of 5,929 chunks from one seed had the same blocks and biomes
 ### In the Nightlies
 
 `game-build.yml` builds Linux x64 and Windows x64 with the recordings that `tools/ci/recordings.json` names. They are files
-of this repository's release `recordings`, and the build only uses one with the right SHA-256. It makes a normal build, and
-says why in a warning, when none is stored, when it is from another version of Rust, when it doesn't download or can't be
+of the release `recordings` of [horizon-recordings](https://github.com/horizon-rust/horizon-recordings), and the build only
+uses one with the right SHA-256. It makes a normal build, and says why in a warning, when none is stored, when it is from another version of Rust, when it doesn't download or can't be
 read, or when the tuned build fails or takes too long. So a recording can never stop a Nightly. To go back to normal builds,
 take the entry out.
 
-To store a new one, on each of the two systems:
+`recordings.yml` makes new ones on main each Monday, or by hand (`gh workflow run recordings.yml`): it uploads both and opens
+the pull request that changes `recordings.json`. To make them for a commit off main, push it to a `dry-run/recordings-*`
+branch: they are then artifacts of that run only. It uses the secret `RECORDINGS_TOKEN`, a token that can write to the
+contents of horizon-recordings and nothing else.
+
+To store one by hand, on each of the two systems:
 
 1. Run `python3 tools/tuned_build.py` on an up to date main.
 2. Run `python3 tools/ci/recording.py pack linux target/tuned/play.profdata` (or `pack windows`). It packs the recording and
    changes `recordings.json`.
-3. Upload the packed file to the release `recordings`, and open a pull request with the change of `recordings.json`.
+3. Upload the packed file to the release `recordings` of horizon-recordings, and open a pull request with the change of
+   `recordings.json`.
 
-Do it about every week, after a change of the release profile, and for each new version of Rust. The build warns when the
+A new one is due about every week, after a change of the release profile, and for each new version of Rust. The build warns when the
 recording is over 7 days old. A recording holds function names and counts. It decides how Rust compiles the code and not what
 the code does.
 
@@ -140,6 +174,7 @@ The whole tool took 1 hour 47 minutes there: step 1 about 35 minutes, step 2 abo
 
 - Code that the recording never reached is compiled for size. When players do something often that is missing there, add
   it in the tool: to `SERVER` (options of `server_bench.py`), to `FLIGHTS` (a flight in `SCENES` of
-  `graphics_bench.py`) or to `SCENES` (a scene in `STRESS` of `stress_scenes.py`).
+  `graphics_bench.py`), to `SCENES` (a scene in `STRESS` of `stress_scenes.py`), or to `SETTINGS` or `sessions` (a
+  graphics setting).
 - Native mods run on the SDK's build of the game ([native mods](native-mods.md)), which this tool doesn't build.
 - Measured on Linux x64 and Windows x64 only.

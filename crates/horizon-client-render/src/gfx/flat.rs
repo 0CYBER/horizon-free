@@ -399,7 +399,14 @@ fn supported(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
     let limits = device.limits();
     flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE | wgpu::DownlevelFlags::COMPUTE_SHADERS)
         && limits.max_storage_buffers_per_shader_stage >= 3
-        && limits.max_storage_buffer_binding_size >= super::arena::PAGE_BYTES
+        && (limits.max_storage_buffer_binding_size >= super::arena::PAGE_BYTES
+            || software_as_card(&adapter.get_info()))
+}
+
+/// Mesa's software drivers bind 128 MiB. The arena's pages are that small there
+/// (`Arena::with_usage`), which is enough for a recording's short render distance.
+fn software_as_card(info: &wgpu::AdapterInfo) -> bool {
+    super::is_software(info.device_type) && !super::spares_software(info)
 }
 
 fn storage(binding: u32, stage: wgpu::ShaderStages, read_only: bool) -> wgpu::BindGroupLayoutEntry {

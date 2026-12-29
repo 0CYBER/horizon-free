@@ -129,6 +129,7 @@ large_enum_variant = "allow"
 # Desktop OpenGL 4.3 draws an indirect list with one glMultiDrawElementsIndirect, and
 # EGL asks for the newest desktop GL version first, as WGL does.
 # GL fence queries skip making the context current when no sync can advance the fence.
+# WGL waits 6 seconds for the context's lock, as EGL does, not 1: a slow driver ended the game.
 # Below GLSL 4.20 it offers no compute or storage and assigns the binding slots after linking.
 # Drop this and the folder once a wgpu release has these fixes.
 [patch.crates-io]

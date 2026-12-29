@@ -4,9 +4,9 @@
     python3 tools/ci/recording.py fetch linux FILE            # game-build.yml: FILE, when a usable one is stored
     python3 tools/ci/recording.py pack linux play.profdata    # after tools/tuned_build.py: the file to upload
 
-The recordings are assets of this repository's release `recordings`. recordings.json names one for each system, with its
-SHA-256, so a new one reaches players only through a reviewed pull request. Taking a system out of it makes its builds
-normal ones again.
+The recordings are assets of the release `recordings` of horizon-rust/horizon-recordings, made by recordings.yml.
+recordings.json names one for each system, with its SHA-256, so a new one reaches players only through a reviewed pull
+request. Taking a system out of it makes its builds normal ones again.
 """
 import argparse
 import datetime
@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STORED = Path(__file__).with_name("recordings.json")
-RELEASE = "https://github.com/horizon-rust/horizon/releases/download/recordings/"
+RELEASE = "https://github.com/horizon-rust/horizon-recordings/releases/download/recordings/"
 # The systems that tools/tuned_build.py was measured on, by their names in game-build.yml.
 SYSTEMS = ("linux", "windows")
 # An older one still works, but after a week only half of what runs most still has its counts (docs/tuned-build.md).
@@ -123,7 +123,7 @@ def main() -> int:
     stored = json.loads(STORED.read_text(encoding="utf-8"))
     file, stored[args.system] = pack(args.system, args.file, commit, rust_version(), today)
     STORED.write_text(json.dumps(stored, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-    print(f"upload {file} to the release `recordings`, and open a pull request with {STORED.relative_to(ROOT)}")
+    print(f"upload {file} to the release `recordings` of horizon-recordings, and open a pull request with {STORED.relative_to(ROOT)}")
     return 0
 
 

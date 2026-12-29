@@ -10,7 +10,7 @@ const LANES: u32 = 128;
 /// Software adapters run the scan on the CPU. Keep the existing builder there and
 /// for comparison runs on hardware.
 pub(crate) fn wanted(info: &wgpu::AdapterInfo) -> bool {
-    info.device_type != wgpu::DeviceType::Cpu
+    !crate::gfx::spares_software(info)
         && !matches!(
             std::env::var("HORIZON_CLOUDS_GPU").as_deref(),
             Ok("0" | "off" | "false")
