@@ -64,6 +64,9 @@ A refused submission is always `{error}` JSON, sent once the upload is over (a b
 comes reports a network error instead): 413 for a file over 64 MiB, 504 when GitHub doesn't answer in time (30 s a
 call, 5 minutes for the file's upload), 502 for GitHub's other failures.
 
+The retired combined native-build API returns HTTP 410 on `GET` and `POST` to both
+`/api/native-builds` and `/api/mods/native-builds`. Native mods can still be built locally with the launcher.
+
 ## Running it
 
 ```sh
@@ -85,7 +88,6 @@ REGISTRY_PUBLIC_URL=http://localhost:4173 REGISTRY_SESSION_KEY=... GITHUB_CLIENT
 | `REGISTRY_DB` | SQLite file for ratings and the last accepted catalogue version. Defaults to `/data/registry.sqlite3`. |
 | `PORT` | Default 8080. A value that isn't a port stops the service at start |
 | `HOST` | The IP address to listen on, default `0.0.0.0` (every interface). A value that isn't an IP address (`localhost`, an address with its port) stops the service at start; the start line names the address bound |
-| `REGISTRY_TRUST_PROXY` | `1` behind a proxy that overwrites `CF-Connecting-IP` (the Cloudflare Tunnel): the per-address limits then count that header (else the last `X-Forwarded-For` hop). Unset, the TCP peer counts and the headers are ignored, so a service reachable directly can't have its limits dodged. Behind a proxy without it, every client shares the proxy's address |
 
 ### The bot: a GitHub App or a token
 
@@ -97,9 +99,8 @@ token, need these repository permissions:
 
 | Permission | For |
 | --- | --- |
-| Contents: read and write | the entry and `revoked.toml` on `main`, a submission's branch (refs, compare) and its commits, the `staging` release and its uploads, native-build releases |
+| Contents: read and write | the entry on `main`, a submission's branch (refs, compare) and its commits, the `staging` release and its uploads |
 | Pull requests: read and write | finding a branch's open pull request, opening it, its `owner-update` or `owner-edit` label |
-| Actions: read and write | starting `native-build.yml` for a prebuilt request |
 | Metadata: read | every App has it |
 
 With all three `REGISTRY_APP_*` set, the service signs a JWT with the key (ten minutes), exchanges it for an
@@ -109,15 +110,11 @@ put the key file where the service user can read it (mode 0400), add the three v
 restart: `GITHUB_BOT_TOKEN` may stay. To switch back, remove the three variables and restart. A pull request opened
 before the switch keeps its author.
 
-Native build dispatches also need to read commit comparisons in `horizon-rust/horizon` as the
-bot, token or App. The game repository is public, and GitHub lets both a fine-grained token and an
-App installation token read a public repository outside the ones they were given, so neither needs
-access to it, nor the App an installation there. If the comparison cannot be read, the registry
-does not dispatch the build.
+The registry no longer dispatches native builds. Its bot does not need permission to start Actions workflows.
 
 The registry runs on the shared server alongside the website. The website proxies `/api/mods/*` to
 `horizon-registry` at `REGISTRY_UPSTREAM=http://127.0.0.1:8183`. The service has no public domain.
-Keep the port private when using `REGISTRY_TRUST_PROXY=1` to read Cloudflare's `CF-Connecting-IP` header.
+Keep the registry port private.
 
 Deployment is manual after a merge. See the council’s [Horizon VPS runbook](https://github.com/horizon-rust/horizon-vps)
 for deployment, access, backups and rollbacks. Check `/healthz` after deployment.

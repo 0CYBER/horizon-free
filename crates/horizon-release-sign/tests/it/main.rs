@@ -3,4 +3,3 @@
 
 mod cli;
 mod dist;
-mod native_build;

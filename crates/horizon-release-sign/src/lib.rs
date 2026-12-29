@@ -18,7 +18,6 @@ use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 
 pub mod dist;
 pub mod dist_store;
-pub mod native_build;
 
 /// The checksum list's asset name.
 pub const SUMS: &str = "SHA256SUMS";
@@ -569,8 +568,7 @@ impl SigningKey {
         self.sign_bytes(&message(tag, sums))
     }
 
-    /// A base64 signature line over `message` as it is (a prebuilt native build's
-    /// [`native_build::message`]).
+    /// A base64 signature line over `message` as it is.
     pub fn sign_bytes(&self, message: &[u8]) -> String {
         STANDARD.encode(self.0.sign(message).as_ref())
     }

@@ -1,14 +1,13 @@
 //! What the service asks of GitHub: the sign-in (OAuth, no scope: only the
 //! public profile), and with the bot's token on the registry repository
 //! alone, an entry, the `staging` release, a branch, a file, a pull request.
-//! New native builds also compare their base with main in the Horizon game repository.
 //! The bot is a token, or the registry's GitHub App (`app`).
 //! Blocking (ureq): called from tokio's blocking pool.
 mod app;
 
 pub use app::AppCredentials;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use horizon_platform::mod_package::index::{Revoked, registry::Entry};
+use horizon_platform::mod_package::index::registry::Entry;
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -467,109 +466,6 @@ impl GitHub {
         self.send(
             self.call("POST", &format!("/issues/{number}/labels")),
             Payload::Json(&json!({"labels": [label]})),
-        )?;
-        Ok(())
-    }
-
-    /// `revoked.toml` on main: the files taken down (none when it isn't there).
-    pub fn revoked(&self) -> Result<Vec<Revoked>> {
-        #[derive(serde::Deserialize)]
-        struct File {
-            #[serde(default)]
-            revoked: Vec<Revoked>,
-        }
-        let response = self.send(
-            self.call("GET", "/contents/revoked.toml")
-                .query("ref", "main"),
-            Payload::Empty,
-        );
-        let file = match response {
-            Ok(r) => read(r)?,
-            Err(e) if e.status == 404 => return Ok(Vec::new()),
-            Err(e) => return Err(e),
-        };
-        let bytes = file["content"]
-            .as_str()
-            .map(|c| c.replace('\n', ""))
-            .and_then(|c| STANDARD.decode(c).ok())
-            .unwrap_or_default();
-        let parsed: File =
-            toml::from_str(&String::from_utf8_lossy(&bytes)).map_err(|e| Failure {
-                status: 0,
-                message: format!("revoked.toml on main: {e}"),
-                timed_out: false,
-            })?;
-        Ok(parsed.revoked)
-    }
-
-    /// Checks whether release asset `name` exists in release tag `tag`.
-    pub fn release_asset_exists(&self, tag: &str, name: &str) -> Result<bool> {
-        let response = self.send(
-            self.call("GET", &format!("/releases/tags/{tag}")),
-            Payload::Empty,
-        );
-        let release = match response {
-            Ok(r) => read(r)?,
-            Err(e) if e.status == 404 => return Ok(false),
-            Err(e) => return Err(e),
-        };
-        Ok(release["assets"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|x| x["name"] == name)))
-    }
-
-    /// Whether the exact, format-checked `base` commit is reachable from Horizon's main.
-    pub(super) fn native_base_on_main(&self, base: &str) -> Result<bool> {
-        // Making the requested commit the head keeps a trusted base's commit and file lists
-        // empty, even if main has advanced a long way since that release.
-        let compare = self
-            .send(
-                self.api_request(
-                    "GET",
-                    &format!(
-                        "{}/repos/{}/compare/main...{base}",
-                        self.at.api,
-                        horizon_addresses::HORIZON_GITHUB_REPO,
-                    ),
-                )
-                .query("per_page", "1"),
-                Payload::Empty,
-            )
-            .and_then(read)?;
-        let status = compare["status"].as_str();
-        let merge_base = compare["merge_base_commit"]["sha"].as_str();
-        match (status, merge_base) {
-            (Some("behind" | "identical" | "ahead" | "diverged"), Some(sha))
-                if super::is_hex_str(sha, 40) =>
-            {
-                Ok(matches!(status, Some("behind" | "identical")) && sha == base)
-            }
-            _ => Err(Failure {
-                status: 0,
-                message: "GitHub returned an incomplete or invalid native build comparison".into(),
-                timed_out: false,
-            }),
-        }
-    }
-
-    /// Dispatches the `native-build.yml` workflow on `ref_name` with inputs for target, base, and mods.
-    pub fn dispatch_native_build(
-        &self,
-        ref_name: &str,
-        target: &str,
-        base: &str,
-        mods: &str,
-    ) -> Result<()> {
-        self.send(
-            self.call("POST", "/actions/workflows/native-build.yml/dispatches"),
-            Payload::Json(&json!({
-                "ref": ref_name,
-                "inputs": {
-                    "targets": target,
-                    "base": base,
-                    "mods": mods,
-                }
-            })),
         )?;
         Ok(())
     }
