@@ -1717,6 +1717,8 @@ impl Game<'_> {
                     if revived {
                         r.death_message = None;
                     }
+                    // A later block acknowledgement must never undo SetHealth.
+                    r.cake_prediction = None;
                     r.health = (p.health, p.food, p.saturation);
                     r.own_synced.health = true;
                     std::mem::replace(&mut r.flash_on_set_health, true)

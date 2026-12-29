@@ -405,7 +405,7 @@ impl Game<'_> {
     /// MultiPlayerGameMode.useItemOn inside startPrediction: the blocks the
     /// use changed on this client's level at once, each kept as predicted
     /// under the use's sequence until the server acknowledges it (a use the
-    /// server refused goes back). Only the blocks a hand opens or flips: a
+    /// server refused goes back). Besides eating, predict blocks a hand opens or flips: a
     /// wooden or copper door, trapdoor or fence gate, a lever or a button;
     /// whatever else the use changes waits for the server. A button or a
     /// comparator that changes more, a wire beside it, is still kept itself:
@@ -428,6 +428,31 @@ impl Game<'_> {
         let Some(&(clicked, used)) = changes.first() else {
             return;
         };
+        // A successful bite changes plain or candle cake to sliced plain cake
+        // (air for the last slice). Placing or extinguishing a candle does neither.
+        use horizon_world::level::classes::Class;
+        let pos = [clicked.x, clicked.y, clicked.z];
+        let before = behaviours.data(self.world.block(clicked.x, clicked.y, clicked.z));
+        let plain = before.is(Class::Cake);
+        if (plain || before.is(Class::CandleCake))
+            && (behaviours.data(used).is(Class::Cake) || (plain && used == facts.air))
+        {
+            if let (Some(remote), Some(player)) = (&mut self.remote, &mut self.player) {
+                let food = &mut player.health.food;
+                let cake = remote
+                    .cake_prediction
+                    .get_or_insert_with(|| CakePrediction {
+                        confirmed: *food,
+                        bites: HashMap::new(),
+                    });
+                cake.bites.entry(pos).or_default().push(used);
+                Self::eat_cake_slice(food);
+                (remote.health.1, remote.health.2) = (food.food, food.saturation);
+            }
+            // Neighbor updates are the server's.
+            self.predict_blocks(&vec![(clicked, used)], seq);
+            return;
+        }
         let hive = |state: BlockStateId| {
             matches!(
                 facts.get(state).name.trim_start_matches("minecraft:"),

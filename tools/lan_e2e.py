@@ -141,6 +141,8 @@ address. The script then checks, from both sides, what a guest's game used to ge
 - predict:   with the host frozen, the oak door the guest opens opens on the guest's screen at once (its
              prediction) and creaks there at once, stays open once the server answers, and each side hears
              it once; an iron door stays shut (#869).
+- predict-cake: with the host frozen, a hungry guest predicts the cake slice, food and saturation
+             together. A second click while full leaves all three alone.
 - push:      a cow standing in the guest pushes it just clear of the cow (the guest's own client
              pushes it, as in vanilla), not ever faster across the ground.
 - eat:       holding right click with bread, the guest's own screen plays the eating (the item in use
@@ -396,7 +398,7 @@ GUEST_NAME = 'Guest'
 CHECKS = ['tab', 'self', 'armour', 'nametags', 'walls', 'placement', 'chest', 'menu-transfer', 'crafting', 'spawned', 'sign', 'damage', 'mobs', 'hazards', 'pvp', 'deaths',
           'flow-push', 'bubble-column', 'arrows', 'projectile-vehicles', 'flame-arrows', 'kills', 'looting', 'leave', 'hurt', 'looks', 'leads', 'entity-tags', 'respawn', 'containers', 'names', 'feedback', 'titles', 'chat', 'styles',
           'commands', 'recipes', 'machines', 'brewing', 'loom', 'stonecutter', 'grindstone', 'anvil', 'smithing',
-          'enchanting', 'beacon', 'crafter', 'lectern', 'cartography', 'trials', 'clicks', 'shift-double-click', 'recipe-shift', 'shift-drag', 'modifier-release', 'wheel', 'sleep', 'sleep-villager', 'bed-occupied', 'sleep-reload', 'predict', 'push',
+          'enchanting', 'beacon', 'crafter', 'lectern', 'cartography', 'trials', 'clicks', 'shift-double-click', 'recipe-shift', 'shift-drag', 'modifier-release', 'wheel', 'sleep', 'sleep-villager', 'bed-occupied', 'sleep-reload', 'predict', 'predict-cake', 'push',
           'piston-push', 'piston-entities', 'piston-slime', 'piston-slide', 'eat', 'eat-on-block', 'cauldron', 'eating', 'xp', 'objects', 'projectiles', 'thrown', 'sparks', 'hud', 'sidebar', 'border', 'particles',
           'worn', 'blast', 'blast-projectiles', 'barter', 'piglin_offspring', 'deflect', 'fireball', 'light', 'time', 'swings', 'cracks', 'plates', 'plate-projectiles', 'effects',
           'portals', 'distance', 'growth', 'doors', 'flight', 'ladder', 'boats', 'boat_ice_reboard', 'boat_shoved', 'minecarts', 'frames', 'hands',
@@ -4353,6 +4355,57 @@ def check_predict(host, guest, out):
     return seen
 
 
+def check_predict_cake(host, guest, out):
+    """CakeBlock.eat updates the guest before SetHealth arrives (#30251)."""
+    guest('command', command='gamemode survival')
+    guest('command', command='clear @s')
+    guest('command', command='effect give @s minecraft:instant_health 1 10')
+    x, y, z = (int(v // 1) for v in pos_of(guest))
+    cake = (x, y, z + 2)
+    host('command', command=f'setblock {x} {y} {z + 2} minecraft:cake')
+    guest.wait(5)
+    # Start on a full bar even if another check left this guest hungry.
+    food = lambda: guest('state')['player']['food']
+    if food() < 20:
+        guest('command', command='effect give @s minecraft:saturation 1 19')
+        guest.until(food, lambda n: n == 20)
+    guest('command', command='effect give @s minecraft:hunger 60 63')
+    try:
+        guest.until(food, lambda n: n <= 18, ticks=360)
+    finally:
+        guest('command', command='effect clear @s minecraft:hunger')
+    guest.wait(5)
+
+    def snapshot():
+        player = guest('state')['player']
+        return guest.raw('block', *cake)['state'], player['food'], player['saturation']
+
+    seen = {'before': snapshot()}
+    assert seen['before'][1] == 18, f'expected room for one slice: {seen}'
+    host.raw('server-hold', 'on')
+    try:
+        held_at = host.raw('simulation')['game_time']
+        guest.raw('interact', *cake)
+        seen['first'] = snapshot()
+        guest.wait(5)
+        guest.raw('interact', *cake)
+        seen['second'] = snapshot()
+        assert host.raw('simulation')['game_time'] == held_at, 'server barrier advanced the world'
+    finally:
+        host.raw('server-hold', 'off')
+    guest.wait(20)
+    seen['after'] = snapshot()
+    seen['host'] = host.raw('block', *cake)['state']
+    guest.shot(out, 'predict-cake')
+    host('command', command=f'setblock {x} {y} {z + 2} minecraft:air')
+    block, level, saturation = seen['first']
+    assert 'bites=1' in block and level == 20 and math.isclose(saturation, 0.4, abs_tol=1e-6), \
+        f'the guest did not predict one complete bite: {seen}'
+    assert seen['second'] == seen['first'], f'a full guest predicted a second bite: {seen}'
+    assert seen['host'] == block and seen['after'] == seen['first'], f'the server disagreed: {seen}'
+    return seen
+
+
 def check_push(host, guest, out):
     guest('command', command='gamemode survival')
     x, y, z = (int(v // 1) + 0.5 for v in pos_of(guest))
@@ -7427,7 +7480,7 @@ CHECK_FNS = {'tab': check_tab, 'self': check_self, 'armour': check_armour,
              'flight': check_flight, 'fireball': check_fireball, 'deflect': check_deflect,
              'barter': check_barter, 'piglin_offspring': check_piglin_offspring,
              'worn': check_worn, 'kills': check_kills, 'looting': check_looting, 'leave': check_leave,
-             'arrows': check_arrows, 'projectile-vehicles': check_projectile_vehicles, 'flame-arrows': check_flame_arrows, 'predict': check_predict, 'ladder': check_ladder,
+             'arrows': check_arrows, 'projectile-vehicles': check_projectile_vehicles, 'flame-arrows': check_flame_arrows, 'predict': check_predict, 'predict-cake': check_predict_cake, 'ladder': check_ladder,
              'boats': check_boats, 'boat_ice_reboard': check_boat_ice_reboard, 'boat_shoved': check_boat_shoved, 'minecarts': check_minecarts, 'frames': check_frames, 'hands': check_hands,
              'lightning': check_lightning, 'riding': check_riding, 'occupied_horse': check_occupied_horse, 'mounts': check_mounts,
              'mount-chest-replace': check_mount_chest_replace,

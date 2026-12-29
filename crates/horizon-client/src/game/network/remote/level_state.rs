@@ -303,6 +303,7 @@ impl Game<'_> {
         r.position_sender = Default::default();
         r.local_position_base = None;
         r.predictions.clear();
+        r.cake_prediction = None;
         self.set_mode_id(spawn.game_type);
         // handleLogin / handleRespawn: `MultiPlayerGameMode.setLocalMode(gameType,
         // previousGameType.orElse(null))` takes the server's previous mode as it is,

@@ -204,18 +204,24 @@ impl Game<'_> {
                 ),
                 inside: hit.inside,
             };
+            use horizon_world::level::{LevelAccess as _, classes::Class};
             let mut ticks = horizon_world::level::Ticks::default();
+            let state = level.block_state(hit.block);
             let result = if without_item {
-                use horizon_world::level::LevelAccess as _;
-                let state = level.block_state(hit.block);
                 b.use_without_item(&mut level, &mut ticks, state, hit, player)
             } else if hand == Hand::Main {
-                b.use_item_on(&mut level, &mut ticks, hit, player, held.map(|s| &*s.item))
+                b.use_item_on_branch(
+                    &mut level,
+                    &mut ticks,
+                    state,
+                    hit,
+                    player,
+                    held.map(|s| &*s.item),
+                )
+                .0
             } else {
                 // `ServerPlayerGameMode.useItemOn`: only the main hand follows a
                 // TRY_WITH_EMPTY_HAND with `useWithoutItem`.
-                use horizon_world::level::LevelAccess as _;
-                let state = level.block_state(hit.block);
                 b.block_use_item_on(
                     &mut level,
                     &mut ticks,
@@ -225,6 +231,17 @@ impl Game<'_> {
                     held.map(|s| &*s.item),
                 )
                 .unwrap_or(InteractionResult::Pass)
+            };
+            // CakeBlock.useWithoutItem: when eating fails, an empty main hand
+            // still consumes the click on plain cake without swinging.
+            let result = if result == InteractionResult::Pass
+                && hand == Hand::Main
+                && held.is_none()
+                && b.data(state).is(Class::Cake)
+            {
+                InteractionResult::Consume
+            } else {
+                result
             };
             let sounds = std::mem::take(&mut level.sounds);
             (result, (level.into_changes(), sounds))

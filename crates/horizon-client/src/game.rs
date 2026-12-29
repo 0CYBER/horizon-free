@@ -4141,6 +4141,11 @@ impl Game<'_> {
         self.world.moving_piston_fallback = fallback;
         self.world.moving_pistons = current;
     }
+    /// The food effect of one slice, shared by the server and the predicting client.
+    fn eat_cake_slice(food: &mut horizon_world::food::FoodData) {
+        food.eat(2, 0.1);
+    }
+
     /// Side effects reported by the behaviour library, in vanilla order.
     fn process_level_events(&mut self) -> Result<()> {
         // Blasts a level write queued go off first, as `LevelRef::explode` sets them off
@@ -4663,12 +4668,9 @@ impl Game<'_> {
                     // Popped as the behaviour emits it (GameLevel::emit).
                     PlayerEffect::DropItem(_) => {}
                     PlayerEffect::EatCake => {
-                        // CakeBlock.eat
                         self.award_custom_stat("eat_cake_slice", 1);
-                        if let Some(p) = self.player.as_mut() {
-                            let food = &mut p.health.food;
-                            food.food = (food.food + 2).min(20);
-                            food.saturation = (food.saturation + 0.4).min(food.food as f32);
+                        if let Some(player) = self.player.as_mut() {
+                            Self::eat_cake_slice(&mut player.health.food);
                         }
                     }
                     PlayerEffect::RespawnAnchor => {

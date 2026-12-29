@@ -1,0 +1,5 @@
+horizon-client game::remote::interaction_event_tests::cake_prediction_refusal_without_set_health_allows_a_retry lib daily resources
+horizon-client game::remote::interaction_event_tests::cake_prediction_requires_a_bite_and_handles_candles_and_the_last_slice lib daily resources
+horizon-client game::remote::interaction_event_tests::cake_prediction_respects_a_mod_refusing_a_hungry_player lib daily resources
+horizon-client game::remote::interaction_event_tests::cake_prediction_settles_only_acknowledged_bites lib daily resources
+horizon-client game::remote::interaction_event_tests::cake_prediction_stops_at_full_before_server_correction lib daily resources
