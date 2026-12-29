@@ -857,6 +857,7 @@
   "A Horizon shader pack.": "A Horizon shader pack.",
   "An OptiFine or Iris shader pack.": "An OptiFine or Iris shader pack.",
   "In use: press to turn shaders off.": "In use: press to turn shaders off.",
+  "Shader pack refused. Press to clear the selection.": "Shader pack refused. Press to clear the selection.",
   "Press to use it.": "Press to use it.",
   "Put shader pack .zip files or folders in it.": "Put shader pack .zip files or folders in it.",
   "Puts every option of this pack back to its default.": "Puts every option of this pack back to its default.",

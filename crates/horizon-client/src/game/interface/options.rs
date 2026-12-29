@@ -365,6 +365,9 @@ impl Game<'_> {
         if self.settings.running_pack.as_deref() != pack {
             self.settings.running_pack = pack.map(str::to_owned);
         }
+        self.ui
+            .options
+            .set_refused_shader_pack(self.native_shaders.refused_selection());
         self.ui.options.set_shader_pack_loading(
             self.renderer
                 .as_ref()

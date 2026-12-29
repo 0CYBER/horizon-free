@@ -69,6 +69,8 @@ pub(super) struct NativeShaders {
     stamp: Option<u64>,
     looked: Option<Instant>,
     selection: String,
+    // The shared loader cache can be updated by a different split-screen player.
+    refused_here: bool,
     resolved: PathBuf,
     resolved_at: Option<Instant>,
     resolved_exists: Option<bool>,
@@ -99,6 +101,15 @@ pub(super) struct NativeShaders {
 }
 
 impl NativeShaders {
+    /// The pick for which the loader has no drawing version. Use the cached path:
+    /// a manifest being edited may no longer resolve by id.
+    pub fn refused_selection(&self) -> Option<(&str, &str)> {
+        if !self.refused_here || self.selection.is_empty() {
+            return None;
+        }
+        Some((&self.selection, self.resolved.file_name()?.to_str()?))
+    }
+
     /// Gives `renderer` the frame's entity runs, its ray-only entities and the hand's ids.
     pub fn hand_over(&mut self, renderer: &mut horizon_client::gfx::Renderer) {
         renderer.take_entity_runs(self.entity_runs.get_mut(), self.posed_runs.get_mut());
@@ -181,6 +192,7 @@ impl NativeShaders {
     }
 
     pub fn select(&mut self, name: &str) {
+        self.refused_here = false;
         self.picked = name.to_owned();
         self.classic_retagged_at = None;
         self.stamp = None;
@@ -467,6 +479,10 @@ impl Game<'_> {
                 return stale;
             }
             ScanAction::CachedRefusal => {
+                self.native_shaders.refused_here = !self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.shader_pack_kind() == Some("native"));
                 // The requested revision is already known to fail: cancel any in-flight build for
                 // an older revision so it cannot install over this refusal.
                 if let Some(renderer) = &mut self.renderer {
@@ -682,6 +698,7 @@ impl Game<'_> {
                 meta,
             } => {
                 remember_look(&context.path, context.stamp, true, false, true);
+                self.native_shaders.refused_here = false;
                 self.sync_native_material_maps(meta.manifest.material.is_some());
                 self.set_translucent_layers(meta.translucent);
                 if let (Some(words), Some(renderer)) = (meta.block_words, &mut self.renderer) {
@@ -722,6 +739,7 @@ impl Game<'_> {
             .renderer
             .as_ref()
             .is_some_and(|r| r.shader_pack_kind() == Some("native"));
+        self.native_shaders.refused_here = manifest_refused || !running;
         remember_look(
             &context.path,
             context.stamp,
@@ -872,6 +890,24 @@ pub(super) fn fingerprint(path: &Path) -> Option<u64> {
 mod tests {
     use super::not_drawn;
     use horizon_shader_api::Manifest;
+
+    #[test]
+    fn only_refusals_without_a_drawing_version_mark_the_pick() {
+        use super::{NativeShaders, remember_look};
+        let mut state = NativeShaders::default();
+        let path = state.resolve_path(|| "refusal-test".into(), "selected", true);
+        assert_eq!(state.refused_selection(), None);
+        // A guest's failed stage must not change the host's running pack.
+        remember_look(&path, None, false, false, false);
+        assert_eq!(state.refused_selection(), None);
+        state.refused_here = true;
+        remember_look(&path, None, true, false, false);
+        assert_eq!(state.refused_selection(), Some(("selected", "selected")));
+        state.forget_selection();
+        assert_eq!(state.refused_selection(), None);
+        state.select("another");
+        assert!(!state.refused_here);
+    }
 
     #[test]
     fn outcomes_and_refusals_survive_renderer_resets() {
