@@ -79,7 +79,7 @@ pub struct Imported {
     /// The carried-over mods the profile loads.
     pub mods: Vec<PathBuf>,
     /// Mods left off, with why: a ported one an earlier one owns a namespace of, or one whose
-    /// jar only CurseForge serves (CurseForge downloads coming soon).
+    /// jar only CurseForge serves (downloads from CurseForge are unavailable).
     pub left_off: Vec<String>,
     /// The mods the port step gets and carries over (content, data tier).
     pub portable: usize,
@@ -176,8 +176,7 @@ impl Imported {
             (How::Present, "already here"),
             (
                 How::NeedsKey,
-                "only on CurseForge (CurseForge downloads coming soon: choose your installed \
-                 instance instead)",
+                "only on CurseForge (downloads unavailable: choose your installed instance instead)",
             ),
             (How::NotFound, "not found"),
             (How::Failed, "failed"),
@@ -310,7 +309,12 @@ pub fn load(work: &Path) -> Result<Imported, String> {
             .files
             .iter()
             .filter(|o| o.how == How::NeedsKey)
-            .map(|o| format!("{}: CurseForge downloads coming soon", o.key)),
+            .map(|o| {
+                crate::i18n::trf(
+                    "{mod}: CurseForge downloads unavailable",
+                    &[("mod", &o.key)],
+                )
+            }),
     );
     // The resource reports are read here, for the outcomes they leave off only, and dropped
     // before the inventory below is read: none of them is kept in what `load` returns.
@@ -1081,7 +1085,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn jars_only_curseforge_serves_are_left_off_as_coming_soon() {
+    fn jars_only_curseforge_serves_are_left_off_as_unavailable() {
         use horizon_port_pack::fetch::Outcome;
         let work = std::env::temp_dir().join(format!("horizon-launcher-cf-{}", std::process::id()));
         let _ = fs::remove_dir_all(&work);
@@ -1099,12 +1103,11 @@ pub(crate) mod tests {
         let pack = load(&work).unwrap();
         assert_eq!(
             pack.left_off,
-            ["allthemodium: CurseForge downloads coming soon"]
+            ["allthemodium: CurseForge downloads unavailable"]
         );
-        assert!(pack
-            .jars()
-            .unwrap()
-            .contains("CurseForge downloads coming soon"));
+        assert!(pack.jars().unwrap().contains(
+            "only on CurseForge (downloads unavailable: choose your installed instance instead)"
+        ));
         fs::remove_dir_all(&work).unwrap();
     }
 

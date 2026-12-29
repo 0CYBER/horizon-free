@@ -1,4 +1,7 @@
 {
+  "{mod}: CurseForge downloads unavailable": "{mod}：无法从 CurseForge 下载",
+  "CurseForge search and downloads are unavailable in the mod browser.": "模组浏览器无法搜索或下载 CurseForge 的内容。",
+  "only on CurseForge (downloads unavailable: choose your installed instance instead)": "仅在 CurseForge 上可用（无法下载：请改选已安装的实例）",
   "A game is running or starting. Update once it is closed.": "游戏正在运行或启动中。请在其关闭后再更新。",
   "A running game uses the same folder. Close it before you play this instance.": "正在运行的游戏使用同一个文件夹。请先关闭它，再启动此实例。",
   "Could not download the older game code. Try again or update without this mod.": "无法下载旧版游戏代码。请重试，或在不使用此模组的情况下更新。",
@@ -316,7 +319,6 @@
   "Created {name}": "已创建 {name}",
   "Creating…": "正在创建…",
   "Creative": "创造",
-  "CurseForge (coming soon)": "CurseForge（即将推出）",
   "Dark": "深色",
   "Dark by default. System follows your computer's light or dark.": "默认为深色。“跟随系统”会随电脑的浅色或深色模式切换。",
   "Data collection": "数据收集",
@@ -1337,7 +1339,6 @@
   "not found": "未找到",
   "not listed": "未列出",
   "on the dedicated GPU": "在独立显卡上",
-  "only on CurseForge (CurseForge downloads coming soon: choose your installed instance instead)": "仅在 CurseForge 上可用（CurseForge 下载功能即将推出：请改选您已安装的实例）",
   "optimization": "优化",
   "played by {names}": "{names} 在使用",
   "realistic": "写实",

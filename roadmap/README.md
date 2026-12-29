@@ -29,7 +29,7 @@ announce = true                  # optional: when it ships, Kira also posts it o
   at most 12; everything else is Later or an issue. The owner decides the order of the work inside the item and
   keeps its tracking issue current (agents help). A Now item without anyone on it moves to Next or Later.
 - **No dates, ever**: Now, Next, Later. The check rejects month names, years, quarters and "next week".
-  "Coming soon" is the only phrase for something waiting on someone else (Microsoft sign-in, CurseForge).
+  "Coming soon" is the only phrase for something waiting on someone else (Microsoft sign-in).
 - **Only what is decided.** Ideas stay in issues and in the suggestion queue until they are.
 - **Only what is true in a release** for shipped items: a merged pull request isn't shipped until a release has it.
 - `plain` is for players: what they will be able to do, not how. `dev` is for contributors: the code, the

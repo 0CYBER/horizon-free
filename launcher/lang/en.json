@@ -1,4 +1,6 @@
 {
+  "{mod}: CurseForge downloads unavailable": "{mod}: CurseForge downloads unavailable",
+  "CurseForge search and downloads are unavailable in the mod browser.": "CurseForge search and downloads are unavailable in the mod browser.",
   "A game is running or starting. Update once it is closed.": "A game is running or starting. Update once it is closed.",
   "A running game uses the same folder. Close it before you play this instance.": "A running game uses the same folder. Close it before you play this instance.",
   "Could not download the older game code. Try again or update without this mod.": "Could not download the older game code. Try again or update without this mod.",
@@ -8,6 +10,7 @@
   "Retry without the refused mod": "Retry without the refused mod",
   "The game failed to start.": "The game failed to start.",
   "left out at your request after a failed start": "left out at your request after a failed start",
+  "only on CurseForge (downloads unavailable: choose your installed instance instead)": "only on CurseForge (downloads unavailable: choose your installed instance instead)",
   "the game refused this mod at startup": "the game refused this mod at startup",
   "Horizon couldn't start after trying these mods: {mods}. The cause is unknown.": "Horizon couldn't start after trying these mods: {mods}. The cause is unknown.",
   "Sign-in storage is unavailable in this launcher.": "Sign-in storage is unavailable in this launcher.",
@@ -1827,7 +1830,6 @@
   "no exact file on Modrinth": "no exact file on Modrinth",
   "not found": "not found",
   "on the dedicated GPU": "on the dedicated GPU",
-  "only on CurseForge (CurseForge downloads coming soon: choose your installed instance instead)": "only on CurseForge (CurseForge downloads coming soon: choose your installed instance instead)",
   "optimization": "optimization",
   "package format {format}": "package format {format}",
   "part of {title}": "part of {title}",

@@ -1078,19 +1078,6 @@
    "dev": "Kira already shows new uploads in a read-only Discord channel (done). The series follows each stage of the project: a script, edits, titles and a thumbnail per video."
   },
   {
-   "id": "curseforge",
-   "title": "CurseForge in the mod browser (coming soon)",
-   "status": "later",
-   "area": "modpacks",
-   "plain": "Coming soon: search and download CurseForge mods and modpacks from the launcher, as you can with Modrinth today.",
-   "dev": "The mod browser lists CurseForge as coming soon (docs/mod-browser.md): it needs CurseForge API access. Meanwhile packs import from a CurseForge zip or instance folder, and jars only CurseForge hosts come from the player's own instance (docs/modpacks.md).",
-   "links": [
-    "docs/mod-browser.md",
-    "docs/modpacks.md"
-   ],
-   "announce": true
-  },
-  {
    "id": "pistons-push",
    "title": "Pistons push players and mobs",
    "status": "later",

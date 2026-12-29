@@ -252,7 +252,7 @@ impl FilterSections {
 /// Why nothing of `source` loads: this launcher has no way to ask it.
 fn unavailable(source: SourceId) -> String {
     match source {
-        SourceId::CurseForge => tr(browser::CURSEFORGE_SOON).into(),
+        SourceId::CurseForge => tr(browser::CURSEFORGE_UNAVAILABLE).into(),
         _ => trf("{source} isn't set up.", &[("source", source.label())]),
     }
 }

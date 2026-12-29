@@ -573,6 +573,7 @@ enum ModsCmd {
         /// Also what was made for other versions or runs only partly, each marked
         #[arg(long)]
         everything: bool,
+        /// CurseForge is recognized but unavailable
         #[arg(long, value_enum, default_value_t = SourceArg::Modrinth)]
         source: SourceArg,
         /// The instance (default: the selected one)
@@ -586,6 +587,7 @@ enum ModsCmd {
         /// Allow a version made for another Minecraft version (1.21 and later)
         #[arg(long)]
         everything: bool,
+        /// CurseForge is recognized but unavailable
         #[arg(long, value_enum, default_value_t = SourceArg::Modrinth)]
         source: SourceArg,
     },
@@ -608,6 +610,7 @@ enum ModsCmd {
         /// that one fits this Horizon version (worlds can lose what the newer one added)
         #[arg(long)]
         go_back: bool,
+        /// CurseForge is recognized but unavailable
         #[arg(long, value_enum, default_value_t = SourceArg::Modrinth)]
         source: SourceArg,
     },
@@ -694,7 +697,7 @@ enum KindArg {
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum SourceArg {
     Modrinth,
-    /// CurseForge support is coming soon
+    /// CurseForge search and downloads are unavailable in the mod browser
     Curseforge,
     /// Horizon's own registry: mods, modpacks and resource packs made for Horizon, reviewed
     Horizon,
@@ -708,7 +711,7 @@ impl SourceArg {
             SourceArg::Curseforge => SourceId::CurseForge,
             SourceArg::Horizon => SourceId::Horizon,
         };
-        browser::source(id).ok_or_else(|| browser::CURSEFORGE_SOON.into())
+        browser::source(id).ok_or_else(|| tr(browser::CURSEFORGE_UNAVAILABLE).into())
     }
 }
 
@@ -1028,8 +1031,8 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<ModpackCmd>,
     },
-    /// The mod browser: Java mods, resource packs and modpacks from Modrinth
-    /// (CurseForge support is coming soon), each file checked against its checksum
+    /// The mod browser: packs from Modrinth and Horizon's registry, each file checked
+    /// against its checksum
     /// (docs/mod-browser.md)
     Mods {
         #[command(subcommand)]

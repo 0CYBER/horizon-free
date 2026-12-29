@@ -1,8 +1,6 @@
-//! CurseForge's API (api.curseforge.com/v1). It needs a key from CurseForge's developer console,
-//! so this source stays off until one is given (docs/mod-browser.md#curseforge):
-//! `HORIZON_CURSEFORGE_API_KEY` in the environment, else the same variable when the launcher was
-//! built (the release workflow passes the repository secret). Files carry SHA-1 and MD5; the
-//! download is checked against the SHA-1.
+//! CurseForge's API (api.curseforge.com/v1). This implementation is not registered as a search
+//! source (docs/mod-browser.md#curseforge). It accepts `HORIZON_CURSEFORGE_API_KEY` from the
+//! environment or at build time. Files carry SHA-1 and MD5; downloads are checked against SHA-1.
 use super::{
     details::{self, Dependency, DependencyKind},
     modrinth::encode,

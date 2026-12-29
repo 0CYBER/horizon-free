@@ -1,7 +1,6 @@
 # The launcher's mod browser
 
-Search Modrinth (CurseForge support is coming soon) for Java mods, modpacks, resource packs and data packs, and Horizon's
-registry for Horizon's own mods, modpacks, resource packs and shader packs; see how well each one runs before installing it, and install it with its checksum checked. This is item 16 of the roadmap and issue #577. The code is in
+Search Horizon's registry and Modrinth for available packs; see how well each one runs before installing it, and install it with its checksum checked. This is item 16 of the roadmap and issue #577. The code is in
 `launcher/src/browser.rs` and `launcher/src/browser/`.
 
 ## What it offers
@@ -9,14 +8,14 @@ registry for Horizon's own mods, modpacks, resource packs and shader packs; see 
 Horizon doesn't run Java code ([mods.md](modding/src/how-to/content-mods.md)). It ports what a Java mod
 carries as data (blocks, items, recipes, loot tables, tags, worldgen, textures, names) with `horizon-port-pack`, and
 says before install which of the mod's features that leaves out. Horizon's own mods (content mods, `.hmod`, and native
-mods, `.hmod`) aren't on Modrinth or CurseForge yet (Modrinth has no `horizon` loader).
+mods, `.hmod`) aren't on Modrinth or CurseForge (Modrinth has no `horizon` loader).
 
 | Kind | Goes to | How well it runs |
 |---|---|---|
 | Java mods (Fabric, NeoForge, Forge, Quilt) | ported into `horizon-mods/<mod id>/` and turned on | Checked from its jar before install: **Works**, **Partly** or **Doesn't run** ([below](#java-mods)) |
 | Resource packs | `resourcepacks/` beside `options.txt` | **Works** when made for 26.4.1 ([resource-packs.md](resource-packs.md) lists what Horizon reads). Older packs are **Partly**: they load with vanilla's compatibility warning |
 | Modpacks (`.mrpack`, CurseForge zip) | the Modpacks page's import | **Partly**: Horizon runs the mods it can port, from the player's own downloads ([modpacks.md](modpacks.md)) |
-| Shader packs (`.hshader` and `shaders/`-format zips, Horizon's registry only) | `shaderpacks/` beside `options.txt` | **Works** for compatible registry builds targeting 26.4.1, 26.4 or 26.3. The launcher checks the registry index before install (a `.hshader` by the game's own check, [shaders.md](shaders.md)). The `shaders/`-format packs on Modrinth and CurseForge are not offered |
+| Shader packs (`.hshader` and `shaders/`-format zips) | `shaderpacks/` beside `options.txt` | **Works** for compatible registry builds targeting 26.4.1, 26.4 or 26.3. The launcher checks the registry index before install (a `.hshader` by the game's own check, [shaders.md](shaders.md)). Modrinth shader packs are also available for Horizon; CurseForge is not a search source |
 | Data packs (Horizon's registry, Modrinth) | `datapacks/` of the world picked on the **Data packs** tab (`mods install <pack> --world <world>`); not in the Installed list: each world's list on Home has them | **Partly**: Horizon runs a data pack's functions, function tags, predicates and item modifiers, not yet its recipes, loot tables, advancements, other tags or worldgen. The install reads the zip and says what of it runs; a pack with none of those (worldgen only, such as Tectonic) is refused |
 
 Mods, resource packs and shader packs go into the game folder of the instance selected in the sidebar, and the
@@ -85,17 +84,19 @@ start); the hedge places and its recipe crafts 4.
 ## The Mods page
 
 The launcher's **Mods** page has the five kinds as tabs: **Mods**, **Modpacks**, **Resource packs**, **Shader packs**
-and **Data packs**, each with a search field (Enter searches). Mods, Modpacks, Resource packs and Data packs pick their
-source: Horizon's registry or Modrinth, with **CurseForge (coming soon)** beside them, disabled. Mods start on
-Horizon's registry; **Shader packs** search it only (Horizon's own packs); data packs install into the world picked
-under the search. On Horizon's registry, **Filters** lists the kind's categories (`horizon_mod_package::index::page::categories`,
+and **Data packs**, each with a search field (Enter searches). The sources for a Horizon instance are:
+
+| Tab | Search sources |
+|---|---|
+| Mods, Modpacks | Horizon registry |
+| Resource packs, Data packs | Modrinth (default) or Horizon registry |
+| Shader packs | Horizon registry (default) or Modrinth |
+
+A Java instance searches Modrinth for kinds it accepts and Horizon for the others; no source switch is shown. Data packs install into the world picked under the search. On Horizon's registry, **Filters** lists the kind's categories (`horizon_mod_package::index::page::categories`,
 named and ordered as on playhorizon.dev) and the tags its projects carry (the 30 most used, `#tag`): a result has
 every category and tag picked, and the search words, which also match a project's tags, narrow them further. While
 the panel is closed, what is picked stays in view as chips under **Filters**, each with a cross that removes it, and
-**Clear filters**. A project's page shows its categories. A Java instance's tabs always search Modrinth for its version and
-loader, with the version and loader filters. A Horizon instance searching Modrinth's Java mods sees them all, each
-marked **Works**, **Partly** or **Doesn't run in Horizon** once its jar is checked; **Show everything** adds what was
-made for other Minecraft versions.
+**Clear filters**. A project's page shows its categories. A Java instance searches Modrinth for mods and resource packs for its version and loader. For a Horizon instance, CLI `mods search --kind mod` labels installable Modrinth results **Not checked** in its text output; it does not inspect their jars. Run `mods check <project>` to check compatibility.
 
 **A project by its name.** Searching Modrinth for `#slug` or `#id` (`#pvc-plus`, `#oKsOeGEg`) asks for that one
 project (`GET /project/{id|slug}`), as Prism Launcher does: Modrinth's search leaves unlisted projects out. It is
@@ -132,8 +133,7 @@ Modrinth `GET /project/{id}` and `/project/{id}/members`, then `/project/{id}/ve
 **Filters**, the loader, game version, environment (client, server) and categories, with the values the source lists
 for the kind (Modrinth's `/tag/category`, `/tag/loader`, `/tag/game_version`, asked once per run). A loader or version
 picked replaces the default (Java mod loaders and 26.4.1 for mods); a version other than 26.4.1 checks and installs the
-newest file for 1.21 or later, as **Show everything** does. Changing tabs clears the filters. CurseForge support
-is coming soon; its source already maps the order and the game version.
+newest file for 1.21 or later, as **Show everything** does. Changing tabs clears the filters.
 
 **Icons and gallery images** are the projects' own, fetched at run time from the source's image server
 (`browser::images`): HTTPS from the hosts listed there only (`cdn.modrinth.com`, CurseForge's `media.forgecdn.net` and
@@ -159,7 +159,7 @@ tab and plain Minecraft instances show it. No Mojang file or logo is in the laun
 prohibited without explicit written permission from Rinth, Inc." (`packages/assets/COPYING.md` in
 [modrinth/code](https://github.com/modrinth/code/blob/main/packages/assets/COPYING.md)), and its
 [terms](https://modrinth.com/legal/terms) ask for prior written permission to use its marks. Results name their source
-in text ("from Modrinth") until Rinth, Inc. agrees. CurseForge support, and so its logo, is coming soon.
+in text ("from Modrinth") until Rinth, Inc. agrees.
 
 ## Installing, updating, removing
 
@@ -252,13 +252,12 @@ horizon-launcher modpack play cozy
 **Modrinth.** The public API (`api.modrinth.com/v2`) needs no key. The launcher names itself in its user agent, as
 Modrinth asks.
 
-### CurseForge (coming soon)
+### CurseForge
 
-CurseForge support is coming soon. Its API (`api.curseforge.com/v1`) needs a paid key, so for now the launcher
-doesn't use it: the Mods page shows **CurseForge (coming soon)** beside the Modrinth switch, disabled, and no search
-or install goes to CurseForge (`browser::sources()` holds Modrinth and Horizon's registry; `horizon-launcher mods ... --source curseforge`
-says it is coming soon). The CurseForge source (`browser/curseforge.rs`) is kept for when it comes.
+CurseForge search and downloads through the mod browser are unavailable. The Mods page does not offer CurseForge;
+`browser::sources()` registers Modrinth and Horizon's registry, and `--source curseforge` reports it unavailable.
+Source IDs and the existing implementation remain for recognition of installed entries. A mod manifest can still pin a CurseForge file address; when needed, the launcher fetches that jar from the pinned address during installation or launch, checking its hash.
 
-A CurseForge modpack zip or instance the player already has still imports, since that needs no key: its jars come
-from the player's installed instance or, when Modrinth has the same file, from Modrinth. A jar only CurseForge serves
-is listed under the pack as "CurseForge downloads coming soon".
+A local CurseForge modpack zip or installed instance can still be imported. Jars come from the player's
+installed instance or, when the same file is available by hash, Modrinth. A jar only CurseForge serves
+is listed as "CurseForge downloads unavailable".

@@ -1,4 +1,7 @@
 {
+  "only on CurseForge (downloads unavailable: choose your installed instance instead)": "uniquement sur CurseForge (téléchargements indisponibles : choisissez plutôt votre instance installée)",
+  "{mod}: CurseForge downloads unavailable": "{mod} : les téléchargements CurseForge ne sont pas disponibles",
+  "CurseForge search and downloads are unavailable in the mod browser.": "La recherche et les téléchargements CurseForge ne sont pas disponibles dans le navigateur de mods.",
   "A game is running or starting. Update once it is closed.": "Un jeu est en cours ou se lance. Faites la mise à jour une fois qu’il est fermé.",
   "\"I'm playing\" ping": "Ping « En jeu »",
   ", {count} listed by their Modrinth download": ", {count} référencés par leur téléchargement Modrinth",
@@ -237,7 +240,6 @@
   "Created {name}": "{name} créée",
   "Creating…": "Création…",
   "Creative": "Créatif",
-  "CurseForge (coming soon)": "CurseForge (bientôt disponible)",
   "Dark": "Sombre",
   "Dark by default. System follows your computer's light or dark.": "Sombre par défaut. Système suit le mode clair ou sombre de votre ordinateur.",
   "Data collection": "Collecte de données",
@@ -1187,7 +1189,6 @@
   "not found": "introuvable",
   "not listed": "not listed",
   "on the dedicated GPU": "sur le GPU dédié",
-  "only on CurseForge (CurseForge downloads coming soon: choose your installed instance instead)": "uniquement sur CurseForge (téléchargements CurseForge bientôt disponibles : choisissez plutôt votre instance installée)",
   "optimization": "Optimisation",
   "played by {names}": "jouée par {names}",
   "realistic": "Réaliste",

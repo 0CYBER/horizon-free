@@ -898,7 +898,7 @@ Search for packs Horizon loads, or for what a Java instance runs (made for its M
 - `TEXT`
 - `--kind` (mod, resource, modpack, shader, datapack)
 - `--everything`: Also what was made for other versions or runs only partly, each marked
-- `--source` (modrinth, curseforge, horizon)
+- `--source` (modrinth, curseforge, horizon): CurseForge is recognized but unavailable
 - `--instance`: The instance (default: the selected one)
 
 MCP: `mods_search`.
@@ -911,7 +911,7 @@ Say how well a Java mod runs in Horizon: its jar is downloaded (checksum checked
 
 - `PROJECT`
 - `--everything`: Allow a version made for another Minecraft version (1.21 and later)
-- `--source` (modrinth, curseforge, horizon)
+- `--source` (modrinth, curseforge, horizon): CurseForge is recognized but unavailable
 
 MCP: `mods_check`.
 
@@ -926,7 +926,7 @@ Install a pack and what it needs into an instance, by its id or slug (checksums 
 - `--instance`: The instance (default: the selected one)
 - `--everything`: Allow a version made for another Minecraft version
 - `--go-back`: Allow replacing an installed mod of Horizon's registry by an older version, when only that one fits this Horizon version (worlds can lose what the newer one added)
-- `--source` (modrinth, curseforge, horizon)
+- `--source` (modrinth, curseforge, horizon): CurseForge is recognized but unavailable
 
 MCP: `mods_install`.
 
