@@ -259,6 +259,13 @@ def loot_tables():
     for mob, (name, listed) in MOB_DROPS.items():
         tables[f'minecraft:entities/{mob}'] = table(
             'entity', name, fn('copy_components', source='this', **listed), f'parity:{mob}')
+    # One result per path match, including a list selected as a whole (#30874).
+    tables['minecraft:blocks/barrel'] = table('block', 'stick', [
+        data('{keep:[8]}'),
+        fn('copy_custom_data', source={'type': 'minecraft:context', 'target': 'block_entity'},
+           ops=[{'source': path, 'target': 'keep', 'op': 'append'}
+                for path in ('x', 'Items', 'Items[]')]),
+    ], 'parity:barrel')
     tables['minecraft:blocks/brown_wool'] = {'type': 'minecraft:block', 'pools': [
         {'rolls': 1, 'condition': {'type': 'minecraft:match_tool', 'predicate': predicate},
          'entries': [{'type': 'minecraft:item', 'name': f'minecraft:{drop}'}]}
@@ -304,6 +311,12 @@ def program():
         cmd(f'/setblock {at} air destroy', f'{color}: break', 1)
         cmd(f'/data get entity {drops} Item', f'{color}: drop', admission=False)
         cmd(f'/kill {drops}', f'{color}: clear', admission=False)
+    drops = '@e[type=item,x=1,y=223,z=1,distance=..3,nbt={Item:{id:"minecraft:stick"}},limit=1]'
+    cmd('/setblock 1 223 1 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:2}]}', 'copy custom data: place', 1)
+    cmd('/data get block 1 223 1', 'copy custom data: source', 1)
+    cmd('/setblock 1 223 1 air destroy', 'copy custom data: break', 1)
+    cmd(f'/data get entity {drops} Item', 'copy custom data: drop', 3)
+    cmd(f'/kill {drops}', 'copy custom data: clear', 1)
     # The tool `mainhand` names: a stack, for `count`.
     cmd('/item replace entity @s weapon.mainhand with stick 3', 'tools: hold', 1)
     cmd('/setblock 14 207 14 brown_wool', 'tools: place', 1)

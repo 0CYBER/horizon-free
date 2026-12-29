@@ -1449,8 +1449,8 @@ fn tag_merge_into(target: &mut horizon_core::nbt::Compound, source: &horizon_cor
 
 /// `CopyCustomDataFunction`'s operations over a target compound:
 /// `source`/`target` NBT paths with `replace` (the last source tag wins),
-/// `append` (the elements of each found list join the target list; a
-/// found scalar adds nothing) or `merge` (each source compound merges
+/// `append` (each match becomes one element of the target list,
+/// including a list matched as a whole) or `merge` (each source compound merges
 /// into the target compound). Returns whether any operation found a
 /// source tag, which is when vanilla writes the component at all.
 pub fn apply_copy_ops(target: &mut horizon_core::nbt::Compound, source: &Tag, ops: &Value) -> bool {
@@ -1481,11 +1481,7 @@ pub fn apply_copy_ops(target: &mut horizon_core::nbt::Compound, source: &Tag, op
                 let Tag::List(values) = node else {
                     return false;
                 };
-                for tag in &found {
-                    if let Tag::List(elements) = tag {
-                        values.extend(elements.iter().cloned());
-                    }
-                }
+                values.extend_from_slice(&found);
                 true
             }),
             "merge" => nbt_path_edit(&mut root, &segs, &mut |node| {
@@ -6127,15 +6123,15 @@ mod native_kinds_tests {
 
     /// `CopyCustomDataFunction`: replace, append and merge over the
     /// entity's carried save, into the `custom_data` the stack has.
-    /// Append splices the elements of found lists (`MergeStrategy.APPEND`)
-    /// and adds nothing for a found scalar.
+    /// `MergeStrategy.APPEND` adds a list as one tag. Only a source path
+    /// ending in `[]` selects its elements individually.
     #[test]
     fn copy_custom_data_copies_by_operations() {
         let data = table(
             "copy_data",
             r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick",
                 "modifier":[
-                    {"type":"minecraft:set_custom_data","tag":{"existing":9}},
+                    {"type":"minecraft:set_custom_data","tag":{"existing":9,"keep":[8]}},
                     {"type":"minecraft:copy_custom_data",
                      "source":{"type":"minecraft:context","target":"this"},
                      "ops":[
@@ -6143,6 +6139,7 @@ mod native_kinds_tests {
                         {"source":"birth","target":"nested","op":"merge"},
                         {"source":"birth.x","target":"xs","op":"append"},
                         {"source":"extra","target":"list2","op":"append"},
+                        {"source":"extra[]","target":"keep","op":"append"},
                         {"source":"missing","target":"never","op":"replace"}
                      ]}
                 ]}]}]}"#,
@@ -6165,7 +6162,10 @@ mod native_kinds_tests {
             .expect("custom_data");
         assert_eq!(
             horizon_core::json_nbt::tag_to_json(&tag).unwrap(),
-            serde_json::json!({"existing": 9, "list": [1, 2], "nested": {"x": 1}, "xs": [], "list2": [1, 2]})
+            serde_json::json!({
+                "existing": 9, "list": [1, 2], "nested": {"x": 1},
+                "xs": [1], "list2": [[1, 2]], "keep": [8, 1, 2]
+            })
         );
     }
 

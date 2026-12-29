@@ -103,10 +103,10 @@ CopyBlockState.run	port	crates/horizon-items/src/items.rs::LootContext::modifier
 CopyBlockState.Builder	skip:java		builder (build, copy)
 CopyComponentsFunction.run	port	crates/horizon-client/src/game/blocks/spill.rs::Pending::record	gap: minor: copies only what spill.rs keeps for block entities (shulker, banner, names, heads, bees)
 CopyComponentsFunction.Builder	skip:java		builder (build, exclude, include)
-CopyCustomDataFunction.run	missing		minor: no vanilla loot table or item modifier uses copy_custom_data
+CopyCustomDataFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	gap: context provider only, command storage is unavailable to loot
 CopyCustomDataFunction.copyData	skip:java		builder factory
 CopyCustomDataFunction.Builder.copy	skip:java		builder
-CopyCustomDataFunction.CopyOperation.apply	missing		minor: part of copy_custom_data, which is not ported
+CopyCustomDataFunction.CopyOperation.apply	port	crates/horizon-world/src/loot.rs::apply_copy_ops	gap: no array element paths, APPEND misses empty wildcard targets and grows an indexed list at its length
 CopyNameFunction.run	missing		minor: no vanilla loot table uses copy_name
 EnchantedCountIncreaseFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	enchanted_count_increase arm
 EnchantedCountIncreaseFunction.Builder.build	skip:java		builder
