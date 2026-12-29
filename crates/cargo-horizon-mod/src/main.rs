@@ -297,10 +297,7 @@ fn new_from(
                 return Err(format!("mod id {id}: 64 characters at most"));
             }
             let index = sdk_index(parsed.value("--horizon"))?;
-            (
-                new_code(template == "native", &index, &fill)?,
-                vec!["assets", "data"],
-            )
+            (new_code(template == "native", &index, &fill)?, vec!["data"])
         }
         Some(_) => return Err("--template is content, native or wasm".into()),
     };
@@ -320,17 +317,20 @@ fn new_from(
     })?;
     if code {
         let native = manifest.native.is_some();
-        let next = if native {
-            format!("cd {} && cargo horizon-mod build", dir.display())
-        } else {
-            format!("cd {} && cargo horizon-mod build --wasm", dir.display())
-        };
+        let build = if native { "build" } else { "build --wasm" };
         println!(
-            "Created {} ({} mod id {id}). Your editor resolves horizon-mod-api once the SDK is in .horizon/sdk/: \
-             any cargo horizon-mod command fetches it in a fresh clone. Next: {next}",
+            "Created {} ({} mod id {id}). In that folder, run `cargo horizon-mod check` to validate the project \
+             and fetch the SDK into .horizon/sdk/ if needed.\n\
+             Run `cargo horizon-mod {build}` to make target/horizon-mod/{id}.hmod for sharing.",
             dir.display(),
             if native { "native" } else { "wasm" },
         );
+        if native {
+            println!(
+                "Try it with `cargo horizon-mod run -- --resources PATH` in a scratch game.\n\
+                 For a launcher instance, see https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-mod.md#3-build-and-play"
+            );
+        }
         return Ok(Some(dir.to_owned()));
     }
     println!(
@@ -729,10 +729,14 @@ fn new_code(
     Ok([
         ("Cargo.toml", cargo.as_str()),
         ("src/lib.rs", include_str!("../template/native/lib.rs")),
+        (
+            "assets/{id}/lang/en_us.json",
+            include_str!("../template/native/lang.json"),
+        ),
         (MANIFEST, manifest.as_str()),
         (".gitignore", include_str!("../template/gitignore")),
     ]
-    .map(|(file, text)| (file.to_owned(), fill(text)))
+    .map(|(file, text)| (fill(file), fill(text)))
     .into())
 }
 

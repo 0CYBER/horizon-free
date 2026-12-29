@@ -15,7 +15,7 @@ Common reasons and fixes:
 | A missing required dependency, or a version that does not match | The manifest's `[dependencies]` names a mod that is absent or a version that does not satisfy the requirement. Install the dependency or fix the requirement. |
 | Two mods claim one namespace | Two content mods own the same namespace. The mod whose file name sorts first loads; the log names the other. Rename your namespace to your own id. |
 | A wasm refusal naming a size, hash or layout | `mod.wasm` does not match the manifest's `[wasm]` table. Never write `[wasm]` by hand; rebuild with `cargo horizon-mod build --wasm`. |
-| `inconsistent code declaration` when using `cargo horizon-mod run` | The staged mod needs source files `run` has not copied. Use a launcher instance build from your mod folder instead. |
+| `inconsistent code declaration` | Check the [package layout](../reference/manifest.md#project-and-archive-layout). A native mod needs `[native]` in `horizon-mod.toml`, a root `Cargo.toml` and Rust source under `src/`. |
 | Nothing appears in `--benchmark` runs | Benchmarks never load mods. Run a normal game. |
 
 ## The mod loads, but its content does not

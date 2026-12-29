@@ -48,8 +48,9 @@ the game's own types, such as `Game` and its fields, and these change between bu
 | `horizon` | The game build: the exact Horizon commit, 40 lowercase hex characters. |
 | `mixins` | The exact commit of the [horizon-mixins](https://github.com/horizon-rust/horizon-mixins) tool, which applies `[[native.mixin]]` rows; 40 lowercase hex characters. |
 
-`cargo horizon-mod new path/to/mod --template native` writes all three; to move an existing mod, edit them. Otherwise the mod is an ordinary native mod
-([Your first native mod](../start/first-mod.md)).
+`cargo horizon-mod new path/to/mod --template native` writes all three.
+[Update the pins together](../how-to/native-mods/06-rebuilds.md#when-a-pinned-sdk-no-longer-builds)
+with `cargo horizon-mod update --horizon BUILD` in the mod folder.
 
 ## Building
 

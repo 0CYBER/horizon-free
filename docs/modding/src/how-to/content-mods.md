@@ -21,7 +21,8 @@ resources, you can also use `cargo horizon-mod run`.
 
 - `new <path> [--name "Name"]` writes the content template. `--template native` writes
   a flat native mod instead, and `--template wasm` a wasm one: `horizon-mod.toml`, root `Cargo.toml`
-  and `src/lib.rs`, and empty `assets/` and `data/` directories. The mod is pinned to the build of the current
+  and `src/lib.rs`, the greeting in `assets/<id>/lang/en_us.json` and an empty `data/` directory.
+  The mod is pinned to the build of the current
   Nightly (players have it), or to `--horizon`'s: `nightly-<YYYY-MM-DD>`, or a commit sha (7 hex digits are enough when
   they name one build). A native mod pins it in `[native] horizon`, a wasm mod in `Cargo.toml`'s
   `[package.metadata.horizon] sdk`. `Cargo.toml` names the API by path,

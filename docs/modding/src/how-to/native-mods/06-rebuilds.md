@@ -24,11 +24,22 @@ changing anything:
 - **the SDK/API version** — `uses.json`'s `schema` and `made_for` (the pin the hashes were taken at), plus the
   hook versions the manifest names. A build with no mod tools yet has no SDK to compile against.
 
-With those four values, repin in the mod's own source rather than in the launcher: set `[native] horizon` in
-`horizon-mod.toml` to the commit of the Horizon build the mod should be made for, then run
-`horizon-launcher native-build FOLDER --instance NAME --trust-native-code` again. Use `native-build --update` to
-move the instance's base to a newer installed release or Nightly first. Repinning is a source change: it changes
-what the package says it was made for, so it needs a rebuild and a new release for players.
+For an API-only mod, [check whether the mod fits](14-checking-a-mod-against-a-build.md) the target build
+before moving the pin. A mod that uses game internals or a `[native.*]` table targets one build.
+For those mods, review the changes to the game code you use and rebuild against the target build.
+
+To adopt that build, run this command in the mod project. Replace `BUILD` with the target Horizon
+commit and `NAME` with your test instance on that build.
+
+```sh
+cargo horizon-mod update --horizon BUILD
+```
+
+`update` moves `game`, `horizon` and `mixins` together in `horizon-mod.toml`. Review the changes.
+For an API-only mod, run `cargo horizon-mod check` and fix any errors. Mods using game internals
+need the launcher to generate their bindings. Once you trust the sources and dependencies, run
+`horizon-launcher native-build . --instance NAME --trust-native-code`.
+Moving the source pin requires a rebuild and a new package for players.
 
 Older mod formats used `horizon_revision` in a hand-written `horizon-mixin.toml` and `horizon` in
 `horizon-native.json`, with `native-build --ignore-pins` for a local rebuild on a different commit. Those files and

@@ -1,0 +1,3 @@
+{
+  "message.{id}.greeting": "{id} says hello, %s!"
+}

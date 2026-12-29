@@ -497,7 +497,17 @@ fn the_native_template_packs_into_an_hmod_the_registry_accepts() {
     let bundle = horizon_mod_package::index::native::Bundle::read(&hmod).unwrap();
     assert_eq!(bundle.manifest.id, "machine_mod");
     let names: Vec<_> = bundle.files.keys().map(String::as_str).collect();
-    assert_eq!(names, ["Cargo.toml", "horizon-mod.toml", "src/lib.rs"]);
+    let language = "assets/machine_mod/lang/en_us.json";
+    assert_eq!(
+        names,
+        ["Cargo.toml", language, "horizon-mod.toml", "src/lib.rs"]
+    );
+    let messages: std::collections::BTreeMap<String, String> =
+        serde_json::from_slice(&bundle.files[language]).unwrap();
+    assert_eq!(
+        messages["message.machine_mod.greeting"],
+        "machine_mod says hello, %s!"
+    );
     assert!(path.join("horizon-mod.toml").is_file());
     for old in [
         "api",

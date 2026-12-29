@@ -11,9 +11,15 @@ struct Mod;
 impl Hooks for Mod {
     /// A player joined the server (NeoForge's `PlayerLoggedInEvent`): greet them.
     fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
-        let line = format!("{id} says hello, {}!", event.name);
         if let Some(player) = host.player(event.player) {
-            let _ = player.tell(host, Text::literal(line));
+            let key = "message.{id}.greeting";
+            let args = vec![Text::literal(event.name)];
+            // Clients without the mod can use the server's translation.
+            let line = match host.translate(key) {
+                Some(template) => Text::translate_with_fallback(key, template, args),
+                None => Text::translate(key, args),
+            };
+            let _ = player.tell(host, line);
         }
     }
 }

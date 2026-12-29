@@ -26,7 +26,7 @@ greeter/
 ├── horizon-mod.toml     # the manifest; [native] pins the exact Horizon build
 ├── Cargo.toml           # depends on horizon-mod-api in .horizon/sdk/, never on the game
 ├── src/lib.rs           # the hooks
-├── assets/
+├── assets/greeter/lang/en_us.json   # the greeting in English
 ├── data/
 └── .horizon/sdk/        # the pinned SDK: fetched by the tool, never committed or packed
 ```
@@ -39,21 +39,7 @@ After cloning a mod, run `cargo horizon-mod build` before opening it in an edito
 `src/lib.rs` implements one method of `mod_api::Hooks`:
 
 ```rust,ignore
-use mod_api::{self, Hooks, PlayerLoggedInEvent, ServerHost, Text};
-
-#[derive(Default)]
-struct Mod;
-
-#[mod_api::horizon_mod]
-impl Hooks for Mod {
-    /// A player joined the server: greet them.
-    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
-        let line = format!("greeter says hello, {}!", event.name);
-        if let Some(player) = host.player(event.player) {
-            let _ = player.tell(host, Text::literal(line));
-        }
-    }
-}
+{{#include ../../examples/src/greeter.rs:mod}}
 ```
 
 Line by line:
@@ -71,13 +57,16 @@ Line by line:
   compile. The `event` carries the moment's data; fields you may change are writable.
 - `host.player(event.player)` turns the id the event carries into a handle on that player. Handles come from
   the event; writes go through the host.
-- `player.tell(host, Text::literal(line))` sends the greeting to that player's chat.
+- `player.tell(host, line)` sends a translation key and the player's name to that player's chat.
+  The client uses its own language. The server supplies a fallback for players without the mod.
+  Edit `assets/greeter/lang/en_us.json` to change the English greeting. Keep `%s` for the name.
 
 The full rules of this shape are in [Writing hooks](../start/writing-hooks.md).
 
 ## 3. Build it
 
 ```sh
+cargo horizon-mod check
 cargo horizon-mod build
 ```
 
@@ -99,12 +88,9 @@ cargo horizon-mod run -- --resources /path/to/resources
 `run` compiles the library and starts the client in a scratch game folder. Join a world; the greeting appears in
 chat. After an edit, repeat `run` to try the change or `build` to repack the `.hmod`.
 
-If the client reports `inconsistent code declaration` for the staged mod, it requires source files that `run`
-has not copied: use a launcher instance build from your mod folder instead, as
-[What the launcher does](../how-to/native-mods/04-what-the-launcher-does.md) describes. Preparing the resources
-again does not fix that error.
+You can also [build straight from this folder for a launcher instance](../start/first-mod.md#3-build-and-play).
 
-Both commands save compiler output in `target/horizon-mod/native/<commit>/build.log`, where `<commit>` is the
+The mod tool’s `build` and `run` save compiler output in `target/horizon-mod/native/<commit>/build.log`, where `<commit>` is the
 first 12 characters of the pinned Horizon commit. For failures before compilation, read the terminal output
 instead.
 
