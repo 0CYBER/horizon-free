@@ -203,11 +203,15 @@ The opening, then Play ([clip](docs/opening.webm)):
   a private `shortcuts.horizon-*.bak` beside each existing `shortcuts.vdf` before replacing
   it. Don't start Steam or run another shortcut editor during the change. To restore,
   exit Steam and copy the matching backup over `shortcuts.vdf`.
-- **Accounts and quick switch**: the top bar's account chip opens a menu of the signed-in
-  Microsoft accounts. Picking one plays as it from the next Play; that account must own the game
-  ([Microsoft accounts](#microsoft-accounts)). There are no offline names: the project decided
-  that Horizon plays only with a Microsoft account that owns Minecraft: Java Edition. The
-  Console's Share log takes the account names out of the log. `horizon-launcher account select
+- **Accounts and quick switch**: the top bar's account chip opens a menu of everyone who can play:
+  each signed-in Microsoft account, the offline names the player keeps, and the name the game
+  made up (`horizon-player.txt`). Picking one plays as it from the next Play; a signed-in
+  account that owns the game plays online, while offline names play without one
+  ([Microsoft accounts](#microsoft-accounts)). Settings > Account adds offline names
+  (3 to 16 letters, digits or `_`; the game gets `--name`) and forgets them, skin and cape
+  files included, and rolls the game's made-up name for a new one; the Console's Share log
+  takes the names out of the log too. `horizon-launcher account offline
+  [NAME]`, `account select <name>` (an account or an offline name), `account forget-offline
   <name>`.
 - **Appearance** in Settings lets you choose a theme and accent, adjust glass and blur, change
   motion and effects, and set a picture behind Home. Each theme has its own look. The launcher
@@ -220,6 +224,20 @@ The opening, then Play ([clip](docs/opening.webm)):
   ([docs/translations.md](../docs/translations.md)); a test fails when
   the code asks `tr("…")` for a string a table lacks, or a table keeps one the code dropped.
   `horizon-launcher settings language system|<code>` (for example `en`, `fr`, `de`, `zh`, `pt-br`).
+- **Skin and cape**: each offline name's, and the game's own name's, **Skin:** in Settings > Account
+  (the pencil on its chip in the glass look, or Skin: in the top bar's list) shows the front of its
+  skin and cape, takes a skin PNG (64×64, or the older 64×32) and a cape PNG (64×32), and picks
+  classic or slim arms. The launcher keeps copies in its `skins/` folder and gives the game
+  `HORIZON_OFFLINE_SKIN`, `HORIZON_OFFLINE_SKIN_MODEL` and `HORIZON_OFFLINE_CAPE` when that name
+  plays, drawing them on the local player. The game's own name keeps its look under a reserved key
+  (`skins::GAME_LOOK`), so **New name** doesn't lose it. A Microsoft account's skin and cape: coming
+  soon, with sign-in. `horizon-launcher account skin <name> [FILE] [--model classic|slim]
+  [--cape FILE] [--no-skin] [--no-cape]`.
+- **Game folder**: Settings > Game's **Game folder** is where the game keeps its saves,
+  `options.txt` and packs; the Horizon instance plays in it. **Change** picks a folder you already
+  play in, or an empty one (nothing is moved), **Open** shows it and **Use the default** goes back
+  to the data folder's. **Minecraft folder** beside it is the Java Edition install the launcher
+  reads the game's files from, which the folder menu on Play picks too.
 - **Console**: Choose **Game** for game output or **Launcher** for startup, installation, Play
   and data move diagnostics, even before a game has run. Both have search (every word, any
   case), Follow to keep the newest line in view, Copy and Open logs folder. Warnings and
@@ -463,6 +481,7 @@ and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code 
     horizon-launcher account sign-in                sign in in your browser with a code
     horizon-launcher account sign-out <name>
     horizon-launcher account select <name>          play as this account
+    horizon-launcher account offline                play without an account
     horizon-launcher instance [list]                the instances and their game folders (* = Play starts it)
     horizon-launcher instance create <name> [--copy <instance>]   empty, or a copy of one's worlds, options and packs
     horizon-launcher instance create <name> --minecraft <1.21.4|latest|latest-snapshot>   a Minecraft: Java Edition instance
@@ -566,13 +585,14 @@ or doesn't work, copy or type the link in a private window, another browser or o
 and enter the same code. You don't need to sign out of your browser.
 The launcher checks that the account owns the game. It asks again at every
 Play, with the token renewal; with no network the last answer stands, and a "doesn't own" blocks
-at once. The account that plays must own the game itself, and it plays online-mode servers under
-your own name and skin, LAN and offline-mode servers too. The game binary started directly (`horizon-client`,
+at once. A signed-in account that owns the game plays online-mode servers under your own name
+and skin; offline names play LAN and offline-mode servers, including without an owner. The game
+binary started directly (`horizon-client`,
 `horizon-ctl launch`), the harnesses and the servers don't go through this check. The launcher keeps tokens
 out of logs, command lines and `accounts.json`. The game gets its session in a private file it
 deletes as soon as it has read it.
 
-- **Mac** — If your account used Keychain, choose **Sign in again** in Settings → Accounts once
+- **Mac** - If your account used Keychain, choose **Sign in again** in Settings  Accounts once
   for each account. Enter your Tailscale token again if you use it. Later updates keep both in
   the encrypted `account-secrets.json` in the launcher data folder. It and `account-secrets.key`
   have mode 0600. Programs running as you and anyone with a backup of both files can read the
@@ -582,7 +602,7 @@ deletes as soon as it has read it.
   unavailable, Microsoft sign-ins stay in the encrypted file until the wallet answers again.
   Without a keychain, Windows sign-ins and the Tailscale token on these systems last only
   until the launcher closes.
-- **Linux** users can choose **Settings → Accounts → Save for Game Mode** to keep the selected
+- **Linux** users can choose **Settings  Accounts  Save for Game Mode** to keep the selected
   sign-in in the encrypted file until sign-out or **Use keyring**. Other apps running as you can
   read it. See [Steam Deck Game Mode](../docs/microsoft-account.md#steam-deck-game-mode).
 

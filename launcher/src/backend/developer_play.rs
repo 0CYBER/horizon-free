@@ -2,7 +2,7 @@
 use super::*;
 
 /// [`client`], playing as `who` for this launch only (`play --account`).
-pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
+pub fn client_as(tag: &str, who: Option<&account::Player>) -> Result<Command, String> {
     Ok(client_as_with_recheck(tag, who)?.0)
 }
 
@@ -12,7 +12,7 @@ pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
 /// also when the game can't start.
 pub fn client_as_with_recheck(
     tag: &str,
-    who: Option<&str>,
+    who: Option<&account::Player>,
 ) -> Result<(Command, Option<String>), String> {
     let client = client_leaving_unsaved(tag, who);
     if let Some(e) = account::take_unsaved() {
@@ -24,7 +24,7 @@ pub fn client_as_with_recheck(
 /// [`client_as_with_recheck`] for a caller that says [`account::take_unsaved`] itself.
 pub fn client_leaving_unsaved(
     tag: &str,
-    who: Option<&str>,
+    who: Option<&account::Player>,
 ) -> Result<(Command, Option<String>), String> {
     client_with_refusal(tag, who, |refused| match refused.keyring {
         Some(why) => why,
@@ -40,7 +40,7 @@ fn hint(refused: String) -> String {
 /// failed sign-in without sending the player to the terminal.
 pub fn client_with_refusal(
     tag: &str,
-    who: Option<&str>,
+    who: Option<&account::Player>,
     explain: impl FnOnce(account::NoOwner) -> String,
 ) -> Result<(Command, Option<String>), String> {
     if let Some(error) = game_architecture_launch_error(tag) {
@@ -60,7 +60,8 @@ pub fn client_with_refusal(
         }
     } else {
         let session = match who {
-            None => account::session_for_game(&game_home()).map_err(|refused| {
+            // Horizon-free: no owner is needed to start the game.
+            None => account::session_for_game(&game_home(), OFFLINE_PLAY).map_err(|refused| {
                 let category = if refused.keyring.is_some() {
                     PlayStepFailure::Keyring
                 } else {
