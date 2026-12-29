@@ -243,7 +243,7 @@ fn native_and_compiled_wasm_tick_reply_matrix() {
                         } else {
                             assert_eq!(current.revision().changes(), revision.changes());
                         }
-                        assert_eq!(game.world.modified.contains(&(0, 0)), changed || mode == 3);
+                        assert_eq!(game.world.modified.contains(&(0, 0)), changed);
                         for counter in effects.iter() {
                             assert_eq!(counter.load(Ordering::Relaxed), u32::from(mode == 10));
                         }
