@@ -402,7 +402,8 @@ jobs:
     # on 2026-11-18 (run 44227464218), past the old 40. Windows x64 took 76-77 min on 2026-11-19/20 with the Polytone
     # tests in it (runs 44424401791, 44515830051); they run in `polytone-windows` beside it now.
     # The Intel Mac leg took 113 min on 2026-12-24 (run 51635567615), 84-90 on the two Nightlies before.
-    timeout-minutes: ${{ matrix.name == 'macos-x64' && 180 || matrix.mac && 120 || startsWith(matrix.name, 'windows') && 90 || 75 }}
+    # Windows x64 has 45 min more than ARM64: what its recording and tuned build may take before a normal build starts.
+    timeout-minutes: ${{ matrix.name == 'macos-x64' && 180 || matrix.mac && 120 || matrix.name == 'windows' && 135 || startsWith(matrix.name, 'windows') && 90 || 75 }}
     env: &game-env
       RUSTFLAGS: ${{ matrix.rustflags }}
       # The release's version, built in (horizon_core::release): --version, user agents, crash reports and
@@ -463,11 +464,30 @@ jobs:
           set -euo pipefail
           rustup component add llvm-tools
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/tuned_build.py --recording "$RUNNER_TEMP/stored.profdata"
-          mkdir -p "$BIN"
+          # All the checks that the programs get below, already here: one that a tuned program fails means a normal build,
+          # not the end of the Nightly.
+          programs=()
           for binary in horizon-official horizon-ctl horizon-prepare horizon-server; do
-            # A new file, not written into the old one: that can be cargo's own copy of an earlier build too.
-            cp --remove-destination target/tuned/*/release/"$binary${{ matrix.exe }}" "$BIN/"
+            programs+=(target/tuned/*/release/"$binary${{ matrix.exe }}")
           done
+          for program in "${programs[@]}"; do
+            ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_imports.py "$program"
+          done
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python tools/check_pe_arch.py "${{ matrix.pe_arch }}" "${programs[@]}"
+          fi
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/check_cpu_baseline.py "${programs[@]}"
+          "${programs[0]}" --help | grep -q -- '--resources'
+          "${programs[1]}" --help > /dev/null
+          "${programs[2]}" --help | grep -q -- '--minecraft-dir'
+          # Assigned first: a comparison would hide that the program failed.
+          out=$("${programs[2]}" --version | tr -d '\r')
+          [[ "$out" == "horizon-prepare $HORIZON_VERSION" ]]
+          out=$("${programs[3]}" --version | tr -d '\r')
+          [[ "$out" == "horizon-server $HORIZON_VERSION" ]]
+          mkdir -p "$BIN"
+          # New files, not written into the old ones: those can be cargo's own copies of an earlier build too.
+          cp --remove-destination "${programs[@]}" "$BIN/"
       - name: Build the official game, horizon-ctl, horizon-prepare and horizon-server
         if: ${{ !matrix.musl && steps.tuned.outcome != 'success' }}
         env:
@@ -698,7 +718,8 @@ jobs:
             server_dir: horizon-server-linux-x86_64
             server_asset: horizon-server-linux-x86_64.tar.gz
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # 30 min of it: what the recording and the tuned build may take before a normal build starts.
+    timeout-minutes: 105
     env: *game-env
     defaults: *game-defaults
     steps: *game-steps

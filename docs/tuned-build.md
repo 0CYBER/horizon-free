@@ -101,9 +101,10 @@ them as a hint. All of 5,929 chunks from one seed had the same blocks and biomes
 
 `game-build.yml` builds Linux x64 and Windows x64 with the recordings that `tools/ci/recordings.json` names. They are files
 of the release `recordings` of [horizon-recordings](https://github.com/horizon-rust/horizon-recordings), and the build only
-uses one with the right SHA-256. It makes a normal build, and says why in a warning, when none is stored, when it is from another version of Rust, when it doesn't download or can't be
-read, or when the tuned build fails or takes too long. So a recording can never stop a Nightly. To go back to normal builds,
-take the entry out.
+uses one with the right SHA-256. It makes a normal build, and says why in a warning, when none is stored, when it is from
+another version of Rust, when it doesn't download or can't be read, or when the tuned build fails, takes too long or makes a
+program that a release check refuses. So a recording can never stop a Nightly. To go back to normal builds, take the entry
+out.
 
 `recordings.yml` makes new ones on main each Monday, or by hand (`gh workflow run recordings.yml`): it uploads both and opens
 the pull request that changes `recordings.json`. To make them for a commit off main, push it to a `dry-run/recordings-*`
