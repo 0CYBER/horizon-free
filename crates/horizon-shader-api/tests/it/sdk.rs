@@ -145,6 +145,55 @@ fn every_template_makes_a_pack_that_passes() {
 
 #[test]
 #[ignore = "daily"]
+fn check_reports_declared_storage_costs() {
+    let dir = scratch("costs");
+    let path = dir.to_str().unwrap();
+    std::fs::write(
+        dir.join("post.wgsl"),
+        "fn post(input: PostInput) -> vec4<f32> { return input.color; }",
+    )
+    .unwrap();
+    let manifest = r#"schema=1
+id="probe"
+name="Probe"
+version="1.0.0"
+api="0.2"
+[[post]]
+file="post.wgsl"
+"#;
+    let resources = r#"[[resource]]
+name="cells"
+buffer=64
+element="u32"
+keep="view"
+[[resource]]
+name="tex"
+format="rgba16float"
+size=[16,8]
+keep="view"
+"#;
+    for (extra, buffers, fixed) in [("", 0, 0), (resources, 64, 2048)] {
+        std::fs::write(
+            dir.join("horizon-shaders.toml"),
+            format!("{manifest}{extra}"),
+        )
+        .unwrap();
+        let (ok, json) = run(&["check", path, "--json"]);
+        assert!(ok, "{json}");
+        let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(report[0]["buffer_bytes"], buffers);
+        assert_eq!(report[0]["fixed_texture_bytes"], fixed);
+    }
+    let (ok, text) = run(&["check", path]);
+    assert!(
+        ok && text.contains("64 buffer bytes, 2048 fixed texture bytes"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
 fn packs_and_checks_the_package() {
     let root = scratch("pack");
     let dir = root.join("glow");

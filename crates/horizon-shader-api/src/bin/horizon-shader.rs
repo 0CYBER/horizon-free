@@ -146,6 +146,10 @@ struct CheckJson {
     /// The file's own SHA-256 (a `.hshader`), else the reproducible package's.
     sha256: Option<String>,
     stages: Vec<StageJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    buffer_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fixed_texture_bytes: Option<u64>,
     problems: Vec<Problem>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<Problem>,
@@ -160,6 +164,8 @@ fn check_one(path: &Path) -> CheckJson {
         version: None,
         api: None,
         sha256: None,
+        buffer_bytes: None,
+        fixed_texture_bytes: None,
         stages: Vec::new(),
         problems: Vec::new(),
         warnings: Vec::new(),
@@ -187,6 +193,16 @@ fn check_one(path: &Path) -> CheckJson {
     };
     match check_with_warnings(&pack) {
         Ok((report, warnings)) => {
+            let (buffers, fixed) =
+                match horizon_shader_api::kept::declared_bytes(&pack.manifest.kept.resources) {
+                    Ok(costs) => costs,
+                    Err(e) => {
+                        out.problems.push(problem(e));
+                        return out;
+                    }
+                };
+            out.buffer_bytes = Some(buffers);
+            out.fixed_texture_bytes = Some(fixed);
             out.warnings = warnings;
             out.ok = true;
             out.stages = report
@@ -240,6 +256,11 @@ fn print_result(r: &CheckJson) {
         return;
     }
     println!("{what}: ok");
+    if let (Some(buffers), Some(fixed)) = (r.buffer_bytes, r.fixed_texture_bytes)
+        && (buffers != 0 || fixed != 0)
+    {
+        println!("  declared: {buffers} buffer bytes, {fixed} fixed texture bytes (both versions)");
+    }
     for s in &r.stages {
         println!(
             "  {:<9} {:<28} {:>6} expressions, {} texture reads",

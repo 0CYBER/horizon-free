@@ -51,6 +51,9 @@ my_pack 0.1.0 (shader API 0.2): FAILED
 ```
 
 `--json` prints the same for tools (`ok`, `id`, `version`, `api`, `sha256`, `stages`, `problems`).
+Successful checks also report `buffer_bytes` and `fixed_texture_bytes`, including zero in JSON.
+These are the declared costs against the two resource limits. Fixed textures count both versions.
+The totals exclude scaled targets and do not measure GPU memory use.
 
 ## Trying a pack in the game
 

@@ -638,6 +638,40 @@ fn post_entries(post: &[Stage]) -> Result<(), String> {
     Ok(())
 }
 
+/// Declared buffer bytes and fixed texture bytes (both versions), checked against
+/// their separate limits. Scaled targets depend on the view and are excluded.
+pub fn declared_bytes(resources: &[Resource]) -> Result<(u64, u64), String> {
+    // The totals, `None` past `u64`: a manifest's sizes are the pack's, and may be any.
+    let total = |pick: fn(&Shape) -> Option<u64>| {
+        (resources.iter()).try_fold(0u64, |sum, r| sum.checked_add(pick(&r.shape)?))
+    };
+    let shown = |bytes: Option<u64>| bytes.map_or("over 2^64".to_owned(), |b| b.to_string());
+    let buffers = total(|s| match *s {
+        Shape::Buffer { bytes, .. } => Some(bytes),
+        _ => Some(0),
+    });
+    let Some(buffers) = buffers.filter(|&b| b <= MAX_BUFFER_BYTES) else {
+        return Err(format!(
+            "[[resource]] buffers take {} bytes; a pack may keep {MAX_BUFFER_BYTES}",
+            shown(buffers)
+        ));
+    };
+    let fixed = total(|s| match *s {
+        Shape::Fixed { format, size } => (2 * format.bytes())
+            .checked_mul(u64::from(size[0]))?
+            .checked_mul(u64::from(size[1])),
+        _ => Some(0),
+    });
+    let Some(fixed) = fixed.filter(|&b| b <= MAX_FIXED_TEXTURE_BYTES) else {
+        return Err(format!(
+            "fixed-size [[resource]] textures take {} bytes with both versions; a pack may \
+             keep {MAX_FIXED_TEXTURE_BYTES}",
+            shown(fixed)
+        ));
+    };
+    Ok((buffers, fixed))
+}
+
 /// Every rule of the keys above but the targets `check_post_targets` counts.
 pub(crate) fn check(
     kept: Option<RawKept>,
@@ -679,34 +713,7 @@ pub(crate) fn check(
         }
         resources.push(r);
     }
-    // The totals, `None` past `u64`: a manifest's sizes are the pack's, and may be any.
-    let total = |pick: fn(&Shape) -> Option<u64>| {
-        (resources.iter()).try_fold(0u64, |sum, r| sum.checked_add(pick(&r.shape)?))
-    };
-    let shown = |bytes: Option<u64>| bytes.map_or("over 2^64".to_owned(), |b| b.to_string());
-    let buffers = total(|s| match *s {
-        Shape::Buffer { bytes, .. } => Some(bytes),
-        _ => Some(0),
-    });
-    if buffers.is_none_or(|b| b > MAX_BUFFER_BYTES) {
-        return Err(format!(
-            "[[resource]] buffers take {} bytes; a pack may keep {MAX_BUFFER_BYTES}",
-            shown(buffers)
-        ));
-    }
-    let fixed = total(|s| match *s {
-        Shape::Fixed { format, size } => (2 * format.bytes())
-            .checked_mul(u64::from(size[0]))?
-            .checked_mul(u64::from(size[1])),
-        _ => Some(0),
-    });
-    if fixed.is_none_or(|b| b > MAX_FIXED_TEXTURE_BYTES) {
-        return Err(format!(
-            "fixed-size [[resource]] textures take {} bytes with both versions; a pack may \
-             keep {MAX_FIXED_TEXTURE_BYTES}",
-            shown(fixed)
-        ));
-    }
+    declared_bytes(&resources)?;
     let world = resources.iter().any(|r| r.keep == Keep::World);
     let reach = match kept {
         Some(k) if !world => {
