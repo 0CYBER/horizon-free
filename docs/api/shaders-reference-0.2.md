@@ -963,7 +963,7 @@ Helpers:
 
 ## Terrain shadow fragments
 
-A `file` under `[shadow]` supplies one standalone WGSL function, `fn shadow(input: ShadowInput) -> vec4<f32>`.
+A `file` under `[shadow]` supplies `fn shadow(input: ShadowInput) -> vec4<f32>`.
 Use `discard` to reject the fragment. Otherwise it writes depth. For translucent terrain its return value also
 writes `shadow_color` (linear RGB and pack-defined alpha). For solid and cutout terrain the value is ignored.
 Entity shadows and which displaced grid owns a point stay with the renderer.
@@ -973,7 +973,9 @@ Entity shadows and which displaced grid owns a point stay with the renderer.
 including forced opaque leaves and solid materials), and `transmission` (the usual shadow colour).
 `sprite.rgb` and `tint` are in vanilla's gamma. The engine decodes their product with a power of 2.2
 to obtain `transmission.rgb`. Return linear RGB. Alpha needs no colour conversion.
-The function has no frame, shared files, options, globals, additional functions or resource bindings.
+The file can also declare helper functions and named WGSL overrides matching pack options.
+`input.time` is `frame.time` in seconds, wrapping every hour. Reading it disables terrain shadow caching.
+No shared files, resource bindings, module variables, numeric override IDs or extra entry points.
 Omit `file` for the engine rules. Older 0.2 builds reject the key.
 
 ## The frame

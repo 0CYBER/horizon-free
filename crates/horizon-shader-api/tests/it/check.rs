@@ -2195,6 +2195,92 @@ fn looks_are_read_through_pointers_copies_and_other_files() {
 }
 
 #[test]
+fn shadow_helpers_with_unicode_names_do_not_collide_with_vertex_helpers() {
+    let manifest = r#"schema = 1
+id = "p"
+name = "P"
+version = "1"
+api = "0.2"
+[material]
+file = "material.wgsl"
+[vertex]
+file = "vertex.wgsl"
+[shadow]
+file = "caster.wgsl"
+"#;
+    for name in ["lumière", "日光", "a\u{301}", "_빛2"] {
+        let helper = format!("fn {name}(v: f32) -> f32 {{ return v; }}");
+        let vertex = format!(
+            "{helper} fn vertex(i: VertexInput) -> vec3f {{ return i.position * {name}(1.0); }}"
+        );
+        let caster = format!(
+            "{helper} fn shadow(i: ShadowInput) -> vec4f {{ return i.transmission * {name}(1.0); }}"
+        );
+        let files = [
+            (MANIFEST, manifest),
+            (
+                "material.wgsl",
+                "fn material(i: MaterialInput) -> Surface { return Surface(i.albedo); }",
+            ),
+            ("vertex.wgsl", &vertex),
+            ("caster.wgsl", &caster),
+        ]
+        .map(|(file, text)| (file.to_owned(), text.as_bytes().to_vec()))
+        .into();
+        let report = check(&Pack::from_files(files).unwrap()).unwrap();
+        let stage = report
+            .stages
+            .iter()
+            .find(|s| s.kind == StageKind::Vertex)
+            .unwrap();
+        let joined = format!("{}\n{}", stage.source, report.shadow_source.unwrap());
+        naga::front::wgsl::parse_str(&joined).unwrap_or_else(|err| panic!("{name}: {err}"));
+    }
+}
+
+#[test]
+fn shadow_helpers_can_use_the_clock_and_a_shadow_only_option() {
+    let manifest = r#"schema = 1
+id = "p"
+name = "P"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+[shadow]
+file = "caster.wgsl"
+[[options]]
+id = "cutoff"
+name = "Cutoff"
+type = "float"
+default = 0.5
+min = 0.0
+max = 1.0
+"#;
+    let build = |source: &str| {
+        let files = [
+            (MANIFEST, manifest),
+            ("post.wgsl", POST),
+            ("caster.wgsl", source),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
+        .into();
+        check(&Pack::from_files(files).unwrap())
+    };
+    let source = "override cutoff: f32;
+        fn keep(t: f32) -> bool { return fract(t) >= cutoff; }
+        fn shadow(input: ShadowInput) -> vec4<f32> {
+            if !keep(input.time) { discard; }
+            return input.transmission;
+        }";
+    let joined = build(source).unwrap().shadow_source.unwrap();
+    assert!(joined.contains("horizon_caster_keep"));
+    assert!(joined.contains("horizon_caster_cutoff"));
+    assert!(build(&source.replace("cutoff", "missing")).is_err());
+    assert!(build(&source.replace("override", "@id(0) override")).is_err());
+}
+
+#[test]
 fn terrain_shadow_function_is_checked_in_isolation() {
     let manifest = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n\
                     [[post]]\nfile = \"post.wgsl\"\n[shadow]\nfile = \"caster.wgsl\"\n";
@@ -2213,6 +2299,22 @@ fn terrain_shadow_function_is_checked_in_isolation() {
         return input.transmission;
     }";
     assert!(build(good).unwrap().shadow_source.is_some());
+    for constructor in [
+        "ShadowInput()",
+        "ShadowInput(input.sprite, input.tint, input.uv, input.material, input.translucent, input.fluid, input.covered, input.transmission, input.time)",
+    ] {
+        let file = good.replace(
+            "return input.transmission;",
+            &format!("return {constructor}.transmission;"),
+        );
+        assert!(
+            build(&file)
+                .err()
+                .unwrap()
+                .iter()
+                .any(|p| p.message.contains("don't construct"))
+        );
+    }
     assert!(build(&format!("// alias Frame = f32;\n{good}")).is_ok());
     for bad in [
         format!("alias Frame = f32;\n{good}"),

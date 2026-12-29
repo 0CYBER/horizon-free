@@ -2646,7 +2646,7 @@ pub fn entry<'a>(
 }
 
 /// Advance over whitespace and WGSL comments, including nested block comments.
-fn skip_trivia(text: &str, mut at: usize) -> usize {
+pub(crate) fn skip_trivia(text: &str, mut at: usize) -> usize {
     while at < text.len() {
         let rest = text[at..].trim_start();
         at = text.len() - rest.len();
@@ -2676,22 +2676,36 @@ fn skip_trivia(text: &str, mut at: usize) -> usize {
 /// The names in WGSL `text` outside its comments (block comments nest), each with its byte
 /// offset, in order.
 pub(crate) fn identifiers(text: &str) -> Vec<(usize, &str)> {
-    let bytes = text.as_bytes();
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    scan_identifiers(text, true)
+}
+
+/// Omit field selections and swizzles when renaming module declarations.
+pub(crate) fn scan_identifiers(text: &str, include_members: bool) -> Vec<(usize, &str)> {
+    let mut member = false;
     let mut names = Vec::new();
     let mut at = 0;
-    while at < bytes.len() {
+    while at < text.len() {
         at = skip_trivia(text, at);
-        if at == bytes.len() {
+        let mut chars = text[at..].char_indices();
+        let Some((_, first)) = chars.next() else {
             break;
-        }
-        if word(bytes[at]) {
-            let end = at + bytes[at..].iter().take_while(|b| word(**b)).count();
-            names.push((at, &text[at..end]));
+        };
+        // Match Naga's WGSL word boundaries. Consume digit-led runs as a unit
+        // so a numeric suffix like the f in 1f cannot be renamed as a helper.
+        let ident = first == '_' || unicode_ident::is_xid_start(first);
+        if ident || first.is_ascii_digit() {
+            let end = chars
+                .find(|&(_, c)| !unicode_ident::is_xid_continue(c))
+                .map_or(text.len(), |(offset, _)| at + offset);
+            if ident && (!member || include_members) {
+                names.push((at, &text[at..end]));
+            }
+            member = false;
             at = end;
         } else {
             // A character of any width: `at` stays on a boundary.
-            at += text[at..].chars().next().map_or(1, char::len_utf8);
+            member = first == '.';
+            at += first.len_utf8();
         }
     }
     names

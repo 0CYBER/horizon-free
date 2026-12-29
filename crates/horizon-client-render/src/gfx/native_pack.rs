@@ -650,6 +650,7 @@ impl NativePack {
                     grid,
                 )?;
                 shadow.entities = option_on(constants, s.entities_option.as_ref());
+                shadow.moving |= report.shadow_animated;
                 Ok::<_, String>(shadow)
             })
             .transpose()?;
