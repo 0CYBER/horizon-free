@@ -40,6 +40,7 @@ VOLATILE = {
     ('counters', 'next_entity'): 'the shared entity-id counter starts from a different count in each engine',
 }
 VOLATILE_ENTITY_FIELDS = {'id'}  # the same counter, per entity; identity is uuid+type
+MISSING = object()  # absent matched entity field, distinct from every JSON value including null
 
 
 def load_dump(path, base=0):
@@ -173,7 +174,7 @@ def diff_tick(a, b, strict, dispatch=False):
             if field == 'uuid' and not (left.get('uuid') and right.get('uuid')):
                 # matched by position because one side has no uuid there: identity is not in dispute
                 continue
-            diff_values(('entities', label, field), left.get(field), right.get(field), out)
+            diff_values(('entities', label, field), left.get(field, MISSING), right.get(field, MISSING), out)
     for entity in a_entities:
         if id(entity) not in matched_a:
             out.append((('entities', f"{entity['type']}/{entity.get('uuid') or '?'}",), entity, None))
@@ -251,6 +252,8 @@ def diff_dumps(a_lines, b_lines, dimensions, strict=False, dispatch=False):
 
 
 def format_value(value):
+    if value is MISSING:
+        return '<missing>'
     text = json.dumps(value, sort_keys=True)
     return text if len(text) <= 200 else text[:200] + '...'
 

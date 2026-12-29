@@ -69,6 +69,55 @@ class StateDumpDiffTest(unittest.TestCase):
         self.assertEqual(state_dump.path_text(path), 'entities[minecraft:pig/00000000-0000-0000-0000-000000000001].pos[1]')
         self.assertEqual((x, y), (-59.0, -58.0))
 
+    def test_missing_nullable_entity_field_cli_distinguishes_null_and_missing(self):
+        item = entity(kind='minecraft:item')
+        item['health'] = None
+        present = tick(30, [item])
+        missing = copy.deepcopy(present)
+        del missing['entities'][0]['health']
+        literal = copy.deepcopy(present)
+        literal['entities'][0]['health'] = '<missing>'
+
+        for strict in (False, True):
+            for left, right, value_a, value_b in (
+                    (present, missing, 'null', '<missing>'),
+                    (missing, present, '<missing>', 'null'),
+                    (literal, missing, '"<missing>"', '<missing>')):
+                with self.subTest(strict=strict, a=value_a, b=value_b):
+                    path_a, path_b = self.write([left]), self.write([right])
+                    result = subprocess.run(
+                        [sys.executable, state_dump.__file__, 'diff', path_a, path_b,
+                         *(['--strict'] if strict else [])],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr, '')
+                    self.assertIn('first difference: dimension=minecraft:overworld tick=30 ', result.stdout)
+                    self.assertIn('field=entities[minecraft:item/00000000-0000-0000-0000-000000000001].health',
+                                  result.stdout)
+                    self.assertIn(f'  in {path_a}: {value_a}\n', result.stdout)
+                    self.assertIn(f'  in {path_b}: {value_b}\n', result.stdout)
+
+    def test_missing_nullable_entity_fields_preserve_filtered_fields_and_uuid_fallback(self):
+        a = mounted_tick(30)
+        a['entities'][1]['random'] = None
+        b = copy.deepcopy(a)
+        del b['entities'][1]['random']
+        del b['entities'][1]['id']
+
+        self.assertEqual(state_dump.diff_tick(a, b, False, dispatch=True), [])
+        paths = [state_dump.path_text(p) for p, _, _ in state_dump.diff_tick(a, b, False)]
+        label = 'entities[minecraft:minecart/00000000-0000-0000-0000-000000000002]'
+        self.assertEqual(paths, [label + '.random'])
+        for dispatch in (False, True):
+            paths = [state_dump.path_text(p) for p, _, _ in state_dump.diff_tick(a, b, True, dispatch=dispatch)]
+            self.assertEqual(paths, [label + '.id', label + '.random'])
+
+        anonymous = copy.deepcopy(a)
+        del anonymous['entities'][1]['uuid']
+        for left, right in ((a, anonymous), (anonymous, a)):
+            self.assertEqual(state_dump.diff_tick(left, right, True), [])
+
     def test_volatile_fields_ignored_unless_strict(self):
         a = [tick(0)]
         b = copy.deepcopy(a)
