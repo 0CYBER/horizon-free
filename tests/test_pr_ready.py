@@ -638,7 +638,7 @@ class PrReadyTests(unittest.TestCase):
     def test_holder_actor_is_built_before_applicable_tests(self):
         packages = {**PACKAGES, "horizon-mod-package": "crates/horizon-mod-package"}
         for path in ("Cargo.lock", "crates/unknown/src/lib.rs",
-                     "crates/horizon-mod-package/src/holder.rs", "launcher/src/main.rs"):
+                     "crates/horizon-mod-package/src/holder.rs"):
             with self.subTest(path=path), mock.patch.object(pr_ready, "affected_here", return_value=[]):
                 steps = pr_ready.plan(args(quick=True), "origin/main", {path}, packages,
                                       LIBRARIES, DEPENDENCIES)
@@ -651,8 +651,7 @@ class PrReadyTests(unittest.TestCase):
                 # examples directory in the root test target, including CARGO_TARGET_DIR.
                 self.assertLess(steps.index(actor), next(i for i, step in enumerate(steps)
                                 if step.name.startswith("tests")))
-                self.assertLess(steps.index(actor), steps.index(by_name["launcher tests"]))
-        for path in ("README.md", "crates/horizon-client/src/lib.rs"):
+        for path in ("README.md", "crates/horizon-client/src/lib.rs", "launcher/src/main.rs"):
             with self.subTest(path=path), mock.patch.object(pr_ready, "affected_here", return_value=[]):
                 steps = pr_ready.plan(args(quick=True), "origin/main", {path}, packages,
                                       LIBRARIES, DEPENDENCIES)
