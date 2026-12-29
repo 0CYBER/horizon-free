@@ -55,9 +55,11 @@ def update(folder, keys, remove):
 
 def main(argv=None, folder=LANG):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("keys", nargs="+", help="New source-English strings used by tr/trf")
+    parser.add_argument("keys", nargs="*", help="New source-English strings used by tr/trf")
     parser.add_argument("--remove", action="append", default=[], help="Obsolete source-English key")
     args = parser.parse_args(argv)
+    if not args.keys and not args.remove:
+        parser.error("at least one key to add or remove is required")
     if both := sorted({*args.keys} & {*args.remove}):
         parser.error(f"both added and removed, which would lose its translations: {', '.join(both)}")
     try:
