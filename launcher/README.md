@@ -209,14 +209,10 @@ The opening, then Play ([clip](docs/opening.webm)):
   that Horizon plays only with a Microsoft account that owns Minecraft: Java Edition. The
   Console's Share log takes the account names out of the log. `horizon-launcher account select
   <name>`.
-- **Accent and Home background**: on top of Dark, Light or System, Settings > Launcher picks an
-  accent (Horizon's violet, blue, teal, green, amber, red or pink, any hue, or any colour typed as
-  hex in the dark look) and a picture of the player's own behind Home (PNG, JPEG or WebP, cropped
-  to fill; **Landscape** brings Horizon's back). The dark look wears the colour as is, as the
-  mockup does; in the light look an accent turns the violet tokens to its hue, then darkens or
-  lightens them just enough to keep white on the Play button at 4.5:1 and the accent at 3:1 on
-  every background (a test holds every accent in both looks to it). The picture is copied into the
-  data folder. `horizon-launcher settings accent NAME|#rrggbb|DEGREES`,
+- **Appearance** in Settings lets you choose a theme and accent, adjust glass and blur, change
+  motion and effects, and set a picture behind Home. Each theme has its own look. The launcher
+  copies a custom background (PNG, JPEG or WebP) into its data folder. From the command line use
+  `horizon-launcher settings accent NAME|#rrggbb|DEGREES` or
   `settings background PATH|default`.
 - **Language**: 87 languages (English plus 86 translation tables in `launcher/lang/<code>.json`).
   The window follows the system's language unless the player picks one in Settings → Launcher

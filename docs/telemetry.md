@@ -1,11 +1,13 @@
 # Opt-in data collection
 
-Horizon collects nothing unless the player says yes. The launcher asks once, with four separate switches that are all off until the player turns one on, and the same switches stay in Settings. The game and the launcher obey the same answer. The code is in `crates/horizon-telemetry`.
+Performance statistics, crash reports, bug reports and benchmark uploads are off by default. The launcher asks once and keeps four separate switches in Settings. The game and launcher share those choices through `crates/horizon-telemetry`.
 
-Two exceptions:
+Two separate features are on by default in the official game.
 
 - The anonymous ["I'm playing" ping](#the-im-playing-ping) behind the launcher's "N playing now": it holds nothing about the player. It is on until the player turns it off, with its own switch next to the four.
 - The cosmetics service's *Show me as Horizon* (Extras › Cosmetics, on by default): a signed-in account tells the cosmetics service, at start and then every hour, that it plays Horizon, so other Horizon players see the Horizon mark beside its name. The service reports it for 3 hours, and anyone can ask it whether an account played Horizon in that window. Turning the setting off makes the service forget the account at once. It is not part of telemetry and the switches above don't cover it: see [cosmetics.md](cosmetics.md).
+
+Turning off *Show me as Horizon* stops publishing your presence. To stop new lookups of other players’ UUIDs, switch off *Horizon logos* (on by default) and set *Other players’ cosmetics* to *Hidden*. If it already shows *Hidden*, cycle back to it to save that choice. Without an explicit choice, owning a cosmetic changes the default to *Shown*. Requests already in the queue can still finish or retry.
 
 ## Consent
 
@@ -20,7 +22,7 @@ Two exceptions:
 - `install_id` is 128 random bits, made the first time the player says yes to anything. It ties their items together so they can be deleted, and nothing else. "Delete my data" takes the ID out of use before asking the server to delete everything under it. After confirmation, the launcher clears waiting items and saves a fresh ID if any switch is on.
 - If the first request fails, the launcher tries to restore the previous ID and choices. If deletion is interrupted or a local write fails after the request, the ID stays inactive as `pending_delete`. Changing switches still saves your choices. Use "Delete my data" again to finish deletion before uploads resume. A failed retry leaves the ID inactive. If the server refuses a retry for an older install without a registered proof (403), Horizon cannot send another batch under that ID to register it. The old rows must expire before deletion can be confirmed. Retry after the retention period (180 days by default).
 
-Nothing leaves the machine without consent:
+The four report types require consent at both steps.
 
 - `outbox::push` keeps an item only if its kind is allowed.
 - `upload::flush` reads the consent again before sending and deletes any waiting item whose kind the player has turned off since, so with everything off it never opens a connection. It looks again before each batch, and "Delete my data" and a batch never run at once (`telemetry/upload.lock`), so no batch is sent under a deleted ID. Saving a choice uses the same lock. A batch that timed out here can still reach the server after a deletion.
@@ -71,7 +73,7 @@ Never sent: account names or UUIDs, world names, server or LAN addresses, chat, 
 - The launcher sends the outbox when it starts and when it closes. Only one launcher at a time reads the queue for upload and updates the daily batch count and retry time (`telemetry/flush.lock`). Items go as one JSON batch (`{"schema":1,"install_id":…,"items":[…]}`, up to 64 items and 1 MiB), compressed with zstd: `POST /v1/batch` with `Content-Encoding: zstd`. A day's perf summaries are under 2 KB on the wire.
 - After a failure the launcher waits a minute, doubling up to a day, and sends at most 8 batches a day. A batch the server refuses with a 4xx (not 429) is dropped.
 - The server is `https://telemetry.playhorizon.dev` (`DEFAULT_ENDPOINT`), on Horizon's own server, behind Cloudflare. `HORIZON_TELEMETRY_URL` names another one (a local server); `HORIZON_TELEMETRY_URL=off` sends nothing at all, no ping either. Tests, CI and the benchmark and test harnesses set `off`.
-- What is sent still depends on the switches: with the four switches off nothing but the ping leaves, and the outbox stays empty. With the ping's switch off too, no telemetry leaves from the next game start on.
+- What is sent still depends on the switches: with the four switches off, the telemetry outbox stays empty and the player-count ping follows its own switch. With the ping's switch off too, no telemetry leaves from the next game start on.
 - `SCHEMA` versions the format. New optional fields keep it. A field that changes meaning or goes bumps it, and the server keeps reading the older ones.
 
 ## The "I'm playing" ping

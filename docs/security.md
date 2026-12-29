@@ -58,11 +58,11 @@ and some are waiting for an organisation owner:
 | Signed checksums on releases | **Live** for new releases (#1011): the `release` environment holds the key, and its public half is in `release-keys.txt` (#1023). Releases from before then are unsigned. |
 | Combined native-mod builds | Retired: the registry no longer dispatches or signs combined builds. Native mods are built locally using the exact-build SDK. |
 | Launchers and servers checking signatures | **Live** (#1014): a release the launcher (for the game and for itself) or `horizon-server update` downloads is installed only when its signed checksums match, or, for a release from before signing, when its SHA-256 matches the one pinned in `legacy-releases.txt` ("Signed updates", below). `horizon-server update --archive FILE --version NAME` installs a local archive, such as the owner's own build, without checking a release signature or pinned checksum. |
-| Smoke test and release-blocker before publishing | **Live**: since 2026-10-23 every release is the latest at once (one channel), so it is published only after its smoke test passed and while no `release-blocker` is open. The 6-hour beta of the old Alpha, then stable flow (#1012) is gone. |
+| Nightly publication | **Live**. Publishing requires a passing smoke test and no open `release-blocker` issue. See [Release flow](release-flow.md). |
 | Reports marked suspicious | **Partly**: the scan of Discord for agents does it. Kira's issues do it once its pull request merges. |
 | Code owners' review of the pipeline | **Not yet**: `.github/CODEOWNERS` and its protection (#1015) wait for the App, below. Until then pipeline changes merge like any other once `verify` passes. |
 | Agents on their own GitHub App | **Not yet**: prepared, waiting for an organisation owner to create it. Agents still use a maintainer's account. |
-| Mac mini releases from a clean checkout | **Waiting to merge** (#1024): see "What this doesn't solve". |
+| Release runners | The [game build workflow](../.github/workflows/game-build.yml) uses hosted runners for macOS. |
 
 ## What stops it now
 
@@ -73,10 +73,9 @@ and some are waiting for an organisation owner:
 - **`verify` always runs.** Labels no longer start the checks, and the required `verify` job has no condition, so
   the only `verify` a change can have is one that ran. Main requires it, from GitHub Actions only, for everyone,
   admins included.
-- **Checked before it is published.** Every release is published as the latest, which launchers and servers
-  install by themselves, so the release run publishes it only after its smoke test passed (the game started and
-  drew a world on the Mac mini) and only while no issue labelled `release-blocker` is open; otherwise nothing is
-  published.
+- **Checked before publication.** The Linux game build starts and draws a world offscreen. The
+  Nightly can publish only after this smoke test passes and while no `release-blocker` issue is open.
+  A pinned instance keeps its chosen build.
 - **Signed updates.** Each release carries a list of its files' checksums, signed with Horizon's release key. The
   launcher (for the game and for itself) and `horizon-server update` check that signature against the public key
   built into them, then check the download against the list. Anything unsigned, signed with another key, signed
@@ -227,12 +226,6 @@ For version-pinned records of what a source review actually covered, see
   within minutes of merging.
 - **Until agents switch to the App**, they still work with a maintainer's GitHub account, so nothing technical separates
   the maintainer's actions from the agents'. Code owners' reviews are switched on together with the App.
-- **The Mac mini** builds the macOS release and also runs pull requests' parity checks: a pull request from this
-  repository runs its code there before review, and a fork's does once a maintainer adds `run-parity`. Code
-  running there as the runner's user could tamper with what the next release builds. Releases check out clean
-  (#1024), which removes anything a pull request left in the work folder by accident, but
-  not a deliberate attack. The protection is review: only agents and maintainers push to this repository, and a
-  maintainer reads a fork's change before labelling it.
 - **The first install** with `install.sh` or `install.ps1` (and the panels' install, which runs `install.sh`)
   installs only what Horizon's signed releases list pins. The scripts are a second bootstrap path: fetched over TLS on
   each use from `dl.playhorizon.dev/install/` (the panels fall back to GitHub main when the file isn't there), where

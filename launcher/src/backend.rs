@@ -16,7 +16,7 @@ pub mod prepare_job;
 mod prepare_store;
 use prepare_store::{prepare_minecraft_dir, OwnerDownload, PrepareMinecraft};
 
-/// Authority for game, launcher and native SDK release reads on this fork.
+/// Authority for game, launcher and native SDK release reads.
 pub const REPO: &str = "horizon-rust/horizon";
 
 /// Where a crash is reported.

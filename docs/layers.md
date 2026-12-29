@@ -338,8 +338,8 @@ build `horizon-official` and ship it as `horizon-client`, the name the launcher 
 native mods runs the client SDK's fixed executable, which calls `horizon_official::register()` too: the SDK build
 links the official parts into it from the game library's own build (`tools/prebuilt_game.py`, `api_route`), and its
 start check fails a client executable without them or a server one with them. The dedicated server build
-(`horizon-engine`) stays horizon-client's, with no Horizon part. horizon-client's own executable, the one
-`cargo run -p horizon-client`, the harnesses and horizon-plain build, has none either. The first part that moved this way is the
+(`horizon-engine`) stays horizon-client's, with no Horizon part. The platform executable built by
+`cargo run -p horizon-game` is also named `horizon-client`. It starts without the official registrations. The first part that moved this way is the
 "I'm playing" ping (`horizon-heartbeat`).
 
 ## Platform registries
