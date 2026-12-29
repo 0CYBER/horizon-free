@@ -2048,8 +2048,9 @@ pub trait LevelsBackendMut {
     /// The ring around each chunk is generated for the features but not written. Returns how many
     /// chunks were replaced. Refusals are whole, checked before any chunk changes, and named by
     /// `RegenRefusal`: `Stale`, `Client`, `NotInPlace`, `NotLoaded` (a chunk is not loaded),
-    /// `NoGenerator` (the level has no generator of the engine's own) and `TooManyChunks` (over 64
-    /// a call; the generation runs on the server thread).
+    /// `NoGenerator` (the level has no engine generator or it could not generate a requested
+    /// chunk or a required neighbour) and `TooManyChunks` (over 64 distinct stored chunks per
+    /// call, since generation runs on the server thread).
     #[access(WorldOnly)]
     fn level_regenerate_chunks(
         &mut self,

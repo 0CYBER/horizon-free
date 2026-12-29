@@ -14,7 +14,8 @@ pub enum RegenRefusal {
     /// A chunk to regenerate is not loaded.
     NotLoaded,
     /// The level has no generator of the engine's own to regenerate from (a mod's terrain
-    /// generator, a void or flat level).
+    /// generator, a void or flat level), or it could not generate a requested chunk or a
+    /// neighbour needed for decoration.
     NoGenerator,
     /// More chunks were given than one call may regenerate.
     TooManyChunks {
