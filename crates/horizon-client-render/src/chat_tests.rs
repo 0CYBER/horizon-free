@@ -37,7 +37,7 @@ fn suggestion_dispatcher(path: [&str; 3], provider: Suggests) -> Dispatcher {
 
 #[test]
 fn ctrl_q_on_azerty_leaves_the_chat_draft_in_place() {
-    use crate::clipboard::{edit_shortcut, shortcut_letter};
+    use crate::clipboard::{MemoryClipboard, edit_shortcut, shortcut_letter};
     use winit::keyboard::{Key, PhysicalKey};
 
     let font = font();
@@ -49,12 +49,14 @@ fn ctrl_q_on_azerty_leaves_the_chat_draft_in_place() {
     let history = VecDeque::new();
     let letter = shortcut_letter(&Key::Character("q".into()), PhysicalKey::Code(K::KeyA));
     assert_eq!(edit_shortcut(letter, true, false, false), None);
-    screen.key_after_shortcut(&m, &c, &history, K::KeyA, false, true);
+    screen.key(&m, &c, &history, K::KeyA, false, true);
     screen.type_text(&m, &c, "x");
     assert_eq!(screen.input.value, "abcx");
 
-    // A code-only Ctrl+A still selects all.
-    screen.key(&m, &c, &history, K::KeyA, false, true);
+    // The layout's own A selects all.
+    let letter = shortcut_letter(&Key::Character("a".into()), PhysicalKey::Code(K::KeyQ));
+    let shortcut = edit_shortcut(letter, true, false, false).unwrap();
+    screen.shortcut(&m, &c, shortcut, &mut MemoryClipboard::default());
     screen.type_text(&m, &c, "y");
     assert_eq!(screen.input.value, "y");
 }

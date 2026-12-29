@@ -1013,10 +1013,6 @@ impl TextField {
                 };
                 self.move_cursor_to(m, to, shift);
             }
-            K::KeyA if ctrl && !shift => {
-                self.move_cursor_to(m, len, false);
-                self.set_highlight(m, 0);
-            }
             _ => return None,
         }
         Some(false)

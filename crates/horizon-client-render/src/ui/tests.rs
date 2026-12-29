@@ -785,7 +785,10 @@ fn edit_box_steps_back_when_the_cursor_reaches_the_first_shown_character() {
     e.layout(&atlas);
     let scrolled = e.display;
     assert!(scrolled > 0);
-    assert!(e.key(winit::keyboard::KeyCode::KeyA, true, false));
+    e.shortcut(
+        crate::clipboard::EditShortcut::SelectAll,
+        &mut crate::clipboard::MemoryClipboard::default(),
+    );
     e.insert_text("a");
     e.layout(&atlas);
     assert_eq!((e.value.as_str(), e.cursor, e.display), ("a", 1, 0));
@@ -795,6 +798,17 @@ fn edit_box_steps_back_when_the_cursor_reaches_the_first_shown_character() {
     e.layout(&atlas);
     assert!(e.display < scrolled);
     assert!(e.cursor > e.display);
+}
+/// `InputWithModifiers.isSelectAll` goes by the layout's letter. Ctrl+Q on French AZERTY is
+/// the key in the US place of A, and leaves the text alone.
+#[test]
+fn a_physical_a_is_no_select_all_in_an_edit_box() {
+    let mut e = EditBox::new(0.0, 0.0, 100.0, 20.0);
+    e.set_value("diamond");
+    assert!(!e.key(winit::keyboard::KeyCode::KeyA, true, false));
+    assert_eq!((e.selected_text().as_str(), e.cursor), ("", 7));
+    e.insert_text("s");
+    assert_eq!(e.value, "diamonds");
 }
 #[test]
 fn edit_box_editing() {

@@ -1514,14 +1514,18 @@ impl Game<'_> {
             focused,
         );
     }
+    /// Ctrl+A/C/V/X in the chat's input.
+    pub(super) fn chat_shortcut(&mut self, shortcut: horizon_client::clipboard::EditShortcut) {
+        let m = Measure(&self.gui.atlas.font);
+        let c = chat_commands(&self.remote, &self.ui.registries);
+        if let Some(screen) = self.ui.chat_screen.as_mut() {
+            screen.shortcut(&m, &c, shortcut, &mut self.clipboard);
+        }
+    }
     /// Keys while the chat screen is open.
     pub(super) fn chat_key(&mut self, event: &KeyEvent) {
         if let Some(shortcut) = self.edit_shortcut(event) {
-            let m = Measure(&self.gui.atlas.font);
-            let c = chat_commands(&self.remote, &self.ui.registries);
-            if let Some(screen) = self.ui.chat_screen.as_mut() {
-                screen.shortcut(&m, &c, shortcut, &mut self.clipboard);
-            }
+            self.chat_shortcut(shortcut);
             return;
         }
         let PhysicalKey::Code(key) = event.physical_key else {
@@ -1529,8 +1533,8 @@ impl Game<'_> {
         };
         self.chat_key_code(key, Some(event));
     }
-    /// Window events have already gone through `edit_shortcut`. Injected keys
-    /// (e.g. the control socket) have only a key code and still need Ctrl+A.
+    /// A key that is no edit shortcut: from the window, or only a code (the
+    /// control socket, a controller's on-screen keyboard).
     pub(super) fn chat_key_code(&mut self, key: KeyCode, event: Option<&KeyEvent>) {
         // Tab shows the list with what mods add to the text so far.
         self.ask_chat_suggestions();
@@ -1572,12 +1576,7 @@ impl Game<'_> {
         };
         let m = Measure(&self.gui.atlas.font);
         let c = chat_commands(&self.remote, &self.ui.registries);
-        let handle_key = if event.is_some() {
-            ChatScreen::key_after_shortcut
-        } else {
-            ChatScreen::key
-        };
-        match handle_key(&mut screen, &m, &c, &self.ui.chat.recent, key, shift, ctrl) {
+        match screen.key(&m, &c, &self.ui.chat.recent, key, shift, ctrl) {
             ChatAction::Close => {
                 // Escape: the box still holds its text, which close_chat keeps as the draft
                 // (a search's query gives way to the text it put aside: keep_chat_draft).

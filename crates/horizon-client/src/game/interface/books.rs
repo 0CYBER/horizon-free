@@ -692,6 +692,7 @@ impl Game<'_> {
         let text = event
             .text
             .as_deref()
+            .filter(|_| self.types_text())
             .and_then(|text| self.editor_text_pre(text));
         self.book_input(key, text.as_deref());
     }

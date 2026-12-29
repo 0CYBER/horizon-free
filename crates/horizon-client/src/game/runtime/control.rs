@@ -1,6 +1,7 @@
 //! Commands from the control socket (`horizon-ctl`), run on the game thread.
 use super::event_loop::EventLoopCtl;
 use super::{Game, Screen, editor_overlay::EditorOverlay};
+use horizon_client::clipboard::{self, EditShortcut};
 use horizon_client::gfx::pack_timing;
 use horizon_client::held::Source;
 use horizon_client::{
@@ -18,7 +19,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use winit::{event::MouseButton, keyboard::KeyCode};
+use winit::{
+    event::MouseButton,
+    keyboard::{Key, KeyCode, NativeKey, PhysicalKey},
+};
 
 /// The control protocol's version (`docs/api/stability.md`): before 1.0 an
 /// addition makes the next patch and a breaking change the next line.
@@ -1228,7 +1232,7 @@ impl Game<'_> {
                 // A server's dialog takes the keys, in configuration too.
                 if self.dialog_open() {
                     if arg(2)? != "up" {
-                        self.dialog_key(key, None, None)?;
+                        self.dialog_key(key, self.control_shortcut(key), None)?;
                     }
                     return ok();
                 }
@@ -1282,15 +1286,9 @@ impl Game<'_> {
                     let screenshot = action != "repeat" && self.screenshot_shortcut(key, false);
                     if !screenshot && !self.screen_key_pressed(key, action == "repeat") {
                         // A held edit modifier and A/C/V/X on a book.
-                        let name = arg(1)?;
-                        let letter = name.chars().next().filter(|_| name.len() == 1);
-                        let shortcut = horizon_client::clipboard::edit_shortcut(
-                            letter,
-                            self.has_control_down_with_quirk(),
-                            self.has_shift_down(),
-                            false,
-                        );
-                        if let (EditorOverlay::Book, Some(shortcut)) = (editor, shortcut) {
+                        if let (EditorOverlay::Book, Some(shortcut)) =
+                            (editor, self.control_shortcut(key))
+                        {
                             self.book_shortcut(shortcut);
                         } else {
                             self.editor_input(editor, Some(key), None);
@@ -2021,6 +2019,15 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// The edit shortcut a scripted key makes with the edit modifier held. It
+    /// has only a key code, so the letter is the US layout's.
+    fn control_shortcut(&self, key: KeyCode) -> Option<EditShortcut> {
+        self.held_shortcut(clipboard::shortcut_letter(
+            &Key::Unidentified(NativeKey::Unidentified),
+            PhysicalKey::Code(key),
+        ))
+    }
+
     pub(super) fn release_control_input(&mut self) {
         self.keys.clear();
         self.physical_keys.clear();
@@ -2059,19 +2066,28 @@ impl Game<'_> {
         if self.screenshot_shortcut(key, false) {
             return Ok(());
         }
+        let shortcut = self.control_shortcut(key);
         if self.screen == Screen::Chat {
-            self.chat_key_code(key, None);
+            match shortcut {
+                Some(shortcut) => self.chat_shortcut(shortcut),
+                None => self.chat_key_code(key, None),
+            }
             return Ok(());
         }
         if self.screen == Screen::Options {
+            if let Some(shortcut) = shortcut
+                && self.options_shortcut(shortcut)
+            {
+                return Ok(());
+            }
             return self.options_key(key, None);
         }
         if self.screen == Screen::CommandBlock {
-            self.command_block_key_code(key, None, None);
+            self.command_block_key_code(key, shortcut, None);
             return Ok(());
         }
         if self.screen == Screen::BlockEditor {
-            self.block_editor_key_code(key, None, None);
+            self.block_editor_key_code(key, shortcut, None);
             return Ok(());
         }
         if self.keys.press(key, Source::Agent) {

@@ -2353,22 +2353,6 @@ impl ChatScreen {
             input: self.input.value.clone(),
         });
     }
-    /// After the layout's edit shortcuts have been checked, a physical A
-    /// (Q on French AZERTY) must not get a second chance to select all.
-    pub fn key_after_shortcut(
-        &mut self,
-        m: &Measure,
-        c: &Commands,
-        history: &VecDeque<String>,
-        key: winit::keyboard::KeyCode,
-        shift: bool,
-        ctrl: bool,
-    ) -> ChatAction {
-        if key == winit::keyboard::KeyCode::KeyA {
-            return ChatAction::None;
-        }
-        self.key(m, c, history, key, shift, ctrl)
-    }
     /// `ChatScreen.keyPressed`.
     pub fn key(
         &mut self,

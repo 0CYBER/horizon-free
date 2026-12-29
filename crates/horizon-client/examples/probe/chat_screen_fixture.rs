@@ -8,6 +8,7 @@
 use crate::pack_screen_fixture;
 use horizon_client::{
     chat::{ChatAbilities, ChatAction, ChatScreen, ChatVisibility, Commands},
+    clipboard::{MemoryClipboard, edit_shortcut},
     command::vanilla,
     hud::HudAtlas,
     lang,
@@ -126,6 +127,12 @@ pub fn main() -> horizon_client::Result<()> {
                     };
                     // InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER: Cmd, not Ctrl, on macOS.
                     let ctrl = ctrl && !cfg!(target_os = "macos");
+                    if key == K::KeyA {
+                        if let Some(shortcut) = edit_shortcut(Some('a'), ctrl, shift, false) {
+                            screen.shortcut(&m, &c, shortcut, &mut MemoryClipboard::default());
+                        }
+                        continue;
+                    }
                     if screen.key(&m, &c, &history, key, shift, ctrl) != ChatAction::None {
                         closed = true;
                         break;

@@ -1917,6 +1917,8 @@ impl EditBox {
         }
     }
     /// Keyboard editing shared by every text field. Returns true if handled.
+    /// Ctrl+A is a [`Self::shortcut`]: the layout says which key is A, and the
+    /// key in its US place is Q on French AZERTY.
     pub fn key(&mut self, key: winit::keyboard::KeyCode, ctrl: bool, shift: bool) -> bool {
         use mod_api::client::widgets::EditKey;
         use winit::keyboard::KeyCode as K;
@@ -1927,7 +1929,6 @@ impl EditBox {
             K::ArrowRight => EditKey::Right,
             K::Home => EditKey::Home,
             K::End => EditKey::End,
-            K::KeyA => EditKey::SelectAll,
             _ => return false,
         };
         if !self.editable && matches!(key, EditKey::Backspace | EditKey::Delete) {

@@ -10,6 +10,8 @@ horizon_client::game::runtime_levels::Leaked::tables  kind=field  #30298
 horizon_client::game::runtime_levels::leaked_table  kind=fn  #30298
 # Moved to horizon_hooks::pack_browser::Hit; re-exported at horizon_client_render::pack_browser::Hit (#27811).
 horizon_client_render::pack_browser::Hit  kind=struct  #27811
+# Every text field reads Ctrl+A by the layout's letter now, so chat needs no path of its own.
+horizon_client_render::chat::ChatScreen::key_after_shortcut  kind=method  #30360
 # `review_player_placement` returns the reviewed placement, for `place_reviewed` to make that one and no other.
 horizon_client::game::native_hooks::Game<'_>::player_placement_canceled  kind=method  #30041
 horizon_client::game::native_book_backings::Key  kind=struct  #22884

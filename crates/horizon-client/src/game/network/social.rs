@@ -6,6 +6,7 @@
 //! reporting is off; the reporting screens are a later part.
 use super::{Game, Screen};
 use horizon_client::{
+    clipboard::EditShortcut,
     social,
     social_screen::{self, Action, Entry, Page, SocialView},
     tab_list::TabPlayer,
@@ -329,13 +330,25 @@ impl Game<'_> {
         let PhysicalKey::Code(key) = event.physical_key else {
             return;
         };
-        self.social_key_code(key, event.text.as_deref());
+        let shortcut = self.edit_shortcut(event);
+        self.social_key_code(key, shortcut, event.text.as_deref());
     }
-    /// `social_key`'s press on `key` (`text`: what it types).
-    fn social_key_code(&mut self, key: KeyCode, text: Option<&str>) {
+    /// `social_key`'s press on `key` (`shortcut`: the edit shortcut it makes;
+    /// `text`: what it types).
+    fn social_key_code(
+        &mut self,
+        key: KeyCode,
+        shortcut: Option<EditShortcut>,
+        text: Option<&str>,
+    ) {
         match key {
             KeyCode::Escape => self.close_social(),
             _ => {
+                if let Some(shortcut) = shortcut {
+                    self.social.search.shortcut(shortcut, &mut self.clipboard);
+                    self.social.scroll = 0.0;
+                    return;
+                }
                 // `EditBox.keyPressed`: Backspace, Delete, the arrows, Home and End;
                 // the word modifier is `hasControlDownWithQuirk`.
                 let (ctrl, shift) = (self.has_control_down_with_quirk(), self.has_shift_down());
@@ -364,6 +377,7 @@ impl Game<'_> {
 #[cfg(test)]
 mod quirk_tests {
     use crate::game::editbox_quirk_tests::{hold_edit_modifier, test_game};
+    use horizon_client::clipboard::EditShortcut;
     use winit::keyboard::KeyCode;
 
     /// `EditBox.keyPressed` word-steps on `hasControlDownWithQuirk`, so a
@@ -378,7 +392,24 @@ mod quirk_tests {
         };
         game.social.search.set_value("hello world");
         hold_edit_modifier(&mut game);
-        game.social_key_code(KeyCode::Backspace, None);
+        game.social_key_code(KeyCode::Backspace, None, None);
         assert_eq!(game.social.search.value, "hello ");
+    }
+
+    /// The search takes the layout's Ctrl+A, and leaves its text alone for
+    /// the key in the US place of A (Ctrl+Q on French AZERTY).
+    #[test]
+    fn the_social_search_selects_all_by_the_layouts_letter() {
+        let mut resources = None;
+        let Some(mut game) = test_game(&mut resources) else {
+            return;
+        };
+        game.social.search.set_value("alex");
+        hold_edit_modifier(&mut game);
+        game.social_key_code(KeyCode::KeyA, None, Some("q"));
+        assert_eq!(game.social.search.value, "alex");
+        assert_eq!(game.social.search.selected_text(), "");
+        game.social_key_code(KeyCode::KeyQ, Some(EditShortcut::SelectAll), Some("a"));
+        assert_eq!(game.social.search.selected_text(), "alex");
     }
 }
