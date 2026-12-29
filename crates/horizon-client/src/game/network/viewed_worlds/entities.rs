@@ -20,8 +20,7 @@ use horizon_protocol::{
 /// The most effects one entity keeps, and the most attributes.
 pub(in crate::game) const MAX_TABLE: usize = 256;
 
-/// One entity of a viewed level, as its packets left it. Nothing reads it but the tests until a
-/// viewed level is drawn (gap 13).
+/// One entity of a viewed level, as its packets left it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::game) struct ViewedEntity {
     pub(in crate::game) uuid: u128,
@@ -38,6 +37,8 @@ pub(in crate::game) struct ViewedEntity {
     pub(in crate::game) velocity: [f64; 3],
     /// Its synched data, by index: serializer and value.
     pub(in crate::game) values: FxHashMap<u8, (i32, Value)>,
+    /// Client tick and eased value when a shulker last changed its peek target.
+    peek_start: (u64, f32),
     pub(in crate::game) equipment: FxHashMap<u8, Option<Stack>>,
     pub(in crate::game) attributes: Vec<AttributeSnapshot>,
     /// Effect id, amplifier, duration and flags.
@@ -48,10 +49,35 @@ pub(in crate::game) struct ViewedEntity {
     pub(in crate::game) leash: Option<i32>,
 }
 
+impl ViewedEntity {
+    fn value(&self, index: u8) -> Option<&Value> {
+        self.values.get(&index).map(|(_, v)| v)
+    }
+
+    /// Viewed levels have no mob tick. Ease a shulker's lid lazily from the
+    /// last change. Mth.approach moves by 0.05 until it holds the target.
+    /// Even the full -1.28 to 1.27 span settles within 64 steps.
+    fn peek(&self, now: u64) -> f32 {
+        let Some(Value::Byte(target)) = self.value(17) else {
+            return 0.0;
+        };
+        let (start, mut peek) = self.peek_start;
+        for _ in 0..now.saturating_sub(start).min(64) {
+            let next = horizon_client::mobs::shulker::next_peek(peek, i32::from(*target));
+            if next == peek {
+                break;
+            }
+            peek = next;
+        }
+        peek
+    }
+}
+
 /// A viewed world's entities, by id.
 #[derive(Default)]
 pub(in crate::game) struct ViewedEntities {
     entities: FxHashMap<i32, ViewedEntity>,
+    pub(super) ticks: u64,
 }
 
 impl ViewedEntities {
@@ -92,6 +118,7 @@ impl ViewedEntities {
                         on_ground: false,
                         velocity: p.velocity,
                         values: FxHashMap::default(),
+                        peek_start: (self.ticks, 0.0),
                         equipment: FxHashMap::default(),
                         attributes: Vec::new(),
                         effects: Vec::new(),
@@ -157,6 +184,9 @@ impl ViewedEntities {
             C::SetEntityData(p) => {
                 if let Some(e) = self.entities.get_mut(&p.id) {
                     for (index, serializer, value) in p.values {
+                        if index == 17 && matches!(value, Value::Byte(_)) {
+                            e.peek_start = (self.ticks, e.peek(self.ticks));
+                        }
                         e.values.insert(index, (serializer, value));
                     }
                 }
@@ -250,6 +280,69 @@ impl ViewedEntities {
                 e.vehicle = None;
             }
         }
+    }
+}
+
+impl crate::game::Game<'_> {
+    /// A client has no EntityRef for a viewed level. Test its own packet
+    /// snapshots with EntitySelector.CAN_BE_COLLIDED_WITH (no source).
+    pub(in crate::game) fn viewed_entity_collision(
+        &self,
+        level: mod_api::LevelRef,
+        area: horizon_core::geometry::Aabb,
+    ) -> Option<bool> {
+        use crate::game::{boats, entity_sizes::make_bounding_box};
+        use horizon_core::geometry::Vec3;
+        let remote = self.remote.as_ref()?;
+        let view = remote
+            .viewed
+            .get(remote.viewed.slot_of(level.dimension_id())?)?;
+        if view.entities.entities.is_empty() {
+            return Some(false);
+        }
+        let types = remote.builtin.get("minecraft:entity_type")?;
+        for e in view.entities.entities.values() {
+            let kind = types.name(e.kind)?;
+            let [x, y, z] = e.position;
+            let at = Vec3::new(x, y, z);
+            let bounds = if boats::any_boat_wood(kind).is_some() {
+                boats::Boat::bounds_at(at)
+            } else if matches!(kind, "minecraft:shulker" | "minecraft:happy_ghast") {
+                if matches!(e.value(9), Some(Value::Float(h)) if *h <= 0.0) {
+                    continue;
+                }
+                let scale = self
+                    .remote_attribute_value("minecraft:scale", &e.attributes)
+                    .unwrap_or(1.0) as f32;
+                if kind == "minecraft:shulker" {
+                    let face = match e.value(16) {
+                        Some(Value::Id(face)) => (*face).clamp(0, 5) as u8,
+                        _ => 0,
+                    };
+                    horizon_client::mobs::shulker::shell_bounds(
+                        at,
+                        face,
+                        e.peek(view.entities.ticks),
+                        scale.min(3.0),
+                    )
+                } else {
+                    if matches!(e.value(16), Some(Value::Bool(true)))
+                        || !matches!(e.value(19), Some(Value::Bool(true)))
+                    {
+                        continue;
+                    }
+                    let ghast = self.res.mob_types().get(kind)?;
+                    let scale = scale.min(1.0);
+                    make_bounding_box(at, ghast.width as f32 * scale, ghast.height as f32 * scale)
+                }
+            } else {
+                continue;
+            };
+            if bounds.intersects(area) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 }
 

@@ -987,6 +987,25 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_has_collisions(&self, level: LevelRef, aabb: [f64; 6]) -> Option<bool>;
     /// Side: both.
+    /// Whether `aabb` is free for `entity` (`CollisionGetter.noCollision(entity, aabb)`).
+    /// Before a teleport or change of pose, `level.no_collision(host, Some(entity), aabb)`
+    /// checks blocks using the entity's current feet and equipment, as for scaffolding and
+    /// powder snow. Boats and living shulkers can block the box unless they share the entity's
+    /// root vehicle. Moving a boat or minecart also checks pushable entities. The border counts
+    /// when the entity is close to it at its current position. With `None`, uses the empty
+    /// block context, checks collidable entities and skips the border.
+    ///
+    /// The box format, walk limits and missing-column rules are those of `has_collisions`.
+    /// Returns `None` also for a stale or unavailable entity or one outside this level.
+    /// A client can check a viewed level with `None` while the view is open.
+    #[access(WorldOnly)]
+    fn level_no_collision(
+        &self,
+        level: LevelRef,
+        entity: Option<EntityRef>,
+        aabb: [f64; 6],
+    ) -> Option<bool>;
+    /// Side: both.
     /// The fluid's shape at `pos` (`FluidState.getShape`), as block-local boxes: none for no
     /// fluid, else one box from the floor to the fluid's height (`FluidState.getHeight`), a
     /// full block under the same fluid, else the fluid's own height (`amount / 9`). None as for

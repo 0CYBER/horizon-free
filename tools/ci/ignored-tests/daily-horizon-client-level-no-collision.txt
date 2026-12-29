@@ -1,0 +1,7 @@
+# Resource-backed LevelRef::no_collision tests.
+horizon-client game::native_bots::no_collision::parity::level_no_collision_parity_fixture lib daily resources
+horizon-client game::native_bots::no_collision::tests::a_client_checks_its_own_and_viewed_entities_in_separate_worlds lib daily resources
+horizon-client game::native_bots::no_collision::tests::an_invalid_box_or_unavailable_handle_never_reports_free_space lib daily resources
+horizon-client game::native_bots::no_collision::tests::block_context_and_border_follow_the_source_at_its_current_position lib daily resources
+horizon-client game::native_bots::no_collision::tests::colliders_exclude_the_source_and_riders_and_track_removal lib daily resources
+horizon-client game::native_bots::no_collision::tests::vehicles_count_pushable_bodies_and_experimental_carts_skip_their_rail_support lib daily resources

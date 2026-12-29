@@ -104,6 +104,11 @@ So a mod can aim a ray or collide a box through a portal. They never write and n
 column the client doesn't hold is `None`, for a collision box as soon as its walk reaches one. `clip`
 keeps its traversal limit and `collision_boxes` its cell cap.
 
+`level.no_collision(host, None, aabb)` checks the viewed level's blocks and collidable
+entities, including boats and living shulkers. It ignores the border. A source entity must
+belong to the queried level, so passing the local player's handle to a viewed level returns
+`None` even when the two worlds use the same entity IDs.
+
 The handle is `None` while the server has the level closed. If the server closes the level and opens it
 again within the same client level, the old handle reads again. A login, a reconfiguration or a respawn
 into another level replaces the client level: the old handle stays stale for good, and the mod calls

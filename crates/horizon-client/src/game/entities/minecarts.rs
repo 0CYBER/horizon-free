@@ -85,7 +85,7 @@ pub(super) use hit::CartHit;
 pub(in crate::game) use horizon_gameplay::minecarts::*;
 impl Game<'_> {
     /// `getCurrentBlockPosOrRailBelow`.
-    fn rail_block(&self, p: Vec3) -> [i32; 3] {
+    pub(super) fn rail_block(&self, p: Vec3) -> [i32; 3] {
         let (x, y, z) = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
         let below = if self.minecart_improvements() {
             (p.y - 0.1 - f64::from(1.0e-5_f32)).floor() as i32

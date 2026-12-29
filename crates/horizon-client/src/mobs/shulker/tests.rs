@@ -288,8 +288,8 @@ fn a_dismounted_shulker_is_centred_but_a_riding_one_and_a_pig_are_not() {
     assert_eq!(server_dismount_pos(&pig, at), at);
 }
 
-/// `Mth.clamp` saturates when the target is below the floor: a negative
-/// raw `Peek` eases the lid there once and then holds, no panic.
+/// `Shulker.updatePeekAmount` approaches even a negative signed byte and
+/// holds there. The target can be more than one 0.05 step below zero.
 #[test]
 fn a_negative_peek_target_does_not_panic() {
     let mut m = shulker();
@@ -298,6 +298,11 @@ fn a_negative_peek_target_does_not_panic() {
         ease_peek(&mut m);
     }
     assert_eq!(m.anim.v[PEEK], -0.01);
+    m.extra.counter = -100;
+    for _ in 0..65 {
+        ease_peek(&mut m);
+    }
+    assert_eq!(m.anim.v[PEEK], -1.0);
 }
 
 /// Shulker.setRawPeekAmount: the lid opening posts CONTAINER_OPEN and shutting

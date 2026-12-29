@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::no_collision"]
+why = "Mods can check a proposed teleport, dismount or pose with vanilla's CollisionGetter.noCollision, including the entity's block context, other collidable entities and the nearby world border."
+migrate = "Call `level.no_collision(host, Some(entity), aabb)` on either side. Pass `None` for the empty context and no border. Existing `has_collisions` calls still test blocks only."

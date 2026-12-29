@@ -17,6 +17,9 @@ use mod_api::{PlayerInput, SimulatedMove};
 use std::io;
 use std::ops::ControlFlow;
 
+#[path = "native_bots/no_collision.rs"]
+mod no_collision;
+
 /// The most block cells `native_collision_boxes` looks at: a box of about 100 blocks a side.
 const COLLISION_CELLS: usize = 1_000_000;
 
@@ -315,19 +318,7 @@ impl Game<'_> {
         mut visit: impl FnMut(&[Aabb]) -> ControlFlow<()>,
     ) -> Option<()> {
         let bounds = aabb_of(aabb)?;
-        let (world, refuse_missing) = if self.is_logical_server() {
-            (self.level_in_place(level).then_some(&self.world)?, false)
-        } else {
-            (self.client_view_world(level)?, true)
-        };
-        let mut scene = ScanColumns {
-            scene: SceneCollisions {
-                world,
-                binding: self.collision,
-                subject: None,
-            },
-            refuse_missing,
-        };
+        let mut scene = self.collision_columns(level)?;
         let Ok(scan) = BlockCollisionScan::new(
             &mut scene,
             CollisionContext::empty(false),
@@ -349,11 +340,34 @@ impl Game<'_> {
     }
 }
 
+impl<'r> Game<'r> {
+    /// All three collision reads walk the level in place on a server or the client's own
+    /// or viewed world. A missing column is empty on a server and unknown on a client.
+    fn collision_columns(&self, level: mod_api::LevelRef) -> Option<ScanColumns<'_, 'r>> {
+        let (world, refuse_missing) = if self.is_logical_server() {
+            (self.level_in_place(level).then_some(&self.world)?, false)
+        } else {
+            (self.client_view_world(level)?, true)
+        };
+        Some(ScanColumns {
+            scene: SceneCollisions {
+                world,
+                binding: self.collision,
+                subject: None,
+            },
+            refuse_missing,
+            ignored: [None; 2],
+        })
+    }
+}
+
 /// The world a collision scan walks: a client's columns refuse the walk where one is missing,
 /// since the client cannot know what the server holds there.
 struct ScanColumns<'w, 'r> {
     scene: SceneCollisions<'w, 'r>,
     refuse_missing: bool,
+    /// The rail support and uphill neighbour ignored by an experimental minecart.
+    ignored: [Option<BlockPos>; 2],
 }
 
 impl<'w> BlockCollisionWorld for ScanColumns<'w, '_> {
@@ -368,7 +382,9 @@ impl<'w> BlockCollisionWorld for ScanColumns<'w, '_> {
         }
     }
     fn collision_block(&mut self, chunk: Self::Chunk, p: BlockPos) -> io::Result<CollisionBlock> {
-        self.scene.collision_block(chunk, p)
+        let mut block = self.scene.collision_block(chunk, p)?;
+        block.empty_shape |= self.ignored.contains(&Some(p));
+        Ok(block)
     }
     fn is_suffocating(
         &mut self,

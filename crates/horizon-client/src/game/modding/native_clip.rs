@@ -217,7 +217,7 @@ fn direction_face(direction: Direction) -> BlockFace {
     }
 }
 
-type ClipContext<'a> = (WorldCollisionContext<'a>, Option<PowderSnowSubject<'a>>);
+pub(super) type ClipContext<'a> = (WorldCollisionContext<'a>, Option<PowderSnowSubject<'a>>);
 
 fn clip_outcome(
     result: Result<RayResult, RayError<ClipRayError>>,
@@ -358,22 +358,30 @@ impl Game<'_> {
         let Some(target) = self.native_entity_read_target(entity) else {
             return Ok(empty);
         };
+        Ok(self
+            .entity_collision_context(entity, target)
+            .unwrap_or(empty))
+    }
+
+    /// Capture `CollisionContext.of(entity)` once per query. Clips fall back to an
+    /// empty context for an unavailable entity. A fit check refuses that entity.
+    pub(super) fn entity_collision_context(
+        &self,
+        entity: mod_api::EntityRef,
+        target: Target,
+    ) -> Option<ClipContext<'_>> {
         let loop_context = self.loop_context.as_ref();
         let hook = crate::motion::powder_snow_walkable;
         let network_id = entity.id();
         if let Target::Mob(id) = target {
-            let Some(mob) = self.mobs.iter().find(|m| m.id == id && !m.removed) else {
-                return Ok(empty);
-            };
+            let mob = self.mob_by_id(id).filter(|m| !m.removed)?;
             let (context, subject) = mob.clip_context();
-            return Ok((
+            return Some((
                 context,
                 Some(subject.with_walkable(loop_context, network_id, hook)),
             ));
         }
-        let Some([_, y, _]) = self.entity_position(entity) else {
-            return Ok(empty);
-        };
+        let [_, y, _] = self.entity_position(entity)?;
         let descending = self.entity_is_shift_key_down(entity).unwrap_or(false);
         let identity = EntityIdentity(u64::from(entity.id()));
         let (kind, main_hand, subject) = match target {
@@ -445,7 +453,7 @@ impl Game<'_> {
             ),
             _ => (EntityContextKind::Other, None, None),
         };
-        Ok((
+        Some((
             WorldCollisionContext::for_entity(
                 CollisionEntity {
                     identity,
