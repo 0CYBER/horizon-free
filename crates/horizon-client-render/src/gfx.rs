@@ -2755,7 +2755,8 @@ pub struct Renderer {
     shadow_seen_scratch: crate::fast_hash::FxHashSet<SectionKey>,
     /// Shadow translucent section draws, retained between frames.
     shadow_translucent_scratch: Vec<(u64, [u32; 5], (u32, Option<u32>))>,
-    /// The frame's visible sections with translucent quads (`draw_frame`).
+    /// The frame's visible sections with translucent quads (`draw_frame`),
+    /// then the ids already listed for flat tile origins.
     translucent_scratch: Vec<u32>,
     /// Lava's sprite layers, which a pack's solid terrain draws (`pack_atlas::game_terrain`).
     pack_lava_layers: Vec<u16>,
@@ -6749,6 +6750,9 @@ impl Renderer {
         self.world_post.forget_history();
         if let Some(gpu) = &mut self.gpu_culling {
             gpu.forget();
+        }
+        if let Some(flat) = &mut self.flat {
+            flat.forget_origins();
         }
         if let Some(vis) = &mut self.visbuf {
             vis.forget();
@@ -11302,12 +11306,12 @@ impl Renderer {
                                     section_instance(v.origin, code, visibility(section)),
                                 ))
                             })
-                            // A caster and a visible tile can share a flat ID. Write the
-                            // visible instance last so its backing level survives.
-                            .chain(shadow_lods.iter().chain(&visible_lods).filter_map(|v| {
-                                let id = lods.listed(v).drawn().flat_id?;
-                                Some((id, v.instance()))
-                            })),
+                            .chain(flat::tile_origins(
+                                &visible_lods,
+                                &shadow_lods,
+                                &mut self.translucent_scratch,
+                                |v| Some((lods.listed(v).drawn().flat_id?, v.instance())),
+                            )),
                         |page| sorted.buffer(page).clone(),
                         &self.indices,
                         pack_terrain || shadow_view.is_some(),
@@ -11323,6 +11327,9 @@ impl Renderer {
             && let Some(flat) = &mut self.flat
         {
             let sections = &self.sections;
+            // Mesh culling scans every resident meshlet. It needs origin.w == 0
+            // for every section outside this frame's visible list.
+            flat.forget_origins();
             let written = flat.write_origins(
                 &self.device,
                 &mut encoder,

@@ -221,6 +221,7 @@ pub struct Flat {
     block_ids_scratch: Vec<u32>,
     origins: wgpu::Buffer,
     origin_capacity: u64,
+    /// Last origins sent by id. An empty table forces a full upload.
     origin_data: Vec<[f32; 4]>,
     /// The frame's index list.
     pub indices: wgpu::Buffer,
@@ -553,6 +554,13 @@ fn plan(
             }
             None => (Source::Quads, [d[0], QUADS, d[3], total as u32]),
         };
+        total += u64::from(d[0]);
+        // Most ranges are ordinary quads. Make them the first segment in place,
+        // saving a second copy of the largest list and a bucket lookup per draw.
+        if source == Source::Quads {
+            ranges.push(range);
+            continue;
+        }
         if by_source.get(list_at).is_none_or(|(s, _)| *s != source) {
             let known = by_source.iter().position(|(s, _)| *s == source);
             list_at = known.unwrap_or_else(|| {
@@ -570,7 +578,11 @@ fn plan(
         } else {
             list.push(range);
         }
-        total += u64::from(d[0]);
+    }
+    if !ranges.is_empty() {
+        let count = ranges.len() as u64;
+        segments.push((Source::Quads, 0, count));
+        ranges.resize(count.next_multiple_of(align) as usize, [0; 4]);
     }
     for (source, list) in by_source.iter() {
         if list.is_empty() {
@@ -638,6 +650,66 @@ fn mirror_plan(
         segments.push((Source::Quads, first, count));
     }
     total
+}
+
+/// A visible tile's instance carries its backing level. When it also casts a
+/// shadow, skip the caster before comparing either value with the last frame.
+/// Each list has unique ids. When both are present, use one bit per id.
+pub(super) fn tile_origins<'a, T>(
+    visible: &'a [T],
+    shadow: &'a [T],
+    seen: &'a mut Vec<u32>,
+    origin: impl Fn(&T) -> Option<(u32, [f32; 4])> + 'a,
+) -> impl Iterator<Item = (u32, [f32; 4])> + 'a {
+    let both = !visible.is_empty() && !shadow.is_empty();
+    seen.clear();
+    let tiles = visible.iter().chain(shadow).filter_map(origin);
+    tiles.filter(move |&(id, _)| {
+        if !both {
+            return true;
+        }
+        let word = (id / u32::BITS) as usize;
+        let bit = 1 << (id % u32::BITS);
+        if word >= seen.len() {
+            seen.resize(word + 1, 0);
+        }
+        let first = seen[word] & bit == 0;
+        seen[word] |= bit;
+        first
+    })
+}
+
+/// Scatter into the previous table, returning a single contiguous upload. Flat
+/// draws only read the ids listed this frame. Turning the camera can expose
+/// just a few new ids, while moving it usually changes nearly all of them.
+/// Views of a section agree on its origin. `tile_origins` resolves tile overlaps.
+fn update_origins(
+    data: &mut Vec<[f32; 4]>,
+    next_id: u32,
+    origins: impl Iterator<Item = (u32, [f32; 4])>,
+) -> std::ops::Range<usize> {
+    let reset = data.is_empty();
+    data.resize(next_id as usize, [0.0; 4]);
+    let (mut first, mut end) = (usize::MAX, 0);
+    // Let each of the chained view and shadow iterators run its own loop.
+    origins.for_each(|(id, origin)| {
+        let id = id as usize;
+        if data.len() <= id {
+            data.resize(id + 1, [0.0; 4]);
+        }
+        let slot = &mut data[id];
+        // Once inside the upload, a comparison can't save any work.
+        if !(first..end).contains(&id) && slot.map(f32::to_bits) != origin.map(f32::to_bits) {
+            first = first.min(id);
+            end = end.max(id + 1);
+        }
+        *slot = origin;
+    });
+    if reset {
+        0..data.len()
+    } else {
+        first.min(end)..end
+    }
 }
 
 impl Flat {
@@ -958,6 +1030,7 @@ impl Flat {
         self.phase2_group = None;
         self.free_ids.clear();
         self.next_id = 0;
+        self.forget_origins();
         for (_, list) in &mut self.by_source_scratch {
             list.clear();
         }
@@ -972,7 +1045,6 @@ impl Flat {
     pub fn release(&mut self, device: &wgpu::Device) {
         self.clear();
         self.unbind();
-        self.origin_data.clear();
         self.origin_data.shrink_to_fit();
         self.range_data.clear();
         self.range_data.shrink_to_fit();
@@ -1037,7 +1109,11 @@ impl Flat {
             }
         }
     }
-    /// Uploads the frame's camera-relative origins by section id into `self.origins`, growing
+    /// The last upload cannot be reused, e.g. its encoder was discarded.
+    pub(super) fn forget_origins(&mut self) {
+        self.origin_data.clear();
+    }
+    /// Uploads changed camera-relative origins by section id into `self.origins`, growing
     /// the storage buffer if needed and resetting cached page bind groups so `bind_pages` rebinds.
     /// `false`, with nothing uploaded and the old buffer kept, where there was no room to grow it
     /// (#13624).
@@ -1048,33 +1124,27 @@ impl Flat {
         uploads: &mut super::upload::Uploads,
         origins: impl Iterator<Item = (u32, [f32; 4])>,
     ) -> bool {
-        self.origin_data.clear();
-        self.origin_data.resize(self.next_id as usize, [0.0; 4]);
-        for (id, o) in origins {
-            let id = id as usize;
-            if self.origin_data.len() <= id {
-                self.origin_data.resize(id + 1, [0.0; 4]);
-            }
-            self.origin_data[id] = o;
-        }
+        let mut changed = update_origins(&mut self.origin_data, self.next_id, origins);
         if self.origin_data.len() as u64 > self.origin_capacity {
             let capacity = (self.origin_data.len() as u64).next_power_of_two();
             let usage = wgpu::BufferUsages::STORAGE;
             let Some(origins) = grown(device, "Section origins by id", capacity * 16, usage) else {
+                self.forget_origins();
                 return false;
             };
             self.origin_capacity = capacity;
             self.origins = origins;
+            changed = 0..self.origin_data.len();
             for page in self.pages.iter_mut().flatten() {
                 page.group = None;
             }
         }
-        if !self.origin_data.is_empty() {
+        if !changed.is_empty() {
             uploads.buffer(
                 encoder,
                 &self.origins,
-                0,
-                bytemuck::cast_slice(&self.origin_data),
+                changed.start as u64 * 16,
+                bytemuck::cast_slice(&self.origin_data[changed]),
             );
         }
         true
@@ -1774,6 +1844,46 @@ impl Flat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origin_upload_follows_the_view_and_the_last_instance_of_each_id() {
+        let near = [16.0, -8.0, 0.0, 1.0 / 32768.0];
+        let caster = [32.0, -8.0, 0.0, 1.0 / 32.0_f32];
+        let mut backing = caster;
+        backing[3] = f32::from_bits(caster[3].to_bits() | 2);
+        let other = [48.0, -8.0, 0.0, 1.0 / 32.0];
+        let mut data = Vec::new();
+        let view = [(1, near), (3, caster)];
+        assert_eq!(update_origins(&mut data, 5, view.into_iter()), 0..5);
+        assert!(update_origins(&mut data, 5, view.into_iter().rev()).is_empty());
+
+        // The visible tile overrides the shadow caster. Turning away from id 1
+        // doesn't require clearing it until a mesh pass needs inactive ids zero.
+        let mut seen = Vec::new();
+        let visible = [(3, backing)];
+        let shadow = [(3, caster), (4, other)];
+        let mut tiles = || {
+            let origins = tile_origins(&visible, &shadow, &mut seen, |&row| Some(row));
+            update_origins(&mut data, 5, origins)
+        };
+        assert_eq!(tiles(), 3..5);
+        assert!(tiles().is_empty());
+        assert_eq!(&data[3..], &[backing, other]);
+        let moved = [15.875, -8.0, 0.0, 1.0 / 32768.0];
+        let changed = [(4, caster), (1, moved), (3, backing)];
+        let upload = update_origins(&mut data, 5, changed.into_iter());
+        assert_eq!(upload, 1..5);
+        assert_eq!(&data[upload], &[moved, [0.0; 4], backing, caster]);
+
+        // An invalidated table must replace every slot, including unseen ids.
+        data.clear();
+        let upload = update_origins(&mut data, 5, [(1, moved)].into_iter());
+        assert_eq!(upload, 0..5);
+        assert_eq!(
+            &data[upload],
+            &[[0.0; 4], moved, [0.0; 4], [0.0; 4], [0.0; 4]]
+        );
+    }
 
     #[test]
     fn adreno_draws_flat_under_dx12_only() {
