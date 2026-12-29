@@ -19,7 +19,7 @@ use crate::{
     text::Text,
     ui,
 };
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// The screen's parts in GUI pixels. Down the left: the mark, the search
 /// field, the page list, and Undo and Done at the foot. On the right: the
@@ -310,6 +310,17 @@ fn register_tab(
     hover
 }
 
+fn fit_tab<'a>(atlas: &HudAtlas, label: &'a str, room: f32) -> Cow<'a, str> {
+    // Keep the localized separator and count intact. The narrator still gets the full title.
+    if atlas.font.width(label) <= room {
+        return Cow::Borrowed(label);
+    }
+    let (name, _) = name_and_value(label);
+    let suffix = &label[name.len()..];
+    let short = style::fit(atlas, &name, room - atlas.font.width(suffix));
+    Cow::Owned(format!("{short}{suffix}"))
+}
+
 /// A page in the page list: the open page on a plate with the accent's bar beside it, the
 /// others bare text. `has`: something to show under it.
 pub(crate) fn page_tab(
@@ -332,8 +343,19 @@ pub(crate) fn page_tab(
         (false, false) => style::muted(),
     };
     let ty = py + ((ph - 8.0) / 2.0).floor();
-    let name = Text::literal(style::fit(atlas, name, pw - 12.0));
-    batch.text_styled(atlas, &name, px + 8.0, ty, color, true);
+    // Keep a short count on a tab legible before resorting to an ellipsis.
+    let room = pw - 12.0;
+    let name = fit_tab(atlas, name, room / 0.875);
+    let scale = (room / atlas.font.width(&name)).min(1.0);
+    batch.text_styled_scaled(
+        atlas,
+        &Text::literal(name),
+        px + 8.0,
+        ty,
+        color,
+        true,
+        scale,
+    );
     if focused {
         style::ring(batch, atlas, rect, style::WHITE);
     }
@@ -2217,10 +2239,14 @@ impl<S: Screen> Shell<S> {
             return list;
         };
         let pages: Vec<S::Page> = listed[section..].iter().map(|p| p.id).collect();
-        let names: Vec<String> = listed[section..].iter().map(|p| p.name.clone()).collect();
+        let mut names: Vec<String> = listed[section..].iter().map(|p| p.name.clone()).collect();
         let shown = pages.iter().position(|&p| Some(p) == list.lit).unwrap_or(0);
         let row = cols.page(list.used);
         list.used += 1;
+        let room = row[2] - 2.0 * tabs::collapsed_inset(atlas);
+        if let Cow::Owned(short) = fit_tab(atlas, &names[shown], room) {
+            names[shown] = short;
+        }
         let mut strip = tabs::collapsed(atlas, &names, shown, row);
         // While searching, the arrows skip the pages with no matches.
         let prev = pages[..shown].iter().rev().find(|&&p| self.has(p, view));

@@ -110,6 +110,10 @@ pub struct Strip {
     pub pips: Vec<([f32; 4], bool)>,
 }
 
+pub(crate) fn collapsed_inset(atlas: &HudAtlas) -> f32 {
+    atlas.font.width("‹").max(atlas.font.width("›")) + ARROW_GAP
+}
+
 /// The strip for `names` with `selected` in `area` (`[x, y, w, h]`, GUI px): the selected name
 /// between `‹ ›` arrows, cut to fit, with pips under the area. Past the end, the last page.
 pub fn collapsed(atlas: &HudAtlas, names: &[String], selected: usize, area: [f32; 4]) -> Strip {
@@ -118,16 +122,13 @@ pub fn collapsed(atlas: &HudAtlas, names: &[String], selected: usize, area: [f32
     let selected = selected.min(n.saturating_sub(1));
     let text_y = y + ((h - LINE) / 2.0).floor();
     let centre = x + w / 2.0;
-    let arrow_w = atlas.font.width("‹").max(atlas.font.width("›"));
-    let room = (w - 2.0 * (arrow_w + ARROW_GAP)).max(0.0);
+    let inset = collapsed_inset(atlas);
+    let room = (w - 2.0 * inset).max(0.0);
     let name = names.get(selected).map_or("", String::as_str);
     let label = fit::ellipsize(atlas, name, room).into_owned();
     let label_w = atlas.font.width(&label).ceil();
     let left = (centre - label_w / 2.0).floor();
-    let arrows = [
-        [left - ARROW_GAP - arrow_w, text_y],
-        [left + label_w + ARROW_GAP, text_y],
-    ];
+    let arrows = [[left - inset, text_y], [left + label_w + ARROW_GAP, text_y]];
     // As many pips as fit across the area, a window round the selected one.
     let fit = (((w - PIP[0]) / PIP_STEP).floor() as usize + 1).min(n);
     let first = selected.saturating_sub(fit / 2).min(n - fit.min(n));
