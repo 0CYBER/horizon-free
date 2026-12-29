@@ -33,9 +33,11 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 SCHEMA = 1
+MAX_NOTES = 64
 # Callgrind names the allocator's entry points; the game allocates through mimalloc's aligned ones.
 ALLOCATOR_ENTRIES = re.compile(r'^(mi_(m|z|c|re)alloc(_aligned)?|mi_(heap_)?(m|z|c|re)alloc\w*|malloc|calloc|realloc)$')
 METRICS = {
@@ -194,6 +196,7 @@ def measure(args):
     resources = Path(args.resources).resolve()
     valgrind = shutil.which(args.valgrind)
     samples = {}  # (workload, metric) -> per-operation values
+    missing = Counter()
     checksums, operations, notes = {}, {}, []
     with tempfile.TemporaryDirectory(prefix='hot-paths-', dir=args.work) as work:
         work = Path(work).resolve()
@@ -225,11 +228,16 @@ def measure(args):
             for sample in range(args.count_samples):
                 counted, rows = callgrind(valgrind, game, resources, work / f'count-{mods}-{sample}', mods, args.only)
                 same = take(rows, mods, f'callgrind-{sample}')
+                missing.update(same - counted.keys())
                 for name, (instructions, allocations) in counted.items():
                     if name not in same:
                         continue
                     samples.setdefault((name, 'instructions'), []).append(instructions / rows[name]['operations'])
                     samples.setdefault((name, 'allocations'), []).append(allocations / rows[name]['operations'])
+    if missing and len(notes) + len(missing) > MAX_NOTES:
+        notes = notes[:MAX_NOTES - 1] + [f'missing Callgrind samples: {sum(missing.values())} (details omitted)']
+    else:
+        notes.extend(f'{name}: missing Callgrind samples: {missing[name]}' for name in sorted(missing))
     if not valgrind:
         notes.append('instructions and allocations not measured: no valgrind on this machine')
     result = {
@@ -284,12 +292,14 @@ def clean(result):
             raise ValueError(f'metric {name}: malformed')
         metrics[name] = values
     notes = result.get('notes', [])
-    if not isinstance(notes, list) or len(notes) > 64:
+    if not isinstance(notes, list) or len(notes) > MAX_NOTES:
         raise ValueError('notes: malformed')
     # A note is one of this tool's own sentences about a workload; anything else is dropped.
     notes = [note for note in notes if isinstance(note, str)
              and re.fullmatch(r'[a-z0-9_.]{1,80}: sample [a-z0-9/-]{1,40} did different work '
                               r'\((?:checksum|operation count) differs\)'
+                              r'|[a-z0-9_.]{1,80}: missing Callgrind samples: [1-9][0-9]{0,9}'
+                              r'|missing Callgrind samples: [1-9][0-9]{0,9} \(details omitted\)'
                               r'|instructions and allocations not measured: no valgrind on this machine', note)]
     return {'schema': SCHEMA, 'commit': commit, 'date': date, 'run': run, 'host': text('host', 64),
             'cpu': text('cpu', optional=True), 'kernel': text('kernel', optional=True),

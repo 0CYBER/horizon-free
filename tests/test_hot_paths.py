@@ -208,6 +208,48 @@ class Trend(unittest.TestCase):
 
 
 class Dump(unittest.TestCase):
+    def measure_dumps(self, names, samples):
+        dumps = iter(samples)
+
+        def run_game(game, resources, work, mods, only, prefix=()):
+            if mods == 'native':
+                return {}
+            if prefix:
+                dump = next(dumps)
+                if dump is not None:
+                    work.mkdir()
+                    (work / 'callgrind.out.1').write_text(dump)
+            return {name: {'operations': 2, 'checksum': 'a' * 16, 'wall_ns': 16} for name in names}
+
+        with tempfile.TemporaryDirectory() as folder:
+            args = SimpleNamespace(game='client', resources='resources', valgrind='valgrind', work=folder,
+                                   wall_samples=1, count_samples=len(samples), commit='c' * 40, run='1', host='host', only=None,
+                                   out=Path(folder) / 'result.json')
+            with mock.patch.object(hot_paths, 'install'), mock.patch.object(hot_paths, 'run_game', run_game), \
+                    mock.patch.object(hot_paths.shutil, 'which', return_value='valgrind'), \
+                    mock.patch.object(hot_paths, 'first_line', return_value=None), \
+                    mock.patch.object(hot_paths, 'cpu_model', return_value='CPU'), \
+                    contextlib.redirect_stdout(io.StringIO()) as summary:
+                hot_paths.measure(args)
+            result = hot_paths.clean(json.loads(args.out.read_text()))
+        return result, summary.getvalue()
+
+    def test_missing_dumps_are_reported_and_measured_zeros_still_count(self):
+        trigger = 'desc: Trigger: Client Request: chunk.load\n'
+        result, summary = self.measure_dumps(['chunk.load'], [
+            None, '', trigger, trigger + 'totals: 0', trigger + 'summary: 40\ncfn=malloc\ncalls=6 0'])
+        self.assertEqual(result['metrics'], {'chunk.load.wall_ns': [8.0], 'chunk.load.instructions': [0.0, 20.0],
+                                             'chunk.load.allocations': [0.0, 3.0]})
+        note = 'chunk.load: missing Callgrind samples: 3'
+        self.assertEqual(result['notes'], [note])
+        self.assertIn(note, summary)
+
+    def test_a_run_with_many_missing_dumps_can_still_be_published(self):
+        names = [f'work.{i}' for i in range(65)]
+        result, _ = self.measure_dumps(names, [None, None])
+        self.assertEqual(result['metrics'], {f'{name}.wall_ns': [8.0] for name in names})
+        self.assertEqual(result['notes'], ['missing Callgrind samples: 130 (details omitted)'])
+
     def test_a_dump_gives_the_region_its_instructions_and_its_allocator_calls(self):
         dump = '\n'.join([
             'desc: Trigger: Client Request: mod.attachment.read', 'events: Ir',
