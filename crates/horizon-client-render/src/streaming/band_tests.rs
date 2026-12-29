@@ -433,3 +433,134 @@ fn squares_and_single_columns_share_the_room_for_light() {
         }
     }
 }
+
+/// A region's jump grows the ticket map only once the server counts it. Its chunks wait for that,
+/// then are decorated in the order of the grown map.
+#[test]
+fn a_region_decorates_only_once_its_jump_is_counted() {
+    const RADIUS: i32 = 8;
+    let (from, to) = ((-33, 4), (-73, -27));
+    let generator = Arc::new(NotingGenerator::default());
+    let mut level = streamer(&generator, 3);
+    let mut region = level.fork();
+    region.move_players([(1, Some(from))].into_iter());
+    level.count_moves(std::iter::empty::<(u32, Option<Key>)>(), |_| false);
+
+    let mut world = World::new(BlockStateId(0), 0);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut update = |region: &mut Streaming| {
+        assert!(Instant::now() < deadline, "{:?}", region.stages());
+        region.move_players([(1, Some(to))].into_iter());
+        let _ = region.update(&mut world);
+        region.wait(Duration::from_millis(5));
+    };
+    (region.center, region.radius) = (to, RADIUS);
+    let generated = |region: &Streaming| region.protos.values().flatten().count();
+    // Long after chunks could be decorated: 9 together are enough.
+    let mut ticks = 0;
+    while ticks < 20 {
+        update(&mut region);
+        ticks += usize::from(generated(&region) > 100);
+    }
+    assert_eq!(*generator.decorations.lock().unwrap(), []);
+
+    level.count_moves(std::iter::empty::<(u32, Option<Key>)>(), |_| false);
+    assert_eq!(level.ticket_slots(), 16_384);
+    // The view is round: its corners do not come.
+    let inner = |at: i32| at - RADIUS + 2..=at + RADIUS - 2;
+    while !inner(to.0).all(|x| inner(to.1).all(|z| region.is_lit(x, z))) {
+        update(&mut region);
+    }
+    // Pairs in the same order in three recorded vanilla runs of this jump
+    // (`a_long_jump_grows_the_ticket_map_as_vanilla`); 8192 slots reverse each.
+    let decorations = generator.decorations.lock().unwrap();
+    let turn = |(dx, dz): Key| {
+        let key = (to.0 + dx, to.1 + dz);
+        decorations.iter().position(|&at| at == key).unwrap()
+    };
+    for (first, then) in [
+        ((-2, 0), (0, 2)),
+        ((-1, 2), (1, 2)),
+        ((0, -2), (2, 0)),
+        ((-3, 1), (-1, 3)),
+    ] {
+        assert!(turn(first) < turn(then), "{first:?} before {then:?}");
+    }
+}
+
+/// A chunk a region's own thread waits for comes at once, though its jump is not counted yet: the
+/// server's tick that counts it may itself wait for the region. The rest of the view still waits.
+#[test]
+fn a_region_loads_a_chunk_at_once_while_its_jump_is_not_counted() {
+    let generator = Arc::new(NotingGenerator::default());
+    let level = streamer(&generator, 3);
+    let (mut region, mut world) = (level.fork(), World::new(BlockStateId(0), 0));
+    (region.center, region.radius) = ((1000, 0), 3);
+    region.move_players([(1, Some((1000, 0)))].into_iter());
+    let _ = region.update(&mut world);
+    assert!(!region.decoration_order.settled(&region.alias));
+    assert!(region.load_full_chunk(&mut world, (1000, 0)));
+    // Outside the view, or it could be ready already.
+    let mut step = PumpColumn::Progress;
+    assert_eq!(
+        region.begin_full_column(&mut world, (1010, 0)),
+        FullColumnStart::Loading
+    );
+    while step == PumpColumn::Progress {
+        step = region.pump_column(&mut world, (1010, 0));
+    }
+    assert_eq!(step, PumpColumn::Ready);
+    let decorations = generator.decorations.lock().unwrap();
+    let needed = |x: i32, z: i32| (x - 1000).abs().min((x - 1010).abs()).max(z.abs()) <= 2;
+    let others: Vec<_> = decorations.iter().filter(|c| !needed(c.0, c.1)).collect();
+    assert!(others.is_empty(), "{others:?}");
+}
+
+/// A teleport confirmed while a pregeneration band is held ranks the view again. The chunks that
+/// frees are looked at in that update, as the scheduler's debug assertion checks.
+#[test]
+fn a_view_ranked_again_beside_a_band_leaves_no_chunk_behind() {
+    use horizon_world::worldgen::decoration_order::PlayerChunks;
+    const TO: Key = (1020, 0);
+    for decorated in [9, 25, 60] {
+        let generator = Arc::new(NotingGenerator::default());
+        let (mut streaming, mut world) = (streamer(&generator, 3), World::new(BlockStateId(0), 0));
+        let here = |chunks: PlayerChunks| (1, Some(chunks));
+        let other = |chunks: PlayerChunks| (2, Some(chunks));
+        let count = |s: &mut Streaming, players: &[(u32, Option<PlayerChunks>)]| {
+            s.count_moves(players.iter().copied(), |_| false);
+        };
+        // The two trade places. Together that would not grow the ticket map, one by one it does.
+        let on_the_way = |tickets, at| PlayerChunks { at, tickets };
+        count(&mut streaming, &[here((0, 0).into())]);
+        count(
+            &mut streaming,
+            &[here((0, 0).into()), other((1000, 0).into())],
+        );
+        let second = other(on_the_way((1000, 0), (0, 0)));
+        count(&mut streaming, &[here(on_the_way((0, 0), TO)), second]);
+        (streaming.center, streaming.radius) = (TO, 6);
+        streaming.set_band(Some(Band {
+            x0: 0,
+            x1: 0,
+            z0: 0,
+            z1: 0,
+            circle: None,
+        }));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut confirmed = false;
+        let inner = |at: i32| at - 4..=at + 4;
+        while !inner(TO.0).all(|x| inner(TO.1).all(|z| streaming.is_lit(x, z))) {
+            assert!(Instant::now() < deadline, "{:?}", streaming.stages());
+            if !confirmed && generator.decorations.lock().unwrap().len() >= decorated {
+                assert!(streaming.ready.columns().is_some(), "nothing was narrowed");
+                count(&mut streaming, &[here(TO.into()), second]);
+                assert!(streaming.decoration_order.outgrown(&streaming.alias));
+                confirmed = true;
+            }
+            let _ = streaming.update(&mut world);
+            streaming.wait(Duration::from_millis(1));
+        }
+        assert!(confirmed);
+    }
+}

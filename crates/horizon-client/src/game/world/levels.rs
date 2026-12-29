@@ -1799,6 +1799,8 @@ impl Game<'_> {
         let dims = self.levels_to_tick();
         let order = dims.clone();
         let n = dims.len();
+        let all: Vec<Dim> = Dim::all().into_iter().collect();
+        let mut turns = 0;
         let mut result = Ok(());
         for (k, dim) in dims.into_iter().enumerate() {
             // Each level's share of the tick (the first one also reads the network and runs the
@@ -1819,6 +1821,10 @@ impl Game<'_> {
             if let Err(e) = self.enter_level(dim) {
                 result = Err(e);
                 break;
+            }
+            if let Some(turn) = all.iter().position(|&d| d == dim) {
+                self.players_left_levels(&all[turns..turn]);
+                turns = turn + 1;
             }
             #[cfg(feature = "state-digest")]
             self.begin_state_dispatch(server);
@@ -1909,6 +1915,7 @@ impl Game<'_> {
             let _span = horizon_client::spans::guard("idle_borders");
             result = self.tick_idle_borders(&order);
         }
+        self.players_left_levels(&all[turns..]);
         // Finish unloading even if the empty server paused before the workers finished.
         if result.is_ok() {
             result = self.drain_idle_levels(&order);
@@ -2316,6 +2323,21 @@ impl Game<'_> {
             .iter()
             .map(|t| (t.chunk, (block_ticking - t.level).max(1)))
             .collect()
+    }
+
+    /// The levels left out of the tick, when their turn would be: their players are gone, and
+    /// whoever comes back joins, and does not jump there from where they left. One that a level
+    /// before it just sent players back to has not lost them.
+    fn players_left_levels(&mut self, left_out: &[Dim]) {
+        for &dim in left_out {
+            if !self.needs_view_pass(dim)
+                && !self.level_has_players(dim)
+                && let Some(parked) = self.levels.parked.get_mut(&dim)
+            {
+                let nobody = std::iter::empty::<(u32, Option<(i32, i32)>)>();
+                parked.streaming.count_moves(nobody, |_| true);
+            }
+        }
     }
 
     /// `ServerLevel.tick` runs its chunk source even past the 300 empty ticks.

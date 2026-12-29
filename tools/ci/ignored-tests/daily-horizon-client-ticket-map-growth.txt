@@ -1,0 +1,7 @@
+# #31022: a server's ticket map grows with its players' jumps (prepared vanilla resources).
+horizon-client game::dedicated::tests::the_ticket_map_grows_with_a_players_jump_not_with_the_streaming_centre lib daily game-boot
+horizon-client game::dedicated::tests::coming_back_to_an_empty_level_does_not_grow_its_ticket_map lib daily game-boot
+horizon-client game::dedicated::tests::a_player_who_disconnects_in_a_region_leaves_the_ticket_map lib daily game-boot
+horizon-client game::dedicated::tests::a_teleport_moves_the_tickets_once_it_is_confirmed lib daily game-boot
+horizon-client game::dedicated::tests::players_back_before_a_levels_turn_do_not_grow_its_ticket_map lib daily game-boot
+horizon-client game::dedicated::tests::regions_share_their_levels_ticket_map lib daily game-boot

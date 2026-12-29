@@ -133,6 +133,7 @@ mod tab_list_fixture;
 mod team_rules_fixture;
 mod text_display_fixture;
 mod text_display_render_fixture;
+mod ticket_map_growth_probe;
 mod toggle_keys_probe;
 mod tooltip_display_fixture;
 mod trade_components_probe;
@@ -262,6 +263,7 @@ probes! {
     subtitle_fixture,
     tab_list_fixture,
     team_rules_fixture,
+    ticket_map_growth_probe,
     toggle_keys_probe,
     tooltip_display_fixture,
     text_display_fixture,
