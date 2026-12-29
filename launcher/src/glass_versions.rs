@@ -436,44 +436,7 @@ impl Launcher {
         );
         page = page
             .children(self.import_error.clone().map(|e| notice(e, &t).mb(px(10.))))
-            .children(self.glass_local_builds(
-                "Native mod builds",
-                &native_mods::is_native,
-                None,
-                on_disk,
-                cx,
-            ))
-            .children(self.glass_local_builds(
-                "Imported builds",
-                &build_import::is_imported,
-                Some(tr(
-                    "Unsigned: you picked these programs yourself, and Horizon can't \
-                    check where they came from. Updates never replace them.",
-                )),
-                on_disk,
-                cx,
-            ));
-        // Installed versions the release list doesn't hold (it failed, came back empty, or no
-        // longer offers them) stay listed with their own Use and Delete.
-        let listed: Vec<&str> = match &self.releases {
-            Load::Ready(r) => r.iter().map(|r| r.tag.as_str()).collect(),
-            _ => Vec::new(),
-        };
-        if !matches!(self.releases, Load::Loading) {
-            page = page.children(self.glass_local_builds(
-                "Installed here",
-                &|tag| {
-                    !native_mods::is_native(tag)
-                        && !build_import::is_imported(tag)
-                        && !listed.contains(&tag)
-                },
-                Some(tr(
-                    "Not in Horizon's version list right now. You can still play or remove them.",
-                )),
-                on_disk,
-                cx,
-            ));
-        }
+            .children(self.local_build_sections(on_disk, cx));
         // The list's own states sit in a card, readable on any sky; a failure says it plainly.
         let state_card = |text_: String, retry: bool, cx: &mut Context<Self>| {
             crate::glass::plate(radius::PANEL)
@@ -1046,9 +1009,8 @@ impl Launcher {
         })
     }
 
-    /// The installed builds of one kind made here, as cards under a small heading; None when
-    /// there are none.
-    fn glass_local_builds(
+    /// The installed builds of one kind, as cards under a small heading.
+    pub(super) fn glass_local_builds(
         &self,
         title: &str,
         is: &dyn Fn(&str) -> bool,
@@ -1069,7 +1031,7 @@ impl Launcher {
                 .flex_col()
                 .gap(px(10.))
                 .mb(px(24.))
-                .child(ui::card_heading(tr(title).to_string()))
+                .child(ui::card_heading(title.to_string()))
                 .children(notice_.map(|n| notice(n.to_string(), &self.theme)));
             for tag in tags {
                 let mut line = Vec::new();

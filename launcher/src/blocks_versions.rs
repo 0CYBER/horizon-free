@@ -1,6 +1,19 @@
 //! Quick play, joining a friend, and the blocky look's Versions page.
 use super::*;
 
+/// Installed releases that need their own row once the catalog request settles.
+/// Native and imported builds already have dedicated sections.
+fn unlisted_version(releases: &Load<Vec<Release>>, tag: &str) -> bool {
+    if native_mods::is_native(tag) || build_import::is_imported(tag) {
+        return false;
+    }
+    match releases {
+        Load::Loading => false,
+        Load::Ready(list) => !list.iter().any(|r| r.tag == tag),
+        Load::Failed(_) => true,
+    }
+}
+
 impl Launcher {
     /// Join a friend: a code field and Join, which starts the game straight
     /// into the friend's world (errors show in the game).
@@ -75,8 +88,7 @@ impl Launcher {
             )
     }
 
-    /// One installed build made here on the Versions page, a native build or an imported one:
-    /// what it was made from, and Use and Remove.
+    /// An installed build outside the release list, with its source and Use and Remove.
     pub(crate) fn local_build_row(
         &self,
         tag: &str,
@@ -154,12 +166,46 @@ impl Launcher {
             .children(error.map(|e| notice(e, &t)))
     }
 
-    /// The installed builds of one kind made here (`is`: native or imported) under their caption,
-    /// with a notice above them; None when there are none.
-    pub(crate) fn local_builds(
+    /// Both looks keep the same installed builds available to switch to, even offline.
+    pub(super) fn local_build_sections(
+        &self,
+        on_disk: &dyn Fn(&String) -> Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> impl Iterator<Item = Div> {
+        let mut section = |title: &str, is: &dyn Fn(&str) -> bool, note: Option<&str>| {
+            if self.theme.glass {
+                self.glass_local_builds(title, is, note, on_disk, cx)
+            } else {
+                self.local_builds(title, is, note, on_disk, cx)
+            }
+        };
+        [
+            section(tr("Native mod builds"), &native_mods::is_native, None),
+            section(
+                tr("Imported builds"),
+                &build_import::is_imported,
+                Some(tr(
+                    "Unsigned: you picked these programs yourself, and Horizon can't \
+                    check where they came from. Updates never replace them.",
+                )),
+            ),
+            section(
+                tr("On this computer"),
+                &|tag| unlisted_version(&self.releases, tag),
+                Some(tr(
+                    "Not in Horizon's version list right now. You can still play or remove them.",
+                )),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// The installed builds of one kind under their caption, with an optional notice.
+    fn local_builds(
         &self,
         title: &str,
-        is: fn(&str) -> bool,
+        is: &dyn Fn(&str) -> bool,
         notice_: Option<&str>,
         on_disk: &dyn Fn(&String) -> Option<u64>,
         cx: &mut Context<Self>,
@@ -176,7 +222,7 @@ impl Launcher {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(caps(tr(title)).text_color(t.muted))
+                .child(caps(title).text_color(t.muted))
                 .children(notice_.map(|n| notice(n.to_string(), &t)))
                 .children(
                     tags.into_iter()
@@ -244,25 +290,7 @@ impl Launcher {
                     .child(import),
             )
             .children(self.import_error.clone().map(|e| notice(e, &t)));
-        // Builds made here, not downloaded, are listed apart from the releases.
-        let page = page
-            .children(self.local_builds(
-                "Native mod builds",
-                native_mods::is_native,
-                None,
-                &on_disk,
-                cx,
-            ))
-            .children(self.local_builds(
-                "Imported builds",
-                build_import::is_imported,
-                Some(tr(
-                    "Unsigned: you picked these programs yourself, and Horizon can't \
-                    check where they came from. Updates never replace them.",
-                )),
-                &on_disk,
-                cx,
-            ));
+        let page = page.children(self.local_build_sections(&on_disk, cx));
         let releases = match &self.releases {
             Load::Loading => return page.child(centered(tr("Loading releases…"), &t)),
             Load::Failed(e) => {
@@ -778,6 +806,32 @@ mod tests {
             nightly: nightly.then(|| "nightly".into()),
             minecraft: Some("26.4".into()),
         }
+    }
+
+    #[test]
+    fn installed_releases_stay_selectable_when_missing_from_the_catalog() {
+        let installed = [
+            "v0.2.0",
+            "v0.1.0",
+            "native-test",
+            "imported-2026-12-15-abcdef0",
+        ];
+        let unlisted = |releases| {
+            installed
+                .into_iter()
+                .filter(|tag| unlisted_version(&releases, tag))
+                .collect::<Vec<_>>()
+        };
+        assert!(unlisted(Load::Loading).is_empty());
+        assert_eq!(
+            unlisted(Load::Failed("offline".into())),
+            ["v0.2.0", "v0.1.0"]
+        );
+        assert_eq!(unlisted(Load::Ready(vec![])), ["v0.2.0", "v0.1.0"]);
+        assert_eq!(
+            unlisted(Load::Ready(vec![release("v0.2.0", "v0.2.0", false)])),
+            ["v0.1.0"]
+        );
     }
 
     #[test]
