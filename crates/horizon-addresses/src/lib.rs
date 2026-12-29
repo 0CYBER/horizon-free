@@ -89,6 +89,11 @@ pub const COSMETICS_API: &str = "https://cosmetics2.playhorizon.dev";
 /// "I'm playing" ping, benchmark uploads (`HORIZON_TELEMETRY_URL` overrides it).
 pub const TELEMETRY: &str = "https://telemetry.playhorizon.dev";
 
+/// Where the launcher reads "N playing now" (`GET /v1/live`, nothing else is served there). The
+/// telemetry server's count under a name of its own, so showing a number isn't taken for sending
+/// telemetry (`HORIZON_TELEMETRY_URL` overrides it too).
+pub const PLAYER_COUNT: &str = "https://players.playhorizon.dev";
+
 /// The performance viewer page a saved capture opens in (`HORIZON_PERF_VIEWER` overrides it).
 pub const PERF_VIEWER: &str = "https://playhorizon.dev/perf";
 

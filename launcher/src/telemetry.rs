@@ -62,9 +62,10 @@ pub fn ping_only_if_allowed(cmd: &mut std::process::Command, allowed: bool) {
     }
 }
 
-/// How many play Horizon now (exact), if the server says.
+/// How many play Horizon now (exact), if the server says. Only reads the number: it sends
+/// nothing about the player, so no switch covers it.
 pub fn playing_now() -> Option<u64> {
-    let endpoint = horizon_telemetry::endpoint()?;
+    let endpoint = horizon_telemetry::count_endpoint()?;
     horizon_telemetry::live::fetch(&endpoint)
         .ok()
         .map(|count| count.playing)
