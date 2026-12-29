@@ -5,9 +5,8 @@
 //! appearance only: the light look keeps `instance_dialog`.
 use super::*;
 use crate::glass_ui::{self as ui, white};
-use horizon_launcher::instances::{self, Channel, Icon, Instance};
+use horizon_launcher::instances::{self, Icon, Instance};
 use horizon_launcher::loaders::Kind as Loader;
-use horizon_launcher::nightly::{latest_for, stable_builds, StableBuild};
 use horizon_theme::glass::{fill, ink, radius};
 use new_instance::{NewKind, VersionList};
 use servers_page::Field;
@@ -309,68 +308,19 @@ impl Launcher {
     /// The Horizon version an instance plays: the one it keeps, else the one it follows.
     pub(super) fn draft_horizon(&self) -> Option<String> {
         let d = self.instances.dialog.as_ref()?;
-        d.pin.clone().or_else(|| self.followed_version(d.channel))
+        d.pin.clone().or_else(|| self.launcher_version().cloned())
     }
 
-    /// The installed version an unpinned draft plays today.
-    pub(super) fn followed_version(&self, channel: Channel) -> Option<String> {
-        latest_for(channel, &self.installed, self.settings.selected.as_deref())
-    }
-
-    /// A saved pin may need a download. Saving on Stable can also fetch the offered build,
-    /// or when nothing is installed, saving on either channel can fetch its first build.
+    /// Download a missing pin, or the first available Nightly on a fresh install.
     pub(super) fn draft_download(&self) -> Option<Release> {
         let draft = self.instances.dialog.as_ref()?;
-        let tag = match (&draft.pin, draft.channel) {
-            (Some(tag), _) => Some(tag.clone()),
-            (None, Channel::Stable) => self.stable_builds().into_iter().next().map(|b| b.tag),
-            (None, Channel::Nightly) => None,
-        }
-        .or_else(|| {
+        let tag = draft.pin.clone().or_else(|| {
             self.installed
                 .is_empty()
                 .then(|| self.horizon_choices().into_iter().next())
                 .flatten()
         })?;
         self.release_to_install(&tag)
-    }
-
-    /// The Stable channel's builds, newest first (none until the release list is here).
-    pub(super) fn stable_builds(&self) -> Vec<StableBuild> {
-        match &self.releases {
-            Load::Ready(r) => stable_builds(r),
-            _ => Vec::new(),
-        }
-    }
-
-    /// Whether Home's Stable update has to wait: another download runs or is queued, and the
-    /// update never replaces it.
-    pub(super) fn stable_update_waits(&self) -> bool {
-        self.installing.is_some() || !self.install_queue.is_empty()
-    }
-
-    /// Home's Stable update is installed for the instance when no other download is pending.
-    pub(super) fn install_stable_update(&mut self, release: Release) {
-        if !self.stable_update_waits() {
-            self.stable_install = Some(release.clone());
-            self.install_for_instance(release);
-        }
-    }
-
-    /// The Stable build Home offers the selected instance (`tag`: what it plays, empty for a
-    /// Java instance): the newest one, when the instance is set to Latest on Stable and lacks it,
-    /// and it didn't fail since the list was last read from the network.
-    pub(super) fn stable_update(&self, tag: &str) -> Option<Release> {
-        self.selected_instance()
-            .filter(|i| i.channel == Channel::Stable && i.follows_horizon() && !tag.is_empty())?;
-        match &self.releases {
-            Load::Ready(list) => horizon_launcher::nightly::stable_offer(
-                list,
-                &self.installed,
-                self.stable_failed.as_ref(),
-            ),
-            _ => None,
-        }
     }
 
     /// The Horizon versions the dialog offers (the mockup's `data.nightlies`): see
@@ -833,8 +783,7 @@ impl Launcher {
 impl Launcher {
     /// A version as a player reads it: the Versions page's name for a build of the game ("Nov 13
     /// update", with its time when another came out that day; its commit stays in the details),
-    /// "Imported · 2026-10-30", a developer build's name, or the tag. Players who don't know what
-    /// a nightly is see the day it came out, not the channel's jargon.
+    /// "Imported · 2026-10-30", a developer build's name, or the tag.
     pub(super) fn version_label(&self, tag: &str) -> String {
         if let Some(developer) = horizon_launcher::developer_install::label(tag) {
             return developer;

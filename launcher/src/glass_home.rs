@@ -463,23 +463,7 @@ impl Launcher {
         let other_without_home = other_game.as_ref().is_some_and(|(_, _, no_home)| *no_home);
         let other_is_running = matches!(state, SelectedGameState::OtherRunning { .. });
         let other_is_starting = matches!(state, SelectedGameState::OtherStarting { .. });
-        let follows = self
-            .selected_instance()
-            .is_some_and(|i| i.follows_horizon());
-        let stable = self
-            .selected_instance()
-            .is_some_and(|i| i.channel == horizon_launcher::instances::Channel::Stable);
-        // A Stable instance follows the newest stable build, not each Nightly.
-        let stable_update = self.stable_update(tag);
-        let update = if stable {
-            stable_update.as_ref().map(|r| r.tag.clone())
-        } else {
-            self.updates
-                .horizon
-                .as_ref()
-                .filter(|_| follows && !tag.is_empty())
-                .map(|r| r.tag.clone())
-        };
+        let update = self.home_update(tag).map(|r| r.tag.clone());
         let installing = update
             .as_ref()
             .and_then(|u| self.installing.as_ref().filter(|(t, _)| t == u))
@@ -510,12 +494,11 @@ impl Launcher {
             mod_state,
             Some(native_status::State::NotBuilt | native_status::State::Outdated)
         );
-        let waiting_for_update = stable && update.is_some() && self.stable_update_waits();
+        let waiting_for_update = update.is_some() && self.update_waits();
         let busy: Option<(SharedString, Option<f32>)> =
             match (installing, self.preparing, is_selected_starting) {
                 (Some(p), _, _) => Some((tr("Updating").into(), Some(p))),
                 (_, _, _) if own.is_some() => Some((tr("Installing").into(), own.flatten())),
-                // A Stable update never replaces another download: it waits, and says so.
                 _ if waiting_for_update => Some((tr("Waiting for another download").into(), None)),
                 (_, true, _) => Some((
                     tr("Preparing").into(),
@@ -801,14 +784,6 @@ impl Launcher {
                                 this.build_native();
                             } else {
                                 this.request_native_build_consent();
-                            }
-                            cx.notify();
-                        }))
-                    }
-                    (Some(_), _) if stable => {
-                        main.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(release) = stable_update.clone() {
-                                this.install_stable_update(release);
                             }
                             cx.notify();
                         }))
@@ -1837,7 +1812,6 @@ mod tests {
             icon: None,
             group: None,
             version: None,
-            channel: Default::default(),
             held: Default::default(),
             played: Duration::ZERO,
             last_played: last,

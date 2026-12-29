@@ -60,7 +60,7 @@ impl WhilePlaying {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
-    /// Compatibility selection for older launchers and for channels' fallback rules.
+    /// Compatibility selection for older launchers and Latest's installed fallback.
     pub selected: Option<String>,
     /// Compatibility record of the last version followed by the launcher.
     #[serde(default)]
@@ -508,8 +508,7 @@ impl Settings {
             .as_ref()
             .is_none_or(|s| !installed.contains(s))
         {
-            self.selected =
-                crate::nightly::latest_for(crate::instances::Channel::Nightly, installed, None);
+            self.selected = crate::nightly::latest_for(installed, None);
             self.following = self.selected.clone();
         }
     }

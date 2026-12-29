@@ -86,20 +86,16 @@ impl Launcher {
         while let Ok(msg) = self.rx.try_recv() {
             changed = true;
             match msg {
-                Msg::Releases(generation, r) => {
+                Msg::Releases(r) => {
                     horizon_launcher::launcher_log::outcome("Load releases", r.is_ok());
                     if let (Ok(_), Some(checked)) = (&r, self.checked) {
                         self.perf.record_since("launcher.release_list_ms", checked);
                     }
                     let ok = r.is_ok();
-                    if let Ok(catalog) = &r {
-                        horizon_launcher::nightly::note_published(&catalog.builds);
-                        if catalog.clears_stable_failure(generation, self.stable_generation) {
-                            self.stable_failed = None;
-                        }
+                    if let Ok(builds) = &r {
+                        horizon_launcher::nightly::note_published(builds);
                     }
-                    self.releases =
-                        r.map_or_else(Load::Failed, |catalog| Load::Ready(catalog.builds));
+                    self.releases = r.map_or_else(Load::Failed, Load::Ready);
                     if ok {
                         // Nightlies of one day are ordered by when they came out, known now, and
                         // installed builds name their Minecraft version where the list doesn't.
@@ -107,13 +103,6 @@ impl Launcher {
                     }
                     self.notes.clear();
                     self.stale_list = stale_list();
-                }
-                Msg::StableRetry(next) => {
-                    // The same download under its new tag still belongs to the instance's update.
-                    if self.stable_install.take().is_some() {
-                        self.instance_install = Some(next.tag.clone());
-                        self.stable_install = Some(next);
-                    }
                 }
                 Msg::Links(links) => {
                     // The official server may have moved: its list entry and its count follow.
@@ -295,7 +284,6 @@ impl Launcher {
                     let as_update = self.update_install.take_if(|t| *t == tag);
                     let for_instance = self.instance_install.take_if(|t| *t == tag).is_some();
                     let manual_target = self.manual_install_for.take();
-                    let stable = self.stable_install.take_if(|r| r.tag == tag);
                     if let (Ok(()), Some(started)) = (&result, self.install_started.take()) {
                         let name = if as_update.is_some() {
                             "launcher.update_ms"
@@ -335,17 +323,11 @@ impl Launcher {
                             {
                                 self.use_saved_selection(&saved);
                             }
-                            // An instance's own version leaves the selection where it is, unless
-                            // an instance on the Nightly channel is pinned to it and the
-                            // selection follows the newest. Home's Stable update never moves it.
-                            let instance = (for_instance || stable.is_some()).then(|| {
-                                stable.is_none()
-                                    && horizon_launcher::instances::list().iter().any(|i| {
-                                        i.java.is_none()
-                                            && i.channel
-                                                == horizon_launcher::instances::Channel::Nightly
-                                            && i.version.as_deref() == Some(tag.as_str())
-                                    })
+                            // A pin may have changed while the instance download was running.
+                            let instance = for_instance.then(|| {
+                                horizon_launcher::instances::list().iter().any(|i| {
+                                    i.java.is_none() && i.version.as_deref() == Some(tag.as_str())
+                                })
                             });
                             let saved = if let Some(target) = manual_target {
                                 match horizon_launcher::instances::finish_manual_install(
@@ -380,13 +362,6 @@ impl Launcher {
                             }
                         }
                         Err(e) => {
-                            // Home's Stable update already read the list again and retried
-                            // once: this build isn't offered again until the list is read
-                            // from the network, not from a kept copy.
-                            if let Some(failed) = stable {
-                                self.stable_generation += 1;
-                                self.stable_failed = Some(failed);
-                            }
                             self.record_install_error(tag, e);
                         }
                     }

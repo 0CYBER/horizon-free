@@ -1,11 +1,9 @@
 //! The instance dialog's Version section for Horizon (`glass_instance.rs`): the Minecraft version
-//! when the release list names them (#23669), the channel, and the engine version, each picker
+//! when the release list names them (#23669), and the engine version, each picker
 //! opening as the Versions page's darker fold.
 use super::*;
 use crate::glass_ui::{self as ui, white};
 use glass_instance::{choice_text, list_box, list_choice, section, tick};
-use horizon_launcher::instances::Channel;
-use horizon_launcher::nightly::StableBuild;
 use horizon_launcher::version_groups::{Group, Groups};
 use horizon_theme::glass::{fill, ink, radius};
 
@@ -28,12 +26,10 @@ enum SelectedMinecraft {
 /// What clicking a picker row does to the instance dialog draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PickAction {
-    /// Already selected: close the picker without altering the draft's pin or channel.
+    /// Already selected: close the picker without altering the draft's pin.
     Keep,
-    /// Set `d.pin` while leaving `d.channel` unchanged.
+    /// Pin a build or return to Latest.
     Pin(Option<String>),
-    /// Set both `d.channel` and `d.pin`.
-    ChannelAndPin(Channel, Option<String>),
     /// Nonselectable row (e.g. no build is installed or downloadable for this platform).
     Disabled,
 }
@@ -50,20 +46,6 @@ fn unavailable_note(builds: &[usize], releases: &[Release]) -> String {
     } else {
         tr("No build for this platform").to_string()
     }
-}
-
-/// The build an unpinned draft on `channel` effectively targets: the installed build Play runs
-/// today, else the first build Save would download on a fresh install.
-fn unpinned_effective_tag(
-    channel: Channel,
-    followed: Option<&str>,
-    stable: &[StableBuild],
-    all: &[String],
-) -> Option<String> {
-    followed.map(str::to_owned).or_else(|| match channel {
-        Channel::Stable => stable.first().map(|b| b.tag.clone()),
-        Channel::Nightly => all.first().cloned(),
-    })
 }
 
 /// Classifies `effective_tag` against `groups` so Instance Settings agrees with what the instance
@@ -95,63 +77,26 @@ fn classify_selected_minecraft<'a>(
     }
 }
 
-/// Click action for the Current Minecraft version row.
-#[allow(clippy::too_many_arguments)]
-fn current_group_action<'a>(
+/// Return to Latest if it would play the current Minecraft version. Otherwise pin the
+/// first eligible current build so saving actually installs it.
+fn current_group_action(
     already_current: bool,
-    channel: Channel,
     groups: &Groups,
     releases: &[Release],
     installed: &[String],
-    stable: &[StableBuild],
-    all: &[String],
-    followed_stable: Option<&str>,
-    followed_nightly: Option<&str>,
-    minecraft_of: impl Fn(&str) -> Option<&'a str>,
+    latest_minecraft: Option<&str>,
 ) -> PickAction {
     if already_current {
-        return PickAction::Keep;
+        PickAction::Keep
+    } else if latest_minecraft == Some(groups.current.minecraft.as_str()) {
+        PickAction::Pin(None)
+    } else {
+        group_action(false, &groups.current, releases, installed)
     }
-    let unpinned_is_current = |ch: Channel| {
-        let followed = match ch {
-            Channel::Stable => followed_stable,
-            Channel::Nightly => followed_nightly,
-        };
-        unpinned_effective_tag(ch, followed, stable, all)
-            .as_deref()
-            .and_then(&minecraft_of)
-            == Some(groups.current.minecraft.as_str())
-    };
-    if unpinned_is_current(channel) {
-        return PickAction::Pin(None);
-    }
-    if channel != Channel::Nightly && unpinned_is_current(Channel::Nightly) {
-        return PickAction::ChannelAndPin(Channel::Nightly, None);
-    }
-    if channel == Channel::Stable {
-        if let Some(tag) = stable.iter().map(|b| b.tag.as_str()).find(|tag| {
-            minecraft_of(tag) == Some(groups.current.minecraft.as_str())
-                && releases
-                    .iter()
-                    .find(|r| r.tag == *tag)
-                    .is_some_and(|r| is_eligible(r, installed))
-        }) {
-            return PickAction::Pin(Some(tag.to_owned()));
-        }
-    }
-    if let Some(&i) = groups
-        .current
-        .builds
-        .iter()
-        .find(|&&i| is_eligible(&releases[i], installed))
-    {
-        return PickAction::ChannelAndPin(Channel::Nightly, Some(releases[i].tag.clone()));
-    }
-    PickAction::Disabled
 }
 
-/// Click action for an earlier Minecraft version group row.
-fn earlier_group_action(
+/// Keep an existing pin when reselecting a group, otherwise choose its first eligible build.
+fn group_action(
     already_selected: bool,
     group: &Group,
     releases: &[Release],
@@ -327,49 +272,38 @@ fn version_choice_text(title: String, badge: Option<Div>, note: String) -> Div {
 }
 
 impl Launcher {
-    /// Horizon's version. When the release list names Minecraft versions (#23669), first which one:
-    /// the newest offers the channel (Stable or Nightly) and its builds under "Latest" (which follows
-    /// each new one); an earlier one offers only its own builds, and picking it pins its newest. Then
-    /// the engine version: a fold of the builds, newest first. Any pick is kept, and installed on
-    /// Create when it isn't yet.
+    /// Current Minecraft offers Latest and individual Nightlies. Choosing an earlier
+    /// Minecraft version pins its newest eligible build. Save installs missing picks.
     pub(super) fn horizon_versions(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let soft = self.look.accent_soft;
         let Some(d) = self.instances.dialog.as_ref() else {
             return div();
         };
-        let (channel, pin) = (d.channel, d.pin.clone());
+        let pin = d.pin.clone();
         let (open, minecraft_open) = (self.version_menu, self.minecraft_menu);
-        let stable = self.stable_builds();
         let all = self.horizon_choices();
         let releases: &[Release] = match &self.releases {
             Load::Ready(r) => r,
             _ => &[],
         };
         let groups = horizon_launcher::version_groups::groups(releases);
-        let followed_stable = self.followed_version(Channel::Stable);
-        let followed_nightly = self.followed_version(Channel::Nightly);
-        let followed = match channel {
-            Channel::Stable => followed_stable.as_deref(),
-            Channel::Nightly => followed_nightly.as_deref(),
-        };
-        let effective_tag = pin
-            .clone()
-            .or_else(|| unpinned_effective_tag(channel, followed, &stable, &all));
+        let followed = self.launcher_version().map(String::as_str);
+        let latest = followed.or_else(|| all.first().map(String::as_str));
+        let effective_tag = pin.as_deref().or(latest);
         let selected_mc = match groups.as_ref() {
-            Some(g) => classify_selected_minecraft(g, releases, effective_tag.as_deref(), |tag| {
+            Some(g) => classify_selected_minecraft(g, releases, effective_tag, |tag| {
                 self.minecraft_of_tag(tag)
             }),
             None => SelectedMinecraft::Current,
         };
         let is_current_mc = matches!(selected_mc, SelectedMinecraft::Current);
         let is_earlier_mc = matches!(selected_mc, SelectedMinecraft::Earlier { .. });
-        let nightly = |tag: &String| horizon_launcher::nightly::date_of(tag).is_some();
         let current = groups.as_ref().map(|g| g.current.minecraft.clone());
         let show_outdated = self.settings.show_outdated_versions;
         // This version's builds: an earlier one's own (eligible on this platform, plus any
         // existing pin), none for a retained legacy build (shown in Other builds), else the
-        // channel's of the current Minecraft version.
+        // Nightlies of the current Minecraft version.
         let builds: Vec<String> = match &selected_mc {
             SelectedMinecraft::Earlier {
                 group: Some(group), ..
@@ -384,20 +318,15 @@ impl Launcher {
                 .map(|i| releases[i].tag.clone())
                 .collect(),
             SelectedMinecraft::Earlier { group: None, .. } => {
-                effective_tag.clone().into_iter().collect()
+                effective_tag.into_iter().map(str::to_owned).collect()
             }
             SelectedMinecraft::LegacyUnknown => Vec::new(),
-            SelectedMinecraft::Current => match channel {
-                Channel::Stable => stable.iter().map(|b| b.tag.clone()).collect::<Vec<_>>(),
-                Channel::Nightly => all
-                    .iter()
-                    .filter(|t| nightly(t))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            }
-            .into_iter()
-            .filter(|tag| current.is_none() || self.minecraft_of_tag(tag) == current.as_deref())
-            .collect(),
+            SelectedMinecraft::Current => all
+                .iter()
+                .filter(|tag| horizon_launcher::nightly::date_of(tag).is_some())
+                .filter(|tag| current.is_none() || self.minecraft_of_tag(tag) == current.as_deref())
+                .cloned()
+                .collect(),
         };
         let others = other_builds(
             all.clone(),
@@ -409,17 +338,7 @@ impl Launcher {
             is_earlier_mc,
             |tag| self.minecraft_of_tag(tag),
         );
-        let name = |tag: &str| match stable
-            .iter()
-            .find(|b| b.tag == tag && channel == Channel::Stable)
-            .and_then(|b| b.week.as_deref())
-        {
-            Some(week) => trf(
-                "Week of {date}",
-                &[("date", &glass_versions::published(week, ""))],
-            ),
-            None => self.version_label(tag),
-        };
+        let name = |tag: &str| self.version_label(tag);
         let row = |id: String,
                    on: bool,
                    title: String,
@@ -451,10 +370,6 @@ impl Launcher {
                         match &action {
                             PickAction::Keep | PickAction::Disabled => {}
                             PickAction::Pin(pick) => d.pin = pick.clone(),
-                            PickAction::ChannelAndPin(ch, pick) => {
-                                d.channel = *ch;
-                                d.pin = pick.clone();
-                            }
                         }
                     }
                     this.version_menu = false;
@@ -468,15 +383,10 @@ impl Launcher {
         let minecraft = groups.as_ref().map(|g| {
             let current_action = current_group_action(
                 is_current_mc,
-                channel,
                 g,
                 releases,
                 &self.installed,
-                &stable,
-                &all,
-                followed_stable.as_deref(),
-                followed_nightly.as_deref(),
-                |tag| self.minecraft_of_tag(tag),
+                latest.and_then(|tag| self.minecraft_of_tag(tag)),
             );
             let eligible_current = g
                 .current
@@ -513,7 +423,7 @@ impl Launcher {
             let hidden_in_picker = !show_outdated && visible_earlier.len() < g.earlier.len();
             for group in visible_earlier {
                 let is_selected = selected_earlier_mc == Some(group.minecraft.as_str());
-                let action = earlier_group_action(is_selected, group, releases, &self.installed);
+                let action = group_action(is_selected, group, releases, &self.installed);
                 let first_eligible = group
                     .builds
                     .iter()
@@ -596,28 +506,6 @@ impl Launcher {
             }
             SelectedMinecraft::Current | SelectedMinecraft::LegacyUnknown => None,
         };
-        let this = cx.entity().downgrade();
-        let segs = ui::segments(
-            "instance-channel",
-            &[(Channel::Stable, "Stable"), (Channel::Nightly, "Nightly")],
-            channel,
-            &t,
-            move |pick, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(d) = this.instances.dialog.as_mut().filter(|d| d.channel != pick) {
-                        // A kept build of the other channel would be odd: follow its latest.
-                        d.channel = pick;
-                        d.pin = None;
-                    }
-                    this.version_menu = false;
-                    cx.notify();
-                });
-            },
-        );
-        let note = ui::text(13., FontWeight::NORMAL, ink::QUIET).child(match channel {
-            Channel::Stable => tr("One build a week, fewer surprises"),
-            Channel::Nightly => tr("Every day's build: newest, may break"),
-        });
         let shown = pin
             .as_deref()
             .map_or_else(|| tr("Latest").to_string(), name);
@@ -713,9 +601,6 @@ impl Launcher {
             .gap(px(8.))
             .children(minecraft.map(|m| div().mb(px(6.)).child(m)))
             .children(outdated_callout.map(|callout| div().mb(px(6.)).child(callout)))
-            .when(is_current_mc, |d| {
-                d.child(div().flex().child(segs)).child(note)
-            })
             .child(div().mt(px(6.)).child(engine));
         section(tr("Version").into(), None, body)
     }
@@ -776,64 +661,28 @@ mod tests {
     }
 
     #[test]
-    fn unpinned_stable_on_older_build_classifies_as_earlier_and_current_switches_cleanly() {
+    fn an_installed_older_release_shows_its_minecraft_version_until_current_is_chosen() {
         let releases = [
             release("nightly-2027-01-03-ccccccc", Some("26.4"), true, true, true),
             release("v0.3.0", Some("26.3"), true, false, true),
         ];
         let groups = version_groups::groups(&releases).unwrap();
         let installed = vec!["v0.3.0".to_owned()];
-        let stable = vec![StableBuild {
-            tag: "v0.3.0".into(),
-            week: None,
-        }];
-        let all = vec!["nightly-2027-01-03-ccccccc".into(), "v0.3.0".into()];
         let mc_of = |tag: &str| version_groups::minecraft_of(&releases, tag);
-
-        // Unpinned Stable following installed v0.3.0 (MC 26.3) must show 26.3, not 26.4.
-        let eff = unpinned_effective_tag(Channel::Stable, Some("v0.3.0"), &stable, &all);
-        let selected = classify_selected_minecraft(&groups, &releases, eff.as_deref(), mc_of);
+        let selected = classify_selected_minecraft(&groups, &releases, Some("v0.3.0"), mc_of);
         assert!(matches!(
             selected,
             SelectedMinecraft::Earlier { ref minecraft, .. } if minecraft == "26.3"
         ));
 
-        // Selecting Current when no 26.4 build is installed switches to Nightly and pins the
-        // downloadable 26.4 build so Save actually installs and runs 26.4.
-        let action = current_group_action(
-            false,
-            Channel::Stable,
-            &groups,
-            &releases,
-            &installed,
-            &stable,
-            &all,
-            Some("v0.3.0"),
-            Some("v0.3.0"),
-            mc_of,
-        );
         assert_eq!(
-            action,
-            PickAction::ChannelAndPin(Channel::Nightly, Some("nightly-2027-01-03-ccccccc".into()))
+            current_group_action(false, &groups, &releases, &installed, mc_of("v0.3.0")),
+            PickAction::Pin(Some("nightly-2027-01-03-ccccccc".into()))
         );
-
-        // If a 26.4 Nightly IS already installed, selecting Current switches cleanly to unpinned
-        // Nightly Latest.
-        let action_installed = current_group_action(
-            false,
-            Channel::Stable,
-            &groups,
-            &releases,
-            &installed,
-            &stable,
-            &all,
-            Some("v0.3.0"),
-            Some("nightly-2027-01-03-ccccccc"),
-            mc_of,
-        );
+        let installed = vec!["nightly-2027-01-03-ccccccc".to_owned()];
         assert_eq!(
-            action_installed,
-            PickAction::ChannelAndPin(Channel::Nightly, None)
+            current_group_action(false, &groups, &releases, &installed, mc_of(&installed[0])),
+            PickAction::Pin(None)
         );
     }
 
@@ -865,37 +714,18 @@ mod tests {
         ];
         let groups = version_groups::groups(&releases).unwrap();
         let installed = vec!["nightly-2027-01-02-bbbbbbb".into()];
-        let all = vec![
-            "nightly-2027-01-03-ccccccc".into(),
-            "nightly-2027-01-02-bbbbbbb".into(),
-            "nightly-2026-12-13-aaaaaaa".into(),
-            "nightly-2026-12-06-9999999".into(),
-        ];
-        let mc_of = |tag: &str| version_groups::minecraft_of(&releases, tag);
-
         assert_eq!(
-            current_group_action(
-                true,
-                Channel::Nightly,
-                &groups,
-                &releases,
-                &installed,
-                &[],
-                &all,
-                None,
-                Some("nightly-2027-01-02-bbbbbbb"),
-                mc_of,
-            ),
+            current_group_action(true, &groups, &releases, &installed, Some("26.4")),
             PickAction::Keep
         );
         assert_eq!(
-            earlier_group_action(true, &groups.earlier[0], &releases, &installed),
+            group_action(true, &groups.earlier[0], &releases, &installed),
             PickAction::Keep
         );
     }
 
     #[test]
-    fn earlier_group_action_skips_unavailable_builds_and_disables_empty_groups() {
+    fn group_action_skips_unavailable_builds_and_disables_empty_groups() {
         let releases = [
             release("nightly-2027-01-03-ccccccc", Some("26.4"), true, true, true),
             release(
@@ -925,18 +755,18 @@ mod tests {
 
         // 26.3 picks the first downloadable build, skipping index 1 which has no asset.
         assert_eq!(
-            earlier_group_action(false, &groups.earlier[0], &releases, &installed),
+            group_action(false, &groups.earlier[0], &releases, &installed),
             PickAction::Pin(Some("nightly-2026-12-06-hasasset".into()))
         );
         // 26.2 has no downloadable or installed build: nonselectable.
         assert_eq!(
-            earlier_group_action(false, &groups.earlier[1], &releases, &installed),
+            group_action(false, &groups.earlier[1], &releases, &installed),
             PickAction::Disabled
         );
         // Once the 26.2 build is installed locally, it becomes selectable.
         let installed_old = vec!["nightly-2026-11-01-noasset".to_owned()];
         assert_eq!(
-            earlier_group_action(false, &groups.earlier[1], &releases, &installed_old),
+            group_action(false, &groups.earlier[1], &releases, &installed_old),
             PickAction::Pin(Some("nightly-2026-11-01-noasset".into()))
         );
     }

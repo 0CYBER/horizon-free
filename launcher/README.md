@@ -137,10 +137,10 @@ The opening, then Play ([clip](docs/opening.webm)):
   Open folder. The Instance row shows its play time and when it was last played: every run started
   from the window or `horizon-launcher play` adds to it (`instance list` shows it too). Once
   others were played too, Home and `instance list` add the time across all instances, which keeps
-  that of deleted ones. Each
-  instance plays the launcher's version, which follows updates, unless the Play page's version
-  picker keeps it on another installed one (to keep an old world on the version it was made
-  with); picking the version marked "auto-update" lets it follow again.
+  that of deleted ones. A Horizon instance on **Latest** follows the newest installed Nightly.
+  Pick a specific build in **Installation** to keep an instance and its worlds on that version.
+  Choose **Latest** again to resume updates. `horizon-launcher instance list` shows which build
+  each instance follows or keeps.
 - **Export**: Home's Instance row has **Export…**: the selected instance (or a port) as a `.mrpack`
   (Modrinth's modpack format: resource packs the browser installed from Modrinth are listed by
   their download, the rest is in `overrides/`) or a `.zip` of the game folder's layout, with the
@@ -287,17 +287,13 @@ page `servers.json` (the list), `servers/<name>/` (the servers created there) an
   A changed choice reinstalls the selected version when automatic updates are on, and the game
   won't launch an installed build that conflicts with a manual choice. `horizon-launcher settings
   game-architecture auto|x64|arm64`.
-- **Updates**: Horizon ships only the Nightly (since 2026-10-28, [docs/release-flow.md](../docs/release-flow.md)). The
-  launcher installs the current one (the `nightly` pre-release, checksums signed for the Nightly
-  channel) as `nightly-<date>-<commit>` and selects it when the player was on a Nightly, on the
-  newest release or on nothing; a version picked by hand or pinned by an instance stays, and so
-  does an imported build. Older
-  Nightlies are removed once nothing plays them. Worlds are never touched: they live in the game's
-  folder, not in a version's. The last week's Nightlies (`nightly-<date>`), the `vX.Y.Z`
-  releases and the old Alpha pre-releases stay on the Versions page to install by hand, never as
-  an update. The "Nightly builds" setting and its `nightly` key are gone (an old key is ignored);
-  its "Nightly" instance stays and keeps following the Nightly. The `update_channel` and
-  `beta_builds` keys older launchers wrote are ignored and dropped on the next save.
+- **Updates**: Horizon ships only [Nightlies](../docs/release-flow.md#nightly-only). The launcher
+  checks the signed release list and installs the current Nightly as `nightly-<date>-<commit>`.
+  Existing pins and mod holds are kept. When upgrading from older instance settings or a single
+  global selection, the launcher pins the build an instance played if **Latest** would change it.
+  Cleanup protects pinned builds and leaves manually installed Nightlies alone. Worlds stay in
+  the game's folder. The Versions page still offers older Nightlies, `vX.Y.Z` releases and Alpha
+  pre-releases for manual installation.
 - **Game arguments**: extra arguments added to the game's command line (for example
   `--render-distance 16`), one line where quotes group a word with spaces. They are appended after the
   launcher's own arguments, kept as `game_args` in `settings.json`, and apply the next time the
@@ -356,8 +352,8 @@ macOS keeps its native traffic-light controls.
 
 ## Updates
 
-The launcher looks for a newer Nightly when it starts and every 30 minutes while it is open, and
-shows a small "available, Install" line on Play.
+The launcher checks for a newer Nightly at startup and every 30 minutes while open. Home offers
+the update for Horizon instances on **Latest**.
 
 Releases come from Horizon's signed releases list ([docs/security.md](../docs/security.md)). The launcher keeps
 the verified roles and lists in `dist/` in the data folder and asks for newer ones at most every 5 minutes, from

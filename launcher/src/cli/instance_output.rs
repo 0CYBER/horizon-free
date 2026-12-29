@@ -1,14 +1,8 @@
 use super::*;
 
-fn channel_label(channel: instances::Channel) -> &'static str {
-    match channel {
-        instances::Channel::Stable => tr("Stable"),
-        instances::Channel::Nightly => tr("Nightly"),
-    }
-}
-
 pub(super) fn instance_json(i: &instances::Instance, selected: bool) -> serde_json::Value {
-    let channel = i.java.is_none().then_some(i.channel);
+    // Keep the machine-readable field for existing CLI and MCP clients.
+    let channel = i.java.is_none().then_some("nightly");
     let pinned = i.version.as_deref().filter(|_| i.java.is_none());
     serde_json::json!({
         "id": i.id,
@@ -62,19 +56,10 @@ pub(super) fn instance_line(i: &instances::Instance, selected: bool) -> String {
                 trf("not played yet; stays on {version}", &[("version", &label)])
             )
         }
-        (None, None, true) => format!(
-            "  {}",
-            trf(
-                "follows the newest {channel} build",
-                &[("channel", channel_label(i.channel))]
-            )
-        ),
+        (None, None, true) => format!("  {}", tr("follows the newest Nightly build")),
         (None, None, false) => format!(
             "  {}",
-            trf(
-                "not played yet; follows the newest {channel} build",
-                &[("channel", channel_label(i.channel))]
-            )
+            tr("not played yet; follows the newest Nightly build")
         ),
     };
     let played = match i.last_played {
@@ -107,7 +92,7 @@ mod tests {
     #[test]
     fn the_total_follows_the_list_only_when_it_adds_something() {
         let hours = |h: u64| std::time::Duration::from_secs(h * 3600);
-        let mut all = [1, 2].map(|_| test_instance(instances::Channel::Stable, None, None));
+        let mut all = [1, 2].map(|_| test_instance(None, None));
         assert_eq!(total_line(&all, hours(0)), None);
         all[0].played = hours(3);
         assert_eq!(total_line(&all, hours(3)), None);
@@ -119,7 +104,6 @@ mod tests {
     }
 
     fn test_instance(
-        channel: instances::Channel,
         version: Option<&str>,
         last_played: Option<std::time::SystemTime>,
     ) -> instances::Instance {
@@ -132,7 +116,6 @@ mod tests {
             icon: None,
             group: None,
             version: version.map(str::to_owned),
-            channel,
             held: Default::default(),
             native_profile: Default::default(),
             played: std::time::Duration::from_secs(if last_played.is_some() { 3600 } else { 0 }),
@@ -143,8 +126,8 @@ mod tests {
     }
 
     #[test]
-    fn unplayed_channel_instance_names_channel_in_text_and_json() {
-        let nightly = test_instance(instances::Channel::Nightly, None, None);
+    fn unplayed_instance_follows_nightly_in_text_and_json() {
+        let nightly = test_instance(None, None);
         let text = instance_line(&nightly, true);
         assert!(
             text.contains("not played yet; follows the newest Nightly build"),
@@ -153,28 +136,18 @@ mod tests {
         let json = instance_json(&nightly, true);
         assert_eq!(json["channel"], "nightly");
         assert!(json["pinned"].is_null());
-
-        let stable = test_instance(instances::Channel::Stable, None, None);
-        let text = instance_line(&stable, false);
-        assert!(
-            text.contains("not played yet; follows the newest Stable build"),
-            "unexpected text: {text}"
-        );
-        let json = instance_json(&stable, false);
-        assert_eq!(json["channel"], "stable");
-        assert!(json["pinned"].is_null());
     }
 
     #[test]
     fn unplayed_pinned_instance_names_pinned_build_in_text_and_json() {
-        let pinned = test_instance(instances::Channel::Stable, Some("v0.2.97"), None);
+        let pinned = test_instance(Some("v0.2.97"), None);
         let text = instance_line(&pinned, false);
         assert!(
             text.contains("not played yet; stays on v0.2.97"),
             "unexpected text: {text}"
         );
         let json = instance_json(&pinned, false);
-        assert_eq!(json["channel"], "stable");
+        assert_eq!(json["channel"], "nightly");
         assert_eq!(json["pinned"], "v0.2.97");
     }
 
@@ -182,18 +155,18 @@ mod tests {
     fn played_and_java_instances_keep_expected_text_and_json() {
         let played_at = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000));
 
-        let played_channel = test_instance(instances::Channel::Nightly, None, played_at);
-        let text = instance_line(&played_channel, true);
+        let played_latest = test_instance(None, played_at);
+        let text = instance_line(&played_latest, true);
         assert!(
             text.contains("follows the newest Nightly build") && text.contains("played"),
             "unexpected text: {text}"
         );
         assert!(!text.contains("not played yet"), "unexpected text: {text}");
-        let json = instance_json(&played_channel, true);
+        let json = instance_json(&played_latest, true);
         assert_eq!(json["channel"], "nightly");
         assert!(json["pinned"].is_null());
 
-        let played_pinned = test_instance(instances::Channel::Stable, Some("v0.2.97"), played_at);
+        let played_pinned = test_instance(Some("v0.2.97"), played_at);
         let text = instance_line(&played_pinned, false);
         assert!(
             text.contains("  v0.2.97") && text.contains("played"),
@@ -201,10 +174,10 @@ mod tests {
         );
         assert!(!text.contains("not played yet"), "unexpected text: {text}");
         let json = instance_json(&played_pinned, false);
-        assert_eq!(json["channel"], "stable");
+        assert_eq!(json["channel"], "nightly");
         assert_eq!(json["pinned"], "v0.2.97");
 
-        let mut java = test_instance(instances::Channel::Nightly, None, None);
+        let mut java = test_instance(None, None);
         java.java = Some(instances::JavaGame {
             minecraft: "1.21.4".into(),
             ..Default::default()
@@ -220,7 +193,7 @@ mod tests {
 
         // A Java-switched instance can retain its old pinned version: the
         // version field stays, but it is dormant (no channel, no pin).
-        let mut dormant = test_instance(instances::Channel::Stable, Some("v0.2.97"), None);
+        let mut dormant = test_instance(Some("v0.2.97"), None);
         dormant.java = java.java.clone();
         let text = instance_line(&dormant, false);
         assert!(

@@ -34,7 +34,6 @@ impl Launcher {
     /// The launcher's default resolution for screens that need a Horizon build without an instance.
     pub(crate) fn launcher_version(&self) -> Option<&String> {
         let version = horizon_launcher::nightly::latest_for(
-            instances::Channel::Nightly,
             &self.installed,
             self.settings.selected.as_deref(),
         )?;
@@ -102,8 +101,6 @@ impl Launcher {
                         if !self.installed.contains(&release.tag) {
                             self.refresh_installed();
                         }
-                        self.stable_install
-                            .take_if(|stable| stable.tag == release.tag);
                         continue;
                     }
                     self.instance_install = Some(release.tag.clone());
@@ -123,42 +120,11 @@ impl Launcher {
         self.install_started = Some(Instant::now());
         self.bar = (0., 0.);
         clear_install_error_for(&mut self.install_error, &tag);
-        let generation = self.stable_generation;
-        let stable = self
-            .stable_install
-            .as_ref()
-            .is_some_and(|r| r.tag == release.tag);
         std::thread::spawn(move || {
-            let install = |r: &Release| {
-                backend::install(r, |p| {
-                    let _ = tx.send(Msg::Progress(r.tag.clone(), p));
-                })
-            };
-            if !stable {
-                let result = install(&release);
-                let _ = tx.send(Msg::Installed(tag, result));
-                return;
-            }
-            // Home's Stable update: one press, even when `nightly` moved on since the offer.
-            let (done, result) = horizon_launcher::nightly::install_stable(
-                release,
-                backend::releases_from_network,
-                |builds, next| {
-                    let _ = tx.send(Msg::Releases(
-                        generation,
-                        Ok(backend::ReleaseCatalog {
-                            builds,
-                            source: backend::ReleaseSource::Network,
-                        }),
-                    ));
-                    if let Some(next) = next {
-                        let _ = tx.send(Msg::StableRetry(next.clone()));
-                    }
-                },
-                |tag| backend::installed().iter().any(|t| t == tag),
-                install,
-            );
-            let _ = tx.send(Msg::Installed(done.tag, result));
+            let result = backend::install(&release, |p| {
+                let _ = tx.send(Msg::Progress(tag.clone(), p));
+            });
+            let _ = tx.send(Msg::Installed(tag, result));
         });
     }
 

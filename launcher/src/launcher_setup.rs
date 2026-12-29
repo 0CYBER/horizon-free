@@ -165,9 +165,6 @@ impl Launcher {
             instance_install: None,
             manual_install_for: None,
             install_queue: VecDeque::new(),
-            stable_install: None,
-            stable_failed: None,
-            stable_generation: 0,
             bar: (0., 0.),
             releases: Load::Loading,
             stale_list: None,
@@ -641,7 +638,7 @@ impl Launcher {
         }
     }
 
-    /// The periodic check: as at startup, the release list (which Stable reads) is refreshed with
+    /// The periodic check: as at startup, the release list is refreshed with
     /// the updates, but a failed read keeps the list shown. `fresh` (a button the player pressed):
     /// the list is asked of the bases now, even if it was read minutes ago.
     pub(crate) fn check_updates(&mut self, fresh: bool) {
@@ -653,13 +650,10 @@ impl Launcher {
         self.checked = Some(Instant::now());
         self.checking_updates = true;
         let tx = self.tx.clone();
-        // A failed Stable download is offered again only after a list read from the network.
-        let failed = self.stable_failed.is_some();
-        let generation = self.stable_generation;
         std::thread::spawn(move || {
-            let updates = backend::releases_and_updates(fresh || failed, |releases| {
+            let updates = backend::releases_and_updates(fresh, |releases| {
                 if releases.is_ok() {
-                    let _ = tx.send(Msg::Releases(generation, releases));
+                    let _ = tx.send(Msg::Releases(releases));
                 }
             });
             let _ = tx.send(Msg::Updates(updates.map(Box::new)));
@@ -783,16 +777,18 @@ impl Launcher {
         self.hand_over_launcher_update(true, cx);
     }
 
+    /// An update must not interrupt a download or jump ahead of queued installs.
+    pub(super) fn update_waits(&self) -> bool {
+        self.installing.is_some() || !self.install_queue.is_empty()
+    }
+
     /// Installs the Horizon version the last check found, keeping the player's choice of
     /// version unless they were on the newest one.
     pub(crate) fn install_update(&mut self) {
         let Some(release) = self.updates.horizon.clone() else {
             return;
         };
-        if self.installing.is_some()
-            || !self.install_queue.is_empty()
-            || self.removing.contains(&release.tag)
-        {
+        if self.update_waits() || self.removing.contains(&release.tag) {
             return;
         }
         self.queue_install(release, InstallSource::Update);
@@ -814,9 +810,8 @@ impl Launcher {
         self.releases = Load::Loading;
         self.notes.clear();
         let tx = self.tx.clone();
-        let generation = self.stable_generation;
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Releases(generation, backend::release_catalog()));
+            let _ = tx.send(Msg::Releases(backend::releases()));
         });
     }
 
@@ -827,10 +822,9 @@ impl Launcher {
         self.checked = Some(Instant::now());
         self.checking_updates = true;
         let tx = self.tx.clone();
-        let generation = self.stable_generation;
         std::thread::spawn(move || {
             let updates = backend::releases_and_updates(false, |releases| {
-                let _ = tx.send(Msg::Releases(generation, releases));
+                let _ = tx.send(Msg::Releases(releases));
             });
             let _ = tx.send(Msg::Updates(updates.map(Box::new)));
         });

@@ -355,7 +355,6 @@ fn create_fixture(root: &Path, s: &Sizes) -> Fixture {
             "name": format!("Bench Instance {i}"),
             "group": format!("group-{}", i % 7),
             "version": format!("v2026.10.{:02}", 1 + i % 28),
-            "channel": if i % 3 == 0 { "stable" } else { "nightly" },
             "played_secs": (i as u64) * 137,
             "last_played": 1_700_000_000u64 + (i as u64) * 3600,
         });
@@ -677,7 +676,6 @@ fn main() -> std::process::ExitCode {
             h.text(&inst.name);
             h.text(inst.group.as_deref().unwrap_or(""));
             h.text(inst.version.as_deref().unwrap_or(""));
-            h.text(&format!("{:?}", inst.channel));
             h.num(inst.played.as_secs());
             h.num(inst.last_played.map_or(0, epoch_secs));
             h.text(inst.java.as_ref().map_or("", |j| &j.minecraft));

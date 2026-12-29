@@ -1,4 +1,4 @@
-//! Before an instance that follows its channel's newest build moves to a new one, its mods are
+//! Before an instance that follows the newest Nightly moves to a new one, its mods are
 //! checked against it. A new build is installed by the window on its own and by `update`, and a
 //! follower plays the newest installed one: so each follower with mods is held on the build it
 //! plays ([`instances::Held`]) before the new one is there, and let go once its mods are known to
@@ -236,7 +236,7 @@ fn nothing_new(i: &Instance, mods: &Mods) -> bool {
 
 /// Moves the hold from `on` to `to`, `without` these mods. The instance stays held on `to`: a newer
 /// build, even one being installed right now, wasn't checked. False, and nothing changes, when the
-/// player chose another version or channel meanwhile.
+/// player chose another version meanwhile.
 fn let_go(id: &str, on: &str, to: &str, without: Option<Vec<String>>) -> Result<bool, String> {
     if !backend::installed_checked()?.iter().any(|t| t == to) {
         return Err(backend::version_gone(to));
@@ -257,13 +257,10 @@ fn let_go(id: &str, on: &str, to: &str, without: Option<Vec<String>>) -> Result<
     .map(|_| moved)
 }
 
-/// Refuses an update of `was` once another version or channel was chosen for it, or it is gone.
+/// Refuses an update of `was` once another version was chosen for it, or it is gone.
 pub fn unchanged(was: &Instance) -> Result<(), String> {
     let now = instances::find_id(&was.id)?;
-    let same = now.home == was.home
-        && now.version == was.version
-        && now.channel == was.channel
-        && now.held.on == was.held.on;
+    let same = now.home == was.home && now.version == was.version && now.held.on == was.held.on;
     same.then_some(()).ok_or_else(|| other_version(was))
 }
 
@@ -275,7 +272,7 @@ fn other_version(instance: &Instance) -> String {
 }
 
 /// `instance` plays native build `built` from now on. False, and nothing changes, when the player
-/// chose another version or channel since.
+/// chose another version since.
 pub(crate) fn play_native(instance: &Instance, built: &str) -> Result<bool, String> {
     // A native build may be shared. Remember the previous version on this instance.
     let old = crate::native_mods::playing(instance);
@@ -288,8 +285,7 @@ pub(crate) fn play_native(instance: &Instance, built: &str) -> Result<bool, Stri
     });
     let mut moved = false;
     instances::edit_id(&instance.id, |meta| {
-        moved = meta.version == instance.version
-            && meta.channel.unwrap_or_default() == instance.channel;
+        moved = meta.version == instance.version;
         if moved {
             meta.held.previous_native = previous.map(|base| (built.to_owned(), base));
             meta.version = Some(built.to_owned());

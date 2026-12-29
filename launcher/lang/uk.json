@@ -1531,7 +1531,6 @@
   "E_NATIVE_FEATURES: {mod} requests unknown Cargo feature {feature} from {library}": "E_NATIVE_FEATURES: {mod} запитує невідому можливість Cargo {feature} з {library}",
   "Each theme remembers the accent you pick under it.": "Кожна тема запам’ятовує вибраний для неї акцентний колір.",
   "Effects": "Ефекти",
-  "Every day's build: newest, may break": "Щоденні збірки: найновіші зміни, можливі помилки",
   "Everything has a default: accept Minecraft's terms and Create makes a friends-only survival world. You can change all of it later, from the server's Settings tab.": "Усі параметри мають типові значення: прийміть умови Minecraft і натисніть «Створити», щоб створити світ виживання лише для друзів. Пізніше ви зможете змінити все на вкладці «Налаштування» сервера.",
   "Failed": "Не вдалося",
   "Falling leaves at dusk": "Листя, що падає в сутінках",

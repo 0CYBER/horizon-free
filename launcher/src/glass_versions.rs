@@ -281,7 +281,6 @@ impl Launcher {
     pub(super) fn use_version_action(&self, tag: &str) -> Option<(String, String)> {
         let instance = self.selected_instance().filter(|i| i.java.is_none())?;
         let latest = horizon_launcher::nightly::latest_for(
-            instance.channel,
             &self.installed,
             self.settings.selected.as_deref(),
         );

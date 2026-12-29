@@ -394,18 +394,17 @@ fn copying_an_instance_whose_world_the_game_has_open_is_refused() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// A duplicate plays the same build as its source: the pin, the channel, the
+/// A duplicate plays the same build as its source: the pin, the
 /// native profile and the launch settings come along — otherwise the copy
 /// defaults to Nightly and opens the just-copied worlds in another build.
 #[test]
-fn a_duplicate_keeps_the_build_pin_channel_and_launch_settings() {
+fn a_duplicate_keeps_the_build_pin_and_launch_settings() {
     let root = scratch("duplicate-pin");
     let (home, data) = (root.join("home"), root.join("data"));
     player_home(&home);
     let source = create_in(&home, &data, "Source", None, None).unwrap();
     edit_in(&home, &data, "Source", |m| {
         m.version = Some("v0.3.0".into());
-        m.channel = Some(Channel::Stable);
         m.native_profile = Some(crate::native_mods::Profile::Optimized);
         m.launch.pre_launch = "echo hi".into();
         m.launch.env.insert("KEY".into(), "value".into());
@@ -414,7 +413,6 @@ fn a_duplicate_keeps_the_build_pin_channel_and_launch_settings() {
     let source = find_in(&list_in(&home, &data), &source.id).unwrap();
     let copy = create_in(&home, &data, "Copy", Some(&source), None).unwrap();
     assert_eq!(copy.version.as_deref(), Some("v0.3.0"));
-    assert_eq!(copy.channel, Channel::Stable);
 
     assert_eq!(copy.launch.pre_launch, "echo hi");
     assert_eq!(
@@ -734,10 +732,10 @@ fn migration_preserves_held_builds_and_is_safe_to_retry_before_settings_save() {
         meta.java = Some(JavaGame::default())
     })
     .unwrap();
-    edit_in(&game, &data, "stable", |meta| {
-        meta.channel = Some(Channel::Stable)
-    })
-    .unwrap();
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(data.join(FILE)).unwrap()).unwrap();
+    saved["instances"]["stable"] = serde_json::json!({"channel":"stable"});
+    fs::write(data.join(FILE), saved.to_string()).unwrap();
 
     let installed = [NOV_22, NOV_21, "v0.2.97"].map(String::from);
     let legacy = format!(r#"{{"selected":"{NOV_21}","following":null}}"#);
@@ -955,7 +953,6 @@ fn creating_with_a_stale_pin_does_not_publish_an_instance_or_copy_its_worlds() {
             "Family copy",
             Some(&source.id),
             Some(NOV_21.into()),
-            Channel::Nightly,
             downloading,
         )
     };
@@ -1870,13 +1867,116 @@ fn switching_what_an_instance_plays_keeps_its_worlds_mods_and_settings() {
 }
 
 #[test]
-fn an_instance_without_a_channel_is_nightly_and_an_unknown_one_too() {
-    let meta: Meta = serde_json::from_str("{}").unwrap();
-    assert_eq!(meta.channel.unwrap_or_default(), Channel::Nightly);
-    let meta: Meta = serde_json::from_str(r#"{"channel":"stable","group":"g"}"#).unwrap();
-    assert_eq!(meta.channel, Some(Channel::Stable));
-    let meta: Meta = serde_json::from_str(r#"{"channel":"beta","group":"g"}"#).unwrap();
-    assert_eq!((meta.channel, meta.group.as_deref()), (None, Some("g")));
+fn legacy_selection_preserves_the_build_played_and_latest_follows_nightlies_after_migration() {
+    let root = tempfile::tempdir().unwrap();
+    let (game, data) = (root.path().join("game"), root.path().join("launcher"));
+    fs::create_dir_all(game.join(OWN).join("family")).unwrap();
+    put(
+        &data.join(FILE),
+        r#"{"instances":{"family":{"channel":"stable","group":"g"},"horizon":{"channel":"beta"}}}"#,
+    );
+    let installed = [NOV_22, "v0.2.97"].map(String::from);
+    let legacy = r#"{"selected":"v0.2.97","following":null}"#;
+    let migrate = || {
+        let mut settings = backend::Settings::parse(legacy);
+        absorb_held_selection_in(&game, &data, &installed, &mut settings).unwrap();
+        settings
+    };
+    migrate();
+    // Interrupted before writing settings. Another save must keep enough to retry.
+    edit_in(&game, &data, "family", |m| m.name = Some("Family".into())).unwrap();
+    let migrated = migrate();
+    migrate_legacy_channels(&data, &installed, migrated.selected.as_deref()).unwrap();
+    let all = list_in(&game, &data);
+    assert_eq!(
+        find_in(&all, DEFAULT).unwrap().version.as_deref(),
+        Some("v0.2.97")
+    );
+    let family = find_in(&all, "family").unwrap();
+    assert_eq!(family.group.as_deref(), Some("g"));
+    assert_eq!(family.version, None);
+    assert_eq!(
+        family.installed_version(&installed, None).as_deref(),
+        Some(NOV_22)
+    );
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(data.join(FILE)).unwrap()).unwrap();
+    assert!(saved["instances"]["family"].get("channel").is_none());
+}
+
+#[test]
+fn existing_instance_channels_migrate_even_after_global_selection_was_absorbed() {
+    if ran_in_fresh_home(
+        "instances::tests::existing_instance_channels_migrate_even_after_global_selection_was_absorbed",
+        "HORIZON_TEST_INSTANCE_CHANNELS",
+    ) {
+        return;
+    }
+    let data = backend::data_dir();
+    let settings = data.join("settings.json");
+    let store = data.join(FILE);
+    let versions = backend::versions_dir();
+    let home = backend::game_home();
+    for id in ["pinned", "held", "latest"] {
+        fs::create_dir_all(home.join(OWN).join(id)).unwrap();
+    }
+    let world = home.join("saves/Family/level.dat");
+    put(&world, "existing world");
+    let original = format!(r#"{{"instance_versions_migrated":true,"selected":"{NOV_22}"}}"#);
+    put(&settings, &original);
+    let choices = serde_json::json!({"instances": {
+        "horizon": {"channel":"stable"},
+        "pinned": {"channel":"stable", "version":"v0.2.97"},
+        "held": {"channel":"stable", "held":{"on":NOV_21}},
+        "latest": {"channel":"nightly"}
+    }})
+    .to_string();
+    put(&store, &choices);
+    // Nothing may discard the old choice if the installed list cannot be read.
+    put(&versions, "not a directory");
+    assert!(absorb_held_selection().unwrap_err().contains("versions"));
+    assert_eq!(fs::read_to_string(&store).unwrap(), choices);
+    fs::remove_file(versions).unwrap();
+    for tag in [NOV_21, NOV_22, "v0.2.97", "v0.3.0"] {
+        put(&backend::version_dir(tag).join(backend::COMPLETE), "");
+    }
+    // Cleanup between attempts must not discard the build that still needs a pin.
+    assert!(
+        protected_versions(&backend::installed(), &backend::Settings::load())
+            .unwrap()
+            .contains(&"v0.3.0".to_owned())
+    );
+    absorb_held_selection().unwrap();
+    assert_eq!(find(DEFAULT).unwrap().version.as_deref(), Some("v0.3.0"));
+    assert_eq!(find("pinned").unwrap().version.as_deref(), Some("v0.2.97"));
+    let held = find("held").unwrap();
+    assert_eq!(held.version, None);
+    assert_eq!(
+        held.installed_version(&backend::installed(), None)
+            .as_deref(),
+        Some(NOV_21)
+    );
+    assert_eq!(find("latest").unwrap().version, None);
+    assert_eq!(fs::read_to_string(&world).unwrap(), "existing world");
+    assert_eq!(fs::read_to_string(settings).unwrap(), original);
+    // Once the player opts back into Latest, another launch must not repin the release.
+    edit(DEFAULT, |m| m.version = None).unwrap();
+    absorb_held_selection().unwrap();
+    assert_eq!(find(DEFAULT).unwrap().version, None);
+}
+
+#[test]
+fn legacy_release_becomes_a_pin_when_latest_is_a_nightly() {
+    let root = tempfile::tempdir().unwrap();
+    let (game, data) = (root.path().join("game"), root.path().join("launcher"));
+    put(
+        &data.join(FILE),
+        r#"{"instances":{"horizon":{"channel":"stable"}}}"#,
+    );
+    let installed = [NOV_22, "v0.3.0"].map(String::from);
+    let mut settings = backend::Settings::parse(&format!(r#"{{"selected":"{NOV_22}"}}"#));
+    absorb_held_selection_in(&game, &data, &installed, &mut settings).unwrap();
+    assert_eq!(list_in(&game, &data)[0].version.as_deref(), Some("v0.3.0"));
 }
 
 /// An instance pinned to a version that is gone keeps its pin: Play refuses rather than open its
@@ -1892,7 +1992,6 @@ fn a_pinned_version_that_is_gone_stays_unresolved() {
         icon: None,
         group: None,
         version: version.map(String::from),
-        channel: Channel::default(),
         held: Default::default(),
         native_profile: crate::native_mods::Profile::Optimized,
         played: Duration::ZERO,

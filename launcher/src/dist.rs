@@ -153,20 +153,8 @@ pub fn starting_roles() -> Result<dist::Roles, String> {
 /// Asks the bases for newer roles and lists ([`dist_store::refresh`]); what was verified before
 /// stays.
 pub fn refresh() -> Result<dist_store::Refreshed, String> {
-    refresh_with_confirmation(&mut dist_store::ReleaseConfirmation::default())
-}
-
-pub(crate) fn refresh_with_confirmation(
-    confirmed: &mut dist_store::ReleaseConfirmation,
-) -> Result<dist_store::Refreshed, String> {
     let built_in = built_in_bases()?;
-    let refreshed = dist_store::refresh_with_confirmation(
-        &store()?,
-        &Anchor::built_in(),
-        &built_in,
-        fetch_capped,
-        confirmed,
-    );
+    let refreshed = dist_store::refresh(&store()?, &Anchor::built_in(), &built_in, fetch_capped);
     remember(refreshed.as_ref().ok().map(|r| &r.snapshot));
     refreshed
 }

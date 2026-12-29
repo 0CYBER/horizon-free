@@ -537,7 +537,6 @@ impl Launcher {
                     cx.notify();
                 }));
             let follows = horizon_launcher::nightly::latest_for(
-                instance.channel,
                 &self.installed,
                 self.settings.selected.as_deref(),
             );

@@ -335,13 +335,6 @@ struct Launcher {
     manual_install_for: Option<instances::ManualInstallTarget>,
     /// Pending downloads retain the reason and instance that requested them.
     install_queue: VecDeque<QueuedInstall>,
-    /// The Stable build Home's Update is installing (`nightly::install_stable`).
-    stable_install: Option<Release>,
-    /// A Stable build whose download failed: not offered again until the release list is read
-    /// from the network (`backend::ReleaseSource::Network`).
-    stable_failed: Option<Release>,
-    /// Incremented on each Stable failure. An earlier list request cannot clear it.
-    stable_generation: u64,
     /// The install bar's previous and current fraction, so it moves rather than jumps.
     bar: (f32, f32),
     releases: Load<Vec<Release>>,
@@ -1128,7 +1121,7 @@ mod tests {
     fn home_shows_running_and_starting_for_the_started_instance_only() {
         use super::frame::RowPhase;
         use super::{other_game_info, other_game_label, selected_game_state, SelectedGameState};
-        use horizon_launcher::instances::{Channel, Instance, Kind};
+        use horizon_launcher::instances::{Instance, Kind};
         use std::path::PathBuf;
         use std::time::{Duration, Instant};
 
@@ -1187,7 +1180,6 @@ mod tests {
             icon: None,
             group: None,
             version: None,
-            channel: Channel::Nightly,
             held: Default::default(),
             native_profile: Default::default(),
             played: Duration::ZERO,

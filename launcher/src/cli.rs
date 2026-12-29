@@ -4566,7 +4566,10 @@ mod tests {
             old
         );
         std::fs::write(&store, b"{broken").unwrap();
-        assert!(instances::absorb_held_selection().is_ok());
+        // Channel conversion must check the store even after the global migration.
+        assert!(instances::absorb_held_selection()
+            .unwrap_err()
+            .contains("instances.json"));
         for argv in [
             vec!["horizon-launcher", "play"],
             vec!["horizon-launcher", "play", "--instance", "Horizon"],

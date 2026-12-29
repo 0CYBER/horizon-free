@@ -464,7 +464,6 @@ fn a_world_at_stake_is_backed_up_or_nothing_is_updated() {
     assert_eq!(fs::read_dir(modded.join("backups")).unwrap().count(), 1);
 }
 
-/// The first save of a renamed instance writes the channel it already followed.
 #[test]
 fn renaming_an_instance_keeps_the_answer_to_stay() {
     let Some(root) = own_home("renaming_an_instance_keeps_the_answer_to_stay") else {
@@ -473,19 +472,8 @@ fn renaming_an_instance_keeps_the_answer_to_stay() {
     two_instances(&root);
     publish(NOV_22);
     stay("modded", NOV_22).unwrap();
-    let rename = |channel| {
-        let edit = |meta: &mut instances::Meta| {
-            meta.name = Some("Other".into());
-            meta.channel = Some(channel);
-        };
-        instances::edit("modded", edit).unwrap();
-        plays("modded")
-    };
-    assert_eq!(rename(instances::Channel::default()), NOV_21);
-    // Following another channel is a choice of what it plays.
-    assert_ne!(instances::Channel::Stable, instances::Channel::default());
-    rename(instances::Channel::Stable);
-    assert_eq!(instances::find("modded").unwrap().held.on, None);
+    instances::edit("modded", |meta| meta.name = Some("Other".into())).unwrap();
+    assert_eq!(plays("modded"), NOV_21);
 }
 
 /// Trying again does what was tried, not what a check found meanwhile; the window shows what going
@@ -854,7 +842,7 @@ fn one_edit_brings_back_the_version_and_its_hold() {
     assert_eq!(now.held.on, None);
 }
 
-/// While the permission question is open, the instance can be moved, put on another channel or
+/// While the permission question is open, the instance can be moved or
 /// deleted: the update it was asked for is then refused.
 #[test]
 fn an_update_is_only_for_the_instance_as_it_was() {
@@ -875,11 +863,6 @@ fn an_update_is_only_for_the_instance_as_it_was() {
     instances::edit("modded", |meta| meta.version = Some(NOV_21.into())).unwrap();
     assert!(unchanged(&was).is_err());
     instances::edit("modded", |meta| meta.version = was.version.clone()).unwrap();
-    assert_eq!(was.channel, instances::Channel::Nightly);
-    let other = instances::Channel::Stable;
-    instances::edit("modded", |meta| meta.channel = Some(other)).unwrap();
-    assert!(unchanged(&was).is_err());
-    instances::edit("modded", |meta| meta.channel = Some(was.channel)).unwrap();
     assert_eq!(unchanged(&was), Ok(()));
     fs::remove_dir_all(&was.home).unwrap();
     assert!(unchanged(&was).is_err());
