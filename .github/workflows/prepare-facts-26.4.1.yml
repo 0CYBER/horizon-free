@@ -1,9 +1,6 @@
 name: Prepare Minecraft 26.4.1 facts for Windows 7
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
