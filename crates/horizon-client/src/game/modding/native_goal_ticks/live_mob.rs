@@ -4,7 +4,7 @@
 //! snapshot is intentionally not accepted: it cannot answer these reads.
 use super::{GoalCx, Resolved};
 use crate::mobs::{self, Mob};
-use mod_api::{LivingRef, MobGoalEntry, MobRef, PathType, RaidRef};
+use mod_api::{LivingRef, MobGoalEntry, MobPath, MobRef, PathQueryError, PathType, RaidRef};
 
 impl GoalCx<'_, '_> {
     fn live_mob(&self, mob: MobRef) -> Option<&Mob> {
@@ -45,12 +45,39 @@ impl GoalCx<'_, '_> {
         )
     }
 
+    fn live_navigator(&self, mob: MobRef) -> Option<&Mob> {
+        Some(self.live_mob(mob)?.navigation_holder(self.m))
+    }
+
+    pub(super) fn r_mob_find_path(
+        &self,
+        mob: MobRef,
+        target: [i32; 3],
+        reach: i32,
+    ) -> Result<Option<MobPath>, PathQueryError> {
+        let mob = self
+            .live_navigator(mob)
+            .ok_or(PathQueryError::Unavailable)?;
+        let host = self.w.goal_host.ok_or(PathQueryError::Unavailable)?;
+        super::super::native_mob_navigation::find_path(host, mob, self.w, target, reach)
+    }
+
+    pub(super) fn r_mob_current_path(
+        &self,
+        mob: MobRef,
+    ) -> Result<Option<MobPath>, PathQueryError> {
+        let mob = self
+            .live_navigator(mob)
+            .ok_or(PathQueryError::Unavailable)?;
+        super::super::native_mob_navigation::path_snapshot(mob.ai.nav.path.as_ref())
+    }
+
     pub(super) fn r_mob_is_done(&self, mob: MobRef) -> Option<bool> {
-        Some(self.live_mob(mob)?.ai.nav.is_done())
+        Some(self.live_navigator(mob)?.ai.nav.is_done())
     }
 
     pub(super) fn r_mob_navigation_speed(&self, mob: MobRef) -> Option<f64> {
-        Some(self.live_mob(mob)?.ai.nav.speed_modifier)
+        Some(self.live_navigator(mob)?.ai.nav.speed_modifier)
     }
 
     pub(super) fn r_mob_pathfinding_malus(&self, mob: MobRef, kind: PathType) -> Option<f32> {

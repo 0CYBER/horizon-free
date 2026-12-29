@@ -141,6 +141,19 @@ fn navigation_loan_restores_both_owners_after_unwind() {
         rider.ai.nav.speed_modifier = 1.25;
         vehicle.ai.nav.target_pos = Some([4, 5, 6]);
         vehicle.ai.nav.speed_modifier = 2.5;
+        use crate::mobs::path::{Path, PathNode, PathType};
+        vehicle.ai.nav.path = Some(Path {
+            nodes: vec![PathNode {
+                x: 4,
+                y: 5,
+                z: 6,
+                kind: PathType::Walkable,
+            }],
+            next: 0,
+            target: [4, 5, 6],
+            dist_to_target: 0.,
+            reached: true,
+        });
         let payload = std::sync::Arc::new(17);
         let catalog = std::sync::Arc::new(
             horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
@@ -155,6 +168,10 @@ fn navigation_loan_restores_both_owners_after_unwind() {
             assert_eq!(loan.rider.ai.nav.target_pos, Some([4, 5, 6]));
             loan.rider.ai.nav.target_pos = Some([7, 8, 9]);
             loan.rider.ai.nav.speed_modifier = 3.75;
+            let nav = &loan.vehicle.navigation_holder(loan.rider).ai.nav;
+            assert_eq!(nav.path.as_ref().unwrap().target, [4, 5, 6]);
+            assert!(!nav.is_done());
+            assert_eq!(nav.speed_modifier, 3.75);
             // The rider's private navigation can also progress during AI.
             loan.rider
                 .ai

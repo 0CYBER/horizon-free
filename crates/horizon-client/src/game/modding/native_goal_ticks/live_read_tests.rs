@@ -555,6 +555,46 @@ fn scoped_host_crouch_and_anger_follow_the_types_that_answer_for_themselves() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn goal_can_plan_for_its_own_mob_but_not_for_a_snapshot() {
+    with_game(|game| {
+        use horizon_client::chunk::Chunk;
+        use std::sync::Arc;
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let kind = game.res.mob_types()["minecraft:parrot"].clone();
+        let mut actor = Mob::new(9001, kind.clone(), Vec3::new(2.5, 65., 3.5), 0.);
+        let other = Mob::new(9002, kind, Vec3::new(2.5, 65., 5.5), 0.);
+        let snapshot = [crate::game::creatures::seen(&other, None, game.items())];
+        let mut world = game.mob_world_base(&snapshot);
+        world.goal_host = Some(game);
+        let mut cx = GoalCx {
+            m: &mut actor,
+            w: &world,
+            host: game,
+            blows: None,
+        };
+        let own = cx.mob_handle();
+        let target = [7, 65, 3];
+        let path = own.find_path(&cx, target, 0).unwrap().unwrap();
+        assert!(path.can_reach);
+        assert_eq!(own.current_path(&cx), Ok(None));
+        cx.move_to_path(path.nodes.clone(), 1.).unwrap();
+        assert_eq!(own.current_path(&cx), Ok(Some(path)));
+        let seen = MobRef::new(cx.lookup_entity(9002).unwrap());
+        assert_eq!(
+            seen.current_path(&cx),
+            Err(mod_api::PathQueryError::Unavailable)
+        );
+        assert_eq!(
+            seen.find_path(&cx, target, 0),
+            Err(mod_api::PathQueryError::Unavailable)
+        );
+    });
+}
+
 /// A goal reads how far its own creeper and another one have swollen, as the game does.
 #[test]
 #[ignore = "daily"]

@@ -129,6 +129,8 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "living_bed_orientation",
     "mob_goals",
     "mob_target_goals",
+    "mob_find_path",
+    "mob_current_path",
     "mob_is_done",
     "mob_navigation_speed",
     "mob_pathfinding_malus",

@@ -828,6 +828,7 @@ impl<'a> NavigationLoan<'a> {
         let body = vehicle.path_mob(catalog, difficulty);
         std::mem::swap(&mut rider.ai.nav, &mut vehicle.ai.nav);
         rider.ai.navigation_redirect = Some(Box::new(super::nav::Redirect {
+            vehicle: vehicle.id,
             own: std::mem::take(&mut vehicle.ai.nav),
             body,
             follow_range: vehicle.attrs.follow_range as f32,

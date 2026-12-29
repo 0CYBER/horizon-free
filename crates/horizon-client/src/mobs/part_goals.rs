@@ -58,6 +58,9 @@ pub trait GoalHost {
     fn living_entity_in_any_dimension(&self, id: u32) -> Option<mod_api::EntityRef>;
     /// Resolve a living entity by UUID in the current level or any parked server level.
     fn living_entity_by_uuid_in_any_dimension(&self, uuid: [i32; 4]) -> Option<mod_api::EntityRef>;
+    /// Reserve a search from the same server-wide allowance that resident
+    /// mob handles use, even while the mob list is lent to a goal.
+    fn reserve_path_search(&self) -> bool;
     /// Read a lent mob's current target with the game's target validation.
     fn mob_target(
         &self,

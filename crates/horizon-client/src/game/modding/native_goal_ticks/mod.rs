@@ -714,6 +714,10 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         self.native_lifecycle.epoch()
     }
 
+    fn reserve_path_search(&self) -> bool {
+        self.native_lifecycle.reserve_path_search()
+    }
+
     fn last_hurt_mob_record(&self, living: LivingRef) -> Option<(u32, i32)> {
         self.native_last_hurt_mob(living)
     }

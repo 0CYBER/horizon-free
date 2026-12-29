@@ -1,6 +1,7 @@
 //! Navigation helpers for native mod mob handles.
 use super::{Game, commands::Target};
-use mod_api::{MobRef, MoveToPathError, PathType};
+use horizon_client::mobs::{Mob, MobWorld, part_goals::GoalHost, path::Path};
+use mod_api::{MobPath, MobRef, MoveToPathError, PathNode, PathQueryError, PathType};
 
 /// The numbers a mod hands a mob's navigation (`moveTo(x, y, z, speed)`): a
 /// finite speed, and finite coordinates small enough for the pathfinder's
@@ -57,7 +58,76 @@ pub(super) fn supplied_path_refusal(followed: bool) -> Result<(), MoveToPathErro
     }
 }
 
+/// Keep the entire node list and cursor separate. A finished path remains
+/// readable until the navigation drops it. Mods can also supply arbitrarily
+/// long paths, so bound the copy before allocating a native or wire answer.
+pub(super) fn path_snapshot(path: Option<&Path>) -> Result<Option<MobPath>, PathQueryError> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    if path.nodes.len() > 32_768 {
+        return Err(PathQueryError::TooLong);
+    }
+    let nodes = path
+        .nodes
+        .iter()
+        .map(|n| PathNode::new([n.x, n.y, n.z].map(f64::from)))
+        .collect();
+    Ok(Some(MobPath::new(
+        nodes,
+        path.next,
+        path.target,
+        path.reached,
+    )))
+}
+
+pub(super) fn find_path(
+    host: &dyn GoalHost,
+    mob: &Mob,
+    world: &MobWorld<'_>,
+    target: [i32; 3],
+    reach: i32,
+) -> Result<Option<MobPath>, PathQueryError> {
+    if reach < 0 || !super::native_entity_moves::in_bounds(target.map(f64::from)) {
+        return Err(PathQueryError::InvalidTarget);
+    }
+    if !host.reserve_path_search() {
+        return Err(PathQueryError::SearchLimit);
+    }
+    path_snapshot(mob.preview_path_to(world, target, reach).as_ref())
+}
+
 impl Game<'_> {
+    fn navigation_mob(&self, mob: MobRef) -> Result<&Mob, PathQueryError> {
+        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
+            return Err(PathQueryError::Unavailable);
+        };
+        self.mobs
+            .iter()
+            .find(|m| m.id == id && !m.removed)
+            .ok_or(PathQueryError::Unavailable)
+    }
+
+    pub(super) fn mob_find_path(
+        &self,
+        mob: MobRef,
+        target: [i32; 3],
+        reach: i32,
+    ) -> Result<Option<MobPath>, PathQueryError> {
+        let mob = self.navigation_mob(mob)?;
+        find_path(
+            self,
+            mob,
+            &self.mob_world_base_without_teams(&[]),
+            target,
+            reach,
+        )
+    }
+
+    pub(super) fn mob_current_path(&self, mob: MobRef) -> Result<Option<MobPath>, PathQueryError> {
+        path_snapshot(self.navigation_mob(mob)?.ai.nav.path.as_ref())
+    }
+
     /// `PathNavigation.moveTo(x, y, z, speed)`: true if a path was started.
     /// Refuses a stale or unavailable mob, a client, non-finite arguments,
     /// and coordinates too large for safe block arithmetic. As in vanilla,
@@ -88,9 +158,9 @@ impl Game<'_> {
     /// `PathNavigation.moveTo(Path, speed)`: follow a path the mod computed.
     /// Each node is floored to its block, classified by the engine on submit
     /// (the classification never filters the path), trimmed as every `moveTo`
-    /// trims, and followed as given. A supplied path keeps no recompute
-    /// target, so a block change on it or the stuck check drops it without a
-    /// search. Only non-finite coordinates and speeds are refused; the node
+    /// trims, and followed as given. The navigation keeps its last recompute
+    /// target, if any. Neither a preview nor a supplied path sets that target.
+    /// Only non-finite coordinates and speeds are refused. The node
     /// count is unbounded, unloaded or out-of-world nodes are neither refused
     /// nor clamped, and an extreme finite node is classified and followed with
     /// saturating block arithmetic. `Unavailable` for a stale or unavailable
@@ -287,6 +357,10 @@ impl Game<'_> {
             .is_some()
     }
 }
+
+#[cfg(test)]
+#[path = "native_mob_navigation/path_query_tests.rs"]
+mod path_query_tests;
 
 #[cfg(test)]
 mod tests {

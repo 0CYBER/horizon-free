@@ -195,6 +195,61 @@ impl PathNode {
     }
 }
 
+/// A snapshot of a mob's navigation path. A path can end short of its target.
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct MobPath {
+    /// All nodes in walking order, including ones already passed. Coordinates
+    /// are block positions, before applying the follower's width offset.
+    pub nodes: Vec<PathNode>,
+    /// Index of the next node. At or beyond the node count the path is done.
+    pub next: usize,
+    /// The search target after navigation adjusts it, or the end of a supplied path.
+    pub target: [i32; 3],
+    /// `Path.canReach()`. The search reached the requested Manhattan range.
+    /// A supplied path counts as reachable by construction. This flag does
+    /// not predict whether the mob will finish walking the path.
+    pub can_reach: bool,
+}
+
+impl MobPath {
+    /// A snapshot of a path with its current progress and original search result.
+    pub fn new(nodes: Vec<PathNode>, next: usize, target: [i32; 3], can_reach: bool) -> Self {
+        Self {
+            nodes,
+            next,
+            target,
+            can_reach,
+        }
+    }
+}
+
+/// Why a server could not answer a mob path query. An absent path is `Ok(None)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum PathQueryError {
+    /// No live mob with a navigation in this server level and phase.
+    Unavailable,
+    /// The target is outside spawnable bounds or the requested reach is negative.
+    InvalidTarget,
+    /// The server has spent this tick's allowance of 16 mod searches.
+    SearchLimit,
+    /// The current path has more than 32,768 nodes. No partial snapshot is returned.
+    TooLong,
+}
+
+impl crate::NoBackend for PathQueryError {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+
+impl crate::AccessRefusal for PathQueryError {
+    fn access_refused() -> Self {
+        Self::Unavailable
+    }
+}
+
 /// `Pose`: the stance a living entity's box follows (`Entity.setPose`),
 /// vanilla 26.3's set. A species' own box reads its state where its
 /// `getDefaultDimensions` does; a stance a species never takes answers its

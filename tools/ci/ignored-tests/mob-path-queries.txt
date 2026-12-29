@@ -1,0 +1,5 @@
+horizon-client game::native_goal_ticks::live_read_tests::goal_can_plan_for_its_own_mob_but_not_for_a_snapshot lib daily resources
+horizon-client game::native_mob_navigation::path_query_tests::preview_does_not_consume_a_flying_mobs_random_start_draws lib daily resources
+horizon-client game::native_mob_navigation::path_query_tests::preview_is_a_fresh_search_and_does_not_redirect_a_walk lib daily resources
+horizon-client game::native_mob_navigation::path_query_tests::search_limit_is_shared_and_resets_at_server_tick_start lib daily resources
+horizon-client game::native_mob_navigation::path_query_tests::unavailable_navigation_is_distinct_from_an_idle_mob lib daily resources

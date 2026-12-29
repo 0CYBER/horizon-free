@@ -2,7 +2,8 @@
 //! A paused pass
 //! observes nothing; a frozen world reports `world_running: false` except during a step.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use super::{
     Game,
@@ -65,6 +66,9 @@ impl OpenAttempt {
 pub(super) struct NativeLifecycle {
     attempt: Option<OpenAttempt>,
     read_scope: bool,
+    /// Searches by mods in this server tick. The global and region games
+    /// share one counter, independent of dimension changes and world time.
+    path_searches: Arc<AtomicU8>,
     /// The server owns its service scope. Regions only borrow it.
     pub(super) services: mod_api::__private::ServerServices,
     /// The mods' delayed tasks (`schedule_task`): dropped whenever a world opens or closes.
@@ -98,6 +102,16 @@ pub(super) struct NativeLifecycle {
 }
 
 impl NativeLifecycle {
+    /// Claim one search before entering the pathfinder, including for a
+    /// search that finds nothing. No other state travels with the count.
+    pub(super) fn reserve_path_search(&self) -> bool {
+        self.path_searches
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                if n < 16 { Some(n + 1) } else { None }
+            })
+            .is_ok()
+    }
+
     /// Only the outer server callbacks run between passes. In particular a
     /// command or interaction fired *by* a tick callback is not a boundary.
     pub(in crate::game) fn at_exchange_boundary(&self) -> bool {
@@ -129,6 +143,7 @@ impl NativeLifecycle {
             tick_open: false,
             ..a
         });
+        self.path_searches = from.path_searches.clone();
         self.services = from.services.for_region();
         self.tasks = from.tasks.clone();
         self.http = from.http.clone();
@@ -139,6 +154,7 @@ impl NativeLifecycle {
     /// The open starts: a fresh process-wide epoch, never reused.
     pub(super) fn begin_open(&mut self, authority: Authority) {
         let epoch = fresh_epoch().get();
+        self.path_searches = Arc::default();
         self.tasks.clear();
         self.http.clear();
         self.client_http.clear();
@@ -223,6 +239,7 @@ impl NativeLifecycle {
             return None;
         }
         attempt.ticks += 1;
+        self.path_searches.store(0, Ordering::Relaxed);
         // "Now" for the mods' delayed tasks moves before any hook of this tick runs.
         self.tasks.begin_tick();
         self.tasks.drop_unheld();
