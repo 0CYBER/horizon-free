@@ -6,7 +6,9 @@ offline, creative so the bots can fly), waits for `Done`, lets `horizon-bots` jo
 then measures for a while:
 
 - MSPT (average, P50, P95, P99) from each server's own `/tick query`, asked every 5 seconds on the console:
-  with regions on, these times cover only the global server thread (see region_windows for worker timings).
+  weighted by game ticks since the preceding query (or measurement start). These are rolling summaries,
+  so windows can overlap and the percentile means are not pooled percentiles. With regions on,
+  these times cover only the global server thread (see region_windows for worker timings).
 - RSS and CPU of the server's whole process tree, once a second; on Linux also its anonymous memory, peak RSS and
   job pool workers (threads named `horizon-worker-*`: how many, and their CPU over the window), Horizon's own memory
   report (`memory` on the engine's control endpoint) and the resident part of the guest-sized thread stacks at the end
@@ -93,8 +95,10 @@ import urllib.request
 import zipfile
 
 try:
+    from .bench import parse_gametime
     from . import lab, runtime, test_rust_parity as base, world_players
 except ImportError:
+    from bench import parse_gametime
     import lab
     import runtime
     import test_rust_parity as base
@@ -640,16 +644,79 @@ def tick_query(server):
     return result
 
 
+class TickSampler:
+    """Pair each rolling tick query with a game clock reading. Sample: 100 is the ring size."""
+
+    def __init__(self, server):
+        self.server = server
+        self.start = server.count()
+        server.console('time query gametime')
+        self.pending = None
+        self.samples = []
+        self.marker = None
+        self.timeouts = 0
+
+    def begin(self):
+        if self.start is not None:
+            self.previous = parse_gametime(self.server.since(self.start))
+            self.start = None
+        self.clock_start = self.server.count()
+        if self.marker:
+            self.server.console('say ' + self.marker)
+        self.server.console('time query gametime')
+        self.pending = tick_query_start(self.server)
+
+    def poll(self):
+        # After a timeout, wait for a unique console marker before accepting either
+        # reply. The previous clock and timing lines can still be queued together.
+        if self.marker:
+            for i, line in enumerate(self.server.since(self.clock_start)):
+                if self.marker in line:
+                    self.clock_start += i + 1
+                    self.pending['from'] = self.clock_start
+                    break
+            else:
+                if time.monotonic() >= self.pending['deadline']:
+                    self.finish_timeout(None)
+                return
+            self.marker = None
+        sample, done = tick_query_poll(self.server, self.pending)
+        if not done:
+            return
+        # A delayed baseline or timed-out reply may precede this query’s own reading.
+        current = parse_gametime(reversed(self.server.since(self.clock_start)))
+        if sample is None:
+            self.finish_timeout(current)
+            return
+        sample['ticks'] = current - self.previous if current is not None and self.previous is not None else None
+        self.samples.append(sample)
+        self.previous = current
+        self.pending = None
+
+    def finish_timeout(self, current):
+        self.timeouts += 1
+        self.marker = f'BENCHSYNC{self.timeouts}X'
+        # Even a timed-out query ends an interval. Never bridge a missing clock reading.
+        self.previous = current
+        self.pending = None
+
+
 def tick_report(ticks, regions_on):
-    mspt = {k: round(statistics.fmean(t[k] for t in ticks), 2) if ticks else None
-            for k in ('average', 'p50', 'p95', 'p99')}
+    # Keep the ordinary query mean for servers without game-time readings. Once counts
+    # are available, only intervals with positive progress contribute to the means.
+    counted = any(t.get('ticks') is not None for t in ticks)
+    rows = [t for t in ticks if not counted or (t.get('ticks') or 0) > 0]
+    weights = [t['ticks'] for t in rows] if counted else None
+    means = {k: statistics.fmean((t[k] for t in rows), weights) if rows else None
+             for k in ('average', 'p50', 'p95', 'p99')}
+    mspt = {k: round(v, 2) if v is not None else None for k, v in means.items()}
     report = {'mspt': mspt, 'mspt_worst_p99': max((t['p99'] for t in ticks), default=None)}
     if regions_on:
         report['mspt_scope'] = 'global_server_thread'
         report['tps_unavailable_reason'] = 'Region TPS is unavailable because tick query samples only the global server thread.'
     else:
         # /tick query reports times, so estimate 20 TPS while the average fits in 50 ms.
-        average = statistics.fmean(t['average'] for t in ticks) if ticks else None
+        average = means['average']
         report['tps'] = round(min(20.0, 1000 / max(average, 1e-9)), 2) if average is not None else None
     return report
 
@@ -1284,7 +1351,8 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
         measure_start = time.time()
         measure_lines = server.count()
         bot_start = len(bot_lines)
-        rss, ticks, details = [], [], []
+        rss, details = [], []
+        sampler = TickSampler(server)
         _, last_cpu = tree_usage(server.process.pid)
         last_time = time.time()
         first_cpu, first_time = last_cpu, last_time
@@ -1298,11 +1366,10 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
         # A `tick query` in flight, polled like the save: waiting it out blocked
         # the loop for up to five seconds, stalling both the sampler and the
         # save poll.
-        pending_query = None
         while time.time() - measure_start < args.seconds:
             # Poll pending work finely instead of waiting it out, so the
             # one-second resource sampler keeps running through it.
-            time.sleep(0.05 if pending_save or pending_query else 1)
+            time.sleep(0.05 if pending_save or sampler.pending else 1)
             now = time.time()
             if now >= next_sample:
                 r, c = tree_usage(server.process.pid)
@@ -1331,14 +1398,10 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
                 begin = server.count()
                 server.console('save-all flush')
                 pending_save = (started, started + 60, begin)
-            if pending_query is not None:
-                t, done = tick_query_poll(server, pending_query)
-                if done:
-                    if t is not None:
-                        ticks.append(t)
-                    pending_query = None
+            if sampler.pending is not None:
+                sampler.poll()
             elif now >= next_query:
-                pending_query = tick_query_start(server)
+                sampler.begin()
                 next_query = now + 5
         bot_end = len(bot_lines)
         # Freeze the log before memory queries, disconnects and optional linger.
@@ -1412,7 +1475,7 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
         for b in per_bot:
             by_behaviour.setdefault(b['behaviour'], []).append(b)
         result.update({
-            **tick_report(ticks, args.regions_on),
+            **tick_report(sampler.samples, args.regions_on),
             'rss_mb': {'mean': mean([r / 1e6 for r in rss]), 'max': round(max(rss) / 1e6, 1) if rss else None},
             # Total CPU time over total elapsed time, so samples spanning a
             # pending save (or a tick query) weigh by their span, not equally.
@@ -1458,7 +1521,7 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
             # From the bot's first packet to its spawn position, in ms.
             'join_ms': summary.get('join_time'),
             'bots_failed': [b for b in summary.get('per_bot', []) if b.get('error')],
-            'tick_queries': len(ticks),
+            'tick_queries': len(sampler.samples),
             **({'save_all_seconds': saves} if args.save_every else {}),
             **save_stats(server.since(0)),
         })
