@@ -7458,6 +7458,17 @@ impl Renderer {
     /// This renderer's output as applied, with what its destination offers and reports.
     pub fn output(&self) -> output::EffectiveOutput {
         output::EffectiveOutput {
+            cacheable_shadows: self.executor.is_some_and(|c| c.shadow_keepable)
+                || self
+                    .pack_post
+                    .as_ref()
+                    .and_then(|(_, post)| post.as_ref())
+                    .is_some_and(pack_post::PackPost::can_cache_shadows),
+            // A chain resolve copies TAA history without the sharpening pass.
+            pack_sharpens: self
+                .executor
+                .is_some_and(|c| c.engine_resolve && c.engine_upscale),
+            no_gpu_timer: self.gpu_timer.is_none(),
             msaa: self.msaa_offered(),
             api: self.active_backend(),
             ..self.output_with_rays()

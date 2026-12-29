@@ -32,6 +32,7 @@ impl OptionsUi {
     pub(super) fn shell_mut(&mut self) -> Option<&mut dyn shell::Hosted> {
         self.graphics.screen.output = self.output;
         self.shader.screen.rays = self.output.rays;
+        self.shader.screen.cacheable_shadows = self.output.cacheable_shadows;
         self.extras.screen.glyphs = self.pad_glyphs;
         self.added.screen.glyphs = self.pad_glyphs;
         self.pvp.screen.in_world = self.in_world;

@@ -1,9 +1,14 @@
 # Horizon extras
 
 Optional conveniences built into the client: fullbright, dynamic lights, your own name tag, hiding block-break particles, auto-reconnect,
-Mouse Tweaks-style inventory controls, inventory sorting, a smooth chat and a music page. **Every one is off by default**: a fresh
-install looks and behaves exactly like vanilla 26.4.1, and turning an extra off
-again restores vanilla's behaviour completely.
+Mouse Tweaks-style inventory controls, inventory sorting, a smooth chat and a music page.
+
+Most extras start off. Chat message indicators are on, and a resource pack that replaces the vanilla
+splashes also replaces modded splashes. Better Grass follows the resource pack by default.
+
+Some options start on but only apply when you use their feature. These include smooth zoom,
+zoom sensitivity adjustment, LOD zoom detail, clicks per second under keystrokes, splitscreen
+player names, Mouse Tweaks wheel controls, hitbox eye and view lines, and HUD backgrounds and text shadows.
 
 ## Where they live
 

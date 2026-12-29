@@ -217,6 +217,8 @@ pub struct Refused {
 pub struct Capabilities {
     /// It draws a shadow map from the engine's shadow lists ([`ShadowView`]).
     pub shadow: bool,
+    /// Its shadow map can be reused between frames.
+    pub shadow_keepable: bool,
     /// Entities cast into that shadow map (`[shadow] entities_option`): they then draw no
     /// round shadow of vanilla's.
     pub entity_shadow: bool,

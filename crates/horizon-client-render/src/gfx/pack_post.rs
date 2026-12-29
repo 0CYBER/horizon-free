@@ -6530,7 +6530,11 @@ impl PackPost {
         }
     }
 
-    /// The accepted shadow-cache eligibility conditions, shared with frame initialization.
+    /// Fixed pack requirements, independent of this frame's entities and cache key.
+    pub(super) fn can_cache_shadows(&self) -> bool {
+        self.shadow_cache_eligible && self.images.is_empty() && self.shadow_targets.is_some()
+    }
+
     fn shadow_cache_hit(&self, key: &ShadowCacheKey) -> bool {
         // Entity vertices are interpolated each frame, so their shadows cannot be reused.
         let has_shadow_entities = self
@@ -6538,11 +6542,9 @@ impl PackPost {
             .as_ref()
             .is_some_and(|entities| entities.geometry.draws.iter().any(|draw| draw.shadow));
         // Custom images are cleared each frame before the shadow pass writes them.
-        self.shadow_cache_eligible
+        self.can_cache_shadows()
             && !has_shadow_entities
-            && self.images.is_empty()
             && self.shadow_cache.key.as_ref() == Some(key)
-            && self.shadow_targets.is_some()
     }
 
     /// The shadow pass (2.1, passes 2 and 3): the shadow buffers cleared, then the `shadowcomp`

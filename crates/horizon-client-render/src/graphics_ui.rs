@@ -552,7 +552,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::LodDiskCache,
                             None,
-                            "Disk space per dimension for distant terrain, from the next world load.",
+                            "Disk limit per dimension in your own worlds. Applies on the next world load.",
                         ),
                     ],
                 ),
@@ -1597,6 +1597,40 @@ impl Item {
     fn available(self) -> bool {
         !matches!(self, Item::Vanilla(o) if !o.available())
     }
+    /// The player can still change this choice even when it has no effect.
+    fn inactive(self, s: &Settings, out: &EffectiveOutput) -> Option<&'static str> {
+        match self {
+            Item::Horizon(H::DynamicResolution | H::TargetFps) if out.no_gpu_timer => {
+                Some("Requires a GPU and graphics API with timing support.")
+            }
+            Item::Horizon(H::DynamicResolution | H::TargetFps)
+                if s.horizon.resolution_scale >= 100 =>
+            {
+                Some("Set Resolution Scale below 100%.")
+            }
+            Item::Horizon(H::TargetFps) if !s.horizon.dynamic_resolution => {
+                Some("Turn on Dynamic Resolution.")
+            }
+            Item::Horizon(H::UpscalingSharpness) if out.pack_lights && !out.pack_sharpens => {
+                Some("Turn off shaders or use a pack that allows sharpening.")
+            }
+            Item::Horizon(H::UpscalingSharpness) if !s.horizon.taa => {
+                Some("Set Anti-aliasing to TAA, then choose an Upscaling mode.")
+            }
+            Item::Horizon(H::UpscalingSharpness) if s.horizon.upscaling == Upscaling::Native => {
+                Some("Choose an Upscaling mode other than Native.")
+            }
+            Item::Horizon(H::FarDetail) | Item::Extra(crate::extras::Item::LodZoomDetail)
+                if s.horizon.lod_distance == 0 =>
+            {
+                Some("Turn up LOD Distance.")
+            }
+            Item::Horizon(H::ShadowCache) => {
+                crate::shader_ui::shadow_cache_reason(out.cacheable_shadows)
+            }
+            _ => None,
+        }
+    }
     /// Why a control can't be used now: HDR needs a device that draws its frame
     /// (`EffectiveOutput::hdr_frame_supported`), its saved mode waiting for one that can; its
     /// On requires an offered output, while Auto can also be chosen on a reporting SDR
@@ -1903,6 +1937,7 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
             .about(about)
             .cost(setting.cost)
             .blocked(blocked.map(lang::get))
+            .inactive(item.inactive(s, out))
     };
     if let Some(value) = default {
         row.default = Row {
@@ -2703,6 +2738,122 @@ mod tests {
             set_graphics_api(&mut s, GraphicsApi::Auto);
             assert!(super::row(setting, &s, &output).chosen.is_none());
         });
+    }
+
+    #[test]
+    fn inactive_video_switch_still_takes_focus_and_explains_itself() {
+        use crate::widgets;
+        let mut s = Settings::default();
+        s.horizon.dynamic_resolution = true;
+        let mut ui = ui();
+        let item = Item::Horizon(H::DynamicResolution);
+        row(&mut ui, &s, item);
+        let mut batch = HudBatch::scratch([1280, 720]);
+        let size = (batch.width, batch.height);
+        let at = ui.point_at(&s, size, item);
+        widgets::set_narrating(true);
+        widgets::begin_screen(|| widgets::ScreenInfo::new("video", "Video"));
+        ui.draw_test_frame(
+            &s,
+            &mut batch,
+            &crate::hud::test_atlas(),
+            at,
+            true,
+            None,
+            &mut |_, _| {},
+        );
+        widgets::end_frame(widgets::generation() + 1);
+        let narration = widgets::take_last_narration();
+        widgets::set_narrating(false);
+        let entry = narration
+            .items
+            .iter()
+            .find(|n| n.hovered == Some(true))
+            .unwrap();
+        let hint = entry.hint.as_deref().unwrap();
+        assert!(
+            hint.contains("Inactive") && hint.contains("below 100%"),
+            "{hint}"
+        );
+        assert!(widgets::last_targets().iter().any(|t| t.rect == entry.rect));
+        ui.click(&mut s, at, size, false, false, false);
+        assert!(!s.horizon.dynamic_resolution);
+        assert!(ui.tab_reaches(&s, SIZE, item));
+        focus_on(&mut ui, item);
+        key(&mut ui, &mut s, K::Enter);
+        assert!(s.horizon.dynamic_resolution);
+    }
+
+    #[test]
+    fn inactive_video_rows_can_be_edited_before_they_take_effect() {
+        let mut s = Settings::default();
+        s.horizon.dynamic_resolution = true;
+        s.horizon.shadow_cache = true;
+        let screen = GraphicsScreen::default();
+        let find = |s: &Settings, item| {
+            screen
+                .sheets(s)
+                .into_iter()
+                .flat_map(|sheet| sheet.groups)
+                .flat_map(|group| group.rows)
+                .find(|row| row.id == item)
+                .unwrap()
+        };
+        let dynamic = Item::Horizon(H::DynamicResolution);
+        let target = Item::Horizon(H::TargetFps);
+        let sharp = Item::Horizon(H::UpscalingSharpness);
+        let zoom = Item::Extra(crate::extras::Item::LodZoomDetail);
+        let shadow = Item::Horizon(H::ShadowCache);
+        for item in [
+            dynamic,
+            target,
+            sharp,
+            zoom,
+            shadow,
+            Item::Horizon(H::FarDetail),
+        ] {
+            let row = find(&s, item);
+            assert!(row.live && row.why.is_some(), "{item:?}");
+            if matches!(
+                item,
+                Item::Horizon(H::DynamicResolution | H::ShadowCache) | Item::Extra(_)
+            ) {
+                assert_eq!(row.value, Value::Switch(true));
+                assert!(row.tag.is_some());
+            }
+        }
+        assert!(find(&s, Item::Horizon(H::LodDiskCache)).why.is_none());
+        shadow.cycle(&mut s, false, FB, &NONE);
+        assert!(!s.horizon.shadow_cache);
+        target.set_slider(&mut s, 1.0, &NONE);
+        assert!(s.horizon.dynamic_resolution);
+        assert_eq!(s.horizon.target_fps, 240);
+        s.horizon.resolution_scale = 125;
+        assert!(find(&s, dynamic).why.is_some());
+        Item::Horizon(H::ResolutionScale).set_slider(&mut s, 0.0, &NONE);
+        assert!(find(&s, dynamic).why.is_none() && find(&s, target).why.is_none());
+        let mut untimed = NONE;
+        untimed.no_gpu_timer = true;
+        assert!(dynamic.inactive(&s, &untimed).is_some());
+        assert!(target.inactive(&s, &untimed).is_some());
+        dynamic.cycle(&mut s, false, FB, &NONE);
+        assert!(find(&s, target).why.is_some());
+        s.horizon.taa = true;
+        assert!(find(&s, sharp).why.is_some());
+        Item::Horizon(H::Upscaling).cycle(&mut s, false, FB, &NONE);
+        assert!(find(&s, sharp).why.is_none());
+        let mut pack = NONE.with_pack(true);
+        assert!(sharp.inactive(&s, &pack).is_some());
+        assert!(shadow.inactive(&s, &pack).is_some());
+        pack.pack_sharpens = true;
+        pack.cacheable_shadows = true;
+        assert!(sharp.inactive(&s, &pack).is_none());
+        assert!(shadow.inactive(&s, &pack).is_none());
+        assert!(shadow.inactive(&s, &pack.shown(false)).is_some());
+        Item::Horizon(H::LodDistance).set_slider(&mut s, 1.0, &NONE);
+        for item in [zoom, Item::Horizon(H::FarDetail)] {
+            assert!(find(&s, item).why.is_none());
+        }
     }
 
     /// The strip says what a row does, what its chosen value does where that differs, and why a
@@ -3523,7 +3674,11 @@ mod tests {
                                 let text = description(row.item, &s, &NONE, row.text);
                                 lang::get(text);
                                 lang::get(row.cost.label());
-                                if let Some(why) = row.item.blocked(&s, &NONE) {
+                                if let Some(why) = row
+                                    .item
+                                    .blocked(&s, &NONE)
+                                    .or_else(|| row.item.inactive(&s, &NONE))
+                                {
                                     lang::get(why);
                                 }
                                 if let Item::Horizon(h) = row.item {

@@ -1066,6 +1066,7 @@ impl NativePack {
         let chain_resolve = self.post.resolves_chain();
         Capabilities {
             shadow: self.shadow.is_some(),
+            shadow_keepable: self.frame.shadow_keepable,
             entity_shadow: self.shadow.as_ref().is_some_and(|s| s.entities),
             reflection: self.frame.reflects,
             reflection_full: self.frame.reflects && self.frame.reflection_full,

@@ -517,6 +517,7 @@ pub(crate) struct RowView<'a> {
     pub(crate) slider: Option<f32>,
     /// Can be used now.
     pub(crate) live: bool,
+    pub(crate) inactive: bool,
     pub(crate) hover: bool,
     pub(crate) focused: bool,
     /// Its slider is being dragged.
@@ -545,6 +546,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         switch,
         slider,
         live,
+        inactive,
         hover,
         focused,
         held,
@@ -601,7 +603,11 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
             crate::widgets::outlined_by(target, rect);
         }
     }
-    let color = if live { style::WHITE } else { style::muted() };
+    let color = if live && !inactive {
+        style::WHITE
+    } else {
+        style::muted()
+    };
     let ty = y + ((style::ROW - 8.0) / 2.0).floor();
     let lit = live && (hover || held);
     let left = rect[0] + style::INSET;
@@ -612,8 +618,6 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     } else {
         let value = value.unwrap_or_default();
         // A warning tag takes its room from the name, before the control.
-        let tag = tag.filter(|_| live);
-        let tag_w = tag.map_or(0.0, |tag| atlas.font.width(tag) + 6.0);
         // Where the control starts, and the value's text for a slider at rest.
         let start = match (switch, slider) {
             (Some(_), _) => right - style::CONTROL_H,
@@ -623,6 +627,11 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
                 None => right - style::value_w(atlas, value),
             },
         };
+        let tag = tag
+            .filter(|_| live)
+            .map(|t| style::fit(atlas, t, (start - left - 12.0) / 2.0));
+        let tag = tag.as_deref();
+        let tag_w = tag.map_or(0.0, |tag| atlas.font.width(tag) + 6.0);
         match (switch, slider) {
             (Some(on), _) => style::checkbox(batch, atlas, right, y, on, (lit, live)),
             (None, Some(position)) => {
@@ -1438,7 +1447,7 @@ pub(crate) struct Row<R> {
     pub(crate) chosen: Option<String>,
     /// Can be used now (a setting of a switch that is off can't).
     pub(crate) live: bool,
-    /// Why it can't be used now: shown in the strip, greyed, instead of what it does.
+    /// Why it is unavailable or has no effect. Only `live` controls input.
     pub(crate) why: Option<String>,
     /// What it costs, beside its name in the strip.
     pub(crate) cost: Option<style::Cost>,
@@ -1499,6 +1508,20 @@ impl<R> Row<R> {
     pub(crate) fn blocked(mut self, why: Option<String>) -> Self {
         self.live = why.is_none();
         self.why = why;
+        self
+    }
+    /// Explain an ineffective choice without disabling the control.
+    pub(crate) fn inactive(mut self, reason: Option<&str>) -> Self {
+        if let Some(reason) = reason {
+            let tag = lang::get("Inactive");
+            self.why = Some(crate::widgets::join_for_narration(&[
+                &tag,
+                &lang::get(reason),
+            ]));
+            if self.value == Value::Switch(true) {
+                self.tag = Some(tag);
+            }
+        }
         self
     }
     pub(crate) fn cost(mut self, cost: style::Cost) -> Self {
@@ -2533,6 +2556,9 @@ impl<S: Screen> Shell<S> {
     /// its shared one, else what the row does. A row's own `chosen` outranks the binding's note
     /// except while it waits, so a binding can say why it has no button (the radial opener).
     fn strip_text(&self, row: &Row<S::Row>) -> String {
+        if let Some(why) = &row.why {
+            return why.clone();
+        }
         let waits = self.waits(row);
         if let (Some(chosen), false) = (&row.chosen, waits) {
             return chosen.clone();
@@ -2633,6 +2659,7 @@ impl<S: Screen> Shell<S> {
                 _ => None,
             },
             live: row.live,
+            inactive: row.why.is_some(),
             hover,
             focused,
             held,
@@ -2670,7 +2697,7 @@ impl<S: Screen> Shell<S> {
         let left = x + DOCK_INSET;
         let top = y + DOCK_NAME_Y;
         let row = described.map(|i| &view.rows[i]);
-        let why = row.and_then(|row| row.why.as_deref().filter(|_| !row.live));
+        let why = row.and_then(|row| row.why.as_deref());
         // What the choice under the pointer does, else what the row does.
         let said = row.map(|row| choice.map_or_else(|| self.strip_text(row), str::to_owned));
         let (name, about, warning) = match (row, &said) {
