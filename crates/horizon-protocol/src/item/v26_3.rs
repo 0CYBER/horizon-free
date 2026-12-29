@@ -192,15 +192,15 @@ fn holder_set(r: &mut Reader, w: &mut Writer, map: impl Fn(i32) -> i32) -> Resul
             w.string(&r.string(32767)?);
         }
         n => {
-            let count =
-                usize::try_from(n - 1).map_err(|_| Error::new("negative holder set size"))?;
+            let count = usize::try_from(n).map_err(|_| Error::new("negative holder set size"))? - 1;
             if count > r.remaining() {
                 return Err(Error::new("holder set past the end"));
             }
-            let mut kept = Vec::with_capacity(count);
+            let mut kept = r.vec_for(count)?;
             for _ in 0..count {
                 let id = map(r.varint()?);
                 if id >= 0 {
+                    Reader::grow_charged(&mut kept, count);
                     kept.push(id);
                 }
             }
@@ -238,15 +238,29 @@ fn typed_data(kind: i32, r: &mut Reader, w: &mut Writer) -> Result<()> {
     Ok(())
 }
 
+/// The outer vector is already charged. Keeping a translated entry also
+/// keeps its spare capacity until the collection is written out.
+fn keep_entry(
+    r: &mut Reader,
+    entries: &mut Vec<Vec<u8>>,
+    count: usize,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    r.charge(bytes.capacity())?;
+    Reader::grow_charged(entries, count);
+    entries.push(bytes);
+    Ok(())
+}
+
 fn bees(r: &mut Reader, w: &mut Writer) -> Result<()> {
     let n = r.count(r.remaining())?;
-    let mut occupants = Vec::with_capacity(n);
+    let mut occupants = r.vec_for(n)?;
     for _ in 0..n {
         let mut occupant = Writer::new();
         typed_data(component::ENTITY_DATA, r, &mut occupant)?;
         occupant.varint(r.varint()?);
         occupant.varint(r.varint()?);
-        occupants.push(occupant.data);
+        keep_entry(r, &mut occupants, n, occupant.data)?;
     }
     w.varint(occupants.len() as i32);
     for occupant in occupants {
@@ -368,7 +382,7 @@ fn block_set(r: &mut Reader, w: &mut Writer) -> Result<()> {
 
 fn block_predicates(r: &mut Reader, w: &mut Writer) -> Result<()> {
     let n = r.count(r.remaining())?;
-    let mut predicates = Vec::with_capacity(n);
+    let mut predicates = r.vec_for(n)?;
     for _ in 0..n {
         let mut predicate = Writer::new();
         if r.bool()? {
@@ -379,7 +393,7 @@ fn block_predicates(r: &mut Reader, w: &mut Writer) -> Result<()> {
         }
         block_properties_and_nbt(r, &mut predicate)?;
         let exact_count = r.count(r.remaining())?;
-        let mut exact = Vec::with_capacity(exact_count);
+        let mut exact = r.vec_for(exact_count)?;
         let up = ids::reading_older();
         for _ in 0..exact_count {
             if up {
@@ -389,7 +403,7 @@ fn block_predicates(r: &mut Reader, w: &mut Writer) -> Result<()> {
                     // Typed values may still have the older wire layout in the input slice.
                     let _pinned = ids::pinned();
                     value.write(kind, &mut component);
-                    exact.push(component.data);
+                    keep_entry(r, &mut exact, exact_count, component.data)?;
                 }
             } else {
                 let raw = r.varint()?;
@@ -410,7 +424,7 @@ fn block_predicates(r: &mut Reader, w: &mut Writer) -> Result<()> {
                         converted.as_deref(),
                         &mut component,
                     );
-                    exact.push(component.data);
+                    keep_entry(r, &mut exact, exact_count, component.data)?;
                 }
             }
         }
@@ -444,7 +458,7 @@ fn block_predicates(r: &mut Reader, w: &mut Writer) -> Result<()> {
         }
         predicate.varint(kept);
         predicate.bytes(&partials.data);
-        predicates.push(predicate.data);
+        keep_entry(r, &mut predicates, n, predicate.data)?;
     }
     w.varint(predicates.len() as i32);
     for predicate in predicates {
@@ -563,12 +577,12 @@ fn consume_effect(r: &mut Reader, w: &mut Writer) -> Result<()> {
         0 => {
             w.varint(0);
             let n = r.count(r.remaining())?;
-            let mut effects = Vec::with_capacity(n);
+            let mut effects = r.vec_for(n)?;
             for _ in 0..n {
                 let mut effect = Writer::new();
                 mob_effect(r, &mut effect)?;
                 if !effect.data.is_empty() {
-                    effects.push(effect.data);
+                    keep_entry(r, &mut effects, n, effect.data)?;
                 }
             }
             w.varint(effects.len() as i32);
@@ -597,7 +611,7 @@ fn consume_effect(r: &mut Reader, w: &mut Writer) -> Result<()> {
 }
 
 fn mob_effect(r: &mut Reader, w: &mut Writer) -> Result<()> {
-    let id = map_effect(r.varint()?)?;
+    let id = map_effect(r.varint()?);
     if id >= 0 {
         w.varint(id);
         effect_details(r, w)?;
@@ -624,41 +638,17 @@ fn effect_details(r: &mut Reader, w: &mut Writer) -> Result<()> {
 }
 
 fn effect_set(r: &mut Reader, w: &mut Writer) -> Result<()> {
-    match r.varint()? {
-        0 => {
-            w.varint(0);
-            w.string(&r.string(32767)?);
-        }
-        n => {
-            let count =
-                usize::try_from(n - 1).map_err(|_| Error::new("negative holder set size"))?;
-            if count > r.remaining() {
-                return Err(Error::new("holder set past the end"));
-            }
-            let mut kept = Vec::with_capacity(count);
-            for _ in 0..count {
-                let id = map_effect(r.varint()?)?;
-                if id >= 0 {
-                    kept.push(id);
-                }
-            }
-            w.varint(kept.len() as i32 + 1);
-            for id in kept {
-                w.varint(id);
-            }
-        }
-    }
-    Ok(())
+    holder_set(r, w, map_effect)
 }
 
-fn map_effect(id: i32) -> Result<i32> {
+fn map_effect(id: i32) -> i32 {
     let Some((ids, way)) = ids::active() else {
-        return Ok(id);
+        return id;
     };
-    Ok(match way {
+    match way {
         ids::Way::Up => ids.mob_effect.up(id).unwrap_or(-1),
         ids::Way::Down => ids.mob_effect.down(id).unwrap_or(-1),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -797,6 +787,60 @@ mod tests {
         expected.varint(0);
         expected.varint(0);
         assert_eq!(w.data, expected.data);
+    }
+
+    #[test]
+    fn translated_collections_share_the_packet_heap_budget() {
+        let _up = ids::renumbering(ServerVersion::V26_3.ids().unwrap(), ids::Way::Up);
+        for (kind, old, left) in [
+            (component::REPAIRABLE, "02fa07", 0),      // one holder
+            (component::BEES, "01650a000305", 0),      // one occupant
+            (component::CAN_BREAK, "010000000000", 0), // one predicate
+            // Room for the outer predicate and its bytes, but not a second list.
+            (
+                component::CAN_BREAK,
+                "010000000112000000",
+                size_of::<Vec<u8>>() + 10,
+            ),
+            // Apply one mob effect, then a separate case removing one effect by id.
+            (
+                component::DEATH_PROTECTION,
+                "010001010000000000003f800000",
+                0,
+            ),
+            (component::DEATH_PROTECTION, "01010201", 0),
+        ] {
+            let data = bytes(old);
+            let mut fresh = Reader::new(&data);
+            assert!(read(kind, &mut fresh).unwrap().is_some(), "{old}");
+            assert_eq!(fresh.remaining(), 0, "{old}");
+            let mut spent = Reader::new(&data);
+            spent.charge(crate::buf::MAX_PACKET_HEAP - left).unwrap();
+            assert!(read(kind, &mut spent).is_err(), "{old}");
+        }
+    }
+
+    #[test]
+    fn a_retained_entry_must_fit_including_its_spare_capacity() {
+        let mut reader = Reader::new(&[]);
+        let mut entries = reader.vec_for(1).unwrap();
+        reader
+            .charge(crate::buf::MAX_PACKET_HEAP - size_of::<Vec<u8>>() - 16)
+            .unwrap();
+        let mut entry = Vec::with_capacity(64);
+        entry.push(1);
+        assert!(keep_entry(&mut reader, &mut entries, 1, entry).is_err());
+        assert!(entries.is_empty());
+        keep_entry(&mut reader, &mut entries, 1, vec![1]).unwrap();
+        assert_eq!(entries, [vec![1]]);
+    }
+
+    #[test]
+    fn translated_holder_counts_reject_the_most_negative_varint() {
+        let _up = ids::renumbering(ServerVersion::V26_3.ids().unwrap(), ids::Way::Up);
+        let mut count = Writer::new();
+        count.varint(i32::MIN);
+        assert!(read(component::REPAIRABLE, &mut Reader::new(&count.data)).is_err());
     }
 
     #[test]
