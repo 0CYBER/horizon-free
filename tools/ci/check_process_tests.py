@@ -5,7 +5,8 @@ Fails naming every `#[test]` function that is not `#[ignore]`d and starts a proc
 function of the same file. A function starts one when its body:
 - runs a built `Command`: `.spawn()` (a thread's `spawn` takes its closure, so an empty one is a process's), or
   `.output()` / `.status()` in a file that names `Command` and a body that builds one (`Command`, `.arg(`, `.args(`,
-  `.env(`, `.current_dir(`, or construction through an explicit `std::process::Command` import alias). Other types also
+  `.env(`, `.current_dir(`, or construction through an explicit `std::process::Command` import or `type` alias, also
+  when a tuple, `match`, `if let`, `while let`, `let ... else` or `for` pattern binds what it built). Other types also
   have these methods, such as a status effect's `.status()`;
   A direct finish on an explicitly Command-typed parameter or a bare same-file Command-returning helper also counts;
 - calls a helper listed in tools/ci/process-spawns.txt (one file: a helper in another file or package that starts a
@@ -45,17 +46,20 @@ SPAWN = re.compile(r"\.\s*spawn\s*\(\s*\)")
 FINISH = re.compile(r"\.\s*(?:output|status)\s*\(\s*\)")
 BUILDS = re.compile(r"\bCommand\b|\.\s*(?:args?|env|current_dir)\s*\(")
 COMMAND = re.compile(r"\bCommand\b")
-COMMAND_ALIAS = re.compile(r"\bCommand\s+as\b")
 COMMAND_PATHS = frozenset({("std", "process", "Command"), ("tokio", "process", "Command"),
                            ("process", "Command")})
 IDENT = r"(?:r#)?[^\W\d]\w*"
+COMMAND_TYPE = r"(?:(?:(?:::\s*)?(?:std|tokio)\s*::\s*)?process\s*::\s*)?Command"
+COMMAND_ALIAS = re.compile(rf"\bCommand\s+as\b|\btype\s+{IDENT}\s*=\s*{COMMAND_TYPE}\s*;")
 SCOPE_EVENT = re.compile(
     rf"\buse\s+(?P<imports>[^;]+);|(?P<module>\bmod\s+{IDENT}\s*\{{)"
+    rf"|\btype\s+(?P<alias>{IDENT})\s*=\s*(?P<target>{COMMAND_TYPE}|{IDENT})\s*;"
     rf"|\b(?:struct|enum|union|trait|type|mod)\s+(?P<binding>{IDENT})|(?P<brace>[{{}}])"
 )
 RUST_TOKEN = re.compile(rf"{IDENT}|::|==|=>|[^\s]")
+WRAPPERS = {"Some", "Ok", "Err"}
+KEEPS_VALUE = {"as_mut", "as_ref", "iter", "iter_mut", "into_iter", "take", "unwrap", "expect"}
 COMMAND_METHODS = {"arg", "args", "env", "envs", "env_remove", "env_clear", "current_dir", "stdin", "stdout", "stderr"}
-COMMAND_TYPE = r"(?:(?:(?:std|tokio)\s*::\s*)?process\s*::\s*)?Command"
 SIGNATURE_TYPE = rf"(?:{COMMAND_TYPE}|{IDENT})"
 COMMAND_PARAM = re.compile(r"\s*(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*"
                            r"(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?" + "(" + SIGNATURE_TYPE + r")\s*")
@@ -204,20 +208,45 @@ def command_alias_scopes(source):
                for event in events if event["imports"]}
     names = {name for leaves in imports.values() for path, name in leaves
              if path in COMMAND_PATHS and name not in ("Command", "_")}
+    # `type D = C;` names whatever `C` does, so one alias can lead to the next.
+    aliases = [(event["alias"].removeprefix("r#"), event["target"].removeprefix("r#"))
+               for event in events if event["alias"]]
+    names |= {name for name, target in aliases if re.fullmatch(COMMAND_TYPE, target)}
+    while more := {name for name, target in aliases if target in names} - names:
+        names |= more
+    names.discard("Command")
     if not names:
         return names, None
+    # A bare `Command` is taken for a process's unless the file has another item of that name.
+    default = {"Command": not any((event["binding"] or event["alias"] or "").removeprefix("r#") == "Command"
+                                  for event in events)}
+
+    def lookup(frames, name):
+        """Whether `name` is a process's Command. An alias may stand before what it names, so its target is
+        looked up only here, where the alias stands and with every item of the file known."""
+        seen = set()
+        while True:
+            frame = next((frame for frame in reversed(frames) if name in frame), None)
+            if frame is None:
+                return default.get(name, False)
+            if isinstance(frame[name], bool):
+                return frame[name]
+            if (id(frame), name) in seen:
+                return False  # Aliases that name each other.
+            seen.add((id(frame), name))
+            frames, name = frame[name]
 
     frames = [({},)]
     offsets, scopes = [0], [frames[-1]]
     for event in events:
         if event["imports"]:
             frames[-1][-1].update((name, path in COMMAND_PATHS) for path, name in imports[event.start()]
-                                   if name in names)
+                                   if name in names or name == "Command")
             continue
-        if binding := event["binding"]:
-            name = binding.removeprefix("r#")
-            if name in names:
-                frames[-1][-1][name] = False
+        if binding := event["alias"] or event["binding"]:
+            name, target = binding.removeprefix("r#"), (event["target"] or "").removeprefix("r#")
+            if name in names or name == "Command":
+                frames[-1][-1][name] = (frames[-1], target) if target and "::" not in target else bool(target)
             continue
         if event["module"]:
             frames.append(({},))  # A child module has its own import namespace.
@@ -230,16 +259,20 @@ def command_alias_scopes(source):
 
     def resolves(offset, name):
         frames = scopes[bisect_right(offsets, offset) - 1]
-        return next((frame[name] for frame in reversed(frames) if name in frame), False)
+        return lookup(frames, name)
 
     return names, resolves
 
 
 def pattern_scopes(values, ends, size):
-    """Recognize lexical shadows in loops, conditional patterns, let-else and match arms.
+    """Recognize the names that loops, conditional patterns, tuple lets, let-else and match arms bind.
 
-    Only explicit pattern bindings are needed here; the checker does not infer a pattern
-    binding's type. Skip nested groups while locating the enclosing expression delimiters.
+    Each name comes with the expressions it can take its value from, as (start, stop) token
+    ranges: the checker does not infer a pattern binding's type, only whether one of them builds
+    a Command. A tuple, an array or `Some(..)` is matched part by part with an expression of the
+    same shape. Where the shapes can't be compared, a name takes the whole expression only if it
+    is the pattern's one name: which of several gets the Command isn't known. Skip nested groups
+    while locating the enclosing expression delimiters.
     """
     starts, stops, locals_after, pattern_lets = {}, {}, {}, set()
 
@@ -248,19 +281,71 @@ def pattern_scopes(values, ends, size):
             yield start
             start = ends.get(start, start + 1)
 
-    def bindings_in(start, stop):
-        return {values[i]: False for i in range(start, stop) if values[i].isidentifier()
-                and values[i] not in {"mut", "ref", "_", "true", "false"}
-                and values[i - 1] not in {"::", "."}
-                and values[i + 1] not in {"::", ":", "(", "{"}}
+    def elements(start, stop):
+        """The parts of a tuple or array that is all of start..stop, or None."""
+        while start < stop and values[start] in {"&", "mut"}:
+            start += 1
+        if start >= stop or values[start] not in {"(", "["} or ends.get(start) != stop:
+            return None
+        parts, begin = [], start + 1
+        for i in top_level(start + 1, stop - 1):
+            if values[i] == ",":
+                parts.append((begin, i))
+                begin = i + 1
+        return parts + [(begin, stop - 1)] if begin < stop - 1 else parts
 
-    def shadow(start, stop, visible_from, visible_to):
-        names = bindings_in(start, stop)
+    def wrapper(start, stop):
+        """`Some`, `Ok` or `Err` around all of start..stop, or None."""
+        named = values[start] in WRAPPERS and values[start + 1] == "(" and ends.get(start + 1) == stop
+        return values[start] if start < stop and named else None
+
+    def bindings_in(start, stop, sources):
+        """The names of a pattern, each with those of `sources` it can take its value from."""
+        found = {values[i]: [] for i in range(start, stop) if values[i].isidentifier()
+                 and values[i] not in {"mut", "ref", "_", "true", "false"}
+                 and values[i - 1] not in {"::", "."}
+                 and values[i + 1] not in {"::", ":", "(", "{"}}
+        if not found:
+            return found
+        around, pattern = wrapper(start, stop), elements(start, stop)
+        for source in sources:
+            other, built = wrapper(*source), elements(*source)
+            if around and other:
+                parts = [((start + 1, stop), (source[0] + 1, source[1]))] if around == other else []
+            elif pattern and built:
+                # `..` stands for the elements between those before and those after it.
+                rest = next((n for n, (at, _) in enumerate(pattern) if values[at] == values[at + 1] == "."), None)
+                if rest is None:
+                    parts = zip(pattern, built) if len(pattern) == len(built) else []
+                else:
+                    after = len(pattern) - rest - 1
+                    parts = [*zip(pattern[:rest], built), *zip(pattern[rest + 1:], built[len(built) - after:])]
+            else:
+                if len(found) == 1:
+                    next(iter(found.values())).append(source)
+                continue
+            for part, value in parts:
+                for name, ranges in bindings_in(*part, [value]).items():
+                    found[name] += ranges
+        return found
+
+    def shadow(start, stop, sources, visible_from, visible_to):
+        names = bindings_in(start, stop, sources)
         if names and visible_from < visible_to:
             starts.setdefault(visible_from, []).append(names)
             stops[visible_to] = stops.get(visible_to, 0) + 1
 
-    def arms(opening):
+    def items(start, stop):
+        """What a loop over start..stop goes through: the elements of an array or `vec!`, or else that expression."""
+        whole = (start, stop)
+        if values[stop - 4] == "." and values[stop - 3] in {"iter", "iter_mut", "into_iter"}:
+            stop -= 4
+        if values[start:start + 2] == ["vec", "!"]:
+            start += 2
+        found = elements(start, stop)
+        return [whole] if found is None else found
+
+    def arms(opening, source):
         stop = ends[opening] - 1
         # The direct tokens of a match body contain its arrows. Nested matches
         # are handled separately, not mistaken for arms of this match.
@@ -292,7 +377,7 @@ def pattern_scopes(values, ends, size):
                     # Block-valued arms can omit the comma.
                     break
             visible_to = direct[end] if end < len(direct) else stop
-            shadow(direct[arm], guard, guard if guard != direct[arrow] else direct[value], visible_to)
+            shadow(direct[arm], guard, [source], guard if guard != direct[arrow] else direct[value], visible_to)
             arm = end + (end < len(direct) and values[direct[end]] == ",")
         return True
 
@@ -316,7 +401,7 @@ def pattern_scopes(values, ends, size):
                     continue
             elif values[separator + 1] in {"if", "match", "loop", "unsafe", "async", "const"}:
                 continue  # Complex scrutinee: don't guess which block is the body.
-            shadow(i + 2, separator, opening + 1, ends[opening] - 1)
+            shadow(i + 2, separator, [(separator + 1, opening)], opening + 1, ends[opening] - 1)
         elif values[i] == "let" and i not in pattern_lets:
             separator = next((j for j in top_level(i + 1, size) if values[j] in {"=", ";", "}", "=>"}), None)
             if separator is None or values[separator] != "=":
@@ -331,7 +416,13 @@ def pattern_scopes(values, ends, size):
                     and values[following + 1] == "{" and following + 1 in ends
                     and values[ends[following + 1]] == ";"):
                 pattern_lets.add(i)
-                locals_after.setdefault(ends[following + 1] + 1, {}).update(bindings_in(i + 1, separator))
+                locals_after.setdefault(ends[following + 1] + 1, {}).update(
+                    bindings_in(i + 1, separator, [(separator + 1, following)]))
+            elif following is not None and values[following] == ";" and values[i + 1] in {"(", "[", "&"}:
+                pattern_lets.add(i)
+                typed = next((j for j in top_level(i + 1, separator) if values[j] == ":"), separator)
+                locals_after.setdefault(following + 1, {}).update(
+                    bindings_in(i + 1, typed, [(separator + 1, following)]))
 
     seen_matches = set()
     for i in reversed(range(size)):
@@ -352,12 +443,12 @@ def pattern_scopes(values, ends, size):
                 if values[following] != "{" or following not in ends:
                     continue  # More complex iterable expression: don't guess.
                 opening = following
-            shadow(i + 1, separator, opening + 1, ends[opening] - 1)
+            shadow(i + 1, separator, items(separator + 1, opening), opening + 1, ends[opening] - 1)
         elif values[i] == "match":
             for j in top_level(i + 1, size):
                 if values[j] in {";", "}", "=>", ","}:
                     break
-                if values[j] == "{" and j in ends and j not in seen_matches and arms(j):
+                if values[j] == "{" and j in ends and j not in seen_matches and arms(j, (i + 1, j)):
                     seen_matches.add(j)
                     break
     return starts, stops, locals_after, pattern_lets
@@ -426,11 +517,30 @@ def command_alias_activity(body, body_start, names, resolves, parameters=()):
             after = ends.get(after + 2)
         return after is not None and not closing, False
 
+    def builds(source):
+        """Whether an expression hands out a builder: itself, or in a tuple, an array or an enum's value."""
+        i, stop = source
+        while i < stop:
+            if expression(i)[0]:
+                return True
+            previous = values[i - 1] if i else ""
+            opens = values[i] == "[" or values[i] == "(" and (
+                previous in WRAPPERS or not (previous.isidentifier() or previous in {")", "]", ">", "!", "?"}))
+            after = ends.get(i, i + 1)
+            # A method can turn what is inside into something else, as `Some(C::new("x")).map(Ui::new)` does.
+            if opens and values[after] == "." and values[after + 1] not in KEEPS_VALUE:
+                return False
+            i = i + 1 if opens else after
+        return False
+
+    def bound(names):
+        return {name: any(builds(source) for source in sources) for name, sources in names.items()}
+
     for i, value in enumerate(values[:len(tokens)]):
         for _ in range(stops.get(i, 0)):
             bindings.pop()
-        bindings.extend(starts.get(i, ()))
-        bindings[-1].update(locals_after.get(i, {}))
+        bindings.extend([bound(names) for names in starts.get(i, ())])
+        bindings[-1].update(bound(locals_after.get(i, {})))
         if value == "{":
             bindings.append({})
         elif value == "}" and len(bindings) > 1:
