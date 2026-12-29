@@ -220,9 +220,18 @@ size, checkout path, toolchain, rustflags, no incremental compilation), so `carg
 in `~/.local/bin` first dates files that differ from `HEAD` and predate the session now: an edit made before main's
 last build would otherwise look already built. The sync also dates now every file that differs from the dispatched
 `testbox/*` ref, changed or not, so before the session's first build the same wrapper gives main's dates back to what
-matches main's disk, judged by content, uncommitted files included (`source_mtimes.py --worktree`). A `-p` selection resolves
-other features for shared dependencies and rebuilds those once (`-p horizon-client-lib --lib`: ~170 crates, 2.5 min on
-2026-12-10). After the checkout the job refreshes Git's index, because the CLI's sync (`git reset --hard`) would
+matches main's disk, judged by content, uncommitted files included (`source_mtimes.py --worktree`).
+
+The session also mounts `verify-lint`'s disk (`-verify-lint-own`, never saved), and the wrapper points `cargo clippy` at
+it, with the settings that job builds with. The two disks share one checkout, so a file gets main's date back only when
+both saw that content, at the newer of their two dates. A build script that declares no `rerun-if-changed` needs the
+exact date and would rebuild, so give each one that line. A clippy disk without its record of dates is emptied. Clippy also checks all workspace crates again when its arguments
+differ, so `verify-lint` and `pr_ready.py` run the same command.
+
+For `test`, `check`, `clippy` and `--example` builds without `--no-default-features`, the wrapper turns on Cargo's
+workspace feature unification: without it a `-p` selection resolves other features for
+shared dependencies and rebuilds those (`-p horizon-command --tests`: 63 crates, 49 s, against 5 and 10 s,
+2026-12-29). The launcher builds in a folder of its own, so `pr_ready.py` runs its checks beside the workspace's. After the checkout the job refreshes Git's index, because the CLI's sync (`git reset --hard`) would
 otherwise rewrite, and so date now, every file whose restored date the index did not know.
 
 A session ends after its idle timeout or at the job's 120-minute limit, whichever comes first. The idle timeout

@@ -205,6 +205,52 @@ class SourceMtimesTests(unittest.TestCase):
         self.assertGreater((self.root / "src").stat().st_mtime_ns, built["src"][1])
         self.assertEqual(self.git("ls-files", "--stage"), index)
 
+    def test_two_build_folders_get_back_only_the_dates_both_can_keep(self):
+        # A testbox builds tests and clippy in folders saved at different times, with one checkout between them.
+        other = self.root / "src/other.txt"
+        other.write_text("first\n")
+        self.commit()
+        older = self.root / "target/older.json"
+        restore_and_snapshot(self.root, older)
+        other.write_text("second\n")
+        self.commit()
+        source = self.root / "src/value.txt"
+        os.utime(source, ns=(source.stat().st_atime_ns, source.stat().st_mtime_ns + 10_000_000_000))
+        restore_and_snapshot(self.root, self.snapshot)
+        oldest = json.loads(older.read_text())
+        newer = json.loads(self.snapshot.read_text())
+        restore_and_snapshot(self.root, self.snapshot, also=[older])
+        # Never older than either folder recorded, or a build it made from other content in between would pass.
+        self.assertGreater(newer["src/value.txt"][1], oldest["src/value.txt"][1])
+        self.assertEqual(source.stat().st_mtime_ns, newer["src/value.txt"][1])
+        self.assertGreater(other.stat().st_mtime_ns, newer["src/other.txt"][1])
+
+    @unittest.skipIf(os.name == "nt", "the testbox's wrapper is a Unix shell script")
+    def test_the_testbox_cargo_wrapper_changes_only_the_builds_that_can_reuse_main(self):
+        steps = yaml.safe_load((ROOT / ".github/workflows/testbox.yml").read_text())["jobs"]["testbox"]["steps"]
+        script = next(step["run"] for step in steps if ".local/bin/cargo" in step.get("run", ""))
+        wrapper = script.split("<<'EOF' > \"$HOME/.local/bin/cargo\"\n", 1)[1].split("\nEOF\n", 1)[0]
+        home = self.root / "target/home"
+        (home / ".cargo/bin").mkdir(parents=True)
+        (home / ".testbox-start").touch()
+        stand_in = home / ".cargo/bin/cargo"
+        stand_in.write_text('#!/bin/sh\necho "$CARGO_RESOLVER_FEATURE_UNIFICATION|$CARGO_TARGET_DIR|$RUSTFLAGS"\n')
+        stand_in.chmod(0o755)
+        (home / "cargo").write_text(wrapper.replace("@WORKSPACE@", str(self.root.resolve())))
+        clean = {name: value for name, value in os.environ.items()
+                 if not name.startswith("CARGO_") and name != "RUSTFLAGS"}
+
+        def cargo(*arguments, **env):
+            return subprocess.check_output(["bash", str(home / "cargo"), *arguments], cwd=self.root, text=True,
+                                           env={**clean, "HOME": str(home), **env}).strip()
+
+        lint = f"{home}/horizon-lint-target"
+        self.assertEqual(cargo("+stable", "-v", "--config", "x", "clippy"), f"workspace|{lint}|-Zthreads=8")
+        self.assertEqual(cargo("clippy", RUSTFLAGS="-D warnings"), f"workspace|{lint}|-D warnings -Zthreads=8")
+        self.assertEqual(cargo("clippy", "--no-default-features"), f"|{lint}|-Zthreads=8")
+        self.assertEqual(cargo("test", "-p", "x"), "workspace||")
+        self.assertEqual(cargo("build", "--release"), "||")
+
     def test_a_damaged_snapshot_is_ignored_with_a_warning(self):
         # A cache entry cut short: nothing is restored, every input dated now, and the job goes on.
         restore_and_snapshot(self.root, self.snapshot)

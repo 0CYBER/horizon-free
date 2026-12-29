@@ -1403,10 +1403,11 @@ class VerifyGateTests(unittest.TestCase):
                 self.assertFalse(self.passes(EVENT=event, LINT="skipped", QUEUE_LINT="off"))
 
     def test_a_new_clippy_lint_fails_pull_requests_and_main_but_not_the_merge_queue(self):
-        # With stand-ins for cargo: the arguments each event's step gives Clippy.
+        # With stand-ins for cargo, and for python3, which would otherwise run the real one through check_warnings.py:
+        # the arguments each event's step gives Clippy.
         def clippy(part, name, **env):
             (step,) = [s for s in self.jobs[part]["steps"] if s.get("name") == name]
-            done = self.bash('cargo() { echo "cargo $*"; }\n' + step["run"], env)
+            done = self.bash('cargo() { echo "cargo $*"; }\npython3() { echo "python3 $*"; }\n' + step["run"], env)
             self.assertEqual(done.returncode, 0, done.stderr)
             return [line for line in done.stdout.splitlines() if " clippy " in line]
 
@@ -1414,9 +1415,11 @@ class VerifyGateTests(unittest.TestCase):
         (step,) = [s for s in self.jobs["verify-lint"]["steps"] if s.get("name") == lint]
         self.assertEqual(step["env"], {"ALLOWED": "${{ github.event_name == 'merge_group' && '-A clippy::all' || '' }}"})
         (queue,) = clippy("verify-lint", lint, ALLOWED="-A clippy::all")
-        self.assertTrue(queue.endswith(" -- -D warnings -A clippy::all"), queue)
+        self.assertTrue(queue.endswith(" -- -A clippy::all"), queue)
         (other,) = clippy("verify-lint", lint, ALLOWED="")
-        self.assertTrue(other.endswith(" -- -D warnings"), other)
+        # check_warnings.py fails on any workspace warning, so no flag denies them.
+        self.assertTrue(other.startswith("python3 tools/ci/check_warnings.py cargo +stable clippy "), other)
+        self.assertTrue(other.endswith(" --"), other)
         self.assertEqual(clippy("verify-launcher", launcher, EVENT="merge_group", TESTED=""), [])
         self.assertEqual(len(clippy("verify-launcher", launcher, EVENT="push", TESTED="true")), 1)
         # Other flags lint the whole workspace again, so the two never share a build folder.

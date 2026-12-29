@@ -1508,7 +1508,8 @@ class PrReadyTests(unittest.TestCase):
             elif names:
                 runs.append(("after", names))
 
-        with mock.patch.object(pr_ready, "run_script", run_script):
+        with mock.patch.object(pr_ready, "run_script", run_script), \
+                mock.patch.object(pr_ready, "builds_apart", return_value=False):
             pr_ready.run_checks(steps, "local", verbose=False)
         self.assertCountEqual(runs[:2], [("python", True), ("cargo", "local")])
         self.assertEqual(runs[2], ("after", ["Parity"]))
@@ -1518,6 +1519,25 @@ class PrReadyTests(unittest.TestCase):
         with mock.patch.object(pr_ready, "run_script", run_script):
             pr_ready.run_checks(steps, "local", verbose=True)
         self.assertEqual(runs[0], ("python", False))
+
+    def test_the_launcher_runs_beside_the_workspace_where_it_builds_apart(self):
+        steps = [pr_ready.Step("clippy", "c"), pr_ready.Step("launcher tests", "l")]
+        launcher_started = threading.Event()
+        runs = []
+
+        def run_script(group, host, verbose, processes=None):
+            names = [step.name for step in group]
+            if names == ["launcher tests"]:
+                launcher_started.set()
+                runs.append("launcher")
+            elif names:
+                # Times out if the launcher only started after this.
+                runs.append(("workspace", names, launcher_started.wait(2)))
+
+        with mock.patch.object(pr_ready, "run_script", run_script), \
+                mock.patch.object(pr_ready, "builds_apart", return_value=True):
+            pr_ready.run_checks(steps, "local", verbose=False)
+        self.assertCountEqual(runs, ["launcher", ("workspace", ["clippy"], True)])
 
     def test_unittest_passed_aggregates_multiple_worker_results(self):
         multi = (

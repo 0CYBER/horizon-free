@@ -86,6 +86,14 @@ jobs:
       # The CLI's sync then runs `git reset --hard` on the checkout, which rewrites (and so dates now) every file whose
       # dates differ from Git's index: refreshing the index after source_mtimes.py keeps main's dates on unchanged
       # files, which otherwise all look edited and the session rebuilds every workspace crate (454 s on 2026-12-10).
+      # verify-lint's disk: clippy's own results, which verify-test's disk lacks (a cold workspace clippy took 3 min
+      # 24 s on 2026-12-29). The `cargo` wrapper below points clippy at it.
+      - name: Mount main's clippy build folder, never saved
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        with:
+          key: ${{ github.repository }}-verify-lint-own
+          path: ~/horizon-lint-target
+          commit: false
       - name: Build in it, rebuilding only what changed
         env:
           TRIM_TEST_DISK: "1"
@@ -93,6 +101,9 @@ jobs:
           # Main's dates, before build_folder.sh replaces them with this ref's: the `cargo` wrapper below restores them
           # once more over the tree the CLI syncs, which dates every file that differs from this ref now.
           cp ~/horizon-target/source-mtimes-v1.json ~/.testbox-main-mtimes.json 2>/dev/null || true
+          # Without its record of what it was built from, the clippy folder could pass old code as current: emptied.
+          cp ~/horizon-lint-target/source-mtimes-v1.json ~/.testbox-lint-mtimes.json 2>/dev/null \
+            || find ~/horizon-lint-target -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           cp tools/ci/source_mtimes.py ~/.testbox-source-mtimes.py
           tools/ci/build_folder.sh ~/horizon-target
           git update-index -q --refresh
@@ -149,13 +160,53 @@ jobs:
               (
                 flock 9
                 if [ -f "$HOME/.testbox-main-mtimes.json" ]; then
-                  if [ -z "$(find "$HOME/horizon-target" -name incremental -prune -o -name invoked.timestamp -newer "$HOME/.testbox-start" -print -quit)" ]; then
-                    cd "$top" && python3 "$HOME/.testbox-source-mtimes.py" --worktree "$HOME/.testbox-main-mtimes.json" >&2
+                  if [ -z "$(find "$HOME/horizon-target" "$HOME/horizon-lint-target" -name incremental -prune -o -name invoked.timestamp -newer "$HOME/.testbox-start" -print -quit)" ]; then
+                    also=()
+                    if [ -f "$HOME/.testbox-lint-mtimes.json" ]; then also=(--also "$HOME/.testbox-lint-mtimes.json"); fi
+                    cd "$top" && python3 "$HOME/.testbox-source-mtimes.py" --worktree "${also[@]}" "$HOME/.testbox-main-mtimes.json" >&2
                     git update-index -q --refresh || true
                   fi
                   rm -f "$HOME/.testbox-main-mtimes.json"
                 fi
               ) 9>"$HOME/.testbox-mtimes.lock" || true
+              # A `-p` selection resolves other features for shared dependencies than the `--workspace` builds on
+              # main's disks, so it would rebuild them (`-p horizon-command --tests`: 63 crates, 49 s, against 5 and
+              # 10 s with this, 2026-12-29). Unstable, so with the bootstrap switch. Not with --no-default-features:
+              # another member's default features would come back and nothing would check the server build. Not for
+              # other builds either, whose features stay as release builds have them.
+              # The first word that is no option (`cargo +stable -v --config x clippy`).
+              subcommand=
+              value=
+              for word in "$@"; do
+                if [ -n "$value" ]; then value=; continue; fi
+                case $word in
+                  --config | --color | -Z | -C) value=1 ;;
+                  +* | -*) ;;
+                  *) subcommand=$word; break ;;
+                esac
+              done
+              if [[ " $* " != *" --no-default-features "* ]] \
+                && [[ "$subcommand" =~ ^(test|check|clippy)$ || " $* " == *" --example "* ]]; then
+                export RUSTC_BOOTSTRAP=1 CARGO_UNSTABLE_FEATURE_UNIFICATION=true \
+                  CARGO_RESOLVER_FEATURE_UNIFICATION=workspace
+              fi
+              # Clippy runs on verify-lint's disk, with what verify-lint built it with: incremental, and no mold.
+              if [ "$PWD" = "$top/launcher" ]; then
+                # A folder of its own, so that pr_ready.py can build the launcher beside the workspace.
+                export CARGO_TARGET_DIR="$HOME/horizon-launcher-target"
+              elif [ "$subcommand" = clippy ]; then
+                export CARGO_TARGET_DIR="$HOME/horizon-lint-target" CARGO_INCREMENTAL=1
+                # After the caller's own (`RUSTFLAGS="-D warnings"`); without any, just what verify-lint built with.
+                export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Zthreads=8"
+                if [[ " $* " == *" --timings "* ]]; then
+                  # pr_ready.py looks for the report where `cargo metadata` says, the other folder.
+                  status=0
+                  "$HOME/.cargo/bin/cargo" "$@" || status=$?
+                  mkdir -p "$HOME/horizon-target/cargo-timings"
+                  cp "$CARGO_TARGET_DIR/cargo-timings/cargo-timing.html" "$HOME/horizon-target/cargo-timings/" || true
+                  exit "$status"
+                fi
+              fi
             fi
           fi
           exec "$HOME/.cargo/bin/cargo" "$@"

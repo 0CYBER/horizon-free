@@ -346,7 +346,11 @@ jobs:
         run: |
           cargo +stable fmt --all -- --check
           # shellcheck disable=SC2086  # no flag or two
-          cargo +stable clippy --workspace --all-targets --locked -- -D warnings $ALLOWED
+          # pr_ready.py's clippy, to the argument: clippy checks every workspace crate again when its arguments differ,
+          # so a testbox reuses this disk only with these (117 s with `-D warnings` here, 58 s with them the same).
+          # check_warnings.py fails on any workspace warning, after linting every crate it can.
+          # shellcheck disable=SC2086  # no flag or two
+          python3 tools/ci/check_warnings.py cargo +stable clippy --keep-going --workspace --all-targets --locked -- $ALLOWED
       - name: Load probe
         if: always()
         continue-on-error: true

@@ -89,7 +89,18 @@ def checkout_attributes(root, paths):
     }
 
 
-def restore_and_snapshot(root, snapshot, worktree=False):
+def agreed(snapshots):
+    """The entries every snapshot holds with the same identity, each at its newest date: a folder may hold builds
+    from other content (another feature selection's), made before the date it recorded, which an older date would
+    pass off as current. A newer one only rebuilds. A file they disagree on is left out, so it is dated now."""
+    previous, *others = [load(snapshot) for snapshot in snapshots]
+    for other in others:
+        previous = {name: [old[0], max(old[1], other[name][1])] for name, old in previous.items()
+                    if name in other and other[name][0] == old[0]}
+    return previous
+
+
+def restore_and_snapshot(root, snapshot, worktree=False, also=()):
     if worktree:
         tree = worktree_tree(root)
     else:
@@ -103,7 +114,7 @@ def restore_and_snapshot(root, snapshot, worktree=False):
     entries = [entry.split(b"\t", 1) for entry in entries.split(b"\0") if entry]
     conversion = checkout_conversion(root)
     attributes = checkout_attributes(root, [name for metadata, name in entries if metadata.startswith(b"100")])
-    previous = load(snapshot)
+    previous = agreed([snapshot, *also])
     root = str(root)
     current = {}
     restored = 0
@@ -154,5 +165,7 @@ if __name__ == "__main__":
     parser.add_argument("snapshot", type=Path, help="snapshot inside the restored target directory")
     parser.add_argument("--worktree", action="store_true",
                         help="judge the files as they are now, not HEAD's (testbox.yml: a session's synced tree)")
+    parser.add_argument("--also", type=Path, action="append", default=[],
+                        help="another target's snapshot: only content both agree on gets a date back (testbox.yml)")
     args = parser.parse_args()
-    restore_and_snapshot(Path.cwd(), args.snapshot, args.worktree)
+    restore_and_snapshot(Path.cwd(), args.snapshot, args.worktree, args.also)

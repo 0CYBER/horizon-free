@@ -1,4 +1,7 @@
 fn main() {
+    // With no input declared, Cargo reruns this when the package's newest file date differs at all: a testbox, which
+    // shares one checkout between two of main's build folders, would rebuild everything above.
+    println!("cargo:rerun-if-changed=build.rs");
     cfg_aliases::cfg_aliases! {
         dot_out: { feature = "dot-out" },
         glsl_out: { feature = "glsl-out" },
