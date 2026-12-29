@@ -145,6 +145,23 @@ fn every_template_makes_a_pack_that_passes() {
 
 #[test]
 #[ignore = "daily"]
+fn a_new_pack_keeps_the_name_it_was_given() {
+    let root = scratch("new-name");
+    for (n, name) in ["Day\\Night", "The \"Glow\"", "It's bright"]
+        .into_iter()
+        .enumerate()
+    {
+        let dir = root.join(format!("pack{n}"));
+        let dir_s = dir.to_str().unwrap();
+        let (ok, text) = run(&["new", dir_s, "--name", name]);
+        assert!(ok, "{text}");
+        assert_eq!(Pack::read(&dir).unwrap().manifest.name, name);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
 fn check_reports_declared_storage_costs() {
     let dir = scratch("costs");
     let path = dir.to_str().unwrap();

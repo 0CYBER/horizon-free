@@ -111,11 +111,11 @@ fn new(args: &[String]) -> Result<(), String> {
         .collect();
     id.truncate(64);
     let name = flag(args, "--name").map_or_else(|| base.replace(['-', '_'], " "), str::to_owned);
+    // Quoted and escaped as TOML: a `\` or a `"` in the name must not break the manifest.
+    let name = toml::Value::String(name).to_string();
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for (file, text) in files {
-        let text = text
-            .replace("{{id}}", &id)
-            .replace("{{name}}", &name.replace('"', "'"));
+        let text = text.replace("{{id}}", &id).replace("\"{{name}}\"", &name);
         let path = dir.join(file);
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
