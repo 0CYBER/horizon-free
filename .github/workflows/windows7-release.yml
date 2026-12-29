@@ -204,6 +204,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist | Out-Null
+          $factsHashLine = Get-Content -LiteralPath "dist\SHA256SUMS-FACTS.txt" | Select-Object -First 1
+          $expectedFactsHash = ($factsHashLine -split '\s+')[0].ToLowerInvariant()
+          $actualFactsHash = (Get-FileHash -LiteralPath "dist\horizon-facts-26.4.1.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expectedFactsHash -ne $actualFactsHash) { throw "The downloaded facts archive failed SHA-256 verification" }
+          Remove-Item -LiteralPath "dist\SHA256SUMS-FACTS.txt" -Force
+
           Copy-Item "target/$env:TARGET/release/horizon-client.exe","target/$env:TARGET/release/horizon-prepare.exe","research-lock.json" dist
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $link = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\link.exe" | Select-Object -First 1
