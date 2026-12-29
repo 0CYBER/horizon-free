@@ -186,7 +186,9 @@ impl Renderer {
         // mesher made it and the passes read it (`packed_quads`).
         // A narrow layout meshed before the renderer left it goes up as vertices. So does a
         // layout without the sources a pack reads (`narrow::source_quads`).
-        let pack = self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
+        // One still building draws these sections too: nothing uploads them again for it.
+        let pack =
+            self.pack_post.as_ref().is_some_and(|p| p.1.is_some()) || self.pack_loading.is_some();
         let narrow_ok = if mesh.packed_far {
             self.far_narrow_quads && !self.terrain_looks
         } else {
