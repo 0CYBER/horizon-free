@@ -1,0 +1,3 @@
+ids = ["type:FluidModel"]
+why = "Adds FluidModel.tint and lets register_fluid_models name minecraft:water and minecraft:lava, so a client mod can restyle vanilla's fluids, for example draw lava as see-through water (#30495)."
+migrate = "Additive. FluidModel is non_exhaustive: build it from Default and set tint where wanted; absent keeps the look's tint."

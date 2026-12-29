@@ -1,0 +1,2 @@
+# A mod restyling vanilla water and lava.
+horizon-client-render restyled_fluids::a_model_restyles_vanillas_lava_and_water test:it daily resources

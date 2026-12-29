@@ -92,6 +92,7 @@ fn build(small: bool) -> Workload {
                 0 => Some(format!("bench:block/f{i:05}_overlay")),
                 _ => None,
             },
+            tint: None,
         });
     }
     // Deterministic shuffle so a later look's model sits late in the list.

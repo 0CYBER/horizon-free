@@ -232,6 +232,8 @@ fn world_with(ctm: bool) -> World {
         colormaps: Vec::new(),
         water_colormap: None,
         mod_fluids: vec![],
+        vanilla_water: None,
+        vanilla_lava: None,
         mod_tints: Default::default(),
         section_geometry: std::sync::Arc::new([]),
         face_pickers: Default::default(),

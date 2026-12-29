@@ -99,13 +99,21 @@ impl FluidData {
             ("minecraft:flowing_lava", "minecraft:lava"),
         ] {
             if let Some((still, tint, _)) = crate::block_sprites::fluid_faces(block) {
+                let ids = if block == "minecraft:water" {
+                    VANILLA_WATER
+                } else {
+                    VANILLA_LAVA
+                };
+                let over = override_of(&self.registered, ids).unwrap_or_default();
                 let appearance = FluidAppearance {
-                    still: format!("minecraft:{still}"),
+                    still: over.still.unwrap_or_else(|| format!("minecraft:{still}")),
                     // Lava's model has no tint source: `FluidContentsTint` answers -1.
-                    tint: if matches!(tint, Some(crate::mesher::TintSource::Water)) {
-                        WATER_ITEM_TINT
-                    } else {
-                        -1
+                    tint: match over.tint {
+                        Some(rgb) => (0xFF00_0000 | rgb) as i32,
+                        None if matches!(tint, Some(crate::mesher::TintSource::Water)) => {
+                            WATER_ITEM_TINT
+                        }
+                        None => -1,
                     },
                 };
                 items.insert(fluid.to_owned(), appearance);
@@ -160,6 +168,71 @@ pub fn resolved() -> Vec<ResolvedFluidModel> {
     resolve(&data.looks, &data.registered)
 }
 
+/// The ids a model may give vanilla's water and lava, the still fluid's first.
+pub const VANILLA_WATER: [&str; 2] = ["minecraft:water", "minecraft:flowing_water"];
+pub const VANILLA_LAVA: [&str; 2] = ["minecraft:lava", "minecraft:flowing_lava"];
+
+/// What a mod's model changes about how vanilla's water or lava looks; `None` keeps vanilla's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VanillaOverride {
+    pub still: Option<String>,
+    pub flowing: Option<String>,
+    pub overlay: Option<String>,
+    /// `0xRRGGBB`.
+    pub tint: Option<u32>,
+}
+
+/// The first registered model naming one of `ids` ([`VANILLA_WATER`] or [`VANILLA_LAVA`]).
+pub fn vanilla_override(ids: [&str; 2]) -> Option<VanillaOverride> {
+    let data = data();
+    override_of(&data.registered, ids)
+}
+
+/// [`item_appearance`] against the atlas being drawn from: a still sprite a restyle names that
+/// this atlas has not loaded (no pack has it, or its load never finished) leaves vanilla's.
+pub fn item_appearance_in(fluid: &str, loaded: impl Fn(&str) -> bool) -> Option<FluidAppearance> {
+    item_appearance(fluid).map(|appearance| or_vanillas_still(fluid, appearance, loaded))
+}
+
+fn or_vanillas_still(
+    fluid: &str,
+    mut appearance: FluidAppearance,
+    loaded: impl Fn(&str) -> bool,
+) -> FluidAppearance {
+    let vanilla = [
+        (VANILLA_WATER, "minecraft:block/water_still"),
+        (VANILLA_LAVA, "minecraft:block/lava_still"),
+    ]
+    .into_iter()
+    .find(|(ids, _)| ids.contains(&fluid));
+    if let Some((_, still)) = vanilla
+        && !loaded(&appearance.still)
+    {
+        appearance.still = still.to_owned();
+    }
+    appearance
+}
+
+fn override_of(registered: &[FluidModel], ids: [&str; 2]) -> Option<VanillaOverride> {
+    let by_fluid = model_index(registered);
+    let model = ids.iter().find_map(|id| by_fluid.get(id))?;
+    let sprite = |name: &Option<String>| {
+        name.clone().filter(|name| {
+            let valid = namespaced_id(name);
+            if !valid {
+                log::warn!("Horizon: fluid {}: bad sprite id {name:?}", model.fluid);
+            }
+            valid
+        })
+    };
+    Some(VanillaOverride {
+        still: sprite(&model.still),
+        flowing: sprite(&model.flowing),
+        overlay: sprite(&model.overlay),
+        tint: model.tint.map(|tint| tint & 0xFF_FFFF),
+    })
+}
+
 /// Valid sprite ids named by declared fluid looks (world and tank-only), for optional block-atlas
 /// loading so still-fluid boxes can sample them.
 pub fn look_sprites() -> Vec<String> {
@@ -182,7 +255,12 @@ pub fn has_flat_look() -> bool {
 }
 
 fn resolve(looks: &[FluidLook], registered: &[FluidModel]) -> Vec<ResolvedFluidModel> {
-    let known: HashSet<&str> = looks.iter().map(|look| look.id.as_str()).collect();
+    let known: HashSet<&str> = looks
+        .iter()
+        .map(|look| look.id.as_str())
+        .chain(VANILLA_WATER)
+        .chain(VANILLA_LAVA)
+        .collect();
     for model in registered {
         if !known.contains(model.fluid.as_str()) {
             log::warn!(
@@ -225,7 +303,10 @@ fn resolve_look(look: &FluidLook, model: Option<&FluidModel>, warn: bool) -> Res
     let flowing = sprite(model.and_then(|model| model.flowing.as_ref()));
     let still = sprite(model.and_then(|model| model.still.as_ref()))
         .or_else(|| sprite(look.sprite.as_ref()));
-    let fixed = look.tint.map(|tint| FluidTint::Fixed(tint & 0xFF_FFFF));
+    let fixed = model
+        .and_then(|model| model.tint)
+        .or(look.tint)
+        .map(|tint| FluidTint::Fixed(tint & 0xFF_FFFF));
     match still {
         Some(still) => ResolvedFluidModel {
             fluid: look.id.clone(),
@@ -530,5 +611,81 @@ mod tests {
         );
         assert_eq!(drawn.len(), 1);
         assert_eq!(drawn[0].still, "a:block/oil");
+    }
+
+    #[test]
+    fn a_model_restyles_vanillas_fluid_and_leaves_the_rest_to_vanilla() {
+        let models = [
+            FluidModel {
+                still: Some("a:block/goo".into()),
+                flowing: Some("not a sprite".into()),
+                tint: Some(0xFF12_3456),
+                ..model("minecraft:flowing_lava")
+            },
+            FluidModel {
+                tint: Some(1),
+                ..model("minecraft:lava")
+            },
+        ];
+        // The still fluid's id comes before the flowing form's; a bad sprite id is left out.
+        assert_eq!(
+            override_of(&models, VANILLA_LAVA),
+            Some(VanillaOverride {
+                tint: Some(1),
+                ..Default::default()
+            })
+        );
+        assert_eq!(
+            override_of(&models[..1], VANILLA_LAVA),
+            Some(VanillaOverride {
+                still: Some("a:block/goo".into()),
+                tint: Some(0x12_3456),
+                ..Default::default()
+            })
+        );
+        assert_eq!(override_of(&models, VANILLA_WATER), None);
+        // A still sprite the atlas has not loaded stays vanilla's in items, the tint kept.
+        let goo = FluidAppearance {
+            still: "a:block/goo".into(),
+            tint: 7,
+        };
+        let drawn = |fluid, loaded: bool| or_vanillas_still(fluid, goo.clone(), |_| loaded);
+        assert_eq!(
+            drawn("minecraft:flowing_lava", false),
+            FluidAppearance {
+                still: "minecraft:block/lava_still".into(),
+                tint: 7,
+            }
+        );
+        assert_eq!(drawn("minecraft:lava", true), goo);
+        // A mod's fluid has no vanilla sprite to fall back to.
+        assert_eq!(drawn("a:oil", false), goo);
+    }
+
+    #[test]
+    fn a_models_tint_replaces_the_looks_and_vanillas_items_follow_their_model() {
+        let oil = look("a:oil", Some("a:block/oil"), Some(0xFF11_2233));
+        let tinted = FluidModel {
+            tint: Some(0x44_5566),
+            ..model("a:oil")
+        };
+        assert_eq!(
+            resolve(std::slice::from_ref(&oil), std::slice::from_ref(&tinted))[0].tint,
+            FluidTint::Fixed(0x44_5566)
+        );
+        let mut data = FluidData::new();
+        let lava = |data: &FluidData| data.items["minecraft:lava"].clone();
+        assert_eq!(lava(&data).still, "minecraft:block/lava_still");
+        data.set_registered(vec![FluidModel {
+            still: Some("minecraft:block/water_still".into()),
+            tint: Some(0x00_00FF),
+            ..model("minecraft:lava")
+        }]);
+        assert_eq!(lava(&data).still, "minecraft:block/water_still");
+        assert_eq!(lava(&data).tint, 0xFF00_00FF_u32 as i32);
+        assert_eq!(
+            data.items["minecraft:water"].still,
+            "minecraft:block/water_still"
+        );
     }
 }

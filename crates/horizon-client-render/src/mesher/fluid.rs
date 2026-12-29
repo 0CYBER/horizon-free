@@ -364,9 +364,14 @@ pub(super) fn tesselate(
         return;
     }
     // A mod's fluid draws as water does, with the sprites and tint of its own model.
-    let model = kind
-        .mod_fluid()
-        .and_then(|fluid| tables.mod_fluids.get(fluid.index()).copied().flatten());
+    // Vanilla's water and lava have one only where a mod restyles them.
+    let model = match kind {
+        FluidKind::Water | FluidKind::FlowingWater => tables.vanilla_water,
+        FluidKind::Lava | FluidKind::FlowingLava => tables.vanilla_lava,
+        _ => kind
+            .mod_fluid()
+            .and_then(|fluid| tables.mod_fluids.get(fluid.index()).copied().flatten()),
+    };
     let water = matches!(
         kind,
         FluidKind::Water | FluidKind::FlowingWater | FluidKind::Mod(_) | FluidKind::ModFlowing(_)
@@ -471,7 +476,8 @@ pub(super) fn tesselate(
     } else {
         (tables.lava_still, tables.lava_flow, None)
     };
-    let (target, target_looks, sprite_layers) = if water {
+    let translucent = water || model.is_some_and(|model| model.translucent);
+    let (target, target_looks, sprite_layers) = if translucent {
         (
             &mut out.translucent,
             &mut out.translucent_looks,
@@ -797,6 +803,8 @@ mod tests {
             lava_still: 21,
             lava_flow: 22,
             mod_fluids: vec![None; fluid.index() + 1],
+            vanilla_water: None,
+            vanilla_lava: None,
             animated_layers: vec![],
             mod_tints: ModTints::default(),
             section_geometry: std::sync::Arc::new([]),
@@ -815,6 +823,7 @@ mod tests {
             flow: 32,
             overlay: Some(33),
             tint: Some(0xFF0000),
+            translucent: true,
         };
         for kind in [FluidKind::Mod(fluid), FluidKind::Water, FluidKind::Lava] {
             tables.info.make_mut(1).fluid = FluidState::new(kind, 8, false);

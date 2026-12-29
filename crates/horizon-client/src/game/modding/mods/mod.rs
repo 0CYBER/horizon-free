@@ -472,6 +472,7 @@ fn collect_fluid_models(
                 still: model.still,
                 flowing: model.flowing,
                 overlay: model.overlay,
+                tint: model.tint,
             })
             .collect(),
     )

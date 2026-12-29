@@ -1066,6 +1066,8 @@ pub struct FluidModel {
     pub flowing: Option<String>,
     /// The sprite on sides against glass and leaves, as water's overlay; `flowing` when unset.
     pub overlay: Option<String>,
+    /// `0xRRGGBB` over the sprites; the look's tint when unset.
+    pub tint: Option<u32>,
 }
 
 /// One item listed on a creative tab: a plain id, or a stack with components.

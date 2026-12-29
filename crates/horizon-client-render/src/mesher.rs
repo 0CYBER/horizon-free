@@ -1926,6 +1926,9 @@ pub struct MeshTables {
     lava_flow: u16,
     /// Each mod fluid's sprites, in registration order; none draws it as water.
     mod_fluids: Vec<Option<ModFluidLayers>>,
+    /// Vanilla's water and lava, where a mod restyles them.
+    vanilla_water: Option<ModFluidLayers>,
+    vanilla_lava: Option<ModFluidLayers>,
     animated_layers: Vec<bool>,
     /// The layers of the states mods colour (`register_block_tint_sources`).
     mod_tints: mod_tint::ModTints,
@@ -1937,7 +1940,7 @@ pub struct MeshTables {
     colormaps: Vec<Arc<crate::environment::Colormap>>,
     water_colormap: Option<u16>,
 }
-/// What a mod's fluid draws with ([`crate::fluid_models`]).
+/// What a mod's fluid, or a vanilla fluid a mod restyles, draws with ([`crate::fluid_models`]).
 #[derive(Clone, Copy)]
 struct ModFluidLayers {
     still: u16,
@@ -1945,6 +1948,8 @@ struct ModFluidLayers {
     overlay: Option<u16>,
     /// `0xRRGGBB`, or none for the biome's water colour.
     tint: Option<u32>,
+    /// Whether its quads go with the translucent ones, as water's always do.
+    translucent: bool,
 }
 /// Vanilla's four biome colour functions (`BiomeColors`) with what the packs replace them by:
 /// `biome_colors` (a colormap or a flat colour), else the colormap a block modifier gives
@@ -2104,9 +2109,46 @@ impl MeshTables {
                         crate::fluid_models::FluidTint::Biome => None,
                         crate::fluid_models::FluidTint::Fixed(tint) => Some(tint),
                     },
+                    translucent: true,
                 })
             })
             .collect();
+        // Vanilla's fluid with a mod's changes: each sprite the mod leaves out, or no pack has,
+        // stays vanilla's.
+        let restyled = |ids, still: u16, flow: u16, overlay: Option<u16>| {
+            let over = crate::fluid_models::vanilla_override(ids)?;
+            // (a name can hold a layer that is only the missing texture's)
+            let sprite = |name: Option<String>| {
+                name.filter(|name| !render.missing_sprites.contains(name))
+                    .and_then(|name| layer(&name).ok())
+            };
+            let still = sprite(over.still).unwrap_or(still);
+            let flow = sprite(over.flowing).unwrap_or(flow);
+            let overlay = sprite(over.overlay).or(overlay);
+            let translucent = [Some(still), Some(flow), overlay]
+                .into_iter()
+                .flatten()
+                .any(|layer| render.translucent_layers.get(usize::from(layer)) == Some(&true));
+            Some(ModFluidLayers {
+                still,
+                flow,
+                overlay,
+                tint: over.tint,
+                translucent,
+            })
+        };
+        let vanilla_water = restyled(
+            crate::fluid_models::VANILLA_WATER,
+            layer("minecraft:block/water_still")?,
+            layer("minecraft:block/water_flow")?,
+            Some(layer("minecraft:block/water_overlay")?),
+        );
+        let vanilla_lava = restyled(
+            crate::fluid_models::VANILLA_LAVA,
+            layer("minecraft:block/lava_still")?,
+            layer("minecraft:block/lava_flow")?,
+            None,
+        );
         let max_animated = render.animations.iter().map(|a| a.layer).max().unwrap_or(0);
         let mut animated_layers = vec![false; max_animated as usize + 1];
         for animation in &render.animations {
@@ -2243,6 +2285,8 @@ impl MeshTables {
             lava_still: layer("minecraft:block/lava_still")?,
             lava_flow: layer("minecraft:block/lava_flow")?,
             mod_fluids,
+            vanilla_water,
+            vanilla_lava,
             animated_layers,
             colormaps: Vec::new(),
             water_colormap: None,

@@ -67,6 +67,8 @@ pub(super) fn tables(overlay: bool) -> MeshTables {
         lava_still: 21,
         lava_flow: 22,
         mod_fluids: vec![],
+        vanilla_water: None,
+        vanilla_lava: None,
         animated_layers: vec![],
         mod_tints: ModTints::default(),
         section_geometry: std::sync::Arc::new([]),

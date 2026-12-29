@@ -199,9 +199,28 @@ takes `tick_delay` (1 or more, default 5), `drop_off` (1 to 7, default 1), `slop
 `source_conversion` (default false) and `bucket` (default true). The fluid is in no vanilla fluid tag, so entities don't
 swim in it or get pushed by it. In the world it draws its `sprite`, a block atlas texture such as `mymod:block/oil`, times
 its `tint`; with neither it looks like water, and a `tint` alone colours water's textures. A client mod's
-`register_fluid_models` hook collects `mod_api::FluidModel` values with separate flowing and overlay sprites.
+`register_fluid_models` hook collects `mod_api::FluidModel` values with separate flowing and overlay sprites and a
+`tint` (`0xRRGGBB`) that replaces the look's.
 It is collected again before each resource bake, so a resource reload can change model identifiers as well as textures. Far terrain (LOD) omits mod fluids. LAN and dedicated server players play with them when they run the same mods: a client whose mods add different
 content is refused when it joins, with the reason.
+
+A model may also name `minecraft:water` or `minecraft:lava` to restyle vanilla's fluid: `still`, `flowing`,
+`overlay` and `tint`, each absent one staying vanilla's. Replaced lava is see-through when a sprite it uses has
+translucent pixels, so this draws lava as red water that you can see into:
+
+```rust
+fn register_fluid_models(&self, _: &RegistrationContext, event: &mut RegisterFluidModelsEvent<'_>) {
+    let mut lava = mod_api::FluidModel::default();
+    lava.fluid = "minecraft:lava".into();
+    lava.still = Some("minecraft:block/water_still".into());
+    lava.flowing = Some("minecraft:block/water_flow".into());
+    lava.tint = Some(0xE0_5010);
+    event.models.push(lava);
+}
+```
+
+Only the near terrain and fluid items change. Flow, damage, fire, light, the fog and screen overlay inside the fluid,
+particles, cauldrons and far terrain (LOD) stay vanilla's.
 
 Every Horizon server checks loaded mods in the configuration phase (`horizon_protocol::mod_list`, channel
 `horizon:mod_list`), including when its own list is empty. Only the ids and versions of `side = "both"` mods cross

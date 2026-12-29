@@ -1642,6 +1642,7 @@ impl Sprites {
         if self.full() {
             let layer = self.overflow_layer();
             self.layers.insert(name.to_owned(), layer);
+            self.dropped.insert(name.to_owned());
             return Ok(layer);
         }
         let clip = animation
