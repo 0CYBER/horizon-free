@@ -640,16 +640,49 @@ pub fn add(home: &Path, file: &Path) -> Result<Pack, String> {
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    let target = (1..)
+    let copy_error = |e| format!("Could not copy {}: {e}", file.display());
+    let mut source = fs::File::open(file).map_err(copy_error)?;
+    let permissions = source.metadata().map_err(copy_error)?.permissions();
+    let (target, mut copy) = (1..)
         .map(|n| match n {
             1 => dir.join(name),
             n => dir.join(format!("{stem} ({n}){ext}")),
         })
-        .find(|p| !p.exists())
-        .unwrap();
-    fs::copy(file, &target).map_err(|e| format!("Could not copy {}: {e}", file.display()))?;
-    read(&target, kind, &[], false)
-        .ok_or_else(|| format!("{} is not a pack the game reads", target.display()))
+        .find_map(|p| {
+            // A directory or dangling link occupies a name too. Reserve each candidate
+            // exclusively: a pack created meanwhile is not ours to overwrite or remove.
+            if p.exists() || p.is_symlink() {
+                return None;
+            }
+            match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                Ok(copy) => Some(Ok((p, copy))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(e) => Some(Err(e)),
+            }
+        })
+        .unwrap()
+        .map_err(copy_error)?;
+    let added = (|| {
+        std::io::copy(&mut source, &mut copy).map_err(copy_error)?;
+        // A restrictive Unix umask can leave the new file unreadable by path. Like
+        // fs::copy, give it the source's permissions before reopening it to validate.
+        // Unix can still unlink a read-only file if validation fails.
+        #[cfg(unix)]
+        copy.set_permissions(permissions).map_err(copy_error)?;
+        drop(copy);
+        let pack = read(&target, kind, &[], false)
+            .ok_or_else(|| format!("{} is not a pack the game reads", target.display()))?;
+        // Elsewhere keep the copied file writable until validation succeeds, so a failed
+        // copy of a read-only archive can still be removed.
+        #[cfg(not(unix))]
+        fs::set_permissions(&target, permissions).map_err(copy_error)?;
+        Ok(pack)
+    })();
+    if added.is_err() {
+        // Only the file we just created: neither the source nor an older pack.
+        let _ = fs::remove_file(&target);
+    }
+    added
 }
 
 /// Turns the pack off and moves it to the system's trash.
