@@ -427,26 +427,26 @@ impl ChunkFormat {
         if !keep {
             return Ok(None);
         }
-        let words: Vec<u64> = raw_words
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .map(|w| u64::from_be_bytes(*w))
-            .collect();
-        let mapped: Vec<u32> = palette.iter().map(|&b| self.map_biome(b)).collect();
-        if mapped.len() >= 2
-            && all_distinct(&mapped)
-            && let Ok(c) = PalettedContainer::from_wire(
-                BLOCK_BIOME_STRATEGY,
-                bits,
-                mapped.clone(),
-                words.clone(),
-            )
-        {
-            return Ok(Some(match c.uniform() {
-                Some(v) => PalettedContainer::new(BLOCK_BIOME_STRATEGY, v),
-                None => c,
-            }));
+        let decode = || {
+            let words = raw_words
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|w| u64::from_be_bytes(*w))
+                .collect();
+            let mapped: Vec<u32> = palette.iter().map(|&b| self.map_biome(b)).collect();
+            (mapped, words)
+        };
+        let (mut mapped, mut words) = decode();
+        if mapped.len() >= 2 && all_distinct(&mapped) {
+            if let Ok(c) = PalettedContainer::from_wire(BLOCK_BIOME_STRATEGY, bits, mapped, words) {
+                return Ok(Some(match c.uniform() {
+                    Some(v) => PalettedContainer::new(BLOCK_BIOME_STRATEGY, v),
+                    None => c,
+                }));
+            }
+            // Only rejected storage needs the consumed inputs again for per-cell recovery.
+            (mapped, words) = decode();
         }
         // A palette naming one biome twice (two server biomes the client has as one), or the global
         // palette: biome by biome.

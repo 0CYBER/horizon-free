@@ -82,6 +82,16 @@ fn biomes_come_per_block_from_26_4_and_per_quart_cell_before() {
 }
 
 #[test]
+fn invalid_block_biome_indices_fall_back_per_cell() {
+    let format = ChunkFormat::for_replay(vec![5, 7, 9]);
+    let mut data = vec![2, 2, 1, 2];
+    data.resize(4 + 1024, 0b00_00_10_01); // Indices 1, 2 (invalid), 0, 0 repeated.
+    let mut r = Reader::new(&data);
+    let biomes = format.decode_block_biomes(&mut r, true).unwrap().unwrap();
+    assert!((0..4096).all(|i| biomes.get(i) == [9, 5, 7, 7][i % 4]));
+}
+
+#[test]
 fn replay_local_biomes_do_not_widen_consecutive_direct_sections() {
     // 257 local entries would need nine bits, but the recording uses seven.
     let mut map: Vec<u16> = (0..257).collect();
