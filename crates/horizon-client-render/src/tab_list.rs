@@ -410,7 +410,21 @@ pub struct TabList {
     visible: bool,
     health: HashMap<u128, HealthState>,
     cache: Option<LayoutCache>,
-    order: Option<(Vec<OrderKey>, Vec<u128>)>,
+    order: Option<OrderCache>,
+}
+#[derive(Clone, Debug)]
+struct OrderCache {
+    keys: Vec<OrderKey>,
+    teams: Vec<(usize, Option<String>)>,
+    ids: Vec<u128>,
+}
+/// Both caches check the profile sequence before reusing these indices.
+fn score_holders(players: &[TabPlayer]) -> impl Iterator<Item = (usize, &str)> {
+    let mut seen = HashSet::new();
+    players.iter().enumerate().filter_map(move |(index, p)| {
+        seen.insert(p.name.as_str())
+            .then_some((index, p.name.as_str()))
+    })
 }
 /// What [`sorted_players`] orders one player by.
 #[derive(Clone, Debug)]
@@ -419,24 +433,21 @@ struct OrderKey {
     name: String,
     list_order: i32,
     game_mode: i32,
-    team: Option<String>,
 }
 impl OrderKey {
-    fn new(p: &TabPlayer, board: &Scoreboard) -> Self {
+    fn new(p: &TabPlayer) -> Self {
         Self {
             uuid: p.uuid,
             name: p.name.clone(),
             list_order: p.list_order,
             game_mode: p.game_mode,
-            team: board.players_team(&p.name).map(|t| t.name.clone()),
         }
     }
-    fn matches(&self, p: &TabPlayer, board: &Scoreboard) -> bool {
+    fn matches(&self, p: &TabPlayer) -> bool {
         self.uuid == p.uuid
             && self.name == p.name
             && self.list_order == p.list_order
             && self.game_mode == p.game_mode
-            && self.team.as_deref() == board.players_team(&p.name).map(|t| t.name.as_str())
     }
 }
 /// What the list draws of the scoreboard for its players. A server's teams can
@@ -444,13 +455,14 @@ impl OrderKey {
 /// never the whole [`Scoreboard`] (#29354).
 #[derive(Clone)]
 struct BoardView {
-    /// One for each player.
+    /// One for each distinct score holder.
     rows: Vec<BoardRow>,
     /// The players' teams, each once however many of them share it.
     teams: Vec<TeamStyle>,
 }
 #[derive(Clone)]
 struct BoardRow {
+    player: usize,
     /// The team's name, its style is in [`BoardView::teams`].
     team: Option<String>,
     /// The score in the `list` objective and its number format.
@@ -467,10 +479,9 @@ impl BoardView {
     fn new(players: &[TabPlayer], board: &Scoreboard, objective: Option<&Objective>) -> Self {
         let mut seen = HashSet::new();
         let mut teams = Vec::new();
-        let rows = players
-            .iter()
-            .map(|p| {
-                let team = board.players_team(&p.name);
+        let rows = score_holders(players)
+            .map(|(player, name)| {
+                let team = board.players_team(name);
                 if let Some(t) = team.filter(|t| seen.insert(t.name.as_str())) {
                     teams.push(TeamStyle {
                         name: t.name.clone(),
@@ -480,9 +491,10 @@ impl BoardView {
                     });
                 }
                 BoardRow {
+                    player,
                     team: team.map(|t| t.name.clone()),
                     score: objective
-                        .and_then(|o| board.score(&p.name, &o.name))
+                        .and_then(|o| board.score(name, &o.name))
                         .map(|s| (s.value, s.number_format.clone())),
                 }
             })
@@ -500,7 +512,10 @@ impl BoardView {
             board.team(&kept.name).is_some_and(|t| {
                 kept.prefix == t.prefix && kept.suffix == t.suffix && kept.color == t.color
             })
-        }) && (self.rows.iter().zip(players)).all(|(row, p)| row.matches(p, board, objective))
+        }) && self
+            .rows
+            .iter()
+            .all(|row| row.matches(&players[row.player], board, objective))
     }
 }
 impl BoardRow {
@@ -563,17 +578,27 @@ impl TabList {
     }
     /// Share the cached display order with skin residency selection.
     pub fn displayed_ids(&mut self, players: &[TabPlayer], board: &Scoreboard) -> &[u128] {
-        if self.order.as_ref().is_none_or(|(old, _)| {
-            old.len() != players.len() || !old.iter().zip(players).all(|(a, b)| a.matches(b, board))
+        if self.order.as_ref().is_none_or(|old| {
+            old.keys.len() != players.len()
+                || !old.keys.iter().zip(players).all(|(a, b)| a.matches(b))
+                || old.teams.iter().any(|(index, team)| {
+                    team.as_deref()
+                        != board
+                            .players_team(&players[*index].name)
+                            .map(|t| t.name.as_str())
+                })
         }) {
             let ids = sorted_players(players, board)
                 .iter()
                 .map(|p| p.uuid)
                 .collect();
-            let keys = players.iter().map(|p| OrderKey::new(p, board)).collect();
-            self.order = Some((keys, ids));
+            let keys = players.iter().map(OrderKey::new).collect();
+            let teams = score_holders(players)
+                .map(|(index, name)| (index, board.players_team(name).map(|t| t.name.clone())))
+                .collect();
+            self.order = Some(OrderCache { keys, teams, ids });
         }
-        &self.order.as_ref().unwrap().1
+        &self.order.as_ref().unwrap().ids
     }
     /// `extractRenderState`: retain text, measurements and geometry, not animated hearts.
     pub fn layout(&mut self, i: &TabInputs, font: &Font) -> Arc<[GuiDraw]> {
@@ -1186,8 +1211,17 @@ mod tests {
             board.add_to_team(member, team);
         }
         board.score_mut("Alice", "kills").value = 1;
-        let players = [TabPlayer::new(1, "Alice"), TabPlayer::new(2, "Bob")];
+        // Both profiles named Alice share the score and its number format.
+        let players = [
+            TabPlayer::new(1, "Alice"),
+            TabPlayer::new(2, "Bob"),
+            TabPlayer::new(3, "Alice"),
+        ];
         let layout = |list: &mut TabList, board: &Scoreboard| {
+            assert_eq!(
+                list.displayed_ids(&players, board),
+                TabList::default().displayed_ids(&players, board)
+            );
             let inputs = TabInputs {
                 replaced: None,
                 players: &players,
