@@ -56,7 +56,9 @@ pub struct BlockInstances {
     /// All the world's beacons have the same sprite and animation time.
     beam: Option<u32>,
     /// A larger instance buffer, secured before replacing any vertices.
-    pub(super) replacement: Option<wgpu::Buffer>,
+    replacement: Option<wgpu::Buffer>,
+    /// Suppress retries for the rest of this frame if the pipelines failed.
+    unavailable: bool,
 }
 
 impl BlockInstances {
@@ -75,6 +77,7 @@ impl BlockInstances {
         self.runs.clear();
         self.beam = None;
         self.replacement = None;
+        self.unavailable = false;
     }
 
     /// The frame's mesh of the model `key` names, made by `model` the first time: its vertices at
@@ -242,23 +245,57 @@ pub(super) struct BlockDraws {
 }
 
 impl super::Renderer {
+    /// The first instance needs the mesh buffer and both pipelines too.
+    /// Check those allocations while the caller can still emit CPU vertices.
+    pub(super) fn ensure_block_draws(&self) -> Option<&BlockDraws> {
+        if let Some(draws) = self.block_draws.get() {
+            return Some(draws);
+        }
+        let draws = frame_targets::checked(&self.device, frame_targets::Kind::Buffers, || {
+            BlockDraws::new(
+                &self.device,
+                &self.entity_bindings,
+                self.output.frame.format,
+                self.output.frame.linear_light,
+            )
+        })?;
+        Some(self.block_draws.get_or_init(|| draws))
+    }
+
     /// Flags, beams and transient blocks share one instance buffer. A failed
     /// growth must leave enough room to draw everything already staged.
     pub fn reserve_block_instances(&self, staged: &mut BlockInstances, additional: usize) -> bool {
-        let current = self.block_draws.as_ref().map(|draws| &draws.instances);
-        let count = staged.instances.len().saturating_add(additional);
-        reserve_instances(&self.device, current, &mut staged.replacement, count)
+        staged.reserve(&self.device, additional, || {
+            self.ensure_block_draws().map(|draws| &draws.instances)
+        })
+    }
+}
+
+impl BlockInstances {
+    fn reserve<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        additional: usize,
+        ready: impl FnOnce() -> Option<&'a wgpu::Buffer>,
+    ) -> bool {
+        if self.unavailable {
+            return false;
+        }
+        let Some(buffer) = ready() else {
+            self.unavailable = true;
+            return false;
+        };
+        let count = self.instances.len().saturating_add(additional);
+        reserve_instances(device, buffer, &mut self.replacement, count)
     }
 }
 
 impl BlockDraws {
-    pub(super) fn new(
+    fn new(
         device: &wgpu::Device,
-        reuse: &super::reuse::Reuse,
         bindings: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
         linear: bool,
-        reserved: Option<wgpu::Buffer>,
     ) -> Self {
         let mesh_bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Block instance meshes"),
@@ -304,6 +341,9 @@ impl BlockDraws {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &attributes,
         })];
+        // This attempt owns its shader and layout. A failed allocation must
+        // not leave either pipeline in the device-wide cache on every retry.
+        let reuse = super::reuse::Reuse::default();
         let kept = reuse.on(device);
         let factory =
             entity_pipeline_factory(&kept, &layout, &layout, &shader, &buffers, format, linear);
@@ -335,7 +375,7 @@ impl BlockDraws {
             ),
             meshes,
             group,
-            instances: reserved.unwrap_or_else(|| instance_buffer(device, 1024)),
+            instances: instance_buffer(device, 1024),
             runs: Vec::new(),
         }
     }
@@ -356,7 +396,7 @@ impl BlockDraws {
         }
         if !reserve_instances(
             device,
-            Some(&self.instances),
+            &self.instances,
             &mut staged.replacement,
             staged.instances.len(),
         ) {
@@ -413,16 +453,13 @@ impl BlockDraws {
 
 fn reserve_instances(
     device: &wgpu::Device,
-    current: Option<&wgpu::Buffer>,
+    current: &wgpu::Buffer,
     replacement: &mut Option<wgpu::Buffer>,
     count: usize,
 ) -> bool {
     let stride = std::mem::size_of::<Instance>();
-    if replacement
-        .as_ref()
-        .or(current)
-        .is_some_and(|buffer| count as u64 <= buffer.size() / stride as u64)
-    {
+    let buffer = replacement.as_ref().unwrap_or(current);
+    if count as u64 <= buffer.size() / stride as u64 {
         return true;
     }
     let Some(room) = count.max(1024).checked_next_power_of_two() else {
@@ -457,6 +494,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failed_first_draw_keeps_the_cpu_path_until_the_next_frame() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_, device, _)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        let mut blocks = BlockInstances::default();
+        let buffer = instance_buffer(&device, 1);
+        let ready = || frame_targets::checked(&device, frame_targets::Kind::Buffers, || &buffer);
+        frame_targets::NO_ROOM.set(1);
+        assert!(!blocks.reserve(&device, 1, ready));
+        assert!(!blocks.reserve(&device, 1, ready));
+        blocks.clear();
+        assert!(blocks.reserve(&device, 1, ready));
+    }
+
+    #[test]
     fn a_failed_growth_keeps_the_blocks_already_staged() {
         let _gpu = crate::gfx::test_gpu::lock();
         let Some((_, device, _)) = crate::gfx::test_gpu::optional_device() else {
@@ -465,7 +518,7 @@ mod tests {
         let buffer = instance_buffer(&device, 2);
         let mut next = None;
         let room = |count, next: &mut Option<wgpu::Buffer>| {
-            reserve_instances(&device, Some(&buffer), next, count)
+            reserve_instances(&device, &buffer, next, count)
         };
         frame_targets::NO_ROOM.set(1);
         assert!(room(2, &mut next));

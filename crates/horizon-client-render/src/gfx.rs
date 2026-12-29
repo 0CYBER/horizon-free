@@ -2426,7 +2426,7 @@ pub struct Renderer {
     prepared_draws: Vec<PreparedModelDraw>,
     /// The blocks staged for this frame (`stage_block_instances`), and what draws them.
     block_instances: BlockInstances,
-    block_draws: Option<block_instances::BlockDraws>,
+    block_draws: std::sync::OnceLock<block_instances::BlockDraws>,
     /// Ordinary-stream cuts for `prepared_draws`, filled once per frame.
     prepared_cuts: Vec<u32>,
     prepared_ranges: Vec<prepared_model::OrderedSpan>,
@@ -6189,7 +6189,7 @@ impl Renderer {
             prepared_models: None,
             prepared_draws: Vec::new(),
             block_instances: Default::default(),
-            block_draws: None,
+            block_draws: std::sync::OnceLock::new(),
             prepared_cuts: Vec::new(),
             prepared_ranges: Vec::new(),
             prepared_uploaded: Vec::new(),
@@ -10826,20 +10826,10 @@ impl Renderer {
                 &self.entity_batch.combined[..((entity_quads * 4 - posed) as usize)],
             );
         }
-        if self.block_draws.is_none() && !self.block_instances.is_empty() {
-            self.block_draws =
-                frame_targets::made(&self.device, frame_targets::Kind::Buffers, || {
-                    block_instances::BlockDraws::new(
-                        &self.device,
-                        &self.reuse,
-                        &self.entity_bindings,
-                        self.output.frame.format,
-                        self.output.frame.linear_light,
-                        self.block_instances.replacement.take(),
-                    )
-                });
+        if !self.block_instances.is_empty() && self.block_draws.get().is_none() {
+            let _ = self.ensure_block_draws();
         }
-        let uploaded = match &mut self.block_draws {
+        let uploaded = match self.block_draws.get_mut() {
             Some(draws) => draws.upload(
                 &self.device,
                 &mut self.uploads,
@@ -12986,7 +12976,7 @@ impl Renderer {
                             core_models,
                             vertices: &self.entity_buffer,
                             indices: &self.indices,
-                            blocks: self.block_draws.as_ref(),
+                            blocks: self.block_draws.get(),
                             clipped: false,
                         },
                         self.prepared_models.as_ref(),
@@ -14461,8 +14451,8 @@ impl Renderer {
             // A scaled screenshot's encoder hit a GPU error and may have been rejected:
             // invalidate incremental caches and re-upload on the next frame.
             self.frame_lost = true;
-            // Made or grown in this frame without scopes of its own, it may be invalid.
-            self.block_draws = None;
+            // The block pipelines and instance buffer have their own error scopes.
+            // The skull draws may have been made under the screenshot's scopes.
             self.skull_draws = None;
             if let Some(vis) = &mut self.visbuf {
                 vis.forget();

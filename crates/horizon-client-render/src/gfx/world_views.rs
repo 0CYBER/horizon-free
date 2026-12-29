@@ -409,7 +409,7 @@ impl Renderer {
                         core_models: None,
                         vertices: &self.entity_buffer,
                         indices: &self.indices,
-                        blocks: self.block_draws.as_ref(),
+                        blocks: self.block_draws.get(),
                         clipped: view.clip_plane.is_some(),
                     },
                     self.prepared_models.as_ref(),
