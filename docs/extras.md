@@ -98,16 +98,19 @@ in Controls, and adding one would put a non-vanilla mapping into `options.txt`.
 - Off: nothing is gathered and the shaders' loop runs zero times (the count is 0), so it costs
   nothing measurable (numbers in the pull request, #814).
 
-### Moved to native mods
+<a id="moved-to-native-mods"></a>
 
-The **FPS counter**, **Keystrokes**, **Zoom** and the **Minimap** are official native mods now (in
-horizon-rust/horizon-mods under `native/<name>/`, [installing.md](modding/src/start/installing.md#horizons-own-mods)), with the same look and
-options. Players install them from the launcher's Mods page, and the launcher builds them into the game
-([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)). The game keeps
+### Moved to mods
+
+**FPS Counter**, **Keystrokes** and **Zoom** are official WebAssembly mods in
+horizon-rust/horizon-mods, alongside Coordinates HUD. Players install their current packages from the launcher's
+Mods page; they do not require a local native build. The original Minimap and Recipes projects are legacy and
+archived, with ports tracked in [horizon-mods#1214](https://github.com/horizon-rust/horizon-mods/issues/1214)
+([official mods](modding/src/start/installing.md#horizons-own-mods)). The game keeps
 the hook points they use (`crates/horizon-client/src/game/native_hooks/`), and `horizon-extras.txt` keeps the old
 keys and `movedToMods`. A port reads its extra's old keys once through the mod API's `official_extra_settings`
 (the keys of each mod id are `MOVED_KEYS` in `crates/horizon-client-render/src/extras.rs`). The Extras page keeps a **Zoom** row: the mod's switch and Settings button when
-it is built in, else a note saying to install it from the Mods page.
+it is available, else a note saying to install it from the Mods page.
 
 **Replay Studio**, the replay editor (the recordings browser, timeline, free camera and camera paths), is the
 official Replay Studio mod (horizon-rust/horizon-mods#3482). The game keeps what it builds on: recording, `.mcpr`
@@ -115,7 +118,7 @@ playback, `/studio record|replay`, and the mod API for both ([recording](modding
 [replay playback](modding/src/how-to/client/replay-playback.md)). A camera path the built-in editor saved stays in
 its recording and opens in the mod.
 
-The game still draws the minimap, for the native mod (`native_minimap` in `native_hooks/`, [mods.md](modding/src/how-to/content-mods.md)):
+The game retains minimap drawing hooks (`native_minimap` in `native_hooks/`, [mods.md](modding/src/how-to/content-mods.md)):
 - a corner map (top right by default), square or round, small/medium/large, zoom 0.5 to 4 blocks per pixel, rotating
   with the player or north up, with the player arrow (vanilla's map decoration sprite);
 - markers from `minimap_markers`: any listening mod pushes world positions, and the engine projects, clips, clamps

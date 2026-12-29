@@ -868,6 +868,11 @@ Two cases the oracle fills in:
 
 ### 5. Code: one agent per mod
 
+This is the original porting proposal. For current native and WebAssembly projects, start with the
+[mod template](https://github.com/horizon-rust/horizon-mod-template) and the
+[exact-build SDK workflow](modding/src/how-to/native-mods/04-what-the-launcher-does.md); the older template and
+combined-game build described below are historical.
+
 For tiers logic, machines and deep, in dependency order, as many agents at once as the AI
 budget allows:
 

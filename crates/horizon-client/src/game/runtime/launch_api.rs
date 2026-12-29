@@ -264,8 +264,9 @@ pub fn markdown() -> String {
         w,
         "`content` is what this build loads ([content.md](content.md)), so a launcher offers only \
          what works on it: content \
-         mods of the manifest `api` lines in `mod.api`; native mods built for this exact game build \
-         (`native_mod.exact_build`), which need the game rebuilt (`rebuild`); shader packs of \
+         mods of the manifest `api` lines in `mod.api`; native mods built against this exact game \
+         build's SDK (`native_mod.exact_build`), which need a local mod build (`rebuild`), not a \
+         game rebuild; shader packs of \
          `shader.schema` and the lines in `shader.api` (a pack for another is refused); resource \
          and data packs of `format` (`[major, minor]`; others still load, marked too old or too \
          new as vanilla marks them); modpacks of `modpack.format`; the mod index of \

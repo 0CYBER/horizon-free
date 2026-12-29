@@ -12,6 +12,9 @@ If the tool reports a Rust version mismatch, run `rustup toolchain install VERSI
 
 ## 1. Make the project
 
+You can also start from the official [mod template](https://github.com/horizon-rust/horizon-mod-template),
+which includes a native and WebAssembly example. To scaffold this lesson with the tool:
+
 ```sh
 cargo horizon-mod new greeter --template native
 cd greeter
