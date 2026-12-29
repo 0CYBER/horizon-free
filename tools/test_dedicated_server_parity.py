@@ -187,9 +187,15 @@ class Server:
             try:
                 self.console('stop')
                 self.process.wait(timeout=timeout)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
+            except (OSError, subprocess.TimeoutExpired):
+                # The server closed its console: BrokenPipeError, on Windows an OSError with EINVAL.
                 self.process.kill()
                 self.process.wait()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            # The unsent `stop` is still buffered, and closing tries to write it again.
+            pass
         self.reader.join(timeout=10)
         self.log.close()
         self.scratch.cleanup()
