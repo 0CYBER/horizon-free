@@ -5,8 +5,9 @@
 //! client sees ordinary synced slots, and a pickup or shift-click on the menu goes through the
 //! places' own handlers in one transaction. Nothing runs per tick: the mirror is refreshed after
 //! each click on the menu and at each change notice (an `ItemPlace` write to the backing
-//! player's places, queued as `NativeMenuEvent::PlacesChanged` and taken after the write), and
-//! only slots whose stack changed are written. A menu no mod backed never reaches this module's
+//! player's places, or for `EntityItems` places any committed transaction, queued as
+//! `NativeMenuEvent::PlacesChanged` and taken after the write), and only slots whose stack
+//! changed are written. A menu no mod backed never reaches this module's
 //! work: `GuestMenus::slot_places` stays `None` and every path below returns first.
 use super::Game;
 use super::api_values::TryIntoEngine;
@@ -18,8 +19,9 @@ use horizon_client::lan::{
 };
 use mod_api::__private::game::*;
 use mod_api::{
-    Hand, HookId, HostTransaction, ItemPlace, MenuRef, MenuSlotBackRefusal, MenuSlotChange,
-    MenuSlotContext, MenuSlotPlace, MenuSlotStorage, MenuSlotWrite, ServerHost, Transaction,
+    EntityRef, EntityResidency, Hand, HookId, HostTransaction, ItemPlace, MenuRef,
+    MenuSlotBackRefusal, MenuSlotChange, MenuSlotContext, MenuSlotPlace, MenuSlotStorage,
+    MenuSlotWrite, ServerHost, Transaction,
 };
 
 /// The places backing one guest's open mod menu.
@@ -47,6 +49,29 @@ pub(in crate::game) struct MenuSlotPlaces {
     mod_bound: Vec<(&'static str, u64, mod_api::ItemStack)>,
     /// A change notice is queued; further writes queue none until it is taken.
     noticed: bool,
+    /// Only commits made while a menu was read asked for the queued look
+    /// ([`Game::notice_entity_menu_commit`]).
+    echo: bool,
+    /// Its places are being read ([`Game::refresh_menu_places`]).
+    refreshing: bool,
+    /// A root transaction committed while they were.
+    stirred: bool,
+}
+
+impl MenuSlotPlaces {
+    /// The entities whose items the slots show, each run of slots over one named once.
+    fn entities(&self) -> Vec<EntityRef> {
+        let mut entities: Vec<_> = self
+            .places
+            .iter()
+            .filter_map(|place| match place.storage() {
+                MenuSlotStorage::EntityItems { entity, .. } => Some(entity),
+                _ => None,
+            })
+            .collect();
+        entities.dedup();
+        entities
+    }
 }
 
 #[cfg(test)]
@@ -65,6 +90,9 @@ impl MenuSlotPlaces {
             held: [None, None],
             mod_bound: Vec::new(),
             noticed: false,
+            echo: false,
+            refreshing: false,
+            stirred: false,
         }
     }
 }
@@ -268,6 +296,9 @@ impl Game<'_> {
             held,
             mod_bound,
             noticed: defer,
+            echo: false,
+            refreshing: false,
+            stirred: false,
         });
         if replace_backing(entry, new) {
             lan.hub
@@ -527,11 +558,56 @@ impl Game<'_> {
         self.held_places_bound(conn, player) && mod_places_bound(self, &bound)
     }
 
+    fn refresh_menu_places(&mut self, conn: u32, uuid: u128, menu: MenuRef) -> bool {
+        self.look_at_menu_places(conn, uuid, menu, false)
+    }
+
+    /// [`Self::copy_menu_places`]. A handler may commit while it is only read, and may have
+    /// moved something: the other menus are then to be looked at too, and this one again if the
+    /// look changed it. Those looks are echoes, and an `echo` that changes nothing asks for no
+    /// more, or handlers that always commit would keep each other's menus busy for ever.
+    fn look_at_menu_places(&mut self, conn: u32, uuid: u128, menu: MenuRef, echo: bool) -> bool {
+        let Some(backed) = self.menu_backing_mut(conn) else {
+            return false;
+        };
+        let nested = std::mem::replace(&mut backed.refreshing, true);
+        let mut changed = false;
+        let open = self.copy_menu_places(conn, uuid, menu, &mut changed);
+        if nested {
+            return open;
+        }
+        // Closed or backed anew by the look, it can't say whether there was a commit.
+        let stirred = self.menu_backing_mut(conn).is_none_or(|backed| {
+            let read = std::mem::take(&mut backed.refreshing);
+            std::mem::take(&mut backed.stirred) || !read
+        });
+        if stirred && (changed || !echo) {
+            self.queue_entity_menu_looks((!changed).then_some(conn), true);
+        }
+        open
+    }
+
+    fn menu_backing_mut(&mut self, conn: u32) -> Option<&mut MenuSlotPlaces> {
+        self.lan
+            .as_mut()?
+            .menus
+            .get_mut(&conn)?
+            .slot_places
+            .as_mut()
+    }
+
     /// Copies each place's stack into the guest's `native_menu` where it changed, which the next
     /// container sync sends, and initializes the notification baseline on first fill;
     /// closes the menu, as a gone block entity's, once a place stops resolving or a held place's
-    /// stack is no longer the bound one. False when it closed or was not open.
-    fn refresh_menu_places(&mut self, conn: u32, uuid: u128, menu: MenuRef) -> bool {
+    /// stack is no longer the bound one. False when it closed or was not open; `changed` when a
+    /// slot was.
+    fn copy_menu_places(
+        &mut self,
+        conn: u32,
+        uuid: u128,
+        menu: MenuRef,
+        changed: &mut bool,
+    ) -> bool {
         let Some((window, count, _)) = self.menu_places_of(conn) else {
             return false;
         };
@@ -593,6 +669,7 @@ impl Game<'_> {
                 && *shown != stack
             {
                 *shown = stack;
+                *changed = true;
             }
         }
         if !open {
@@ -813,7 +890,72 @@ impl Game<'_> {
         }
     }
 
+    /// The change notice of a root commit, for menus backed by `EntityItems` places. A mod
+    /// entity's own handler keeps its items where no [`ItemPlace`] names them, so
+    /// [`Self::notice_menu_place_write`] never hears of a hopper or another player changing
+    /// them; every such change is in a transaction, though. Each such menu's places get one look
+    /// after the write, however many commits come before it. An entity answers only in its own
+    /// level, so a commit in another one is none of its menus' business; and a commit made while
+    /// a menu's places are read is that look's to answer for ([`Self::look_at_menu_places`]).
+    pub(in crate::game) fn notice_entity_menu_commit(&mut self) {
+        self.queue_entity_menu_looks(None, false);
+    }
+
+    /// Queues a look at each menu over entities of the level in place, but `except`'s. One with
+    /// an entity in another level as well is left for its next click: a look would close it.
+    fn queue_entity_menu_looks(&mut self, except: Option<u32>, echo: bool) {
+        let Some(lan) = self.lan.as_mut() else {
+            return;
+        };
+        let mut reading = false;
+        let mut backed: Vec<(u32, Vec<EntityRef>)> = Vec::new();
+        for (&conn, state) in lan.menus.iter_mut() {
+            let Some(places) = state.slot_places.as_mut() else {
+                continue;
+            };
+            if places.refreshing {
+                places.stirred = true;
+                reading = true;
+            } else if except != Some(conn) && (!places.noticed || places.echo) {
+                let entities = places.entities();
+                if !entities.is_empty() {
+                    backed.push((conn, entities));
+                }
+            }
+        }
+        if reading {
+            return;
+        }
+        backed.sort_unstable_by_key(|&(conn, _)| conn);
+        for (conn, entities) in backed {
+            if self.entity_levels(&entities).1 {
+                continue;
+            }
+            let guest = self.lan.as_ref().and_then(|lan| lan.hub.guest(conn));
+            if let Some(uuid) = guest.map(|guest| guest.uuid) {
+                self.queue_menu_look(conn, uuid, echo);
+            }
+        }
+    }
+
+    /// Whether any of `entities` is in the level in place, and whether any is in another.
+    fn entity_levels(&self, entities: &[EntityRef]) -> (bool, bool) {
+        let (mut here, mut elsewhere) = (false, false);
+        for &entity in entities {
+            match self.entity_residency(entity) {
+                EntityResidency::InPlace => here = true,
+                EntityResidency::OtherLevel => elsewhere = true,
+                _ => {}
+            }
+        }
+        (here, elsewhere)
+    }
+
     fn queue_menu_refresh(&mut self, conn: u32, uuid: u128) {
+        self.queue_menu_look(conn, uuid, false);
+    }
+
+    fn queue_menu_look(&mut self, conn: u32, uuid: u128, echo: bool) {
         let Some(lan) = self.lan.as_mut() else {
             return;
         };
@@ -821,18 +963,24 @@ impl Game<'_> {
             .menus
             .get_mut(&conn)
             .and_then(|m| m.slot_places.as_mut())
-            .filter(|backed| !backed.noticed)
         else {
             return;
         };
+        if backed.noticed {
+            backed.echo &= echo;
+            return;
+        }
         backed.noticed = true;
+        backed.echo = echo;
         let window = backed.window;
         lan.hub
             .native_menu_events
             .push(NativeMenuEvent::PlacesChanged { uuid, window });
     }
 
-    /// A queued change refreshes only the client mirror, never the transaction baseline.
+    /// A queued change refreshes only the client mirror, never the transaction baseline. While
+    /// another level than its entity's is in place the look waits, queued again: here the entity
+    /// can't be told from a gone one, which closes the menu.
     pub(super) fn menu_places_changed(&mut self, uuid: u128, window: i32) {
         let Some(conn) = self.native_conn(uuid) else {
             return;
@@ -840,13 +988,22 @@ impl Game<'_> {
         let Some((backed_window, _, _)) = self.menu_places_of(conn) else {
             return;
         };
-        if let Some(backed) = self
-            .lan
-            .as_mut()
-            .and_then(|lan| lan.menus.get_mut(&conn)?.slot_places.as_mut())
+        let entities = self
+            .menu_backing_mut(conn)
+            .map_or_else(Vec::new, |backed| backed.entities());
+        if backed_window == window
+            && self.entity_levels(&entities) == (false, true)
+            && let Some(lan) = self.lan.as_mut()
         {
-            backed.noticed = false;
+            lan.hub
+                .native_menu_events
+                .push(NativeMenuEvent::PlacesChanged { uuid, window });
+            return;
         }
+        let echo = self.menu_backing_mut(conn).is_some_and(|backed| {
+            backed.noticed = false;
+            std::mem::take(&mut backed.echo)
+        });
         if backed_window != window {
             return;
         }
@@ -854,7 +1011,7 @@ impl Game<'_> {
             self.forget_menu_places(conn);
             return;
         };
-        self.refresh_menu_places(conn, uuid, menu);
+        self.look_at_menu_places(conn, uuid, menu, echo);
     }
 
     /// The menu `window` closed (`NativeMenuEvent::Closed`): its places end with it. Its
@@ -1623,6 +1780,9 @@ pub(super) mod tests {
                 held: [None, None],
                 mod_bound: Vec::new(),
                 noticed,
+                echo: false,
+                refreshing: false,
+                stirred: false,
             })
         };
         let mut entry = None;

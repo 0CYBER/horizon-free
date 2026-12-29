@@ -488,13 +488,16 @@ impl Game<'_> {
 
     /// The clicks on and closings of native menus the hub collected, each
     /// told to the mods with the hub in `self.lan`, no player's state
-    /// swapped in.
+    /// swapped in. A look at a menu's places asked for by such a look is
+    /// the next run's, so every run ends.
     pub(super) fn run_native_menu_events(&mut self) {
+        let mut later = Vec::new();
         loop {
             let Some(host) = self.lan.as_mut() else {
                 return;
             };
             if host.hub.native_menu_events.is_empty() {
+                host.hub.native_menu_events = later;
                 return;
             }
             match host.hub.native_menu_events.remove(0) {
@@ -516,7 +519,18 @@ impl Game<'_> {
                 }
                 // A write to a backed menu's storage (arismoko/horizon#3385): its slots looked at again.
                 NativeMenuEvent::PlacesChanged { uuid, window } => {
-                    self.menu_places_changed(uuid, window)
+                    let before = host.hub.native_menu_events.len();
+                    self.menu_places_changed(uuid, window);
+                    if let Some(host) = self.lan.as_mut() {
+                        let events = &mut host.hub.native_menu_events;
+                        let asked = events.split_off(before.min(events.len()));
+                        for event in asked {
+                            match event {
+                                NativeMenuEvent::PlacesChanged { .. } => later.push(event),
+                                _ => events.push(event),
+                            }
+                        }
+                    }
                 }
             }
         }

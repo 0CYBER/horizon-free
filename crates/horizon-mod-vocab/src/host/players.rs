@@ -1655,7 +1655,9 @@ pub trait PlayersBackendMut {
     /// `StackCopySlot` and `ResourceHandlerSlot`): `places[n]` is what slot `n` shows. From then
     /// on a click or shift-click on those slots, and an `ItemPlace::MenuSlot` write, go through
     /// that storage's own handler, journalled; the client sees ordinary synced slots, mirrored
-    /// after each click and each write through an `ItemPlace` of that storage, never each tick.
+    /// after each click and each write through an `ItemPlace` of that storage, never each tick;
+    /// an entity's items also after each committed transaction, so what a hopper or another
+    /// player moves through its handler shows too.
     /// A slot past `places` stays the mods' own (`native_menu_clicked`). [`MenuSlotPlace::Result`]
     /// marks a take-only result slot; input changes fire `MenuPart::menu_slot_changed`. The menu
     /// closes once a place stops resolving or a held/mod place's bound stack changes, checked

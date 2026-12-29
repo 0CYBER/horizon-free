@@ -313,8 +313,12 @@ menu, and an `ItemPlace::MenuSlot` write, go through that storage's own handler 
 transaction leaves it as it was. The client sees ordinary synced slots; there is no new packet. Nothing runs per tick:
 the slots are mirrored after each click on the menu and after each `ItemPlace` write to the player's places (their hand,
 a container held there, the menu's slots), and only the slots that changed are written. These writes queue a change
-notice, deduplicated per menu; there is no next-tick scan. A handler changed independently of an `ItemPlace` write
-is checked and mirrored at the next click, not automatically on the next tick. Before each click and at each
+notice, deduplicated per menu; there is no next-tick scan. A committed transaction queues the same notice for each open
+menu with an `EntityItems` slot whose entity is in that level, so what a hopper or another player moves in the entity's
+items shows at once. A transaction a handler commits while its slots are only being mirrored queues notices for the
+other such menus, taken in the next round; these end once a round changes nothing. Any other
+handler changed independently of an `ItemPlace` write, or an entity's changed outside a transaction, is checked and
+mirrored at the next click, not automatically on the next tick. Before each click and at each
 change notice the menu checks its places: it closes once one stops resolving (the backpack left the hand, the entity is
 gone), or once a `HeldItem` hand or a `ModItem` place no longer holds the stack bound when the slots were backed
 (another stack put in its place, another hotbar slot selected). A provider that changes its place by its own means,

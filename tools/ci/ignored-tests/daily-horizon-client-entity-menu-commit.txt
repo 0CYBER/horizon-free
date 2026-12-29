@@ -1,0 +1,5 @@
+horizon-client game::native_item_places::tests::a_commit_in_another_level_leaves_a_menu_over_a_mod_entity_open lib daily resources
+horizon-client game::native_item_places::tests::a_commit_leaves_a_menu_over_mod_entities_in_two_levels_open lib daily resources
+horizon-client game::native_item_places::tests::a_handler_that_commits_while_it_is_read_does_not_refresh_its_menu_for_ever lib daily resources
+horizon-client game::native_item_places::tests::a_menu_backed_by_a_mod_entitys_items_shows_what_others_move lib daily resources
+horizon-client game::native_item_places::tests::what_a_handler_moves_while_it_is_read_shows_in_other_menus lib daily resources
