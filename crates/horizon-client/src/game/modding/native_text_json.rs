@@ -24,7 +24,7 @@ impl Game<'_> {
 
 /// What `text_from_json` read: the component, none, or the nesting refusal, crossing to the
 /// API as one `Result`.
-pub(super) struct Read(Result<Option<Text>, TextFormError>);
+pub(super) struct Read(pub(super) Result<Option<Text>, TextFormError>);
 
 impl crate::game::api_values::TryIntoApi for Read {
     type Api = Option<mod_api::Text>;

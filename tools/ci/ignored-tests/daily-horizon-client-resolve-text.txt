@@ -1,0 +1,2 @@
+horizon-client game::native_entity_commands::tests::resolve_text_refuses_a_player_in_another_level lib daily resources
+horizon-client game::native_entity_commands::tests::resolve_text_fills_in_selectors_and_scores_for_the_entity lib daily resources

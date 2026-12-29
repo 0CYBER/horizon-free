@@ -1,5 +1,5 @@
 //! Entity command execution shared by the bool and feedback-returning mod API methods.
-use super::{Game, commands::execute, native_server::system_chat};
+use super::{Game, commands::execute, native_server::system_chat, native_text_json::Read};
 use horizon_client::text::Text;
 
 impl Game<'_> {
@@ -113,6 +113,39 @@ impl Game<'_> {
             }
         }
     }
+    /// `ComponentUtils.resolve` for a mod: see `TextServerHost::resolve_text`.
+    pub(super) fn resolve_text(&mut self, entity: mod_api::EntityRef, text: &Text) -> Read {
+        Read(Ok(self.resolved_for(entity, text)))
+    }
+
+    fn resolved_for(&mut self, entity: mod_api::EntityRef, text: &Text) -> Option<Text> {
+        let target = self.native_entity_target(entity)?;
+        // As `entity_run_command`: a player in another level is not read from this one.
+        if let super::commands::Target::Guest(conn) = target {
+            let host = self.lan.as_ref()?;
+            host.hub.guest(conn).filter(|g| host.hub.here(g))?;
+        }
+        let source = execute::Source {
+            entity: Some(target),
+            pos: self.target_position(target)?,
+            rot: self.target_rotation(target),
+            eyes: false,
+            silent: true,
+            store: None,
+            dimension: self.dim,
+            origin_dimension: self.dim,
+            origin_player: false,
+            level: None,
+            block: None,
+            cart: None,
+            block_name: None,
+        };
+        // `LevelBasedPermissionSet.GAMEMASTER`, as a sign's text is filled in.
+        let level = std::mem::replace(&mut self.ui.registries.permission, 2);
+        let resolved = self.with_source(source, |g| g.resolve_stored_component(text.component()));
+        self.ui.registries.permission = level;
+        resolved.ok().map(Text::from)
+    }
     /// `entity_run_command` for the player `uuid` in place: their own source,
     /// its lines sent to them and its `broadcastToAdmins` to the other operators
     /// unless `silent` suppresses output.
@@ -189,6 +222,71 @@ mod tests {
     use crate::game::native_guest_turn_tests::with_guests;
     use horizon_protocol::packets::play::Clientbound as C;
     use mod_api::{GameMode, PermissionLevel};
+
+    #[test]
+    #[ignore = "daily"]
+    fn resolve_text_fills_in_selectors_and_scores_for_the_entity() {
+        with_guests(|game| {
+            game.build_registries();
+            game.options.dedicated = Some(Vec::new());
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            game.mobs.push(horizon_client::mobs::Mob::new(
+                41,
+                kind,
+                horizon_core::geometry::Vec3::ZERO,
+                0.0,
+            ));
+            let zombie = game.entity(41).unwrap();
+            for line in [
+                "scoreboard objectives add kills dummy",
+                "scoreboard players set @s kills 7",
+            ] {
+                assert!(game.entity_run_command(zombie, line, PermissionLevel::Gamemasters));
+            }
+            let text = Text::from(serde_json::json!({
+                "text": "",
+                "color": "gold",
+                "extra": [
+                    {"selector": "@s"},
+                    ": ",
+                    {"score": {"name": "*", "objective": "kills"}},
+                ],
+            }));
+            let resolved = game.resolve_text(zombie, &text).0.unwrap().unwrap();
+            assert_eq!(resolved.plain(), "Zombie: 7");
+            assert_eq!(resolved.component()["color"], "gold");
+            let refused = Text::from(serde_json::json!({"selector": "@nope"}));
+            assert!(game.resolve_text(zombie, &refused).0.unwrap().is_none());
+            game.mobs.clear();
+            assert!(game.resolve_text(zombie, &text).0.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn resolve_text_refuses_a_player_in_another_level() {
+        with_guests(|game| {
+            game.build_registries();
+            game.options.dedicated = Some(Vec::new());
+            let guest = game.entity(12).unwrap();
+            let text = Text::from(serde_json::json!({"text": "hi"}));
+            let place = |game: &mut super::Game<'_>, dimension: &str| {
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(12, |g| g.dimension = dimension.into())
+                    .unwrap();
+            };
+            place(game, "minecraft:overworld");
+            let resolved = game.resolve_text(guest, &text).0.unwrap().unwrap();
+            assert_eq!(resolved.plain(), "hi");
+            place(game, "minecraft:the_nether");
+            assert!(game.resolve_text(guest, &text).0.unwrap().is_none());
+        });
+    }
 
     #[test]
     #[ignore = "daily"]

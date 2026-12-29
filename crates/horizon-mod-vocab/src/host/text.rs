@@ -56,4 +56,19 @@ pub trait TextServerHost {
     /// can read plain text from components too.
     #[access(Metadata)]
     fn text_string(&self, text: &Text) -> Result<String, TextFormError>;
+    /// Side: server.
+    /// Fills in the selector, score and NBT parts of `text` as `/tellraw` and signs do
+    /// (`ComponentUtils.resolve`), with `entity` as the source: `@s` is the entity, `@p` is
+    /// searched from where it stands, and a score named `*` is its own. Selectors are read
+    /// with a game master's permission, whatever the entity's own, so do not pass text that a
+    /// player wrote. Other parts and every style are kept. None for a stale handle, a player
+    /// in another level than the one in place (as `entity_run_command`), or for a
+    /// text vanilla refuses to fill in (a selector that does not parse, a score name that
+    /// matches several entities). API @API:resolve_text@.
+    #[access(WorldOnly)]
+    fn resolve_text(
+        &mut self,
+        entity: EntityRef,
+        text: &Text,
+    ) -> Result<Option<Text>, TextFormError>;
 }
