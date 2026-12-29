@@ -156,7 +156,7 @@ fn outputs(v: &Value) -> Vec<MachineOutput> {
 }
 
 /// One output: a bare item id, or an object with `id` (26.3) or `item` (1.21.1),
-/// a `count` and maybe a `chance`.
+/// a `count` and maybe a `chance`. A liquid has no form here.
 fn output(v: &Value) -> Option<MachineOutput> {
     match v {
         Value::String(id) if namespaced_id(id) => Some(MachineOutput {
@@ -164,7 +164,7 @@ fn output(v: &Value) -> Option<MachineOutput> {
             count: 1,
             chance: None,
         }),
-        Value::Object(o) => {
+        Value::Object(o) if !crate::carry::makes_liquid(v) => {
             let id = o.get("id").or_else(|| o.get("item"))?.as_str()?;
             if !namespaced_id(id) {
                 return None;
