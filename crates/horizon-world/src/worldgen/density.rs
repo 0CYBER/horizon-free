@@ -1,5 +1,6 @@
 //! Bounded decoding of density registries into the immutable core graph.
 //! Named registry holders and raw numeric tokens preserve compilation behavior.
+use super::anchor::{VerticalAnchor, WorldGenerationContext};
 use super::mod_density_functions::{
     MAX_REASONABLE, ModDensity, ModDensityFunctionTypes, mod_density_function_types,
 };
@@ -70,6 +71,31 @@ fn axis(raw: &RawValue) -> Result<Axis, DecodeError> {
     }
 }
 
+/// `GradientFunction.Coordinate`: a block coordinate, or on the Y axis a vertical anchor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Coordinate {
+    Absolute(i32),
+    YAnchor(VerticalAnchor),
+}
+impl Coordinate {
+    fn decode(raw: &RawValue) -> Result<Self, DecodeError> {
+        if raw.get().starts_with('{') {
+            return VerticalAnchor::from_json(raw.get()).map(Self::YAnchor);
+        }
+        integer(raw).map(Self::Absolute)
+    }
+    fn resolve(self, heights: WorldGenerationContext) -> i32 {
+        match self {
+            Self::Absolute(coordinate) => coordinate,
+            Self::YAnchor(anchor) => anchor.resolve(heights),
+        }
+    }
+}
+
+/// Heights for a registry that is only checked or listed, never sampled: anchors resolve to some
+/// coordinate, and which one changes neither what decodes nor the names.
+const UNPLACED: WorldGenerationContext = WorldGenerationContext::new(-64, 384, 63);
+
 /// The mod density function types a registry's JSON may name.
 #[derive(Clone, Copy)]
 struct ModTypes(&'static ModDensityFunctionTypes);
@@ -87,6 +113,7 @@ pub struct DensityRegistry {
     values: BTreeMap<String, FunctionId>,
     noises: BTreeMap<String, NoiseId>,
     types: ModTypes,
+    heights: WorldGenerationContext,
 }
 impl DensityRegistry {
     /// Input keys are registry identifiers, and values contain original JSON.
@@ -97,15 +124,33 @@ impl DensityRegistry {
         noises: &BTreeMap<String, String>,
         densities: &BTreeMap<String, String>,
     ) -> Result<Self, DecodeError> {
-        Self::from_json_with_types(noises, densities, mod_density_function_types())
+        Self::from_json_in(noises, densities, UNPLACED)
+    }
+    /// [`Self::from_json`] for a level: the vertical anchors of its gradients resolve in `heights`
+    /// (`DensityFunction.CompileContext.verticalAnchors`).
+    pub fn from_json_in(
+        noises: &BTreeMap<String, String>,
+        densities: &BTreeMap<String, String>,
+        heights: WorldGenerationContext,
+    ) -> Result<Self, DecodeError> {
+        Self::load(noises, densities, mod_density_function_types(), heights)
     }
     /// [`Self::from_json`] with `types` in place of the installed mod types.
+    #[cfg(test)]
     pub(crate) fn from_json_with_types(
         noises: &BTreeMap<String, String>,
         densities: &BTreeMap<String, String>,
         types: &'static ModDensityFunctionTypes,
     ) -> Result<Self, DecodeError> {
-        let mut loader = Loader::new(noises, densities, types)?;
+        Self::load(noises, densities, types, UNPLACED)
+    }
+    fn load(
+        noises: &BTreeMap<String, String>,
+        densities: &BTreeMap<String, String>,
+        types: &'static ModDensityFunctionTypes,
+        heights: WorldGenerationContext,
+    ) -> Result<Self, DecodeError> {
+        let mut loader = Loader::new(noises, densities, types, heights)?;
         let names: Vec<_> = loader.definitions.keys().cloned().collect();
         for name in names {
             loader.resolve(&name, 0)?;
@@ -115,6 +160,7 @@ impl DensityRegistry {
             values: loader.values,
             noises: loader.noises,
             types: loader.types,
+            heights: loader.heights,
         })
     }
     /// Which of the density functions `ids` can't be decoded, with why: a data pack's filter or file
@@ -124,7 +170,8 @@ impl DensityRegistry {
         densities: &BTreeMap<String, String>,
         ids: impl Iterator<Item = &'a str>,
     ) -> Vec<(String, DecodeError)> {
-        let Ok(mut loader) = Loader::new(noises, densities, mod_density_function_types()) else {
+        let Ok(mut loader) = Loader::new(noises, densities, mod_density_function_types(), UNPLACED)
+        else {
             return Vec::new();
         };
         ids.filter_map(|id| {
@@ -155,6 +202,7 @@ impl DensityRegistry {
     pub fn decode_functions(&mut self, json: &[&str]) -> Result<Vec<FunctionId>, DecodeError> {
         let mut loader = Loader {
             types: self.types,
+            heights: self.heights,
             graph: self.graph.clone(),
             noises: self.noises.clone(),
             definitions: BTreeMap::new(),
@@ -174,6 +222,7 @@ impl DensityRegistry {
 }
 struct Loader<'a> {
     types: ModTypes,
+    heights: WorldGenerationContext,
     graph: DensityGraph,
     noises: BTreeMap<String, NoiseId>,
     definitions: BTreeMap<String, &'a RawValue>,
@@ -185,9 +234,11 @@ impl<'a> Loader<'a> {
         noises: &BTreeMap<String, String>,
         densities: &'a BTreeMap<String, String>,
         types: &'static ModDensityFunctionTypes,
+        heights: WorldGenerationContext,
     ) -> Result<Self, DecodeError> {
         let mut loader = Self {
             types: ModTypes(types),
+            heights,
             graph: DensityGraph::new(),
             noises: BTreeMap::new(),
             definitions: BTreeMap::new(),
@@ -356,13 +407,19 @@ impl Loader<'_> {
                     }
                 }
                 "minecraft:gradient" => {
-                    let from = integer(req(&object, "from_coordinate")?)?;
-                    let to = integer(req(&object, "to_coordinate")?)?;
-                    if from == to {
+                    let axis = axis(req(&object, "axis")?)?;
+                    let from = Coordinate::decode(req(&object, "from_coordinate")?)?;
+                    let to = Coordinate::decode(req(&object, "to_coordinate")?)?;
+                    // GradientFunction.validate compares the definitions, before they resolve:
+                    // different ones that meet at one coordinate compile to a one-block span.
+                    let anchored = [from, to]
+                        .iter()
+                        .any(|end| matches!(end, Coordinate::YAnchor(_)));
+                    if from == to || (axis != Axis::Y && anchored) {
                         return Err(DecodeError::Field("gradient coordinates"));
                     }
                     GraphNode::Gradient {
-                        axis: axis(req(&object, "axis")?)?,
+                        axis,
                         tiling: match opt(&object, "tiling")
                             .map(string)
                             .transpose()?
@@ -374,8 +431,8 @@ impl Loader<'_> {
                             "mirrored_repeat" => TilingMode::MirroredRepeat,
                             _ => return Err(DecodeError::Field("tiling")),
                         },
-                        from,
-                        to,
+                        from: from.resolve(self.heights),
+                        to: to.resolve(self.heights),
                         low: noise_value(req(&object, "from_value")?)?,
                         high: noise_value(req(&object, "to_value")?)?,
                     }
@@ -806,6 +863,78 @@ mod tests {
     }
 
     #[test]
+    fn gradient_anchors_resolve_in_the_levels_heights() {
+        // The gradient's value at `y` in a level of these heights.
+        let sample = |heights, from: &str, to: &str, y: i32| {
+            let mut registry =
+                DensityRegistry::from_json_in(&BTreeMap::new(), &BTreeMap::new(), heights).unwrap();
+            let json = format!(
+                r#"{{"type":"gradient","axis":"y","from_coordinate":{from},"to_coordinate":{to},"from_value":0,"to_value":1}}"#
+            );
+            let root = registry.decode_functions(&[&json]).unwrap()[0];
+            let sampler = DensityCompiler::new(registry.into_graph())
+                .get_sampler(root)
+                .unwrap();
+            sampler
+                .sample_value(&mut SamplerContext::cached(), [0, y, 0])
+                .unwrap()
+        };
+        let overworld = WorldGenerationContext::new(-64, 384, 63);
+        let nether = WorldGenerationContext::new(0, 128, 32);
+        let (bottom, top, sea) = (
+            r#"{"above_bottom":0}"#,
+            r#"{"below_top":0}"#,
+            r#"{"relative_to_sea_level":-2}"#,
+        );
+        // What 26.4.1's own GradientFunction samples at these heights. 0 and the Nether's bottom
+        // are different definitions of one coordinate.
+        let ys = [-64, 0, 1, 32, 126, 127, 318, 319];
+        for (heights, from, to, expected) in [
+            (
+                overworld,
+                bottom,
+                top,
+                [
+                    0.0, 0.16710183, 0.1697128, 0.25065273, 0.49608356, 0.49869454, 0.9973891, 1.0,
+                ],
+            ),
+            (
+                overworld,
+                sea,
+                "34",
+                [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            ),
+            (
+                overworld,
+                "0",
+                bottom,
+                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ),
+            (
+                nether,
+                bottom,
+                top,
+                [0.0, 0.0, 0.007874016, 0.2519685, 0.992126, 1.0, 1.0, 1.0],
+            ),
+            (nether, sea, "34", [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]),
+            (
+                nether,
+                "0",
+                bottom,
+                [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            ),
+        ] {
+            assert_eq!(
+                ys.map(|y| sample(heights, from, to, y)),
+                expected,
+                "{heights:?} {from}..{to}"
+            );
+        }
+        // An integer and an absolute anchor differ as definitions, so vanilla accepts the pair.
+        assert_eq!(sample(overworld, r#"{"absolute":4}"#, "4", 5), 1.0);
+    }
+
+    #[test]
     fn codec_validation_rejects_invalid_gradients_intervals_and_splines() {
         for json in [
             r#"{"type":"domain_warp","offset_x":1}"#,
@@ -813,6 +942,9 @@ mod tests {
             r#"{"type":"domain_warp","input":1,"offset_y":0,"offset_z":{"type":"constant","value":0}}"#,
             r#"{"type":"domain_warp","input":1,"offset_x":1,"offset_y":[]}"#,
             r#"{"type":"gradient","axis":"y","from_coordinate":0,"to_coordinate":0,"from_value":0,"to_value":1}"#,
+            r#"{"type":"gradient","axis":"y","from_coordinate":{"below_top":0},"to_coordinate":{"below_top":0},"from_value":0,"to_value":1}"#,
+            r#"{"type":"gradient","axis":"x","from_coordinate":{"above_bottom":0},"to_coordinate":16,"from_value":0,"to_value":1}"#,
+            r#"{"type":"gradient","axis":"z","from_coordinate":0,"to_coordinate":{"absolute":16},"from_value":0,"to_value":1}"#,
             r#"{"type":"interval_select","input":0,"thresholds":[0,-0],"functions":[0,1,2]}"#,
             r#"{"type":"interpolated","input":0,"cell_size_xz":0,"cell_size_y":8}"#,
             r#"{"type":"spline","spline":{"coordinate":0,"points":[]}}"#,
