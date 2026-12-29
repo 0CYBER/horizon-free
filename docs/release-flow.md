@@ -844,6 +844,13 @@ Forks can also build a set of pull requests selected by the council or trusted r
 open against main and leave CODEOWNERS paths alone. Each pick keeps its selected head until someone
 picks it again (`/nightly add`).
 
+Before rotating the current Nightly, the live publish job also keeps each verified game archive
+on the existing `sdk-<full commit>` prerelease as `game-<file sha256>-<original name>`. A rerun reuses
+matching files and leaves earlier bytes intact. The SDK's own signed inventory stays unchanged.
+The launcher checks the game against the signed releases list. When a file has left the download
+mirror's storage, the mirror redirects its original URL to that exact asset. Keep these assets
+while their Nightlies are listed, including builds displaced by a second release on the same day.
+
 Every Nightly ships its exact source. Its notes name the commit; `horizon-source.tar.gz` on the release is that
 commit's `git archive`, signed with the builds in `SHA256SUMS`; and `nightly.py keep-source` tags the commit
 `nightly-source/<date>-<short>`. That tag is never pruned, unlike the `nightly/build-*` branch (7 days), because native mods pin a Nightly's commit and the launcher downloads that

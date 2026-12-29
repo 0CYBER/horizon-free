@@ -495,6 +495,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/ci/nightly.py require-sdk "$SHA"
+          # A failed archive must leave the current Nightly in place. Retries reuse verified files.
+          python3 tools/ci/nightly.py archive-game "$SHA" dist
           python3 tools/ci/nightly.py rotate
           signature=(); [[ -f dist/SHA256SUMS.sig ]] && signature=(dist/SHA256SUMS.sig)
           [[ -f dist/SHA256SUMS.v2.sig ]] && signature+=(dist/SHA256SUMS.v2.sig)
