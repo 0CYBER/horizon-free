@@ -171,11 +171,23 @@ pub fn verify(
 /// Whether one line of `signature` (base64 Ed25519 signatures, one a line) is one of `keys`'
 /// signature of exactly `message`. The caller builds the message with its own domain prefix
 /// ([`message`] for releases), so a signature for one kind of file never passes for another.
+/// A file with more signatures than [`dist::MAX_SIGNATURES`] signs nothing.
 pub fn signs(message: &[u8], signature: &str, keys: &[PublicKey]) -> bool {
-    signature
-        .lines()
-        .filter_map(|line| STANDARD.decode(line.trim()).ok())
-        .any(|signature| keys.iter().any(|key| signed_by(key, message, &signature)))
+    let signatures = signatures(signature);
+    signatures.len() <= dist::MAX_SIGNATURES
+        && signatures
+            .iter()
+            .any(|signature| keys.iter().any(|key| signed_by(key, message, signature)))
+}
+
+/// The lines of a signature file that can be an Ed25519 signature: 64 bytes in base64. No more than
+/// one past [`dist::MAX_SIGNATURES`], since each is checked against every key and the file comes
+/// from the download's own server.
+fn signatures(text: &str) -> Vec<[u8; 64]> {
+    text.lines()
+        .filter_map(|line| STANDARD.decode(line.trim()).ok()?.try_into().ok())
+        .take(dist::MAX_SIGNATURES + 1)
+        .collect()
 }
 
 fn signed_by(key: &PublicKey, message: &[u8], signature: &[u8]) -> bool {

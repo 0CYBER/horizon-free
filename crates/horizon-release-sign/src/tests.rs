@@ -43,6 +43,35 @@ fn repository_trust_is_isolated_and_unknown_repositories_fail_closed() {
     );
 }
 
+/// Each signature is checked against every key, and the file comes from the server the download does.
+#[test]
+fn a_signature_file_with_too_many_signatures_signs_nothing() {
+    let (signer, _) = SigningKey::generate().unwrap();
+    let (stranger, _) = SigningKey::generate().unwrap();
+    let keys = [signer.public()];
+    let sums = sums_file(&[("game.tar.gz".into(), "ab".repeat(32))]);
+    let sign = |key: &SigningKey| key.sign("v1", sums.as_bytes()) + "\n";
+    let good = sign(&signer);
+    let theirs = sign(&stranger);
+    let signed = |file: &str| verify("v1", sums.as_bytes(), file, &keys).is_ok();
+    // As many as a file may hold, the right one last.
+    let most = theirs.repeat(dist::MAX_SIGNATURES - 1) + &good;
+    assert!(signed(&most));
+    // One more, wherever the right one is.
+    assert!(!signed(&(most.clone() + &theirs)));
+    assert!(!signed(&(theirs.clone() + &most)));
+    // A megabyte of them, the most a caller reads.
+    assert!(!signed(&(theirs.repeat((1 << 20) / theirs.len()) + &good)));
+    // A line that can't be a signature is neither checked nor counted.
+    let short = base64::engine::general_purpose::STANDARD.encode([7; 63]) + "\n";
+    let long = base64::engine::general_purpose::STANDARD.encode([7; 65]) + "\n";
+    assert_eq!(
+        signatures(&(short.clone() + &long + "\n# not base64\n")).len(),
+        0
+    );
+    assert!(signed(&((short + &long + "\n").repeat(100) + &good)));
+}
+
 /// Runs in both profiles (CI runs it with `--release` too): the variable's key is trusted for an SDK
 /// exactly when `debug_assertions` is on, and never for a game or launcher release.
 #[test]

@@ -14,8 +14,6 @@
 //! registry compiles other people's code there, so a key it holds must never sign a game release.
 
 use crate::{PublicKey, Sha256, parse_keys};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::signature::{ED25519, UnparsedPublicKey};
 
 const KEYS: &str = include_str!("../native-build-keys.txt");
 
@@ -142,17 +140,7 @@ pub fn verify(
         return Err("This launcher has no key for prebuilt native builds built in.".into());
     }
     let message = message(key, target, &sha256.to_ascii_lowercase(), asset);
-    let signed = signatures
-        .lines()
-        .filter_map(|line| STANDARD.decode(line.trim()).ok())
-        .any(|signature| {
-            keys.iter().any(|k| {
-                UnparsedPublicKey::new(&ED25519, k)
-                    .verify(&message, &signature)
-                    .is_ok()
-            })
-        });
-    if signed {
+    if crate::signs(&message, signatures, keys) {
         Ok(())
     } else {
         Err(format!(
@@ -321,8 +309,11 @@ mod tests {
         let release = signer.sign(&key, format!("{sha}  {asset}\n").as_bytes()) + "\n";
         assert!(verify(&key, target, &sha, &asset, &release, &keys).is_err());
         // One line of several is enough (a key being replaced signs beside the old one).
-        let both = theirs + &good;
+        let both = theirs.clone() + &good;
         assert_eq!(verify(&key, target, &sha, &asset, &both, &keys), Ok(()));
+        // More than a signature file may hold: none counts.
+        let many = theirs.repeat(crate::dist::MAX_SIGNATURES) + &good;
+        assert!(verify(&key, target, &sha, &asset, &many, &keys).is_err());
     }
 
     #[test]
