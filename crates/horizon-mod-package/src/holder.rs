@@ -299,12 +299,23 @@ pub fn enter() {
     let result = run(encoded, &mut claims);
     // The launcher shows the run's last line beside the exit code: without this one, a refusal
     // here, such as a wrapper that can't start, left only "exit status: 78".
-    if let Err(error) = &result {
-        use io::Write;
-        let _ = writeln!(io::stderr(), "Horizon: {error}");
-    }
+    use io::Write;
+    let code = match result {
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "Horizon: {error}");
+            78
+        }
+        Ok(status) => {
+            #[cfg(unix)]
+            if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+                let _ = writeln!(io::stderr(), "Horizon: {status}");
+                std::process::exit(128 + signal);
+            }
+            status.code().unwrap_or(1)
+        }
+    };
     // These claims are deliberately still owned when ExitProcess/exit closes the process.
-    std::process::exit(result.map_or(78, |status| status.code().unwrap_or(1)));
+    std::process::exit(code);
 }
 /// A refusal the player reads as it is: the game prints it without the generic lease prefix.
 #[derive(Debug)]

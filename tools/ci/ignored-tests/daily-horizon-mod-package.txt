@@ -26,6 +26,7 @@ horizon-mod-package holder::tests::eof_wrong_commit_and_postcommit_replacement_r
 horizon-mod-package holder::tests::failed_kill_hands_unreaped_child_off_without_exceeding_launch_budget lib daily child-process
 horizon-mod-package holder::tests::failed_reaper_spawn_retains_ownership_without_waiting_or_panicking lib daily child-process
 horizon-mod-package holder::tests::game_owned_record_capture_writes_after_both_supervisors_die lib daily child-process
+horizon-mod-package holder::tests::held_child_signal_reaches_the_launcher lib daily child-process
 horizon-mod-package holder::tests::independent_game_retains_record_after_holder_death_even_through_closefrom_wrapper lib daily child-process
 horizon-mod-package holder::tests::independently_retained_objects_and_claims_survive_native_exit_callbacks lib daily child-process
 horizon-mod-package holder::tests::malformed_entry_is_noncreating_and_versioned lib daily child-process

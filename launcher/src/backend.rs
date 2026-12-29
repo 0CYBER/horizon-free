@@ -3634,8 +3634,8 @@ fn start_crash_action_with_env<S: AsRef<str>>(
 /// Whether a game's exit can be a native crash in a graphics driver. On Windows, an NTSTATUS error
 /// code such as 0xC0000005; Stop's `TerminateProcess` leaves exit code 1. On Unix, a signal other
 /// than the SIGKILL Stop sends to the game's group or the SIGTERM and SIGINT of a shutdown; or
-/// exit code 1, which the run holder reports for a game that died by a signal
-/// (`horizon_mod_package::holder::enter`).
+/// a fault reported by the run holder (`horizon_mod_package::holder::enter`). Older games
+/// report every signal as 1, so retain their fallback when the renderer log also matches.
 pub fn native_crash_exit(status: std::process::ExitStatus) -> bool {
     #[cfg(windows)]
     {
@@ -3648,7 +3648,19 @@ pub fn native_crash_exit(status: std::process::ExitStatus) -> bool {
         use std::os::unix::process::ExitStatusExt;
         match status.signal() {
             Some(signal) => ![libc::SIGKILL, libc::SIGTERM, libc::SIGINT].contains(&signal),
-            None => status.code() == Some(1),
+            // Wrappers can also return ordinary high exit codes. Recognize only native faults.
+            None => status.code().is_some_and(|code| {
+                code == 1
+                    || matches!(
+                        code - 128,
+                        libc::SIGSEGV
+                            | libc::SIGBUS
+                            | libc::SIGILL
+                            | libc::SIGABRT
+                            | libc::SIGFPE
+                            | libc::SIGTRAP
+                    )
+            }),
         }
     }
 }
@@ -7352,13 +7364,16 @@ pub fn {f}("
             use std::os::unix::process::ExitStatusExt;
             // Raw wait statuses: a signal number alone, or an exit code shifted by 8.
             let exit = |raw: i32| native_crash_exit(std::process::ExitStatus::from_raw(raw));
-            assert!(exit(libc::SIGSEGV), "the game itself");
-            assert!(
-                exit(1 << 8),
-                "the run holder's report of a game killed by a signal"
-            );
-            assert!(!exit(libc::SIGKILL), "Stop");
-            assert!(!exit(libc::SIGTERM));
+            for signal in [libc::SIGSEGV, libc::SIGABRT, libc::SIGBUS] {
+                assert!(exit(signal));
+                assert!(exit((128 + signal) << 8));
+            }
+            for signal in [libc::SIGKILL, libc::SIGTERM, libc::SIGINT] {
+                assert!(!exit(signal));
+                assert!(!exit((128 + signal) << 8));
+            }
+            assert!(exit(1 << 8), "older run holders");
+            assert!(!exit(101 << 8), "Rust panic");
             assert!(!exit(2 << 8));
         }
     }
