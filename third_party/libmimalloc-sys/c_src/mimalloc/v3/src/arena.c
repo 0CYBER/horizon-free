@@ -2163,7 +2163,9 @@ static void mi_arenas_try_purge(bool force, bool visit_all, mi_subproc_t* subpro
 {
   // try purge can be called often so try to only run when needed
   const long delay = mi_arena_purge_delay();
-  if (_mi_preloading() || delay <= 0) return;  // nothing will be scheduled
+  // Horizon: a forced purge also runs with a delay of 0. The delay may have been longer before, and
+  // the pages scheduled then would otherwise stay committed until they are used again.
+  if (_mi_preloading() || delay < 0 || (delay == 0 && !force)) return;  // nothing will be scheduled
 
   // check if any arena needs purging?
   const mi_msecs_t now = _mi_clock_now();

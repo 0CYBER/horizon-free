@@ -422,6 +422,8 @@ struct Setup {
     bonus_chest: bool,
     /// `--forceUpgrade` or `--recreateRegionFiles`: upgrade an existing world before the server starts.
     force_upgrade: Option<ForceUpgrade>,
+    /// Until the server is ready. An upgrade goes through the whole world, so it keeps none.
+    kept_pages: Option<horizon_threads::KeptPages>,
 }
 
 /// `Main.forceUpgrade`'s options: `--eraseCache` and `--recreateRegionFiles`.
@@ -1479,6 +1481,7 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
         return Ok(false);
     }
     let level_name = world.unwrap_or_else(|| props.level_name.clone());
+    let force_upgrade = ForceUpgrade::requested(force, erase_cache, recreate_region_files);
     SETUP
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -1492,7 +1495,10 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
             allow_missing_mods,
             safe_mode,
             bonus_chest,
-            force_upgrade: ForceUpgrade::requested(force, erase_cache, recreate_region_files),
+            kept_pages: force_upgrade
+                .is_none()
+                .then(horizon_threads::keep_free_pages),
+            force_upgrade,
         });
     Ok(true)
 }
@@ -2667,6 +2673,7 @@ impl Game<'_> {
             safe_mode,
             bonus_chest,
             force_upgrade,
+            kept_pages,
         } = SETUP
             .get()
             .and_then(|m| m.lock().unwrap().take())
@@ -3250,6 +3257,7 @@ impl Game<'_> {
         if self.save_game_if_storage_healthy(true)? {
             self.log_saved_levels();
         }
+        startup::time("server.give_back_pages", || drop(kept_pages));
         if let Some(host) = self.lan.as_mut() {
             host.hub.entity_range_percent = props.entity_broadcast_range_percentage;
         }

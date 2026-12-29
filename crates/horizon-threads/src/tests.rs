@@ -396,6 +396,85 @@ fn configuring_the_allocator_purges_at_once() {
     }
 }
 
+/// Set in the child process `kept_pages_go_back` starts.
+#[cfg(target_os = "linux")]
+const KEPT_PAGES_CHILD: &str = "HORIZON_TEST_KEPT_PAGES_CHILD";
+
+/// Pages freed under [`super::keep_free_pages`] stay resident until it ends. In a process of its
+/// own: the resident memory, the allocator's option and the release helpers are the process's.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "daily"]
+fn kept_pages_go_back() {
+    const MIB: usize = 1 << 20;
+    if std::env::var_os(KEPT_PAGES_CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::kept_pages_go_back", "--include-ignored"])
+            .env(KEPT_PAGES_CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the child process ended with {status}");
+        return;
+    }
+    super::configure_allocator();
+    let use_then = |before_free: &dyn Fn()| {
+        let blocks: Vec<_> = (0..64)
+            .map(|_| {
+                // SAFETY: a new block of 1 MiB, written whole if there was memory for it.
+                unsafe {
+                    let block = libmimalloc_sys::mi_malloc(MIB);
+                    if !block.is_null() {
+                        std::ptr::write_bytes(block.cast::<u8>(), 1, MIB);
+                    }
+                    block
+                }
+            })
+            .collect();
+        // Before the check: threads that meet here would wait for ever for one that failed it.
+        before_free();
+        assert!(
+            blocks.iter().all(|block| !block.is_null()),
+            "no memory for the test's blocks"
+        );
+        for block in blocks {
+            // SAFETY: allocated above and used no more.
+            unsafe { libmimalloc_sys::mi_free(block) };
+        }
+    };
+    let use_and_free = || use_then(&|| ());
+    let resident = || super::process_memory::resident_bytes().unwrap();
+    let before = resident();
+    let kept = super::keep_free_pages();
+    use_and_free();
+    assert!(resident() > before + 48 * MIB as u64, "kept");
+    drop(kept);
+    assert!(resident() < before + 16 * MIB as u64, "given back");
+    use_and_free();
+    assert!(
+        resident() < before + 16 * MIB as u64,
+        "purged at once again"
+    );
+    // Threads that free while the pages go back: the next release finds what they left behind.
+    for round in 0..20 {
+        let kept = super::keep_free_pages();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    use_then(&|| {
+                        start.wait();
+                    });
+                });
+            }
+            start.wait();
+            drop(kept);
+        });
+        super::release_free_memory();
+        let left = resident().saturating_sub(before) / MIB as u64;
+        assert!(left < 16, "{left} MiB left behind in round {round}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn audio_scheduling_is_confined_to_the_opener() {
