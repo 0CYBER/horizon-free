@@ -785,7 +785,11 @@ impl Game<'_> {
         if driven.contains(&id) {
             let mut b = self.boats[i].clone();
             self.boat_stuck_in_blocks(&mut b);
+            let ticks = self.ticks;
             self.boats.update(i, |boat| {
+                // The guest supplies movement, but this is still the boat's
+                // server tick for `ServerLevel.tickPassenger`.
+                boat.last_tick = Some(ticks);
                 boat.stuck = b.stuck;
                 boat.fall_distance = b.fall_distance;
             });

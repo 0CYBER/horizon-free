@@ -581,6 +581,70 @@ fn the_first_rider_in_drives_the_boat() {
     );
 }
 
+/// `ServerLevel.tickPassenger` still seats the other passenger when a
+/// guest's client supplies the boat's movement.
+#[test]
+#[ignore = "daily"]
+fn a_cloud_follows_a_guest_driven_boat_only_when_it_ticks() {
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-cloud-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_stone_floor(&mut game);
+    assert!(game.run_command("summon oak_boat 4.5 200 4.5"));
+    let boat = game.boats[0].id;
+    host_vehicle_game(&mut game, "boat-cloud-test", 2);
+    let mut driver = guest(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(boat), 1);
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+    game.settings.simulation_distance = 4;
+    game.update_chunk_tickets();
+    assert!(game.run_command("summon area_effect_cloud 4.5 200 4.5 {Duration:600}"));
+    assert!(
+        game.run_command("ride @e[type=area_effect_cloud,limit=1] mount @e[type=oak_boat,limit=1]")
+    );
+
+    tick_then_move(
+        &mut game,
+        2,
+        &play::MoveVehicleRequest {
+            position: [10.5, 200.0, 4.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: true,
+        },
+    );
+    assert_eq!(
+        game.boats[0].position.x, 10.5,
+        "the server accepted the move"
+    );
+    assert!(game.entity_ticking_area()(10, 4));
+    game.position_saved_passengers();
+    assert_eq!(
+        game.breath_clouds[0].at[0], 4.5,
+        "a move packet is not a tick"
+    );
+    game.tick_boats();
+    game.position_saved_passengers();
+    assert_eq!(
+        game.breath_clouds[0].at[0], 10.5,
+        "the cloud followed the boat"
+    );
+
+    // A guest in the boat alone must not wake a vehicle outside the ticking area.
+    let seat = game.breath_clouds[0].at;
+    game.ticks += 1;
+    game.boats.update(0, |b| b.position.x = 136.5);
+    assert!(!game.entity_ticking_area()(136, 4));
+    game.tick_boats();
+    game.position_saved_passengers();
+    assert_eq!(game.breath_clouds[0].at, seat);
+}
+
 /// The SMP land→water sink (#23894): the driver's client ticks its boat,
 /// sends each new place with `guest_move_vehicle`, and applies the
 /// server boat's velocity whenever the tracker would broadcast it (only
