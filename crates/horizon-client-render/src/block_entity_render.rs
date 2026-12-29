@@ -1022,6 +1022,11 @@ fn sign_text_calls(
 fn sign_text_animated(data: &SignData) -> bool {
     [&data.front, &data.back].into_iter().any(|side| {
         (0..side.lines.len()).any(|i| {
+            // Without a saved component, line_text starts with the default
+            // style. Only legacy formatting can then obfuscate a glyph.
+            if side.saved[i].is_none() && !side.lines[i].contains('§') {
+                return false;
+            }
             side.line_text(i)
                 .resolved()
                 .chars()
@@ -5760,6 +5765,22 @@ mod tests {
         let animated_sign = |_| Some(&animated);
         scene.sign = &animated_sign;
         renderer.render(&scene, [(pos, 0)].iter(), &mut vertices);
+        let reads = glyph_reads.get();
+        renderer.render(&scene, [(pos, 0)].iter(), &mut vertices);
+        assert!(glyph_reads.get() > reads);
+        // A saved style can animate a later line without any legacy codes.
+        let styled = sign_with([
+            Tag::String("plain".into()),
+            Tag::compound([
+                ("text", Tag::String("hidden".into())),
+                ("obfuscated", Tag::Byte(1)),
+            ]),
+            Tag::String("".into()),
+            Tag::String("".into()),
+        ]);
+        let styled_sign = |_| Some(&styled);
+        scene.sign = &styled_sign;
+        check(&scene, pos, 0);
         let reads = glyph_reads.get();
         renderer.render(&scene, [(pos, 0)].iter(), &mut vertices);
         assert!(glyph_reads.get() > reads);
