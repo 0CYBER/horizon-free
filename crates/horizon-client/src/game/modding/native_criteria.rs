@@ -1,11 +1,9 @@
-//! A mod's own advancement criteria triggers (docs/modding/src/how-to/native-mods.md,
-//! "Advancement triggers"). An advancement of a content mod or a world's data
-//! pack names a trigger of the mod's (`mymod:pipe_connected`); the tree keeps
-//! it as it keeps vanilla's, and the mod fires it where its event happens.
-use super::{Game, advancements::item_view};
+//! Player advancement triggers. Mods report an event to the same matching and
+//! reward paths as built-in gameplay, or supply a test for a trigger they own.
+use super::{Game, advancements::item_view, commands::Target};
 use horizon_client::advancements::{self as adv, EntityView};
 use mod_api::{
-    CriterionContext, CriterionTest, CriterionTestError, Identifier, PlayerRef,
+    CriterionContext, CriterionTest, CriterionTestError, EntityRef, Identifier, MobRef, PlayerRef,
     TriggerCriterionError,
 };
 use serde_json::Value;
@@ -81,8 +79,6 @@ impl Game<'_> {
     ///
     /// `test` is lent to this call only. A failed test stops further testing
     /// and reports `Test`; earlier matching criteria may already be granted.
-    /// Wasm's generated resource route exists, but a callback into the group
-    /// currently firing the trigger is refused by the runtime's reentry guard.
     pub(super) fn player_trigger_criterion(
         &mut self,
         player: PlayerRef,
@@ -95,6 +91,18 @@ impl Game<'_> {
         {
             return Err(TriggerCriterionError::InvalidTrigger);
         }
+        self.with_criterion_player(player, |g| {
+            g.trigger_mod_criteria(&trigger.to_string(), test.as_ref())
+        })
+    }
+
+    /// Check identity before the swap, then resolve positions and entities
+    /// and award any rewards in the player's own level.
+    fn with_criterion_player(
+        &mut self,
+        player: PlayerRef,
+        fire: impl FnOnce(&mut Self) -> Result<(), TriggerCriterionError>,
+    ) -> Result<(), TriggerCriterionError> {
         if self.remote.is_some() {
             return Err(TriggerCriterionError::NotServer);
         }
@@ -102,13 +110,8 @@ impl Game<'_> {
             .player_handle_read(player)
             .and_then(|_| self.native_entity_target(player.entity()))
             .ok_or(TriggerCriterionError::PlayerUnavailable)?;
-        // In their level: the predicates read where they are, and a reward
-        // that doesn't fit drops there. Reuse the existing player swap and
-        // advancement trigger, not a second predicate or awarding path.
-        self.for_player(target, |g| {
-            g.trigger_mod_criteria(&trigger.to_string(), test.as_ref())
-        })
-        .ok_or(TriggerCriterionError::PlayerUnavailable)?
+        self.for_player(target, fire)
+            .ok_or(TriggerCriterionError::PlayerUnavailable)?
     }
 
     /// Fire only `default_block_use` for a use a mod handled.
@@ -134,48 +137,129 @@ impl Game<'_> {
         })
     }
 
-    /// Fire `minecraft:consume_item` for `player` with `stack`.
-    pub(super) fn player_trigger_consume_item(
+    /// `ItemUsedOnLocationTrigger.trigger` after placement, before shrinking the tool.
+    pub(super) fn player_trigger_placed_block(
         &mut self,
         player: PlayerRef,
-        stack: &horizon_client::items::ItemStack,
+        pos: [i32; 3],
+        tool: &horizon_client::items::ItemStack,
     ) -> Result<(), TriggerCriterionError> {
-        if self.remote.is_some() {
-            return Err(TriggerCriterionError::NotServer);
-        }
-        let target = self
-            .player_handle_read(player)
-            .and_then(|_| self.native_entity_target(player.entity()))
-            .ok_or(TriggerCriterionError::PlayerUnavailable)?;
-        self.for_player(target, |g| {
-            g.trigger_item("minecraft:consume_item", stack);
+        self.with_block_use_player(player, pos, |g| {
+            g.trigger_block("minecraft:placed_block", pos, tool);
         })
-        .ok_or(TriggerCriterionError::PlayerUnavailable)
     }
 
-    /// Resolve the player as `player_trigger_criterion` does, refuse an unloaded chunk, then
-    /// fire in the player's own level, so predicates read where they are.
     fn with_block_use_player(
         &mut self,
         player: PlayerRef,
         pos: [i32; 3],
         fire: impl FnOnce(&mut Self),
     ) -> Result<(), TriggerCriterionError> {
-        if self.remote.is_some() {
-            return Err(TriggerCriterionError::NotServer);
-        }
-        let target = self
-            .player_handle_read(player)
-            .and_then(|_| self.native_entity_target(player.entity()))
-            .ok_or(TriggerCriterionError::PlayerUnavailable)?;
-        self.for_player(target, |g| {
+        self.with_criterion_player(player, |g| {
             if !g.world.chunks.contains_key(&(pos[0] >> 4, pos[2] >> 4)) {
                 return Err(TriggerCriterionError::UnloadedChunk);
             }
             fire(g);
             Ok(())
         })
-        .ok_or(TriggerCriterionError::PlayerUnavailable)?
+    }
+
+    /// Fire `minecraft:consume_item` for `player` with `stack`.
+    pub(super) fn player_trigger_consume_item(
+        &mut self,
+        player: PlayerRef,
+        stack: &horizon_client::items::ItemStack,
+    ) -> Result<(), TriggerCriterionError> {
+        self.fire_item_criterion(player, "minecraft:consume_item", stack)
+    }
+
+    /// `FilledBucketTrigger.trigger` with the result of filling the bucket.
+    pub(super) fn player_trigger_filled_bucket(
+        &mut self,
+        player: PlayerRef,
+        filled: &horizon_client::items::ItemStack,
+    ) -> Result<(), TriggerCriterionError> {
+        self.fire_item_criterion(player, "minecraft:filled_bucket", filled)
+    }
+
+    /// `UsedTotemTrigger.trigger` with the copy of the death protector.
+    pub(super) fn player_trigger_used_totem(
+        &mut self,
+        player: PlayerRef,
+        protector: &horizon_client::items::ItemStack,
+    ) -> Result<(), TriggerCriterionError> {
+        self.fire_item_criterion(player, "minecraft:used_totem", protector)
+    }
+
+    fn fire_item_criterion(
+        &mut self,
+        player: PlayerRef,
+        name: &str,
+        stack: &horizon_client::items::ItemStack,
+    ) -> Result<(), TriggerCriterionError> {
+        self.with_criterion_player(player, |g| {
+            g.trigger_item(name, stack);
+            Ok(())
+        })
+    }
+
+    /// `SummonedEntityTrigger.trigger` for the one player the caller chose.
+    pub(super) fn player_trigger_summoned_entity(
+        &mut self,
+        player: PlayerRef,
+        entity: EntityRef,
+    ) -> Result<(), TriggerCriterionError> {
+        self.with_criterion_player(player, |g| {
+            let target = g.criterion_entity(entity)?;
+            g.trigger_entity_criterion("minecraft:summoned_entity", target);
+            Ok(())
+        })
+    }
+
+    /// `TameAnimalTrigger.trigger` takes an Animal. Its optional entity
+    /// predicate can be absent, so check the class before testing criteria.
+    pub(super) fn player_trigger_tame_animal(
+        &mut self,
+        player: PlayerRef,
+        animal: MobRef,
+    ) -> Result<(), TriggerCriterionError> {
+        self.with_criterion_player(player, |g| {
+            let target = g.criterion_entity(animal.entity())?;
+            if !matches!(target, Target::Mob(id) if g.mob_by_id(id)
+                .is_some_and(|m| horizon_client::mobs::drops::is_animal(m.species())))
+            {
+                return Err(TriggerCriterionError::NotAnimal);
+            }
+            g.trigger_entity_criterion("minecraft:tame_animal", target);
+            Ok(())
+        })
+    }
+
+    fn trigger_entity_criterion(&mut self, trigger: &str, target: Target) {
+        self.load_advancements();
+        let mut view = self.entity_view_asking(target, adv::FactsAsked::ALL);
+        // Mob views already include NBT when requested. Other targets need
+        // the same live compound as an entity predicate in a command.
+        if view.nbt.is_none() && self.adv.tree.may_test_nbt(trigger) {
+            view.nbt = self.command_target_nbt(target);
+        }
+        self.trigger_entity(trigger, "entity", &view);
+    }
+
+    fn criterion_entity(&self, entity: EntityRef) -> Result<Target, TriggerCriterionError> {
+        // Player handles resolve server-wide, including records temporarily
+        // displaced by an outer turn. Only a body in this level can be tested.
+        self.native_entity_target(entity)
+            .filter(|&t| {
+                self.target_level(t) == self.dim
+                    && self.resident_source_target_visible(self.dim.key(), t)
+            })
+            .filter(|t| match t {
+                Target::Guest(conn) => !self.lan_guest_swaps.contains(conn),
+                Target::Mob(id) => self.mob_by_id(*id).is_some_and(|m| !m.removed),
+                _ => true,
+            })
+            .ok_or(TriggerCriterionError::EntityUnavailable)
     }
 
     /// `trigger` for a mod's trigger, for the player in place.

@@ -1868,6 +1868,58 @@ pub trait PlayersBackendMut {
         player: PlayerRef,
         stack: &ItemStack,
     ) -> Result<(), TriggerCriterionError>;
+    /// Side: server. Fires only `minecraft:placed_block` after a mod places a block.
+    /// Pass the placed position and the tool before it shrinks. The game tests the
+    /// current block and block entity at that position, with the supplied tool.
+    /// Returns `UnloadedChunk` for an unloaded position or `Stack` for an invalid tool.
+    /// As with the other typed triggers, the game tests the player's criteria and
+    /// grants rewards in their own level. `Ok(())` includes no matches. A remote
+    /// client returns `NotServer`, an unavailable player `PlayerUnavailable`.
+    #[access(WorldOnly)]
+    fn player_trigger_placed_block(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        tool: &ItemStack,
+    ) -> Result<(), TriggerCriterionError>;
+    /// Side: server. Fires `minecraft:filled_bucket` with the resulting filled stack.
+    /// Tests the supplied item and the player without reading or changing the hand.
+    /// Returns `Stack` for an invalid stack and `Ok(())` even if nothing matched.
+    #[access(WorldOnly)]
+    fn player_trigger_filled_bucket(
+        &mut self,
+        player: PlayerRef,
+        filled: &ItemStack,
+    ) -> Result<(), TriggerCriterionError>;
+    /// Side: server. Fires `minecraft:used_totem` with the item that protected the
+    /// player, as it was before consumption. Does not consume it or prevent death.
+    /// Returns `Stack` for an invalid stack and `Ok(())` even if nothing matched.
+    #[access(WorldOnly)]
+    fn player_trigger_used_totem(
+        &mut self,
+        player: PlayerRef,
+        protector: &ItemStack,
+    ) -> Result<(), TriggerCriterionError>;
+    /// Side: server. Fires `minecraft:summoned_entity` for this player alone.
+    /// Tests the live entity from the player's position. A stale entity or one
+    /// outside the player's level returns `EntityUnavailable`. Does not spawn
+    /// anything. `Ok(())` includes no matches.
+    #[access(WorldOnly)]
+    fn player_trigger_summoned_entity(
+        &mut self,
+        player: PlayerRef,
+        entity: EntityRef,
+    ) -> Result<(), TriggerCriterionError>;
+    /// Side: server. Fires `minecraft:tame_animal` after a mod tames an animal.
+    /// Tests the live animal from the player's position without changing its owner.
+    /// A stale mob or one outside the player's level returns `EntityUnavailable`,
+    /// a mob outside vanilla's `Animal` class `NotAnimal`. `Ok(())` includes no matches.
+    #[access(WorldOnly)]
+    fn player_trigger_tame_animal(
+        &mut self,
+        player: PlayerRef,
+        animal: MobRef,
+    ) -> Result<(), TriggerCriterionError>;
     /// Side: server.
     /// `Player.setLastDeathLocation`: stores where the player died, or
     /// forgets it for None. The client hears of it with the player's next

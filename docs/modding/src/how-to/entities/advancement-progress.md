@@ -11,6 +11,29 @@ Keep `event.progress.clone()` if it is needed later: the owned `AdvancementProgr
 cannot change the player's progress and is not updated by subsequent events. No-op grants and
 revokes do not fire. The snapshot uses the same plain-data bindings in native and wasm mods.
 
+## Reporting a vanilla event
+
+When a mod performs an action itself, call the matching method on the recipient's
+`PlayerRef` with a mutable `ServerHost`. The game checks open criteria, including
+their `player` conditions, and grants the usual progress and completion rewards.
+The call reports the event only. For example, a wand that places a block should
+finish placing it before calling `trigger_placed_block`.
+
+| Call | What the game tests |
+|---|---|
+| `player.trigger_placed_block(host, pos, &tool)` | The current block at the placed position and the tool before consumption |
+| `player.trigger_filled_bucket(host, &filled)` | The resulting filled stack |
+| `player.trigger_used_totem(host, &protector)` | The item that saved the player, before consumption |
+| `player.trigger_summoned_entity(host, entity)` | The live `EntityRef` from the recipient's position |
+| `player.trigger_tame_animal(host, animal)` | The live `MobRef` from the recipient's position. Use `host.mob(entity)` to get the handle |
+
+`Ok(())` includes events that matched no criteria. `TriggerCriterionError`
+distinguishes an invalid stack, an unloaded chunk, an unavailable player or
+entity, and a mob outside vanilla's `Animal` class. Supply entities in the
+recipient's level. For a summon witnessed by several players, call the method
+once per witness. The generic `player.trigger_criterion` remains reserved for
+mod-defined triggers and rejects `minecraft:` identifiers.
+
 ## Display icons
 
 An advancement's `display.icon` is an item stack, including its count, damage and
