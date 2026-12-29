@@ -101,6 +101,12 @@ def list_cases():
     yield 'lists-empty-files', {'ops.json': '', 'whitelist.json': '[]', 'banned-players.json': '  \n',
                                 'banned-ips.json': '[]'}
     yield 'lists-bad-json', {'ops.json': '{"not":"an array"}', 'whitelist.json': '[1,2]'}
+    yield 'lists-trailing-data', {
+        'ops.json': ops + ' []',
+        'whitelist.json': '[{"uuid":"%s","name":"Alex"}] // comment' % U1,
+        'banned-players.json': '[]{}',
+        'banned-ips.json': '[{"ip":"192.0.2.9","created":"2025-06-07 08:09:10 +0000"}] \r\n\t',
+    }
     names = ['Alex', 'Steve', 'Notch', 'jeb_', 'Dinnerbone', 'Grumm', 'Ä', 'player_%d']
     actions = []
     import uuid as _uuid

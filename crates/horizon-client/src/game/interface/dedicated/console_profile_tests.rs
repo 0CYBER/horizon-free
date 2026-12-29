@@ -113,6 +113,31 @@ fn console_profile_commands_take_selectors_and_refuse_extra_arguments() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+#[ignore = "daily"]
+fn failed_whitelist_reload_warns_the_console_and_still_reports_success() {
+    let dir = crate::game::commands::world("whitelist-reload");
+    let mut resources = None;
+    let (mut game, _alice, _bob) =
+        crate::game::commands::server_with_two_operators(&dir, &mut resources);
+    let mut state = state(game.server_lists.clone().unwrap());
+    std::fs::write(dir.join("whitelist.json"), r#"[] {"name":"PrivateEntry"}"#).unwrap();
+
+    let warned = |line: &String| line.starts_with("Failed to load white-list");
+    let reloaded = |line: &String| {
+        line.contains("commands.whitelist.reloaded") || line.contains("Reloaded the whitelist")
+    };
+    let console = capture_log(|| game.console_line(&mut state, "whitelist reload"));
+    assert!(console.iter().any(warned), "{console:?}");
+    assert!(console.iter().any(reloaded), "{console:?}");
+    assert!(!console.iter().any(|line| line.contains("PrivateEntry")));
+
+    let reply = capture_log(|| game.rcon_line(&mut state, "whitelist reload"));
+    assert!(reply.iter().any(reloaded), "{reply:?}");
+    assert!(!reply.iter().any(warned), "{reply:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `KickCommand` at the console and RCON: the command takes the players its
 /// selector finds (`EntityArgument.players`), not one player named by the
 /// first word, the reason is the `MessageArgument` it was given, an empty

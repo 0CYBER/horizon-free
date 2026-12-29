@@ -1542,7 +1542,7 @@ impl Lists {
                 .add(BanEntry::new(ip, Some("Server".into()), None, reason))
     }
 
-    fn load() -> Self {
+    fn load() -> Result<Self> {
         let mut l = Self {
             ops: OpList::new("ops.json"),
             white: WhiteList::new("whitelist.json"),
@@ -1608,24 +1608,14 @@ impl Lists {
                 crate::game::native_server_bans::ip_record(&e),
             );
         });
-        // DedicatedPlayerList's constructor order and its LOGGER.warn lines.
-        let warn = |what: &str, r: std::result::Result<(), String>| {
-            if let Err(e) = r {
-                log("WARN", &format!("Failed to {what}: {e}"));
-            }
-        };
-        let saved = |r: std::io::Result<()>| r.map_err(|e| e.to_string());
-        warn("load user banlist", l.bans.load());
-        warn("save user banlist", saved(l.bans.save()));
-        warn("load ip banlist", l.ip_bans.load());
-        warn("save ip banlist", saved(l.ip_bans.save()));
-        warn("load operators list", l.ops.load());
-        warn("load white-list", l.white.load());
-        warn("save operators list", saved(l.ops.save()));
-        if !l.white.file.exists() {
-            warn("save white-list", saved(l.white.save()));
-        }
-        l
+        horizon_server_files::user_lists::load_dedicated_lists(
+            &mut l.bans,
+            &mut l.ip_bans,
+            &mut l.ops,
+            &mut l.white,
+            |message| log("WARN", message),
+        )?;
+        Ok(l)
     }
     /// PlayerList.isWhiteListed.
     fn whitelisted(&self, user: &NameAndId) -> bool {
@@ -2760,7 +2750,7 @@ impl Game<'_> {
             }
             return Ok(());
         }
-        let mut lists = Lists::load();
+        let mut lists = Lists::load()?;
         lists.use_whitelist = props.white_list;
         lists.enforce_whitelist = props.enforce_whitelist;
         lists.op_level = props.op_permission_level;
@@ -3852,6 +3842,15 @@ impl Game<'_> {
         true
     }
 
+    /// A server log line that is not part of an RCON command's reply.
+    pub(super) fn log_outside_rcon_reply(&self, level: &str, message: &str) {
+        let held = self.rcon_source.then(|| CAPTURE.take());
+        log(level, message);
+        if let Some(held) = held {
+            CAPTURE.set(held);
+        }
+    }
+
     /// One console line run as `RconConsoleSource` runs an RCON command: the same console at level 4,
     /// its source named `Rcon`, and the operators told when `broadcast-rcon-to-ops` is on.
     fn rcon_line(&mut self, state: &mut ServerState, line: &str) {
@@ -4132,11 +4131,7 @@ impl Game<'_> {
                 // An RCON client's `say` is `[Rcon] message`, and its reply stays empty: the line is
                 // the console's own log, not a message to the source.
                 let name = if self.rcon_source { "Rcon" } else { "Server" };
-                let held = self.rcon_source.then(|| CAPTURE.take());
-                log("INFO", &format!("[Not Secure] [{name}] {message}"));
-                if let Some(held) = held {
-                    CAPTURE.set(held);
-                }
+                self.log_outside_rcon_reply("INFO", &format!("[Not Secure] [{name}] {message}"));
                 if let Some(h) = &self.lan {
                     h.hub.say(name, &message);
                 }

@@ -120,8 +120,8 @@ ItemCommands.getItems	inline	crates/horizon-client/src/game/administration/comma
 ItemCommands.getSlotsFromProvider	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::command_slots	inline groups/ranges/filters/limits and named ranges; gap: minor: registered holder/tag sources and contents component adapters remain unsupported
 DedicatedPlayerList.saveIpBanList	port	crates/horizon-server-files/src/user_lists.rs::UserList::save	ban and list saves go through UserList::save
 DedicatedPlayerList.saveUserBanList	port	crates/horizon-server-files/src/user_lists.rs::UserList::save
-DedicatedPlayerList.loadIpBanList	port	crates/horizon-server-files/src/user_lists.rs::UserList::load
-DedicatedPlayerList.loadUserBanList	port	crates/horizon-server-files/src/user_lists.rs::UserList::load
+DedicatedPlayerList.loadIpBanList	port	crates/horizon-server-files/src/user_lists/startup.rs::load	warn on I/O errors and propagate parse failures before saving
+DedicatedPlayerList.loadUserBanList	port	crates/horizon-server-files/src/user_lists/startup.rs::load	warn on I/O errors and propagate parse failures before saving
 DedicatedPlayerList.saveOps	port	crates/horizon-server-files/src/user_lists.rs::UserList::save
 DedicatedPlayerList.loadWhiteList	port	crates/horizon-server-files/src/user_lists.rs::UserList::load	startup and console reload
 DedicatedPlayerList.saveWhiteList	port	crates/horizon-server-files/src/user_lists.rs::UserList::save

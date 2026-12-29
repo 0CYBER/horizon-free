@@ -79,8 +79,12 @@ impl ProfilesHost for ListsTarget<'_, '_> {
         }
     }
     fn reload_whitelist(&mut self) {
-        // PlayerList.reloadWhiteList.
-        let _ = self.lists.lock().unwrap().white.load();
+        // DedicatedPlayerList.loadWhiteList warns and lets the command finish.
+        let loaded = self.lists.lock().unwrap().white.load();
+        if let Err(error) = loaded {
+            self.game
+                .log_outside_rcon_reply("WARN", &format!("Failed to load white-list: {error}"));
+        }
     }
     fn using_whitelist(&self) -> bool {
         self.lists.lock().unwrap().use_whitelist

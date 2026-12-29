@@ -12,7 +12,8 @@ Each server starts in offline mode in a folder holding a usercache.json with a l
 one, entries without a date, with a bad date, without an id, and not an object. The console then
 whitelists, ops, deops and bans players: the cached one in another case, the expired one, the account the
 service knows, names it doesn't know, a name too long to ask about. The server restarts in online mode,
-where a name nobody knows is no player at all, and stops. Compared exactly: the console's replies, the
+where a name nobody knows is no player at all. A final restart with a second JSON array after the
+cache checks whether the server still uses the first array. Compared exactly: the console's replies, the
 names asked of the service in order, and usercache.json, whitelist.json, ops.json and
 banned-players.json after each run (the dates the servers wrote are placeholders).
 
@@ -193,10 +194,15 @@ def run_side(label, command, build, services):
         shutil.rmtree(directory)
     directory.mkdir(parents=True)
     (directory / 'eula.txt').write_text('eula=true\n')
-    (directory / 'usercache.json').write_text(json.dumps(SEEDED), encoding='utf-8')
+    cache = directory / 'usercache.json'
+    cache.write_text(json.dumps(SEEDED) + ' \r\n\t', encoding='utf-8')
     transcript = []
     run(label, command, build, services, OFFLINE, False, transcript)
     run(label, command, build, services, ONLINE, True, transcript)
+    # A rejected cache makes the same name miss and reach the profile service.
+    cache.write_text(json.dumps(SEEDED[:1]) + ' []', encoding='utf-8')
+    steps = [('op SEEDED', r'System chat: (Made|That player does not exist)')]
+    run(label, command, build, services, steps, True, transcript)
     return transcript
 
 

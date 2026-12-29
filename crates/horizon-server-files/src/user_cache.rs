@@ -98,12 +98,12 @@ impl UserCache {
     fn whole(&self, bytes: &[u8]) -> bool {
         let text = read_utf8(bytes);
         let mut skipped = Vec::new();
-        matches!(json::parse(&text, false), Ok(Json::Array(items))
+        matches!(json::parse(&text, true), Ok(Json::Array(items))
             if self.parse(&text, &mut skipped).len() == items.len() && skipped.is_empty())
     }
 
     fn parse(&self, text: &str, warnings: &mut Vec<String>) -> Vec<Info> {
-        let items = match json::parse(text, false) {
+        let items = match json::parse(text, true) {
             Ok(Json::Array(items)) => items,
             // An empty file is Gson's null.
             Ok(Json::Null) => return Vec::new(),
@@ -422,6 +422,25 @@ mod tests {
             warnings[0].contains(&copy.display().to_string()),
             "{warnings:?}"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn trailing_data_invalidates_a_profile_cache_and_its_recovery_copy() {
+        let dir = crate::durable::scratch_dir("usercache-trailing");
+        let file = dir.join("usercache.json");
+        let two = r#"[{"name":"Alex","uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","expiresOn":"2099-01-01 00:00:00 +0000"}] []"#;
+        let copy = crate::durable::cut_off_write_in_place(&file, two.as_bytes());
+        let (cache, warnings) = UserCache::load(&file);
+        assert!(cache.find_by_name("Alex").is_none());
+        assert_eq!(warnings.len(), 1);
+        assert!(copy.exists());
+
+        std::fs::write(&file, two).unwrap();
+        let (cache, warnings) = UserCache::load(&file);
+        assert!(cache.find_by_name("Alex").is_none());
+        assert_eq!(warnings.len(), 1);
+        assert!(copy.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
