@@ -194,8 +194,6 @@ impl Opt {
                 | Opt::RealmsNotifications
                 | Opt::InGameNotification
                 | Opt::SharePresence
-                // Saved, but nothing in rendering reads it yet.
-                | Opt::ChunkBuilder
         )
     }
     fn file_key(self) -> Option<&'static str> {
@@ -5558,6 +5556,7 @@ mod tests {
         for opt in [
             Opt::ChunkFade,
             Opt::ImprovedTransparency,
+            Opt::ChunkBuilder,
             Opt::ChatDelay,
             Opt::SaveChatDrafts,
             Opt::HideMatchedNames,
@@ -5571,9 +5570,19 @@ mod tests {
             Opt::RealmsNotifications,
             Opt::InGameNotification,
             Opt::SharePresence,
-            Opt::ChunkBuilder,
         ] {
             assert!(!opt.available(), "{opt:?} still has no reader");
+        }
+    }
+
+    #[test]
+    fn chunk_builder_cycles_both_ways_and_keeps_its_mode_after_reload() {
+        let mut settings = Settings::parse("graphicsPreset:\"fancy\"\nprioritizeChunkUpdates:0\n");
+        for (back, mode) in [(false, 1), (false, 2), (false, 0), (true, 2)] {
+            Opt::ChunkBuilder.cycle(&mut settings, back, [854, 480]);
+            settings = Settings::parse(&settings.serialize());
+            assert_eq!(settings.prioritize_chunk_updates, mode);
+            assert_eq!(settings.graphics_preset, "custom");
         }
     }
 

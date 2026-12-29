@@ -1,0 +1,1 @@
+horizon-client game::chunk_builder_tests::nearby_chunk_updates_follow_the_rendered_camera lib daily resources

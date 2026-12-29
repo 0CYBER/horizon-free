@@ -89,7 +89,7 @@ LevelRenderer.extractSectionDrawGroups	port	crates/horizon-client-render/src/gfx
 LevelRenderer.prepareChunkRenders	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	per-layer draw list built for the frame, reversed for translucent layers
 LevelRenderer.performTransientBlockRemovals	inline	crates/horizon-client/src/game/blocks/transient_blocks.rs::add_transient_block	transient blocks are tracked and dropped by that list
 LevelRenderer.prepareChunkRendersIndirect	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	indirect draw arguments written and multi-draw issued
-LevelRenderer.compileSections	port	crates/horizon-client-render/src/streaming.rs::Streaming::update	section meshing jobs queued for dirty sections nearest the camera
+LevelRenderer.compileSections	port	crates/horizon-client/src/game/world/world_update.rs::Game::flush_immediate_meshes	player edits and nearby sections inside 768 squared blocks of the rendered camera compile synchronously within Horizon’s budget, remaining dirty sections go to Streaming workers
 LevelRenderer.submitEntities	port	crates/horizon-client/src/game/interface/entity_draw.rs::Game::joined_geometry	submit bodies in ClientLevel insertion order before block entities; the GPU batches are separate
 LevelRenderer.submitBlockEntities	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::block_entities	block entity list submitted for drawing
 LevelRenderer.submitBlockDestroyAnimation	port	crates/horizon-client-render/src/gfx/world_features.rs::Renderer::draw_features	crumbling overlay drawn on the block being broken; a translucent block's in draw_features_after_terrain, or in draw_oit_features with Improved Transparency and no hdr_gain

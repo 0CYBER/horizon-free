@@ -881,7 +881,7 @@ impl World {
     pub fn end_player_edit(&mut self) {
         self.player_edit_depth = self.player_edit_depth.saturating_sub(1);
     }
-    /// Dirty sections whose center is within `max_dist_sq` of `camera_block` (vanilla
+    /// Dirty sections whose center is strictly within `max_dist_sq` of `camera_block` (vanilla
     /// `PrioritizeChunkUpdates.NEARBY`, 768.0 squared blocks), nearest first, at most `limit`.
     /// Returned apart from `immediate_sections` so the player's own edits are never budgeted.
     pub fn nearby_dirty_sections(
@@ -910,13 +910,13 @@ impl World {
             let sx = f64::from(cx * 16 + 8) - cx0;
             let sz = f64::from(cz * 16 + 8) - cz0;
             let horiz = sx * sx + sz * sz;
-            if horiz > max_dist_sq {
+            if horiz >= max_dist_sq {
                 continue;
             }
             for sy in sections.iter().map(|s| s as i32) {
                 let sy_d = f64::from(bottom_y + sy * 16 + 8) - cy0;
                 let dist_sq = horiz + sy_d * sy_d;
-                if dist_sq <= max_dist_sq {
+                if dist_sq < max_dist_sq {
                     nearby.push((dist_sq, (cx, sy, cz)));
                 }
             }

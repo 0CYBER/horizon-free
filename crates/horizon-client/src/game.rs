@@ -9440,6 +9440,9 @@ impl Game<'_> {
             camera.y.floor() as i32,
             camera.z.floor() as i32,
         ];
+        // LevelRenderer.compileSections uses the positioned camera, including a
+        // spectator's view and third-person pullback, to identify nearby edits.
+        self.flush_immediate_meshes(Some(block));
         // The camera inside an opaque block sees nothing through it: disable.
         let cave_culling = self.settings.horizon.cave_culling
             && !self
@@ -11900,7 +11903,6 @@ impl Game<'_> {
                         self.tick_world_icon();
                     }
                     let ticked = Instant::now();
-                    self.flush_immediate_meshes();
                     let context = (!exporting).then(|| self.frame_context());
                     let framerate_limit = if let Some(context) = context {
                         self.framerate_limit_and_cap(context)
@@ -11917,6 +11919,11 @@ impl Game<'_> {
                     } else {
                         self.render_and_flip(elapsed)?
                     };
+                    // Even when the world pass was skipped, finish the player's
+                    // edits before the next update hands them to the workers.
+                    if !self.world.immediate_sections.is_empty() {
+                        self.flush_immediate_meshes(None);
+                    }
                     if !exporting || rendered {
                         self.native_frame_end()?;
                     }
