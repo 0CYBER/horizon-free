@@ -5,6 +5,7 @@
 use crate::zip::Zip;
 mod directory;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
@@ -125,9 +126,12 @@ impl Resource {
     }
     /// Read only when the complete resource fits `max` bytes.
     pub fn read_limited(&self, max: u64) -> io::Result<Vec<u8>> {
+        self.read_limited_cow(max).map(Cow::into_owned)
+    }
+    fn read_limited_cow(&self, max: u64) -> io::Result<Cow<'_, [u8]>> {
         match &self.0 {
-            ResourceStorage::File { source, name } => source.read_limited(name, max),
-            ResourceStorage::Bytes(bytes) if bytes.len() as u64 <= max => Ok(bytes.to_vec()),
+            ResourceStorage::File { source, name } => source.read_limited_cow(name, max),
+            ResourceStorage::Bytes(bytes) if bytes.len() as u64 <= max => Ok(Cow::Borrowed(bytes)),
             ResourceStorage::Bytes(_) => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "resource exceeds the size limit",
@@ -687,6 +691,11 @@ impl ResourceSource {
     /// Read only when the complete resource fits the limit. Bounds actual bytes
     /// read, including deflate output and folder files changed during the read.
     pub fn read_limited(&self, name: &str, max: u64) -> io::Result<Vec<u8>> {
+        self.read_limited_cow(name, max).map(Cow::into_owned)
+    }
+    /// Like [`Self::read_limited`], borrowing immutable bytes from the winning
+    /// resource when available. Files and archive entries still need a bounded read.
+    pub fn read_limited_cow(&self, name: &str, max: u64) -> io::Result<Cow<'_, [u8]>> {
         if !stays_inside(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -698,21 +707,21 @@ impl ResourceSource {
                 horizon_core::prepared_files::read_head(&root.join(name), max.saturating_add(1))?
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Storage::Archive(archive) => return archive.read_limited(name, max),
+            Storage::Archive(archive) => return archive.read_limited(name, max).map(Cow::Owned),
             Storage::Prefix { source, prefix } => {
-                return source.read_limited(&format!("{prefix}{name}"), max);
+                return source.read_limited_cow(&format!("{prefix}{name}"), max);
             }
             Storage::Index { files, .. } => {
                 return files
                     .get(name)
                     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
-                    .read_limited(max);
+                    .read_limited_cow(max);
             }
             Storage::Overlaid(_) => {
                 return self
                     .layer_of(name)
                     .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
-                    .read_limited(name, max);
+                    .read_limited_cow(name, max);
             }
         };
         if bytes.len() as u64 > max {
@@ -721,7 +730,7 @@ impl ResourceSource {
                 "resource exceeds the size limit",
             ));
         }
-        Ok(bytes)
+        Ok(Cow::Owned(bytes))
     }
     fn shadowed_without(&self, removed: &BTreeSet<String>) -> BTreeMap<String, Vec<Resource>> {
         match self.0.as_ref() {
@@ -1237,6 +1246,10 @@ mod tests {
             ("file".into(), Resource::file(scoped.clone(), "file".into())),
             ("derived".into(), Resource::bytes(b"abcd".to_vec())),
         ]));
+        assert!(matches!(
+            indexed.read_limited_cow("derived", 4).unwrap(),
+            Cow::Borrowed(b"abcd")
+        ));
         for (source, name) in [(&scoped, "file"), (&indexed, "file"), (&indexed, "derived")] {
             assert!(source.contains(name));
             assert_eq!(source.read_head(name, 2).unwrap(), b"ab");

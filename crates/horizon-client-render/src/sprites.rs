@@ -921,26 +921,32 @@ impl Sprites {
     /// Load a sprite id or resource file only when its PNG fits the byte limit,
     /// including cached layers. The checked bytes are reused when decoding.
     pub fn try_insert_limited(&mut self, name: &str, max: u64) -> Result<u32> {
-        let bytes = self.limited_png(name, max)?;
+        let source = self.source.clone();
+        let bytes = Self::limited_png(&source, name, max)?;
         match self.layers.get(name) {
             Some(layer) => Ok(*layer),
             None => self.load(name, Some(&bytes)),
         }
     }
-    fn limited_png(&self, name: &str, max: u64) -> Result<Vec<u8>> {
+    fn limited_png<'a>(
+        source: &'a ResourceSource,
+        name: &str,
+        max: u64,
+    ) -> Result<std::borrow::Cow<'a, [u8]>> {
         let path = if name.contains(':') {
             crate::atlas_sources::texture_resource(name, "textures")
         } else {
             name.to_owned()
         };
-        Ok(self.source.read_limited(&path, max)?)
+        Ok(source.read_limited_cow(&path, max)?)
     }
     /// Like `insert`, but refuses unreadable or oversized PNG data before decoding.
     pub fn insert_limited(&mut self, name: &str, max: u64) -> Result<u32> {
         if self.dropped.contains(name) {
             return Ok(self.overflow_layer());
         }
-        let bytes = self.limited_png(name, max)?;
+        let source = self.source.clone();
+        let bytes = Self::limited_png(&source, name, max)?;
         if let Some(layer) = self.layers.get(name) {
             return Ok(*layer);
         }
@@ -3417,6 +3423,34 @@ mod png_size_tests {
         assert!(sprites.opaque[0]);
         assert!(!sprites.translucent[0]);
         assert!(sprites.native[0].1[0].iter().all(|&b| b == 255));
+    }
+
+    #[test]
+    fn limited_layers_check_the_winning_png_on_every_request() -> crate::Result<()> {
+        let name = "demo:block/snow";
+        let path = "assets/demo/textures/block/snow.png";
+        let png = png_of(1, 1, &[7, 0, 0, 255]);
+        let limit = png.len() as u64;
+        let source = super::ResourceSource::layered(
+            [(path.into(), Resource::bytes(png))].into(),
+            super::ResourceSource::indexed([(path.into(), Resource::bytes(vec![0]))].into()),
+        );
+        let mut sprites = super::Sprites::new(source);
+        let layer = sprites.try_insert_limited(name, limit)?;
+        assert_eq!(sprites.native[layer as usize].1[0][0], 7);
+        assert!(sprites.insert_limited(name, limit - 1).is_err());
+        assert!(sprites.try_insert_limited(name, limit - 1).is_err());
+        assert_eq!(sprites.insert_limited(name, limit)?, layer);
+        assert_eq!(sprites.try_insert_limited(name, limit)?, layer);
+
+        let mut reloaded = super::Sprites::new(super::ResourceSource::indexed(
+            [(path.into(), Resource::bytes(vec![0]))].into(),
+        ));
+        assert!(reloaded.try_insert_limited(name, limit).is_err());
+        assert!(!reloaded.layers.contains_key(name));
+        reloaded.insert_limited(name, limit)?;
+        assert!(reloaded.missing_sprites().contains(name));
+        Ok(())
     }
 
     /// `insert` stands in the missing texture for a name that does not load, and that layer
