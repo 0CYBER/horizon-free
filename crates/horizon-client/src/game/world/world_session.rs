@@ -136,8 +136,10 @@ impl Game<'_> {
     ) -> Result<()> {
         let saves = std::env::current_dir()?.join("saves");
         if refuses_missing_save(&saves, folder, existing_only) {
-            if let Some(title) = self.title.as_mut() {
-                title.take_safe_mode(folder);
+            if let Some(title) = self.title.as_mut()
+                && title.take_safe_mode(folder)
+            {
+                title.show_datapack_failure(folder, true);
             }
             log::warn!("Horizon: \"{folder}\" is no longer a save; nothing opened");
             return Ok(());

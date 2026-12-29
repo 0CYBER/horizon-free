@@ -140,6 +140,11 @@ fn a_world_with_a_broken_pack_opens_in_safe_mode_and_recovers() {
             // A rejected retry must not turn the next ordinary Play into Safe Mode.
             std::fs::rename(world, "saves/away").unwrap();
             game.open_existing_world("broken").unwrap();
+            assert!(matches!(
+                &game.title.as_ref().unwrap().mode,
+                horizon_client::title::Mode::DatapackFailure { folder, safe_failed: true }
+                    if folder == "broken"
+            ));
             std::fs::rename("saves/away", world).unwrap();
             std::fs::write(
                 predicates.join("broken.json"),
