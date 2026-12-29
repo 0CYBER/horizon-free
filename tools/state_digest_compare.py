@@ -160,9 +160,10 @@ def compare_digests(a, b, ignore_groups=()):
     ticks = range(min(len(a), len(b)))
     missing = not a or not b or len(a) != len(b)
     present_keys = set()
-    for row in a[:1] + b[:1]:
+    for row in a + b:
         present_keys.update(row['fields'].keys())
-    active_groups = [g for g in GROUPS if g not in ignored and g in present_keys]
+    # Game time and level first: rows are paired by position, so these say whether a pair is the same tick at all.
+    active_groups = [g for g in ['tick', 'dim'] + GROUPS if g not in ignored and g in present_keys]
 
     per_group = []
     earliest = None
