@@ -1,6 +1,5 @@
-//! Interrupt an integrated autosave between file commits. A child exits without
-//! running Drop (in particular, without draining either writer). The parent
-//! opens both dimensions from disk, never from the writer's pending map.
+//! Interrupt a save between file commits. A child exits without running Drop
+//! or draining the writers. The parent reopens the files from disk.
 use super::backend_tests::{biomes, registry};
 use super::together::{EntityEdit, Together, faults};
 use super::*;
@@ -157,6 +156,23 @@ fn check_tree(save: &SaveDir, position: [f64; 3]) -> usize {
     1
 }
 
+fn snapshot(test: &str, cut: &str) -> tempfile::TempDir {
+    let scratch = tempfile::tempdir().unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--include-ignored",
+            "--exact",
+            &format!("save::cross_file_tests::{test}"),
+            "--nocapture",
+        ])
+        .current_dir(scratch.path())
+        .env(CUT, cut)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(INTERRUPTED), "{cut}");
+    scratch
+}
+
 #[test]
 #[ignore = "daily"]
 fn autosave_across_dimensions() {
@@ -176,19 +192,7 @@ fn autosave_across_dimensions() {
         ("metadata-first", 0, (0, 0), NETHER, "after"),
         ("complete", 1, (0, 1), NETHER, "after"),
     ] {
-        let scratch = tempfile::tempdir().unwrap();
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--include-ignored",
-                "--exact",
-                "save::cross_file_tests::autosave_across_dimensions",
-                "--nocapture",
-            ])
-            .current_dir(scratch.path())
-            .env(CUT, cut)
-            .status()
-            .unwrap();
-        assert_eq!(status.code(), Some(INTERRUPTED), "{cut}");
+        let scratch = snapshot("autosave_across_dimensions", cut);
         let root = scratch.path().join("world");
         let (source, destination) = levels(&root);
         let chunk = destination.load(0, 0, registry(), biomes()).unwrap();
@@ -233,6 +237,97 @@ fn queue_cross_file_move(save: &SaveDir, entities: HashMap<(i32, i32), EntityEdi
         None,
     )
     .unwrap();
+}
+
+// Keep both records populated so a missing or unreadable record can never
+// pass as an empty chunk. In an external record the cow alone needs a .mcc.
+fn resident(x: i32, external: Option<i32>) -> Tag {
+    use horizon_core::random::{RandomSource, XoroshiroRandom};
+    let mut random = XoroshiroRandom::new(1);
+    let len = if Some(x) == external { 300_000 } else { 0 };
+    Tag::compound([
+        ("id", string("minecraft:cow")),
+        ("UUID", uuid_tag([0, 0, 0, 4 + x])),
+        (
+            "data",
+            Tag::IntArray((0..len).map(|_| random.next_int()).collect()),
+        ),
+    ])
+}
+
+fn interrupt_move(cut: &str, to: i32, external: Option<i32>, arrival: [f64; 3]) -> ! {
+    let root = Path::new("world");
+    fs::create_dir(root).unwrap();
+    let save = SaveDir::new(root.into(), LevelShape::OVERWORLD);
+    save.save_entities(vec![
+        ((0, 0), vec![resident(0, external), cart(ENTRY)]),
+        ((to, 0), vec![resident(to, external)]),
+    ])
+    .unwrap();
+    if let Some(x) = external {
+        assert!(root.join(format!("entities/c.{x}.0.mcc")).is_file());
+    }
+
+    if cut != "complete" {
+        faults::set(
+            root,
+            Some(Arc::new(move |_, kind, key| {
+                let stop = match external {
+                    // The .mcc was replaced, but the region header still
+                    // points at the old inline record in the other chunk.
+                    Some(x) => kind == faults::RECORD && key == (x, 0),
+                    // The source committed. The other file is about to be written.
+                    None => kind == "entities" && key == (to >> 5, 0),
+                };
+                if stop {
+                    exit(INTERRUPTED);
+                }
+                false
+            })),
+        );
+    }
+    let mut edits = HashMap::<_, EntityEdit>::new();
+    edits
+        .entry((0, 0))
+        .or_default()
+        .remove
+        .extend([CART, RIDER]);
+    edits.entry((to, 0)).or_default().add.push(cart(arrival));
+    queue_cross_file_move(&save, edits, false);
+    save.flush_durable().unwrap();
+    assert_eq!(cut, "complete", "missed interruption");
+    exit(INTERRUPTED);
+}
+
+/// Record the mixed generations seen on restart (#25473). Losing the source
+/// first loses both UUIDs. An external destination can instead expose the new
+/// tree while the old one is still present, with the rider on both carts.
+#[test]
+#[ignore = "daily"]
+fn restart_during_a_cart_move() {
+    let cases = [
+        ("between-files", 32, None, (false, false)),
+        ("external-source", 1, Some(0), (false, false)),
+        ("external-destination", 1, Some(1), (true, true)),
+        ("complete", 32, None, (false, true)),
+    ];
+    let arrival = |x: i32| [f64::from(x) * 16.0 + 1.5, 70.0, 1.5];
+    if let Ok(cut) = std::env::var(CUT) {
+        let (_, to, external, _) = cases.into_iter().find(|c| c.0 == cut).unwrap();
+        interrupt_move(&cut, to, external, arrival(to));
+    }
+    for (cut, to, external, (source, destination)) in cases {
+        let scratch = snapshot("restart_during_a_cart_move", cut);
+        let disk = SaveDir::new(scratch.path().join("world"), LevelShape::OVERWORLD);
+        for (x, position, present) in [(0, ENTRY, source), (to, arrival(to), destination)] {
+            let trees = disk.try_load_entities(x, 0).unwrap();
+            assert_eq!(trees.len(), 1 + usize::from(present), "{cut}, chunk {x}");
+            assert!(trees.contains(&resident(x, external)), "{cut}, chunk {x}");
+            if present {
+                assert!(trees.contains(&cart(position)), "{cut}, chunk {x}");
+            }
+        }
+    }
 }
 
 /// The writer gets a reported error and can recover before flush returns.

@@ -1,1 +1,2 @@
 horizon-client-lib save::cross_file_tests::autosave_across_dimensions lib daily child-process
+horizon-client-lib save::cross_file_tests::restart_during_a_cart_move lib daily child-process
