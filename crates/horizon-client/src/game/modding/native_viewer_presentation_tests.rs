@@ -7,7 +7,7 @@ use mod_api::{DisplaySlot, EntityDisguiseRefusal as Disguise, ViewerPresentation
 use std::sync::{Arc, atomic::AtomicUsize, mpsc::Receiver};
 
 /// Guest 13's packets from here on.
-fn listen(game: &mut super::Game<'_>) -> Receiver<Out> {
+pub(super) fn listen(game: &mut super::Game<'_>) -> Receiver<Out> {
     let (tx, rx) = std::sync::mpsc::channel();
     game.lan
         .as_mut()
@@ -21,7 +21,7 @@ fn listen(game: &mut super::Game<'_>) -> Receiver<Out> {
 }
 
 /// Everything the guest was sent since the last call.
-fn sent(rx: &Receiver<Out>) -> Vec<C> {
+pub(super) fn sent(rx: &Receiver<Out>) -> Vec<C> {
     rx.try_iter()
         .filter_map(|out| match out {
             Out::Packet(body) => {

@@ -1,20 +1,33 @@
-//! Scoreboard teams for mods (`/team add|join|leave|remove|modify color`), entity team reads
+//! Scoreboard teams for mods (`/team add|join|leave|remove|modify`), entity team reads
 //! and client invisibility.
 use super::fangs::{Party, illager_considers, is_illager};
 use super::mace::is_tamable;
+use super::native_entity_view_data::fits_frame;
+use super::native_objectives::saved_component;
 use super::native_server::PlayerRead;
 use super::{Game, commands::Target};
 use horizon_client::lan::playerdata::ints_uuid;
+use horizon_client::lan::scoreboard::wire_team_parameters;
 use horizon_client::mobs::{Mob, Species, Who, allay::is_liked_player, equine::is_equine};
+use horizon_client::text::Text;
 use horizon_client_core::scoreboard as sb;
+use horizon_protocol::packets::play::{Clientbound, SetPlayerTeam};
 use mod_api::__private::game::{Fields, team_ref};
-use mod_api::{EntityRef, PlayerRef, ScoreHolder, TeamColor, TeamColorSetting, TeamError, TeamRef};
+use mod_api::{
+    EntityRef, PlayerRef, ScoreHolder, ScoreboardError, TeamCollisionRule, TeamColor,
+    TeamColorSetting, TeamError, TeamNameTagVisibility, TeamRef,
+};
+
+enum Decoration {
+    Prefix,
+    Suffix,
+}
 
 /// Whether the scoreboard's save keeps `text` as it is: the disk writer empties an NBT string whose modified
 /// UTF-8 form (U+0000 as two bytes, a character past the basic plane as a surrogate pair of three bytes each)
 /// exceeds 65535 bytes, so a team or a holder named by it could not be loaded under that name; and the
 /// team packet's own limit of 32767 UTF-16 units.
-fn saves_intact(text: &str) -> bool {
+pub(super) fn saves_intact(text: &str) -> bool {
     // The team packet writes a name and a holder as strings of at most 32767 UTF-16 units; a longer one is
     // refused by the client, which then misses the team or the membership.
     if text.encode_utf16().count() > 32_767 {
@@ -34,7 +47,7 @@ fn saves_intact(text: &str) -> bool {
 }
 
 /// The [`TeamColor`] a scoreboard team's stored colour name names.
-fn team_color_from_name(name: &str) -> Option<TeamColor> {
+pub(super) fn team_color_from_name(name: &str) -> Option<TeamColor> {
     Some(match name {
         "black" => TeamColor::Black,
         "dark_blue" => TeamColor::DarkBlue,
@@ -73,17 +86,21 @@ impl Game<'_> {
         let name = team.fields().name;
         self.score.board.team(name).map(|_| name.to_owned())
     }
-    /// What the scoreboard keys a holder by: a player's name, an entity's UUID, a name as written.
+    /// Team joins use the same holder keys as score writes and may mint an entity UUID.
     fn holder_key(&mut self, holder: &ScoreHolder) -> Option<String> {
-        let key = match holder {
-            ScoreHolder::Player(player) => self.player_name(*player)?,
-            ScoreHolder::Entity(entity) => {
-                horizon_protocol::crypto::uuid_string(self.entity_uuid(*entity)?)
-            }
-            ScoreHolder::Name(name) => name.clone(),
-            _ => return None,
-        };
-        (!key.is_empty() && saves_intact(&key)).then_some(key)
+        Some(self.score_holder_for_write(holder).ok()?.into_owned())
+    }
+
+    fn team_state(&self, handle: &TeamRef) -> Option<&sb::Team> {
+        if self.native_lifecycle.epoch()? != handle.fields().epoch {
+            return None;
+        }
+        self.score.board.team(handle.fields().name)
+    }
+
+    fn team_state_mut(&mut self, handle: &TeamRef) -> Option<&mut sb::Team> {
+        let name = self.live_team(handle)?;
+        self.score.board.team_mut(&name)
     }
 
     /// `Scoreboard.getPlayerTeam`: the team of that name, or None.
@@ -120,33 +137,110 @@ impl Game<'_> {
     }
     /// `PlayerTeam.setColor`: true when the colour changed.
     pub(super) fn team_set_color(&mut self, team: TeamRef, color: Option<TeamColor>) -> bool {
-        let Some(name) = self.live_team(&team) else {
+        let Some(t) = self.team_state_mut(&team) else {
             return false;
         };
         let color = color.map(|color| color.name().to_owned());
-        let Some(existing) = self.score.board.team(&name) else {
-            return false;
-        };
-        if existing.color == color {
+        if t.color == color {
             return false;
         }
-        self.score.board.add_team(&name).color = color;
+        t.color = color;
         true
     }
     /// `PlayerTeam.setSeeFriendlyInvisibles`: true when it changed.
     pub(super) fn team_set_see_friendly_invisibles(&mut self, team: TeamRef, on: bool) -> bool {
-        let Some(name) = self.live_team(&team) else {
+        let Some(t) = self.team_state_mut(&team) else {
             return false;
         };
-        let Some(existing) = self.score.board.team(&name) else {
-            return false;
-        };
-        if existing.see_friendly_invisibles == on {
-            return false;
-        }
-        self.score.board.add_team(&name).see_friendly_invisibles = on;
-        true
+        std::mem::replace(&mut t.see_friendly_invisibles, on) != on
     }
+
+    fn set_team_decoration(
+        &mut self,
+        team: TeamRef,
+        text: Text,
+        decoration: Decoration,
+    ) -> Result<bool, ScoreboardError> {
+        if self.remote.is_some() || !self.is_logical_server() {
+            return Err(ScoreboardError::Unavailable);
+        }
+        let t = self.team_state_mut(&team).ok_or(ScoreboardError::Stale)?;
+        let value = text.component();
+        let mut params = wire_team_parameters(t);
+        let (field, parameter) = match decoration {
+            Decoration::Prefix => (&mut t.prefix, &mut params.prefix),
+            Decoration::Suffix => (&mut t.suffix, &mut params.suffix),
+        };
+        let tag = saved_component(&value)?;
+        if *parameter == tag {
+            return Ok(false);
+        }
+        *parameter = tag;
+        // A joining player gets both components and the whole roster in a single frame.
+        if !fits_frame(&Clientbound::SetPlayerTeam(SetPlayerTeam {
+            name: t.name.clone(),
+            method: 0,
+            parameters: Some(params),
+            players: t.players.iter().cloned().collect(),
+        })) {
+            return Err(ScoreboardError::NotEncodable);
+        }
+        *field = value;
+        Ok(true)
+    }
+
+    pub(super) fn team_set_prefix(
+        &mut self,
+        team: TeamRef,
+        prefix: Text,
+    ) -> Result<bool, ScoreboardError> {
+        self.set_team_decoration(team, prefix, Decoration::Prefix)
+    }
+
+    pub(super) fn team_set_suffix(
+        &mut self,
+        team: TeamRef,
+        suffix: Text,
+    ) -> Result<bool, ScoreboardError> {
+        self.set_team_decoration(team, suffix, Decoration::Suffix)
+    }
+
+    pub(super) fn team_set_name_tag_visibility(
+        &mut self,
+        team: TeamRef,
+        visibility: TeamNameTagVisibility,
+    ) -> bool {
+        let Some(t) = self.team_state_mut(&team) else {
+            return false;
+        };
+        let value = match visibility {
+            TeamNameTagVisibility::Always => sb::Visibility::Always,
+            TeamNameTagVisibility::Never => sb::Visibility::Never,
+            TeamNameTagVisibility::HideForOtherTeams => sb::Visibility::HideForOtherTeams,
+            TeamNameTagVisibility::HideForOwnTeam => sb::Visibility::HideForOwnTeam,
+            _ => return false,
+        };
+        std::mem::replace(&mut t.nametag_visibility, value) != value
+    }
+
+    pub(super) fn team_set_collision_rule(
+        &mut self,
+        team: TeamRef,
+        rule: TeamCollisionRule,
+    ) -> bool {
+        let Some(t) = self.team_state_mut(&team) else {
+            return false;
+        };
+        let value = match rule {
+            TeamCollisionRule::Always => sb::CollisionRule::Always,
+            TeamCollisionRule::Never => sb::CollisionRule::Never,
+            TeamCollisionRule::PushOtherTeams => sb::CollisionRule::PushOtherTeams,
+            TeamCollisionRule::PushOwnTeam => sb::CollisionRule::PushOwnTeam,
+            _ => return false,
+        };
+        std::mem::replace(&mut t.collision_rule, value) != value
+    }
+
     /// `Scoreboard.addPlayerToTeam`: `holder` leaves its team and joins `team`; Ok(false) when it
     /// is on that team already.
     pub(super) fn team_join(
@@ -175,7 +269,7 @@ impl Game<'_> {
         let Some(name) = self.live_team(&team) else {
             return false;
         };
-        let Some(key) = self.holder_key(&holder) else {
+        let Ok(Some(key)) = self.score_holder(&holder) else {
             return false;
         };
         if self
@@ -198,17 +292,10 @@ impl Game<'_> {
     }
     /// `PlayerTeam.setAllowFriendlyFire`: true when it changed.
     pub(super) fn team_set_friendly_fire(&mut self, team: TeamRef, on: bool) -> bool {
-        let Some(name) = self.live_team(&team) else {
+        let Some(t) = self.team_state_mut(&team) else {
             return false;
         };
-        let Some(existing) = self.score.board.team(&name) else {
-            return false;
-        };
-        if existing.allow_friendly_fire == on {
-            return false;
-        }
-        self.score.board.add_team(&name).allow_friendly_fire = on;
-        true
+        std::mem::replace(&mut t.allow_friendly_fire, on) != on
     }
     /// The scoreboard name of the local player on either side: this client's profile name, or
     /// the acting server player's name.
@@ -389,47 +476,48 @@ impl Game<'_> {
             return None;
         }
         let epoch = self.native_lifecycle.epoch()?;
-        let key = match holder {
-            ScoreHolder::Player(player) => self.player_scoreboard_name(*player)?,
-            ScoreHolder::Entity(entity) => {
-                horizon_protocol::crypto::uuid_string(self.entity_known_uuid(*entity)?)
-            }
-            ScoreHolder::Name(name) => name.clone(),
-            _ => return None,
-        };
-        if key.is_empty() || !saves_intact(&key) {
-            return None;
-        }
+        let key = self.score_holder(holder).ok()??;
         let team = self.score.board.players_team(&key)?;
         Some(team_ref(epoch, team.name.clone()))
     }
     /// `PlayerTeam.canSeeFriendlyInvisibles` for a team handle on this client's scoreboard.
     pub(super) fn team_see_friendly_invisibles(&self, team: TeamRef) -> Option<bool> {
-        let epoch = self.native_lifecycle.epoch()?;
-        if epoch != team.fields().epoch {
-            return None;
-        }
-        self.score
-            .board
-            .team(team.fields().name)
-            .map(|team| team.see_friendly_invisibles)
+        Some(self.team_state(&team)?.see_friendly_invisibles)
     }
     /// `PlayerTeam.isAllowFriendlyFire`. None for a stale handle.
     pub(super) fn team_friendly_fire(&self, team: TeamRef) -> Option<bool> {
-        let epoch = self.native_lifecycle.epoch()?;
-        if epoch != team.fields().epoch {
-            return None;
-        }
-        let existing = self.score.board.team(team.fields().name)?;
-        Some(existing.allow_friendly_fire)
+        Some(self.team_state(&team)?.allow_friendly_fire)
     }
+
+    pub(super) fn team_prefix(&self, team: TeamRef) -> Option<Text> {
+        Some(sb::comp_text(&self.team_state(&team)?.prefix))
+    }
+
+    pub(super) fn team_suffix(&self, team: TeamRef) -> Option<Text> {
+        Some(sb::comp_text(&self.team_state(&team)?.suffix))
+    }
+
+    pub(super) fn team_name_tag_visibility(&self, team: TeamRef) -> Option<TeamNameTagVisibility> {
+        Some(match self.team_state(&team)?.nametag_visibility {
+            sb::Visibility::Always => TeamNameTagVisibility::Always,
+            sb::Visibility::Never => TeamNameTagVisibility::Never,
+            sb::Visibility::HideForOtherTeams => TeamNameTagVisibility::HideForOtherTeams,
+            sb::Visibility::HideForOwnTeam => TeamNameTagVisibility::HideForOwnTeam,
+        })
+    }
+
+    pub(super) fn team_collision_rule(&self, team: TeamRef) -> Option<TeamCollisionRule> {
+        Some(match self.team_state(&team)?.collision_rule {
+            sb::CollisionRule::Always => TeamCollisionRule::Always,
+            sb::CollisionRule::Never => TeamCollisionRule::Never,
+            sb::CollisionRule::PushOtherTeams => TeamCollisionRule::PushOtherTeams,
+            sb::CollisionRule::PushOwnTeam => TeamCollisionRule::PushOwnTeam,
+        })
+    }
+
     /// `PlayerTeam.getColor`. None for a stale handle.
     pub(super) fn team_color(&self, team: TeamRef) -> Option<TeamColorSetting> {
-        let epoch = self.native_lifecycle.epoch()?;
-        if epoch != team.fields().epoch {
-            return None;
-        }
-        let existing = self.score.board.team(team.fields().name)?;
+        let existing = self.team_state(&team)?;
         Some(
             existing
                 .color

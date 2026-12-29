@@ -659,6 +659,65 @@ stale when its team is removed or the world is opened again. Server only: a refu
 
 `host.team_set_see_friendly_invisibles(team, false)` is `/team modify <team> seeFriendlyInvisibles`: whether members see their invisible teammates (a new team does). It returns whether the value changed, so the same value again, a stale team and a client all read `false`.
 
+Set the text around each member's name with `host.team_set_prefix(team.clone(), Text::literal("[A] "))?`
+and `host.team_set_suffix(team.clone(), Text::literal(" +"))?`. An empty component clears that decoration.
+Both return whether the text changed and refuse a component that would break the save or team packet.
+Use `host.team_set_name_tag_visibility(team.clone(), TeamNameTagVisibility::HideForOtherTeams)`
+and `host.team_set_collision_rule(team.clone(), TeamCollisionRule::Never)` for the other two rules.
+These correspond to the `nametagVisibility` and `collisionRule` options of `/team modify`.
+
+Read the synchronized values on either side with `team.clone().prefix(host)?`, `team.clone().suffix(host)?`,
+`team.clone().name_tag_visibility(host)` and `team.collision_rule(host)`. Each returns `None` if the team is gone.
+
+## Scoreboard objectives, display slots and scores
+
+Use the server host to change the same scoreboard that `/scoreboard` edits and the world saves.
+This example awards one point and shows the standings.
+
+```rust
+use mod_api::{DisplaySlot, PlayerRef, ScoreEntry, ScoreHolder, ScoreboardError, ServerHost, Text};
+
+fn award(host: &mut dyn ServerHost, player: PlayerRef) -> Result<i32, ScoreboardError> {
+    let points = match host.objective("points") {
+        Some(points) => points,
+        None => {
+            let points = host.add_objective("points", "dummy")?;
+            points.set_display_name(host, Text::literal("Points"))?;
+            points
+        }
+    };
+    host.set_display_objective(DisplaySlot::Sidebar, Some(points))?;
+    let entry = ScoreEntry::new(points, ScoreHolder::Player(player));
+    host.change_score(&entry, 1)
+}
+```
+
+`host.objectives()` includes objectives that aren't displayed. `points.settings(host)?` reads the name,
+criterion, `read_only` flag, title, render type and automatic display update setting.
+`points.set_render_type(host, ObjectiveRenderType::Hearts)` changes how the player list draws the value.
+`points.set_display_auto_update(host, true)` copies a live holder's display name on subsequent writes.
+`points.remove(host)` removes the objective, its scores and all its slot assignments. A command can do the same.
+An `ObjectiveRef` and entries made from it go stale on removal or reopening the world, even if a new objective
+has exactly the same name. Look it up again after a world load.
+
+`host.display_objective(slot)` reads exactly `List`, `Sidebar`, `BelowName` or `TeamSidebar(TeamColor::Red)`
+(and the other team colors). `host.set_display_objective(slot, None)` clears just that slot. The server
+sends an objective and its scores to clients when it is displayed, and stops when the last assignment goes away.
+
+`host.scoreboard_scores(points)?` returns every stored `ScoreRow` on the objective, including offline
+players, zero scores and hidden `#` names. Each row has a holder key, signed value and optional display name.
+The scoreboard's iteration order is independent of the HUD's sorting and display limit.
+
+`ScoreEntry::new` takes a `ScoreHolder` for a player by profile name, a non-player entity by UUID or a literal
+`Name` without selector or wildcard expansion. It doesn't create the score. `host.score_value(&entry)?`
+is `None` when absent and `Some(0)` for a stored zero. `host.set_score(&entry, value)` sets it.
+`host.change_score(&entry, delta)` adds a signed amount starting at zero and returns the result, wrapping as
+a Java integer. `host.reset_score(&entry)` removes it on that objective alone and returns whether it existed.
+Use `dummy` for mod-managed scores. As in commands, setting or changing a game-managed score like `health`
+returns `ScoreboardError::ReadOnly`, but a reset can still remove it.
+Names use command characters (`A-Z`, `a-z`, `0-9`, `_`, `.`, `+`, `-`). Invalid names or criteria, stale
+handles, unavailable world access and values that cannot be saved and sent are refused without a partial edit.
+
 `host.scoreboard_score(holder, objective)` reads a holder's score on one objective of the world's
 scoreboard, the value `/scoreboard players get <holder> <objective>` shows. The holder is the
 scoreboard's key: a player's name, an entity's UUID as text, or a name as written. It returns

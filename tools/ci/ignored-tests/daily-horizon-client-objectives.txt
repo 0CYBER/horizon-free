@@ -1,0 +1,5 @@
+# World data, commands and LAN packets through the scoreboard mod API.
+horizon-client game::native_objectives_tests::client_snapshots_follow_only_the_received_board lib daily resources
+horizon-client game::native_objectives_tests::commands_and_reloads_preserve_scores_but_not_objective_handles lib daily resources
+horizon-client game::native_objectives_tests::invalid_writes_leave_the_board_untouched lib daily resources
+horizon-client game::native_objectives_tests::team_settings_follow_commands_saves_and_guest_packets lib daily resources

@@ -300,7 +300,7 @@ impl Game<'_> {
         let global = Arc::clone(&self.regions.global);
         let prev = global.scores.snapshot();
         let board = match &prev {
-            Some(p) if *p.board == self.score.board => Arc::clone(&p.board),
+            Some(p) if p.board.same_snapshot(&self.score.board) => Arc::clone(&p.board),
             _ => Arc::new(self.score.board.clone()),
         };
         let storage = match &prev {

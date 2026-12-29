@@ -59,6 +59,28 @@ pub trait ScoreboardServerHost {
     #[access(WorldOnly)]
     fn team_set_friendly_fire(&mut self, team: TeamRef, on: bool) -> bool;
     /// Side: server.
+    /// Sets the component before members' names, as `/team modify <team> prefix`.
+    /// Returns whether it changed. Refuses a stale team, a client or unsaveable text.
+    #[access(WorldOnly)]
+    fn team_set_prefix(&mut self, team: TeamRef, prefix: Text) -> Result<bool, ScoreboardError>;
+    /// Side: server.
+    /// Sets the component after members' names, as `/team modify <team> suffix`.
+    /// Returns whether it changed. Refuses a stale team, a client or unsaveable text.
+    #[access(WorldOnly)]
+    fn team_set_suffix(&mut self, team: TeamRef, suffix: Text) -> Result<bool, ScoreboardError>;
+    /// Side: server.
+    /// As `/team modify <team> nametagVisibility`. False if unchanged, stale or on a client.
+    #[access(WorldOnly)]
+    fn team_set_name_tag_visibility(
+        &mut self,
+        team: TeamRef,
+        visibility: TeamNameTagVisibility,
+    ) -> bool;
+    /// Side: server.
+    /// As `/team modify <team> collisionRule`. False if unchanged, stale or on a client.
+    #[access(WorldOnly)]
+    fn team_set_collision_rule(&mut self, team: TeamRef, rule: TeamCollisionRule) -> bool;
+    /// Side: server.
     /// `Scoreboard.addPlayerToTeam`, as `/team join`: `holder` leaves the team it is on and
     /// joins `team`, in every client from the next tick's sync. Ok(false) when it is on that
     /// team already. `Stale` for a team that is gone, `UnknownHolder` for a holder the
@@ -84,10 +106,73 @@ pub trait ScoreboardServerHost {
     /// this is a client, whose scoreboard the server keeps.
     #[access(WorldOnly)]
     fn scoreboard_score(&self, holder: &str, objective: &str) -> Option<i32>;
+    /// Side: server.
+    /// The saved objective with this name. None if absent or outside a server world.
+    #[access(WorldOnly)]
+    #[default_on_unavailable]
+    fn objective(&self, name: &str) -> Option<ObjectiveRef>;
+    /// Side: server.
+    /// All objectives, even those not shown in a slot. Empty outside a server world.
+    #[access(WorldOnly)]
+    #[default_on_unavailable]
+    fn objectives(&self) -> Vec<ObjectiveRef>;
+    /// Side: server.
+    /// As `/scoreboard objectives add`: a command name and a registered criterion (use
+    /// `dummy` for mod-managed scores). Initially titled with its name, with the criterion's
+    /// default render type and no slot. Fails rather than replacing an existing objective.
+    #[access(WorldOnly)]
+    fn add_objective(
+        &mut self,
+        name: &str,
+        criteria: &str,
+    ) -> Result<ObjectiveRef, ScoreboardError>;
+    /// Side: server.
+    /// The objective assigned to exactly this slot, not the HUD's choice of sidebar.
+    #[access(WorldOnly)]
+    #[default_on_unavailable]
+    fn display_objective(&self, slot: DisplaySlot) -> Option<ObjectiveRef>;
+    /// Side: server.
+    /// Assigns a saved display slot, or clears it with None. Returns whether it changed.
+    /// The next scoreboard sync tracks objectives shown in at least one slot.
+    #[access(WorldOnly)]
+    fn set_display_objective(
+        &mut self,
+        slot: DisplaySlot,
+        objective: Option<ObjectiveRef>,
+    ) -> Result<bool, ScoreboardError>;
+    /// Side: server.
+    /// All of this objective's scores in `Scoreboard.listPlayerScores` order, including
+    /// zero values, offline players and hidden names. Does not create scores.
+    #[access(WorldOnly)]
+    fn scoreboard_scores(&self, objective: ObjectiveRef) -> Result<Vec<ScoreRow>, ScoreboardError>;
+    /// Side: server.
+    /// Reads without creating a score. A missing score is `Ok(None)`, not `Ok(Some(0))`.
+    #[access(WorldOnly)]
+    fn score_value(&self, entry: &ScoreEntry) -> Result<Option<i32>, ScoreboardError>;
+    /// Side: server.
+    /// Sets the score, creating it if needed. Keeps its lock, format and display settings.
+    #[access(WorldOnly)]
+    fn set_score(&mut self, entry: &ScoreEntry, value: i32) -> Result<(), ScoreboardError>;
+    /// Side: server.
+    /// Adds a signed amount to the score (initially zero), returning the new value.
+    /// Wraps as a Java integer, including when subtracting.
+    #[access(WorldOnly)]
+    fn change_score(&mut self, entry: &ScoreEntry, amount: i32) -> Result<i32, ScoreboardError>;
+    /// Side: server.
+    /// Removes only this score. Returns false if already absent. As with `/scoreboard players
+    /// reset`, a read-only criterion allows removal.
+    #[access(WorldOnly)]
+    fn reset_score(&mut self, entry: &ScoreEntry) -> Result<bool, ScoreboardError>;
 }
 /// The client host's methods of the `scoreboard` area, implemented by the game and reached through [`crate::ClientHost`].
 #[horizon_mod_api_macros::host_area]
 pub trait ScoreboardClientHost {
+    /// Side: client.
+    /// A detached snapshot of the objectives, slots and scores received on this connection,
+    /// without Horizon's temporary sidebars. None outside a logged-in client world.
+    #[access(WorldOnly)]
+    #[default_on_unavailable]
+    fn client_scoreboard(&self) -> Option<ClientScoreboard>;
     /// Side: client.
     /// The team `entity` is on (`Entity.getTeam`; a tamed pet with no team of its own takes its
     /// root owner's, `TamableAnimal.getTeam`), read from this client's scoreboard: the world's in
@@ -113,13 +198,71 @@ pub trait ScoreboardClientHost {
 #[doc(hidden)]
 #[horizon_mod_api_macros::host_area]
 pub trait ScoreboardBackend {
+    /// Side: server.
+    /// Current settings of this saved objective. Refuses a stale handle or a client.
+    #[access(WorldOnly)]
+    fn objective_settings(
+        &self,
+        objective: ObjectiveRef,
+    ) -> Result<ObjectiveSettings, ScoreboardError>;
     /// Side: both.
     /// The team's colour (`PlayerTeam.getColor`). None for a stale team.
     #[access(WorldOnly)]
     fn team_color(&self, team: TeamRef) -> Option<TeamColorSetting>;
     /// Side: both.
+    /// The component before members' names (`PlayerTeam.getPlayerPrefix`). None for a stale team.
+    #[access(WorldOnly)]
+    fn team_prefix(&self, team: TeamRef) -> Result<Option<Text>, TextFormError>;
+    /// Side: both.
+    /// The component after members' names (`PlayerTeam.getPlayerSuffix`). None for a stale team.
+    #[access(WorldOnly)]
+    fn team_suffix(&self, team: TeamRef) -> Result<Option<Text>, TextFormError>;
+    /// Side: both.
+    /// Who can see members' name tags (`PlayerTeam.getNameTagVisibility`). None for a stale team.
+    #[access(WorldOnly)]
+    fn team_name_tag_visibility(&self, team: TeamRef) -> Option<TeamNameTagVisibility>;
+    /// Side: both.
+    /// The team's collision rule (`PlayerTeam.getCollisionRule`). None for a stale team.
+    #[access(WorldOnly)]
+    fn team_collision_rule(&self, team: TeamRef) -> Option<TeamCollisionRule>;
+    /// Side: both.
     /// Whether members of the team may hurt each other (`PlayerTeam.isAllowFriendlyFire`), as
     /// `team_set_friendly_fire` sets it. None for a stale team.
     #[access(WorldOnly)]
     fn team_friendly_fire(&self, team: TeamRef) -> Option<bool>;
+}
+
+/// The server's objective edits, reached through [`ObjectiveRef`].
+// hidden: a handle's backend, reached through `BackendMut`
+#[doc(hidden)]
+#[horizon_mod_api_macros::host_area]
+pub trait ScoreboardBackendMut {
+    /// Side: server.
+    /// Changes the title clients see. Refuses text that cannot be saved and sent.
+    #[access(WorldOnly)]
+    fn objective_set_display_name(
+        &mut self,
+        objective: ObjectiveRef,
+        name: Text,
+    ) -> Result<(), ScoreboardError>;
+    /// Side: server.
+    /// Chooses integer or heart rendering, as `/scoreboard objectives modify ... rendertype`.
+    #[access(WorldOnly)]
+    fn objective_set_render_type(
+        &mut self,
+        objective: ObjectiveRef,
+        render: ObjectiveRenderType,
+    ) -> Result<(), ScoreboardError>;
+    /// Side: server.
+    /// Whether future score writes copy a live holder's display name into the score.
+    #[access(WorldOnly)]
+    fn objective_set_display_auto_update(
+        &mut self,
+        objective: ObjectiveRef,
+        enabled: bool,
+    ) -> Result<(), ScoreboardError>;
+    /// Side: server.
+    /// Removes this objective, all its scores and all its slot assignments. Invalidates the handle.
+    #[access(WorldOnly)]
+    fn objective_remove(&mut self, objective: ObjectiveRef) -> Result<(), ScoreboardError>;
 }

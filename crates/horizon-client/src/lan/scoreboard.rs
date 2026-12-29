@@ -45,6 +45,23 @@ fn format(f: Option<&NumberFormat>) -> Format {
     })
 }
 
+/// The parameters used both to send a team and to validate a mod's edit before applying it.
+pub fn wire_team_parameters(t: &crate::scoreboard::Team) -> TeamParameters {
+    TeamParameters {
+        display_name: component_tag(&t.display_name),
+        prefix: component_tag(&t.prefix),
+        suffix: component_tag(&t.suffix),
+        name_tag_visibility: t.nametag_visibility as i32,
+        collision_rule: t.collision_rule as i32,
+        color: t
+            .color
+            .as_deref()
+            .and_then(|c| COLORS.iter().position(|(_, n, _)| *n == c))
+            .map(|i| i as i32),
+        options: i8::from(t.allow_friendly_fire) | (i8::from(t.see_friendly_invisibles) << 1),
+    }
+}
+
 impl View {
     /// What the board's state gives a client.
     pub fn of(board: &Scoreboard) -> Self {
@@ -94,20 +111,7 @@ impl View {
             .teams
             .iter()
             .map(|t| {
-                let params = TeamParameters {
-                    display_name: component_tag(&t.display_name),
-                    prefix: component_tag(&t.prefix),
-                    suffix: component_tag(&t.suffix),
-                    name_tag_visibility: t.nametag_visibility as i32,
-                    collision_rule: t.collision_rule as i32,
-                    color: t
-                        .color
-                        .as_deref()
-                        .and_then(|c| COLORS.iter().position(|(_, n, _)| *n == c))
-                        .map(|i| i as i32),
-                    options: i8::from(t.allow_friendly_fire)
-                        | (i8::from(t.see_friendly_invisibles) << 1),
-                };
+                let params = wire_team_parameters(t);
                 (
                     t.name.clone(),
                     (params, t.players.iter().cloned().collect()),

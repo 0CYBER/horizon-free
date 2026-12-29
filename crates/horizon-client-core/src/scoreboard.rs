@@ -848,8 +848,12 @@ pub fn death_message_reaches(board: &Scoreboard, dying: &str, other: &str) -> bo
 
 // ---- objectives and scores ---------------------------------------------
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Objective {
+    instance: u64,
+    // Same-criterion creations from other regions. These live and die with
+    // this objective, so neither a reload nor a replacement inherits them.
+    concurrent_instances: Vec<u64>,
     pub name: String,
     pub criteria: String,
     pub display_name: Comp,
@@ -857,7 +861,35 @@ pub struct Objective {
     pub display_auto_update: bool,
     pub number_format: Option<NumberFormat>,
 }
+// Save equality is about the contents. A reload has those same contents but new handles.
+impl PartialEq for Objective {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.criteria == other.criteria
+            && self.display_name == other.display_name
+            && self.render_type == other.render_type
+            && self.display_auto_update == other.display_auto_update
+            && self.number_format == other.number_format
+    }
+}
 impl Objective {
+    fn next_instance() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Independent regions can create objectives before the next global tick.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Identity of this creation, shared by region copies but never serialized.
+    pub fn instance(&self) -> u64 {
+        self.instance
+    }
+
+    /// A handle or an in-flight score update from any region that created this objective.
+    pub fn has_instance(&self, instance: u64) -> bool {
+        self.instance == instance || self.concurrent_instances.contains(&instance)
+    }
+
     /// `Objective.getFormattedDisplayName`.
     pub fn formatted_display_name(&self) -> Text {
         bracketed(hover_name(comp_text(&self.display_name), &self.name))
@@ -1023,6 +1055,14 @@ fn ranked<T>(items: &mut [T], order: &OpenOrder, name: impl Fn(&T) -> &str) {
     items.sort_by_key(|t| rank.get(name(t)).copied().unwrap_or(usize::MAX));
 }
 impl Scoreboard {
+    /// Region copies must also observe a delete and recreate with identical saved contents.
+    pub fn same_snapshot(&self, other: &Self) -> bool {
+        self == other
+            && self.objectives.iter().zip(&other.objectives).all(|(a, b)| {
+                a.instance == b.instance && a.concurrent_instances == b.concurrent_instances
+            })
+    }
+
     fn reorder_objectives(&mut self) {
         ranked(&mut self.objectives, &self.objective_order, |o| &o.name);
     }
@@ -1086,6 +1126,8 @@ impl Scoreboard {
         number_format: Option<NumberFormat>,
     ) -> bool {
         self.insert_objective(Objective {
+            instance: Objective::next_instance(),
+            concurrent_instances: Vec::new(),
             name: name.to_owned(),
             criteria: criteria.to_owned(),
             display_name,
@@ -1111,6 +1153,8 @@ impl Scoreboard {
             return false;
         }
         let objective = Objective {
+            instance: Objective::next_instance(),
+            concurrent_instances: Vec::new(),
             name: name.to_owned(),
             criteria: criteria.to_owned(),
             display_name,

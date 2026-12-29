@@ -594,6 +594,10 @@ pub mod game {
     pub fn boss_bar_ref(epoch: WorldEpoch, uuid: u128) -> BossBarRef {
         BossBarRef { epoch, uuid }
     }
+    /// An objective handle the game names.
+    pub fn objective_ref(epoch: WorldEpoch, instance: u64) -> ObjectiveRef {
+        ObjectiveRef { epoch, instance }
+    }
     /// A team handle the game names.
     pub fn team_ref(epoch: WorldEpoch, name: String) -> TeamRef {
         TeamRef { epoch, name }
@@ -723,6 +727,21 @@ pub mod game {
             BossBarRefFields {
                 epoch: self.epoch,
                 uuid: self.uuid,
+            }
+        }
+    }
+
+    #[non_exhaustive]
+    pub struct ObjectiveRefFields {
+        pub epoch: WorldEpoch,
+        pub instance: u64,
+    }
+    impl Fields for ObjectiveRef {
+        type Fields<'a> = ObjectiveRefFields;
+        fn fields(&self) -> ObjectiveRefFields {
+            ObjectiveRefFields {
+                epoch: self.epoch,
+                instance: self.instance,
             }
         }
     }

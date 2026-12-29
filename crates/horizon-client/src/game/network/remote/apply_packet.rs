@@ -2426,9 +2426,7 @@ impl Game<'_> {
                     ),
                     _ => "sidebar".to_owned(),
                 };
-                let board = &mut self.score.board;
-                let objective = board.objective(&p.objective).map(|o| o.name.clone());
-                board.set_display_objective(&slot, objective.as_deref());
+                self.score.receive_display_objective(slot, p.objective);
             }
             C::SetScore(p) => {
                 let board = &mut self.score.board;

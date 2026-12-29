@@ -235,6 +235,14 @@ These read the local player as the client sees it. None of them sends packets.
   it on `minecraft:brand` (`ClientPacketListener.serverBrand`): "vanilla", "Paper", "horizon" and so
   on, the integrated server's in single player. `None` outside a world or before the server sends
   one.
+- `host.client_scoreboard()` gives a read-only `ClientScoreboard` snapshot, or `None` outside a
+  logged-in client world. This includes only the objectives and scores received by this connection,
+  even in single player. `board.objective("points")` and `board.display_objective(DisplaySlot::Sidebar)`
+  return a `ClientObjective` with its title, render type, slots and rows. `objective.score("Alex")`
+  gives a `ScoreRow` with its holder key, raw `value` and optional display name. A missing row
+  is `None`, distinct from zero. Hidden `#` names and rows beyond the HUD limit are included.
+  Temporary personal sidebars and per-viewer slot objectives don't replace the received world
+  assignments here. Ask again for updates. Editing the snapshot changes neither the HUD nor the server.
 - `ClientHost::client_session().client_sidebar()` is the scoreboard sidebar as the HUD draws it:
   `ClientSidebar { title, lines }`, each `ClientSidebarLine` with the drawn `name` (display name or
   holder, with its team's prefix, suffix and colour), the `score` text after its number format

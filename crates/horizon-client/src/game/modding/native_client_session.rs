@@ -77,6 +77,11 @@ impl Game<'_> {
         Some(sidebar(&self.score.board, self.sidebar_objective()?))
     }
 
+    pub(super) fn client_scoreboard(&self) -> Option<mod_api::ClientScoreboard> {
+        self.native_session()?;
+        Some(self.score.client_snapshot())
+    }
+
     /// Ask `tab_list_players` who the overlay lists. The answer is written back as list orders,
     /// so the rows, faces and narration sort to it.
     pub(in crate::game) fn modded_tab_players(
@@ -978,7 +983,7 @@ fn dialog_view(dialog: &horizon_client::dialog::Dialog) -> mod_api::ClientDialog
 }
 
 /// A text too deep for the API reads as its plain words rather than dropping the entry.
-fn api_text(text: &horizon_client::text::Text) -> mod_api::Text {
+pub(super) fn api_text(text: &horizon_client::text::Text) -> mod_api::Text {
     use super::api_values::TryIntoApi;
     text.try_into_api()
         .unwrap_or_else(|_| mod_api::Text::literal(text.plain()))

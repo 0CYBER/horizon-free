@@ -3,9 +3,8 @@
 use crate::{NoBackend, PlayerRef, ServerHost, TeamColor, Text, ViewerPresentationRefusal};
 
 /// Where the client shows an objective (vanilla's `DisplaySlot`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
 #[non_exhaustive]
-// no wire: turned into its id before the call crosses the boundary
 pub enum DisplaySlot {
     /// The Tab list, behind each player's name (`list`).
     List,

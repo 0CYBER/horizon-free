@@ -101,6 +101,9 @@ impl EntityHolderCache {
 #[derive(Default)]
 pub(super) struct ScoreState {
     pub board: Scoreboard,
+    /// Last received world assignment under a temporary presentation. Keep only the identity:
+    /// removing the original objective or replacing the connection cannot revive it by name.
+    covered_slots: std::collections::BTreeMap<String, u64>,
     /// `/data ... storage`.
     pub storage: horizon_client::command_storage::CommandStorage,
     pub stopwatches: horizon_client::stopwatches::Stopwatches,
@@ -108,6 +111,9 @@ pub(super) struct ScoreState {
     recorded: Recorded,
     entity_holders: EntityHolderCache,
 }
+
+#[path = "client_snapshot.rs"]
+mod client_snapshot;
 
 impl ScoreState {
     pub(in crate::game) fn entity_holder_uuids(&mut self) -> &HashSet<[i32; 4]> {
@@ -241,7 +247,7 @@ impl Game<'_> {
     ) {
         self.score.loaded = true;
         if let Some(b) = board
-            && self.score.board != *b
+            && !self.score.board.same_snapshot(b)
         {
             self.score.board.clone_from(b);
             self.sync_hub_teams();
