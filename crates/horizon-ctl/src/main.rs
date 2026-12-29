@@ -332,6 +332,15 @@ impl Session {
         loop {
             let near = self.game("entities 48")?;
             let Some(mob) = find_entity(&near, id) else {
+                if seen.is_null() {
+                    return Err(Failure {
+                        reply: json!({
+                            "error": format!("no entity {id} within 48 blocks"),
+                            "kind": "unknown",
+                        }),
+                        status: GAME_ERROR,
+                    });
+                }
                 break;
             };
             if mob["health"].as_f64().is_some_and(|h| h <= 0.0) {
@@ -882,8 +891,10 @@ fn print(value: &Value, pretty: bool) {
 fn script(session: &mut Session, reader: impl BufRead, keep_going: bool, pretty: bool) -> u8 {
     let mut status = 0;
     for (n, line) in reader.lines().enumerate() {
-        let Ok(line) = line else { break };
-        let words = match split_line(&line) {
+        // Only a line that isn't UTF-8 has lines after it; any other error comes back for good.
+        let ended = matches!(&line, Err(e) if e.kind() != std::io::ErrorKind::InvalidData);
+        let words = line.map_err(|e| e.to_string());
+        let words = match words.and_then(|line| split_line(&line)) {
             Ok(w) if w.is_empty() => continue,
             Ok(w) => w,
             Err(e) => {
@@ -892,7 +903,7 @@ fn script(session: &mut Session, reader: impl BufRead, keep_going: bool, pretty:
                     pretty,
                 );
                 status = USAGE;
-                if keep_going {
+                if keep_going && !ended {
                     continue;
                 }
                 break;
@@ -1300,6 +1311,35 @@ mod tests {
         for bad in ["inf", "-inf", "NaN", "1e30", "31536001", "x", ""] {
             assert_eq!(parse_seconds(bad), None, "{bad}");
         }
+    }
+
+    /// A mob that was never there isn't one that was killed.
+    #[cfg(unix)]
+    #[test]
+    fn hunt_refuses_an_id_no_entity_has() {
+        let (path, game) = fake_game("hunt-none", r#"{"ok":true,"counts":{},"entities":[]}"#);
+        let mut s = Session::new(path.clone(), Some(Duration::from_secs(5)));
+        s.home = std::env::temp_dir().join("horizon-ctl-hunt-no-home");
+        let f = s
+            .run(&["hunt".to_owned(), "90".to_owned()])
+            .expect_err("no entity has the id 90");
+        assert_eq!(f.status, GAME_ERROR, "{}", f.reply);
+        assert_eq!(f.reply["kind"], "unknown", "{}", f.reply);
+        drop(s);
+        game.join().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A line that can't be read fails the script: the commands after it never run.
+    #[test]
+    fn a_script_line_that_is_not_utf_8_is_an_error() {
+        let mut s = Session::new(PathBuf::from("/nonexistent"), None);
+        // The developer's own game home may have No AI on.
+        s.home = std::env::temp_dir().join("horizon-ctl-script-no-home");
+        let lines: &[u8] = b"# Caf\xe9\nchat hi\n";
+        assert_eq!(script(&mut s, lines, false, false), USAGE);
+        // With --keep-going the next command is tried: here there is no game to take it.
+        assert_eq!(script(&mut s, lines, true, false), UNREACHABLE);
     }
 
     /// A bad duration is a usage error before any key goes down: the key would stay pressed.
