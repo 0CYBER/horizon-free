@@ -72,11 +72,13 @@ struct Out {
     // light_color.rgb in .xyz, fog_distance.y in .w.
     @location(3) light_fog_y: vec4<f32>,
     // Overlays 9 and 10: projection_from_position(gl_Position), the End portal's texProj0.
+    // Held cutout items use xy for the UV relative to the quad's origin, in texels.
     @location(4) proj: vec4<f32>,
     // .x: overlay (0..16) | (cull << 16) | (tier << 17)
     // .y: wrap packed as two 16-bit unorms
     // .z: weather_rect.xy packed as two 16-bit unorms
     // .w: weather_rect.zw packed as two 16-bit unorms
+    // Held cutout items use zw for the integer UV origin plus one.
     @location(5) @interpolate(flat) flat_data: vec4<u32>,
     // light_color.a: 1.0 in vanilla's lightmap, but a resource pack's core/lightmap may write less.
     @location(6) light_alpha: f32,
@@ -193,6 +195,15 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     var out = entity_vertex(position, uv, overlay & 0xffffu, color, light, normal);
     out.uv_glint = vec4(uv, glint_uv);
     out.flat_data.x |= ((overlay >> 16u) & 0xffu) << 17u;
+    let material = overlay & 0xffffu;
+    if (overlay & 0x80000000u) != 0u && (material == 0u || material == 7u) {
+        // HAND_UV_ORIGIN (EntityBatch::set_hand_uv_origins). Keep the original atlas
+        // UVs and the glint intact for shaders that read them.
+        let size = vec2<f32>(textureDimensions(atlas));
+        let origin = floor(vec2<f32>(light.zw) * (size / 256.0));
+        out.proj = vec4(uv * size - origin, out.proj.zw);
+        out.flat_data = vec4(out.flat_data.xy, vec2<u32>(origin) + vec2(1u));
+    }
     return out;
 }
 // The sky box and celestial bodies: `vs_entity`, unbent by the world warp.
@@ -379,10 +390,18 @@ fn world_text_color(in: Out, color: vec4<f32>) -> vec4<f32> {
 @fragment fn fs_entity_unmarked(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     return frame_stored(entity_color(in, front));
 }
+// A generated item's face overlaps its sides by only a fraction of a texel at a
+// grazing angle. Pick the nearest texel before adding the large atlas origin back,
+// so rounding cannot put a pixel through the transparent side of the edge (#29767).
+fn entity_atlas_uv(in: Out) -> vec2<f32> {
+    if in.flat_data.z == 0u { return in.uv_glint.xy; }
+    let origin = vec2<f32>(in.flat_data.zw - vec2(1u));
+    return (origin + floor(in.proj.xy) + 0.5) / vec2<f32>(textureDimensions(atlas));
+}
 fn entity_color(in: Out, front: bool) -> vec4<f32> {
     let overlay = out_overlay(in);
     let wrap = out_wrap(in);
-    var uv = in.uv_glint.xy;
+    var uv = entity_atlas_uv(in);
     let glint_uv = in.uv_glint.zw;
     if overlay == 6u { uv.y = wrap.x + fract(uv.y) * wrap.y; }
     if overlay == 11u || overlay == 12u {
@@ -473,7 +492,7 @@ fn shadow_color(in: Out) -> vec4<f32> {
 // way terrain.wgsl works out a light source's.
 fn hdr_entity_mark(in: Out) -> f32 {
     let overlay = out_overlay(in);
-    var uv = in.uv_glint.xy;
+    var uv = entity_atlas_uv(in);
     if overlay == 6u {
         let wrap = out_wrap(in);
         uv.y = wrap.x + fract(uv.y) * wrap.y;

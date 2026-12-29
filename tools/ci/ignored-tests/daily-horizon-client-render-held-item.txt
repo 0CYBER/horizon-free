@@ -1,0 +1,1 @@
+horizon-client-render gfx::entity_pixel_test::held_item_keeps_both_sides_of_a_texel_edge_in_a_large_atlas lib daily resources # Software Vulkan required.

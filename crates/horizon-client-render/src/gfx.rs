@@ -10748,7 +10748,8 @@ impl Renderer {
             camera,
         );
         // Frame generation's made frame draws its own hand, halfway, after the others.
-        let made_hand_vertex = (posed as usize + self.entity_batch.combined.len()) as i32;
+        let made_hand_start = self.entity_batch.combined.len();
+        let made_hand_vertex = (posed as usize + made_hand_start) as i32;
         if fg_own {
             self.frame_gen
                 .halfway_hand(frame.hand, hand_view, &mut self.entity_batch.combined);
@@ -10759,6 +10760,9 @@ impl Renderer {
                 frame.entity_motion,
                 frame.camera,
             );
+        }
+        if !frame.hand.is_empty() && !pack_draws_hand && !stage_hand && !scene_hand {
+            self.entity_batch.set_hand_uv_origins(made_hand_start);
         }
         if !frame.title && self.draws_motion_guide() {
             let atlas = &self.entity_atlas;

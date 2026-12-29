@@ -974,6 +974,46 @@ mod instance_run {
     }
 }
 
+/// Both halves span two texels at the far end of the atlas, opaque then transparent.
+/// The boundary passes 1/128 screen pixel below the middle row's centre on the left,
+/// and as far above it on the right. Absolute f32 atlas UVs round both to the same value.
+#[test]
+#[ignore = "daily"]
+fn held_item_keeps_both_sides_of_a_texel_edge_in_a_large_atlas() {
+    const ROWS: u32 = 16_384;
+    let mut atlas = vec![0; ROWS as usize * 4];
+    let opaque = (ROWS as usize - 2) * 4;
+    atlas[opaque..opaque + 4].fill(255);
+    let mut hand = Vec::new();
+    for (x, offset) in [(-1.0, 1.0 / 128.0), (0.0, -1.0 / 128.0)] {
+        let top = 1.0 - (0.5 + offset) * 2.0 / SIZE as f32;
+        let v = 1.0 - 2.0 / ROWS as f32;
+        hand.extend(
+            [
+                (x, top - 2.0, 1.0),
+                (x + 1.0, top - 2.0, 1.0),
+                (x + 1.0, top, v),
+                (x, top, v),
+            ]
+            .map(|(x, y, v)| Vertex {
+                pos: [x, y, 0.5],
+                uv: [0.5, v],
+                layer: 0,
+                color: u32::MAX,
+                light: 0xf0f0,
+                normal: crate::mesher::CULL_BACK,
+                glint_uv: [0.0; 2],
+            }),
+        );
+    }
+    let mut batch = entity_batch::EntityBatch::default();
+    batch.update(&[], &[], &hand, &[], false);
+    batch.set_hand_uv_origins(batch.combined.len());
+    let pixels = render(&batch.combined, [1, ROWS], &atlas, Mat4::IDENTITY, false).unwrap();
+    let blue = |x| pixels[((SIZE / 2 * SIZE + x) * 4 + 2) as usize];
+    assert_eq!([blue(SIZE / 4), blue(SIZE * 3 / 4)], [255, 0]);
+}
+
 #[cfg(test)]
 /// Two quads over the left and right halves, sampling one texel, drawn as the hand draws them:
 /// vanilla's pipeline, with `ranges` of their vertices shaded by the pipeline whose file is

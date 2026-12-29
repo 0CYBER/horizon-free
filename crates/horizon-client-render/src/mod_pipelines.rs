@@ -281,7 +281,7 @@ const HAND_ENTRY: &str = "
 @fragment fn horizon_fs_hand(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let color = entity_color(in, front);
     let uv = in.uv_glint.xy;
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    let texel = textureSample(atlas, atlas_sampler, entity_atlas_uv(in));
     let screen = vec2<f32>(2.0, -2.0) * in.clip.xy / frame.viewport + vec2<f32>(-1.0, 1.0);
     let result = pipeline_fragment(PipelineInput(uv, horizon_decode_rgba(color), vec3<f32>(0.0),
         in.clip.xy, screen, front, horizon_decode_rgba(texel), horizon_decode(in.light_fog_y.xyz)));

@@ -808,6 +808,30 @@ impl EntityBatch {
         counts.map(|count| count as u32)
     }
 
+    /// Keep a common UV origin for each cutout held-item quad in the upload copy. The low
+    /// two light bytes are still sky and block. `vs_entity` uses the other two to interpolate
+    /// small offsets from the origin instead of coordinates thousands of texels into the atlas.
+    pub(super) fn set_hand_uv_origins(&mut self, made_hand_start: usize) {
+        // Above SIGN_OFFSET. Native terrain uses the entire high half for its layer,
+        // so this flag is only valid on the two cutout item overlays.
+        const HAND_UV_ORIGIN: u32 = 1 << 31;
+        for range in [self.hand.clone(), made_hand_start..self.combined.len()] {
+            for quad in self.combined[range].as_chunks_mut::<4>().0 {
+                if quad[0].normal != crate::mesher::CULL_BACK
+                    || !matches!(quad[0].layer & 0xffff, 0 | 7)
+                    || quad.iter().any(|v| v.light >> 16 != 0)
+                {
+                    continue;
+                }
+                let [u, v] = quad[0].uv.map(|x| u32::from((x * 256.0) as u8));
+                for vertex in quad {
+                    vertex.layer |= HAND_UV_ORIGIN;
+                    vertex.light |= (u << 16) | (v << 24);
+                }
+            }
+        }
+    }
+
     /// After `update`: the hand's quads take its kind, for the entity stage that lights them, and
     /// the `[[entity_materials]]` ids of `marks` (first vertex in the hand, id; rising): each
     /// up to the next.
