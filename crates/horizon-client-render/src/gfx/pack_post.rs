@@ -21,6 +21,7 @@ use glam::{DMat4, DVec3};
 use horizon_shaders::{BUFFERS, Format, Group, Kind, Post, SHADOW_COLORS};
 use smallvec::SmallVec;
 
+use super::mod_pipelines::DepthConvention;
 use super::native_pack::checked;
 use super::pack_draw::DrawUniforms;
 use super::pack_entities::{PROGRAMS, PackEntities};
@@ -1918,11 +1919,15 @@ impl Resources<'_> {
     }
 }
 
-/// A second pipeline [`build_pass`] makes of a program, beside its own.
+/// Fixed-state overrides or additional pipelines [`build_pass`] makes for this draw.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExtraPipeline {
     None,
-    ThroughWalls,
+    /// Each registration supplies its own state even if two slots link the same GLSL.
+    Mod {
+        through_walls: bool,
+        bias: Option<wgpu::DepthBiasState>,
+    },
     /// `Pass::water_mask`.
     WaterMask,
     /// `Pass::no_depth_write`.
@@ -2752,6 +2757,15 @@ fn build_pass(
     .then(|| horizon_shaders::build_depth_prepass(&program.vertex, &fragment))
     .flatten()
     .filter(|built| built.stats.worth_prepass());
+    let (through_walls, bias) = match extra {
+        ExtraPipeline::Mod {
+            through_walls,
+            bias,
+        } => (through_walls, bias),
+        _ => (false, None),
+    };
+    // Damage and block text both pull toward the camera in the pack's GL depth.
+    let offset = DepthConvention::Pack.bias((-1.0, -10));
     let created = checked(device, || {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&p.name),
@@ -2793,21 +2807,15 @@ fn build_pass(
             depth_stencil: geometry.map(|g| wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(g.depth_write),
-                depth_compare: Some(if extra == ExtraPipeline::ThroughWalls {
+                depth_compare: Some(if through_walls {
                     wgpu::CompareFunction::Always
                 } else {
                     wgpu::CompareFunction::LessEqual
                 }),
                 stencil: Default::default(),
-                bias: if p.name == "gbuffers_damagedblock" {
-                    wgpu::DepthBiasState {
-                        constant: -10,
-                        slope_scale: -1.0,
-                        clamp: 0.0,
-                    }
-                } else {
-                    Default::default()
-                },
+                bias: bias
+                    .or_else(|| (p.name == "gbuffers_damagedblock").then_some(offset))
+                    .unwrap_or_default(),
             }),
             targets: targets.to_vec(),
         };
@@ -2895,14 +2903,10 @@ fn build_pass(
             pack.render_pipeline(
                 device,
                 RenderJob {
-                    depth_stencil: job.depth_stencil.clone().map(|d| wgpu::DepthStencilState {
-                        bias: wgpu::DepthBiasState {
-                            constant: -10,
-                            slope_scale: -1.0,
-                            clamp: 0.0,
-                        },
-                        ..d
-                    }),
+                    depth_stencil: job
+                        .depth_stencil
+                        .clone()
+                        .map(|d| wgpu::DepthStencilState { bias: offset, ..d }),
                     ..job.clone()
                 },
             )
@@ -4025,10 +4029,9 @@ impl PackPost {
             {
                 continue;
             }
-            extra_next.set(if mp.through_walls {
-                ExtraPipeline::ThroughWalls
-            } else {
-                ExtraPipeline::None
+            extra_next.set(ExtraPipeline::Mod {
+                through_walls: mp.through_walls,
+                bias: mp.depth_bias.map(|bias| DepthConvention::Pack.bias(bias)),
             });
             let aux_depth = mp.depth_target_id.as_deref().map(&mut ensure_aux_depth);
             let geom = Geometry {

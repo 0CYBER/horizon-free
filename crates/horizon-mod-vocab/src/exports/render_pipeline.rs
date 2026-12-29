@@ -1,3 +1,4 @@
+pub use client::render_pipeline::PipelineDepthBias;
 pub use client::render_pipeline::{
     PackBinding, PackBindingError, PackDepthTarget, PackGlslInput, PackOverrideState, PackPassSlot,
     PackUniformDecl, PackUniformType, PackUniformValue,

@@ -60,6 +60,9 @@ pub struct RenderPipeline {
     /// preprocessor defines, auxiliary depth target, per-frame uniforms, GLSL vertex inputs).
     #[wire(since = 4, absent = None)]
     pub pack_binding: Option<PackBinding>,
+    /// Rasterized depth offset. `None` keeps the selected program's own bias, if any.
+    #[wire(since = 8, absent = None)]
+    pub depth_bias: Option<PipelineDepthBias>,
 }
 impl RenderPipeline {
     /// Describe a required pipeline that draws [`PipelineVertexFormat::PositionTexColor`]
@@ -87,6 +90,7 @@ impl RenderPipeline {
             depth_write: false,
             geometry_class: PipelineGeometryClass::Basic,
             pack_binding: None,
+            depth_bias: None,
         }
     }
     /// The owning mod, assigned by the host after registration.
@@ -201,6 +205,14 @@ impl RenderPipeline {
         self
     }
 
+    /// Offset rasterized depth before testing it, without changing the comparison or enabling
+    /// depth writes. This replaces any shader-pack program bias, even for an explicit zero.
+    /// A fragment shader that supplies its own depth replaces the rasterized depth.
+    pub fn depth_bias(mut self, bias: PipelineDepthBias) -> Self {
+        self.depth_bias = Some(bias);
+        self
+    }
+
     /// Declare what kind of geometry this pipeline draws for shader-pack integration.
     pub fn geometry_class(mut self, class: PipelineGeometryClass) -> Self {
         self.geometry_class = class;
@@ -232,6 +244,53 @@ impl RenderPipeline {
             .as_ref()
             .and_then(|binding| binding.slot)
             .unwrap_or_else(|| self.geometry_class.default_slot())
+    }
+}
+
+/// Polygon offset for [`RenderPipeline::depth_bias()`], in OpenGL `glPolygonOffset(factor, units)`
+/// order and conventional depth (near = 0). Negative pulls a decal toward the camera. Horizon
+/// reverses both signs where near = 1. The default value explicitly disables polygon offset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, horizon_mod_api_macros::Wire)]
+#[wire(via = (f32, i32))]
+#[non_exhaustive]
+pub struct PipelineDepthBias {
+    factor: f32,
+    units: i32,
+}
+
+// Both native construction and wire decoding exclude NaN.
+impl Eq for PipelineDepthBias {}
+
+impl PipelineDepthBias {
+    /// `factor` multiplies the maximum absolute depth slope per pixel; `units` counts the
+    /// device's resolvable depth steps. Returns `None` for a non-finite factor or `i32::MIN`
+    /// (the only constant that cannot be negated for reversed depth).
+    pub fn new(factor: f32, units: i32) -> Option<Self> {
+        (factor.is_finite() && units != i32::MIN).then_some(Self { factor, units })
+    }
+
+    /// The slope multiplier.
+    pub fn factor(self) -> f32 {
+        self.factor
+    }
+
+    /// The constant offset in depth steps.
+    pub fn units(self) -> i32 {
+        self.units
+    }
+}
+
+impl From<&PipelineDepthBias> for (f32, i32) {
+    fn from(bias: &PipelineDepthBias) -> Self {
+        (bias.factor, bias.units)
+    }
+}
+
+impl TryFrom<(f32, i32)> for PipelineDepthBias {
+    type Error = ();
+
+    fn try_from((factor, units): (f32, i32)) -> Result<Self, Self::Error> {
+        Self::new(factor, units).ok_or(())
     }
 }
 
@@ -956,7 +1015,14 @@ fn validate_in(
     pipelines: &mut Vec<RenderPipeline>,
     owns: &dyn Fn(&str) -> bool,
 ) {
-    let added = pipelines.split_off(previous.len().min(pipelines.len()));
+    // A mod registers its own pipelines; it cannot change the state of an earlier mod's
+    // draws. As on the Wasm boundary, only an intact prefix can be followed by additions.
+    if !pipelines.starts_with(previous) {
+        log::warn!("register_render_pipelines: mod {owner} changed earlier registrations");
+        previous.clone_into(pipelines);
+        return;
+    }
+    let added = pipelines.split_off(previous.len());
     for mut pipeline in added {
         let refusal = if !owns(pipeline.id.namespace()) {
             Some("its id is outside the mod's namespaces".to_owned())
@@ -1027,6 +1093,17 @@ mod tests {
         let previous = vec![pipeline("shared:glow")];
         let mut pipelines = previous.clone();
         pipelines.push(pipeline("shared:glow"));
+        validate_in("late", &previous, &mut pipelines, &|_| true);
+        assert_eq!(pipelines, previous);
+    }
+
+    #[test]
+    fn a_later_registration_cannot_replace_another_mods_depth_bias() {
+        let previous =
+            vec![pipeline("first:decal").depth_bias(PipelineDepthBias::new(-1., -10).unwrap())];
+        let mut pipelines = previous.clone();
+        pipelines[0].depth_bias = None;
+        pipelines.push(pipeline("late:decal"));
         validate_in("late", &previous, &mut pipelines, &|_| true);
         assert_eq!(pipelines, previous);
     }
@@ -1104,6 +1181,26 @@ mod tests {
         pipelines.push(pipeline("next:glow"));
         validate_in("next", &previous, &mut pipelines, &|_| true);
         assert_eq!(pipelines.len(), 132);
+    }
+
+    #[test]
+    fn depth_bias_refuses_nonfinite_slopes_and_unnegatable_units_on_both_boundaries() {
+        use crate::wire::revision_tests::{bytes, read};
+        use crate::wire::{REVISION, WireError};
+
+        for (factor, units) in [
+            (f32::NAN, 1),
+            (f32::INFINITY, 0),
+            (f32::NEG_INFINITY, -1),
+            (1., i32::MIN),
+        ] {
+            assert!(PipelineDepthBias::new(factor, units).is_none());
+            let raw = bytes(&(factor, units), REVISION).unwrap();
+            assert!(matches!(
+                read::<PipelineDepthBias>(&raw, REVISION),
+                Err(WireError::Invalid(_))
+            ));
+        }
     }
 
     #[test]

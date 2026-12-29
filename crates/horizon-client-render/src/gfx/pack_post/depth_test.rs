@@ -140,6 +140,16 @@ impl Gpu {
         frame: &Frame<'_>,
         terrain: &mut TerrainDraw<'_>,
     ) -> Vec<[u8; 4]> {
+        self.render_with_mods(post, (color, depth), frame, terrain, ModFrame::default())
+    }
+    fn render_with_mods(
+        &self,
+        post: &mut PackPost,
+        (color, depth): (&wgpu::TextureView, &wgpu::TextureView),
+        frame: &Frame<'_>,
+        terrain: &mut TerrainDraw<'_>,
+        mods: ModFrame<'_>,
+    ) -> Vec<[u8; 4]> {
         let screen = self.texture(T::Rgba8Unorm);
         let stride = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let read = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -149,20 +159,14 @@ impl Gpu {
             mapped_at_creation: false,
         });
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        post.run(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            color,
-            depth,
-            &screen,
-            frame,
-            &Default::default(),
-            SIZE,
-            SIZE,
-            &[],
-            terrain,
-        );
+        assert!(post.run_with_mod_geometry(
+            (&self.device, &self.queue, &mut encoder),
+            (color, depth, &screen),
+            (frame, &Default::default()),
+            (SIZE, SIZE),
+            (&[], terrain),
+            mods,
+        ));
         encoder.copy_texture_to_buffer(
             screen.texture().as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -432,6 +436,189 @@ fn check(sampler: &str, stage: Stage, scene: Scene, expected: [u8; 4]) {
         },
     );
     all_pixels(&actual, expected, &format!("{sampler} {stage:?} {scene:?}"));
+}
+
+#[test]
+fn depth_bias_overrides_linked_programs_and_reaches_the_wgsl_pack_fallback() {
+    use crate::gfx::{mod_pipelines as draws, world_primitives};
+    use crate::mod_pipelines::{Pipelines, pack_program_requests_of};
+    use glam::Mat4;
+    use mod_api::{
+        Identifier, PackBinding, PipelineBlend, PipelineDepthBias, RenderPipeline, WorldDepth,
+    };
+
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(gpu) = Gpu::new() else {
+        eprintln!("DEPTH_FIXTURE_NO_ADAPTER");
+        return;
+    };
+    let color = gpu.texture(T::Rgba8Unorm);
+    let depth = gpu.texture(T::Depth32Float);
+    let hud = HudBatch::scratch(SIZE);
+    let ordinary = "gbuffers_mod";
+    let damage = "gbuffers_damagedblock";
+    let missing = "gbuffers_missing";
+    let pull = PipelineDepthBias::new(0., -10).unwrap();
+    // Eight two-pixel strips. A missing program falls back to the mod's red WGSL shader.
+    // The two programs in the pack both paint green, mapping our reversed z to GL clip z.
+    let mut registered = [
+        (ordinary, None),
+        (ordinary, Some(pull)),
+        (damage, None),
+        (damage, Some(PipelineDepthBias::default())),
+        (damage, PipelineDepthBias::new(0., 10)),
+        (ordinary, PipelineDepthBias::new(-1., 0)),
+        (missing, Some(pull)),
+        (missing, None),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(slot, (program, bias))| {
+        let mut p = RenderPipeline::new(
+            Identifier::parse(&format!("test:strip{slot}")).unwrap(),
+            Identifier::parse("test:red").unwrap(),
+            PipelineBlend::Translucent,
+            WorldDepth::Tested,
+        )
+        .pack_binding(PackBinding::new().programs(vec![program.into()]));
+        p.depth_bias = bias;
+        p
+    })
+    .collect::<Vec<_>>();
+    let mut files = vec![
+        ("final.vsh".into(), VERTEX.into()),
+        ("final.fsh".into(), "#version 120\nuniform sampler2D colortex0; varying vec2 uv; void main(){gl_FragColor=texture2D(colortex0,uv);}".into()),
+    ];
+    for name in [ordinary, damage] {
+        files.push((
+            format!("{name}.vsh"),
+            "#version 120\nvoid main(){gl_Position=vec4(gl_Vertex.xy,1.0-2.0*gl_Vertex.z,1.0);}"
+                .into(),
+        ));
+        files.push((
+            format!("{name}.fsh"),
+            "#version 120\n/* DRAWBUFFERS:0 */\nvoid main(){gl_FragData[0]=vec4(0,1,0,1);}".into(),
+        ));
+    }
+    let mut post = gpu.load(
+        files,
+        World {
+            atlas: None,
+            material_maps: None,
+            lightmap: color.clone(),
+            terrain: None,
+            block_ids: &[],
+            sprite_rects: &[],
+            celestial: None,
+            gui_size: SIZE,
+            clouds: None,
+            weather: false,
+            hand: false,
+        },
+        horizon_shaders::GameInputs {
+            mod_programs: pack_program_requests_of(&registered),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        post.bound_mod_slots(),
+        &[0, 1, 2, 3, 4, 5],
+        "{:?}",
+        post.notes
+    );
+    assert!(post.colortex0_blendable() && post.writes_depth());
+    let mut vertices = Vec::new();
+    let mut runs = Vec::new();
+    for slot in 0..8 {
+        for [u, y] in [[0., 1.], [0., -1.], [1., -1.], [1., 1.]] {
+            let z = match slot {
+                4 => 0.5,                // Coplanar: positive offset must lose.
+                5 => 0.5 - u * 0.125,    // A slope factor of -1 rescues only the first pixel.
+                _ => 0.5 - f32::EPSILON, // Just behind the wall, within the damage offset.
+            };
+            vertices.push(draws::PipelineVertex {
+                pos: [(slot as f32 + u) * 0.25 - 1., y, z],
+                uv: [0.; 2],
+                color: u32::MAX,
+            });
+        }
+        runs.push(draws::PipelineRun {
+            slot,
+            stage: 1,
+            quads: 1,
+            screen: false,
+        });
+    }
+    let mut primitives =
+        world_primitives::WorldPrimitives::new(&gpu.device, (T::Rgba8Unorm, false));
+    let mut upload = |buffer: &wgpu::Buffer, offset, bytes: &[u8]| {
+        gpu.queue.write_buffer(buffer, offset, bytes);
+    };
+    for generation in 1..=2 {
+        // Reload just the fallback offsets, keeping the ids, shader, slot count and format.
+        if generation == 2 {
+            registered[6].depth_bias = None;
+            registered[7].depth_bias = Some(pull);
+        }
+        let set = Pipelines::build(&registered, generation, |_| {
+            Ok("fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return vec4<f32>(1.,0.,0.,1.); }".into())
+        })
+        .unwrap();
+        primitives
+            .pipelines
+            .build(&gpu.device, &set, None)
+            .unwrap()
+            .publish();
+        let batch = world_primitives::Batch {
+            pipelines: draws::Batch {
+                set: Some(&set),
+                vertices: &vertices,
+                runs: &runs,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        primitives.prepare(
+            &gpu.device,
+            &mut upload,
+            &batch,
+            Mat4::IDENTITY,
+            SIZE,
+            &color,
+        );
+        primitives.prepare_pack_pass(
+            &gpu.device,
+            &mut upload,
+            post.colortex0_format(),
+            Mat4::IDENTITY,
+            SIZE,
+            &color,
+        );
+        gpu.clear(&color, &depth, 0.5);
+        let pixels = gpu.render_with_mods(
+            &mut post,
+            (&color, &depth),
+            &fixture_frame(&hud),
+            &mut |_, _, _, _, _| {},
+            ModFrame {
+                primitives: Some(&primitives),
+                ..Default::default()
+            },
+        );
+        let clear = [16, 16, 16, 255];
+        let green = [0, 255, 0, 255];
+        let red = [255, 0, 0, 255];
+        let mut expected = [
+            clear, clear, green, green, green, green, clear, clear, clear, clear, green, clear,
+            red, red, clear, clear,
+        ];
+        if generation == 2 {
+            expected[12..].rotate_left(2);
+        }
+        for row in pixels.as_chunks::<16>().0 {
+            assert_eq!(row, &expected, "generation {generation}");
+        }
+    }
 }
 
 #[test]

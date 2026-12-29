@@ -603,6 +603,7 @@ pub fn pack_program_requests_of(
                 depth_sampler,
                 write_depth,
                 through_walls: pipeline.depth == WorldDepth::ThroughWalls,
+                depth_bias: pipeline.depth_bias.as_ref().map(Into::into),
                 uniforms: binding.map_or_else(Vec::new, |b| {
                     b.frame_uniforms
                         .iter()
@@ -641,6 +642,8 @@ pub struct Built {
     pub shader: BuiltShader,
     pub blend: PipelineBlend,
     pub depth: WorldDepth,
+    /// Optional OpenGL polygon offset (factor, units), independent of the chosen shader.
+    pub depth_bias: Option<(f32, i32)>,
     /// Whether the load may go on without it ([`RenderPipeline::optional()`]).
     pub optional: bool,
     /// What its shader samples, if anything.
@@ -809,6 +812,7 @@ impl Pipelines {
                         shader,
                         blend: pipeline.blend,
                         depth: pipeline.depth,
+                        depth_bias: pipeline.depth_bias.as_ref().map(Into::into),
                         optional: pipeline.optional,
                         texture,
                         scene_depth: pipeline.scene_depth,

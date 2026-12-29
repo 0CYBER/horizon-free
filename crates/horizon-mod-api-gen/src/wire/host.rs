@@ -995,6 +995,29 @@ impl Cx {
                             for leaf in leaves {
                                 let local = format!("b_{}", leaf.local);
                                 backs.push(local.clone());
+                                // A pipeline registration appends to the list it was shown.
+                                // take_back on the entire Vec would discard an older guest's
+                                // additions if even one earlier pipeline had an unseen field.
+                                if m.owner == "Hooks"
+                                    && m.name == "register_render_pipelines"
+                                    && leaf.path.ends_with(".pipelines")
+                                {
+                                    let path = &leaf.path;
+                                    write!(
+                                        take,
+                                        "let {local}: {} = r.take()?;
+                                         let known = r.known_of({path}.as_slice())?;
+                                         let sent = known.as_deref().unwrap_or({path}.as_slice());
+                                         if !{local}.starts_with(sent) {{
+                                             return Err(WireError::Invalid(\"changed pipeline registration prefix\"));
+                                         }}
+                                         let {local} = {local}.into_iter().skip(sent.len());",
+                                        leaf.owned
+                                    )
+                                    .unwrap();
+                                    write!(apply, "{path}.extend({local});").unwrap();
+                                    continue;
+                                }
                                 if leaf.view
                                     && let Some(reply) = &tick_reply
                                 {

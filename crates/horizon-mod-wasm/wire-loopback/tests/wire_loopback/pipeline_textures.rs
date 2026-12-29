@@ -1,6 +1,9 @@
 use super::*;
 use mod_api::__private::game::RegistrationContextNew;
-use mod_api::{Identifier, PipelineBlend, PipelineTexture, RenderPipeline, WorldDepth};
+use mod_api::{
+    Identifier, PackBinding, PipelineBlend, PipelineDepthBias, PipelineTexture, RenderPipeline,
+    WorldDepth,
+};
 
 fn id(text: &str) -> Identifier {
     Identifier::parse(text).unwrap()
@@ -18,13 +21,17 @@ fn pipelines() -> [RenderPipeline; 3] {
         )
     };
     [
-        pipeline("wire_test:orb").textured(PipelineTexture::Sprite(id("wire_test:block/charge"))),
+        pipeline("wire_test:orb")
+            .textured(PipelineTexture::Sprite(id("wire_test:block/charge")))
+            .depth_bias(PipelineDepthBias::new(-0.75, -10).unwrap())
+            .pack_binding(PackBinding::new().programs(vec!["gbuffers_damagedblock".into()])),
         pipeline("wire_test:glow")
             .textured(PipelineTexture::Sprite(id("minecraft:item/diamond")))
             .reads_buffer("glow", 16)
             .writes_depth()
             .optional(),
         pipeline("wire_test:plain")
+            .depth_bias(PipelineDepthBias::default())
             .reads_scene_depth()
             .reads_buffer("blasts", 256)
             .reads_buffer("grid", 16 << 20),
@@ -83,6 +90,38 @@ fn pipeline_textures_round_trip() {
             );
         }
     }
+}
+
+/// The published revision 7 record ends after the pack binding. Old registrations have
+/// no override, and a reply from an old guest cannot erase one on a pipeline it was given.
+#[test]
+fn depth_bias_is_absent_in_the_published_render_pipeline_record() {
+    let [mut pipeline, ..] = pipelines();
+    let mut published = Writer::for_revision(7);
+    published.put(pipeline.owner());
+    published.put(&pipeline.id);
+    published.put(&pipeline.fragment);
+    published.put(&pipeline.vertex);
+    published.put(&pipeline.defines);
+    published.put(&pipeline.vertex_format);
+    published.put(&pipeline.blend);
+    published.put(&pipeline.depth);
+    published.put(&pipeline.optional);
+    published.put(&pipeline.texture);
+    published.put(&pipeline.scene_depth);
+    published.put(&pipeline.buffers);
+    published.put(&pipeline.depth_write);
+    published.put(&pipeline.geometry_class);
+    published.put(&pipeline.pack_binding);
+
+    let mut now = Writer::for_revision(7);
+    now.put(&pipeline);
+    assert_eq!(now.bytes(), published.bytes());
+    let mut reply = Reader::for_revision(published.bytes(), 7);
+    assert_eq!(reply.take_back(&pipeline).unwrap(), pipeline);
+    let mut old = Reader::for_revision(published.bytes(), 7);
+    pipeline.depth_bias = None;
+    assert_eq!(old.take::<RenderPipeline>().unwrap(), pipeline);
 }
 
 pub(super) struct PipelineTexturesHooks;
@@ -168,6 +207,15 @@ fn a_wasm_mods_textured_pipelines_reach_the_host_as_a_native_mods_do() {
                 assert_eq!(
                     registered.iter().map(|p| p.depth_write).collect::<Vec<_>>(),
                     [false, true, false],
+                    "guest {guest}"
+                );
+                let offsets = registered
+                    .iter()
+                    .map(|p| p.depth_bias.map(|b| (b.factor(), b.units())))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    offsets,
+                    [Some((-0.75, -10)), None, Some((0., 0))],
                     "guest {guest}"
                 );
                 assert!(registered.iter().all(|p| p.owner() == "wire_test"));

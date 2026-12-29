@@ -26,6 +26,8 @@ pub struct ModProgramRequest {
     pub depth_sampler: Option<String>,
     pub write_depth: bool,
     pub through_walls: bool,
+    /// OpenGL polygon offset (factor, units); absent inherits the pack program's offset.
+    pub depth_bias: Option<(f32, i32)>,
     pub uniforms: Vec<(String, Option<String>)>,
     pub glsl_declarations: Option<String>,
     pub glsl_vertex_body: Option<String>,
@@ -43,6 +45,8 @@ pub struct ModPostProgram {
     pub depth_sampler: Option<String>,
     pub write_depth: bool,
     pub through_walls: bool,
+    /// OpenGL polygon offset (factor, units); absent inherits the pack program's offset.
+    pub depth_bias: Option<(f32, i32)>,
 }
 
 pub(super) fn load_mod_programs(
@@ -107,6 +111,7 @@ pub(super) fn load_mod_programs(
                 depth_sampler: req.depth_sampler.clone(),
                 write_depth: req.write_depth,
                 through_walls: req.through_walls,
+                depth_bias: req.depth_bias,
             });
         }
     }
@@ -161,6 +166,7 @@ mod tests {
                 depth_sampler: Some("modAuxDepth".into()),
                 write_depth: true,
                 through_walls: false,
+                depth_bias: None,
                 uniforms: vec![("modCustomTime".into(), Some("prevModCustomTime".into()))],
                 glsl_declarations: None,
                 glsl_vertex_body: None,
@@ -211,6 +217,7 @@ mod tests {
             depth_sampler: None,
             write_depth: false,
             through_walls: false,
+            depth_bias: None,
             uniforms,
             glsl_declarations: None,
             glsl_vertex_body: None,
@@ -294,6 +301,7 @@ mod tests {
             depth_sampler: None,
             write_depth: false,
             through_walls: false,
+            depth_bias: None,
             uniforms: Vec::new(),
             glsl_declarations: None,
             glsl_vertex_body: None,

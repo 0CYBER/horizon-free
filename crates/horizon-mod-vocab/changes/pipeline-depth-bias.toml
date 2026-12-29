@@ -1,0 +1,10 @@
+ids = [
+    "type:RenderPipeline",
+    "type:PipelineDepthBias",
+    "handle:RenderPipeline::depth_bias",
+    "handle:PipelineDepthBias::new",
+    "handle:PipelineDepthBias::factor",
+    "handle:PipelineDepthBias::units",
+]
+why = "RenderPipeline::depth_bias offsets a decal's rasterized depth in direct draws and under shader packs. PipelineDepthBias::new(factor, units) takes OpenGL polygon offset values. Negative pulls toward the camera. Explicit zero overrides a pack's own offset."
+migrate = "No change is required. Existing native and Wasm registrations keep the selected program's offset unless they opt in."

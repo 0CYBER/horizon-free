@@ -128,6 +128,27 @@ pub fn pack_clip_matrix(view_proj: Mat4) -> Mat4 {
     ADAPT * view_proj
 }
 
+/// Mod offsets use conventional GL depth. Reversed Z keeps the maximum absolute slope,
+/// so both coefficients change sign to reverse the displacement.
+pub(super) enum DepthConvention {
+    World,
+    Pack,
+}
+
+impl DepthConvention {
+    pub(super) fn bias(self, (factor, units): (f32, i32)) -> wgpu::DepthBiasState {
+        let (slope_scale, constant) = match self {
+            Self::World => (-factor, -units),
+            Self::Pack => (factor, units),
+        };
+        wgpu::DepthBiasState {
+            constant,
+            slope_scale,
+            clamp: 0.0,
+        }
+    }
+}
+
 /// What mods wrote into their pipelines' buffers, kept by the game as each write is accepted
 /// ([`keep_write`]), outside any renderer.
 #[derive(Default)]
@@ -638,7 +659,10 @@ impl ModPipelines {
                     _ => wgpu::CompareFunction::GreaterEqual,
                 }),
                 stencil: Default::default(),
-                bias: Default::default(),
+                bias: built
+                    .depth_bias
+                    .map(|bias| DepthConvention::World.bias(bias))
+                    .unwrap_or_default(),
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
@@ -852,7 +876,7 @@ impl ModPipelines {
     /// refuses is the error, by id, and leaves this renderer and `set` as they were; an optional
     /// one is logged once, draws nothing and resolves invalid.
     /// A textured pipeline whose texture can't be bound (`textures`) is refused the same way.
-    fn build<'a>(
+    pub(super) fn build<'a>(
         &mut self,
         device: &wgpu::Device,
         set: &'a Pipelines,
@@ -1013,7 +1037,10 @@ impl ModPipelines {
                     _ => wgpu::CompareFunction::LessEqual,
                 }),
                 stencil: Default::default(),
-                bias: Default::default(),
+                bias: built
+                    .depth_bias
+                    .map(|bias| DepthConvention::Pack.bias(bias))
+                    .unwrap_or_default(),
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
@@ -1931,6 +1958,69 @@ mod tests {
         assert_eq!(renderer.generation, 42);
         assert_eq!(renderer.pipelines.len(), 2);
         assert!(renderer.pipelines.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn depth_bias_moves_direct_quads_in_reversed_depth_and_reloads_by_slot() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(gpu) = device() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut primitives = WorldPrimitives::new(&gpu.0, (format, false));
+        // Left to right: just behind the wall, just in front, receding from the wall,
+        // and a through-walls draw behind it. The slope term alone can move the ramp.
+        let strip = |x, z| quad([x, 0., x + 16., 64.], z, [255; 4]);
+        let mut ramp = strip(32., 5.);
+        ramp[2..].copy_from_slice(&strip(32., 6.)[2..]);
+        let vertices = [
+            strip(0., 5.000_01),
+            strip(16., 4.999_99),
+            ramp,
+            strip(48., 6.),
+        ]
+        .concat();
+        let runs = [0, 1, 2, 3].map(|slot| PipelineRun {
+            slot,
+            stage: 1,
+            quads: 1,
+            screen: false,
+        });
+        for (generation, biased) in [(1, true), (2, false)] {
+            let registered = [(0., -128), (0., 128), (-1., 0), (0., 128)]
+                .into_iter()
+                .enumerate()
+                .map(|(slot, (factor, units))| {
+                    let depth = if slot == 3 {
+                        WorldDepth::ThroughWalls
+                    } else {
+                        WorldDepth::Tested
+                    };
+                    let pipeline = RenderPipeline::new(
+                        Identifier::parse(&format!("test:strip{slot}")).unwrap(),
+                        Identifier::parse("test:shared").unwrap(),
+                        PipelineBlend::Translucent,
+                        depth,
+                    );
+                    if biased {
+                        pipeline.depth_bias(mod_api::PipelineDepthBias::new(factor, units).unwrap())
+                    } else {
+                        pipeline
+                    }
+                })
+                .collect::<Vec<_>>();
+            let set = Pipelines::build(&registered, generation, |_| Ok(PASS.into())).unwrap();
+            let at = render(
+                &gpu,
+                &mut primitives,
+                format,
+                quad_batch(&set, &vertices, &runs),
+                1,
+            );
+            let visible = [8, 24, 32, 33, 56].map(|x| at(x, 32)[0] > 128.);
+            assert_eq!(visible, [biased, !biased, biased, false, true]);
+        }
     }
 
     #[test]

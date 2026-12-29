@@ -57,8 +57,10 @@ scaled by its alpha. `WorldDepth::Tested` hides the quads behind nearer world su
 `ThroughWalls` draws them over everything. A pipeline writes depth only when it asks to
 ([Writing depth](#writing-depth)).
 
-The id must be in a namespace your mod owns. There is no per-mod pipeline count cap. A registration
-with an unowned namespace or a duplicate id is logged with the mod's id and dropped.
+Append to `event.pipelines` without changing earlier registrations. Changing or removing one
+invalidates your batch. Each new id must be in a namespace your mod owns. There is no per-mod
+pipeline count cap. A registration with an unowned namespace or a duplicate id is logged with
+the mod's id and dropped.
 
 ### Required or optional
 
@@ -114,11 +116,35 @@ pipeline that cannot be built does.
 
 ## What a pipeline draws, and when
 
-<`pipeline_quads` and `pipeline_screen` work wherever a `WorldDrawContext` is given:
-`submit_custom_geometry` and each `render_level_stage`. Within a stage, pipeline quads draw after
-that stage's plain quads and lines, in the order submitted. Under a shader pack every stage draws
-over the pack's finished picture, before the hand, depth tested against the pack's depth;
-pipeline quads still follow each stage's plain quads.
+`pipeline_quads` and `pipeline_screen` work wherever a `WorldDrawContext` is given:
+`submit_custom_geometry` and each `render_level_stage`. In a direct draw, pipeline quads follow
+that stage's plain quads and lines, in the order submitted. Under a `shaders/` pack that draws
+into blendable `colortex0` with scene depth, a linked program draws at its pack slot. Unlinked
+WGSL quads draw at their stage into the same targets. `AfterLevel` draws over the finished pack
+picture instead.
+
+## Depth bias for decals
+
+A decal on a block face can flicker or disappear as its depth rounds to the far side of the
+face. A small polygon offset keeps the vertices in place.
+
+```rust,ignore
+let decal = RenderPipeline::new(id, fragment, PipelineBlend::Translucent, WorldDepth::Tested)
+    .depth_bias(PipelineDepthBias::new(-1.0, -10).unwrap());
+```
+
+Use OpenGL `glPolygonOffset(factor, units)` order and conventional depth (near = 0).
+`factor` multiplies the maximum absolute depth slope per pixel. `units` adds a whole number
+of device-dependent depth steps. Negative pulls toward the camera, positive pushes
+away. Horizon reverses both signs on reversed-depth targets, so this example corresponds to
+vanilla's reversed-depth `DepthStencilState` scale `1.0` and constant `10`. The constructor
+returns `None` for a non-finite factor or `i32::MIN` units, which cannot be reversed.
+
+Omit the call to keep the selected program's offset. Most programs have none. A linked
+`gbuffers_damagedblock` pulls forward. `.depth_bias(PipelineDepthBias::default())` explicitly
+sets both values to zero, overriding even that offset. Bias applies to rasterized depth before the
+test. The comparison and depth write setting stay the same. A shader that returns an explicit
+depth (including `PipelineSurface`) replaces that rasterized depth.
 
 ## Drawing over the whole view
 
