@@ -790,6 +790,8 @@ pub(super) fn preload_launch_world(
     let resources = resources.to_owned();
     let data_source = data_source.clone();
     let additional = additional.to_vec();
+    // Before the server's start goes on, which takes its setup.
+    let level_type = crate::game::dedicated::setup_level_type();
     let spawned = horizon_guest_stack::builder()
         .name("World data preload".into())
         .spawn(move || {
@@ -821,9 +823,39 @@ pub(super) fn preload_launch_world(
                 registry,
                 &data_source,
             ) {
-                let preset = horizon_client::save::WorldGen::preset(&world_root);
-                let _step = startup::step("worldgen.decoration");
-                let _ = data.prepare_decoration(preset, "minecraft:overworld");
+                std::thread::scope(|scope| {
+                    let features = horizon_guest_stack::builder()
+                        .name("World features preload".into())
+                        .spawn_scoped(scope, || {
+                            let _step = startup::step("world.live_features");
+                            growth::preload_live_features(
+                                &resources,
+                                registry,
+                                &data_source,
+                                &overrides,
+                            );
+                        });
+                    if let Err(e) = features {
+                        log::warn!("Horizon: world features preload: {e}");
+                    }
+                    // A new world has no settings yet: a dedicated server's are made from its
+                    // `level-type`.
+                    let preset = horizon_client::save::world_gen_settings(&world_root)
+                        .is_none()
+                        .then_some(level_type)
+                        .flatten()
+                        .unwrap_or_else(|| {
+                            horizon_client::save::WorldGen::preset(&world_root).to_owned()
+                        });
+                    let _step = startup::step("worldgen.decoration");
+                    // As the opening does with a preset no pack has.
+                    if data
+                        .prepare_decoration(&preset, "minecraft:overworld")
+                        .is_err()
+                    {
+                        let _ = data.prepare_decoration("minecraft:normal", "minecraft:overworld");
+                    }
+                });
             }
             // As in `preload_world_data`: the loot data and the server's
             // data share one read of the recipe folder.
