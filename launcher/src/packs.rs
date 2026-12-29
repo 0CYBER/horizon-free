@@ -550,6 +550,12 @@ pub fn set_enabled(home: &Path, pack: &Pack, on: bool) -> Result<(), String> {
             )
         }
         Kind::Shader => {
+            let key = shader_key(&pack.path).unwrap_or_else(|| pack.file.clone());
+            // The UI's cached enabled flag may be stale. Use the same current,
+            // alias-aware selection as the pack list before touching any settings.
+            if !on && !enabled(home, Kind::Shader).contains(&key) {
+                return Ok(());
+            }
             if let Some(previous) = line_value(&read_text(home.join(GRAPHICS)), "pickedShaderPack")
                 .filter(|p| !p.is_empty() && !p.starts_with("horizon:"))
             {
@@ -558,7 +564,6 @@ pub fn set_enabled(home: &Path, pack: &Pack, on: bool) -> Result<(), String> {
                     migrate_shader_values(home, &path, key).map_err(|e| e.to_string())?;
                 }
             }
-            let key = shader_key(&pack.path).unwrap_or_else(|| pack.file.clone());
             migrate_shader_values(home, &pack.path, &key).map_err(|e| e.to_string())?;
             let value = if on { key.as_str() } else { "" };
             set_line(&home.join(GRAPHICS), "pickedShaderPack", value)

@@ -242,19 +242,51 @@ fn turning_packs_on_and_off_writes_the_games_own_lines() {
 
     let warm = find(&home, Kind::Shader, "Warm Light").unwrap();
     set_enabled(&home, &warm, true).unwrap();
+    let stale_warm = find(&home, Kind::Shader, "Warm Light").unwrap();
+    assert!(stale_warm.enabled);
     let classic = find(&home, Kind::Shader, "Classic.zip").unwrap();
     set_enabled(&home, &classic, true).unwrap();
+    let stale_classic = find(&home, Kind::Shader, "Classic.zip").unwrap();
+    assert!(stale_classic.enabled);
     assert_eq!(
         fs::read_to_string(home.join("horizon-graphics.txt")).unwrap(),
         "preset:custom\npickedShaderPack:Classic.zip\nfxaa:true\n",
         "one shader pack at a time"
     );
+    let graphics = home.join(GRAPHICS);
+    let classic_selection = fs::read(&graphics).unwrap();
+    let warm_legacy = home.join("shaderpacks/warm.txt");
+    let warm_options = home.join("shaderpacks/.horizon-options/warm.txt");
+    fs::write(&warm_legacy, "strength=1.5\n").unwrap();
+    // Both an up-to-date CLI lookup and a stale UI row must leave Classic on.
+    let inactive_warm = find(&home, Kind::Shader, "Warm Light").unwrap();
+    assert!(!inactive_warm.enabled);
+    for inactive in [&inactive_warm, &stale_warm] {
+        set_enabled(&home, inactive, false).unwrap();
+        assert_eq!(fs::read(&graphics).unwrap(), classic_selection);
+        assert!(!warm_options.exists());
+        assert_eq!(fs::read_to_string(&warm_legacy).unwrap(), "strength=1.5\n");
+    }
     set_enabled(
         &home,
         &find(&home, Kind::Shader, "Classic.zip").unwrap(),
         false,
     )
     .unwrap();
+    assert!(list(&home, Kind::Shader).iter().all(|p| !p.enabled));
+
+    set_enabled(&home, &warm, true).unwrap();
+    assert_eq!(fs::read_to_string(&warm_options).unwrap(), "strength=1.5\n");
+    let native_selection = fs::read(&graphics).unwrap();
+    let inactive_classic = find(&home, Kind::Shader, "Classic.zip").unwrap();
+    assert!(!inactive_classic.enabled);
+    for inactive in [&inactive_classic, &stale_classic] {
+        set_enabled(&home, inactive, false).unwrap();
+        assert_eq!(fs::read(&graphics).unwrap(), native_selection);
+    }
+    assert!(find(&home, Kind::Shader, "Warm Light").unwrap().enabled);
+    // A cached off row may now name the active pack; the current selection wins.
+    set_enabled(&home, &inactive_warm, false).unwrap();
     assert!(list(&home, Kind::Shader).iter().all(|p| !p.enabled));
 
     // A fresh instance has neither file yet.
@@ -359,10 +391,24 @@ fn toggling_native_shader_preserves_legacy_options_before_renaming() {
         let dir = home.join("shaderpacks");
         let legacy = dir.join(format!("{old}.txt"));
         fs::write(&legacy, "strength=1.5\n").unwrap();
-        set_line(&home.join(GRAPHICS), "pickedShaderPack", old).unwrap();
-        let pack = find(&home, Kind::Shader, "warm").unwrap();
-        set_enabled(&home, &pack, false).unwrap();
+        let graphics = home.join(GRAPHICS);
+        set_line(&graphics, "pickedShaderPack", old).unwrap();
+        let original = fs::read(&graphics).unwrap();
         let canonical = dir.join(".horizon-options/warm.txt");
+        let classic = find(&home, Kind::Shader, "Classic.zip").unwrap();
+        assert!(!classic.enabled);
+        set_enabled(&home, &classic, false).unwrap();
+        assert_eq!(fs::read(&graphics).unwrap(), original);
+        assert!(
+            !canonical.exists(),
+            "unrelated off must not migrate settings"
+        );
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), "strength=1.5\n");
+
+        let pack = find(&home, Kind::Shader, "warm").unwrap();
+        assert!(pack.enabled);
+        set_enabled(&home, &pack, false).unwrap();
+        assert!(list(&home, Kind::Shader).iter().all(|p| !p.enabled));
         assert_eq!(fs::read_to_string(&canonical).unwrap(), "strength=1.5\n");
         fs::rename(dir.join("warm"), dir.join("renamed")).unwrap();
         let renamed = find(&home, Kind::Shader, "renamed").unwrap();
