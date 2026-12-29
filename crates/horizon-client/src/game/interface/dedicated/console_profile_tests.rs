@@ -120,21 +120,54 @@ fn failed_whitelist_reload_warns_the_console_and_still_reports_success() {
     let mut resources = None;
     let (mut game, _alice, _bob) =
         crate::game::commands::server_with_two_operators(&dir, &mut resources);
-    let mut state = state(game.server_lists.clone().unwrap());
-    std::fs::write(dir.join("whitelist.json"), r#"[] {"name":"PrivateEntry"}"#).unwrap();
+    let lists = game.server_lists.clone().unwrap();
+    let mut state = state(lists.clone());
+    let listed = || {
+        let lists = lists.lock().unwrap();
+        names(lists.white.entries().iter().map(|e| e.user.clone()))
+    };
+    game.console_line(&mut state, "whitelist add @a[name=Alice]");
+    let file = dir.join("whitelist.json");
+    std::fs::write(&file, r#"[] {"name":"PrivateEntry"}"#).unwrap();
 
     let warned = |line: &String| line.starts_with("Failed to load white-list");
     let reloaded = |line: &String| {
         line.contains("commands.whitelist.reloaded") || line.contains("Reloaded the whitelist")
     };
     let console = capture_log(|| game.console_line(&mut state, "whitelist reload"));
+    assert_eq!(listed(), ["Alice"]);
     assert!(console.iter().any(warned), "{console:?}");
+    assert!(
+        console
+            .iter()
+            .any(|line| line.contains("Keeping the previous white-list")),
+        "{console:?}"
+    );
     assert!(console.iter().any(reloaded), "{console:?}");
     assert!(!console.iter().any(|line| line.contains("PrivateEntry")));
 
+    // A valid first entry followed by a bad one must not replace the live list either.
+    std::fs::write(
+        &file,
+        r#"[{"uuid":"00000000-0000-0000-0000-000000000007","name":"Bob"},1]"#,
+    )
+    .unwrap();
     let reply = capture_log(|| game.rcon_line(&mut state, "whitelist reload"));
+    assert_eq!(listed(), ["Alice"]);
     assert!(reply.iter().any(reloaded), "{reply:?}");
     assert!(!reply.iter().any(warned), "{reply:?}");
+
+    game.console_line(&mut state, "whitelist add @a[name=Bob]");
+    let mut saved = horizon_client::server::user_lists::WhiteList::new(&file);
+    saved.load().unwrap();
+    assert_eq!(
+        names(saved.entries().iter().map(|e| e.user.clone())),
+        ["Alice", "Bob"]
+    );
+
+    std::fs::write(&file, "[]").unwrap();
+    game.console_line(&mut state, "whitelist reload");
+    assert!(listed().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

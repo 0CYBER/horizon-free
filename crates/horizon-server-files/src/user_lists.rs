@@ -600,6 +600,14 @@ impl<E: Entry> UserList<E> {
         })
     }
 
+    /// A running server already has a list to enforce. Keep it, including its order,
+    /// if loading fails even partway through the entries. Initial loads use vanilla's
+    /// handling of partial lists in `load`.
+    pub fn reload(&mut self) -> Result<(), String> {
+        let previous = self.map.snapshot();
+        self.load().inspect_err(|_| self.map = previous)
+    }
+
     pub(crate) fn load_detailed(&mut self) -> Result<(), LoadError> {
         match read_saved(&self.file, |bytes| Self::whole(&read_utf8(bytes))) {
             Ok((text, copy)) => {
