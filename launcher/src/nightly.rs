@@ -188,7 +188,9 @@ fn is_date(text: &str) -> bool {
 /// plays them. Manual and legacy installs stay.
 pub fn after_update(version: &str) {
     let installed = backend::installed();
-    let settings = backend::Settings::load();
+    let Ok(settings) = backend::Settings::load_checked() else {
+        return;
+    };
     let Ok(protected) = instances::protected_versions(&installed, &settings) else {
         return;
     };
