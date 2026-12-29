@@ -516,6 +516,14 @@ impl Spans {
     pub fn as_slice(&self) -> &[Span] {
         &self.0
     }
+    /// Storage in addition to the spans that fit in a `Column` itself.
+    pub(crate) fn spill_bytes(&self) -> usize {
+        if self.0.spilled() {
+            self.0.capacity() * std::mem::size_of::<Span>()
+        } else {
+            0
+        }
+    }
 }
 impl std::ops::Deref for Spans {
     type Target = [Span];
