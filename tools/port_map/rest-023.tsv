@@ -74,8 +74,8 @@ TrackingDebugSynchronizer.PoiSynchronizer	skip:debug		F3 POI debug renderer data
 TrackingDebugSynchronizer.SourceSynchronizer	skip:debug		F3 debug value sync; Horizon has none
 TrackingDebugSynchronizer.ValueSource	skip:debug		F3 debug value polling; Horizon has none
 TrackingDebugSynchronizer.VillageSectionSynchronizer	skip:debug		F3 village section debug renderer data; Horizon has none
-AbstractSampleLogger.logFullSample	port	crates/horizon-client/src/debug_chart.rs::SampleLogger::log_full	keeps the last 240 samples, oldest dropped
-AbstractSampleLogger.logPartialSample	inline	crates/horizon-client/src/debug_chart.rs::log_tick	one tick sample's four slots are filled at once and pushed by log_full: full tick, tick method, scheduled tasks, idle
+AbstractSampleLogger.logFullSample	port	crates/horizon-client-debug/src/debug_chart.rs::SampleLogger::log_full	keeps the last 240 samples, oldest dropped
+AbstractSampleLogger.logPartialSample	inline	crates/horizon-client-debug/src/debug_chart.rs::log_tick	one tick sample's four slots are filled at once and pushed by log_full: full tick, tick method, scheduled tasks, idle
 AbstractSampleLogger.resetSample	skip:other		resets the working sample buffer; Horizon passes each full sample, nothing to reset
-LocalSampleLogger.useSample	port	crates/horizon-client/src/debug_chart.rs::SampleLogger::log_full	copies the working sample into the 240-entry ring
+LocalSampleLogger.useSample	port	crates/horizon-client-debug/src/debug_chart.rs::SampleLogger::log_full	copies the working sample into the 240-entry ring
 RemoteSampleLogger.useSample	skip:debug		sends chart samples to debug subscribers; Horizon has no debug subscriptions

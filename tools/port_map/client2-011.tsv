@@ -93,52 +93,52 @@ DebugEntryDetailedMemory.display	skip:java		JVM heap and non-heap readout (Memor
 DebugEntryDetailedMemory.printMemoryUsage	skip:java		JVM memory format for the heap readout
 DebugEntryFps.display	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	first line: fps, framerate cap (inf), present mode and refresh rate
 DebugEntryFps.presentModeName	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	present mode suffix (immediate, mailbox, fifo)
-DebugEntryGpuUtilization.display	inline	crates/horizon-client/src/debug_overlay.rs::gpu_utilization	the rounded percentage, red past 100
+DebugEntryGpuUtilization.display	inline	crates/horizon-client-debug/src/debug_overlay.rs::gpu_utilization	the rounded percentage, red past 100
 DebugEntryHeightmap.display	port	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_heightmap_lines	the client chunk's heightmaps at the feet and the server chunk's
-DebugEntryLight.display	inline	crates/horizon-client/src/debug_overlay.rs::light	gap: minor: the client's line only; Horizon draws no server light values
+DebugEntryLight.display	inline	crates/horizon-client-debug/src/debug_overlay.rs::light	gap: minor: the client's line only; Horizon draws no server light values
 DebugEntryLocalDifficulty.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	the server thread's difficulty line
 DebugEntryLookingAt.display	port	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_looking_at_block	the targeted block's state or its tags
-DebugEntryLookingAt.addTagEntries	inline	crates/horizon-client/src/debug_overlay.rs::tag_lines	the block's tags, one line each
-DebugEntryLookingAt.DebugEntryLookingAtState.extractInfo	port	crates/horizon-client/src/debug_overlay.rs::state	the targeted block and its state
-DebugEntryLookingAt.DebugEntryLookingAtState.addStateProperties	inline	crates/horizon-client/src/debug_overlay.rs::state	the state's properties, one line each
-DebugEntryLookingAt.DebugEntryLookingAtState.getPropertyValueString	inline	crates/horizon-client/src/debug_overlay.rs::state	the property values in the state lines
+DebugEntryLookingAt.addTagEntries	inline	crates/horizon-client-debug/src/debug_overlay.rs::tag_lines	the block's tags, one line each
+DebugEntryLookingAt.DebugEntryLookingAtState.extractInfo	port	crates/horizon-client-debug/src/debug_overlay.rs::state	the targeted block and its state
+DebugEntryLookingAt.DebugEntryLookingAtState.addStateProperties	inline	crates/horizon-client-debug/src/debug_overlay.rs::state	the state's properties, one line each
+DebugEntryLookingAt.DebugEntryLookingAtState.getPropertyValueString	inline	crates/horizon-client-debug/src/debug_overlay.rs::state	the property values in the state lines
 DebugEntryLookingAtEntity.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	debug_crosshair_entity names the targeted entity
 DebugEntryLookingAtEntityTags.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	entity tags through debug_overlay::tag_lines
 DebugEntryMemory.display	skip:java		JVM heap and allocation counters (Runtime, GC); Rust has none
 DebugEntryMemory.AllocationRateCalculator.bytesAllocatedPerSecond	skip:java		JVM allocation counter from GC data
 DebugEntryMemory.AllocationRateCalculator.gcCounts	skip:java		JVM garbage collector counts
 DebugEntryPlayerSpeed.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	Speed: %.3f blocks/tick from the known movement
-DebugEntryPosition.display	port	crates/horizon-client/src/debug_overlay.rs::position	XYZ, block, chunk and facing lines
+DebugEntryPosition.display	port	crates/horizon-client-debug/src/debug_overlay.rs::position	XYZ, block, chunk and facing lines
 DebugEntryPostEffects.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	the applied post effect chain
-DebugEntrySectionPosition.display	port	crates/horizon-client/src/debug_overlay.rs::section_position	section-relative line
-DebugEntrySoundCache.display	inline	crates/horizon-client/src/debug_overlay.rs::sound_cache	the decoded buffers and their size
-DebugEntrySoundMood.display	inline	crates/horizon-client/src/debug_overlay.rs::sounds	the used channels and the mood
+DebugEntrySectionPosition.display	port	crates/horizon-client-debug/src/debug_overlay.rs::section_position	section-relative line
+DebugEntrySoundCache.display	inline	crates/horizon-client-debug/src/debug_overlay.rs::sound_cache	the decoded buffers and their size
+DebugEntrySoundMood.display	inline	crates/horizon-client-debug/src/debug_overlay.rs::sounds	the used channels and the mood
 DebugEntrySpawnCounts.display	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_entry_lines	the server thread's spawn counts
 DebugEntrySystemSpecs.getCpuInfo	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	CPU name line
 DebugEntrySystemSpecs.display	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	gap: minor: no Java version line; CPU, display, window and GPU lines are drawn
 DebugEntrySystemSpecs.typeName	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	GPU type suffix (iGPU, dGPU, vGPU, software)
 DebugEntryTps.display	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	integrated or remote server line: tick ms against target, sprinting or frozen, tx and rx
 DebugScreenEntries.register	skip:debug		registry of F3 entries; Horizon's overlay has a fixed profile
-DebugScreenEntryList.load	port	crates/horizon-client/src/debug_entries.rs::DebugEntries::load	reads debug-profile.json from the game directory at startup; the default profile without a file, and a file that does not parse is reset to it and saved again
-DebugScreenEntryList.setStatus	port	crates/horizon-client/src/debug_entries.rs::DebugEntries::set_status	the status is custom from then on (profile cleared) and saved; the F3+F6 DebugOptionsScreen writes the Off / In Overlay / Always buttons through it
-DebugScreenEntryList.toggleStatus	port	crates/horizon-client/src/debug_entries.rs::DebugEntries::toggle_status	F3+B and F3+G flip an entry on or off with the overlay open or closed, returning whether it is on afterwards
-DebugScreenEntryList.rebuildCurrentList	inline	crates/horizon-client/src/debug_entries.rs::DebugEntries::enabled	no stored list: enabled and any_enabled answer the current list's membership on demand, every frame, whether the overlay is open or not
-DebugScreenEntryList.save	port	crates/horizon-client/src/debug_entries.rs::DebugEntries::save	the profile's name while it is unchanged, else every status, with the codec's DataVersion; the F3+F6 DebugOptionsScreen changes profiles and statuses
-AbstractDebugChart.extractSampleBars	port	crates/horizon-client/src/debug_chart.rs::Chart::bars	one bar per sample
-AbstractDebugChart.extractMainSampleBar	port	crates/horizon-client/src/debug_chart.rs::Chart::bars	the main value's bar (dimension 0)
-BandwidthDebugChart.extractLabeledLineAtValue	port	crates/horizon-client/src/debug_chart.rs::Chart::lines_and_labels
-BandwidthDebugChart.extractLineWithLabel	port	crates/horizon-client/src/debug_chart.rs::Chart::lines_and_labels
-FpsDebugChart.extractAdditionalLinesAndLabels	port	crates/horizon-client/src/debug_chart.rs::Chart::lines_and_labels
-FpsDebugChart.toDisplayString	port	crates/horizon-client/src/debug_chart.rs::Chart::display
-FpsDebugChart.getSampleColor	port	crates/horizon-client/src/debug_chart.rs::Chart::color
-PingDebugChart.extractAdditionalLinesAndLabels	port	crates/horizon-client/src/debug_chart.rs::Chart::lines_and_labels
-PingDebugChart.toDisplayString	port	crates/horizon-client/src/debug_chart.rs::Chart::display
-PingDebugChart.getSampleColor	port	crates/horizon-client/src/debug_chart.rs::Chart::color
+DebugScreenEntryList.load	port	crates/horizon-client-debug/src/debug_entries.rs::DebugEntries::load	reads debug-profile.json from the game directory at startup; the default profile without a file, and a file that does not parse is reset to it and saved again
+DebugScreenEntryList.setStatus	port	crates/horizon-client-debug/src/debug_entries.rs::DebugEntries::set_status	the status is custom from then on (profile cleared) and saved; the F3+F6 DebugOptionsScreen writes the Off / In Overlay / Always buttons through it
+DebugScreenEntryList.toggleStatus	port	crates/horizon-client-debug/src/debug_entries.rs::DebugEntries::toggle_status	F3+B and F3+G flip an entry on or off with the overlay open or closed, returning whether it is on afterwards
+DebugScreenEntryList.rebuildCurrentList	inline	crates/horizon-client-debug/src/debug_entries.rs::DebugEntries::enabled	no stored list: enabled and any_enabled answer the current list's membership on demand, every frame, whether the overlay is open or not
+DebugScreenEntryList.save	port	crates/horizon-client-debug/src/debug_entries.rs::DebugEntries::save	the profile's name while it is unchanged, else every status, with the codec's DataVersion; the F3+F6 DebugOptionsScreen changes profiles and statuses
+AbstractDebugChart.extractSampleBars	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::bars	one bar per sample
+AbstractDebugChart.extractMainSampleBar	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::bars	the main value's bar (dimension 0)
+BandwidthDebugChart.extractLabeledLineAtValue	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::lines_and_labels
+BandwidthDebugChart.extractLineWithLabel	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::lines_and_labels
+FpsDebugChart.extractAdditionalLinesAndLabels	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::lines_and_labels
+FpsDebugChart.toDisplayString	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::display
+FpsDebugChart.getSampleColor	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::color
+PingDebugChart.extractAdditionalLinesAndLabels	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::lines_and_labels
+PingDebugChart.toDisplayString	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::display
+PingDebugChart.getSampleColor	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::color
 ProfilerPieChart.extractRenderState	missing		minor: F3+1 profiler pie chart is not drawn; the chart toggle always reads hidden
 ProfilerPieChart.splitNodeName	missing		minor: profiler node names for the pie chart not ported
 ProfilerPieChart.profilerPieChartKeyPress	missing		minor: profiler pie keys are not handled
-TpsDebugChart.extractAdditionalLinesAndLabels	port	crates/horizon-client/src/debug_chart.rs::Chart::lines_and_labels
-TpsDebugChart.getValueForAggregation	port	crates/horizon-client/src/debug_chart.rs::Chart::aggregated	tick time without its idle part
-TpsDebugChart.toDisplayString	port	crates/horizon-client/src/debug_chart.rs::Chart::display
-TpsDebugChart.getSampleHeight	port	crates/horizon-client/src/debug_chart.rs::Chart::height
-TpsDebugChart.getSampleColor	port	crates/horizon-client/src/debug_chart.rs::Chart::color
+TpsDebugChart.extractAdditionalLinesAndLabels	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::lines_and_labels
+TpsDebugChart.getValueForAggregation	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::aggregated	tick time without its idle part
+TpsDebugChart.toDisplayString	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::display
+TpsDebugChart.getSampleHeight	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::height
+TpsDebugChart.getSampleColor	port	crates/horizon-client-debug/src/debug_chart.rs::Chart::color

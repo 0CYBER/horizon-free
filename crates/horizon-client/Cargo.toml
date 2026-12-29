@@ -28,6 +28,8 @@ horizon-gameplay = { path = "../horizon-gameplay" }
 horizon-client-gameplay = { path = "../horizon-client-gameplay" }
 horizon-assets = { path = "../horizon-assets" }
 horizon-client-core = { path = "../horizon-client-core" }
+# The generated Wasm internals table needs a direct dependency to walk the F3 types.
+horizon-client-debug = { path = "../horizon-client-debug" }
 horizon-client-input = { path = "../horizon-client-input" }
 horizon-client-render = { path = "../horizon-client-render" }
 horizon-command = { path = "../horizon-command" }

@@ -26,6 +26,7 @@
     "horizon-bench": "engine",
     "horizon-client": "engine",
     "horizon-client-core": "engine",
+    "horizon-client-debug": "engine",
     "horizon-client-input": "engine",
     "horizon-controllers": "engine",
     "horizon-client-lib": "engine",

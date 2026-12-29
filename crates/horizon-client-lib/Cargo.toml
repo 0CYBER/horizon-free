@@ -25,6 +25,7 @@ mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
 same-file = "1"
 horizon-assets = { path = "../horizon-assets" }
 horizon-client-core = { path = "../horizon-client-core" }
+horizon-client-debug = { path = "../horizon-client-debug" }
 horizon-client-input = { path = "../horizon-client-input" }
 horizon-client-perf = { path = "../horizon-client-perf" }
 horizon-client-render = { path = "../horizon-client-render" }

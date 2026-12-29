@@ -947,6 +947,30 @@ horizon_client_lib::server_perf::world::LevelCounts  #27349
 horizon_client_lib::server_perf::world::MobCost  #27349
 horizon_client_lib::server_perf::world::MobCosts  #27349
 horizon_client_lib::server_perf::world::WorkerJobs  #27349
+# F3 shape-only entries moved to horizon-client-debug. horizon-client-lib re-exports all seven modules.
+horizon_client_lib::debug_chart::DebugCharts  kind=struct  #27349
+horizon_client_lib::debug_chart::SampleLogger  kind=struct  #27349
+horizon_client_lib::debug_entries::Category  kind=enum  #27349
+horizon_client_lib::debug_entries::DebugEntries  kind=struct  #27349
+horizon_client_lib::debug_entries::Entry  kind=struct  #27349
+horizon_client_lib::debug_entries::Profile  kind=enum  #27349
+horizon_client_lib::debug_entries::Status  kind=enum  #27349
+horizon_client_lib::debug_keys::DebugAction  kind=enum  #27349
+horizon_client_lib::debug_keys::DebugKeys  kind=struct  #27349
+horizon_client_lib::debug_keys::KeyAction  kind=enum  #27349
+horizon_client_lib::debug_keys::OpenScreen  kind=enum  #27349
+horizon_client_lib::debug_layout::Columns  kind=struct  #27349
+horizon_client_lib::debug_layout::Contents  kind=struct  #27349
+horizon_client_lib::debug_layout::Displayer  kind=struct  #27349
+horizon_client_lib::debug_layout::Group  kind=enum  #27349
+horizon_client_lib::debug_layout::Widget  kind=struct  #27349
+horizon_client_lib::debug_overlay::MemoryMeter  kind=struct  #27349
+horizon_client_lib::debug_overlay::PaintCache  kind=struct  #27349
+horizon_client_lib::debug_overlay::PaintLayout  kind=type  #27349
+horizon_client_lib::debug_overlay::ProcessMemory  kind=struct  #27349
+horizon_client_lib::debug_subscriber::DebugSubscriber  kind=struct  #27349
+horizon_client_lib::debug_subscriber::ValueMaps  kind=struct  #27349
+horizon_client_lib::debug_subscriber::ValueWrapper  kind=struct  #27349
 # The entities of a stored tree that are written elsewhere are taken out one by one (`stored_tree::merge`).
 horizon_client::game::persist::tag_overlaps_uuids  #25473
 # One table of the mobs by id answers all three.

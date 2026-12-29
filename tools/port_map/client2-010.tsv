@@ -84,14 +84,14 @@ DebugScreenOverlay.getLevel	inline	crates/horizon-client/src/game/interface/debu
 DebugScreenOverlay.getServerChunk	port	crates/horizon-client/src/game/interface/debug_lines.rs::Game::server_debug_lines	the integrated server's half of the F3 lines for the dimension at the feet: heightmaps, local difficulty, spawn counts and the chunk source's counts
 DebugScreenOverlay.getClientChunk	inline	crates/horizon-client/src/game/interface/debug_lines.rs::Game::debug_heightmap_lines	the client chunk's heightmaps, then the server chunk's
 DebugScreenOverlay.showDebugScreen	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::draw_debug_overlay	debug on and (HUD shown or a screen open)
-DebugScreenOverlay.showProfilerChart	inline	crates/horizon-client/src/debug_chart.rs::DebugCharts::draw	the charts the corners hold are drawn from the toggles: frame and tick times, bandwidth and ping; the predicate is folded into the draw
-DebugScreenOverlay.showNetworkCharts	port	crates/horizon-client/src/debug_chart.rs::DebugCharts::draw	network chart drawn when its flag is set
-DebugScreenOverlay.showFpsCharts	port	crates/horizon-client/src/debug_chart.rs::DebugCharts::draw	fps chart drawn when its flag is set
+DebugScreenOverlay.showProfilerChart	inline	crates/horizon-client-debug/src/debug_chart.rs::DebugCharts::draw	the charts the corners hold are drawn from the toggles: frame and tick times, bandwidth and ping; the predicate is folded into the draw
+DebugScreenOverlay.showNetworkCharts	port	crates/horizon-client-debug/src/debug_chart.rs::DebugCharts::draw	network chart drawn when its flag is set
+DebugScreenOverlay.showFpsCharts	port	crates/horizon-client-debug/src/debug_chart.rs::DebugCharts::draw	fps chart drawn when its flag is set
 DebugScreenOverlay.showLightmapTexture	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::lightmap_shown	whether the lightmap_texture entry is enabled
-DebugScreenOverlay.toggleNetworkCharts	port	crates/horizon-client/src/debug_chart.rs::DebugCharts::toggle_network	toggles the network chart and clears the others
-DebugScreenOverlay.toggleFpsCharts	port	crates/horizon-client/src/debug_chart.rs::DebugCharts::toggle_fps	toggles the fps chart and clears the others
+DebugScreenOverlay.toggleNetworkCharts	port	crates/horizon-client-debug/src/debug_chart.rs::DebugCharts::toggle_network	toggles the network chart and clears the others
+DebugScreenOverlay.toggleFpsCharts	port	crates/horizon-client-debug/src/debug_chart.rs::DebugCharts::toggle_fps	toggles the fps chart and clears the others
 DebugScreenOverlay.toggleLightmapTexture	port	crates/horizon-client/src/game/interface/debug_keys.rs::Game::run_debug_action	sets lightmap_texture in the overlay or never, and opens the overlay when turning it on
-DebugScreenOverlay.toggleProfilerChart	port	crates/horizon-client/src/debug_chart.rs::DebugCharts::toggle_fps	the chart key turns the FPS chart on (and the F3 overlay with it), turning the network charts off
+DebugScreenOverlay.toggleProfilerChart	port	crates/horizon-client-debug/src/debug_chart.rs::DebugCharts::toggle_fps	the chart key turns the FPS chart on (and the F3 overlay with it), turning the network charts off
 DebugScreenOverlay.logRemoteSample	missing		minor: unsure: the debug_sample packet is only named in horizon-protocol/src/ids.rs, so a server's samples are not logged
 EditBox.createNarrationMessage	inline	crates/horizon-client/src/screen_narrator.rs::narrate	narrate's edit-box arm: gui.narrate.editBox(message, value); Narratable::edit_box is recorded by ui::EditBox::draw and screen_draw's field
 EditBox.setInvertHighlightedTextColor	port	crates/horizon-client-render/src/ui.rs::EditBox::draw_with_skin	the selected text inverts unless the box turns it off (the anvil's rename box does)

@@ -136,7 +136,7 @@ ANDROID_CHECK = {".github/workflows/android-arm64.yml", ".github/workflows/ci.ym
                  "tools/ci/rust_changes.py", "tools/ci/rust-version"}
 ANDROID_CHECK_PREFIXES = ("crates/horizon-threads/", "crates/horizon-system/", "crates/horizon-client-input/",
                           "crates/horizon-client-render/", "crates/horizon-client/", "crates/horizon-client-lib/",
-                          ".cargo/", "third_party/")
+                          "crates/horizon-client-debug/", ".cargo/", "third_party/")
 
 
 def needs_android(paths):
