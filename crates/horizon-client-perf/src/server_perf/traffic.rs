@@ -61,14 +61,17 @@ impl TrafficRecorder {
         }
     }
 
-    /// The connections' counts `t` seconds into the capture; a new connection counts from zero, an unlisted one has left.
+    /// The connections' counts `t` seconds into the capture; a first-seen ID counts from zero, an unlisted one has left.
     pub fn sample(&mut self, t: f64, wire: &[Conn]) {
         let block = block_of(t);
         for c in wire {
             let (now_in, now_out) = c.bytes;
-            let at = match self.players.iter().position(|p| p.conn == c.id) {
-                Some(at) => at,
-                None => {
+            let previous = self.players.iter().rposition(|p| p.conn == c.id);
+            let at = match previous {
+                Some(at) if self.players[at].left_t.is_none() => at,
+                _ => {
+                    // A sampled gap ends the row, but byte deltas still use the last read for this ID.
+                    let last = previous.map_or((0, 0), |i| self.players[i].last);
                     self.players.push(Player {
                         conn: c.id,
                         name: String::new(),
@@ -76,7 +79,7 @@ impl TrafficRecorder {
                         view_distance: 0,
                         joined_t: t,
                         left_t: None,
-                        last: (0, 0),
+                        last,
                         bytes_in: Vec::new(),
                         bytes_out: Vec::new(),
                     });
@@ -132,5 +135,58 @@ impl TrafficRecorder {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returning_id_starts_a_new_row_without_changing_byte_deltas() {
+        let mut conn = Conn {
+            id: 1,
+            bytes: (100, 200),
+            name: "Alex".into(),
+            brand: "vanilla".into(),
+            view_distance: 12,
+        };
+        let mut traffic = TrafficRecorder::new(vec![conn.clone()]);
+        conn.bytes = (110, 220);
+        traffic.sample(1.0, &[conn]);
+        traffic.sample(2.0, &[]);
+        let sample = |bytes| Conn {
+            id: 1,
+            bytes,
+            ..Conn::default()
+        };
+        // One counter reset and one advanced. Both still use the last read for this ID.
+        traffic.sample(6.0, &[sample((3, 250))]);
+        traffic.sample(7.0, &[sample((8, 260))]);
+        let net = traffic.finish(8.0);
+        let [first, second] = net.players.as_slice() else {
+            panic!("expected two connection lifetimes");
+        };
+        assert_eq!(
+            (first.index, first.joined_t, first.left_t),
+            (1, 0.0, Some(2.0))
+        );
+        assert_eq!(
+            (
+                first.name.as_str(),
+                first.brand.as_str(),
+                first.view_distance
+            ),
+            ("Alex", "vanilla", 12)
+        );
+        assert_eq!(first.bytes_in, [10, 0]);
+        assert_eq!(first.bytes_out, [20, 0]);
+        assert_eq!(
+            (second.index, second.joined_t, second.left_t),
+            (2, 6.0, None)
+        );
+        assert_eq!(second.bytes_in, [0, 5]);
+        assert_eq!(second.bytes_out, [0, 40]);
+        assert!(second.name.is_empty() && second.brand.is_empty());
     }
 }
