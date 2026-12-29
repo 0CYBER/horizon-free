@@ -42,6 +42,24 @@ pub(super) struct TrackedExplosion {
     pub(super) particles: Vec<ExplosionParticle>,
 }
 
+/// The detached batch is consumed this tick. Reuse each count as the
+/// exclusive end of that explosion's range in packet order.
+fn index_blocks(explosions: &mut [TrackedExplosion]) -> usize {
+    let mut total = 0;
+    let mut end = 0usize;
+    for explosion in explosions {
+        total += explosion.block_count;
+        // Keep the ranges sorted even if the original usize sum wraps.
+        end = end.saturating_add(explosion.block_count);
+        explosion.block_count = end;
+    }
+    total
+}
+
+fn source_for_block(explosions: &[TrackedExplosion], pick: usize) -> &TrackedExplosion {
+    &explosions[explosions.partition_point(|e| e.block_count <= pick)]
+}
+
 impl ParticleEngine {
     /// `ClientExplosionTracker.track`: queue an explosion's block count,
     /// position and block particles for debris generation during
@@ -85,11 +103,11 @@ impl ParticleEngine {
         if self.tracked_explosions.is_empty() {
             return;
         }
-        let explosions = std::mem::take(&mut self.tracked_explosions);
+        let mut explosions = std::mem::take(&mut self.tracked_explosions);
         if self.particle_level != 0 {
             return;
         }
-        let total_blocks: usize = explosions.iter().map(|e| e.block_count).sum();
+        let total_blocks = index_blocks(&mut explosions);
         if total_blocks == 0 {
             return;
         }
@@ -97,15 +115,8 @@ impl ParticleEngine {
         for _ in 0..total_particles {
             // `WeightedRandom.getRandomItem` draws its `nextInt(totalWeight)`
             // even when one explosion is tracked.
-            let mut pick = self.random.next_int_bound(total_blocks as i32).unwrap_or(0) as usize;
-            let mut explosion = &explosions[0];
-            for exp in &explosions {
-                if pick < exp.block_count {
-                    explosion = exp;
-                    break;
-                }
-                pick -= exp.block_count;
-            }
+            let pick = self.random.next_int_bound(total_blocks as i32).unwrap_or(0) as usize;
+            let explosion = source_for_block(&explosions, pick);
             let r = &mut self.random;
             let d = Vec3::new(
                 f64::from(r.next_float() * 2.0 - 1.0),
@@ -188,6 +199,29 @@ mod tests {
         engine.track_explosion([0.0; 3], 4.0, 100, &particles);
         engine.tick_explosions_with(&|_| true);
         engine.pending.len()
+    }
+
+    #[test]
+    fn each_block_draw_selects_its_explosion_in_packet_order() {
+        let counts = [1, 3, 2, 1, 512, 4, 1];
+        let mut explosions: Vec<_> = counts
+            .iter()
+            .map(|&block_count| TrackedExplosion {
+                center: [0.0; 3],
+                radius: 4.0,
+                block_count,
+                particles: ExplosionParticle::defaults(),
+            })
+            .collect();
+        let total = index_blocks(&mut explosions);
+        let mut pick = 0;
+        for (explosion, count) in explosions.iter().zip(counts) {
+            for _ in 0..count {
+                assert!(std::ptr::eq(source_for_block(&explosions, pick), explosion));
+                pick += 1;
+            }
+        }
+        assert_eq!(total, pick);
     }
 
     #[test]
