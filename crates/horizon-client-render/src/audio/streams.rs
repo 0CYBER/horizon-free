@@ -678,6 +678,19 @@ impl StreamPool {
         Ok(handle)
     }
 
+    pub(super) fn stop_disabled(
+        &mut self,
+        disabled: &std::collections::BTreeSet<String>,
+        mixer: &Mutex<super::Mixer>,
+    ) {
+        for entry in &self.entries {
+            if disabled.contains(&entry.owner) {
+                entry.core.stop();
+            }
+        }
+        self.reap_stopped(mixer);
+    }
+
     /// Reap stopped streams from the main-thread list and the mixer's voice list (dropping their
     /// rings). Takes no mixer lock when no stream has stopped.
     pub(super) fn reap_stopped(&mut self, mixer: &Mutex<super::Mixer>) {
@@ -863,6 +876,22 @@ mod tests {
         // Dropping one handle frees a slot on next open.
         drop(mod_a.pop());
         assert!(pool.open(0, "mod_a", &spec, None, &mixer).is_ok());
+    }
+
+    #[test]
+    fn disabling_a_mod_stops_only_its_streams_and_frees_the_slots() {
+        let mixer = new_mixer();
+        let mut pool = StreamPool::new(true);
+        let spec = StreamSpec::new(48_000, 1, SoundSource::Music);
+        let menu = pool.open(0, "menu", &spec, None, &mixer).unwrap();
+        let player = pool.open(0, "player", &spec, None, &mixer).unwrap();
+        pool.unplace_positional(0);
+        pool.stop_disabled(&["player".to_owned()].into(), &mixer);
+        assert_eq!(player.state(), AudioStreamState::Stopped);
+        assert_eq!(player.push(&[1]), 0);
+        assert_eq!(menu.push(&[1]), 1);
+        assert_eq!(pool.entries.len(), 1);
+        assert_eq!(mixer.lock().unwrap().mod_streams.len(), 1);
     }
 
     #[test]

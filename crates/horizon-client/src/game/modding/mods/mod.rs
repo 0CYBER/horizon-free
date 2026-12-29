@@ -2177,6 +2177,7 @@ impl Game<'_> {
         self.prepared_world_texts
             .borrow_mut()
             .retire_disabled(&disabled);
+        self.audio.stop_disabled_mod_streams(&disabled);
         self.close_udp_sockets_of_disabled(&disabled);
         self.mods.apply_code_switches(&disabled);
     }
