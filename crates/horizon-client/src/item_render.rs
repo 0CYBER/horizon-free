@@ -2271,16 +2271,20 @@ fn scaled(color: u32, brightness: f32) -> u32 {
     let c = |v: u8| (f32::from(v) * brightness) as u32;
     u32::from(a) << 24 | c(b) << 16 | c(g) << 8 | c(r)
 }
+/// LightCoordsUtil.lightCoordsWithEmission, with emission already packed
+/// in the block-light byte.
+fn with_emission(light: u32, emission: u32) -> u32 {
+    if (light & 0xff00) < emission {
+        (light & 0xff) | emission
+    } else {
+        light
+    }
+}
+
 impl ItemSink for WorldSink<'_> {
     fn quad(&mut self, q: ItemQuad) {
         let color = cutout_vertex_color(shaded(q.color, q.normal, self.lights), q.translucent);
-        // `LightCoordsUtil.lightCoordsWithEmission`: block light at least the emission.
-        let emission = u32::from(q.light_emission) * 16;
-        let light = if (self.light >> 8 & 0xFF) < emission {
-            (self.light & 0xFF) | emission << 8
-        } else {
-            self.light
-        };
+        let light = with_emission(self.light, u32::from(q.light_emission) << 12);
         let glint = if q.foil == Foil::None {
             None
         } else {

@@ -11,7 +11,16 @@ use std::sync::Arc;
 pub struct ItemDisplayFrame<'a> {
     renderer: &'a ItemRenderer,
     sprites: &'a HashMap<String, Rect>,
-    copies: FxHashMap<*const CachedStaticItem, CopySource>,
+    copies: FxHashMap<CopyKey, CopySource>,
+}
+
+// Group by the final orientation and scale as well as the model.
+// A moving billboard can otherwise take the only
+// slot for every copy of the same item, even a whole row of fixed ones.
+#[derive(PartialEq, Eq, Hash)]
+struct CopyKey {
+    model: *const CachedStaticItem,
+    basis: [u32; 9],
 }
 
 struct CopySource {
@@ -23,8 +32,6 @@ struct CopySource {
 
 #[derive(PartialEq)]
 struct Inputs {
-    basis: Mat3,
-    light: u32,
     lights: Option<(Vec3, Vec3)>,
     tier: u8,
     core: crate::hud::CoreModels,
@@ -41,7 +48,7 @@ impl<'a> ItemDisplayFrame<'a> {
     }
 
     /// The resolved model includes the stack's tints, foil and display context.
-    /// Position is the only input that can differ between two copies.
+    /// Each copy supplies its own position and light.
     pub fn submit(
         &mut self,
         model: Arc<CachedStaticItem>,
@@ -72,15 +79,17 @@ impl<'a> ItemDisplayFrame<'a> {
             );
         };
         let matrix = pose * layer.matrix;
+        let key = CopyKey {
+            model: Arc::as_ptr(&model),
+            basis: Mat3::from_mat4(matrix).to_cols_array().map(f32::to_bits),
+        };
         let inputs = Inputs {
-            basis: Mat3::from_mat4(matrix),
-            light: sink.light,
             lights: sink.lights,
             tier: sink.tier,
             core: sink.core,
             glint: sink.glint,
         };
-        let source = match self.copies.entry(Arc::as_ptr(&model)) {
+        let source = match self.copies.entry(key) {
             Entry::Vacant(slot) => {
                 // Don't allocate a vertex buffer for one-off displays.
                 draw(matrix, sink);
@@ -104,6 +113,9 @@ impl<'a> ItemDisplayFrame<'a> {
                 local,
                 &mut WorldSink {
                     out: &mut vertices,
+                    // With no ambient light, WorldSink leaves just the quad's
+                    // emission in the block-light byte.
+                    light: 0,
                     ..*sink
                 },
             );
@@ -112,8 +124,10 @@ impl<'a> ItemDisplayFrame<'a> {
         // transform_point3 adds the translation last. Adding it to the
         // untranslated points avoids rounding a previous world position.
         let translation = matrix.w_axis.truncate();
+        let light = sink.light;
         sink.out.extend(vertices.iter().map(|&v| Vertex {
             pos: (translation + Vec3::from(v.pos)).to_array(),
+            light: super::with_emission(light, v.light),
             ..v
         }));
     }
@@ -142,11 +156,28 @@ mod tests {
         };
         let sprites = HashMap::from([("test:item/a".into(), rect), ("test:item/b".into(), rect)]);
         let mut frame = ItemDisplayFrame::new(&renderer, &sprites);
+        // One luminous face, so lowering the light must keep its emission
+        // without lighting the rest of the model.
+        let mut widget = renderer
+            .resolve_static_stack(&ItemStack::new("test:widget", 1), DisplayContext::Fixed)
+            .unwrap()
+            .state
+            .clone();
+        let LayerGeometry::Quads(baked) = &mut widget.layers[0].geometry else {
+            unreachable!()
+        };
+        Arc::make_mut(baked).quads[0].light_emission = 7;
+        let emitting = Arc::new(CachedStaticItem {
+            state: widget,
+            bounding_box: Default::default(),
+        });
         let mut actual = Vec::new();
         let mut expected = Vec::new();
-        for (i, dx) in [30.5, 0.13, -4.25, 0.0, 3.2, 0.8, 1.0, 1.45]
-            .into_iter()
-            .enumerate()
+        for (i, dx) in [
+            30.5, 0.13, -4.25, 0.0, 3.2, 0.8, 1.0, 1.45, 2.4, -0.75, 4.5, 0.9,
+        ]
+        .into_iter()
+        .enumerate()
         {
             for item in ["test:widget", "test:foil_apple", "test:composite"] {
                 let context = if i == 6 {
@@ -157,12 +188,21 @@ mod tests {
                 let model = renderer
                     .resolve_static_stack(&ItemStack::new(item, 1), context)
                     .unwrap();
+                let model = if item == "test:widget" && context == DisplayContext::Fixed {
+                    emitting.clone()
+                } else {
+                    model
+                };
                 let pose = Mat4::from_translation(Vec3::new(dx, -dx, dx * 0.1))
-                    * Mat4::from_rotation_y(if i == 4 { 0.25 } else { 1.75 })
+                    * Mat4::from_rotation_y(if matches!(i, 4 | 8 | 10) { 0.25 } else { 1.75 })
                     * Mat4::from_scale(Vec3::new(0.7, 1.0, 0.2));
                 let mut sink = WorldSink {
                     out: &mut expected,
-                    light: if i == 3 { 0x00F0 } else { 0xF0F0 },
+                    light: if matches!(i, 3 | 9 | 11) {
+                        0x0030
+                    } else {
+                        0xF0F0
+                    },
                     lights: Some(crate::block_entity_render::diffuse_lights(false)),
                     glint: Some(Glint {
                         speed: 0.5,
@@ -187,7 +227,8 @@ mod tests {
                 );
             }
         }
-        assert!(!actual.is_empty());
+        assert!(actual.iter().any(|v| v.light == 0x7030));
+        assert!(actual.iter().any(|v| v.light == 0x0030));
         assert_eq!(
             bytemuck::cast_slice::<Vertex, u8>(&actual),
             bytemuck::cast_slice::<Vertex, u8>(&expected)
