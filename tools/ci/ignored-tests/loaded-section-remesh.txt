@@ -1,0 +1,1 @@
+horizon-client game::native_remesh_tests::native_and_wasm_remesh_only_the_joined_client_level lib daily resources

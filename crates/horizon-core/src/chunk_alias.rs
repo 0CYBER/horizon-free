@@ -23,6 +23,13 @@ pub trait ChunkAlias: std::fmt::Debug + Send + Sync {
     /// a place at stored positions asks a stored chunk's nearness at these as well (streaming
     /// keeps a chunk across an aliased edge from the player).
     fn aliases_near(&self, cx: i32, cz: i32, reach: i32, out: &mut dyn FnMut([i32; 2]));
+    /// Whether any copy of a stored chunk lies in an inclusive rectangle of chunk coordinates.
+    /// Answer without walking the rectangle. Return `None` if a bounded test is unavailable.
+    /// The client can still probe small boxes and reduce them by proven periods.
+    fn intersects_chunk_box(&self, cx: i32, cz: i32, min: [i32; 2], max: [i32; 2]) -> Option<bool> {
+        let _ = (cx, cz, min, max);
+        None
+    }
     /// The alias of stored chunk (`cx`, `cz`) nearest block point `near` (x, z): the copy meant
     /// when a thing kept at a stored position (a block tick, a piston, a lodestone) acts on
     /// entities, which stay wherever they walked. Itself, by default.
@@ -75,6 +82,24 @@ impl LevelAlias {
     pub fn aliases_near(&self, cx: i32, cz: i32, reach: i32, mut out: impl FnMut((i32, i32))) {
         if let Some(alias) = &self.0 {
             alias.aliases_near(cx, cz, reach, &mut |[x, z]| out((x, z)));
+        }
+    }
+    /// Whether the stored chunk or any copy falls inside an inclusive chunk rectangle.
+    /// Only a custom alias can lack a bounded answer.
+    #[inline]
+    pub fn intersects_chunk_box(
+        &self,
+        cx: i32,
+        cz: i32,
+        min: [i32; 2],
+        max: [i32; 2],
+    ) -> Option<bool> {
+        if (min[0]..=max[0]).contains(&cx) && (min[1]..=max[1]).contains(&cz) {
+            return Some(true);
+        }
+        match &self.0 {
+            Some(alias) => alias.intersects_chunk_box(cx, cz, min, max),
+            None => Some(false),
         }
     }
     /// Block column (`x`, `z`) at its alias nearest the nearest of `near` (block points, such as
@@ -143,8 +168,14 @@ impl ChunkAlias for RepeatX {
             x += period;
         }
     }
+    fn intersects_chunk_box(&self, cx: i32, cz: i32, min: [i32; 2], max: [i32; 2]) -> Option<bool> {
+        // The first X in this residue class at or beyond the low edge.
+        let low = i64::from(min[0]);
+        let first = low + (i64::from(cx) - low).rem_euclid(i64::from(self.0));
+        Some((min[1]..=max[1]).contains(&cz) && first <= i64::from(max[0]))
+    }
     fn nearest(&self, cx: i32, cz: i32, near: [f64; 2]) -> [i32; 2] {
-        let (period, middle) = (f64::from(self.0 * 16), f64::from(cx * 16) + 8.0);
+        let (period, middle) = (f64::from(self.0) * 16.0, f64::from(cx) * 16.0 + 8.0);
         [
             cx + ((near[0] - middle) / period).round() as i32 * self.0,
             cz,

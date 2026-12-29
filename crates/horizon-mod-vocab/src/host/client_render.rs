@@ -76,6 +76,45 @@ pub trait ClientRenderClientHost {
     #[access(WorldOnly)]
     fn refresh_biome_colors(&mut self);
     /// Side: client.
+    /// Queue a loaded 16×16×16 section of the player's level for rebuilding. `section` is
+    /// `[section_x, section_y, section_z]` in absolute world section coordinates.
+    /// For a block position `pos` use `pos.map(|c| c >> 4)`. With
+    /// `with_neighbors`, include all loaded neighbours touching a face, edge or corner
+    /// (at most 27 sections including the centre). A missing or out-of-height centre
+    /// queues nothing, even with neighbours.
+    ///
+    /// Returns how many sections were newly marked dirty.
+    /// For timing and availability see [`remesh_sections`](Self::remesh_sections).
+    #[access(WorldOnly)]
+    fn remesh_section(
+        &mut self,
+        _section: [i32; 3],
+        _with_neighbors: bool,
+    ) -> Result<u64, LevelWriteError> {
+        Err(LevelWriteError::Unavailable)
+    }
+    /// Side: client.
+    /// Queue every loaded section intersecting `min..=max` in **block** coordinates
+    /// `[x, y, z]`, without adding neighbours. Both corners are inclusive. An inverted
+    /// axis gives an empty box. Ignores missing columns and heights outside the level.
+    /// A large box scans the resident columns. On a level with a custom chunk alias,
+    /// each stored mesh counts once. If that alias cannot answer a large box within
+    /// a bounded amount of work, this call returns [`LevelWriteError::Unavailable`]
+    /// and queues nothing.
+    ///
+    /// Returns the number of newly dirtied sections. Requests before a rebuild starts
+    /// coalesce. A request during a build schedules another pass. Normal view, lighting and
+    /// meshing budgets apply. Neither call fetches chunks, edits blocks or refreshes the
+    /// visibility or biome tables. Use them after changing what a [`SectionGeometry`]
+    /// renderer draws, including the old location of anything moved or removed.
+    ///
+    /// Both calls return [`LevelWriteError::Unavailable`] outside the world phase or
+    /// without a current client level (including before login and during reconfiguration).
+    #[access(WorldOnly)]
+    fn remesh_sections(&mut self, _min: [i32; 3], _max: [i32; 3]) -> Result<u64, LevelWriteError> {
+        Err(LevelWriteError::Unavailable)
+    }
+    /// Side: client.
     /// A mod's own RGBA image, uploaded into the HUD atlas slot
     /// `MOD_IMAGE_SPRITE` and drawn with
     /// `native_sprite`: its own source rectangle crops and stretches it. `rgba`

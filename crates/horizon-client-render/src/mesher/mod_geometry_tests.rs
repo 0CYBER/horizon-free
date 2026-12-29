@@ -323,6 +323,83 @@ fn a_decorative_quad_joins_its_section_once_per_compilation() {
     assert_eq!(decorative.calls.load(Ordering::Relaxed), 5);
 }
 
+/// The first job's result is waiting for the client when the overlay moves. It must not
+/// consume the new request: even an all-air section needs the renderer's new vertices.
+#[test]
+fn remesh_while_a_worker_result_is_pending_rebuilds_an_air_sections_overlay() {
+    use crate::streaming::{ChunkGenerator, Proto, Streaming, WorkerContext};
+    use std::time::Duration;
+
+    struct Remote;
+    impl ChunkGenerator for Remote {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+            unreachable!("the client must not generate a missing chunk")
+        }
+        fn finish(&self, _: Proto) -> Chunk {
+            unreachable!("the client must not generate a missing chunk")
+        }
+    }
+
+    struct Marker(AtomicUsize);
+    impl SectionGeometry for Marker {
+        fn add(&self, origin: [i32; 3], quads: &mut dyn SectionGeometryContext) {
+            if origin == [0, 64, 0] {
+                let mut marker = quad(true);
+                let height = self.0.load(Ordering::Acquire) as f32;
+                for vertex in &mut marker.positions {
+                    vertex[1] = height;
+                }
+                assert!(quads.add(GOLD, marker));
+            }
+        }
+    }
+
+    let marker = Arc::new(Marker(AtomicUsize::new(2)));
+    let (_scratch, assets, mut render, mut tables, biomes) = source_tests::fixture();
+    render.sprite_layers.insert(GOLD.into(), 0);
+    tables.section_geometry = Arc::new([Renderer::new(marker.clone())]);
+    let context = Arc::new(WorkerContext {
+        assets: Arc::new(assets),
+        render: Arc::new(render),
+        tables: Arc::new(tables),
+        biomes: Arc::new(biomes),
+        light: Arc::new(crate::light::tests::tables()),
+        hidden_states: Arc::from([]),
+        part_tables: Default::default(),
+    });
+    let mut streaming = Streaming::new(Arc::new(Remote), context, 1);
+    streaming.remote = true;
+    let mut world = crate::world::World::new(BlockStateId(0), 0);
+    for z in -1..=1 {
+        for x in -1..=1 {
+            streaming.insert_remote(&mut world, Chunk::empty(x, z));
+        }
+    }
+    world.dirty_sections.clear();
+    assert_eq!(world.remesh_section([0, 4, 0], false), 1);
+    assert!(streaming.update(&mut world).0.is_empty());
+    streaming.wait(Duration::from_secs(5));
+    assert!(streaming.has_done() && streaming.is_meshing((0, 8, 0)));
+
+    marker.0.store(11, Ordering::Release);
+    assert_eq!(world.remesh_sections([2, 66, 2], [3, 75, 3]), Some(1));
+    assert_eq!(world.remesh_section([0, 4, 0], false), 0);
+    let (first, _) = streaming.update(&mut world);
+    streaming.wait(Duration::from_secs(5));
+    let (second, _) = streaming.update(&mut world);
+    for (uploads, height) in [(first, 2.0), (second, 11.0)] {
+        assert_eq!(uploads.len(), 1);
+        let (section, mesh) = &uploads[0];
+        assert_eq!(*section, (0, 8, 0));
+        assert_eq!(mesh.translucent.len(), 4);
+        assert!(mesh.translucent.iter().all(|v| v.pos[1] == height));
+    }
+    assert!(world.dirty_sections.is_empty());
+    assert!(!streaming.busy());
+}
+
 #[test]
 fn a_refused_contribution_adds_nothing_and_the_built_in_cube_keeps_six_faces() {
     let Some(world) = World::load() else {

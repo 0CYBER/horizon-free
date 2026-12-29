@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 mod path_type_cache;
 mod pending_entity;
+mod remesh;
 pub use pending_entity::{EntityLoadReason, PendingEntity};
 
 mod modified;

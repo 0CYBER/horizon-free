@@ -1,0 +1,5 @@
+ids = [
+    "method:prelude::ClientRenderClientHost::remesh_section",
+    "method:prelude::ClientRenderClientHost::remesh_sections",
+]
+why = "Client mods can rebuild changed section geometry without refreshing global visibility or biome colours. Use remesh_section for one loaded section with optional neighbours, or remesh_sections for the loaded sections intersecting an inclusive block box. Both return the number of newly marked sections."

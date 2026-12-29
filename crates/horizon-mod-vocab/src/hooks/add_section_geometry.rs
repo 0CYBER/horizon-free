@@ -46,7 +46,11 @@ is asked no more. `context.level()` reads the section's chunk and its eight neig
 `level` does. The renderer runs on the meshing workers, so it keeps no mutable state and gets no `Host`; it is asked for every
 section the client meshes, also one that holds only air, and returns quickly when it has nothing there. Its quads
 are shaded only by the colour and light it gives them. A section meshes again when its blocks change, when the
-resources reload, and when a mod calls `ClientHost::refresh_render_visibility` and the hidden blocks change."#]
+resources reload, and when a mod calls `ClientHost::refresh_render_visibility` and the hidden blocks change.
+When only your geometry changes, publish the new data for the workers first. From a client hook with a mutable
+host, request `host.remesh_section(origin.map(|c| c >> 4), false)` for one section or
+`host.remesh_sections(min, max)` for an inclusive box in blocks. Include the old footprint of a moving overlay
+so its previous quads disappear."#]
     #[hook(
         side = "client",
         contract = "listen",
