@@ -25,6 +25,73 @@ class CheckReleasesListTests(unittest.TestCase):
             path = self._write_mixins_tool(tmp, rev=expected)
             self.assertEqual(check.read_mixins_rev(path), expected)
 
+    @staticmethod
+    def _index(tag, digest):
+        return {"tag": tag, "files": [{"name": "sdk.json", "sha256": digest}]}
+
+    def test_nightly_sources_reports_all_unpinned_builds_in_list_order(self) -> None:
+        latest, older, oldest = ("a" * 40, "b" * 40, "c" * 40)
+        body = {
+            "objects": {"horizon-mixins@abc1234": {}, f"horizon@{latest}": {}},
+            "tags": [
+                self._index("nightly-2026-12-28-aaaaaaa", "1" * 64),
+                self._index("nightly-2026-12-27-bbbbbbb", "2" * 64),
+                self._index("nightly-2026-12-26-ccccccc", "3" * 64),
+                self._index(f"sdk-{oldest}", "3" * 64),
+                self._index(f"sdk-{latest}", "1" * 64),
+                self._index(f"sdk-{older}", "2" * 64),
+                self._index(f"sdk-{'d' * 40}", "4" * 64),
+                {"tag": "nightly-2026-12-01-eeeeeee", "files": [{"name": "game.zip"}]},
+            ],
+        }
+        envelope = {"payload": base64.b64encode(json.dumps(body).encode()).decode("ascii")}
+        self.assertEqual(check.missing_pins(envelope, mixins_rev="abc1234"), [])
+        self.assertEqual(
+            check.missing_pins(envelope, mixins_rev="abc1234", nightly_sources=True),
+            [f"horizon@{older}", f"horizon@{oldest}"],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "releases.json"
+            args = [str(path), "--mixins-tool", str(self._write_mixins_tool(tmp)), "--nightly-sources"]
+            path.write_text(json.dumps(envelope), encoding="utf-8")
+            self.assertEqual(check.main(args), 1)
+            body["objects"].update({f"horizon@{older}": {}, f"horizon@{oldest}": {}})
+            path.write_text(json.dumps(body), encoding="utf-8")
+            self.assertEqual(check.main(args), 0)
+
+    def test_bare_nightly_needs_its_own_source_pin(self) -> None:
+        commit = "d" * 40
+        body = {
+            "objects": {"horizon-mixins@abc1234": {}},
+            "tags": [self._index("nightly", "4" * 64), self._index(f"sdk-{commit}", "4" * 64)],
+        }
+        self.assertEqual(
+            check.missing_pins(body, mixins_rev="abc1234", nightly_sources=True),
+            [f"horizon@{commit}"],
+        )
+
+    def test_nightly_sources_rejects_missing_ambiguous_or_mismatched_sdk(self) -> None:
+        nightly = self._index("nightly-2026-12-27-bbbbbbb", "2" * 64)
+        one = self._index(f"sdk-{'b' * 40}", "2" * 64)
+        another = self._index(f"sdk-{'b' * 39}0", "2" * 64)
+        different = self._index(f"sdk-{'b' * 40}", "1" * 64)
+        wrong_commit = self._index(f"sdk-{'a' * 40}", "2" * 64)
+        for sdks in ([], [different], [one, another], [wrong_commit]):
+            with self.subTest(sdks=sdks), self.assertRaisesRegex(ValueError, "nightly-2026-12-27-bbbbbbb"):
+                check.missing_pins(
+                    {"objects": {}, "tags": [nightly, *sdks]}, mixins_rev="abc1234", nightly_sources=True
+                )
+
+    def test_bad_index_entries_do_not_silently_exclude_a_nightly(self) -> None:
+        index = {"name": "sdk.json", "sha256": "2" * 64}
+        for files in (None, [{}], [{"name": "sdk.json"}], [index, index]):
+            with self.subTest(files=files), self.assertRaises(ValueError):
+                check.missing_pins(
+                    {"objects": {}, "tags": [{"tag": "nightly-2026-12-27-bbbbbbb", "files": files}]},
+                    mixins_rev="abc1234",
+                    nightly_sources=True,
+                )
+
     def test_accepts_present_mixins_and_horizon_pins(self) -> None:
         data = {
             "objects": {
