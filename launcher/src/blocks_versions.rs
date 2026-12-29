@@ -193,21 +193,15 @@ impl Launcher {
             &t,
         );
         // Measured again when the installed versions change.
-        if self.disk_for != self.installed {
-            self.disk_for = self.installed.clone();
-            let (tags, tx) = (self.installed.clone(), self.tx.clone());
+        if let Some(tags) = self.disk.request(&self.installed) {
+            let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let (disk, total) = backend::disk_use(&tags);
-                let _ = tx.send(Msg::DiskUse(disk, total));
+                let _ = tx.send(Msg::DiskUse(tags, disk, total));
             });
         }
-        let on_disk = |tag: &String| {
-            let found = self.disk.iter().find(|(t, _)| t == tag);
-            found
-                .filter(|_| self.installed.contains(tag))
-                .map(|(_, n)| *n)
-        };
-        let used = self.disk_total;
+        let on_disk = |tag: &String| self.disk.size(tag);
+        let used = self.disk.total;
         if t.glass {
             return self.glass_versions(&on_disk, used, cx);
         }

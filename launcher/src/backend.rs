@@ -1504,6 +1504,19 @@ pub(crate) fn remove(tag: &str) -> Result<(), String> {
     Ok(())
 }
 
+// A worker can finish changing files under an installed tag after the window gets
+// the install or reuse result. Each window observes these completions on its next drain.
+static VERSION_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Latest completion of a background write to an installed version in this launcher.
+pub fn version_writes() -> u64 {
+    VERSION_WRITES.load(std::sync::atomic::Ordering::Acquire)
+}
+
+pub(crate) fn version_files_changed() {
+    VERSION_WRITES.fetch_add(1, std::sync::atomic::Ordering::Release);
+}
+
 /// The bytes each installed version takes on disk, and what they take together: a file several
 /// versions share by hard link (`copy_resources`) counts in each of them and once in the total.
 /// A clone counts in both: filesystems do not say what clones share, so there the total is more
@@ -2207,7 +2220,9 @@ fn sweep_copy_partials(parent: &Path, version: &str, alive: impl Fn(u32) -> bool
 pub(crate) fn reuse_prepared_for(tag: &str) {
     let about = crate::native_mods::about(tag);
     let tag = about.as_ref().map_or(tag, |about| about.base.as_str());
-    reuse_prepared(&versions_dir(), tag);
+    if reuse_prepared(&versions_dir(), tag).is_some() {
+        version_files_changed();
+    }
     complete_reports_for(tag);
     complete_assets(tag);
     forget_prepared();
@@ -2243,7 +2258,10 @@ fn write_data_file(resources: &Path) -> std::io::Result<()> {
     if !prepared_at(resources) || resources.join(prepared_files::FILE_NAME).exists() {
         return Ok(());
     }
-    prepared_files::write_with_readers(resources, readers())
+    let written = prepared_files::write_with_readers(resources, readers());
+    // Even on failure a scan could have counted the now-removed temporary file.
+    version_files_changed();
+    written
 }
 
 /// How many threads read a version's prepared files, for its data file.
@@ -2426,12 +2444,13 @@ fn complete_reports(versions: &Path, tag: &str) -> bool {
         }
     }
     let mut complete = true;
+    let mut changed = false;
     // Looked at again, now that no preparation can be writing them.
     for name in wanting() {
         let Some(from) = sources.iter().map(|s| s.join(name)).find(|p| parses(p)) else {
             complete = false;
             if damaged(&to.join(name)) {
-                remove_damaged_report(&to, &reports(&target), name);
+                changed |= remove_damaged_report(&to, &reports(&target), name);
             }
             continue;
         };
@@ -2444,7 +2463,9 @@ fn complete_reports(versions: &Path, tag: &str) -> bool {
             }
             fs::rename(&partial, to.join(name))
         });
-        if copied.is_err() {
+        if copied.is_ok() {
+            changed = true;
+        } else {
             let _ = fs::remove_file(&partial);
             if damaged(&to.join(name)) {
                 let _ = fs::write(to.join(REPORT_DAMAGED), "");
@@ -2452,24 +2473,28 @@ fn complete_reports(versions: &Path, tag: &str) -> bool {
             complete = false;
         }
     }
+    if changed {
+        version_files_changed();
+    }
     complete
 }
 
 /// Removes the damaged report `name`, so the preparer writes it again: preparers before #26499
 /// keep any file that is there.
-fn remove_damaged_report(resources: &Path, scratch: &Path, name: &str) {
+fn remove_damaged_report(resources: &Path, scratch: &Path, name: &str) -> bool {
     // The marker first: without it the version would still count as prepared.
     if fs::write(resources.join(REPORT_DAMAGED), "").is_err() {
-        return;
+        return false;
     }
-    let _ = fs::remove_file(resources.join(name));
+    let mut changed = fs::remove_file(resources.join(name)).is_ok();
     if damaged(&scratch.join(name)) {
-        let _ = fs::remove_file(scratch.join(name));
+        changed |= fs::remove_file(scratch.join(name)).is_ok();
     }
     // Vanilla's generator skips what its cache says this Minecraft version already wrote.
     if let Some(out) = scratch.parent() {
-        let _ = fs::remove_dir_all(out.join(".cache"));
+        changed |= fs::remove_dir_all(out.join(".cache")).is_ok();
     }
+    changed
 }
 
 /// What a prepared version may lack that the launcher adds without preparing again, each copied
@@ -2594,6 +2619,7 @@ fn complete_assets_in(
                 log(format!("{}: not removed: {e}", data_file.display()));
             }
         }
+        version_files_changed();
     }
 }
 

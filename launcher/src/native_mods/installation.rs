@@ -63,7 +63,11 @@ pub(super) fn install(
             check_cancelled()?;
             fs::write(dir.join(".installed"), "").map_err(|e| e.to_string())
         },
-    )
+    )?;
+    if target == Target::Client {
+        backend::version_files_changed();
+    }
+    Ok(())
 }
 
 /// Keep the old installation whole through retries and until both the lease and marker exist.

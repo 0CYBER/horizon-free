@@ -105,6 +105,7 @@ mod test_lock;
 mod theme;
 mod themes_page;
 mod titlebar;
+mod version_sizes;
 mod wardrobe_page;
 mod welcome;
 mod while_playing;
@@ -354,9 +355,7 @@ struct Launcher {
     /// nothing can launch, select or prepare it, and its row can't install or remove it again.
     /// More than one may run at once: a row's Remove stays usable while another version goes.
     removing: Vec<String>,
-    /// What each installed version takes on disk, measured on a thread for the Versions page, and
-    /// the installed list it was measured for.
-    disk: Vec<(String, u64)>,
+    disk: version_sizes::VersionSizes,
     storage_report: Option<storage::Report>,
     storage_pending: bool,
     /// The Settings visit (`storage_visit`) the last count or cleanup started in: a count that
@@ -381,9 +380,6 @@ struct Launcher {
     storage_revoke_error: Option<String>,
     /// The native update whose mods change with it: builds of its instance on its base use them.
     native_along: Option<native_build::Along>,
-    disk_for: Vec<String>,
-    /// What the installed versions take together, a file they share counted once.
-    disk_total: u64,
     install_error: Option<(String, String)>,
     /// Import a game build (`build_import`, on the Versions page): whether one is being copied in,
     /// and why the last one failed.
@@ -792,7 +788,12 @@ impl Launcher {
     /// Minecraft versions for installed builds, and enriches any loaded release entries
     /// missing Minecraft metadata.
     pub(crate) fn refresh_installed(&mut self) {
-        self.installed = backend::installed();
+        let installed = backend::installed();
+        // The list can change and change back without a Versions frame in between.
+        if self.installed != installed {
+            self.disk.invalidate();
+        }
+        self.installed = installed;
         self.installed_minecraft = self
             .installed
             .iter()
