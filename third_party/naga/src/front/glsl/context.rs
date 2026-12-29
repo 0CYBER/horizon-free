@@ -72,6 +72,10 @@ pub(crate) struct Context<'a> {
     pub symbol_table: crate::front::SymbolTable<String, VariableReference>,
     pub samplers: FastHashMap<Handle<Expression>, Handle<Expression>>,
 
+    /// In-memory block member types against their declared value types;
+    /// see `Frontend::block_value_types`.
+    pub block_value_types: FastHashMap<Handle<Type>, Handle<Type>>,
+
     pub const_typifier: Typifier,
     pub typifier: Typifier,
     layouter: Layouter,
@@ -104,6 +108,7 @@ impl<'a> Context<'a> {
 
             symbol_table: crate::front::SymbolTable::default(),
             samplers: FastHashMap::default(),
+            block_value_types: frontend.block_value_types.clone(),
 
             const_typifier: Typifier::new(),
             typifier: Typifier::new(),
@@ -526,7 +531,7 @@ impl<'a> Context<'a> {
         Ok((expr, meta))
     }
 
-    fn lower_store(
+    pub(super) fn lower_store(
         &mut self,
         pointer: Handle<Expression>,
         value: Handle<Expression>,
@@ -612,34 +617,106 @@ impl<'a> Context<'a> {
         let TypeInner::Pointer { base, space } = *self.resolve_type(pointer, meta)? else {
             return Ok(None);
         };
-        match space {
-            AddressSpace::Uniform => {
-                // `calculate_offset` gives only padded matrix arrays a name,
-                // their GLSL value type. Column and scalar reads already index
-                // the array directly; only whole-matrix loads need composing.
-                let Type {
-                    name: Some(name),
-                    inner: TypeInner::Array { .. },
-                } = &self.module.types[base]
-                else {
-                    return Ok(None);
-                };
-                let Some(
-                    matrix @ Type {
-                        inner: TypeInner::Matrix { columns, .. },
+        // The block layout may have rewritten this type: padded strides and
+        // offsets, or a two-row std140 matrix stored as an array of columns.
+        // Loading or storing it whole would use the in-memory type, which no
+        // declared local, parameter, or result has, so rebuild or decompose
+        // the declared value type part by part. The parts are themselves
+        // block accesses, so a rewritten member or element composes
+        // recursively; column and scalar accesses already index the memory
+        // directly and never reach here as a whole value.
+        if matches!(
+            space,
+            AddressSpace::Uniform | AddressSpace::Storage { .. } | AddressSpace::Immediate
+        ) {
+            if let Some(&value_ty) = self.block_value_types.get(&base) {
+                let count = match self.module.types[base].inner {
+                    TypeInner::Struct { ref members, .. } => members.len() as u32,
+                    TypeInner::Array {
+                        size: crate::ArraySize::Constant(size),
                         ..
-                    },
-                ) = super::types::parse_type(name)
-                else {
-                    return Ok(None);
+                    } => size.get(),
+                    _ => return Ok(None),
                 };
-                let ty = self.module.types.insert(matrix, meta);
-                Ok(Some((ty, columns as u32)))
+                return Ok(Some((value_ty, count)));
             }
+        }
+        match space {
             AddressSpace::Storage { .. } | AddressSpace::WorkGroup => {
                 self.atomic_candidate(base, meta)
             }
             _ => Ok(None),
+        }
+    }
+
+    /// Equality of aggregates, which the IR has no binary operation for:
+    /// compare part by part (members, elements, matrix columns) and fold
+    /// with `&&` for `==` or `||` for `!=`, like the matrix and vector
+    /// cases in binary lowering.
+    fn lower_aggregate_equality(
+        &mut self,
+        left: Handle<Expression>,
+        right: Handle<Expression>,
+        equals: bool,
+        meta: Span,
+        nesting: Nesting,
+    ) -> Result<Handle<Expression>> {
+        let (op, combine, fun) = if equals {
+            (
+                BinaryOperator::Equal,
+                BinaryOperator::LogicalAnd,
+                RelationalFunction::All,
+            )
+        } else {
+            (
+                BinaryOperator::NotEqual,
+                BinaryOperator::LogicalOr,
+                RelationalFunction::Any,
+            )
+        };
+        self.typifier_grow(left, meta)?;
+        self.typifier_grow(right, meta)?;
+        let left_inner = self.get_type(left).clone();
+        let count = match left_inner {
+            TypeInner::Struct { ref members, .. } => Some(members.len() as u32),
+            TypeInner::Array {
+                size: crate::ArraySize::Constant(size),
+                ..
+            } => Some(size.get()),
+            TypeInner::Matrix { columns, .. } => Some(columns as u32),
+            _ => None,
+        };
+        if let Some(count) = count {
+            let nesting = nesting.descend(meta)?;
+            let mut root = None;
+            for index in 0..count {
+                let left_part =
+                    self.add_expression(Expression::AccessIndex { base: left, index }, meta)?;
+                let right_part =
+                    self.add_expression(Expression::AccessIndex { base: right, index }, meta)?;
+                let compare =
+                    self.lower_aggregate_equality(left_part, right_part, equals, meta, nesting)?;
+                root = Some(match root {
+                    Some(previous) => self.add_expression(
+                        Expression::Binary {
+                            op: combine,
+                            left: previous,
+                            right: compare,
+                        },
+                        meta,
+                    )?,
+                    None => compare,
+                });
+            }
+            // Structs have at least one member, arrays and matrices at
+            // least one element or column.
+            return Ok(root.unwrap());
+        }
+        let argument = self.add_expression(Expression::Binary { op, left, right }, meta)?;
+        if matches!(left_inner, TypeInner::Vector { .. }) {
+            self.add_expression(Expression::Relational { fun, argument }, meta)
+        } else {
+            Ok(argument)
         }
     }
 
@@ -1193,6 +1270,17 @@ impl<'a> Context<'a> {
                             }
                         }
                     }
+                    (
+                        &TypeInner::Struct { .. } | &TypeInner::Array { .. },
+                        &TypeInner::Struct { .. } | &TypeInner::Array { .. },
+                    ) if matches!(op, BinaryOperator::Equal | BinaryOperator::NotEqual) => self
+                        .lower_aggregate_equality(
+                            left,
+                            right,
+                            op == BinaryOperator::Equal,
+                            meta,
+                            self.nesting,
+                        )?,
                     _ => self.add_expression(Expression::Binary { left, op, right }, meta)?,
                 }
             }

@@ -689,6 +689,7 @@ impl ParsingContext<'_> {
                     meta,
                     layout,
                     &mut ctx.module.types,
+                    &mut frontend.block_value_types,
                     &mut frontend.errors,
                     frontend.nesting,
                 )?;
@@ -731,6 +732,12 @@ impl ParsingContext<'_> {
                 meta: last_meta,
             });
         }
+
+        // The enclosing context (global initializers, or the function a
+        // struct is declared in) lowers loads with its own copy of the map;
+        // function contexts created later clone it from the frontend.
+        ctx.block_value_types
+            .clone_from(&frontend.block_value_types);
 
         Ok(span)
     }

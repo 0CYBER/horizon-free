@@ -911,13 +911,10 @@ impl Frontend {
 
                     ctx.emit_restart();
 
-                    ctx.body.push(
-                        Statement::Store {
-                            pointer: proxy_write.target,
-                            value,
-                        },
-                        meta,
-                    );
+                    // The target may be a block member whose in-memory type
+                    // was rewritten by its layout; decompose the store into
+                    // the declared value's parts like an assignment does.
+                    ctx.lower_store(proxy_write.target, value, meta)?;
                 }
 
                 Ok(result)
@@ -958,8 +955,12 @@ impl Frontend {
             )),
             // If the argument is a pointer whose address space isn't `Function`, an
             // indirection through a local variable is needed to align the address
-            // spaces of the call argument and the overload parameter.
-            TypeInner::Pointer { base, space } if space != AddressSpace::Function => Some(base),
+            // spaces of the call argument and the overload parameter. A block
+            // member's in-memory type may have been rewritten by its layout;
+            // the spill holds the declared value type the load composes.
+            TypeInner::Pointer { base, space } if space != AddressSpace::Function => {
+                Some(ctx.block_value_types.get(&base).copied().unwrap_or(base))
+            }
             // A pointer into a struct or an array (`f(s.field)`, `f(a[i])`): the SPIR-V
             // writer passes only whole variables by pointer, so it is spilled too.
             TypeInner::Pointer { base, .. } if !whole_local => Some(base),

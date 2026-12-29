@@ -212,6 +212,12 @@ pub struct Frontend {
 
     /// Globals and struct fields accessed by atomic functions, whose types become atomic.
     atomic_upgrades: crate::front::atomic_upgrade::Upgrades,
+
+    /// In-memory block member types against the declared value types they
+    /// were laid out from, recorded by `offset::calculate_offset`. Whole
+    /// loads of a rewritten type (padded strides, two-row std140 matrices
+    /// stored as column arrays) are rebuilt into the declared type.
+    block_value_types: FastHashMap<Handle<Type>, Handle<Type>>,
 }
 
 impl Frontend {
@@ -225,6 +231,7 @@ impl Frontend {
         self.layouter.clear();
         self.function_globals.set(0);
         self.atomic_upgrades = Default::default();
+        self.block_value_types.clear();
     }
 
     /// Parses a shader either outputting a shader [`Module`] or a list of
