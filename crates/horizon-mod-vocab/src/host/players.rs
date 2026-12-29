@@ -727,6 +727,14 @@ pub trait PlayersBackend {
     #[access(WorldOnly)]
     fn player_connect_address(&self, player: PlayerRef) -> Option<ConnectAddress>;
     /// Side: server.
+    /// The network protocol number of the release the player's client is on: 769 for a 1.21.4
+    /// client on a server that accepts older ones, `game_protocol_version` for a client on this
+    /// build's own release and for the player running the server. Behind a Horizon proxy that
+    /// translates, it is still the client's own number, where `player_handshake` hears the
+    /// proxy's. None for a stale or unavailable player and one with no client (a fake player).
+    #[access(WorldOnly)]
+    fn player_protocol_version(&self, player: PlayerRef) -> Option<i32>;
+    /// Side: server.
     /// The stable name of a connected or acting player. None for a stale or
     /// unavailable player; displaced online players retain their identity.
     #[access(WorldOnly)]

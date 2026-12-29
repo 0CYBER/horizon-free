@@ -1,0 +1,2 @@
+# The release a player's client is on needs prepared resources.
+horizon-client game::native_player_protocol::tests::a_player_has_the_protocol_version_of_their_client lib daily resources

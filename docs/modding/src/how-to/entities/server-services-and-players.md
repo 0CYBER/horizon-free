@@ -87,6 +87,11 @@ NUL (where a proxy appends its data), and a transfer's is the one the transferri
 fake player, the single-player owner and a client that typed nothing. A mod can announce a resource pack URL under it
 that this client can reach.
 
+`player.protocol_version(host)` gives the network protocol number of the release the client is on, 769 for a 1.21.4
+client on a server that accepts older ones. A client on the server's own release has `host.game_protocol_version()`, so
+a mod can tell a player that their version can't show something, or put the version in a tab list. Behind a Horizon
+proxy that translates it is still the client's own. It is `None` for a fake player.
+
 The online list includes connected players during nested player turns. Name,
 permission and address reads work for connected players whose bodies are displaced
 by another player's turn; stale handles are refused. Entity and living handles

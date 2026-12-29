@@ -628,6 +628,11 @@ impl PlayerSender {
         self.older_client.or(self.info.behind_proxy)
     }
 
+    /// The protocol number of the release the player's client is on ([`Self::client_release`]).
+    pub fn client_protocol(&self) -> i32 {
+        self.client_release().unwrap_or_default().protocol()
+    }
+
     /// Optional client-reported Horizon build from configuration, for diagnostics only.
     pub(super) fn client_build(&self) -> Option<&str> {
         self.info.client_build.as_deref()
@@ -6771,6 +6776,21 @@ mod outgoing_budget_tests {
             s.body_for_client(State::Configuration, config.clone()),
             Some(config)
         );
+    }
+    /// The client's own number, whether this connection translates for it or the proxy in front does.
+    #[test]
+    fn a_client_keeps_its_own_protocol_number() {
+        use horizon_protocol::adapter::ServerVersion;
+        let mut s = sender(Framing::Memory);
+        assert_eq!(s.client_protocol(), 779, "26.4.1, the pinned release");
+        s.older_client = Some(ServerVersion::V1_21_4);
+        assert_eq!(s.client_protocol(), 769);
+        s.older_client = None;
+        s.info = Arc::new(ConnectionInfo {
+            behind_proxy: Some(ServerVersion::V1_21_1),
+            ..Default::default()
+        });
+        assert_eq!(s.client_protocol(), 767);
     }
     /// A mod's payload published while a watched packet waits for its ruling goes out behind the
     /// packets sent before it and ahead of the ones sent after it, never between them and the ruling.

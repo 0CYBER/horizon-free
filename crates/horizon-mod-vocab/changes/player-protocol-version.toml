@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::protocol_version"]
+why = "PlayerRef::protocol_version gives the network protocol number of the release a player's client is on. player_handshake hears a number before any player exists, and behind a proxy that translates it hears the proxy's; a mod that leaves out what an older client can't show, or lists each player's version, can now ask for the client's own."
+migrate = "Additive. None for a stale or unavailable player and a fake one."
