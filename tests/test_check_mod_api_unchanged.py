@@ -4,7 +4,7 @@ import io
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
 import tempfile
@@ -1275,6 +1275,25 @@ class CompareTests(unittest.TestCase):
                                      {"hook-notes.md": "see /work/head/x"}, base_root="/tmp/base",
                                      head_root="/work/head")
         self.assertEqual(status, 0)
+
+    def test_a_windows_source_folder_in_a_rust_string_does_not_count_as_a_difference(self):
+        def generated(root):
+            # As `parts::registration_source` writes a joined path with `{:?}`.
+            path = f"{root / 'crates'}/horizon-mod-api/src/parts\\existing.rs".replace("\\", "\\\\")
+            return {gate.PARTS_REGISTRATION: f'#[path = "{path}"] mod existing;\n'}
+        base_root = PureWindowsPath(r"C:\Temp\base")
+        # A checkout can be a drive's root, whose own path ends in the separator.
+        for head_root in (PureWindowsPath(r"D:\horizon"), PureWindowsPath("D:\\")):
+            with self.subTest(head_root=head_root):
+                status, text = self.run_compare(generated(base_root), generated(head_root), base_root=base_root,
+                                                head_root=head_root)
+                self.assertEqual(status, 0, text)
+                # Spelled as on Linux, so `PARTS_MODULE` recognises a new module too.
+                with tempfile.TemporaryDirectory() as folder:
+                    file = Path(folder) / gate.PARTS_REGISTRATION
+                    file.write_text(generated(head_root)[gate.PARTS_REGISTRATION], encoding="utf-8")
+                    line = gate.read_text(file, [head_root]).rstrip()
+                self.assertEqual(gate.PARTS_MODULE.match("+" + line)[1], "existing")
 
     def test_summary_lists_are_capped(self):
         added = [(f"game::p{i:03}", "fn", "") for i in range(100)]
