@@ -1062,3 +1062,36 @@ fn the_published_sdks_hooks_and_placement_keep_their_wire_identity() {
         );
     }
 }
+
+/// Craftorio Idols 0.4.0 was built between the revision 2 hook changes and #21367.
+#[test]
+fn the_misc_only_declaration_loads_with_the_newer_hooks() {
+    crate::test_stack::on_guest_stack(|| {
+        let name = import(("Registrar", "declare_general_entity"));
+        let guest = |hash| {
+            member_of(
+                0xffd4_4b2f_4c3e_f9db,
+                &[name],
+                &[
+                    ("Registrar::declare_general_entity".into(), hash, false),
+                    ("Hooks::living_breathe".into(), 0x5f92_c954_2c06_f4e9, true),
+                    (
+                        "Hooks::server_list_ping".into(),
+                        0xe916_0229_daa1_3009,
+                        true,
+                    ),
+                    ("Hooks::subscribed".into(), 0x6e6a_0f5e_2ee5_0088, true),
+                    ("Hooks::panel_event".into(), 0x7903_ceec_6f66_e153, true),
+                ],
+                "unreachable",
+            )
+        };
+        let misc = 0x2b1a_4675_fb32_b762;
+        let mods = load(&[("test", &guest(misc))]).unwrap();
+        assert_eq!(mods[0].wire_revision(), 2);
+        assert!(matches!(
+            load(&[("test", &guest(misc ^ 1))]),
+            Err(Refusal::Call { changed: true, .. })
+        ));
+    })
+}

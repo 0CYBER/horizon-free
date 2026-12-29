@@ -47,6 +47,17 @@ impl Calls {
         }
     }
 
+    /// #31427: between the revision 2 hook changes and #21367, mods could only
+    /// send Misc (tag zero). The wider decoder still reads that tag and the result
+    /// is unchanged. Check both layouts so a later incompatible change fails closed.
+    /// Keep revision scoring exact: this import alone still identifies revision 1.
+    fn accepts_import(&self, call: &str, theirs: (u64, bool)) -> bool {
+        self.same(call, theirs)
+            || (call == "Registrar::declare_general_entity"
+                && theirs == (0x2b1a_4675_fb32_b762, false)
+                && self.now.get(call) == Some(&(0x2d38_2dfa_f7a9_e745, false)))
+    }
+
     fn export(&self, call: &str) -> bool {
         self.now.get(call).is_some_and(|(_, export)| *export)
     }
@@ -268,7 +279,7 @@ pub(crate) fn check(
     }
     for call in imported {
         // Linking found the import under this name, so the game has it.
-        if !(mine.get(call.as_str())).is_some_and(|mine| game.same(call, *mine)) {
+        if !(mine.get(call.as_str())).is_some_and(|mine| game.accepts_import(call, *mine)) {
             tolerate(call, true)?;
             older.stale.insert(call.clone());
         }
