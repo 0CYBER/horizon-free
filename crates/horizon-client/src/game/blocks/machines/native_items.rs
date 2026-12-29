@@ -647,6 +647,7 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Parts;
     use super::*;
     use horizon_client::containers::ModContainer;
     use horizon_core::geometry::Direction;
@@ -654,7 +655,7 @@ mod tests {
 
     fn view(kind: Kind, slots: usize) -> View {
         View {
-            parts: vec![((0, 0, 0), slots)],
+            parts: Parts::One(((0, 0, 0), slots)),
             kind,
             container: (kind == Kind::Mod).then(|| {
                 Arc::new(ModContainer {
@@ -995,7 +996,7 @@ mod tests {
         mod_container.faces[Direction::Up as usize] = vec![2, 0];
         mod_container.faces[Direction::North as usize] = vec![0];
         let custom = View {
-            parts: vec![((5, 64, 9), 4)],
+            parts: Parts::One(((5, 64, 9), 4)),
             kind: Kind::Mod,
             container: Some(Arc::new(mod_container)),
         };
@@ -1036,7 +1037,7 @@ mod tests {
         let right = (10, 64, 20);
         let left = (11, 64, 20);
         let double = View {
-            parts: vec![(right, 27), (left, 27)],
+            parts: Parts::Two([(right, 27), (left, 27)]),
             kind: Kind::Generic,
             container: None,
         };
