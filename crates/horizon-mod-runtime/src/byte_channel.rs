@@ -342,9 +342,14 @@ impl<T> Permit<T> {
 }
 impl<T> Drop for Permit<T> {
     fn drop(&mut self) {
+        // A successful publish moved the charge into the queue. There
+        // is no pending reservation to cancel or room to signal.
+        if self.charge.bytes == 0 {
+            return;
+        }
         let notify = {
             let mut state = self.shared.lock();
-            if state.receiver_alive && state.senders != 0 && self.charge.bytes != 0 {
+            if state.receiver_alive && state.senders != 0 {
                 state.pending_bytes -= self.charge.bytes;
                 state.pending_items -= 1;
                 if self.charge.control {
