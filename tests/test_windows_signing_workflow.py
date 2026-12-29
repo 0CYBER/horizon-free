@@ -85,6 +85,21 @@ class WindowsSigning(unittest.TestCase):
         self.assertEqual([step["uses"].split("@")[0] for step in holders],
                          ["SignPath/github-action-submit-signing-request"])
 
+    def test_the_package_zip_holds_the_launcher_at_its_root(self):
+        # Release ZIPs hold a bare horizon-launcher.exe (launcher.yml archives from inside dist/);
+        # archiving "./$EXE" from the root would store the nested signed/<arch>/ path instead.
+        step = next(step for step in self.workflow["jobs"]["package"]["steps"] if "ZIP" in step.get("name", ""))
+        script = step["run"]
+        self.assertRegex(
+            script,
+            r'\(cd "signed/\$\{\{ matrix\.pe_arch \}\}" && 7z a "[^"]*\$\{\{ matrix\.asset \}\}" horizon-launcher\.exe\)')
+        archive = next(line for line in script.splitlines() if "7z a" in line)
+        self.assertNotIn("$EXE", archive)
+        # The check must preserve paths (7z x), not flat-extract (7z e), which would mask a nested entry.
+        self.assertNotRegex(script, r"\b7z e\b")
+        self.assertRegex(script, r"\b7z x\b[^\n]*\$\{\{ matrix\.asset \}\}")
+        self.assertIn("cmp check/horizon-launcher.exe", script)
+
     def test_it_only_signs_with_the_test_certificate_by_hand(self):
         self.assertEqual(set(self.workflow.get("on", self.workflow.get(True))), {"workflow_dispatch"})
         request = next(step for step in self.workflow["jobs"]["sign"]["steps"] if step.get("id") == "signpath")

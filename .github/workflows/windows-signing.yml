@@ -205,9 +205,9 @@ jobs:
         # The setup is the launcher under another name (launcher/src/installer.rs), so it is signed once.
         run: |
           mkdir -p out
-          7z a "out/${{ matrix.asset }}" "./$EXE"
+          (cd "signed/${{ matrix.pe_arch }}" && 7z a "../../out/${{ matrix.asset }}" horizon-launcher.exe)
           cp "$EXE" "out/${{ matrix.setup_asset }}"
-          7z e -ocheck "out/${{ matrix.asset }}" horizon-launcher.exe
+          7z x -ocheck "out/${{ matrix.asset }}"
           cmp check/horizon-launcher.exe "out/${{ matrix.setup_asset }}"
           sha256sum out/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
