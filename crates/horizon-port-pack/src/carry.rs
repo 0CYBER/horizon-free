@@ -92,6 +92,10 @@ pub struct Report {
     /// Files outside what a content mod may hold (other namespaces, vanilla
     /// data other than tags), kept in `outside/` for review.
     pub outside: Vec<String>,
+    /// Recipes the mod keeps in another namespace, carried under its own id
+    /// ([`own_recipe_path`]): the original file and the new one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub recipes_moved: BTreeMap<String, String>,
     /// Files of the mod's own content the game would refuse, kept in
     /// `outside/` too, with why: a path vanilla does not read (upper case),
     /// JSON that does not parse, a carver of a type written in Java.
@@ -1402,6 +1406,11 @@ pub fn carry(
     let present: BTreeSet<&str> = names.iter().map(String::as_str).collect();
     let rename =
         |name: &str| renamed_in_1_21(name).filter(|new| old && !present.contains(new.as_str()));
+    // Every file's name as it's carried, for a recipe that may not take another's place.
+    let taken: BTreeSet<String> = names
+        .iter()
+        .map(|name| rename(name).unwrap_or_else(|| name.clone()))
+        .collect();
     let mut blockstates: BTreeMap<String, Value> = BTreeMap::new();
     let mut item_models = BTreeSet::new();
     // Models another item model's `overrides` switch to (trim looks, a bow's pull): variants, not items.
@@ -1447,12 +1456,20 @@ pub fn carry(
         let mut bytes = budget
             .read(&mut entry, declared, crate::entry::MAX_FILE)
             .map_err(|e| format!("{name}: {e}"))?;
+        let moved = if keep {
+            None
+        } else {
+            own_recipe_path(&name, &bytes, &owned, &taken)
+                .filter(|to| !report.recipes_moved.values().any(|other| other == to))
+        };
         let unreadable = if keep {
             unreadable(&name, &mut bytes)
                 .or_else(|| crate::worldgen::java_carver(&name, &java_carvers))
         } else {
-            None
+            // The game reads it under its new name.
+            moved.as_ref().and_then(|to| unreadable(to, &mut bytes))
         };
+        let keep = keep || moved.is_some();
         let off = keep
             && (recipe_off(&name, &bytes, facts, loaded)
                 || renamed && recipe_never_read(&name, facts));
@@ -1460,6 +1477,14 @@ pub fn carry(
             report.recipes_off.push(name.clone());
         }
         let keep = keep && unreadable.is_none() && !off;
+        // From here on the file is the mod's own, under its own name.
+        let name = match moved.filter(|_| keep) {
+            Some(to) => {
+                report.recipes_moved.insert(name, to.clone());
+                to
+            }
+            None => name,
+        };
         if let Some(why) = unreadable {
             report.unreadable.insert(name.clone(), why);
         }
@@ -2082,6 +2107,11 @@ pub fn carry(
     let owned: Vec<String> = owned.iter().map(|n| n.to_string()).collect();
     let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
     unregistered_files(&inside, &outside, id, &owned, &mut report)?;
+    // One of those isn't carried after all.
+    let unregistered = &report.recipes_unregistered;
+    report
+        .recipes_moved
+        .retain(|_, to| !unregistered.contains(to));
     // A mod's own processing recipes become machine declarations the game ticks
     // from when no native mod claims the block (`horizon/machine/`). A recipe
     // moved to `outside/` above leaves its machine out too.
@@ -2240,6 +2270,31 @@ fn recipe_never_read(name: &str, facts: Option<&Facts>) -> bool {
         return false;
     };
     facts.namespaces.contains(ns) && !recipes.contains_key(&format!("{ns}:{path}"))
+}
+
+/// The path under the mod's own id for a recipe it keeps in another namespace (`data/minecraft/recipe/`,
+/// a mod's it adds to), when the recipe makes an item of the mod's own: a content mod can't add files
+/// there, and the namespace only names the recipe. `None` for any other file, and where the mod has a
+/// recipe of that name.
+fn own_recipe_path(
+    name: &str,
+    bytes: &[u8],
+    owned: &[&str],
+    taken: &BTreeSet<String>,
+) -> Option<String> {
+    let ("data", ns, rest) = split(name)? else {
+        return None;
+    };
+    if owned.contains(&ns) || !rest.starts_with("recipe/") || !rest.ends_with(".json") {
+        return None;
+    }
+    let recipe = lenient_json(bytes)?;
+    let own = recipe_results(&recipe).iter().any(|item| {
+        item.split_once(':')
+            .is_some_and(|(ns, _)| owned.contains(&ns))
+    });
+    let to = format!("data/{}/{rest}", owned.first()?);
+    (own && !taken.contains(&to)).then_some(to)
 }
 
 /// The items a recipe makes, from every output key the machine converter reads
@@ -4708,6 +4763,147 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tag, json!({"values": ["minecraft:plains"]}));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A mod's recipe for its own item, kept in vanilla's namespace or another mod's, is carried under
+    /// the mod's id. One for another's item stays outside, as does one whose name the mod already has.
+    /// A recipe whose conditions fail isn't carried.
+    #[test]
+    fn a_recipe_kept_in_another_namespace_is_carried_under_the_mods_own() {
+        let dir = temp_dir("foreign-recipe");
+        let jar = dir.join("foreign.jar");
+        let recipe = |result: &str, more: &str| {
+            format!(
+                r#"{{"type": "minecraft:crafting_shapeless", "ingredients": [{{"item": "minecraft:dirt"}}], "result": {{"id": "{result}", "count": 1}}{more}}}"#
+            )
+        };
+        let own = recipe("example:dust", "");
+        let two = recipe("example:dust", r#", "group": "two""#);
+        let stick = recipe("minecraft:stick", "");
+        let off = recipe(
+            "example:dust",
+            r#", "neoforge:conditions": [{"type": "neoforge:false"}]"#,
+        );
+        let model: &[u8] = br#"{"parent": "minecraft:item/generated"}"#;
+        write_jar(
+            &jar,
+            &[
+                ("assets/example/models/item/dust.json", model),
+                ("data/minecraft/recipe/a/dust.json", own.as_bytes()),
+                ("data/other/recipe/dust_2.json", own.as_bytes()),
+                ("data/other/recipe/a/dust.json", two.as_bytes()),
+                ("data/minecraft/recipe/stick.json", stick.as_bytes()),
+                ("data/example/recipe/taken.json", own.as_bytes()),
+                ("data/other/recipe/taken.json", two.as_bytes()),
+                ("data/other/recipe/off.json", off.as_bytes()),
+                ("data/other/tags/block/brittle.json", br#"{"values": []}"#),
+            ],
+        );
+        let out = dir.join("out");
+        let report = carry_alone(&jar, &out).unwrap();
+        let moved: Vec<_> = report.recipes_moved.iter().collect();
+        let own = |path: &str| format!("data/example/recipe/{path}.json");
+        assert_eq!(
+            moved,
+            [
+                (
+                    &"data/minecraft/recipe/a/dust.json".to_owned(),
+                    &own("a/dust")
+                ),
+                (&"data/other/recipe/dust_2.json".to_owned(), &own("dust_2")),
+            ]
+        );
+        for path in ["a/dust", "dust_2", "taken"] {
+            let text = fs::read_to_string(out.join("carry").join(own(path))).unwrap();
+            assert!(!text.contains("two"), "{path}");
+        }
+        assert!(!out.join("carry").join(own("off")).exists());
+        assert_eq!(
+            report.outside,
+            [
+                "data/other/recipe/a/dust.json",
+                "data/minecraft/recipe/stick.json",
+                "data/other/recipe/taken.json",
+                "data/other/recipe/off.json",
+                "data/other/tags/block/brittle.json",
+            ]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A moved recipe has to be readable under its new name and may not take the place of one of the mod's
+    /// own, also when that one comes from a 1.20 folder; and the report names it once.
+    #[test]
+    fn a_moved_recipe_is_checked_under_its_new_name() {
+        for own_first in [true, false] {
+            check_moved_recipes(own_first);
+        }
+    }
+
+    fn check_moved_recipes(own_first: bool) {
+        let dir = temp_dir("foreign-recipe-checked");
+        let jar = dir.join("foreign.jar");
+        let recipe = |result: &str, group: &str| {
+            format!(
+                r#"{{"type": "minecraft:crafting_shapeless", "group": "{group}", "ingredients": [{{"item": "minecraft:dirt"}}], "result": {{"item": "{result}", "count": 1}}}}"#
+            )
+        };
+        let (own, other) = (
+            recipe("example:dust", "own"),
+            recipe("example:dust", "other"),
+        );
+        let ghost = recipe("example:ghost", "other");
+        let marked = format!("\u{feff}{other}");
+        let commented = format!("// dust from dirt\n{other}");
+        let model: &[u8] = br#"{"parent": "minecraft:item/generated"}"#;
+        let mut files = vec![
+            ("assets/example/models/item/dust.json", model),
+            ("data/example/recipes/dust.json", own.as_bytes()),
+            ("data/minecraft/recipes/dust.json", other.as_bytes()),
+            ("data/minecraft/recipes/BadName.json", other.as_bytes()),
+            ("data/minecraft/recipes/ghost.json", ghost.as_bytes()),
+            ("data/minecraft/recipes/marked.json", marked.as_bytes()),
+            (
+                "data/minecraft/recipes/commented.json",
+                commented.as_bytes(),
+            ),
+        ];
+        if !own_first {
+            files.reverse();
+        }
+        write_jar(&jar, &files);
+        let out = dir.join("out");
+        let report = carry_alone(&jar, &out).unwrap();
+        let carried = out.join("carry/data/example/recipe");
+        let read = |file: &str| -> Value {
+            serde_json::from_slice(&fs::read(carried.join(file)).unwrap()).unwrap()
+        };
+        assert_eq!(read("dust.json")["group"], "own", "own first: {own_first}");
+        for file in ["marked.json", "commented.json"] {
+            assert_eq!(read(file)["group"], "other", "{file}");
+        }
+        assert!(!carried.join("BadName.json").exists());
+        assert_eq!(
+            report.unreadable.keys().collect::<Vec<_>>(),
+            ["data/minecraft/recipe/BadName.json"]
+        );
+        for file in ["BadName.json", "dust.json"] {
+            let file = format!("data/minecraft/recipe/{file}");
+            assert!(out.join("outside").join(&file).exists(), "{file}");
+            assert!(report.outside.contains(&file), "{file}");
+        }
+        assert_eq!(
+            report.recipes_unregistered,
+            ["data/example/recipe/ghost.json"]
+        );
+        assert_eq!(
+            report.recipes_moved.keys().collect::<Vec<_>>(),
+            [
+                "data/minecraft/recipe/commented.json",
+                "data/minecraft/recipe/marked.json",
+            ]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
