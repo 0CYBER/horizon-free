@@ -2,8 +2,12 @@
   "minecraft": {
     "version": "26.4.1",
     "manifest_sha1": "2e78ccd27d8b41f8450ba452a9d47689ee544578",
+    "accepted_manifest_sha1": [
+      "9e644161ef390571bf01f72f722d6a428aedbbfd"
+    ],
     "accepted_asset_index_sha1": [
-      "0ce67b61b37acccf33b9851b92095c2b8343f9a9"
+      "0ce67b61b37acccf33b9851b92095c2b8343f9a9",
+      "da4a23ffdc2e9251e3c2f374ea9ed7b8029a4f6c"
     ],
     "client_sha1": "c51ee711a01fe08367403248f57ab6be85b372ac",
     "server_sha1": "20079a472e74225dc17f924ae69eb7710b372f58",
