@@ -1841,6 +1841,29 @@ impl Items {
     pub fn has_loot_table(&self, id: &str) -> bool {
         self.loot.contains_key(id)
     }
+    /// Whether a command roll might need the target's saved NBT. A named
+    /// modifier, a nested table or a global modifier can introduce a copy.
+    pub fn loot_may_copy_data(&self, id: &str) -> bool {
+        fn may_copy(value: &Value) -> bool {
+            match value {
+                Value::String(_) => true,
+                Value::Array(values) => values.iter().any(may_copy),
+                Value::Object(fields) => fields.iter().any(|(key, value)| match key.as_str() {
+                    "type" | "function" => value.as_str().is_some_and(|kind| {
+                        matches!(
+                            &*full(kind),
+                            "minecraft:copy_custom_data" | "minecraft:loot_table"
+                        )
+                    }),
+                    "pools" | "entries" | "children" | "modifier" | "functions" | "on_pass"
+                    | "on_fail" => may_copy(value),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        }
+        !self.global_loot_modifiers.entries().is_empty() || self.loot.get(id).is_some_and(may_copy)
+    }
     /// Every loot table's id: the root's (vanilla's and the content mods')
     /// and the packs' over them, in no order.
     pub fn loot_table_ids(&self) -> impl Iterator<Item = &str> {
@@ -2239,7 +2262,7 @@ impl Items {
         held: Option<&ItemStack>,
         random: &mut R,
     ) -> Vec<ItemStack> {
-        self.entity_drops_with(id, killed_by_player, held, random, None, None, false)
+        self.entity_drops_with(id, killed_by_player, held, random, None, None, None, false)
     }
     /// Command output retains emitted empty positions when replacing slots.
     pub fn entity_drops_for_command<R: RandomSource>(
@@ -2250,7 +2273,16 @@ impl Items {
         random: &mut R,
         keep_empty: bool,
     ) -> Vec<ItemStack> {
-        self.entity_drops_with(id, killed_by_player, held, random, None, None, keep_empty)
+        self.entity_drops_with(
+            id,
+            killed_by_player,
+            held,
+            random,
+            None,
+            None,
+            None,
+            keep_empty,
+        )
     }
     /// [`Self::entity_drops`] with `level` asked each time
     /// `enchanted_count_increase` or `random_chance_with_enchanted_bonus`
@@ -2276,6 +2308,7 @@ impl Items {
             random,
             Some(&levels),
             None,
+            None,
             keep_empty,
         )
     }
@@ -2297,10 +2330,12 @@ impl Items {
             random,
             None,
             Some((target, matcher)),
+            None,
             keep_empty,
         )
     }
-    /// Command drops with a live target and an answer at each enchanted-level read.
+    /// A listener can change the target at an enchanted-level read. Ask
+    /// for the target's saved data when each copy actually runs.
     pub fn entity_drops_asked_with_target<R: RandomSource>(
         &self,
         id: &str,
@@ -2310,6 +2345,7 @@ impl Items {
         matcher: &dyn Fn(&Value, &horizon_world::loot::LootEntity) -> bool,
         random: &mut R,
         level: &mut horizon_world::loot::EnchantedLevel<'_, R>,
+        target_nbt: &dyn Fn() -> Option<horizon_core::nbt::Tag>,
         keep_empty: bool,
     ) -> Vec<ItemStack> {
         let level = std::cell::RefCell::new(level);
@@ -2324,6 +2360,7 @@ impl Items {
             random,
             Some(&levels),
             Some((target, matcher)),
+            Some(target_nbt),
             keep_empty,
         )
     }
@@ -2335,6 +2372,7 @@ impl Items {
         random: &mut R,
         levels: Option<&LootLevels<'_, R>>,
         target: Option<EntityTarget<'_>>,
+        target_nbt: Option<&dyn Fn() -> Option<horizon_core::nbt::Tag>>,
         keep_empty: bool,
     ) -> Vec<ItemStack> {
         let Some(table) = self.loot.get(id) else {
@@ -2346,6 +2384,7 @@ impl Items {
             killed_by_player,
             entity_levels: levels,
             target,
+            target_nbt,
             keep_empty,
             ..LootContext::new(self, "", &empty)
         };
@@ -2528,6 +2567,8 @@ struct LootContext<'a, R> {
     /// Asked only at block enchantment readers; None keeps vanilla's level.
     block_levels: Option<&'a LootLevels<'a, R>>,
     target: Option<EntityTarget<'a>>,
+    /// `ContextNbtProvider.EntitySource` for a target that can change mid-roll.
+    target_nbt: Option<&'a dyn Fn() -> Option<horizon_core::nbt::Tag>>,
     /// `LootContextParams.TARGET_ENTITY` (`"target_entity"`), under
     /// `LootContextParamSets.ENTITY_INTERACT`.
     interact_target: Option<EntityTarget<'a>>,
@@ -2693,6 +2734,7 @@ impl<'a, R> LootContext<'a, R> {
             entity_levels: None,
             block_levels: None,
             target: None,
+            target_nbt: None,
             interact_target: None,
             interact_actor: None,
             location: None,
@@ -3658,17 +3700,28 @@ impl<R: RandomSource> LootContext<'_, R> {
                 "minecraft:copy_custom_data" => {
                     use horizon_core::nbt::Tag;
                     let provider = &f["source"];
-                    let target = provider["target"].as_str().unwrap_or("");
-                    let source_tag: Option<Tag> = match provider["type"].as_str().unwrap_or("") {
-                        "minecraft:context" | "context" => {
-                            if target == "block_entity" {
-                                horizon_world::loot::current_native_loot_place()
-                                    .and_then(|p| p.block_entity.clone())
-                            } else {
-                                self.source_entity(target).and_then(|e| e.nbt.clone())
-                            }
+                    // NbtProviders.CODEC accepts the context target inline, too.
+                    let target = match provider["type"].as_str() {
+                        Some(kind) if full(kind) == "minecraft:context" => {
+                            provider["target"].as_str()
                         }
-                        _ => None,
+                        _ => provider.as_str(),
+                    };
+                    let place;
+                    let live;
+                    let source_tag = match (target, self.target_nbt) {
+                        (Some("this"), Some(read)) => {
+                            live = read();
+                            live.as_ref()
+                        }
+                        (Some("block_entity"), _) => {
+                            place = horizon_world::loot::current_native_loot_place();
+                            place.as_ref().and_then(|p| p.block_entity.as_ref())
+                        }
+                        (Some(target), _) => {
+                            self.source_entity(target).and_then(|e| e.nbt.as_ref())
+                        }
+                        (None, _) => None,
                     };
                     if let Some(source_tag) = source_tag {
                         let mut data =
@@ -3676,7 +3729,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                                 Some(Tag::Compound(map)) => map.clone(),
                                 _ => horizon_core::nbt::Compound::new(),
                             };
-                        if horizon_world::loot::apply_copy_ops(&mut data, &source_tag, &f["ops"]) {
+                        if horizon_world::loot::apply_copy_ops(&mut data, source_tag, &f["ops"]) {
                             stack
                                 .data_mut()
                                 .set_other("minecraft:custom_data", Some(Tag::Compound(data)));
@@ -6356,6 +6409,7 @@ mod tests {
             entity_levels: None,
             block_levels: None,
             target: None,
+            target_nbt: None,
             interact_target: None,
             interact_actor: None,
             location: None,

@@ -79,6 +79,10 @@ pub trait DeathRolls {
     fn enchanted_level(&mut self, _enchantment: &str, level: i32) -> i32 {
         level
     }
+    /// The live target of `/loot ... kill` when a copy reads its saved data.
+    fn target_nbt(&mut self) -> Option<horizon_core::nbt::Tag> {
+        None
+    }
 }
 /// A death's randoms and nothing else: no mod is asked.
 pub struct PlainRolls<'a> {
@@ -879,23 +883,31 @@ fn roll(
 /// A roll on a random the game keeps (`home` finds it), with `roll` given the
 /// question to ask at each level it reads. A listener asked in the middle of
 /// the roll can reach that random, so it is back home while the listener runs,
-/// and the roll carries on from wherever the listener left it.
+/// and the roll carries on from wherever the listener left it. The two
+/// callbacks take turns borrowing the game, so a copy sees the listener's edits.
 pub fn roll_asked<R: Clone, T>(
     rolls: &mut dyn DeathRolls,
     home: impl for<'r> Fn(&'r mut dyn DeathRolls) -> &'r mut R,
-    roll: impl FnOnce(&mut R, &mut EnchantedLevel<'_, R>) -> T,
+    roll: impl FnOnce(
+        &mut R,
+        &mut EnchantedLevel<'_, R>,
+        &dyn Fn() -> Option<horizon_core::nbt::Tag>,
+    ) -> T,
 ) -> T {
-    let mut random = home(&mut *rolls).clone();
-    let rolled =
-        roll(&mut random, &mut |random: &mut R,
-                                enchantment: &str,
-                                level| {
-            *home(&mut *rolls) = random.clone();
+    let mut random = home(rolls).clone();
+    let rolls = std::cell::RefCell::new(rolls);
+    let rolled = roll(
+        &mut random,
+        &mut |random: &mut R, enchantment: &str, level| {
+            let mut rolls = rolls.borrow_mut();
+            *home(*rolls) = random.clone();
             let level = rolls.enchanted_level(enchantment, level);
-            *random = home(&mut *rolls).clone();
+            *random = home(*rolls).clone();
             level
-        });
-    *home(rolls) = random;
+        },
+        &|| rolls.borrow_mut().target_nbt(),
+    );
+    *home(rolls.into_inner()) = random;
     rolled
 }
 /// A death's roll on a random the game keeps: asked when a mod listens.
@@ -909,7 +921,7 @@ fn roll_live_table<R: RandomSource + Clone>(
     if !rolls.asks_enchanted_level() {
         return loot.roll_entity(table, home(rolls), params);
     }
-    roll_asked(rolls, home, |random, ask| {
+    roll_asked(rolls, home, |random, ask, _| {
         loot.roll_death_entity(table, random, params, ask)
     })
 }

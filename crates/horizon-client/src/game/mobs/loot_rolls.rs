@@ -51,6 +51,10 @@ impl DeathRolls for ListenedRolls<'_, '_, '_> {
     fn asks_enchanted_level(&self) -> bool {
         true
     }
+    fn target_nbt(&mut self) -> Option<horizon_core::nbt::Tag> {
+        let target = self.game.native_living_target(self.entity)?;
+        self.game.entity_tag_to_compare(target)
+    }
     fn enchanted_level(&mut self, enchantment: &str, level: i32) -> i32 {
         let Ok(id) = mod_api::Identifier::parse(enchantment) else {
             return level;
@@ -203,7 +207,7 @@ impl Game<'_> {
             keep_empty,
         } = kill;
         // LootCommand.dropKillLoot supplies the selected live entity as THIS_ENTITY.
-        let live_target = self.death_loot_entity(target);
+        let mut live_target = self.death_loot_entity(target);
         let loot = live_target.as_ref().and_then(|_| {
             horizon_client::structure_blocks::loot_data(
                 &self.options.resources,
@@ -215,7 +219,6 @@ impl Game<'_> {
             loot.as_ref()
                 .is_some_and(|data| data.entity_matches(predicate, Some(entity)))
         };
-        let live_target = live_target.as_ref().filter(|_| loot.is_some());
         // The listeners get the game, so the roll holds its own share of the items.
         let listened = self
             .server_items
@@ -223,6 +226,13 @@ impl Game<'_> {
             .zip(self.listened_kill_target(target));
         let sequence = world_items!(self).loot_sequence(table);
         let Some((items, entity)) = listened else {
+            // Without a listener the target cannot change during the roll.
+            if let Some(entity) = &mut live_target
+                && world_items!(self).loot_may_copy_data(table)
+            {
+                entity.nbt = self.entity_tag_to_compare(target);
+            }
+            let live_target = live_target.as_ref();
             let items = world_items!(self);
             return match sequence {
                 Some(id) => {
@@ -271,14 +281,15 @@ impl Game<'_> {
             attacker,
         };
         let items: &Items = &items;
+        let live_target = live_target.as_ref();
         match sequence {
             Some(id) => roll_asked(
                 &mut rolls,
                 |r| r.sequences().get(&id, seed),
-                |random, ask| {
+                |random, ask, nbt| {
                     if let Some(target) = live_target {
                         items.entity_drops_asked_with_target(
-                            table, by_player, held, target, &matcher, random, ask, keep_empty,
+                            table, by_player, held, target, &matcher, random, ask, nbt, keep_empty,
                         )
                     } else {
                         items.entity_drops_asked(table, by_player, held, random, ask, keep_empty)
@@ -288,10 +299,10 @@ impl Game<'_> {
             None => roll_asked(
                 &mut rolls,
                 |r| r.level_random(),
-                |random, ask| {
+                |random, ask, nbt| {
                     if let Some(target) = live_target {
                         items.entity_drops_asked_with_target(
-                            table, by_player, held, target, &matcher, random, ask, keep_empty,
+                            table, by_player, held, target, &matcher, random, ask, nbt, keep_empty,
                         )
                     } else {
                         items.entity_drops_asked(table, by_player, held, random, ask, keep_empty)

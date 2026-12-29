@@ -119,7 +119,16 @@ pub(in crate::game) fn place_summoned(tag: &mut Tag, pos: [f64; 3]) {
 impl Game<'_> {
     // ---- entity data ---------------------------------------------------
 
-    /// `NbtPredicate.getEntityTagToCompare`: the entity as saved. An entity
+    /// `NbtPredicate.getEntityTagToCompare` uses `Entity.saveWithoutId`.
+    /// Omit the entity's type id but keep the ids in its passenger tree.
+    pub(in crate::game) fn entity_tag_to_compare(&mut self, t: Target) -> Option<Tag> {
+        let mut tag = self.command_target_nbt(t)?;
+        if let Tag::Compound(c) = &mut tag {
+            c.remove(&"id".into());
+        }
+        Some(tag)
+    }
+    /// The entity as saved, including its type id. An entity
     /// in another level is read in the level that holds it.
     pub(in crate::game) fn command_target_nbt(&mut self, t: Target) -> Option<Tag> {
         self.in_read_target_level(t, |g| {
@@ -1617,15 +1626,9 @@ impl Game<'_> {
     pub(in crate::game) fn data_of(&mut self, r: &DataRef) -> R<Tag> {
         match r {
             // EntityDataAccessor.getData: Entity.saveWithoutId.
-            DataRef::Entity(t) => {
-                let mut tag = self
-                    .command_target_nbt(*t)
-                    .ok_or_else(|| err("argument.entity.notfound.entity", &[]))?;
-                if let Tag::Compound(c) = &mut tag {
-                    c.remove(&"id".into());
-                }
-                Ok(tag)
-            }
+            DataRef::Entity(t) => self
+                .entity_tag_to_compare(*t)
+                .ok_or_else(|| err("argument.entity.notfound.entity", &[])),
             DataRef::Block(p) => self
                 .block_entity_nbt(*p)
                 .ok_or_else(|| err("commands.data.block.invalid", &[])),

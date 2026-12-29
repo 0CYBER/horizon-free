@@ -348,6 +348,74 @@ fn loot_kill_asks_with_a_non_living_source_and_with_none() {
     });
 }
 
+/// A copy on either side of an enchantment read sees the health at that point.
+#[test]
+#[ignore = "daily"]
+fn loot_kill_copies_the_health_at_each_read() {
+    use horizon_core::nbt::Tag;
+    use serde_json::json;
+
+    struct SetHealth;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for SetHealth {
+        fn enchanted_entity_loot(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut mod_api::EnchantedEntityLootEvent<'_>,
+        ) {
+            assert!(event.entity.set_health(host, 7.0));
+        }
+    }
+
+    let mods = vec![mod_api::ModEntry::new(
+        "enchanted-loot",
+        Box::new(SetHealth),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let copy = |key: &str| {
+                json!({
+                    "type":"minecraft:copy_custom_data", "source":"this",
+                    "ops":[{"source":"Health", "target":key, "op":"replace"}]
+                })
+            };
+            let table = json!({"pools":[{"rolls":1, "entries":[{
+                "type":"minecraft:item", "name":"minecraft:stick", "modifier":[
+                    copy("before"),
+                    {"type":"minecraft:enchanted_count_increase", "enchantment":"minecraft:looting", "count":1},
+                    copy("after")
+                ]
+            }]}]});
+            let mut items = game.items().clone();
+            items.set_loot_tables(Arc::new(
+                [("minecraft:entities/cow".to_owned(), table)]
+                    .into_iter()
+                    .collect(),
+            ));
+            game.server_items = Some(Arc::new(items));
+            game.set_allow_commands(true);
+            game.ui.registries.permission = 4;
+            game.next_entity = 1000;
+            let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+            let cow = Mob::new(game.next_entity, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            game.mobs.push(cow);
+            assert!(game.run_command("loot spawn 0 64 0 kill @e[type=minecraft:cow,limit=1]"));
+            assert_eq!(game.mobs.last().unwrap().health, 7.0);
+            let stack = &game.dropped.last().unwrap().stack;
+            let data = stack.custom_data().unwrap();
+            assert_eq!(
+                data.get(&"before".into()),
+                Some(&Tag::Float(10.0_f32.to_bits()))
+            );
+            assert_eq!(
+                data.get(&"after".into()),
+                Some(&Tag::Float(7.0_f32.to_bits()))
+            );
+        });
+    });
+}
+
 /// A draw the listener makes from the level's random during `/loot ... kill`
 /// stays made: the roll's sequence is its own, and the level random moves.
 #[test]
