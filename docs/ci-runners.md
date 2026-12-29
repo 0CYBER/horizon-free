@@ -278,7 +278,7 @@ gh workflow run parity-hosted.yml --ref <branch> -f harnesses="food light spawn_
 gh workflow run parity-hosted.yml --ref <branch> -f base=<commit>                       # what the branch's changes reach
 gh workflow run parity-hosted.yml --ref <branch> -f full=true                           # everything, as main's pushes
 gh workflow run parity-hosted.yml --ref main -f full=true                               # main's newest commit, for a Nightly
-python3 tools/parity_gate.py <full SHA>                                                 # whether a Nightly may take a commit
+python3 tools/parity_gate.py <full SHA>                                                 # whether a Nightly of a commit may be published
 ```
 
 ### The Nightly's gate
@@ -297,6 +297,9 @@ unreadable or unexpected is not green:
 
 A pull request can create artifacts, cache entries and statuses of any name, so none of those is read by its name alone.
 A push the spacing job ended is green but has no verdict, so it never counts.
+
+A Nightly may start building while the run is still going. Its `parity` job (`tools/parity_gate.py --wait`) asks the
+same questions once the run ends, before the release is signed.
 
 ### How it runs
 

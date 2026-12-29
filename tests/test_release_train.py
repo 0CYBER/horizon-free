@@ -477,7 +477,7 @@ class ReleaseTrainTests(unittest.TestCase):
 
     def test_a_game_release_needs_the_vanilla_harnesses_and_the_checks_at_one_commit(self):
         gate, green = train.parity_gate(), {"a", "b"}
-        with mock.patch.object(gate, "newest_green", lambda also: next((sha for sha in "cba" if also(sha)), None)), \
+        with mock.patch.object(gate, "newest_green", lambda also, going: next((sha for sha in "cba" if also(sha)), None)), \
                 mock.patch.object(train, "passed_on", lambda workflow, sha: workflow == "checks" and sha in green):
             self.assertEqual(train.green_main_head(parity=True), "b")
             green.clear()

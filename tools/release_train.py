@@ -696,14 +696,14 @@ def parity_gate():
     return gate
 
 
-def green_main_head(parity=False):
+def green_main_head(parity=False, going=False):
     """The newest commit on main whose checks passed: what an automatic release builds. With parity (game
     releases), the newest commit the vanilla harnesses passed on (tools/parity_gate.py) whose checks passed too. They
     don't run on every commit: one they skipped is covered by the next run. A later run that failed holds only the
     merges after that commit, which the green one doesn't contain (2026-11-02: no Nightly for 30 h while main had a
-    green commit)."""
+    green commit). With going, a commit whose harnesses still run counts too (nightly-build.yml's `parity` waits)."""
     if parity:
-        return parity_gate().newest_green(also=lambda sha: passed_on("checks", sha))
+        return parity_gate().newest_green(also=lambda sha: passed_on("checks", sha), going=going)
     # 50, not 10: a busy hour of merges cancels many runs, which pushes the last finished one out of a short window.
     runs = gh_json("run", "list", "--repo", REPO, "--workflow", "checks", "--branch", "main", "--event", "push",
                    "--limit", "50", "--json", "headSha,status,conclusion")

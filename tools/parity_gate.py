@@ -2,6 +2,7 @@
 """Whether the vanilla harnesses passed on a commit of main: what a Nightly and an SDK may be published from.
 
     python3 tools/parity_gate.py SHA         # exit 0 when they did, else 1, and why
+    python3 tools/parity_gate.py --wait SHA  # the same once its full run going on has ended (nightly-build.yml)
     python3 tools/parity_gate.py --catch-up  # start hosted parity's full run for main's head when it has none, and
                                              # the newest full run's checks again when they were cancelled
 
@@ -32,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import zipfile
 
 try:
@@ -53,11 +55,18 @@ MAX_VERDICT = 1 << 20
 # A push the spacing job ended is over in a minute or two, a full run never in ten.
 FULL_RUN_MINUTES = 10
 CHECKS_RERUNS = 2
+WAIT_SECONDS = 60
+WAIT_ANSWERS = 3
 PAGES = 5  # of 100 runs an event: several days of pushes
 
 
 class NotGreen(Exception):
     pass
+
+
+# An API or git call that failed, or an answer of another shape: unknown is not green.
+UNREADABLE = (SystemExit, subprocess.CalledProcessError, OSError, ValueError, LookupError, TypeError, AttributeError,
+              zipfile.BadZipFile)
 
 
 def require(condition, why):
@@ -171,7 +180,16 @@ def check_verdict(run, record, sha):
 
 
 def hosted(sha):
-    """(None, the verdict) when hosted parity's full run at exactly this commit is green, else (why it isn't, None)."""
+    """What `examined` says, where an answer that can't be read is not green either."""
+    try:
+        return examined(sha)
+    except UNREADABLE as error:
+        return f"hosted parity's run could not be read ({type(error).__name__})", None
+
+
+def examined(sha):
+    """(None, the verdict) when hosted parity's full run at exactly this commit is green, else (why it isn't, None).
+    Raises one of UNREADABLE when GitHub or git doesn't answer."""
     try:
         require(re.fullmatch(r"[0-9a-f]{40}", sha), "not a full commit SHA")
         repository = api("")["id"]
@@ -191,10 +209,6 @@ def hosted(sha):
         return "no finished full run of hosted parity on main at this commit", None
     except NotGreen as problem:
         return str(problem), None
-    # An API or git call that failed, or an answer of another shape: unknown is not green.
-    except (SystemExit, subprocess.CalledProcessError, OSError, ValueError, LookupError, TypeError, AttributeError,
-            zipfile.BadZipFile) as error:
-        return f"hosted parity's run could not be read ({type(error).__name__})", None
 
 
 def report(sha, record):
@@ -209,8 +223,8 @@ def report(sha, record):
             summary.write(f"**{line}**\n")
 
 
-def passed(sha):
-    problem, record = hosted(sha)
+def passed(sha, ask=hosted):
+    problem, record = ask(sha)
     if problem is None:
         report(sha, record)
         return True
@@ -231,16 +245,57 @@ def hosted_candidates():
             if ours(run, run["head_sha"], repository) and minutes(run) >= FULL_RUN_MINUTES}
 
 
-def newest_green(also=lambda sha: True):
+def going_on(run, failed_too=False):
+    """Whether a run of ours is a full run whose harnesses have started, with no job failed so far unless
+    `failed_too`. Only its verdict says it was full, so this takes any run of several shards: what is built on it still waits for `passed`."""
+    if run["status"] == "completed":
+        return False
+    jobs = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]
+    shards = [match for job in jobs if (match := SHARD.fullmatch(job["name"]))]
+    return any(int(match[2]) > 1 for match in shards) and (
+        failed_too or all(job["conclusion"] in (None, "success") for job in jobs))
+
+
+def under_way(sha, failed_too=False):
+    """Whether hosted parity's full run at exactly this commit is going on."""
+    repository = api("")["id"]
+    return any(ours(run, sha, repository) and going_on(run, failed_too) for run in runs_of_main(f"head_sha={sha}"))
+
+
+def wait(sha):
+    """Whether the harnesses, and still the checks, passed on a commit, once its run going on has ended. A call that
+    fails is made again until it answers (the job's timeout bounds it): hours of builds wait for this."""
+    refused = 0
+    while True:
+        try:
+            if under_way(sha, failed_too=True):  # a failed shard is no verdict yet
+                refused = 0
+            elif passed(sha, examined) and train.passed_on("checks", sha):
+                return True
+            else:
+                refused += 1
+        except UNREADABLE as error:
+            print(f"GitHub could not be asked ({type(error).__name__}): again in {WAIT_SECONDS} s", file=sys.stderr)
+        if refused == WAIT_ANSWERS:
+            return False
+        time.sleep(WAIT_SECONDS)
+
+
+def newest_green(also=lambda sha: True, going=False):
     """The newest commit of main the harnesses passed on, and that `also` accepts, or None. Newest by its place on
-    main, whenever its run ended, and none older than the published Nightly's: when that can't be read, this fails."""
+    main, whenever its run ended, and none older than the published Nightly's: when that can't be read, this fails.
+    With `going`, a commit whose full run is still going on counts too: the caller waits for it before publishing."""
+    # Listed first: a run that ends meanwhile is then in both lists, not in neither.
+    running = {run["head_sha"] for run in runs_of_main("status=in_progress")} if going else set()
     legacy = {run["headSha"] for run in train.gh_json(
         "run", "list", "--repo", train.REPO, "--workflow", "parity-main", "--branch", BRANCH, "--event", "push",
         "--status", "success", "--limit", "20", "--json", "headSha,status,conclusion")
         if run["status"] == "completed" and run["conclusion"] == "success"}
     proposed, last = hosted_candidates() | legacy, api("commits/refs/tags/nightly")["sha"]
     for sha in train.run("git", "rev-list", "--first-parent", f"origin/{BRANCH}").split():
-        if sha in proposed and also(sha):
+        if sha in proposed | running and also(sha):
+            if sha in running and under_way(sha):
+                return sha
             problem, record = hosted(sha)
             if problem is None:
                 report(sha, record)
@@ -297,13 +352,14 @@ def rerun_checks():
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: tools/parity_gate.py SHA | --catch-up")
+    waits = sys.argv[1:2] == ["--wait"]
+    if len(sys.argv) != 2 + waits:
+        sys.exit("usage: tools/parity_gate.py SHA | --wait SHA | --catch-up")
     if sys.argv[1] == "--catch-up":
         print(catch_up())
         print(rerun_checks())
         return 0
-    green = passed(sys.argv[1])
+    green = wait(sys.argv[2]) if waits else passed(sys.argv[1])
     print("green" if green else "not green")
     return 0 if green else 1
 

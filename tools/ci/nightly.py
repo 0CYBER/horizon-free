@@ -3,6 +3,7 @@
 
     nightly.py pick [--force]      which commit tonight's nightly builds: GitHub outputs and nightly-notes.md
     nightly.py rotate              renames the current `nightly` pre-release to nightly-<its date>, frees the tag
+    nightly.py not-superseded <sha>  fails when the published nightly is not an ancestor of <sha>
     nightly.py prune [--days 7]    deletes the nightly-<date> pre-releases and tags older than that, nothing else
     nightly.py prune-builds [--days 7]   deletes the nightly/build-<date>-<n> branches older than that, but the
                                    newest and any a published nightly points to (Ludovic, 2026-10-27)
@@ -19,7 +20,7 @@
 A nightly builds main plus the pull requests the trusted reviewers picked (the set: tools/ci/nightly_set.py), merged
 in their order and pushed as nightly/build-<date>-<n>; with no set, main alone. Main is its newest commit where
 this repository's checks and the vanilla harnesses passed (tools/parity_gate.py), as for a release
-(release_train.green_main_head), or NIGHTLY_BASE when the caller gives that commit. It is published as the
+(release_train.green_main_head), or still run the harnesses (nothing is published before they pass), or NIGHTLY_BASE when the caller gives that commit. It is published as the
 `nightly` pre-release; the previous one stays a week as nightly-<date>.
 On horizon-rust/horizon the Nightly is exactly main's commit (PR picks are refused), and the SDK built for that commit
 (`sdk-<sha>`, published first by nightly-build.yml) is its pair: its sdk.json goes into the Nightly's signed sums.
@@ -443,11 +444,13 @@ def require_sdk(sha: str) -> None:
 def green_base(repo: str, issue: str, base: str = "") -> Ref:
     """The main commit a nightly builds on: `base` or NIGHTLY_BASE, else main's newest commit where checks and
     the vanilla harnesses passed (what releases ship), so a merge that breaks main never reaches a nightly: it builds
-    on the commit before.
+    on the commit before. A real run here may also take one whose harnesses still run: nightly-build.yml's `parity`
+    waits for them before anything is signed or published.
     Only a dry run with NIGHTLY_OFF_MAIN (the `off_main` input) builds a base off main, from a dry-run/* branch
     ([`off_main_base`]); the input set with a base on main stops too, so the run's name never says "off main"
     wrongly."""
-    sha = base or os.environ.get("NIGHTLY_BASE", "").strip() or train.green_main_head(parity=True)
+    going = repo == "horizon-rust/horizon" and os.environ.get("DRY_RUN") != "true"
+    sha = base or os.environ.get("NIGHTLY_BASE", "").strip() or train.green_main_head(parity=True, going=going)
     if not sha:
         stop(repo, issue, "the build stopped: no recent commit of main passed both checks and the "
                           "vanilla harnesses, so none is green to build on. The next build after they pass takes it.")
@@ -510,8 +513,10 @@ def pick(force: bool) -> None:
         if not dry_run and os.environ.get("NIGHTLY_BASE", "").strip():
             if not train.passed_on("checks", main.sha):
                 stop(repo, issue, f"the build stopped: checks have not passed on main at {main.sha}.")
-            if not train.parity_gate().passed(main.sha):
-                stop(repo, issue, f"the build stopped: the vanilla harnesses have not passed on main at {main.sha}.")
+            gate = train.parity_gate()
+            if not gate.under_way(main.sha) and not gate.passed(main.sha):
+                stop(repo, issue, "the build stopped: the vanilla harnesses have neither passed nor are running on "
+                                  f"main at {main.sha}.")
         return build_set(main, [], [], today, force, dry_run)
     if spec := os.environ.get("NIGHTLY_PRS", "").strip():  # a dry run's own set; the saved one stays
         return build_set(main, requested(spec, ns.lookup(repo)), [], today, force, dry_run)
@@ -654,6 +659,17 @@ def prune_builds(days: int) -> None:
           f"nightlies' and the last {days} days')")
 
 
+def not_superseded(sha: str) -> None:
+    """A run started again days later must not put its older commit over a newer Nightly."""
+    published = remote_refs("refs/tags/nightly").get("nightly")
+    if not published or published == sha:
+        return
+    status = gh("api", f"repos/{os.environ['GITHUB_REPOSITORY']}/compare/{published}...{sha}", "--jq", ".status")
+    if status != "ahead":
+        raise SystemExit(f"Nightly publication refused: {sha[:9]} is {status or 'not comparable'} to the published "
+                         f"Nightly's {published[:9]}. Start a new `nightly build` instead of running this one again.")
+
+
 def keep_source(sha: str, today: str) -> None:
     """Tags the published nightly's commit for good (source_tag); a rerun of the same build finds it there."""
     tag = source_tag(today, sha)
@@ -673,6 +689,7 @@ def main() -> None:
     sub.add_parser("pick").add_argument("--force", action="store_true")
     sub.add_parser("rotate")
     sub.add_parser("require-sdk").add_argument("sha")
+    sub.add_parser("not-superseded").add_argument("sha")
     sub.add_parser("sdk-intel").add_argument("sha")
     sub.add_parser("sdk-optional-legs").add_argument("sha")
     sub.add_parser("sdk-archives")
@@ -695,6 +712,8 @@ def main() -> None:
         pick(args.force)
     elif args.cmd == "require-sdk":
         require_sdk(args.sha)
+    elif args.cmd == "not-superseded":
+        not_superseded(args.sha)
     elif args.cmd == "sdk-intel":
         print("true" if sdk_has_intel(args.sha) else "false")
     elif args.cmd == "sdk-optional-legs":

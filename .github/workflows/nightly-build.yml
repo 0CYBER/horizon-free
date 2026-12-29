@@ -4,8 +4,8 @@ run-name: nightly build${{ (github.event_name == 'workflow_dispatch' && (inputs.
 # train decides (release.yml, with the commit as `base`), once a night, and when a trusted
 # reviewer asks (`/nightly 2640 2642`, nightly-command.yml), it builds main plus the pull requests the reviewers
 # picked, merged in order (tools/ci/nightly_set.py), or main alone with none picked. Main is its newest commit where
-# checks and the vanilla harnesses passed (or the `base` input), as for a release, and no Nightly is published while a
-# release-blocker is open. It publishes the result as the `nightly` pre-release, which every launcher and
+# checks passed and the vanilla harnesses passed or still run (or the `base` input). No release is signed or published
+# before the harnesses pass (`parity`), nor while a release-blocker is open. It publishes the result as the `nightly` pre-release, which every launcher and
 # `horizon-server update` install. The previous nightly stays a week as nightly-<date>.
 #
 # Why the signing key never meets the pull requests' code:
@@ -59,7 +59,7 @@ on:
         type: string
         default: ''
       base:
-        description: The commit of main to build on (default main's newest with green checks and vanilla harnesses)
+        description: The commit of main to build on (default main's newest with green checks, and vanilla harnesses green or running)
         type: string
         default: ''
       off_main:
@@ -170,8 +170,32 @@ jobs:
       commit: ${{ needs.pick.outputs.sha }}
       dry_run: ${{ needs.pick.outputs.dry_run == 'true' }}
 
+  # The builds start while hosted parity's full run of the commit is still going (45 min, run 52173713216). Everything
+  # that signs a release or publishes waits here for it, so a red run costs the builds and publishes nothing. When it is run
+  # again and passes, "Re-run failed jobs" here publishes these builds. sdk-publish asks once more by itself.
+  parity:
+    needs: pick
+    if: needs.pick.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the gate reads the harnesses of the commit's own tree
+          persist-credentials: false
+      - name: The vanilla harnesses passed on the commit
+        # A dry run publishes nothing. Another repository's Nightly can be a merge, which no run of main tested.
+        if: needs.pick.outputs.dry_run != 'true' && github.repository == 'horizon-rust/horizon'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.pick.outputs.sha }}
+        run: python3 tools/parity_gate.py --wait "$SHA"
+
   sdk-publish:
-    needs: [pick, build, sdk]
+    needs: [pick, parity, build, sdk]
     if: needs.sdk.outputs.needed == 'true'
     permissions:
       contents: write
@@ -188,9 +212,9 @@ jobs:
       RELEASE_SIGNING_KEY_NEXT: ${{ needs.pick.outputs.dry_run != 'true' && secrets.RELEASE_SIGNING_KEY_NEXT || '' }}
 
   sdk-index:
-    needs: [pick, sdk, sdk-publish]
+    needs: [pick, parity, sdk, sdk-publish]
     if: >-
-      always() && needs.pick.outputs.build == 'true' && needs.sdk.result == 'success' &&
+      always() && needs.pick.outputs.build == 'true' && needs.sdk.result == 'success' && needs.parity.result == 'success' &&
       (needs.sdk-publish.result == 'success' || needs.sdk-publish.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -225,7 +249,7 @@ jobs:
           retention-days: 3
 
   sign:
-    needs: [pick, build, sdk-index]
+    needs: [pick, parity, build, sdk-index]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The key's only job: main's sign_release.sh hashes the archives and signs with the runner's OpenSSL.
@@ -426,6 +450,12 @@ jobs:
             [[ "$DRY_RUN" == true ]] || { echo "::error::Nothing published"; exit 1; }
             echo "::warning::A real run would publish nothing"
           fi
+      - name: A run started again never replaces a newer Nightly
+        if: github.run_attempt != '1' && needs.pick.outputs.dry_run != 'true' && github.repository == 'horizon-rust/horizon'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.pick.outputs.sha }}
+        run: python3 tools/ci/nightly.py not-superseded "$SHA"
       - name: Publish as the `nightly` pre-release
         if: needs.pick.outputs.dry_run != 'true'
         env:
@@ -488,7 +518,7 @@ jobs:
 
   answer:
     # Tells the thread that asked for this build how it ended. A conflict `pick` already explained there.
-    needs: [pick, build, sdk, sdk-publish, sdk-index, sign, publish]
+    needs: [pick, parity, build, sdk, sdk-publish, sdk-index, sign, publish]
     if: always() && inputs.issue != '' && needs.pick.result == 'success'
     # One comment, no checkout and no secret: one of our small runners (label horizon-light, docs/ci-runners.md).
     runs-on: ${{ vars.SELF_HOSTED_CI != 'off' && fromJSON('["self-hosted", "linux", "horizon-light"]') || 'blacksmith-2vcpu-ubuntu-2404' }}
@@ -502,6 +532,7 @@ jobs:
           ISSUE: ${{ inputs.issue }}
           BUILD: ${{ needs.pick.outputs.build }}
           PUBLISHED: ${{ needs.publish.result }}
+          PARITY: ${{ needs.parity.result }}
           DRY_RUN: ${{ needs.pick.outputs.dry_run }}
           NAME: Nightly ${{ needs.pick.outputs.date }} · ${{ needs.pick.outputs.short }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -512,6 +543,8 @@ jobs:
             text="the dry run built and signed $NAME; nothing was published. $RUN"
           elif [[ "$PUBLISHED" == success ]]; then
             text="published $NAME: https://github.com/$GITHUB_REPOSITORY/releases/tag/nightly. Launchers install it at their next check."
+          elif [[ "$PARITY" == failure ]]; then
+            text="the vanilla harnesses did not pass on ${NAME##* }, nothing was published: $RUN"
           else
             text="the build failed, nothing was published: $RUN"
           fi
@@ -521,7 +554,7 @@ jobs:
     # A dry run's own nightly/dry-run-<run id>-<attempt> branch goes when the run ends, failed or cancelled too: that
     # exact name, which `pick` reports right after pushing it, and only if it carries this run's id. Never in a real
     # run, and never a pattern.
-    needs: [pick, build, sdk, sdk-publish, sdk-index, sign, mod-baseline, mod-list, mod-compatibility, publish, answer]
+    needs: [pick, parity, build, sdk, sdk-publish, sdk-index, sign, mod-baseline, mod-list, mod-compatibility, publish, answer]
     if: always() && needs.pick.outputs.dry_run == 'true' && needs.pick.outputs.pushed != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
