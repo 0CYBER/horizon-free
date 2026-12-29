@@ -98,6 +98,8 @@ pub struct Report {
     pub unreadable: BTreeMap<String, String>,
     pub recipes_upgraded: usize,
     pub loot_tables_upgraded: usize,
+    /// Global loot modifiers whose `conditions` list became one `condition`.
+    pub loot_modifiers_upgraded: usize,
     /// Advancements whose criteria were rewritten ([`upgrade_advancement`]).
     pub advancements_upgraded: usize,
     /// Damage types' death message types and effects that are not vanilla's
@@ -1699,6 +1701,25 @@ pub fn carry(
                     if table != before {
                         report.loot_tables_upgraded += 1;
                         bytes = serde_json::to_vec_pretty(&table).unwrap_or(bytes);
+                    }
+                }
+            } else if rel.starts_with("loot_modifiers/")
+                && name.starts_with("data/")
+                && name.ends_with(".json")
+            {
+                // A global loot modifier's `conditions` list is one `condition` in 26.3's
+                // NeoForge, and the game refuses a file with the list. A mod's own type stays
+                // as it was, and so does a malformed file, for the game to refuse.
+                if let Ok(mut modifier) = serde_json::from_slice::<Value>(&bytes)
+                    && modifier["type"] == "neoforge:add_table"
+                    && modifier["conditions"].is_array()
+                {
+                    let before = modifier.clone();
+                    upgrade_loot(&mut modifier);
+                    renamed_ids(&mut modifier);
+                    if modifier != before {
+                        report.loot_modifiers_upgraded += 1;
+                        bytes = serde_json::to_vec_pretty(&modifier).unwrap_or(bytes);
                     }
                 }
             } else if rel.starts_with("predicate/")
@@ -5013,6 +5034,65 @@ mod tests {
         assert!(carried(Some(
             json!({"namespaces": ["example"], "blocks": {}, "items": {}})
         )));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 26.3's NeoForge has one `condition` in a global loot modifier, where 1.21.1 had a
+    /// `conditions` list, and the game leaves a file with the list out.
+    #[test]
+    fn loot_modifiers_get_one_condition() {
+        let dir = temp_dir("loot-modifiers");
+        let jar = dir.join("example.jar");
+        let one = br#"{"type": "neoforge:add_table", "table": "example:seeds", "conditions": [
+            {"condition": "neoforge:loot_table_id", "loot_table_id": "minecraft:blocks/short_grass"}]}"#;
+        let two = br#"{"type": "neoforge:add_table", "table": "example:seeds", "conditions": [
+            {"condition": "neoforge:loot_table_id", "loot_table_id": "minecraft:blocks/short_grass"},
+            {"condition": "minecraft:random_chance", "chance": 0.5}]}"#;
+        // A mod's own type is read by its own code: it stays as it was.
+        let custom = br#"{"type": "example:swap", "conditions": [
+            {"condition": "minecraft:random_chance", "chance": 0.5}]}"#;
+        // `conditions` that is no list: the game must see it and refuse the file. Without the
+        // key the table would be added to every other table.
+        let malformed = br#"{"type": "neoforge:add_table", "table": "example:seeds", "conditions":
+            {"condition": "neoforge:loot_table_id", "loot_table_id": "minecraft:blocks/short_grass"}}"#;
+        let files: [(&str, &[u8]); 4] = [
+            ("data/example/loot_modifiers/one.json", one),
+            ("data/example/loot_modifiers/two.json", two),
+            ("data/example/loot_modifiers/custom.json", custom),
+            ("data/example/loot_modifiers/malformed.json", malformed),
+        ];
+        write_jar(&jar, &files);
+        let info = crate::jar::JarInfo {
+            mod_id: "example".into(),
+            ..Default::default()
+        };
+        let pack = Pack {
+            loaded: &|_| true,
+            mods: &|_| false,
+        };
+        let out = dir.join("out");
+        let report = carry(&jar, &info, &out, None, &|_| true, &pack, &BTreeMap::new()).unwrap();
+        let read = |name: &str| -> Value {
+            let file = out.join("carry/data/example/loot_modifiers").join(name);
+            serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+        };
+        let grass = json!({"type": "neoforge:loot_table_id",
+            "loot_table_id": "minecraft:blocks/short_grass"});
+        assert_eq!(
+            read("one.json"),
+            json!({"type": "neoforge:add_table", "condition": grass, "table": "example:seeds"})
+        );
+        let chance = json!({"type": "minecraft:random_chance", "chance": 0.5});
+        assert_eq!(
+            read("two.json"),
+            json!({"type": "neoforge:add_table", "table": "example:seeds",
+                "condition": {"type": "minecraft:all_of", "terms": [grass, chance]}})
+        );
+        for (name, unchanged) in [("custom.json", &custom[..]), ("malformed.json", malformed)] {
+            let as_it_was: Value = serde_json::from_slice(unchanged).unwrap();
+            assert_eq!(read(name), as_it_was, "{name}");
+        }
+        assert_eq!(report.loot_modifiers_upgraded, 2);
         fs::remove_dir_all(&dir).unwrap();
     }
 
