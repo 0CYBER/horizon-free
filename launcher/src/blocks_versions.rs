@@ -311,108 +311,31 @@ impl Launcher {
             Load::Ready(r) => r,
         };
         // A hundred releases: only the rows near the screen are drawn.
-        enum BlocksRow {
-            Build {
-                index: usize,
-                outdated: bool,
-            },
-            Group {
-                minecraft: String,
-                builds: Vec<usize>,
-                outdated: bool,
-            },
-            Others,
-        }
-        let (rows, hidden_earlier): (Vec<BlocksRow>, bool) =
-            match horizon_launcher::version_groups::groups(releases) {
-                Some(groups) => {
-                    let (groups, hidden) = horizon_launcher::version_groups::filter_for_versions(
-                        groups,
-                        self.settings.show_outdated_versions,
-                        |i| self.keep_version_row(&releases[i].tag),
-                    );
-                    let mut rows = vec![BlocksRow::Group {
-                        minecraft: groups.current.minecraft,
-                        builds: groups.current.builds,
-                        outdated: false,
-                    }];
-                    rows.extend(groups.earlier.into_iter().map(|group| BlocksRow::Group {
-                        minecraft: group.minecraft,
-                        builds: group.builds,
-                        outdated: true,
-                    }));
-                    if !groups.unknown.is_empty() {
-                        rows.push(BlocksRow::Others);
-                        rows.extend(groups.unknown.into_iter().map(|index| BlocksRow::Build {
-                            index,
-                            outdated: true,
-                        }));
-                    }
-                    (rows, hidden)
-                }
-                None => (
-                    (0..releases.len())
-                        .map(|index| BlocksRow::Build {
-                            index,
-                            outdated: false,
-                        })
-                        .collect(),
-                    false,
-                ),
-            };
-        let keep = |row: usize| {
-            let check = |i: usize| {
-                let tag = &releases[i].tag;
-                self.installing.as_ref().is_some_and(|(t, _)| t == tag)
-                    || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
-                    || self.confirm_remove.as_ref() == Some(tag)
-                    || self.removing.contains(tag)
-            };
-            match &rows[row] {
-                BlocksRow::Build { index, .. } => check(*index),
-                BlocksRow::Group { builds, .. } => builds.iter().copied().any(check),
-                BlocksRow::Others => false,
-            }
-        };
+        use glass_versions::Row;
+        let (rows, hidden_earlier) = self.version_rows(releases);
         let list = self.long_list.clone().column(
             &self.content_scroll.handle,
             rows.len(),
             10.,
-            keep,
+            |row| self.busy_version_row(releases, &rows[row]),
             |row| match &rows[row] {
-                BlocksRow::Build { index, outdated } => self
+                Row::Build {
+                    index, outdated, ..
+                } => self
                     .blocks_release_row(&releases[*index], *outdated, false, &on_disk, cx)
                     .into_any_element(),
-                BlocksRow::Group {
+                Row::Group {
                     minecraft,
                     builds,
                     outdated,
                 } => {
-                    let has_error = builds.iter().any(|&i| {
-                        self.install_error
-                            .as_ref()
-                            .is_some_and(|(t, _)| t == &releases[i].tag)
-                    });
-                    let open = self
-                        .versions_open
-                        .get(minecraft)
-                        .copied()
-                        .unwrap_or(!*outdated || has_error);
-                    let newest = &releases[builds[0]];
-                    let any_installed = builds
-                        .iter()
-                        .any(|&i| self.installed.contains(&releases[i].tag));
-                    let any_in_use = builds.iter().any(|&i| {
-                        self.selected().map(String::as_str) == Some(releases[i].tag.as_str())
-                    });
-                    let subtitle = format!(
-                        "{} · {}",
-                        trf(
-                            "Last updated {date}",
-                            &[("date", &glass_versions::published(&newest.date, ""))],
-                        ),
-                        glass_versions::build_count_label(builds.len()),
-                    );
+                    let glass_versions::GroupHead {
+                        open,
+                        any_installed,
+                        any_in_use,
+                        subtitle,
+                        ..
+                    } = self.version_group(releases, minecraft, builds, *outdated);
                     let status_badge = if *outdated {
                         div()
                             .flex()
@@ -548,7 +471,7 @@ impl Launcher {
                         })
                         .into_any_element()
                 }
-                BlocksRow::Others => div()
+                Row::Others => div()
                     .mt(px(12.))
                     .child(caps(tr("Other builds")).text_color(t.muted))
                     .into_any_element(),

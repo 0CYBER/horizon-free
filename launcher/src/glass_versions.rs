@@ -169,13 +169,13 @@ fn nightly_card_text(release: &Release, same_day: bool) -> Option<(String, Strin
 }
 
 /// Metadata shown on a Minecraft version group header.
-struct GroupHead<'a> {
+pub(super) struct GroupHead<'a> {
     minecraft: &'a str,
-    newest: &'a Release,
-    build_count: usize,
     outdated: bool,
-    any_installed: bool,
-    any_in_use: bool,
+    pub(super) subtitle: String,
+    pub(super) open: bool,
+    pub(super) any_installed: bool,
+    pub(super) any_in_use: bool,
 }
 
 /// Flags controlling badges on a glass version card.
@@ -185,7 +185,7 @@ struct CardBadges {
     outdated: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Row {
+pub(super) enum Row {
     /// A build's own card; `latest` on the newest, `older` over the first of the rest.
     Build {
         index: usize,
@@ -205,11 +205,11 @@ enum Row {
 
 impl Row {
     /// The releases the row shows.
-    fn releases(&self) -> Vec<usize> {
+    fn releases(&self) -> &[usize] {
         match self {
-            Row::Build { index, .. } => vec![*index],
-            Row::Group { builds, .. } => builds.clone(),
-            Row::Others => Vec::new(),
+            Row::Build { index, .. } => std::slice::from_ref(index),
+            Row::Group { builds, .. } => builds,
+            Row::Others => &[],
         }
     }
 }
@@ -226,23 +226,16 @@ fn version_rows(
     show_outdated: bool,
     keep_build: impl FnMut(usize) -> bool,
 ) -> (Vec<Row>, bool) {
-    let builds = |indexes: &[usize], first_latest: bool, outdated: bool| {
-        indexes
-            .iter()
-            .enumerate()
-            .map(move |(k, &index)| Row::Build {
-                index,
-                latest: first_latest && k == 0,
-                older: first_latest && k == 1,
-                outdated,
-            })
-            .collect::<Vec<_>>()
-    };
     let Some(groups) = horizon_launcher::version_groups::groups(releases) else {
-        return (
-            builds(&(0..releases.len()).collect::<Vec<_>>(), true, false),
-            false,
-        );
+        let rows = (0..releases.len())
+            .map(|index| Row::Build {
+                index,
+                latest: index == 0,
+                older: index == 1,
+                outdated: false,
+            })
+            .collect();
+        return (rows, false);
     };
     let (groups, hidden_earlier) =
         horizon_launcher::version_groups::filter_for_versions(groups, show_outdated, keep_build);
@@ -258,12 +251,71 @@ fn version_rows(
     }));
     if !groups.unknown.is_empty() {
         rows.push(Row::Others);
-        rows.extend(builds(&groups.unknown, false, true));
+        rows.extend(groups.unknown.into_iter().map(|index| Row::Build {
+            index,
+            latest: false,
+            older: false,
+            outdated: true,
+        }));
     }
     (rows, hidden_earlier)
 }
 
 impl Launcher {
+    pub(super) fn version_rows(&self, releases: &[Release]) -> (Vec<Row>, bool) {
+        version_rows(releases, self.settings.show_outdated_versions, |i| {
+            self.keep_version_row(&releases[i].tag)
+        })
+    }
+
+    pub(super) fn busy_version_row(&self, releases: &[Release], row: &Row) -> bool {
+        row.releases().iter().any(|&i| {
+            let tag = &releases[i].tag;
+            self.installing.as_ref().is_some_and(|(t, _)| t == tag)
+                || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
+                || self.confirm_remove.as_ref() == Some(tag)
+                || self.removing.contains(tag)
+        })
+    }
+
+    /// Current builds and actionable errors open by default until explicitly folded.
+    pub(super) fn version_group<'a>(
+        &self,
+        releases: &[Release],
+        minecraft: &'a str,
+        builds: &[usize],
+        outdated: bool,
+    ) -> GroupHead<'a> {
+        let selected = self.selected();
+        let tags = || builds.iter().map(|&i| &releases[i].tag);
+        let open = self
+            .versions_open
+            .get(minecraft)
+            .copied()
+            .unwrap_or_else(|| {
+                !outdated
+                    || self
+                        .install_error
+                        .as_ref()
+                        .is_some_and(|(tag, _)| tags().any(|t| t == tag))
+            });
+        GroupHead {
+            minecraft,
+            outdated,
+            open,
+            any_installed: tags().any(|tag| self.installed.contains(tag)),
+            any_in_use: tags().any(|tag| Some(tag) == selected),
+            subtitle: format!(
+                "{} · {}",
+                trf(
+                    "Last updated {date}",
+                    &[("date", &published(&releases[builds[0]].date, ""))]
+                ),
+                build_count_label(builds.len())
+            ),
+        }
+    }
+
     /// Version `tag` as the Versions page titles it ("Nov 11 update", with its time when another
     /// update came out the same day, [`horizon_launcher::nightly::same_day_time`]), for any screen
     /// that names it; the tag itself otherwise.
@@ -477,24 +529,12 @@ impl Launcher {
             }
             Load::Ready(r) => r,
         };
-        let (rows, hidden_earlier) =
-            version_rows(releases, self.settings.show_outdated_versions, |i| {
-                self.keep_version_row(&releases[i].tag)
-            });
-        let keep = |row: usize| {
-            rows[row].releases().iter().any(|&i| {
-                let tag = &releases[i].tag;
-                self.installing.as_ref().is_some_and(|(t, _)| t == tag)
-                    || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
-                    || self.confirm_remove.as_ref() == Some(tag)
-                    || self.removing.contains(tag)
-            })
-        };
+        let (rows, hidden_earlier) = self.version_rows(releases);
         let list = self.long_list.clone().column(
             &self.content_scroll.handle,
             rows.len(),
             10.,
-            keep,
+            |row| self.busy_version_row(releases, &rows[row]),
             |row| match &rows[row] {
                 Row::Build {
                     index,
@@ -514,35 +554,10 @@ impl Launcher {
                     builds,
                     outdated,
                 } => {
-                    // Current Minecraft version starts expanded; earlier versions start collapsed
-                    // with their amber/red border and Outdated · Unsupported badge in the header,
-                    // revealing the full warning banner and builds when expanded. Groups with an
-                    // actionable error open by default until explicitly folded.
-                    let has_error = builds.iter().any(|&i| {
-                        self.install_error
-                            .as_ref()
-                            .is_some_and(|(t, _)| t == &releases[i].tag)
-                    });
-                    let open = self
-                        .versions_open
-                        .get(minecraft)
-                        .copied()
-                        .unwrap_or(!*outdated || has_error);
-                    let any_installed = builds
-                        .iter()
-                        .any(|&i| self.installed.contains(&releases[i].tag));
-                    let any_in_use = builds.iter().any(|&i| {
-                        self.selected().map(String::as_str) == Some(releases[i].tag.as_str())
-                    });
+                    let head = self.version_group(releases, minecraft, builds, *outdated);
+                    let open = head.open;
                     let toggle = self.glass_version_head(
-                        &GroupHead {
-                            minecraft,
-                            newest: &releases[builds[0]],
-                            build_count: builds.len(),
-                            outdated: *outdated,
-                            any_installed,
-                            any_in_use,
-                        },
+                        head,
                         ui::icon("arrow-down-01", 20., ui::white(ink::NOTE))
                             .with_transformation(gpui::Transformation::rotate(gpui::radians(
                                 if open { std::f32::consts::PI } else { 0. },
@@ -629,17 +644,8 @@ impl Launcher {
         })
     }
 
-    /// A Minecraft version panel's head: "Minecraft 26.4" with its support and install badges,
-    /// when `newest` (its newest build) came out, its build count, and `right`.
-    fn glass_version_head(&self, head: &GroupHead<'_>, right: AnyElement) -> Div {
-        let subtitle = format!(
-            "{} · {}",
-            trf(
-                "Last updated {date}",
-                &[("date", &published(&head.newest.date, ""))],
-            ),
-            build_count_label(head.build_count),
-        );
+    /// A Minecraft version panel's title, badges and disclosure arrow.
+    fn glass_version_head(&self, head: GroupHead<'_>, right: AnyElement) -> Div {
         div()
             .flex()
             .items_center()
@@ -674,7 +680,8 @@ impl Launcher {
                             }),
                     )
                     .child(
-                        ui::tabular(ui::text(14., FontWeight::NORMAL, ink::BODY)).child(subtitle),
+                        ui::tabular(ui::text(14., FontWeight::NORMAL, ink::BODY))
+                            .child(head.subtitle),
                     ),
             )
             .child(div().flex().flex_none().child(right))
