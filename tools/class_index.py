@@ -59,14 +59,16 @@ class ClassFile:
         self.lambda_hashes = {}
         self.lambda_refs = None
         self.parse()
+        if self.offset != len(data):
+            raise ValueError(f"Trailing data after class {self.name}")
 
     def u(self, size):
-        value = int.from_bytes(self.data[self.offset:self.offset + size], "big")
-        self.offset += size
-        return value
+        return int.from_bytes(self.raw(size), "big")
 
     def raw(self, size):
         value = self.data[self.offset:self.offset + size]
+        if len(value) != size:
+            raise ValueError(f"Truncated class file at byte {self.offset}")
         self.offset += size
         return value
 

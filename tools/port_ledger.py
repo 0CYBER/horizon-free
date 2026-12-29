@@ -678,8 +678,8 @@ def parse_class_bytes(item):
         from . import class_index
     try:
         cf = class_index.ClassFile(data)
-    except Exception:
-        return None
+    except Exception as error:
+        raise ValueError(f"{name}.class: {error}") from error
     acc = cf.access
     kind = ("@interface" if acc & 0x2000 else "interface" if acc & 0x200 else "enum" if acc & 0x4000
             else "record" if cf.super == "java/lang/Record" else "class")
@@ -1397,7 +1397,11 @@ def link(sources, jars, jobs):
         for jar in jars:
             entries = [e for e in jar_entries(jar) if e[0] not in seen]
             seen.update(e[0] for e in entries)
-            classes += [c for c in each(parse_class_bytes, 64)(entries) if c]
+            # A partial inventory would replace the ledger and be cached for the whole set of jars.
+            try:
+                classes.extend(each(parse_class_bytes, 64)(entries))
+            except ValueError as error:
+                sys.exit(f"Could not index {jar}: {error}")
         return [classes]
 
     bc_classes = parsed("jar", [jars] if jars else [], lambda jars: tuple(map(file_digest, jars)), read_jars)

@@ -43,6 +43,36 @@ def class_bytes(name: str, parent: str, fields: tuple[str, ...] = (), methods: t
 
 
 class PortLedgerJarOnlyTests(unittest.TestCase):
+    def test_truncated_class_cannot_replace_the_ledger_even_on_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jar, out = root / "game.jar", root / "output"
+            env = dict(os.environ, PORT_LEDGER_ROOT=str(root), PORT_LEDGER_OUT=str(out))
+
+            def build():
+                return subprocess.run([sys.executable, str(SCRIPT), "build", "--jobs", "1", "--jar", str(jar)],
+                                      cwd=root, env=env, capture_output=True, text=True, timeout=30)
+
+            def write_jar(second):
+                with zipfile.ZipFile(jar, "w") as archive:
+                    archive.writestr("net/minecraft/First.class", class_bytes(
+                        "net/minecraft/First", "java/lang/Object", methods=("tick",)))
+                    archive.writestr("net/minecraft/Second.class", second)
+
+            data = class_bytes("net/minecraft/Second", "java/lang/Object", methods=("run",))
+            write_jar(data)
+            done = build()
+            self.assertEqual(done.returncode, 0, done.stderr)
+            ledger = out / "ledger.json"
+            complete = ledger.read_bytes()
+            self.assertIn("net/minecraft/Second#run", json.loads(complete)["methods"])
+            write_jar(data[:-1])
+            for _ in range(2):
+                done = build()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("net/minecraft/Second.class", done.stderr)
+                self.assertEqual(ledger.read_bytes(), complete)
+
     def test_default_build_inventories_the_lab_imported_jars(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -116,6 +116,15 @@ GREET = {"greet": ("()Ljava/lang/String;", [("ldc", "hi"), ("ifnull", 2), (1,), 
 
 
 class ClassIndexTests(unittest.TestCase):
+    def test_class_entry_must_have_exact_length(self):
+        data = class_file({"tick": ("()V", [(177,)])}, string_constant="ok")
+        self.assertIn("tick()V", class_index.ClassFile(data).index()["methods"])
+        for length in range(len(data)):
+            with self.subTest(length=length), self.assertRaises(ValueError):
+                class_index.ClassFile(data[:length]).index()
+        with self.assertRaises(ValueError):
+            class_index.ClassFile(data + b"\x00").index()
+
     def test_cli_preserves_modified_utf8_constants(self):
         fixtures = {
             "Ascii": (b"plain", "plain"),
