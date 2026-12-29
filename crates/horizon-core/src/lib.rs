@@ -42,6 +42,7 @@ pub mod release;
 pub mod room;
 pub mod run;
 pub mod settings_file;
+pub mod snbt_text;
 pub mod storage;
 pub mod text;
 pub mod ticker_seq;

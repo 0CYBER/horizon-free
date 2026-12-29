@@ -1,11 +1,11 @@
 //! `StringTagVisitor` (compact SNBT, `Tag.toString`) and Java's number
 //! formatting, below the text-component layer so that the protocol can hash
 //! a tag's string form.
-use horizon_core::java_number::{double_to_string, float_to_string};
-use horizon_core::nbt::{JavaString, Tag};
+use crate::java_number::{double_to_string, float_to_string};
+use crate::nbt::{JavaString, Tag};
 use std::fmt::Write as _;
 
-/// `SnbtGrammar.escapeControlCharacters`: the named escapes, and for any
+/// `StringTag.escapeControlCharacters`: the named escapes, and for any
 /// other character below a space, `x` plus two uppercase hex digits.
 fn escape_control(c: char) -> Option<String> {
     Some(match c {
@@ -127,7 +127,7 @@ fn unquoted_key(key: &JavaString) -> bool {
         _ => true,
     }
 }
-pub fn string_of(t: &horizon_core::nbt::JavaString) -> String {
+pub fn string_of(t: &JavaString) -> String {
     t.to_string_lossy()
 }
 
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn control_characters_escape_named_or_as_hex() {
-        // `SnbtGrammar.escapeControlCharacters`: b/t/n/f/r by name, any
+        // `StringTag.escapeControlCharacters`: b/t/n/f/r by name, any
         // other character below a space as `\x` plus two uppercase hex
         // digits (`HexFormat.of().withUpperCase()`).
         assert_eq!(

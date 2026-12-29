@@ -1473,7 +1473,8 @@ pub use diag::{largest_parts, path_at};
 #[path = "nbt_snbt.rs"]
 mod snbt;
 pub use snbt::{
-    SnbtError, parse_snbt, parse_snbt_argument, parse_snbt_utf16, snbt_suggestions, snbt_whitespace,
+    SnbtError, parse_snbt, parse_snbt_argument, parse_snbt_fully, parse_snbt_utf16,
+    snbt_suggestions, snbt_whitespace,
 };
 
 /// A tag as its network NBT bytes (`write_network`), the form it crosses to a wasm mod in; a

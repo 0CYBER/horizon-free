@@ -1,0 +1,3 @@
+ids = ["fn:parse_snbt", "fn:to_snbt", "type:SnbtError", "handle:SnbtError::cursor", "handle:SnbtError::key", "handle:SnbtError::args"]
+why = "A mod could read and print an item stack as SNBT, but it needed a host and could not read a general tag from a config file or command."
+migrate = "Additive. Use mod_api::parse_snbt(text) for one complete value and mod_api::to_snbt(&tag) for compact text. On error, cursor() gives the UTF-8 byte offset and key() and args() supply the diagnostic."

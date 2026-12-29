@@ -51,6 +51,28 @@ reproduce the profile. The read does not extend `strict_math`'s supported operat
 or promise universal HotSpot equality. Native reads allocate nothing; wasm uses the
 ordinary generated four-byte enum response and import machinery.
 
+## SNBT text
+
+Use `mod_api::parse_snbt` and `mod_api::to_snbt` to read and write a tag without a host.
+For example, a mod can read a config value before it has a world.
+
+```rust
+use mod_api::{Tag, parse_snbt, to_snbt};
+
+let data = parse_snbt("{weight:3s,slots:[I;0,2]}").unwrap();
+assert_eq!(data.get("weight"), Some(&Tag::Short(3)));
+assert_eq!(to_snbt(&data), "{slots:[I;0,2],weight:3s}");
+```
+
+The reader accepts one value with surrounding whitespace. A scalar, a list or a
+typed array can be the root too. On failure, `error.cursor()` gives the byte
+offset in the original UTF-8 input. `error.key()` and `error.args()` give the
+translation key and its arguments. Lists, compounds and built-in calls share a
+limit of 512 nested levels.
+
+The writer uses the game's compact `Tag.toString` format. Use network NBT when
+you need to preserve values such as NaN payloads that SNBT cannot express.
+
 ## Network NBT
 
 `Tag::to_network_bytes()` writes the engine's nameless network root, preserving
