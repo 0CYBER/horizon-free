@@ -25,7 +25,26 @@
 //! UVs were scaled down to fit (`lod::mesh::MAX_PIECES`) -- is kept as its four
 //! vertices, exactly as `mesher::packed` keeps one.
 
+use std::cell::RefCell;
+
 use crate::mesher::{TerrainVertex, packed};
+
+// Each worker keeps only temporary records. The packed slots travel with the mesh.
+struct Scratch {
+    records: Vec<Option<[u32; 6]>>,
+    picks: Vec<Option<[u32; 3]>>,
+    indirect: Vec<[u32; 6]>,
+}
+
+thread_local! {
+    static SCRATCH: RefCell<Scratch> = const {
+        RefCell::new(Scratch {
+            records: Vec::new(),
+            picks: Vec::new(),
+            indirect: Vec::new(),
+        })
+    };
+}
 
 /// Word 5's bit of a quad kept as four vertices; word 0 is then the slots from
 /// the record to its first vertex. The same bit `mesher::packed` uses, so the
@@ -300,7 +319,7 @@ pub fn lay_out(mesh: &mut crate::mesher::SectionMesh) {
         return;
     }
     let quads = mesh.solid.len() / 4;
-    mesh.packed = layout(&mesh.solid);
+    layout_into(&mesh.solid, &mut mesh.packed);
     mesh.packed_far = !mesh.packed.is_empty();
     mesh.narrow = mesh.packed_far && far_narrowing() && narrow(&mut mesh.packed, quads);
 }
@@ -392,8 +411,16 @@ pub fn narrow(layout: &mut Vec<[u32; 6]>, quads: usize) -> bool {
     if quads == 0 || layout.len() < quads {
         return false;
     }
-    let mut picks: Vec<Option<[u32; 3]>> = Vec::with_capacity(quads);
-    let mut indirect: Vec<[u32; 6]> = Vec::new();
+    SCRATCH.with_borrow_mut(|scratch| narrow_with(layout, quads, scratch))
+}
+
+fn narrow_with(layout: &mut Vec<[u32; 6]>, quads: usize, scratch: &mut Scratch) -> bool {
+    let Scratch {
+        picks, indirect, ..
+    } = scratch;
+    picks.clear();
+    picks.reserve(quads);
+    indirect.clear();
     for &w in &layout[..quads] {
         let p = pack_narrow_record(w);
         if p.is_none() {
@@ -442,7 +469,7 @@ pub fn narrow(layout: &mut Vec<[u32; 6]>, quads: usize) -> bool {
         words[3 * i..3 * i + 3].copy_from_slice(&rec);
     }
     words[3 * quads..6 * wide].fill(0);
-    layout[wide..wide + indirect.len()].copy_from_slice(&indirect);
+    layout[wide..wide + indirect.len()].copy_from_slice(indirect);
     layout[wide + indirect.len()..moved].fill([0; 6]);
     layout.copy_within(tail.., moved);
     layout.truncate(len);
@@ -490,9 +517,18 @@ pub fn wide_record(layout: &[[u32; 6]], q: usize) -> ([u32; 6], usize) {
 /// then the vertices of the quads no record fits. Empty where that would not
 /// be smaller than the vertices.
 pub fn layout(solid: &[TerrainVertex]) -> Vec<[u32; 6]> {
+    let mut out = Vec::new();
+    layout_into(solid, &mut out);
+    out
+}
+
+fn layout_into(solid: &[TerrainVertex], out: &mut Vec<[u32; 6]>) {
     let quads = solid.as_chunks::<4>().0;
-    let records: Vec<Option<[u32; 6]>> = quads.iter().map(pack).collect();
-    packed::place(&records, quads)
+    SCRATCH.with_borrow_mut(|scratch| {
+        scratch.records.clear();
+        scratch.records.extend(quads.iter().map(pack));
+        packed::place_into(&scratch.records, quads, out);
+    });
 }
 
 #[cfg(test)]
