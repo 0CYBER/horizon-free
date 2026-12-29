@@ -42,15 +42,6 @@ impl Sort {
             Sort::Updated => "updated",
         }
     }
-    /// CurseForge's `sortField` (`ModsSearchSortField`).
-    pub fn curseforge(self) -> u8 {
-        match self {
-            Sort::Relevance | Sort::Follows => 2,
-            Sort::Downloads => 6,
-            Sort::Newest => 11,
-            Sort::Updated => 3,
-        }
-    }
 }
 
 /// Where a project runs.

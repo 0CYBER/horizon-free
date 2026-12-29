@@ -256,7 +256,7 @@ Modrinth asks.
 
 CurseForge search and downloads through the mod browser are unavailable. The Mods page does not offer CurseForge;
 `browser::sources()` registers Modrinth and Horizon's registry, and `--source curseforge` reports it unavailable.
-Source IDs and the existing implementation remain for recognition of installed entries. A mod manifest can still pin a CurseForge file address; when needed, the launcher fetches that jar from the pinned address during installation or launch, checking its hash.
+The launcher still recognizes installed CurseForge entries by their source ID and validates their listing links. A mod manifest can still pin a CurseForge file address; when needed, the launcher fetches that jar from the pinned address during installation or launch, checking its hash.
 
 A local CurseForge modpack zip or installed instance can still be imported. Jars come from the player's
 installed instance or, when the same file is available by hash, Modrinth. A jar only CurseForge serves

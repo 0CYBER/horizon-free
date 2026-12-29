@@ -3,7 +3,6 @@ use super::{
     details::{self, Dependency, DependencyKind},
     FileRef, Kind, Project, Query, SearchPage, Source, SourceId, Version, GAME,
 };
-pub(super) use horizon_modrinth::encode;
 use serde_json::Value;
 use std::collections::HashMap;
 

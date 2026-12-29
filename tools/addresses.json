@@ -50,7 +50,6 @@
     "crates/horizon-server/src/service.rs github.com",
     "launcher/src/backend.rs api.github.com",
     "launcher/src/backend.rs playhorizon.dev",
-    "launcher/src/browser/curseforge.rs api.curseforge.com",
     "launcher/src/browser/download.rs cdn.modrinth.com",
     "launcher/src/browser/download.rs edge.forgecdn.net",
     "launcher/src/browser/download.rs github.com",

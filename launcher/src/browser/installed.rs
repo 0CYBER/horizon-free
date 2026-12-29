@@ -71,7 +71,7 @@ impl Entry {
             ),
             SourceId::Horizon => (super::horizon::SITE, &[]),
             SourceId::CurseForge => (
-                super::curseforge::SITE,
+                horizon_addresses::CURSEFORGE,
                 &[
                     "minecraft/mc-mods",
                     "minecraft/modpacks",
