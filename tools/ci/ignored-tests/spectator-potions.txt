@@ -1,3 +1,6 @@
-# Splash and lingering potions skip spectators (#20818) (rows: PACKAGE TEST TARGET daily REASON).
+# Splash and lingering potions, including a change to spectator while freezing.
+horizon-client game::potions::spectator_potion_tests::a_freezing_splash_starts_to_thaw_on_its_last_tick lib daily resources
+horizon-client game::potions::spectator_potion_tests::a_freezing_splash_thaws_while_spectating lib daily resources
 horizon-client game::potions::spectator_potion_tests::a_lingering_cloud_skips_spectators lib daily resources
 horizon-client game::potions::spectator_potion_tests::a_splash_potion_skips_spectators_and_dying_players lib daily resources
+horizon-client game::potions::spectator_potion_tests::freeze_damage_precedes_a_due_food_heal lib daily resources

@@ -110,3 +110,94 @@ fn a_lingering_cloud_skips_spectators() {
         "the cloud doses the same player in survival"
     );
 }
+
+/// A splash at a server player's feet, scaled to 180 ticks so it reaches the
+/// full 140 ticks of frost before it expires. The player is clear of snow.
+fn with_freezing_guest(test: impl FnOnce(&mut Game<'_>)) {
+    use crate::game::native_item_places::tests::{guest, open_to_lan};
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        open_to_lan(game);
+        game.streaming
+            .insert_remote(&mut game.world, horizon_client::chunk::Chunk::empty(0, 0));
+        let mut player = guest(1);
+        player.position = [8.5, 64.0, 8.5];
+        player.loaded = true;
+        player.load_timeout = 0;
+        game.lan.as_mut().unwrap().hub.guests.push(player);
+        let mut potion =
+            ItemStack::new("minecraft:splash_potion", 1).with_potion("minecraft:freezing");
+        potion.data_mut().set_other(
+            "minecraft:potion_duration_scale",
+            Some(Tag::Float(0.2_f32.to_bits())),
+        );
+        game.splash(
+            &potion,
+            Vec3::new(8.5, 64.0, 8.5),
+            None,
+            None,
+            0,
+            &PotionOwner::default(),
+            true,
+            Vec3::ZERO,
+        );
+        test(game);
+    });
+}
+
+/// Remaining effect duration and the frozen count the HUD receives.
+fn frost_after(game: &mut Game<'_>, ticks: u32) -> (Option<i32>, i32) {
+    for _ in 0..ticks {
+        game.guest_server_tick(1);
+    }
+    let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+    (
+        guest.effects.get("freezing").map(|effect| effect.duration),
+        guest.motion.as_ref().unwrap().ticks_frozen,
+    )
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_freezing_splash_starts_to_thaw_on_its_last_tick() {
+    with_freezing_guest(|game| {
+        assert_eq!(frost_after(game, 179), (Some(1), 140));
+        // LivingEntity.baseTick removes the effect before aiStep tests for it.
+        assert_eq!(frost_after(game, 1), (None, 138));
+        assert_eq!(frost_after(game, 68), (None, 2));
+        assert_eq!(frost_after(game, 1), (None, 0));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_freezing_splash_thaws_while_spectating() {
+    with_freezing_guest(|game| {
+        assert_eq!(frost_after(game, 10), (Some(170), 10));
+        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.change_game_mode(GameMode::Spectator.id());
+        });
+        // LivingEntity.canFreeze is false even with the effect still active.
+        assert_eq!(frost_after(game, 1), (Some(169), 8));
+        assert_eq!(frost_after(game, 4), (Some(165), 0));
+        assert_eq!(frost_after(game, 165), (None, 0));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn freeze_damage_precedes_a_due_food_heal() {
+    with_freezing_guest(|game| {
+        game.world.health_rules.difficulty = horizon_world::food::Difficulty::Normal;
+        game.world.health_rules.natural_regeneration = true;
+        // The first damage pulse after reaching full frost is tick 160.
+        assert_eq!(frost_after(game, 159), (Some(21), 140));
+        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.health = 1.0;
+            g.food = 20;
+            g.saturation = 6.0;
+            g.motion.as_mut().unwrap().health.food.timer = 9;
+        });
+        game.guest_server_tick(1);
+        assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].health, 0.0);
+    });
+}

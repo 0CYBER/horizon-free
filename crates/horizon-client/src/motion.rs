@@ -2259,17 +2259,23 @@ impl MotionWorld<'_, '_, '_> {
     /// snow's FREEZE, then `LivingEntity.aiStep`'s freezing and its damage.
     /// Its client moves it, using the movement speed this server sends.
     pub fn server_block_damage(&mut self, from: Vec3) -> Result<()> {
+        self.server_block_contacts(from)?;
+        self.server_freezing()
+    }
+
+    /// The block pass alone for a server player whose `LivingEntity.tickEffects`
+    /// and travel still have to run before `LivingEntity.aiStep` checks freezing.
+    pub fn server_block_contacts(&mut self, from: Vec3) -> Result<()> {
         self.player.old_position = from;
         // Entity.baseTick
         self.player.was_in_powder_snow = self.player.in_powder_snow;
         self.player.in_powder_snow = false;
-        self.effects_from_blocks(BlockPass::ServerDamage)?;
-        self.server_freezing()
+        self.effects_from_blocks(BlockPass::ServerDamage)
     }
 
     /// `LivingEntity.aiStep`'s ServerLevel-only freezing step, after block
     /// contact. Both the frozen count and the speed modifier are synced.
-    fn server_freezing(&mut self) -> Result<()> {
+    pub fn server_freezing(&mut self) -> Result<()> {
         if !self.player.can_freeze()
             || (!self.player.in_powder_snow && !self.player.status.freezing)
         {

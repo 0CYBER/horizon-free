@@ -121,6 +121,37 @@ impl Game<'_> {
         );
     }
 
+    /// `LivingEntity.aiStep` checks freezing after travel, when `tickEffects`
+    /// has already removed an expiring effect. Spectators skip travel here,
+    /// but `LivingEntity.canFreeze` makes them thaw even with the effect.
+    fn guest_travel_and_freezing(&mut self, mod_boxes: &[horizon_core::geometry::Aabb]) {
+        let Some(player) = self.player.as_mut() else {
+            return;
+        };
+        let mut w = MotionWorld {
+            entities: mod_boxes,
+            player,
+            scene: &mut self.world,
+            assets: &self.pack.assets,
+            collision_binding: self.collision,
+            resources: self.motion,
+            health: &self.health_resources,
+            tag_items: Some(world_items!(self)),
+            loop_context: &self.loop_context,
+            damage_hooks: &self.damage_hooks,
+            block_registries: Some(&self.pack.block_registries),
+        };
+        if !w.player.spectator {
+            let _ = w.server_travel();
+        }
+        let _ = w.server_freezing();
+        // LivingEntity.tick, after aiStep: spectators already advanced
+        // their post-impulse grace in `server_impulse::spectator_tick`.
+        if !w.player.spectator {
+            w.player.impulse.tick_grace_time();
+        }
+    }
+
     /// The guest's body on the server each tick: ServerPlayer.tick's damage
     /// clock and Entity.baseTick's fluid phase (burning), then for each move
     /// ServerPlayer.doCheckFallDamage (the fall distance grows while they go
@@ -188,6 +219,7 @@ impl Game<'_> {
                 if !loaded {
                     return;
                 }
+                game.guest_travel_and_freezing(&[]);
                 let rules = game.world.health_rules;
                 let Some(player) = game.player.as_mut() else {
                     return;
@@ -425,7 +457,7 @@ impl Game<'_> {
             w.player.freeze_immune = freeze_immune;
             w.player.burn_from_stepping_immune = burn_immune;
             w.player.breathes_under_water = breathes_under_water;
-            let _ = w.server_block_damage(start);
+            let _ = w.server_block_contacts(start);
             let _ = w.update_soul_speed_block();
             let mut w = if !w.player.client_side
                 && !w.player.health.dead_or_dying()
@@ -551,6 +583,17 @@ impl Game<'_> {
                 return (Vec::new(), None);
             };
             let _ = player.peaceful_regeneration(&game.loop_context, rules);
+            // The movement was the server copy's before this tick (`handleMovePlayer`): what a
+            // damage hook has written since comes after it.
+            if !player.health.velocity_written {
+                player.carry_client_movement(tick_movement);
+            }
+            game.guest_travel_and_freezing(&mod_boxes);
+            // ServerPlayer.doTick runs FoodData.tick after LivingEntity.aiStep.
+            // A due food heal cannot rescue a guest killed by freezing this tick.
+            let Some(player) = game.player.as_mut() else {
+                return (events, None);
+            };
             let _ = player.food_tick(
                 &game.loop_context,
                 crate::game::entity::damage_level_of!(game),
@@ -558,29 +601,6 @@ impl Game<'_> {
                 rules,
             );
             events.append(&mut player.events);
-            // The movement was the server copy's before this tick (`handleMovePlayer`): what a
-            // damage hook has written since comes after it.
-            if !player.health.velocity_written {
-                player.carry_client_movement(tick_movement);
-            }
-            let _ = MotionWorld {
-                entities: &mod_boxes,
-                player,
-                scene: &mut game.world,
-                assets: &game.pack.assets,
-                collision_binding: game.collision,
-                resources: game.motion,
-                health: &game.health_resources,
-                tag_items: Some(world_items!(game)),
-                loop_context: &game.loop_context,
-                damage_hooks: &game.damage_hooks,
-                block_registries: Some(&game.pack.block_registries),
-            }
-            .server_travel();
-            // LivingEntity.tick, after aiStep: the post-impulse grace counts
-            // down, so a wind charge spares the moved-wrongly check and the
-            // impulse reset for 40 ticks, not for good.
-            player.impulse.tick_grace_time();
             // The food tick and the travel above run after this tick's
             // shoulder poll: a starvation or wall hurt recorded the removal
             // on the body for this drain, the same tick it landed in.

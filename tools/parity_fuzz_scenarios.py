@@ -348,7 +348,20 @@ def freeze(rng, seed):
             steps.append({'k': 'block', 'at': pos, 'block': 'powder_snow' if tick == start else 'air', 'setup': True})
     # Zero frozen ticks are omitted. A final health read also distinguishes a missing entity.
     steps.append({'k': 'read_entity', 'n': 0, 'path': 'Health', 'subject': f'{kind} health'})
-    return {'family': 'freeze', 'seed': seed, 'steps': steps}
+    scenario = {'family': 'freeze', 'seed': seed, 'steps': steps}
+    if seed % 4 == 0:
+        # Keep the player clear of the snow. Compare the effect's remaining duration
+        # alongside frost so expiring or dropping the effect cannot mimic a thaw.
+        scenario['player_at'] = [3.5, 0, 3.5]
+        steps.append({'k': 'cmd', 'cmd': '/effect give @s minecraft:freezing 10 0 true', 'at': [], 'setup': True})
+        for label, ticks in [('survival', 10), ('spectator first', 1), ('spectator thawed', 4)]:
+            if label == 'spectator first':
+                steps.append({'k': 'cmd', 'cmd': '/gamemode spectator @s', 'at': [], 'setup': True})
+            steps.append({'k': 'tick', 'n': ticks})
+            for path in ('TicksFrozen', 'active_effects[{id:"minecraft:freezing"}].duration'):
+                steps.append({'k': 'read_player', 'path': path, 'subject': f'player {label}'})
+        steps.append({'k': 'cmd', 'cmd': '/effect clear @s minecraft:freezing', 'at': []})
+    return scenario
 
 
 def ride(rng, seed):
