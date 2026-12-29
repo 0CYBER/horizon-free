@@ -1408,10 +1408,10 @@ fn build_overlay_uncached(
         &mut hidden,
         // A sheet edited in place shows through its link; the sprites cut from it don't.
         &mut |file, name| match file {
-            Some((Some(path), _, _)) => dependencies.file(path),
+            Some((Some(path), _, _)) => dependencies.sheet(path),
             // In a zip, whose bytes the cache checks already.
             Some(_) => {}
-            None => dependencies.file(&vanilla.join(name)),
+            None => dependencies.sheet(&vanilla.join(name)),
         },
     );
     merged.extend(cut);
@@ -3382,16 +3382,17 @@ mod tests {
         // So is one that appears in a vanilla folder the overlay only links.
         let late = out.join("assets/m/textures/item/late.png");
         assert!(!late.exists());
-        let sheet = encode_png(&(1, 2, vec![0, 255, 0, 255, 0, 0, 255, 255])).unwrap();
-        write(
-            vanilla.join("assets/minecraft/textures/item/new_sheet.png"),
-            &sheet,
-        );
-        build_overlay(&vanilla, &packs, &out).unwrap();
-        assert_eq!(
-            crate::hud::decode_bytes(&fs::read(late).unwrap()).ok(),
-            Some((1, 1, vec![0, 0, 255, 255]))
-        );
+        let source = vanilla.join("assets/minecraft/textures/item/new_sheet.png");
+        // On the second build the same vanilla sheet supplies different pixels.
+        for bottom in [[0, 0, 255, 255], [255, 0, 0, 255]] {
+            let rgba = [[0, 255, 0, 255], bottom].concat();
+            write(source.clone(), &encode_png(&(1, 2, rgba)).unwrap());
+            build_overlay(&vanilla, &packs, &out).unwrap();
+            assert_eq!(
+                crate::hud::decode_bytes(&fs::read(&late).unwrap()).ok(),
+                Some((1, 1, bottom.to_vec()))
+            );
+        }
         let _ = fs::remove_dir_all(base);
     }
     #[test]

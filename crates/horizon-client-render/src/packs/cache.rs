@@ -15,11 +15,19 @@ use std::{collections::BTreeSet, fs, io, path::Path, path::PathBuf};
 // Version 7 stacks blockstate files (every pack's definition, bottom first).
 // Version 8 left an atlas `single` source's renamed sprite without its texture file (#14485).
 // Version 9 left an atlas `unstitch` source's sprites without theirs (#29896).
-const VERSION: u32 = 10;
+// Version 10 could reuse sprites cut from a sheet edited within one filesystem tick.
+const VERSION: u32 = 11;
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum Dependency {
+    File,
+    Directory,
+    Sheet,
+}
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Dependencies {
-    entries: Vec<(PathBuf, bool, String)>,
+    entries: Vec<(PathBuf, Dependency, String)>,
     #[serde(skip)]
     failed: bool,
     #[serde(skip)]
@@ -29,25 +37,28 @@ pub(super) struct Dependencies {
     vanilla: PathBuf,
 }
 impl Dependencies {
-    fn record(&mut self, path: &Path, directory: bool) {
+    fn record(&mut self, path: &Path, kind: Dependency) {
         if !self.tracking {
             return;
         }
-        match dependency_signature(path, directory, &self.vanilla) {
-            Ok(signature) => self.entries.push((path.into(), directory, signature)),
+        match dependency_signature(path, kind, &self.vanilla) {
+            Ok(signature) => self.entries.push((path.into(), kind, signature)),
             Err(_) => self.failed = true,
         }
     }
     pub(super) fn file(&mut self, path: &Path) {
-        self.record(path, false);
+        self.record(path, Dependency::File);
     }
     pub(super) fn directory(&mut self, path: &Path) {
-        self.record(path, true);
+        self.record(path, Dependency::Directory);
+    }
+    pub(super) fn sheet(&mut self, path: &Path) {
+        self.record(path, Dependency::Sheet);
     }
     fn valid(&self) -> bool {
         !self.failed
-            && self.entries.iter().all(|(path, directory, signature)| {
-                dependency_signature(path, *directory, &self.vanilla).is_ok_and(|s| s == *signature)
+            && self.entries.iter().all(|(path, kind, signature)| {
+                dependency_signature(path, *kind, &self.vanilla).is_ok_and(|s| s == *signature)
             })
     }
 }
@@ -137,18 +148,21 @@ fn entries(path: &Path) -> io::Result<Vec<PathBuf>> {
     entries.sort();
     Ok(entries)
 }
-fn dependency_signature(path: &Path, directory: bool, vanilla: &Path) -> io::Result<String> {
+fn dependency_signature(path: &Path, kind: Dependency, vanilla: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
     let read = !(path.starts_with(vanilla) || absolute(path).is_ok_and(|p| p.starts_with(vanilla)));
-    match fs::metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => field(&mut hash, b"missing"),
-        Err(e) => return Err(e),
-        Ok(meta) if directory && meta.is_dir() => {
+    match (kind, fs::metadata(path)) {
+        (_, Err(e)) if e.kind() == io::ErrorKind::NotFound => field(&mut hash, b"missing"),
+        (_, Err(e)) => return Err(e),
+        (Dependency::Directory, Ok(meta)) if meta.is_dir() => {
             field(&mut hash, b"directory");
             stamp(&mut hash, path, read)?;
         }
-        Ok(_) if directory => field(&mut hash, b"not-directory"),
-        Ok(_) => stamp(&mut hash, path, read)?,
+        (Dependency::Directory, Ok(_)) => field(&mut hash, b"not-directory"),
+        // A cut sprite keeps the old pixels even if the linked sheet has changed.
+        // Equal-size edits can share every timestamp. Read only the sheets here.
+        (Dependency::Sheet, Ok(meta)) if meta.is_file() => content(&mut hash, path)?,
+        (_, Ok(_)) => stamp(&mut hash, path, read)?,
     }
     Ok(finish(hash))
 }
