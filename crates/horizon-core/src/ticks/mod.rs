@@ -605,19 +605,16 @@ impl LevelTicks {
         let chunks = &mut self.chunks;
         let compare = |a: DueChunk, b: DueChunk| a.order.cmp(&b.order);
         self.deadlines.visit(|key, deadline| {
-            if *deadline > game_time {
+            // A chunk outside simulation distance can stay overdue for many
+            // ticks. Check eligibility before looking up its queue.
+            if *deadline > game_time || !can_tick(ChunkPos::unpack(key)) {
                 return false;
             }
-            let Some(head) = chunks.get(&key).and_then(ChunkTicks::peek) else {
-                return true;
-            };
-            if head.trigger_tick > game_time {
-                *deadline = head.trigger_tick;
-                return false;
-            }
-            if !can_tick(ChunkPos::unpack(key)) {
-                return false;
-            }
+            // LevelTicks keeps each indexed deadline in sync with its head.
+            let head = chunks[&key]
+                .peek()
+                .expect("deadline without a scheduled tick");
+            debug_assert_eq!(*deadline, head.trigger_tick);
             containers.push(DueChunk::new(key, head), compare);
             true
         });
@@ -743,6 +740,11 @@ impl LevelTicks {
         for (key, again) in replaced {
             if let Some(chunk) = self.chunks.get_mut(&key) {
                 chunk.remove_if(|tick| again.contains(&tick.key()));
+                // The removed replacement may have been the head, with the
+                // restored tick due later than the next tick still queued.
+                if let Some(head) = chunk.peek() {
+                    self.deadlines.put(key, head.trigger_tick);
+                }
             }
         }
         while let Some(tick) = self.to_run.pop_front() {
@@ -1295,6 +1297,25 @@ mod tests {
         assert_eq!(level.next_tick().unwrap(), Some(unreached));
         assert_eq!(level.next_tick().unwrap(), None);
         level.finish_tick().unwrap();
+    }
+    #[test]
+    fn stopping_a_pass_does_not_leave_a_replacements_earlier_deadline() {
+        let mut level = level();
+        let original = tick(0, 0, 10, 0, 0);
+        let other = tick(0, 1, 5, 0, 1);
+        level.schedule(original);
+        level.begin_tick(10, 10, |_| true).unwrap();
+        level.schedule(tick(0, 0, 1, 0, 2));
+        level.schedule(other);
+        level.stop_tick().unwrap();
+
+        let mut ran = Vec::new();
+        for time in [1, 5, 10] {
+            level
+                .tick(time, 10, |_| true, |_, t| ran.push((time, t)))
+                .unwrap();
+        }
+        assert_eq!(ran, [(5, other), (10, original)]);
     }
     #[test]
     fn a_stopped_pass_keeps_duplicate_ticks_and_drops_a_removed_chunks() {

@@ -305,14 +305,19 @@ fn faded(code: u32, local: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> bool {
     // Sixty-fourths of the fade: 1 to 63 fading in, 65 to 128 fading out.
     let step = (code - 1u) % 129u;
     let out = step >= 64u;
-    let progress = f32(select(step, step - 64u, out)) / 64.0;
+    // The fade spans half the timeline. In 1/1024 units of visibility,
+    // each step advances 32 units and the cell's start offset is exact.
+    let progress = select(step, step - 64u, out) * 32u;
     let size = exp2(f32(max((code - 1u) / 129u, 4u)));
     let cell = bitcast<vec2<u32>>(vec2<i32>(floor(local.xz / size)));
     var h = cell.x * 73856093u ^ cell.y * 19349663u;
     h = (h ^ (h >> 13u)) * 0x5bd1e995u;
-    let start = f32((h ^ (h >> 15u)) & 1023u) / 2048.0;
-    let ramp = clamp((progress - start) * 2.0, 0.0, 1.0);
-    let shown = select(ramp, 1.0 - ramp, out);
+    let start = (h ^ (h >> 15u)) & 1023u;
+    let ramp = i32(progress) - i32(start);
+    let shown = select(ramp, 1024 - ramp, out);
+    // Bayer thresholds are 32, 96, ..., 992. Outside this transition
+    // the whole cell agrees, even without clamping shown to [0, 1024].
+    if shown <= 32 || shown > 992 { return shown <= 32; }
     let n = abs(cross(dx, dy));
     var plane = local.xy;
     if n.x >= n.y && n.x >= n.z {
@@ -328,7 +333,7 @@ fn faded(code: u32, local: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> bool {
     // Adreno's Vulkan compiler, build 0676.41, fails to link).
     let rows = select(0x6e4ca280u, 0x5d7f91b3u, p.y >= 2u);
     let bayer = (rows >> (((p.y & 1u) * 4u + p.x) * 4u)) & 0xfu;
-    return (f32(bayer) + 0.5) / 16.0 >= shown;
+    return i32(bayer * 64u + 32u) >= shown;
 }
 // A fading tile or section is drawn a hair toward the camera (depth is
 // reversed: nearer is larger), the newer the more, so it wins where it draws

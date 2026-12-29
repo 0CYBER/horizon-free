@@ -22,8 +22,8 @@ const INV_BAND: f64 = 1.0 / BAND;
 const GROUP_SHIFT: u32 = 62;
 /// Largest band index whose squared-distance bounds stay exact integers in `f64`.
 const MAX_CACHED_BAND: u64 = 1 << 20;
-/// Maximum `(group, band, page)` bucket count handled by O(N) counting sort.
-const MAX_COUNTING_BUCKETS: usize = 4096;
+/// At most 256 KiB of counters for dense bands, even at world-scale LOD distances.
+const MAX_COUNTING_BUCKETS: usize = 1 << 16;
 
 /// One section's draws: `start..start + len` of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,37 +144,39 @@ impl PageRuns {
     /// (in distance order); returns the runs at their new places.
     pub fn regroup(
         &mut self,
-        draws: &mut [[u32; 5]],
-        pages: &mut [(u32, Option<u32>)],
+        draws: &mut Vec<[u32; 5]>,
+        pages: &mut Vec<(u32, Option<u32>)>,
         base: usize,
     ) -> &[Run] {
         // Group and page: one of each needs no reordering.
         if !self.mixed_gp {
             return &self.runs;
         }
-        // Stable O(N) counting sort over (group, band, page) when the bucket
-        // space is compact (every real frame), keeping runs nearest first
-        // within each bucket without per-frame heap allocation.
+        // Count the nearby (group, band, page) buckets. A few very distant
+        // LOD tiles can stretch the band range by orders of magnitude. Give
+        // each group one overflow bucket and sort only those distant runs.
         let groups = usize::from(self.max_group) + 1;
-        let bands = self.max_band as usize + 1;
-        let pages_count = self.max_page as usize + 1;
-        let num_buckets = if self.max_band < 1024 && self.max_page < 1024 {
-            groups
-                .checked_mul(bands)
-                .and_then(|v| v.checked_mul(pages_count))
-        } else {
-            None
-        };
-        if let Some(num_buckets) = num_buckets
-            && num_buckets <= MAX_COUNTING_BUCKETS
-        {
+        let budget = self.runs.len().clamp(4096, MAX_COUNTING_BUCKETS) / groups;
+        if (self.max_page as usize) < budget && self.max_band < 1 << 30 {
+            let pages_count = self.max_page as usize + 1;
+            let bands = (self.max_band as usize + 1).min(budget / pages_count);
+            let overflow = bands * pages_count;
+            let stride = overflow + 1;
+            let bucket = |r: &Run| {
+                let group = (r.key >> GROUP_SHIFT) as usize;
+                let band = ((r.key >> 32) & 0x3fff_ffff) as usize;
+                let page = r.key as u32 as usize;
+                let index = if band < bands {
+                    band * pages_count + page
+                } else {
+                    overflow
+                };
+                group * stride + index
+            };
             self.counts.clear();
-            self.counts.resize(num_buckets, 0);
+            self.counts.resize(groups * stride, 0);
             for r in &self.runs {
-                let g = (r.key >> GROUP_SHIFT) as usize;
-                let b = ((r.key >> 32) & 0x3fff_ffff) as usize;
-                let p = r.key as u32 as usize;
-                self.counts[(g * bands + b) * pages_count + p] += 1;
+                self.counts[bucket(r)] += 1;
             }
             let mut sum = 0u32;
             for count in &mut self.counts {
@@ -189,17 +191,21 @@ impl PageRuns {
                 self.sorted_runs.truncate(n_runs);
             }
             for &r in &self.runs {
-                let g = (r.key >> GROUP_SHIFT) as usize;
-                let b = ((r.key >> 32) & 0x3fff_ffff) as usize;
-                let p = r.key as u32 as usize;
-                let bucket = (g * bands + b) * pages_count + p;
-                let dst = self.counts[bucket] as usize;
-                self.counts[bucket] = (dst + 1) as u32;
-                self.sorted_runs[dst] = r;
+                let dst = &mut self.counts[bucket(&r)];
+                self.sorted_runs[*dst as usize] = r;
+                *dst += 1;
             }
             std::mem::swap(&mut self.runs, &mut self.sorted_runs);
+            // The cursors now point one past each bucket's last run.
+            if self.max_band as usize >= bands {
+                for group in self.counts.chunks_exact(stride) {
+                    let end = group[overflow] as usize;
+                    let start = group[overflow - 1] as usize;
+                    self.runs[start..end].sort_by_key(|r| r.key);
+                }
+            }
         } else {
-            // Stable fallback for synthetic inputs with sparse bands or pages.
+            // Sparse page IDs or a distance wider than the key's band field.
             self.runs.sort_by_key(|r| r.key);
         }
         self.scratch_draws.clear();
@@ -220,8 +226,16 @@ impl PageRuns {
             }
         }
         let n = self.scratch_draws.len();
-        draws[base..base + n].copy_from_slice(&self.scratch_draws);
-        pages[base..base + n].copy_from_slice(&self.scratch_pages);
+        // Both solid phases own their entire lists. Keep the previous buffers
+        // for next frame's scratch instead of copying every draw back.
+        if base == 0 && n == draws.len() && n == pages.len() {
+            std::mem::swap(draws, &mut self.scratch_draws);
+            std::mem::swap(pages, &mut self.scratch_pages);
+        } else {
+            // Shadow runs share the list with draws that must stay in place.
+            draws[base..base + n].copy_from_slice(&self.scratch_draws);
+            pages[base..base + n].copy_from_slice(&self.scratch_pages);
+        }
         &self.runs
     }
 }
@@ -320,6 +334,34 @@ mod tests {
     }
 
     #[test]
+    fn distant_tiles_stay_in_their_pass_and_keep_page_and_tie_order() {
+        let mut grouped = PageRuns::default();
+        let (mut draws, mut pages) = (Vec::new(), Vec::new());
+        for (group, distance, page) in [
+            (1, 900_000.0, 0),
+            (0, 800_000.0, 1),
+            (0, 800_000.0, 0),
+            (1, 10.0, 1),
+            (0, 700_000.0, 1),
+            (1, 600_000.0, 1),
+            (0, 800_000.0, 0),
+            (0, 20.0, 0),
+        ] {
+            let i = draws.len();
+            grouped.push_in(group, bits(distance), page, i, 1, [i as u32, 0, 0]);
+            draws.push([i as u32; 5]);
+            pages.push((page, None));
+        }
+        let runs = grouped.regroup(&mut draws, &mut pages, 0);
+        for (i, id) in [7, 4, 2, 6, 1, 3, 5, 0].into_iter().enumerate() {
+            assert_eq!(
+                (runs[i].start, runs[i].tag[0], draws[i][0]),
+                (i as u32, id, id)
+            );
+        }
+    }
+
+    #[test]
     fn one_page_and_an_offset_list() {
         let (mut grouped, mut draws, mut pages) = list(&[(10.0, 3, 2), (90.0, 3, 1)]);
         let before = draws.clone();
@@ -338,7 +380,7 @@ mod tests {
         // Empty runs are left out.
         grouped.clear();
         grouped.push(bits(1.0), 0, 0, 0, [0; 3]);
-        assert!(grouped.regroup(&mut [], &mut [], 0).is_empty());
+        assert!(grouped.regroup(&mut draws, &mut pages, 0).is_empty());
     }
 
     #[test]

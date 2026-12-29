@@ -5313,7 +5313,12 @@ impl Lod {
             self.retiring.retain(|column| !full.contains(column));
             self.summary_asks.retain(|column| !full.contains(column));
             self.full = full;
-            self.leave_out();
+            // Departures just move from full to retiring, so their disjoint
+            // union can only grow here. A returning column was still covered.
+            if self.full.len() + self.retiring.len() > self.covered.len() {
+                let added: Vec<_> = self.full.difference(&self.covered).copied().collect();
+                self.change_coverage(&added, &[]);
+            }
         }
     }
     /// Releases retiring columns whose replacement is ready, then leaves out
@@ -5323,37 +5328,41 @@ impl Lod {
             return;
         }
         let (plan, ready, masks) = (&self.plan, &self.ready, &self.detail_masks);
-        let keep: FxHashSet<_> = self
-            .retiring
-            .iter()
-            .copied()
-            .filter(|&column| {
+        let mut retiring = std::mem::take(&mut self.retiring);
+        let released: Vec<_> = retiring
+            .extract_if(|&column| {
                 // Keep a retiring column while its observed summary is still
                 // pending for a planned far tile, even if an earlier visit
                 // left a complete detail mask behind. A saved summary alone is
                 // not detail: the tile may still be the empty covered stand-in.
-                (plan.planned_leaf(column).is_some() && self.summary_on_its_way(column))
-                    || !plan.replaces(column, ready, |key| masks.get(&key) == Some(&[u64::MAX; 4]))
+                if self.summary_on_its_way(column) && plan.planned_leaf(column).is_some() {
+                    return false;
+                }
+                plan.replaces(column, ready, |key| masks.get(&key) == Some(&[u64::MAX; 4]))
             })
             .collect();
-        if keep.len() != self.retiring.len() {
-            self.retiring = keep;
-            self.leave_out();
+        self.retiring = retiring;
+        if !released.is_empty() {
+            self.change_coverage(&[], &released);
         }
     }
-    fn leave_out(&mut self) {
-        let covered: FxHashSet<_> = self.full.union(&self.retiring).copied().collect();
-        if *self.covered == covered {
-            return;
+    /// Update the cutout from the columns that crossed its edge. Mesh jobs
+    /// keep their old snapshots; the pending cutout is superseded below.
+    fn change_coverage(&mut self, added: &[(i32, i32)], released: &[(i32, i32)]) {
+        self.cutout_pending = None;
+        let covered = Arc::make_mut(&mut self.covered);
+        for column in released {
+            covered.remove(column);
         }
-        let added: Vec<_> = covered.difference(&self.covered).copied().collect();
-        let changes: Vec<_> = self
-            .covered
-            .symmetric_difference(&covered)
-            .copied()
-            .collect();
-        self.covered = Arc::new(covered);
-        self.covered_bounds = self.covered.iter().fold(None, |bounds, &(x, z)| {
+        covered.extend(added.iter().copied());
+        // After a render distance drop, avoid copying and walking tables
+        // sized for the old view every time a few columns change.
+        for columns in [&mut *covered, &mut self.retiring] {
+            if columns.capacity() > 4096 && columns.capacity() > columns.len() * 4 {
+                columns.shrink_to(256);
+            }
+        }
+        let include = |bounds: Option<[i32; 4]>, &(x, z): &(i32, i32)| {
             Some(match bounds {
                 None => [x * 16, z * 16, (x + 1) * 16, (z + 1) * 16],
                 Some([x0, z0, x1, z1]) => [
@@ -5363,13 +5372,19 @@ impl Lod {
                     z1.max((z + 1) * 16),
                 ],
             })
-        });
-        for &(x, z) in &changes {
+        };
+        self.covered_bounds = if released.is_empty() {
+            added.iter().fold(self.covered_bounds, include)
+        } else {
+            covered.iter().fold(None, include)
+        };
+        let changes = added.iter().chain(released);
+        for &(x, z) in changes.clone() {
             self.invalidate_chunk(x, z);
         }
         let mut standins = Vec::new();
         let mut empty_standin: Option<Arc<TileColumns>> = None;
-        for &(x, z) in &added {
+        for &(x, z) in added {
             let key = TileKey { x, z, level: 0 };
             if self.plan.nodes.contains(&key) && !self.ready.contains_key(&key) {
                 let standin = empty_standin.get_or_insert_with(TileColumns::empty).clone();
@@ -5380,7 +5395,7 @@ impl Lod {
         for key in standins {
             self.refresh_path(key);
         }
-        for &(x, z) in &changes {
+        for &(x, z) in changes {
             self.refresh_path(TileKey { x, z, level: 0 });
         }
         self.cutout_pending = Some(self.covered.clone());
@@ -9240,8 +9255,7 @@ mod tests {
         assert!(lod.take_cutout().is_some());
         assert!(lod.dirty.contains_key(&key), "the detail is still meshed");
         // A cutout of other columns does not start to wait for it.
-        lod.full.insert((900, 900));
-        lod.leave_out();
+        lod.cover(Some([(900, 900)].into_iter().collect()));
         lod.publish_cutout_if_ready();
         assert!(lod.take_cutout().is_some());
     }
@@ -9651,6 +9665,30 @@ mod tests {
         assert!(!lod.cutout_waiting.contains(&fine));
         lod.publish_cutout_if_ready();
         assert!(lod.take_cutout().is_some());
+    }
+
+    #[test]
+    fn cutout_keeps_a_returning_column_when_its_neighbour_retires() {
+        let mut lod = Lod::scheduler_for_test();
+        let (a, b, c) = ((-1, 0), (0, 0), (1, 0));
+        Arc::make_mut(&mut lod.plan.nodes).insert(TileKey {
+            x: a.0,
+            z: a.1,
+            level: 0,
+        });
+        lod.cover(Some([a, b].into_iter().collect()));
+        lod.cover(Some([b, c].into_iter().collect()));
+        lod.publish_cutout_if_ready();
+        assert_eq!(lod.take_cutout(), Some([a, b, c].into_iter().collect()));
+
+        // A returns while its summary is pending. Only B may leave now.
+        lod.prune_retiring();
+        lod.cover(Some([a, c].into_iter().collect()));
+        lod.publish_cutout_if_ready();
+        assert_eq!(lod.take_cutout(), None);
+        lod.prune_retiring();
+        lod.publish_cutout_if_ready();
+        assert_eq!(lod.take_cutout(), Some([a, c].into_iter().collect()));
     }
 
     #[test]
@@ -10605,13 +10643,12 @@ mod tests {
         };
         Arc::make_mut(&mut lod.plan.nodes).extend([parent, k0, k1]);
         Arc::make_mut(&mut lod.plan.split).insert(parent);
-        lod.full = [(5, 5), (2, -1)].into_iter().collect();
-        lod.leave_out();
+        lod.cover(Some([(5, 5), (2, -1)].into_iter().collect()));
         assert!(
             lod.cutout_pending
                 .as_ref()
                 .is_some_and(|pending| Arc::ptr_eq(pending, &lod.covered)),
-            "leave_out should share covered Arc with cutout_pending"
+            "the pending cutout should share the covered snapshot"
         );
 
         let visited_tile = TileColumns::empty();
@@ -10662,8 +10699,9 @@ mod tests {
 
         // Subsequent live mutations must not affect the in-flight job's snapshot.
         lod.saved.remove(&(3, 4));
-        lod.full.insert((9, 9));
-        lod.leave_out();
+        let mut full = lod.full.clone();
+        full.insert((9, 9));
+        lod.cover(Some(full));
         assert!(job.snapshot.saved.contains_key(&(3, 4)));
         assert!(!job.covered.contains(&(9, 9)));
         assert!(lod.covered.contains(&(9, 9)));
