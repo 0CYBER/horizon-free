@@ -22,18 +22,19 @@ This thinning is synthetic. It does not estimate how many quads the visibility p
 
 * The storage path uses the section's narrow or wide layout, the game's decoder and a list
   of retained indices. The section origin is an instance attribute.
-* The attribute path receives two `Uint32x3` attributes per instance. The first instance
-  selects the first retained record in this draw. The base vertex is four times the section
-  index, so the shader recovers the section with `vertex_index >> 2u`.
+* The attribute path receives two `Uint32x3` attributes per instance. The
+  [draw command](../../crates/horizon-client-render/examples/quad_layout_bench/fetch.rs)
+  uses the first instance to select the first retained quad and sets the base vertex to
+  four times the section index. The [vertex shader](../../crates/horizon-client-render/examples/quad_layout_bench/fetch.wgsl)
+  reads the section origin from storage at `origins[v >> 2u]`, where `v` is the vertex
+  index. The timings include this extra lookup at each vertex.
 * Both use one indexed indirect command per nonempty group of up to 256 candidates.
   The benchmark gives attributes an advantage by expanding and gathering all records before
   timing starts and omitting faces that would still need a second fetch. The fragment shader
   just returns the interpolated test colour.
 
 With 256 sections on an RTX 3090 using Vulkan, the storage draw was faster at both
-densities. The six-index draw also ran slower with a four-byte ID alone in the
-captured views below, so reducing the size of the attribute alone is unlikely to
-close the gap on this GPU.
+densities.
 
 | Candidate step | Quads | Draws | Storage (ms) | 24 B instance (ms) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -67,9 +68,10 @@ four warmups. The same inputs produced the same RGBA8 bytes for each path.
 | 39,680 | 0.12493 | 0.13926 | 0.14029 | 0.14131 |
 
 Changing the six-index draw to a four-vertex strip gave draw-only medians of
-0.12595 and 0.05530 ms. Neither caught up to the storage path. The renderer
-therefore continues to read records from storage.
+0.12595 and 0.05530 ms. In these two views every tested attribute variant was
+slower than the storage path on this adapter.
 
-The two captured lists are local measurements. Use the seeded test above for comparisons
-on another adapter. These timings isolate geometry submission and vertex work with a simple
-colour pass. They do not predict the change in whole-frame time.
+The seeded example does not include the capture, shaders or harness from this
+second experiment. Use the seeded test above for comparisons on another adapter.
+These timings cover geometry submission and vertex work with a simple colour pass.
+They do not predict the change in whole-frame time.
