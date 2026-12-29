@@ -3264,18 +3264,18 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
     };
     match action {
         InstanceCmd::List => {
-            let selected = instances::selected().id;
-            let all = instances::list();
+            let (all, total, _) = instances::listing();
+            let selected = &instances::selected_in(&all, &backend::Settings::load()).id;
             if as_json {
                 json(
                     all.iter()
-                        .map(|i| value(i, i.matches_home_id(&selected)))
+                        .map(|i| value(i, i.matches_home_id(selected)))
                         .collect(),
                 );
             } else {
                 all.iter()
-                    .for_each(|i| line(i, i.matches_home_id(&selected)));
-                if let Some(total) = total_line(&all, instances::total_played()) {
+                    .for_each(|i| line(i, i.matches_home_id(selected)));
+                if let Some(total) = total_line(&all, total) {
                     println!("{total}");
                 }
             }

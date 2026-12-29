@@ -1007,7 +1007,7 @@ impl Launcher {
     pub(crate) fn reconcile_accounts(&mut self) {
         let saved = Accounts::load();
         if saved != self.accounts {
-            self.accounts = saved;
+            self.replace_accounts(saved);
             self.load_profile_heads();
         }
     }

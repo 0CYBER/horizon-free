@@ -30,7 +30,7 @@ impl Launcher {
             if reconcile_profile {
                 let saved = Accounts::load();
                 if saved != self.accounts {
-                    self.accounts = saved;
+                    self.replace_accounts(saved);
                     self.load_profile_heads();
                 }
             }
@@ -92,24 +92,22 @@ impl Launcher {
                         self.perf.record_since("launcher.release_list_ms", checked);
                     }
                     let ok = r.is_ok();
-                    if let Ok(builds) = &r {
-                        horizon_launcher::nightly::note_published(builds);
-                    }
-                    self.releases = r.map_or_else(Load::Failed, Load::Ready);
+                    self.releases = r.map_or_else(Load::Failed, |(builds, links)| {
+                        horizon_launcher::nightly::note_published(&builds);
+                        if self.links != links {
+                            self.multiplayer.stale();
+                            self.links = links;
+                        }
+                        Load::Ready(builds)
+                    });
                     if ok {
                         // Nightlies of one day are ordered by when they came out, known now, and
                         // installed builds name their Minecraft version where the list doesn't.
                         self.refresh_installed();
+                        self.follow_min_launcher(cx);
                     }
                     self.notes.clear();
                     self.stale_list = stale_list();
-                }
-                Msg::Links(links) => {
-                    // The official server may have moved: its list entry and its count follow.
-                    self.multiplayer.stale();
-                    telemetry::set_official_server(&links.official_server);
-                    self.links = links;
-                    self.follow_min_launcher(cx);
                 }
                 // The page reads is_prepared when drawn; `changed` redraws it.
                 Msg::Reused(_) => {
@@ -153,7 +151,7 @@ impl Launcher {
                     self.retry_pending_recheck();
                     match result {
                         Ok(owns) => {
-                            self.accounts = Accounts::load();
+                            self.replace_accounts(Accounts::load());
                             self.auth_status.remove(&uuid);
                             #[cfg(target_os = "linux")]
                             self.clear_storage_note(&uuid);
@@ -237,7 +235,7 @@ impl Launcher {
                     if let Some(owner) = owner {
                         self.owner = Some(owner);
                         self.owner_screen_open |= !owner;
-                        self.accounts = Accounts::load();
+                        self.replace_accounts(Accounts::load());
                     }
                     self.client_error = notice;
                     self.client_vars = vars;
@@ -915,7 +913,7 @@ impl Launcher {
                     #[cfg(target_os = "linux")]
                     self.clear_storage_note(&account.uuid);
                     self.sign_in_target = None;
-                    self.accounts = Accounts::load();
+                    self.replace_accounts(Accounts::load());
                     self.load_profile_heads();
                     self.load_auth_statuses(false);
                     // Sign-in refuses accounts that don't own the game.
@@ -937,7 +935,7 @@ impl Launcher {
                 .checked
                 .is_some_and(|at| at.elapsed() > backend::CHECK_EVERY)
         {
-            self.check_updates(false);
+            self.check_updates(ReleaseCheck::Periodic);
             // The tiles switch to "Checking…": redraw without waiting for
             // the answer.
             changed = true;

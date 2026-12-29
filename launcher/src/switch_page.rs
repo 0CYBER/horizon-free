@@ -61,7 +61,7 @@ impl Launcher {
         let done = accounts.play_as(uuid).and_then(|()| accounts.save());
         match done {
             Ok(()) => {
-                self.accounts = accounts;
+                self.replace_accounts(accounts);
                 // The shared Show my cosmetics switch is the new player's from here on, so
                 // pressing Play cannot send the last player's wish for them.
                 if was.as_deref() != Some(uuid) {

@@ -194,7 +194,7 @@ impl Launcher {
                     &t,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.check_updates(true);
+                    this.check_updates(ReleaseCheck::Refresh);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -590,7 +590,7 @@ impl Launcher {
                         // The release and update lists contain the selected game's assets.
                         this.releases = Load::Loading;
                         this.updates = backend::Updates::default();
-                        this.fetch_startup_releases();
+                        this.check_updates(ReleaseCheck::Load);
                         cx.notify();
                     });
                 }

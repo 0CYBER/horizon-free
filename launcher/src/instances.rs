@@ -486,7 +486,7 @@ impl Instance {
     }
 
     /// Both a deliberate pin and an automatic hold require this exact build.
-    fn required_version(&self) -> Option<&str> {
+    pub fn required_version(&self) -> Option<&str> {
         self.java.is_none().then_some(())?;
         self.version.as_deref().or(self.held.on.as_deref())
     }
@@ -605,26 +605,46 @@ pub fn list() -> Vec<Instance> {
 }
 
 fn list_in(game_home: &Path, data: &Path) -> Vec<Instance> {
+    listing_in(game_home, data, |_| ()).0
+}
+
+/// Read the totals before the rows take their metadata out of the store.
+pub fn listing() -> (Vec<Instance>, Duration, Option<String>) {
+    let (rows, (played, removed)) =
+        listing_in(&backend::game_home(), &backend::data_dir(), |store| {
+            (played_in(store), removed_name(store).map(String::from))
+        });
+    (rows, played, removed)
+}
+
+fn listing_in<T>(
+    game_home: &Path,
+    data: &Path,
+    summary: impl Fn(&Store) -> T,
+) -> (Vec<Instance>, T) {
     // The store loads before the folder names are read, so the names are not
     // retained across the parse.
     let mut store = Store::load(data).unwrap_or_default();
-    let own = own_folders(game_home).ok().flatten();
+    let mut own = own_folders(game_home).ok().flatten();
     if own.as_ref().is_some_and(|own| store.forget_missing(own)) {
         let forget_missing = || {
             let _lock = lock_store(data)?;
             let mut saved = Store::load(data)?;
-            if let Some(own) = own_folders(game_home)? {
-                if saved.forget_missing(&own) {
-                    saved.save(data)?;
-                }
+            let folders = own_folders(game_home)?;
+            if folders
+                .as_ref()
+                .is_some_and(|names| saved.forget_missing(names))
+            {
+                saved.save(data)?;
             }
-            Ok::<_, String>(saved)
+            Ok::<_, String>((saved, folders))
         };
         match forget_missing() {
-            Ok(saved) => store = saved,
+            Ok(current) => (store, own) = current,
             Err(e) => eprintln!("Horizon: instances.json is not saved: {e}"),
         }
     }
+    let details = summary(&store);
     let was_hidden = store.default_hidden;
     let list = list_with_store(game_home, own.unwrap_or_default(), &mut store, true);
     if was_hidden && !store.default_hidden {
@@ -632,17 +652,24 @@ fn list_in(game_home: &Path, data: &Path) -> Vec<Instance> {
             let _lock = lock_store(data)?;
             let mut saved = Store::load(data)?;
             // The checked listing fails on an unreadable folder instead of reading it as empty.
-            list_checked_with_store(game_home, &mut saved)?;
-            if saved.default_hidden {
-                return Ok(());
+            let rows = list_checked_with_store(game_home, &mut saved)?;
+            if !saved.default_hidden {
+                saved.save(data)?;
             }
-            saved.save(data)
+            Ok::<_, String>((rows, summary(&saved)))
         };
-        if let Err(e) = restore() {
-            eprintln!("Horizon: instances.json is not saved: {e}");
+        match restore() {
+            Ok(restored) => return restored,
+            Err(e) => {
+                eprintln!("Horizon: instances.json is not saved: {e}");
+                // A failed save can still have replaced the file.
+                if let Ok(saved) = Store::load(data) {
+                    return (list, summary(&saved));
+                }
+            }
         }
     }
-    list
+    (list, details)
 }
 
 /// [`list`] with the default instance even while it is removed: its folder, worlds and mods are
@@ -1543,7 +1570,8 @@ pub(crate) fn selected_with(settings: &backend::Settings) -> Instance {
     selected_in(&list(), settings).clone()
 }
 
-fn selected_in<'a>(all: &'a [Instance], settings: &backend::Settings) -> &'a Instance {
+/// Resolve the selection against the nonempty rows returned by [`listing`].
+pub fn selected_in<'a>(all: &'a [Instance], settings: &backend::Settings) -> &'a Instance {
     let id = settings.instance.as_deref().unwrap_or(DEFAULT);
     all.iter()
         .find(|i| i.matches_home_id(id))
@@ -2374,7 +2402,10 @@ pub fn total_played() -> Duration {
 }
 
 fn total_played_in(data: &Path) -> Duration {
-    let store = Store::load(data).unwrap_or_default();
+    played_in(&Store::load(data).unwrap_or_default())
+}
+
+fn played_in(store: &Store) -> Duration {
     let played = store.instances.values().map(|meta| meta.played_secs);
     Duration::from_secs(played.fold(store.gone_secs, u64::saturating_add))
 }

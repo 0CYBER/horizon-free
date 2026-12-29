@@ -38,8 +38,7 @@ pub enum Msg {
     Playing(Option<u64>),
     OfficialPlayers(Option<u64>),
     Storage(Result<Box<crate::storage::Report>, String>),
-    Releases(Result<Vec<Release>, String>),
-    Links(Links),
+    Releases(Result<(Vec<Release>, Links), String>),
     Progress(String, f32),
     Installed(String, Result<(), String>),
     /// A version's files are gone (or could not be deleted).

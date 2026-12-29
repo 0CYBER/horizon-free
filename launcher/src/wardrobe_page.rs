@@ -94,6 +94,13 @@ struct Trip {
     result: Result<(), Error>,
 }
 
+fn kept_claim(uuid: &str) -> Option<(String, horizon_launcher::wardrobe::Claim)> {
+    Saved::load(&dir(), uuid)
+        .me
+        .filter(|m| m.uuid == uuid)
+        .map(|m| (m.uuid, m.claim))
+}
+
 /// The launcher's data folder for the Wardrobe: per-account outfits, item files by hash.
 fn dir() -> std::path::PathBuf {
     backend::data_dir().join("wardrobe")
@@ -551,15 +558,31 @@ impl Launcher {
         .detach();
     }
 
+    /// Keep offline shop access when switching players between public checks.
+    pub(super) fn replace_accounts(&mut self, accounts: Accounts) {
+        if self.accounts.selected != accounts.selected {
+            self.shop_kept = accounts.selected().and_then(|a| kept_claim(&a.uuid));
+        }
+        self.accounts = accounts;
+    }
+
     /// Whether the top bar has this page: the cosmetics switch is on, or the cosmetics service
     /// has a founder set to show, whatever the switch says (`shop::in_top_bar`): its public
     /// answer, or the selected account's own (a preview for it, a claim), from this visit or kept
     /// on disk.
     pub(super) fn wardrobe_shown(&self) -> bool {
-        let own = (self.wardrobe.as_ref())
-            .and_then(|w| w.saved.me.as_ref())
-            .map(|m| &m.claim)
-            .or(self.shop_kept.as_ref());
+        let own = self.accounts.selected().and_then(|account| {
+            self.wardrobe
+                .as_ref()
+                .filter(|w| w.uuid == account.uuid)
+                .and_then(|w| w.saved.me.as_ref())
+                .filter(|m| m.uuid == account.uuid)
+                .map(|m| &m.claim)
+                .or_else(|| {
+                    let (owner, claim) = self.shop_kept.as_ref()?;
+                    (*owner == account.uuid).then_some(claim)
+                })
+        });
         horizon_launcher::shop::in_top_bar(
             horizon_cosmetics::forced(),
             self.shop_status.as_ref(),
@@ -570,26 +593,30 @@ impl Launcher {
     /// Ask the cosmetics service whether there is something to show, at start and every half hour
     /// (`GET /v1/shop`, no session, nothing about the player), and read the selected account's
     /// own last answer from disk. Offline, the last answer stands.
-    pub(super) fn watch_shop(&self, cx: &mut Context<Self>) {
+    pub(super) fn watch_shop(
+        &self,
+        mut visible: tokio::sync::watch::Receiver<bool>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| loop {
             let Ok(uuid) = this.update(cx, |this, _| this.wardrobe_account().map(|a| a.uuid))
             else {
                 return;
             };
-            let (public, kept) = cx
+            let (public, uuid, kept) = cx
                 .background_executor()
                 .spawn(async move {
-                    let kept = uuid
-                        .and_then(|u| Saved::load(&dir(), &u).me)
-                        .map(|m| m.claim);
-                    (Service::live().shop().ok(), kept)
+                    let kept = uuid.as_deref().and_then(kept_claim);
+                    (Service::live().shop().ok(), uuid, kept)
                 })
                 .await;
             let gone = this.update(cx, |this, cx| {
                 if public.is_some() {
                     this.shop_status = public;
                 }
-                this.shop_kept = kept;
+                if this.accounts.selected == uuid {
+                    this.shop_kept = kept;
+                }
                 // Taken away while shown (the window unset again): back Home.
                 if matches!(this.page, Page::Wardrobe | Page::Shop) && !this.wardrobe_shown() {
                     this.go(Page::Play);
@@ -602,6 +629,9 @@ impl Launcher {
             cx.background_executor()
                 .timer(Duration::from_secs(30 * 60))
                 .await;
+            if visible.wait_for(|v| *v).await.is_err() {
+                return;
+            }
         })
         .detach();
     }
@@ -2183,6 +2213,29 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(sent.lock().unwrap().len(), 1);
         assert_eq!(waiting(A), []);
+    }
+
+    #[gpui::test]
+    fn offline_shop_access_follows_the_selected_player(cx: &mut gpui::TestAppContext) {
+        if two_players("offline_shop_access_follows_the_selected_player").is_none() {
+            return;
+        }
+        std::env::remove_var("HORIZON_COSMETICS");
+        let saved: Saved = serde_json::from_value(serde_json::json!({
+            "pending": [], "me": {"uuid": B, "name": "B", "owned": [], "equipped": {},
+                "claim": {"state":"closed", "items":[], "claimed":true}}
+        }))
+        .unwrap();
+        saved.save(&dir(), B).unwrap();
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        launcher.update(cx, |this, cx| {
+            assert!(!this.wardrobe_shown());
+            this.play_as(B);
+            assert!(this.wardrobe_shown());
+            this.open_wardrobe(cx);
+            this.play_as(A);
+            assert!(!this.wardrobe_shown());
+        });
     }
 
     #[gpui::test]

@@ -116,9 +116,11 @@ pub(super) fn registry_pack_on_home<'a>(list: &'a [Instance], work: &Path) -> Op
 
 impl Launcher {
     pub(super) fn reload_instances(&mut self) {
-        self.instances.list = instances::list();
-        self.instances.total_played = instances::total_played();
-        self.instances.removed = instances::removed_default();
+        (
+            self.instances.list,
+            self.instances.total_played,
+            self.instances.removed,
+        ) = instances::listing();
         // A picture may have come or gone with the change.
         self.instances
             .icons
