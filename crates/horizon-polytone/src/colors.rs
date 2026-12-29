@@ -219,7 +219,7 @@ impl PackColors {
     /// colours by id without vanilla's namespace, as the effects table names them. `water` and
     /// `empty` are left out: they change nothing on the real mod.
     pub fn effects(&self) -> Vec<(String, u32)> {
-        let mut out = Vec::new();
+        let mut out = BTreeMap::new();
         for (key, value) in &self.entries {
             let Some(rest) = key
                 .strip_prefix("effect.")
@@ -234,13 +234,16 @@ impl PackColors {
             if let Some(color) = parse_color(value) {
                 let id = id.strip_prefix("minecraft:").unwrap_or(id);
                 // `effect.<id>.color` wins over the plain key whichever comes first.
-                out.retain(|(other, _)| other != id || !key.ends_with(".color"));
-                if !out.iter().any(|(other, _)| other == id) {
-                    out.push((id.to_owned(), color));
+                if key.ends_with(".color") {
+                    out.insert(id, color);
+                } else {
+                    out.entry(id).or_insert(color);
                 }
             }
         }
-        out
+        out.into_iter()
+            .map(|(id, color)| (id.to_owned(), color))
+            .collect()
     }
 
     /// `particle.<id>`: a colour or an expression each new particle of that type takes, by
