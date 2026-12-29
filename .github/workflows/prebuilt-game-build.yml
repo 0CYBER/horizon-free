@@ -186,7 +186,15 @@ jobs:
           HORIZON_SDK_STAGE_TOOLCHAIN: ${{ steps.stage.outputs.toolchain }}
           # The `cargo rustc --timings` report on dry runs only: cargo fails a build that can't write it.
           HORIZON_SDK_TIMINGS: ${{ inputs.dry_run && '1' || '' }}
-        run: python tools/prebuilt_game.py build prebuilt ${{ matrix.server && '--server' || '' }}
+        # Apple's clang runs under Rosetta on the Intel Mac leg and can segfault while linking, so that leg gets one
+        # more try. Cargo keeps what the first one compiled.
+        run: |
+          build() { python tools/prebuilt_game.py build prebuilt ${{ matrix.server && '--server' || '' }}; }
+          if ! build; then
+            [[ '${{ matrix.name }}' == macos-x64 ]] || exit 1
+            echo "::warning::the Intel Mac SDK build failed, trying once more"
+            build
+          fi
       - name: The newest glibc symbol each Linux program needs
         # Print only, never fails the leg: a dry run shows the glibc baseline the 22.04 image gives (2.35).
         if: runner.os == 'Linux'
