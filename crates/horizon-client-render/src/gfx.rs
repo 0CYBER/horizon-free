@@ -2215,8 +2215,8 @@ pub struct Renderer {
     /// Sections upload their solid quads in the compact layout (`mesher::packed`): the solid
     /// passes read the arena themselves (`flat`) and no shader pack reads it as vertices.
     packed_quads: bool,
-    /// Their records are the 12-byte ones (`mesher::narrow`): nothing reads per-slot side
-    /// data of them.
+    /// Their records use the 12-byte form where it fits (`mesher::narrow`), including
+    /// the looks of a Horizon pack that reads them.
     narrow_quads: bool,
     /// Whether the last world frame had a pack to lay sections out for.
     pack_laid_out: bool,

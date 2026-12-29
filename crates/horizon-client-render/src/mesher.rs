@@ -569,7 +569,8 @@ impl TerrainSource {
 
 /// What a shader pack's terrain inputs need beside the vertex, whose colour holds vanilla's
 /// product of them: one per quad while the running pack takes them (`Mesher::looks`), and in the
-/// arena one per slot (a compact record's, or each of a quad's four vertices).
+/// arena either one per slot (a compact record's, or each of a quad's four vertices) or
+/// shared by narrow records (`narrow::with_looks`).
 ///
 /// - word 0: the tint (0xBBGGRR, as the vertex colour holds it), bits 24..27 the face's shade
 ///   (`SHADES`' index + 1; 0: no look), bits 27..30 the face (`Direction` order);
@@ -644,6 +645,8 @@ pub struct SectionMesh {
     pub narrow: bool,
     /// The narrow records carry each quad's source (`narrow::source_quads`).
     pub narrow_sourced: bool,
+    /// The solid quads' looks in the narrow records' palette (`narrow::with_looks`).
+    pub(crate) narrow_looks: Vec<QuadLook>,
     /// The translucent quads as records (`fluid_records`), where they are smaller.
     /// These carry their sources whenever `translucent_sources` is nonempty.
     pub translucent_packed: Vec<[u32; 6]>,
@@ -696,6 +699,7 @@ impl Default for SectionMesh {
             packed_far: false,
             narrow: false,
             narrow_sourced: false,
+            narrow_looks: Vec::new(),
             translucent_packed: Vec::new(),
             solid_tints: Vec::new(),
             solid_greedy: Vec::new(),
@@ -817,6 +821,7 @@ impl SectionMesh {
         self.packed_far = false;
         self.narrow = false;
         self.narrow_sourced = false;
+        self.narrow_looks.clear();
         self.translucent_packed.clear();
         self.solid_tints.clear();
         self.solid_greedy.clear();
@@ -835,7 +840,9 @@ impl SectionMesh {
             + self.translucent.capacity() * std::mem::size_of::<TerrainVertex>()
             + (self.solid_sources.capacity() + self.translucent_sources.capacity())
                 * std::mem::size_of::<TerrainSource>()
-            + (self.solid_looks.capacity() + self.translucent_looks.capacity())
+            + (self.solid_looks.capacity()
+                + self.translucent_looks.capacity()
+                + self.narrow_looks.capacity())
                 * std::mem::size_of::<QuadLook>()
             + (self.packed.capacity() + self.translucent_packed.capacity())
                 * std::mem::size_of::<[u32; 6]>()
@@ -850,6 +857,11 @@ impl SectionMesh {
     /// leave out those facing away from the eye (`sides`).
     /// Then lays them out compactly (`packed`) while the renderer reads that.
     pub fn sort_solid(&mut self) {
+        self.sort_solid_for_frame(!self.solid_looks.is_empty());
+    }
+    /// Only the raster passes use the look palette. A ray scene takes its looks
+    /// directly from `solid_looks` and needs no room for them on the arena page.
+    pub(crate) fn sort_solid_for_frame(&mut self, raster_looks: bool) {
         self.solid_greedy.clear();
         if (self.merge || greedy_meshing()) && packed::packing() && packed::greedy_decodable() {
             // A pack here leaves all terrain to Horizon. Block layer routing has
@@ -857,7 +869,9 @@ impl SectionMesh {
             if narrow::sourcing() {
                 self.solid_sources.clear();
             }
-            self.greedy_merge_solid_inner(narrow::narrowing());
+            // Keep the same merged faces a pack's vertex and material stages saw before
+            // narrow records could carry their separate shading inputs.
+            self.greedy_merge_solid_inner(narrow::narrowing() && !raster_looks);
         }
         let quads = self.solid.len() / 4;
         // Quads past the last block's have none; the sort needs one a quad.
@@ -878,6 +892,7 @@ impl SectionMesh {
         self.packed_far = false;
         self.narrow = false;
         self.narrow_sourced = false;
+        self.narrow_looks.clear();
         if packed::packing() && quads > 0 && self.solid_tints.len() == quads {
             packed::layout_into_with_greedy(
                 &self.solid,
@@ -910,7 +925,16 @@ impl SectionMesh {
             } else {
                 &[]
             };
-            self.narrow = narrow::narrow(&mut self.packed, quads, sources);
+            self.narrow = if sources.is_empty() && raster_looks {
+                narrow::with_looks(
+                    &mut self.packed,
+                    quads,
+                    &self.solid_looks,
+                    &mut self.narrow_looks,
+                )
+            } else {
+                narrow::narrow(&mut self.packed, quads, sources)
+            };
             self.narrow_sourced = self.narrow && !sources.is_empty();
         }
         self.translucent_packed.clear();
@@ -958,6 +982,7 @@ impl SectionMesh {
         self.packed_far = false;
         self.narrow = false;
         self.narrow_sourced = false;
+        self.narrow_looks.clear();
         self.translucent_packed.clear();
     }
 

@@ -130,18 +130,18 @@ impl Deferred {
     }
 }
 
-/// Whether the running external pipeline, of capabilities `caps`, takes
-/// sections the camera can't see: for its shadow map, its water mirror or its
-/// ray scene. One of Horizon's own packs with none of these draws the terrain
-/// from the eye alone, from the same lists as a frame without a pack.
+/// Shadows and the ray scene take sections outside the cave graph. The water
+/// mirror widens the camera's frustum, but draws from the same graph-filtered
+/// lists (`Frusta` in the section walk). Its separate phase 2 skips the camera's
+/// depth test, which comes after that walk.
 fn pack_draws_hidden(caps: Option<external::Capabilities>) -> bool {
-    caps.is_none_or(|c| c.shadow || c.reflection || c.ray_scene || c.ray_looks)
+    caps.is_none_or(|c| c.shadow || c.ray_scene || c.ray_looks)
 }
 
 impl Renderer {
     /// Whether something drawn or read now takes sections without asking the
-    /// cave culling graph: a shader pack's passes that draw from elsewhere
-    /// than the eye (`pack_draws_hidden`), mesh shader
+    /// cave culling graph: a shader pack's independent passes
+    /// (`pack_draws_hidden`), mesh shader
     /// terrain (it culls every meshlet it holds itself), ray tracing, world
     /// views (portals, cameras), scene captures, frame export. Not a panorama's
     /// faces, drawn as a world view: they look from the player's own eye, which
@@ -220,31 +220,39 @@ mod tests {
     }
 
     #[test]
-    fn only_a_pack_that_looks_from_elsewhere_takes_hidden_sections() {
+    fn a_water_mirror_keeps_hidden_sections_deferred_until_another_pass_needs_them() {
         use external::Capabilities;
-        let from_the_eye = Capabilities {
-            material: true,
-            replaces_sky: true,
-            tone_curve: true,
-            ..Capabilities::default()
+        let wake = |caps| {
+            let (occlusion, mut deferred) = shut_in();
+            pass(&mut deferred, &occlusion, pack_draws_hidden(caps)).0
         };
-        assert!(!pack_draws_hidden(Some(from_the_eye)));
-        for from_elsewhere in [
-            Capabilities {
-                shadow: true,
-                ..from_the_eye
-            },
-            Capabilities {
-                reflection: true,
-                ..from_the_eye
-            },
-            Capabilities {
-                ray_scene: true,
-                ..from_the_eye
-            },
-        ] {
-            assert!(pack_draws_hidden(Some(from_elsewhere)));
+        for reflection in [false, true] {
+            let material = Capabilities {
+                material: true,
+                reflection,
+                replaces_sky: true,
+                tone_curve: true,
+                ..Capabilities::default()
+            };
+            assert!(wake(Some(material)).is_empty());
+            for independent in [
+                Capabilities {
+                    shadow: true,
+                    ..material
+                },
+                Capabilities {
+                    ray_scene: true,
+                    ..material
+                },
+                Capabilities {
+                    ray_looks: true,
+                    ..material
+                },
+            ] {
+                assert_eq!(wake(Some(independent)), [FAR]);
+            }
         }
+        assert_eq!(wake(None), [FAR]);
     }
 
     #[test]

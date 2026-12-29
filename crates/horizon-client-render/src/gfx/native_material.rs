@@ -73,7 +73,7 @@ struct HorizonMaterialOut {
     @location(13) displaced: f32,
     @location(14) @interpolate(flat) normal: vec3<f32>,@lit_varying@
 }@lit_fn@
-// `slot`: the corner's in the arena page, whose look is its quad's (`horizon_look`).
+// `slot`: the look address of the quad (`horizon_look`).
 fn horizon_material_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
     light: vec2<u32>, origin: vec4<f32>, slot: u32, corner: u32) -> HorizonMaterialOut {
     let look = horizon_look(slot);
@@ -151,7 +151,7 @@ fn horizon_material_corner(s: horizon_terrain_SectionCorner, vertex: u32, origin
     -> HorizonMaterialOut {
     let c = horizon_terrain_corner_inputs(s.c);
     return horizon_material_vertex(c.position, horizon_terrain_terrain_uv(c.uv, origin.w), c.layer,
-        c.color, c.light, origin, s.slot, vertex & 3u);
+        c.color, c.light, origin, horizon_look_address(s, vertex), vertex & 3u);
 }
 @vertex fn horizon_material_vs_section(@builtin(vertex_index) vertex: u32,
     @location(5) origin: vec4<f32>) -> HorizonMaterialOut {
@@ -322,6 +322,12 @@ fn horizon_look_ao(look: vec2<u32>, corner: u32) -> f32 {
 // it (`unorm8x4`), which on some devices (NVIDIA) differs from the vertex fetch by one 1/255
 // step for some bytes: a pack's material and shadow see the engine's colours.
 alias HorizonCorner = horizon_terrain_CornerInputs;
+// Two narrow records share a slot. Keep the vertex index to tell them apart, even
+// when the corner came from a 24-byte record elsewhere in the page.
+fn horizon_look_address(s: horizon_terrain_SectionCorner, vertex: u32) -> u32 {
+    return select(s.slot, vertex,
+        vertex >= horizon_terrain_NARROW_BASE && vertex < horizon_terrain_RECORD_BASE);
+}
 // A flat draw's origin of the corner: its block's slot's.
 fn horizon_corner_origin(s: horizon_terrain_SectionCorner) -> vec4<f32> {
     return horizon_terrain_slot_origins[horizon_terrain_block_slots[s.slot >> 6u]];
@@ -2896,6 +2902,128 @@ struct TestOut {{
         for (got, who) in [(pack[16], "the pack"), (engine[16], "the engine")] {
             let close = (0..3).all(|c| (got[c] - full[c]).abs() < 1e-5);
             assert!(close, "{who} read the full light {got:?}, not {full:?}");
+        }
+    }
+
+    /// A narrow page at a nonzero offset, including a face with its own alpha codes
+    /// (so its corners are fetched indirectly). Material and shadow lookups must see
+    /// each quad's original tint, face, shade and four AO values after a page move.
+    #[test]
+    fn narrow_corners_keep_their_own_looks() {
+        use crate::mesher::{QuadLook, narrow};
+        use wgpu::util::DeviceExt;
+
+        const QUADS: usize = 97;
+        const START: usize = 64;
+        let mut geometry = vec![
+            [
+                0xff48_aac3,
+                0x7f99_3319,
+                0xe480_0800,
+                0x0456_8155,
+                0x00de_fabc,
+                0x0325_0321
+            ];
+            QUADS
+        ];
+        geometry[11][3] |= 1 << 28;
+        let looks: Vec<_> = (0..QUADS)
+            .map(|q| {
+                let k = (q % 17) as u32;
+                QuadLook([
+                    0x0500_0000 | (k % 6) << 27 | (k * 0x010203),
+                    0x8040_2010 + k,
+                ])
+            })
+            .collect();
+        let mut encoded = Vec::new();
+        assert!(narrow::with_looks(
+            &mut geometry,
+            QUADS,
+            &looks,
+            &mut encoded
+        ));
+        assert!(geometry.len() < QUADS);
+        let mut page = vec![[0u32; 6]; START];
+        page.extend(geometry);
+        let mut side = vec![QuadLook::default(); START];
+        side.extend(encoded);
+
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        let source = vanilla_terrain()
+            + &section_corner()
+            + crate::gfx::looks::LOOK_WGSL
+            + &format!(
+                "
+@group(0) @binding(29) var<storage, read_write> decoded: array<vec2<u32>>;
+@compute @workgroup_size(4)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    let v = horizon_terrain_NARROW_BASE + {START}u * 8u + id.x;
+    let corner = horizon_terrain_section_corner(v);
+    decoded[id.x] = horizon_look(horizon_look_address(corner, v));
+}}"
+            );
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let buffer = |contents: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            })
+        };
+        let output = buffer(bytemuck::cast_slice(&[QuadLook::default(); 4 * QUADS]));
+        let bind = |index, binding, buf: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(index),
+                entries: &[wgpu::BindGroupEntry {
+                    binding,
+                    resource: buf.as_entire_binding(),
+                }],
+            })
+        };
+        let groups = [
+            bind(0, 29, &output),
+            bind(
+                1,
+                crate::gfx::flat::ARENA_BINDING,
+                &buffer(bytemuck::cast_slice(&page)),
+            ),
+            bind(2, 0, &buffer(bytemuck::cast_slice(&side))),
+        ];
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            for (i, group) in groups.iter().enumerate() {
+                pass.set_bind_group(i as u32, group, &[]);
+            }
+            pass.dispatch_workgroups(QUADS as u32, 1, 1);
+        }
+        queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        wgpu::util::DownloadBuffer::read_buffer(&device, &queue, &output.slice(..), move |r| {
+            tx.send(r.unwrap().to_vec()).unwrap()
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let decoded: Vec<QuadLook> = bytemuck::pod_collect_to_vec(&rx.recv().unwrap());
+        assert_eq!(decoded.len(), 4 * QUADS);
+        for (q, actual) in decoded.as_chunks::<4>().0.iter().enumerate() {
+            assert_eq!(actual, &[looks[q]; 4], "quad {q}");
         }
     }
 

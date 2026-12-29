@@ -1,8 +1,8 @@
 //! The narrow form of a section's compact layout (`packed`): a cube face's record takes 12
 //! bytes, two to an arena slot, with its sprite and its grey levels in palettes of the mesh.
 //! terrain.wgsl's `narrow_record` gives back the 24-byte record, so every pass decodes it as
-//! before. Used while nothing reads per-slot side data (looks, the visibility buffer); a
-//! shader pack's sources go in the records themselves, below.
+//! before. The visibility buffer needs whole slots. A Horizon pack's looks use their own
+//! palette (`with_looks`), a `shaders/` pack's sources go in the records themselves, below.
 //!
 //! The range holds, in slots: the records in mesh order; the palettes; the 24-byte records of
 //! the quads a narrow one does not fit (RECT, box, full and alpha-coded ones); then the wide
@@ -30,8 +30,8 @@
 //! Grey entries (a word of four grey levels) go up from it; materials (tint with alpha, UV
 //! word, layer) go down from it, material `m` three words at `3 * (m + 1)` below. A range
 //! starts on a multiple of `arena::GRAIN` slots, so the rounding stays inside it.
-use super::TerrainSource;
 use super::packed::{BOX, FULL, RECT};
+use super::{QuadLook, TerrainSource};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -66,6 +66,9 @@ pub const NARROW_BASE: u32 = 1 << 30;
 const MATERIALS: usize = 1 << 8;
 const GRAYS: usize = 1 << 11;
 const DISTANCES: usize = 1 << 10;
+/// A narrow layout must reach its palette from its first record, at most this many
+/// slots away. Also bounds the size of the look palette copied for displacement.
+pub(crate) const MAX_RECORD_SLOTS: usize = 4 * DISTANCES;
 
 /// Renames a cube face's record after `cell`, the block it came from, where it lies on that
 /// block's side: the same plane is the low side of one block and the high side of the one
@@ -204,6 +207,48 @@ pub fn narrow(layout: &mut Vec<[u32; 6]>, quads: usize, sources: &[TerrainSource
         return false;
     }
     SCRATCH.with_borrow_mut(|scratch| narrow_with(layout, quads, sources, scratch))
+}
+
+/// Four narrow records share two slots in the look buffer. One holds four 16-bit
+/// distances, the other one entry of the palette of exact `QuadLook`s. Distances count
+/// pairs of slots relative to the pair holding them, biased by 32768, so a page move or
+/// the displacement grid's copy need no fixup. The range starts on an even slot. Where
+/// the palette doesn't fit, leave the 24-byte layout and its one look per slot intact.
+pub(crate) fn with_looks(
+    layout: &mut Vec<[u32; 6]>,
+    quads: usize,
+    looks: &[QuadLook],
+    out: &mut Vec<QuadLook>,
+) -> bool {
+    out.clear();
+    if quads == 0 || quads > 2 * MAX_RECORD_SLOTS || quads > layout.len() || looks.len() != quads {
+        return false;
+    }
+    SCRATCH.with_borrow_mut(|scratch| {
+        // Reuse the two-word palette before `narrow_with` fills it with grey levels.
+        let palette = &mut scratch.grays;
+        palette.clear();
+        let pairs = quads.div_ceil(4);
+        out.resize(2 * pairs, QuadLook::default());
+        for (q, look) in looks.iter().enumerate() {
+            let Some(index) = palette.index(look.0, pairs) else {
+                out.clear();
+                return false;
+            };
+            let pair = q / 4;
+            let distance = (32768 + index - pair) as u32;
+            out[2 * pair].0[(q / 2) & 1] |= distance << (16 * (q & 1));
+        }
+        for (index, &entry) in palette.entries().iter().enumerate() {
+            out[2 * index + 1] = QuadLook(entry);
+        }
+        if !narrow_with(layout, quads, &[], scratch) {
+            out.clear();
+            return false;
+        }
+        out.resize(layout.len(), QuadLook::default());
+        true
+    })
 }
 
 fn narrow_with(
@@ -384,6 +429,18 @@ mod tests {
             corner(2, 1.0, 1.0),
             corner(3, 1.0, 0.0),
         ]
+    }
+
+    #[test]
+    fn too_many_distinct_looks_leave_the_compact_layout_intact() {
+        let solid: Vec<_> = (0..64).flat_map(face).collect();
+        let expected = layout(&solid, &[super::super::packed::WHITE; 64]);
+        let looks: Vec<_> = (0..64).map(|q| QuadLook([0x05ff_ffff, q])).collect();
+        let mut records = expected.clone();
+        let mut encoded = vec![QuadLook::default(); 8];
+        assert!(!with_looks(&mut records, 64, &looks, &mut encoded));
+        assert!(encoded.is_empty());
+        assert_eq!(records, expected);
     }
 
     #[test]

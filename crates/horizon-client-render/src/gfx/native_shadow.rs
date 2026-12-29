@@ -44,7 +44,7 @@ fn horizon_shadow_vertex(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<
     out.base = pos;
     return out;
 }
-// `slot`: the corner's in the arena page, whose look is its quad's; `corner` its index there.
+// `slot`: the quad's look address; `corner` its corner index.
 fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner: u32)
     -> HorizonShadowOut {
     let atlas = horizon_terrain_terrain_uv(c.uv, origin.w);
@@ -73,12 +73,14 @@ fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner
 @vertex fn horizon_shadow_vs_section(@builtin(vertex_index) vertex: u32,
     @location(5) origin: vec4<f32>) -> HorizonShadowOut {
     let s = horizon_terrain_section_corner(vertex);
-    return horizon_shadow_terrain(horizon_terrain_corner_inputs(s.c), origin, s.slot, vertex & 3u);
+    return horizon_shadow_terrain(horizon_terrain_corner_inputs(s.c), origin,
+        horizon_look_address(s, vertex), vertex & 3u);
 }
 @vertex fn horizon_shadow_vs_section_flat(@builtin(vertex_index) vertex: u32) -> HorizonShadowOut {
     let s = horizon_terrain_section_corner(vertex);
     let origin = horizon_corner_origin(s);
-    return horizon_shadow_terrain(horizon_terrain_corner_inputs(s.c), origin, s.slot, vertex & 3u);
+    return horizon_shadow_terrain(horizon_terrain_corner_inputs(s.c), origin,
+        horizon_look_address(s, vertex), vertex & 3u);
 }
 @fragment fn horizon_shadow_fs(in: HorizonShadowOut) {
     if horizon_shadow_taken(in.base, in.layer) { discard; }

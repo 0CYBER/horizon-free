@@ -78,6 +78,7 @@ fn copy(mesh: &SectionMesh) -> SectionMesh {
         packed_far: mesh.packed_far,
         narrow: mesh.narrow,
         narrow_sourced: mesh.narrow_sourced,
+        narrow_looks: mesh.narrow_looks.clone(),
         translucent_packed: mesh.translucent_packed.clone(),
         solid_tints: Vec::new(),
         solid_greedy: Vec::new(),

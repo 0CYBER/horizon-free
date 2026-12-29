@@ -130,7 +130,7 @@ impl Streaming {
         let context = self.shared.context.read().unwrap().clone();
         let settings = MeshSettings {
             // These sections draw in the raster view, outside the player's ray scene.
-            looks: self.looks,
+            ray_looks: false,
             ..self.mesh_settings()
         };
         MeshSource {

@@ -3,8 +3,9 @@
 //! glass, water and smoke blend as light does. The pack's material, sky and weather stages store
 //! their results as they are. Horizon's own draws into the frame decode theirs at the end of
 //! their shaders (hdr_light.wgsl's `frame_stored`), so a solid surface looks as under `"gamma"`.
-//! What the pack reads of the frame (`scene_color`, `opaque_color`, the water mirror) is copied
-//! as it is instead of decoded. The tonemap encodes the picture into gamma again, so the hand,
+//! The pack reads the linear world and mirror directly where a sampled view gives it the
+//! promised alpha. The opaque snapshot still needs a copy before translucency draws.
+//! The tonemap encodes the picture into gamma again, so the hand,
 //! the camera overlays, the HUD, the screenshots and HDR output see the same either way.
 
 /// Whether a frame of `format` stores linear light for a 0.2 pack that asks for it (`linear`,

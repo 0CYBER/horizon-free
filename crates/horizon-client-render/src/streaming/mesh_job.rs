@@ -45,7 +45,7 @@ pub(super) fn mesh_section(
         shader_pack_lighting: settings.shader_pack_lighting,
         separate_ao: settings.separate_ao,
         shader_pack: settings.shader_pack,
-        looks: settings.looks,
+        looks: settings.looks || settings.ray_looks,
         zoom: settings.zoom,
         blend_radius: settings.blend_radius,
         smooth_lighting: settings.smooth_lighting && !flat,
@@ -72,7 +72,7 @@ pub(super) fn mesh_section(
         mesh.apply_block_layers(&settings.block_layers, &context.tables);
     }
     mesh.merge = flat;
-    mesh.sort_solid();
+    mesh.sort_solid_for_frame(settings.looks);
     *faces = Some((context.tables.clone(), mesher.visibility));
     mesh
 }
@@ -85,7 +85,8 @@ impl Streaming {
             shader_pack_lighting: self.shader_pack_lighting,
             separate_ao: self.separate_ao,
             shader_pack: self.shader_pack,
-            looks: self.looks || self.ray_looks,
+            looks: self.looks,
+            ray_looks: self.ray_looks,
             zoom: self.biome_zoom,
             blend_radius: self.biome_blend,
             smooth_lighting: self.smooth_lighting,
@@ -157,6 +158,7 @@ mod tests {
             separate_ao: false,
             shader_pack: false,
             looks: false,
+            ray_looks: false,
             zoom: BiomeZoom::new(0),
             blend_radius: 2,
             smooth_lighting: true,

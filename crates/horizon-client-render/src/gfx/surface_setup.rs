@@ -231,7 +231,8 @@ pub(super) async fn open_adapter(
     // (`MC_GL_KHR_shader_subgroup_*`); storage buffers in vertex shaders, clearing and
     // atomics on images: their buffers and images. Filtering 32-bit float textures: shader
     // packs' RGBA32F buffers, which GL filters and mipmaps. Atomics on floats: native packs'
-    // `atomic<f32>` buffers. Count draws: GPU culling's (`gpu_culling`).
+    // `atomic<f32>` buffers. Count draws: GPU culling's (`gpu_culling`). Component
+    // swizzles let native packs read a linear world with alpha 1 without a copy.
     let features = timing::GpuTimer::features(adapter)
         | pack_timing::PassTiming::features(adapter)
         | cull::Cull::features(adapter)
@@ -248,6 +249,7 @@ pub(super) async fn open_adapter(
                 | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
                 | wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
                 | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
+                | wgpu::Features::TEXTURE_COMPONENT_SWIZZLE
                 | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                 | wgpu::Features::RG11B10UFLOAT_RENDERABLE
                 | wgpu::Features::SUBGROUP

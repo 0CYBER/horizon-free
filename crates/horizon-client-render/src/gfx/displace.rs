@@ -11,7 +11,7 @@
 
 use super::external::Near;
 use super::rt::scene::{RtJob, unpack_page, unpack_pipeline};
-use crate::mesher::TerrainVertex;
+use crate::mesher::{TerrainVertex, narrow, packed};
 
 /// The solid quads the grid can draw a frame, and the sections they come from.
 const MAX_QUADS: u64 = 1 << 16;
@@ -65,7 +65,8 @@ struct HorizonDisplaceSection {
     first: u32,
     quads: u32,
     // Quad q's look is the grid's copy's `looks + q * stride` (`horizon_look`, group 2 bound to
-    // `Displacement::looks`): 4 a quad from a section of vertices, 1 from compact records.
+    // `Displacement::looks`): a slot per vertex or compact record, or the original
+    // vertex address relative to the copy for narrow records.
     looks: u32,
     stride: u32,
 }
@@ -414,8 +415,9 @@ struct Section {
     stride: u32,
 }
 
-/// The looks a grid copies a frame: a section of vertices has one a vertex.
-const MAX_LOOKS: u64 = 4 * MAX_QUADS;
+/// Wide quads have four looks each. The last section may be cut short, but a narrow
+/// section needs its entire palette even for a single quad.
+const MAX_LOOKS: u64 = 4 * MAX_QUADS + narrow::MAX_RECORD_SLOTS as u64;
 
 /// One list of picked quads and its indirect draw.
 pub struct Picks {
@@ -697,16 +699,21 @@ impl Displacement {
                     quads * QUAD_BYTES,
                 );
             }
-            // Its quads' looks: a compact record's slot is its quad's, a vertex's its own.
-            let packed = n.base >= crate::mesher::packed::PACKED_BASE;
-            let (slot, stride) = match packed {
-                true => ((n.base - crate::mesher::packed::PACKED_BASE) >> 2, 1),
-                false => (n.base, 4),
-            };
             let (looks, stride) = match (&self.looks, n.looks) {
                 (Some((to, _)), Some(from)) => {
                     let bytes = super::arena::LOOK_BYTES;
-                    let count = quads * stride;
+                    // Narrow records index pairs of slots relative to the start of the
+                    // page. Copy their palette on an even boundary and rebase the draw.
+                    let (slot, count, base, stride) = if n.base >= narrow::NARROW_BASE {
+                        looked = looked.next_multiple_of(2);
+                        let slot = (n.base - narrow::NARROW_BASE) >> 3;
+                        let count = 2 * u64::from(n.quads).div_ceil(4);
+                        (slot, count, narrow::NARROW_BASE + 8 * looked as u32, 4)
+                    } else if n.base >= packed::PACKED_BASE {
+                        ((n.base - packed::PACKED_BASE) >> 2, quads, looked as u32, 1)
+                    } else {
+                        (n.base, 4 * quads, looked as u32, 4)
+                    };
                     encoder.copy_buffer_to_buffer(
                         from,
                         u64::from(slot) * bytes,
@@ -715,7 +722,7 @@ impl Displacement {
                         count * bytes,
                     );
                     looked += count;
-                    ((looked - count) as u32, stride as u32)
+                    (base, stride)
                 }
                 // Past the copy: no look.
                 _ => (MAX_LOOKS as u32, 0),
@@ -888,7 +895,7 @@ mod tests {
     /// storage, each quad's look is where the section table says (`looks + q * stride`).
     #[test]
     fn compact_sections_give_the_grid_the_words_of_their_vertices_on_every_backend() {
-        use crate::mesher::{TerrainVertex, packed};
+        use crate::mesher::{TerrainVertex, narrow, packed};
         // Whole faces of blocks on the grid, each its own layer, grey level and light: records.
         let face = |i: u32| {
             let (x, z) = ((i % 8) as f32, (i / 8) as f32);
@@ -920,7 +927,7 @@ mod tests {
         let (a, b, c) = (
             section(0..6, true),
             section(6..9, false),
-            section(9..13, true),
+            section(9..12, true),
         );
         let compact = |v: &[TerrainVertex]| {
             let quads = v.len() / 4;
@@ -939,12 +946,13 @@ mod tests {
                 .map(|v| bytemuck::cast::<TerrainVertex, [u32; 6]>(*v)),
         );
         let base = |slot: u32| packed::PACKED_BASE + 4 * slot;
-        let expected: Vec<TerrainVertex> = [&a, &b, &c].into_iter().flatten().copied().collect();
+        let mut expected: Vec<TerrainVertex> =
+            [&a, &b, &c].into_iter().flatten().copied().collect();
         // A look a quad, in the order the grid takes them, laid out on the pages as the arena
         // holds them.
         use crate::mesher::QuadLook;
         let look = |q: u32| QuadLook([0x0300_0000 | (q * 0x10101), 0x0102_0304 * (q + 1)]);
-        let all: Vec<QuadLook> = (0..expected.len() as u32 / 4).map(look).collect();
+        let mut all: Vec<QuadLook> = (0..expected.len() as u32 / 4).map(look).collect();
         let (na, nb) = (a.len() / 4, b.len() / 4);
         let mut looks_one = vec![QuadLook::default(); 8];
         looks_one.extend(super::super::looks::per_slot(
@@ -963,6 +971,22 @@ mod tests {
             false,
             b.len() as u64,
         ));
+        // A narrow section with a partial last pair. In the copy it follows an odd
+        // number of slots, and the original page has a different offset.
+        let d: Vec<_> = (0..97).flat_map(|i| face(i % 5)).collect();
+        let quads = d.len() / 4;
+        let mut records = packed::layout(&d, &vec![packed::WHITE; quads]);
+        let raw: Vec<_> = (0..quads).map(|q| look(q as u32 % 5)).collect();
+        let mut encoded = Vec::new();
+        assert!(narrow::with_looks(&mut records, quads, &raw, &mut encoded));
+        let d_at = one.len().next_multiple_of(4);
+        one.resize(d_at, [0; 6]);
+        looks_one.resize(d_at, QuadLook::default());
+        one.extend(records);
+        looks_one.extend(encoded);
+        expected.extend_from_slice(&d);
+        all.extend(raw);
+
         let mut tested = false;
         for (adapter, name) in crate::gfx::test_gpu::each_adapter() {
             let (device, queue) =
@@ -1016,6 +1040,7 @@ mod tests {
                 near(&one, &looks_one, base(8), &a),
                 near(&two, &looks_two, 4, &b),
                 near(&one, &looks_one, base(c_at), &c),
+                near(&one, &looks_one, narrow::NARROW_BASE + 8 * d_at as u32, &d),
             ];
             let mut encoder = device.create_command_encoder(&Default::default());
             displacement.prepare(&device, &queue, &mut encoder, &near, glam::Mat4::IDENTITY);
@@ -1038,7 +1063,8 @@ mod tests {
                     (0..s.quads).map(move |q| (s.first + q, (s.looks + q * s.stride) as usize))
                 });
                 for (quad, at) in quads {
-                    assert_eq!(got[at], all[quad as usize], "quad {quad}'s look on {name}");
+                    let actual = super::super::looks::read_look(&got, at);
+                    assert_eq!(actual, all[quad as usize], "quad {quad}'s look on {name}");
                 }
             }
             tested = true;

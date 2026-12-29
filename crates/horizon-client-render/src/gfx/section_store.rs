@@ -192,7 +192,8 @@ impl Renderer {
         let narrow_ok = if mesh.packed_far {
             self.far_narrow_quads && !self.terrain_looks
         } else {
-            self.narrow_quads && !self.terrain_looks
+            self.narrow_quads
+                && (!self.terrain_looks || mesh.narrow_looks.len() == mesh.packed.len())
         };
         let packed = self.packed_quads
             && !mesh.packed.is_empty()
@@ -357,8 +358,12 @@ impl Renderer {
         if self.terrain_looks {
             let slots = looks::per_slot;
             let uploads = &mut self.section_uploads;
-            let looks = slots(&mesh.solid_looks, packed, solid_slots);
-            (self.arena).write_looks(encoder, uploads, page, start, solid_slots, &looks);
+            let looks = if packed && mesh.narrow {
+                &mesh.narrow_looks
+            } else {
+                &slots(&mesh.solid_looks, packed, solid_slots)
+            };
+            (self.arena).write_looks(encoder, uploads, page, start, solid_slots, looks);
             let looks = slots(&mesh.translucent_looks, false, translucent_slots);
             let (at_page, at) = translucent_at;
             (self.translucent_arena.as_ref().unwrap_or(&self.arena)).write_looks(
@@ -1274,11 +1279,11 @@ impl Renderer {
             self.clear_sections(self.layout);
         }
     }
-    /// Meshes compact records in their 12-byte form (`mesher::narrow`) while nothing reads
-    /// per-slot side data: no looks, no visibility buffer. Leaving it drops narrow sections
+    /// Meshes compact records in their 12-byte form (`mesher::narrow`) except under the
+    /// visibility buffer, which needs a slot per quad. Leaving it drops narrow sections
     /// for the game to mesh again.
     fn follow_narrow_layout(&mut self, compact: bool) {
-        let want = compact && !self.terrain_looks && self.visbuf.is_none();
+        let want = compact && self.visbuf.is_none();
         if want == self.narrow_quads {
             return;
         }
@@ -1301,7 +1306,8 @@ impl Renderer {
         let want = self.narrow_quads
             && (!self.pack_laid_out || self.pack_terrain_flat)
             && self.ray_scene.is_none()
-            && material.is_none();
+            && material.is_none()
+            && !self.terrain_looks;
         if want != self.water_records {
             self.water_records = want;
             if !want && self.sections.values().any(|s| s.translucent_packed) {

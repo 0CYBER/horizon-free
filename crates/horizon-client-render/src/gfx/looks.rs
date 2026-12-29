@@ -97,14 +97,24 @@ pub fn decide(pack: bool, switch: bool, storage: bool) -> Result<bool, String> {
     Ok((pack || switch) && storage)
 }
 
-/// The looks as the material and shadow wrappers read them: `horizon_look(slot)`, a slot's
-/// two words (`mesher::QuadLook`), zero past the buffer.
+/// Material and shadow wrappers hand `horizon_look` a slot, or for narrow records the
+/// original vertex index. The latter names one of four distances in the first slot of
+/// a pair, pointing at the second slot of a pair (`mesher::narrow::with_looks`).
 pub const LOOK_WGSL: &str = "
 @group(2) @binding(0) var<storage, read> horizon_looks: array<u32>;
-fn horizon_look(slot: u32) -> vec2<u32> {
-    if slot * 2u + 1u >= arrayLength(&horizon_looks) {
-        return vec2<u32>(0u);
+fn horizon_look(address: u32) -> vec2<u32> {
+    var slot = address;
+    let words = arrayLength(&horizon_looks);
+    if address >= horizon_terrain_NARROW_BASE {
+        let q = (address - horizon_terrain_NARROW_BASE) >> 2u;
+        let pair = q >> 2u;
+        let index = 4u * pair + ((q >> 1u) & 1u);
+        if index >= words { return vec2<u32>(0u); }
+        let delta = (horizon_looks[index] >> (16u * (q & 1u))) & 0xffffu;
+        if delta == 0u { return vec2<u32>(0u); }
+        slot = 2u * (pair + delta - 32768u) + 1u;
     }
+    if slot >= words / 2u { return vec2<u32>(0u); }
     return vec2<u32>(horizon_looks[slot * 2u], horizon_looks[slot * 2u + 1u]);
 }
 ";
@@ -241,9 +251,25 @@ impl LookGroups {
     }
 }
 
-/// A section's quad looks of one part (solid, translucent), a slot of its range each
-/// (`per_slot`): as its arena's page holds them (`None`: the page keeps none) and as its mesh
-/// was handed over.
+/// Read a look from a downloaded page at the address passed to `horizon_look`.
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn read_look(looks: &[QuadLook], address: usize) -> QuadLook {
+    let Some(vertex) = address.checked_sub(crate::mesher::narrow::NARROW_BASE as usize) else {
+        return looks[address];
+    };
+    let q = vertex / 4;
+    let pair = q / 4;
+    let distances = looks[2 * pair].0;
+    let delta = (distances[q / 2 % 2] >> (16 * (q % 2))) & 0xFFFF;
+    if delta == 0 {
+        return QuadLook::default();
+    }
+    looks[2 * (pair + delta as usize - 32768) + 1]
+}
+
+/// A section's quad looks of one part (solid, translucent), one per slot or, for narrow
+/// records, one per quad: as its arena holds them (`None`: the page keeps none) and as
+/// its mesh was handed over.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug)]
 pub struct PartLooks {
@@ -286,6 +312,7 @@ impl super::Renderer {
                 s.solid_slots,
                 &mesh.solid_looks,
                 s.packed,
+                s.narrow,
             ),
             (
                 self.translucent_arena.as_ref().unwrap_or(&self.arena),
@@ -293,28 +320,43 @@ impl super::Renderer {
                 translucent,
                 &mesh.translucent_looks,
                 false,
+                false,
             ),
         ];
-        let parts = parts.map(|(arena, (page, start), slots, looks, packed)| PartLooks {
-            held: match slots {
-                0 => Some(Vec::new()),
-                _ => arena.looks(page).map(|buffer| {
-                    let range = start * LOOK_BYTES..(start + slots) * LOOK_BYTES;
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    wgpu::util::DownloadBuffer::read_buffer(
-                        &self.device,
-                        &self.queue,
-                        &buffer.slice(range),
-                        move |r| tx.send(r.unwrap().to_vec()).unwrap(),
-                    );
-                    self.device
-                        .poll(wgpu::PollType::wait_indefinitely())
-                        .unwrap();
-                    bytemuck::pod_collect_to_vec(&rx.recv().unwrap())
-                }),
+        let parts = parts.map(
+            |(arena, (page, start), slots, looks, packed, narrow)| PartLooks {
+                held: match slots {
+                    0 => Some(Vec::new()),
+                    _ => arena.looks(page).map(|buffer| {
+                        let range = start * LOOK_BYTES..(start + slots) * LOOK_BYTES;
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        wgpu::util::DownloadBuffer::read_buffer(
+                            &self.device,
+                            &self.queue,
+                            &buffer.slice(range),
+                            move |r| tx.send(r.unwrap().to_vec()).unwrap(),
+                        );
+                        self.device
+                            .poll(wgpu::PollType::wait_indefinitely())
+                            .unwrap();
+                        let held = bytemuck::pod_collect_to_vec(&rx.recv().unwrap());
+                        if narrow {
+                            let base = crate::mesher::narrow::NARROW_BASE as usize;
+                            (0..looks.len())
+                                .map(|q| read_look(&held, base + 4 * q))
+                                .collect()
+                        } else {
+                            held
+                        }
+                    }),
+                },
+                handed: if narrow {
+                    looks.clone()
+                } else {
+                    per_slot(looks, packed, slots)
+                },
             },
-            handed: per_slot(looks, packed, slots),
-        });
+        );
         Some((parts, split))
     }
 }

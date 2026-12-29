@@ -263,7 +263,8 @@ fn intermediate(device: &wgpu::Device, label: &str, size: [u32; 2]) -> wgpu::Tex
 /// `scene_color` (the first pass's `previous`), the chain ending in `picture`, and the tonemap
 /// stage drawing that onto the screen.
 struct Display {
-    decoder: Decoder,
+    /// None when `scene` is a sampled view of the world itself, with alpha forced to 1.
+    decoder: Option<Decoder>,
     /// The pack's `[tonemap]` label, `None` for Horizon's.
     label: Option<String>,
     tonemap: wgpu::RenderPipeline,
@@ -1050,13 +1051,17 @@ impl NativeFrame {
         }
     }
 
-    /// The water mirror `view` as the material reads it: decoded into a copy.
+    /// The water mirror already has the right alpha, including 0 for sky. Only a
+    /// gamma frame needs a decoded copy.
     pub fn linear_mirror(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         view: wgpu::TextureView,
     ) -> wgpu::TextureView {
+        if self.linear {
+            return view;
+        }
         let size = [view.texture().width(), view.texture().height()];
         let fits = |m: &wgpu::TextureView| [m.texture().width(), m.texture().height()] == size;
         if !self.mirror.as_ref().is_some_and(fits) {
@@ -1076,9 +1081,8 @@ impl NativeFrame {
             self.mirror = Some(mirror);
         }
         let mirror = self.mirror.clone().unwrap();
-        let linear = self.linear;
         let decoder =
-            (self.mirror_decoder).get_or_insert_with(|| Decoder::with_alpha(device, linear, true));
+            (self.mirror_decoder).get_or_insert_with(|| Decoder::with_alpha(device, false, true));
         decoder.run(device, encoder, &view, &mirror);
         mirror
     }
@@ -1824,8 +1828,14 @@ impl NativePost {
             fullscreen_pipeline(device, "Tonemap", &module, stages, format, &present)
         })
         .map_err(|e| BuildError::Refused(format!("{file}: {e}")))?;
+        // The world can contain coverage in alpha. Even a raw textureLoad of
+        // `scene_color` or the first `previous` must see 1, just as after Decoder.
+        let direct = frame.linear
+            && device
+                .features()
+                .contains(wgpu::Features::TEXTURE_COMPONENT_SWIZZLE);
         let display = Display {
-            decoder: frame.decoder.clone(),
+            decoder: (!direct).then(|| frame.decoder.clone()),
             label: tonemap.map(|s| s.label.clone()),
             tonemap: pipeline,
             scene: None,
@@ -2003,14 +2013,27 @@ impl NativePost {
         scene: Option<&trace::Traced<'_>>,
     ) {
         let chain = !self.passes.is_empty();
-        // Without a chain `scene_color` is what the output decodes: the world resolved.
-        let scene_size = if chain { size } else { display };
+        // Only a gamma frame without a chain can have a separate engine resolve.
         let d = &mut self.display;
-        if d.scene.as_ref().is_none_or(|s| s.0 != scene_size) {
-            d.scene = Some((
-                scene_size,
-                intermediate(device, "Shader API 0.2 scene_color", scene_size),
-            ));
+        let direct = d.decoder.is_none();
+        let scene_size = if chain || direct { size } else { display };
+        if d.scene.as_ref().is_none_or(|(old_size, view)| {
+            *old_size != scene_size || (direct && view.texture() != world.0.texture())
+        }) {
+            let view = if direct {
+                world.0.texture().create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("Shader API 0.2 linear scene"),
+                    usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+                    swizzle: wgpu::TextureComponentSwizzle {
+                        a: wgpu::ComponentSwizzle::One,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+            } else {
+                intermediate(device, "Shader API 0.2 scene_color", scene_size)
+            };
+            d.scene = Some((scene_size, view));
             self.groups = None;
         }
         // Where TAA resolves the picture, it is of TAA's size and the last pass draws `pre`.
@@ -2336,7 +2359,9 @@ impl NativePost {
         let (Some((_, scene)), Some((_, passes))) = (&d.scene, groups.split_last()) else {
             return;
         };
-        d.decoder.run(device, encoder, world.0, scene);
+        if let Some(decoder) = &d.decoder {
+            decoder.run(device, encoder, world.0, scene);
+        }
         for (i, ((label, pipeline), group)) in self.passes.iter().zip(passes).enumerate() {
             let computes = self.trace.as_ref().filter(|_| self.traced.is_some());
             let traced = computes.map(|t| t.computes.as_slice());
@@ -2393,9 +2418,10 @@ impl NativePost {
         let (Some((_, scene)), Some((group, _))) = (&d.scene, groups.split_last()) else {
             return;
         };
-        if self.passes.is_empty() {
-            d.decoder
-                .run(device, encoder, resolved.unwrap_or(world), scene);
+        if self.passes.is_empty()
+            && let Some(decoder) = &d.decoder
+        {
+            decoder.run(device, encoder, resolved.unwrap_or(world), scene);
         }
         let label = d.label.as_deref().unwrap_or("Tonemap");
         fullscreen_pass(encoder, label, screen, &d.tonemap, (GROUP, group), timing);
@@ -3768,6 +3794,111 @@ api = \"0.2\"
             view_formats: &[],
             texture_binding_view_dimension: None,
         })
+    }
+
+    /// Even a raw load of either input must see opaque alpha. Replace the world
+    /// with another texture of the same size, with a different value above white.
+    #[test]
+    fn linear_posts_read_opaque_light_from_the_current_world() {
+        use crate::gfx::test_gpu;
+        let _gpu = test_gpu::lock();
+        let Some(adapter) = test_gpu::adapter() else {
+            return;
+        };
+        if !test_gpu::supports_depth_load(&adapter) {
+            test_gpu::skip_or_fail("adapter lacks depth textureLoad");
+            return;
+        }
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features: adapter.features() & wgpu::Features::TEXTURE_COMPONENT_SWIZZLE,
+            ..Default::default()
+        };
+        let Some((device, queue)) = test_gpu::request_device(&adapter, &descriptor) else {
+            return;
+        };
+        let manifest = r#"schema = 1
+id = "linear"
+name = "Linear"
+version = "1"
+api = "0.2"
+[frame]
+blend = "linear"
+[[post]]
+file = "check.wgsl"
+"#;
+        let check_alpha = "
+fn post(input: PostInput) -> vec4<f32> {
+    let p = vec2<i32>(input.pixel);
+    let alpha = min(input.color.a, textureLoad(previous, p, 0).a);
+    return vec4<f32>(input.color.r * 0.25, textureLoad(scene_color, p, 0).a, alpha, 1.0);
+}";
+        let files = [(MANIFEST, manifest), ("check.wgsl", check_alpha)]
+            .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
+            .into();
+        let report = check(&Pack::from_files(files).unwrap()).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let frame =
+            NativeFrame::new(&device, None, Vec::new(), Default::default(), None, true).unwrap();
+        let inputs = FrameInputs {
+            headroom: 1.0,
+            ..Default::default()
+        };
+        queue.write_buffer(&frame.buffer, 0, bytemuck::bytes_of(&inputs));
+        let mut post = NativePost::new(
+            &device,
+            report.stages,
+            &report.manifest,
+            &[],
+            format,
+            &frame,
+            None,
+        )
+        .unwrap();
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        let depth = texture(&device, wgpu::TextureFormat::Depth32Float, usage)
+            .create_view(&Default::default());
+        let screen = texture(&device, format, usage | wgpu::TextureUsages::COPY_SRC);
+        let view = screen.create_view(&Default::default());
+        // Half and three quarters of white, encoded for SDR.
+        for (r, want) in [(2.0, 186), (3.0, 224)] {
+            let world = texture(&device, INTERMEDIATE, usage | wgpu::TextureUsages::COPY_DST);
+            let texel = [r, 0.0, 0.0, 0.25].map(|v| half::f16::from_f32(v).to_bits());
+            queue.write_texture(
+                world.as_image_copy(),
+                bytemuck::cast_slice(&texel.repeat(16)),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(32),
+                    rows_per_image: None,
+                },
+                world.size(),
+            );
+            let color = world.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            post.run(
+                &device,
+                &mut encoder,
+                (
+                    &color,
+                    &depth,
+                    &frame.surface_view,
+                    &frame.albedo_view,
+                    &frame.translucent_surface_view,
+                ),
+                &view,
+                [4, 4],
+                None,
+                None,
+            );
+            let image = read_screen(&device, &queue, encoder, &screen, 4);
+            assert_eq!(image.len(), 4 * 4 * 4);
+            for pixel in image.as_chunks::<4>().0 {
+                assert!(
+                    pixel[0].abs_diff(want) <= 1 && pixel[1..] == [255; 3],
+                    "{pixel:?}"
+                );
+            }
+        }
     }
 
     /// Two passes: the first doubles the world's light (over 1, so the half-float target must
