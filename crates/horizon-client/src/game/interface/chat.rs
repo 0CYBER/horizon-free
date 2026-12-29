@@ -1524,10 +1524,11 @@ impl Game<'_> {
         let PhysicalKey::Code(key) = event.physical_key else {
             return;
         };
-        self.chat_key_code(key, event.text.as_deref());
+        self.chat_key_code(key, Some(event));
     }
-    /// A key (and the text it typed) while the chat screen is open.
-    pub(super) fn chat_key_code(&mut self, key: KeyCode, typed_text: Option<&str>) {
+    /// Window events have already gone through `edit_shortcut`. Injected keys
+    /// (e.g. the control socket) have only a key code and still need Ctrl+A.
+    pub(super) fn chat_key_code(&mut self, key: KeyCode, event: Option<&KeyEvent>) {
         // Tab shows the list with what mods add to the text so far.
         self.ask_chat_suggestions();
         // The live modifiers, not `self.keys`: every ModifiersChanged runs
@@ -1568,7 +1569,12 @@ impl Game<'_> {
         };
         let m = Measure(&self.gui.atlas.font);
         let c = chat_commands(&self.remote, &self.ui.registries);
-        match screen.key(&m, &c, &self.ui.chat.recent, key, shift, ctrl) {
+        let handle_key = if event.is_some() {
+            ChatScreen::key_after_shortcut
+        } else {
+            ChatScreen::key
+        };
+        match handle_key(&mut screen, &m, &c, &self.ui.chat.recent, key, shift, ctrl) {
             ChatAction::Close => {
                 // Escape: the box still holds its text, which close_chat keeps as the draft
                 // (a search's query gives way to the text it put aside: keep_chat_draft).
@@ -1580,7 +1586,7 @@ impl Game<'_> {
             }
             ChatAction::None => {
                 // charTyped: the text the key typed.
-                if let Some(text) = typed_text
+                if let Some(text) = event.and_then(|e| e.text.as_deref())
                     && self.types_text()
                 {
                     screen.type_text(&m, &c, text);
