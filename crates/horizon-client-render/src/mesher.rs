@@ -645,6 +645,7 @@ pub struct SectionMesh {
     /// The narrow records carry each quad's source (`narrow::source_quads`).
     pub narrow_sourced: bool,
     /// The translucent quads as records (`fluid_records`), where they are smaller.
+    /// These carry their sources whenever `translucent_sources` is nonempty.
     pub translucent_packed: Vec<[u32; 6]>,
     /// Pre-built sub-section meshlets (`meshlet`) when hardware mesh shaders are enabled
     /// (`meshlet::packing_meshlets()`), built on the meshing worker thread in `sort_solid`.
@@ -913,9 +914,12 @@ impl SectionMesh {
             self.narrow_sourced = self.narrow && !sources.is_empty();
         }
         self.translucent_packed.clear();
-        // A shader pack draws translucent vertices.
-        if narrow::narrowing() && !narrow::sourcing() {
-            fluid_records::pack(&self.translucent, &mut self.translucent_packed);
+        if narrow::narrowing() {
+            fluid_records::pack_sourced(
+                &self.translucent,
+                &self.translucent_sources,
+                &mut self.translucent_packed,
+            );
         }
     }
 

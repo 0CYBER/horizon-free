@@ -16,8 +16,14 @@
 //! Materials (colour, layer: one `vec2`) go down from it. Shapes go up from it: four
 //! corners, each its position from the block and its UV (two `vec2`s), so that a surface of
 //! still water has one shape.
-use super::TerrainVertex;
+//!
+//! For a shader pack, the block is the quad's owning cell. Before the shapes, starting at
+//! the palettes' base, one `vec2` per material holds the source state and the cell's flags,
+//! then one per indirect record holds its whole source. An indirect record's word 1 gives
+//! the distance in `vec2`s from the record to its source. Shape indices skip these entries
+//! so terrain.wgsl can still draw the same page without reading sources.
 use super::narrow::Palette;
+use super::{TerrainSource, TerrainVertex};
 use std::cell::RefCell;
 
 /// Word 1's bit of a record that points at four vertices.
@@ -33,7 +39,7 @@ const SHAPE: usize = 16;
 
 /// A mesh worker's buffers for `pack`, kept between meshes.
 struct Scratch {
-    materials: Palette<2, { 2 * MATERIALS }>,
+    materials: Palette<4, { 2 * MATERIALS }>,
     shapes: Palette<SHAPE, { 2 * SHAPES }>,
     /// Each quad's record words, its distance not yet known.
     records: Vec<[u32; 2]>,
@@ -52,25 +58,37 @@ thread_local! {
 /// Writes the records of `vertices`' quads into `out`, or nothing where that would be no
 /// smaller than the vertices.
 pub fn pack(vertices: &[TerrainVertex], out: &mut Vec<[u32; 6]>) {
+    pack_sourced(vertices, &[], out);
+}
+
+/// As `pack`, with each quad's source where the mesher supplied them.
+pub(crate) fn pack_sourced(
+    vertices: &[TerrainVertex],
+    sources: &[TerrainSource],
+    out: &mut Vec<[u32; 6]>,
+) {
     out.clear();
-    if !vertices.is_empty() {
-        SCRATCH.with_borrow_mut(|scratch| pack_with(vertices, out, scratch));
+    if !vertices.is_empty() && (sources.is_empty() || sources.len() == vertices.len() / 4) {
+        SCRATCH.with_borrow_mut(|scratch| pack_with(vertices, sources, out, scratch));
     }
 }
 
 /// A quad's block, light and shape, where one record holds it.
 #[inline]
-fn record(quad: &[TerrainVertex; 4]) -> Option<(u32, [u32; SHAPE])> {
+fn record(quad: &[TerrainVertex; 4], source: Option<TerrainSource>) -> Option<(u32, [u32; SHAPE])> {
     let [a, b, c, d] = quad;
     let same = |v: &TerrainVertex| v.color == a.color && v.light == a.light && v.layer == a.layer;
     let light = u32::from(a.light);
     if !(same(b) && same(c) && same(d)) || light & 0x0303 != 0 {
         return None;
     }
-    // The least corner's block; a face on the section's far side belongs to its last one.
-    let block: [u32; 3] = std::array::from_fn(|i| {
-        (a.pos[i].min(b.pos[i]).min(c.pos[i]).min(d.pos[i]) as u32).min(15)
-    });
+    // A face on a block boundary need not belong to its least corner's block.
+    let block: [u32; 3] = match source {
+        Some(source) => std::array::from_fn(|i| source.cell >> (4 * i) & 15),
+        None => std::array::from_fn(|i| {
+            (a.pos[i].min(b.pos[i]).min(c.pos[i]).min(d.pos[i]) as u32).min(15)
+        }),
+    };
     let mut shape = [0; SHAPE];
     for (to, v) in shape.as_chunks_mut::<4>().0.iter_mut().zip(quad) {
         for axis in 0..3 {
@@ -90,7 +108,12 @@ fn record(quad: &[TerrainVertex; 4]) -> Option<(u32, [u32; SHAPE])> {
     ))
 }
 
-fn pack_with(vertices: &[TerrainVertex], out: &mut Vec<[u32; 6]>, scratch: &mut Scratch) {
+fn pack_with(
+    vertices: &[TerrainVertex],
+    sources: &[TerrainSource],
+    out: &mut Vec<[u32; 6]>,
+    scratch: &mut Scratch,
+) {
     let Scratch {
         materials,
         shapes,
@@ -101,9 +124,17 @@ fn pack_with(vertices: &[TerrainVertex], out: &mut Vec<[u32; 6]>, scratch: &mut 
     records.clear();
     let quads = vertices.as_chunks::<4>().0;
     let mut indirect = 0usize;
-    for quad in quads {
-        let held = record(quad).and_then(|(word, shape)| {
-            let m = materials.index([quad[0].color, u32::from(quad[0].layer)], MATERIALS)?;
+    for (i, quad) in quads.iter().enumerate() {
+        let source = sources.get(i).copied();
+        let held = record(quad, source).and_then(|(word, shape)| {
+            let source = source.unwrap_or_default();
+            let material = [
+                quad[0].color,
+                u32::from(quad[0].layer),
+                source.state,
+                source.cell & !0xFFF,
+            ];
+            let m = materials.index(material, MATERIALS)?;
             let s = shapes.index(shape, SHAPES)?;
             Some([word | (m as u32) << 24, s as u32])
         });
@@ -112,34 +143,52 @@ fn pack_with(vertices: &[TerrainVertex], out: &mut Vec<[u32; 6]>, scratch: &mut 
     }
     let base =
         (quads.len().div_ceil(3) + materials.entries().len().div_ceil(3)).next_multiple_of(4);
-    let full = (base + (shapes.entries().len() * SHAPE).div_ceil(6)).next_multiple_of(4);
+    let first_shape = if sources.is_empty() {
+        0
+    } else {
+        (2 * (materials.entries().len() + indirect)).div_ceil(SHAPE)
+    };
+    let shape_count = first_shape + shapes.entries().len();
+    let full = (base + (shape_count * SHAPE).div_ceil(6)).next_multiple_of(4);
     let len = full + 4 * indirect;
-    if len >= vertices.len() || base / 4 >= DISTANCES {
+    if len >= vertices.len() || base / 4 >= DISTANCES || shape_count > SHAPES {
         return;
     }
     out.resize(len, [0; 6]);
     let words: &mut [u32] = bytemuck::cast_slice_mut(out);
     let mut next = full;
+    let mut next_source = 3 * base + materials.entries().len();
     for (i, (record, quad)) in records.iter().zip(quads).enumerate() {
         let slot = i / 3;
         let record = if record[1] == INDIRECT {
             words[6 * next..6 * (next + 4)].copy_from_slice(bytemuck::cast_slice(quad));
             next += 4;
-            [(next - 4 - slot) as u32, INDIRECT]
+            let mut distance = 0;
+            if let Some(source) = sources.get(i) {
+                words[2 * next_source..2 * next_source + 2]
+                    .copy_from_slice(&[source.state, source.cell]);
+                distance = (next_source - i) as u32;
+                next_source += 1;
+            }
+            [(next - 4 - slot) as u32, INDIRECT | distance]
         } else {
             [
                 record[0],
-                record[1] | (((base - (slot & !3)) / 4) as u32) << 12,
+                (record[1] + first_shape as u32) | (((base - (slot & !3)) / 4) as u32) << 12,
             ]
         };
         words[2 * i..2 * i + 2].copy_from_slice(&record);
     }
     for (m, entry) in materials.entries().iter().enumerate() {
         let at = 6 * base - 2 * (m + 1);
-        words[at..at + 2].copy_from_slice(entry);
+        words[at..at + 2].copy_from_slice(&entry[..2]);
+        if !sources.is_empty() {
+            let at = 6 * base + 2 * m;
+            words[at..at + 2].copy_from_slice(&entry[2..]);
+        }
     }
     for (s, entry) in shapes.entries().iter().enumerate() {
-        let at = 6 * base + SHAPE * s;
+        let at = 6 * base + SHAPE * (first_shape + s);
         words[at..at + SHAPE].copy_from_slice(entry);
     }
 }
@@ -197,20 +246,30 @@ mod tests {
         let mut shaded = surface([1, 2, 3], false);
         shaded[2].color = 0xB410_2030;
         vertices[40..44].copy_from_slice(&shaded);
+        // A pack can leave its meshes for the game's own terrain shader to draw.
+        let sources: Vec<_> = (0..=100)
+            .map(|n| TerrainSource::new(73, [n % 16, 14, n / 16], 0, true))
+            .collect();
         let mut out = Vec::new();
-        pack(&vertices, &mut out);
-        assert!(
-            !out.is_empty() && out.len() < vertices.len() / 4,
-            "{}",
-            out.len()
-        );
-        for (q, quad) in vertices.as_chunks::<4>().0.iter().enumerate() {
-            for (corner, want) in quad.iter().enumerate() {
-                assert_eq!(
-                    bytemuck::bytes_of(&vertex(&out, q, corner)),
-                    bytemuck::bytes_of(want),
-                    "quad {q} corner {corner}"
-                );
+        for sourced in [false, true] {
+            if sourced {
+                pack_sourced(&vertices, &sources, &mut out);
+            } else {
+                pack(&vertices, &mut out);
+            }
+            assert!(
+                !out.is_empty() && out.len() < vertices.len() / 4,
+                "{}",
+                out.len()
+            );
+            for (q, quad) in vertices.as_chunks::<4>().0.iter().enumerate() {
+                for (corner, want) in quad.iter().enumerate() {
+                    assert_eq!(
+                        bytemuck::bytes_of(&vertex(&out, q, corner)),
+                        bytemuck::bytes_of(want),
+                        "sourced={sourced} quad {q} corner {corner}"
+                    );
+                }
             }
         }
     }

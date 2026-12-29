@@ -202,7 +202,10 @@ impl Renderer {
         } else {
             mesh.solid.len() as u64
         };
-        let translucent_packed = self.water_records && !mesh.translucent_packed.is_empty();
+        // A mesh finished during a pack switch can still lack the new pack's sources.
+        let translucent_packed = self.water_records
+            && !mesh.translucent_packed.is_empty()
+            && (!pack || self.pack_terrain_flat && !mesh.translucent_sources.is_empty());
         let translucent_slots = if translucent_packed {
             mesh.translucent_packed.len() as u64
         } else {
@@ -330,7 +333,7 @@ impl Renderer {
             );
         }
         if attributes.is_none() && translucent_slots > 0 {
-            // Nothing reads records' sources or looks, as narrow ones'.
+            // The records carry their sources, as narrow ones do.
             let sources: &[_] = if translucent_packed || !pack {
                 &[]
             } else {
@@ -1285,16 +1288,16 @@ impl Renderer {
         }
     }
     /// Uploads translucent quads as records (`mesher::fluid_records`) while solid ones go
-    /// narrow and nothing else reads their vertices: the ray scene and a material's
-    /// pipelines do, and so does a shader pack. Leaving it drops the sections that hold
-    /// records.
+    /// narrow and neither the ray scene nor a material's pipelines read the vertices.
+    /// Flat shader packs read the records and their sources (`pack_atlas::PULL_FLAT`).
+    /// Leaving this layout drops the sections that hold records.
     pub(super) fn follow_water_records(&mut self) {
         if self.world_held {
             return;
         }
         let material = self.external.as_deref().and_then(|e| e.terrain_layers());
         let want = self.narrow_quads
-            && !self.pack_laid_out
+            && (!self.pack_laid_out || self.pack_terrain_flat)
             && self.ray_scene.is_none()
             && material.is_none();
         if want != self.water_records {

@@ -490,6 +490,110 @@ fn compact_records_feed_a_pack_the_vertices_they_hold() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A fluid range after the solid slots, with per-corner light and colour on two faces.
+/// The same sprite and tint belong to different states, emissions and fluid flags, and
+/// the sloped face starts one block east of its owning cell.
+#[test]
+fn fluid_records_keep_pack_inputs_in_terrain_and_shadow() {
+    use crate::mesher::fluid_records;
+
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+        return;
+    };
+    let array = super::tests::upscaled_array(&device, &queue, &[2, 2]);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut atlas = PackAtlas::new(&device, &mut encoder, &[array], 2, 2, 2).unwrap();
+    queue.submit([encoder.finish()]);
+    atlas.separate_ao = true;
+    let owners = [
+        (1, 3, false, 731.),
+        (1, 13, true, 952.),
+        (2, 13, true, 64.),
+        (2, 1, true, 64.),
+    ];
+    let corners = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]];
+    let mut vertices = Vec::new();
+    let mut sources = Vec::new();
+    for q in 0..16 {
+        let (state, emission, fluid, _) = owners[q % 4];
+        sources.push(TerrainSource::new(state, [q as i32, 8, 5], emission, fluid));
+        for [dx, dz] in corners {
+            vertices.push(TerrainVertex::new(
+                [q as f32 + 1. + dx, 8.75 - 0.75 * dz, 5. + dz],
+                [dz, dx * 0.5],
+                1,
+                0xA149_73B1,
+                0xB4C8,
+            ));
+        }
+    }
+    vertices[21].light = 0x1428;
+    vertices[47].color = 0xFF00_00FF;
+    let mut records = Vec::new();
+    fluid_records::pack_sourced(&vertices, &sources, &mut records);
+    assert!(!records.is_empty() && records.len() < vertices.len());
+    let mut page = vec![[0u32; 6]; 12];
+    let base = fluid_records::RECORD_BASE + 12 * page.len() as u32;
+    page.extend(records);
+    for shadow in [false, true] {
+        let probe = |expression| {
+            sample_page(
+                &device,
+                &queue,
+                &atlas,
+                bytemuck::cast_slice(&page),
+                base..base + 64,
+                1. / UV_STEPS,
+                (TerrainInput::Flat, shadow),
+                expression,
+                &[],
+                &[31, 32, 731, 952, 63, 64],
+            )
+        };
+        let pos = probe("gl_Vertex");
+        let color = probe("gl_Color");
+        let uv_light = probe("vec4(gl_MultiTexCoord0.xy, gl_MultiTexCoord1.xy)");
+        let normal = probe("vec4(gl_Normal, mc_chunkFade)");
+        let tangent = probe("at_tangent");
+        let mid = probe("at_midBlock");
+        let material = probe("vec4(mc_midTexCoord, mc_Entity.xy)");
+        for i in 0..64 {
+            let [dx, dz] = corners[i % 4];
+            let (_, emission, fluid, id) = owners[i / 4 % 4];
+            let [block, sky] = if i == 21 { [20., 40.] } else { [180., 200.] };
+            let rgba = if i == 47 {
+                [1., 0., 0., 1.]
+            } else {
+                [177., 115., 73., 161.].map(|c| c / 255.)
+            };
+            let owner = [
+                -32. - dx * 64.,
+                -16. + dz * 48.,
+                32. - dz * 64.,
+                f32::from(emission),
+            ];
+            for (got, want) in [
+                (
+                    pos[i],
+                    [(i / 4) as f32 + 1. + dx, 8.75 - 0.75 * dz, 5. + dz, 1.],
+                ),
+                (color[i], rgba),
+                (uv_light[i], [0.5 + 0.5 * dz, dx * 0.5, block, sky]),
+                (normal[i], [0., 0.8, 0.6, 1.]),
+                (tangent[i], [0., -0.6, 0.8, -1.]),
+                (mid[i], owner),
+                (material[i], [0.75, 0.25, id, f32::from(u8::from(fluid))]),
+            ] {
+                assert!(
+                    got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6),
+                    "shadow={shadow} vertex {i}: {got:?} != {want:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Local indices start at zero but the first drawn quad is not the first in the page.
 /// Mirroring V changes handedness, not the sloped frame's normal or tangent direction.
 #[test]
