@@ -502,6 +502,7 @@ struct GameLevel<'w> {
     seed: i64,
     behaviours: &'w Behaviours,
     items: &'w Items,
+    synced_tags: Option<horizon_protocol::registry::SyncedNames<'w>>,
     /// Cooking recipes' experience, which a removed furnace pays out.
     recipes: &'w horizon_client::crafting::Recipes,
     /// Container loot tables (`unpackLootTable`).
@@ -3783,6 +3784,13 @@ impl Game<'_> {
             seed: self.level.seed,
             behaviours: self.res.behaviours(),
             items: world_items!(self),
+            synced_tags: self
+                .remote
+                .as_ref()
+                .map(|r| horizon_protocol::registry::SyncedNames {
+                    builtin: &r.builtin,
+                    dynamic: &r.registries,
+                }),
             recipes: world_recipes!(self),
             // A client rolls no loot (LootTable.getRandomItems needs a
             // ServerLevel): it doesn't load the tables on its game thread.

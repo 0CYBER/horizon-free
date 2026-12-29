@@ -1106,6 +1106,25 @@ SHEARED_EQUIPMENT = [
 ]
 
 
+def fluid_placement_cases(facts):
+    """The crosshair hits stone below a water source. Only Item.use targets the water.
+    On a dry floor a failed main-hand use leaves the off hand its turn."""
+    states = d.States(facts)
+    for item in ('lily_pad', 'frogspawn'):
+        for wet, adventure, fallback in ((True, False, False), (True, True, False),
+                                         (False, False, False), (False, False, True)):
+            cells = [[0, 0, 0, states.get('stone')]]
+            if wet:
+                cells.append([0, 1, 0, states.get('water')])
+            use = {'item': d.plain(item, 2), 'creative': False, 'adventure': adventure,
+                   'sneaking': False, 'food': 20, 'distance': 0, 'height': 3,
+                   'fluid_dispatch': 'click' if fallback else 'packets'}
+            if fallback:
+                use['offhand'] = d.plain('dirt', 2)
+            yield {**h.environment(random.Random(31072)), 'pos': [0, 0, 0],
+                   'cells': cells, 'items': [], 'mode': 'dispense', 'use_item': use}
+
+
 def shear_equipment_cases(facts):
     """A survival player two blocks south right-clicks a mob holding shears."""
     states = d.States(facts)
@@ -1157,7 +1176,8 @@ def main():
                  *wake_cases(facts, max(args.count // 10, 1), args.seed),
                  *used_stat_cases(facts, max(args.count // 10, 1), args.seed),
                  *placement_cases(facts, max(args.count // 10, 1), args.seed), *forced_respawn_cases(facts),
-                 *shear_equipment_cases(facts), *wither_skull_cases(facts), *ore_cases(facts)]
+                 *shear_equipment_cases(facts), *wither_skull_cases(facts), *ore_cases(facts),
+                 *fluid_placement_cases(facts)]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in all_cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)

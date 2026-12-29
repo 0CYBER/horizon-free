@@ -108,6 +108,12 @@ impl LevelAccess for SurvivalView<'_, '_> {
     fn infiniburn(&self) -> Option<&horizon_world::level::data::BlockSet> {
         self.world.infiniburn.as_deref()
     }
+    fn block_tag_contains(&self, tag: &str, block: &str) -> Option<bool> {
+        Some(self.game.items().block_in_tag(tag, block))
+    }
+    fn fluid_tag_contains(&self, tag: &str, fluid: &str) -> Option<bool> {
+        Some(self.game.items().fluid_in_tag(tag, fluid))
+    }
     fn shulker_is_closed(&self, pos: BlockPos) -> Option<bool> {
         self.track(pos.x, pos.y, pos.z);
         self.world

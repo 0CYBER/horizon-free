@@ -745,6 +745,8 @@ public final class VanillaDispenserOracle {
         player.stats = new ArrayList<>();
         var abilities = new net.minecraft.world.entity.player.Abilities();
         abilities.invulnerable = abilities.instabuild = abilities.mayfly = player.creative;
+        boolean adventure = use.has("adventure") && use.get("adventure").getAsBoolean();
+        abilities.mayBuild = !adventure;
         VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "abilities", abilities);
         var food = new net.minecraft.world.food.FoodData();
         food.setFoodLevel(use.get("food").getAsInt());
@@ -756,7 +758,13 @@ public final class VanillaDispenserOracle {
         VanillaBlockUpdateOracle.set(net.minecraft.server.level.ServerPlayer.class, player, "advancements", advancements);
         // Standing three blocks (or `distance`) south of the clicked block, looking down at it.
         double distance = use.has("distance") ? use.get("distance").getAsDouble() : 3;
-        var at = net.minecraft.world.phys.Vec3.atBottomCenterOf(pos).add(0, 1, distance);
+        double height = use.has("height") ? use.get("height").getAsDouble() : 1;
+        var at = net.minecraft.world.phys.Vec3.atBottomCenterOf(pos).add(0, height, distance);
+        if (use.has("fluid_dispatch")) {
+            var standing = EntityTypes.PLAYER.getDimensions();
+            VanillaBlockUpdateOracle.set(Entity.class, player, "dimensions", standing);
+            VanillaBlockUpdateOracle.set(Entity.class, player, "eyeHeight", standing.eyeHeight());
+        }
         if (use.has("respawn")) {
             var r = use.getAsJsonArray("respawn");
             BlockPos point = new BlockPos(r.get(0).getAsInt(), r.get(1).getAsInt(), r.get(2).getAsInt());
@@ -769,7 +777,8 @@ public final class VanillaDispenserOracle {
         if (use.has("yaw")) VanillaBlockUpdateOracle.set(Entity.class, player, "yRot", use.get("yaw").getAsFloat());
         var gameMode = new net.minecraft.server.level.ServerPlayerGameMode(player);
         VanillaBlockUpdateOracle.set(net.minecraft.server.level.ServerPlayerGameMode.class, gameMode, "gameModeForPlayer",
-            player.creative ? net.minecraft.world.level.GameType.CREATIVE : net.minecraft.world.level.GameType.SURVIVAL);
+            player.creative ? net.minecraft.world.level.GameType.CREATIVE
+                : adventure ? net.minecraft.world.level.GameType.ADVENTURE : net.minecraft.world.level.GameType.SURVIVAL);
         // What an item's `use` reads: the game mode (TntBlock.prime), the attributes (a fishing hook's
         // luck) and the inventory menu a changed stack is sent through (nothing to send to).
         VanillaBlockUpdateOracle.set(net.minecraft.server.level.ServerPlayer.class, player, "gameMode", gameMode);
@@ -787,19 +796,37 @@ public final class VanillaDispenserOracle {
             .add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5), face, pos, false);
         // Minecraft.startUseItem: each hand in turn clicks the block, then uses
         // its item unless the click succeeded or failed; a success ends it.
+        String dispatch = use.has("fluid_dispatch") ? use.get("fluid_dispatch").getAsString() : "";
+        String accepted = "none";
         for (var hand : net.minecraft.world.InteractionHand.values()) {
             ItemStack held = player.getItemInHand(hand);
             var result = gameMode.useItemOn(player, w, held, hand, hit);
-            if (result instanceof net.minecraft.world.InteractionResult.Success
-                || result instanceof net.minecraft.world.InteractionResult.Fail) break;
-            if (!held.isEmpty() && gameMode.useItem(player, w, held, hand) instanceof net.minecraft.world.InteractionResult.Success) break;
+            if (dispatch.equals("packets")) {
+                player.stats.add("block " + interaction(result) + " held " + ParityData.canon(player.hand));
+            }
+            if (result instanceof net.minecraft.world.InteractionResult.Fail) break;
+            if (!(result instanceof net.minecraft.world.InteractionResult.Success) && !held.isEmpty()) {
+                result = gameMode.useItem(player, w, held, hand);
+                if (dispatch.equals("packets")) player.stats.add("item " + interaction(result));
+            }
+            if (result instanceof net.minecraft.world.InteractionResult.Success) {
+                accepted = hand == net.minecraft.world.InteractionHand.MAIN_HAND ? "main" : "off";
+                break;
+            }
+            if (dispatch.equals("packets")) break;
         }
         List<String> out = new ArrayList<>(player.stats);
+        if (dispatch.equals("click")) out.add("click " + accepted);
         out.add("held " + ParityData.canon(player.hand) + " offhand " + ParityData.canon(player.offhand)
             + " using " + (player.using == null ? "-" : player.using));
         var respawn = player.getRespawnConfig();
         out.add("respawn " + (respawn == null ? "-" : respawn.respawnData().dimension().identifier() + " " + VanillaBlockUpdateOracle.pos(respawn.respawnData().pos())));
         return out;
+    }
+
+    static String interaction(net.minecraft.world.InteractionResult result) {
+        if (result instanceof net.minecraft.world.InteractionResult.Success) return "success";
+        return result instanceof net.minecraft.world.InteractionResult.Fail ? "fail" : "pass";
     }
 
     /**

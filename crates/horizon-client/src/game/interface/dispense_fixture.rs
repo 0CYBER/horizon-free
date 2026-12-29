@@ -707,11 +707,46 @@ impl Game<'_> {
         let stack = parse_stack(op["item"].as_str().unwrap_or("-"))?;
         self.mode = if op["creative"].as_bool().unwrap_or(false) {
             GameMode::Creative
+        } else if op["adventure"].as_bool().unwrap_or(false) {
+            GameMode::Adventure
         } else {
             GameMode::Survival
         };
         self.creative = self.mode == GameMode::Creative;
         Ok(stack)
+    }
+
+    /// Trace the two server interactions separately. Only the block packet
+    /// provides a hit. The item must cast its own ray from the player's eyes.
+    fn fixture_fluid_packets(&mut self, out: &mut Vec<String>) -> Result<()> {
+        use super::GuestUse;
+        use horizon_client::first_person::Hand;
+        for (phase, packet) in [
+            ("block", GuestUse::OnBlock(Hand::Main)),
+            ("item", GuestUse::Item(Hand::Main)),
+        ] {
+            self.guest_use = Some(packet);
+            let used = self.use_item_as_player();
+            self.guest_use = None;
+            self.forced_hit = None;
+            let handled = used?.is_some();
+            let result = if self.use_failed {
+                "fail"
+            } else if handled {
+                "success"
+            } else {
+                "pass"
+            };
+            if phase == "block" {
+                out.push(format!("block {result} held {}", canon_stack(self.held())));
+            } else {
+                out.push(format!("item {result}"));
+            }
+            if handled {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// A player three blocks south of `pos`, turned to the case's `yaw`,
@@ -726,7 +761,7 @@ impl Game<'_> {
             self.motion,
             horizon_core::geometry::Vec3::new(
                 f64::from(pos.x) + 0.5,
-                f64::from(pos.y) + 1.0,
+                f64::from(pos.y) + op["height"].as_f64().unwrap_or(1.0),
                 f64::from(pos.z) + 0.5 + distance,
             ),
         )?;
@@ -782,12 +817,24 @@ impl Game<'_> {
             inside: false,
         });
         self.chat_capture = Some(Vec::new());
-        let used = self.use_item_as_player();
+        let mut out = Vec::new();
+        let used = match op["fluid_dispatch"].as_str() {
+            Some("packets") => self.fixture_fluid_packets(&mut out),
+            Some("click") => self.use_item_as_player().map(|hand| {
+                use horizon_client::first_person::Hand;
+                let accepted = match hand {
+                    Some(Hand::Main) => "main",
+                    Some(Hand::Off) => "off",
+                    None => "none",
+                };
+                out.push(format!("click {accepted}"));
+            }),
+            _ => self.use_item_as_player().map(|_| ()),
+        };
         self.forced_hit = None;
         let messages = self.chat_capture.take().unwrap_or_default();
         used?;
         self.process_level_events()?;
-        let mut out = Vec::new();
         for m in messages {
             let key = m.component()["translate"]
                 .as_str()

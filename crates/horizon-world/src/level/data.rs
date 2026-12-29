@@ -336,6 +336,7 @@ pub enum ItemKind {
     DoubleHigh,
     StandingAndWall,
     Scaffolding,
+    /// `PlaceOnFluidBlockItem` uses its own source ray, including non-water fluids.
     PlaceOnWater,
     HangingSign,
     SolidBucket,
@@ -1312,7 +1313,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
             ItemKind::DoubleHigh
         } else if has("ScaffoldingBlockItem") {
             ItemKind::Scaffolding
-        } else if has("PlaceOnWaterBlockItem") {
+        } else if has("PlaceOnFluidBlockItem") {
             ItemKind::PlaceOnWater
         } else if has("SolidBucketItem") {
             ItemKind::SolidBucket

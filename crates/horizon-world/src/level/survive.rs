@@ -455,10 +455,13 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                 Class::LilyPad => {
                     let fluid = self.fluid_at(ground_pos);
                     let above = self.fluid_at(above(ground_pos));
-                    ((fluid.is_source()
-                        && b.fluid_in(fluid.kind(), b.fluid_tags.supports_lily_pad))
-                        || b.in_set(ground, &t.supports_lily_pad))
-                        && above.kind() == crate::fluid::FluidKind::Empty
+                    self.floating_plant_support(
+                        "minecraft:supports_lily_pad",
+                        fluid,
+                        || ground,
+                        b.fluid_tags.supports_lily_pad,
+                        &t.supports_lily_pad,
+                    ) && above.kind() == crate::fluid::FluidKind::Empty
                 }
                 Class::MangrovePropagule => b.in_set(ground, &t.supports_mangrove_propagule),
                 Class::Mushroom => b.solid_render(ground),
@@ -494,9 +497,38 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
         // `supportsFrogSpawn` asks the ground below it.
         let above = self.fluid_at(above(pos));
         let fluid = self.fluid_at(pos);
-        ((fluid.is_source() && b.fluid_in(fluid.kind(), b.fluid_tags.supports_frogspawn))
-            || b.in_set(self.state(pos), &b.tags.supports_frogspawn))
-            && above.kind() == crate::fluid::FluidKind::Empty
+        self.floating_plant_support(
+            "minecraft:supports_frogspawn",
+            fluid,
+            || self.state(pos),
+            b.fluid_tags.supports_frogspawn,
+            &b.tags.supports_frogspawn,
+        ) && above.kind() == crate::fluid::FluidKind::Empty
+    }
+
+    /// The block and fluid registries each have their own tag of this name.
+    /// Only the fluid check requires a source. Frogspawn reads the supporting
+    /// block only when the fluid did not already qualify.
+    fn floating_plant_support(
+        &self,
+        tag: &str,
+        fluid: crate::fluid::FluidState,
+        ground: impl FnOnce() -> BlockStateId,
+        fluids: u8,
+        blocks: &super::data::BlockSet,
+    ) -> bool {
+        if fluid.is_source()
+            && self
+                .level
+                .fluid_tag_contains(tag, fluid.kind().name())
+                .unwrap_or_else(|| self.b.fluid_in(fluid.kind(), fluids))
+        {
+            return true;
+        }
+        let ground = ground();
+        self.level
+            .block_tag_contains(tag, self.b.table.name(ground))
+            .unwrap_or_else(|| self.b.in_set(ground, blocks))
     }
 
     pub(crate) fn bell_connected_direction(&self, state: BlockStateId) -> Direction {

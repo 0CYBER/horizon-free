@@ -227,6 +227,7 @@ KnowledgeBookItem.use	port	crates/horizon-client/src/game/interface/advancements
 LingeringPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions.rs::thrown_kind	lingering entity type
 LingeringPotionItem.use	inline	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	lingering potion throw
 NameTagItem.interactLivingEntity	port	crates/horizon-client/src/game/interface/names.rs::Game::name_mob	a tag with a custom name names the mob under the crosshair, makes it persistent and is used up, in creative too
-PlaceOnWaterBlockItem.use	inline	crates/horizon-client/src/game/blocks/block_items.rs::Game::apply_placed_item	placed by generic block placement; the water rule is not checked here
+PlaceOnFluidBlockItem.use	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	use casts a SOURCE_ONLY ray and places above its hit through BlockItem.useOn
+PlaceOnFluidBlockItem.useOn	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	the targeted block gets its turn and the item passes until use
 Pillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	modeled occupied Inventory list, including empty; inherited Raider fields separate
 Pillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	InventoryCarrier read adopts the saved Inventory into the five-slot model for a pillager; gap: aggregation and existing pickup-flag load remain separate

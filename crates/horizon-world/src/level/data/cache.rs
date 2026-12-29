@@ -28,8 +28,8 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HZBEHAV\0";
-const VERSION: u32 = 8;
-const FILE_NAME: &str = "behaviours-v8.bin";
+const VERSION: u32 = 9;
+const FILE_NAME: &str = "behaviours-v9.bin";
 const REGISTRY_MAGIC: &[u8; 8] = b"HZREGIS\0";
 const REGISTRY_VERSION: u32 = 3;
 const REGISTRY_FILE_NAME: &str = "registry-v3.bin";

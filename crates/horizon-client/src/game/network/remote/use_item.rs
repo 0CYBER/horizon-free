@@ -31,7 +31,8 @@ impl Game<'_> {
         // Item.use of an item with none (a fire charge in the air) passes on this client,
         // so a stack the server then sends replaces the held one.
         let gliding = self.player.as_ref().is_some_and(|p| p.fall_flying);
-        let unpredicted = !use_ends_click(&info, gliding);
+        let fluid_placement = info.block.is_some() && self.places_on_fluid(&held);
+        let unpredicted = !fluid_placement && !use_ends_click(&info, gliding);
         if let Some(r) = self.remote.as_mut() {
             r.unpredicted_use[hand_id(hand) as usize] = unpredicted;
         }
@@ -43,6 +44,23 @@ impl Game<'_> {
         }
         if let Some(handled) = self.client_item_interaction(hand, &held) {
             return handled;
+        }
+        // PlaceOnFluidBlockItem.use calls BlockItem.useOn directly on its
+        // SOURCE_ONLY hit. A miss falls through to Item.use.
+        if fluid_placement && let Some(hit) = self.with_hand(hand, |g| g.fluid_placement_hit()) {
+            return self.with_player_block_edit(|g| {
+                let Some(placed) = g.preview_block_placement(&hit, &held) else {
+                    if let Some(r) = g.remote.as_mut() {
+                        r.placing = None;
+                    }
+                    return g.with_hand(hand, |g| g.start_eating(&info));
+                };
+                g.predict_held_block(hand, &held, &placed, seq);
+                if g.use_duration(&held) <= 0 {
+                    g.with_hand(hand, |g| g.apply_after_use_components(&held));
+                }
+                true
+            });
         }
         // a mod's item used over time starts here too, as the server starts it.
         if self.with_hand(hand, |g| g.start_mod_use(&held)) {

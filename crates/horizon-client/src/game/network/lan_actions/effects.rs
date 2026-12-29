@@ -1,14 +1,13 @@
 use super::*;
 
 impl Game<'_> {
-    /// `level.playSound(player, ...)` of a guest's use of the block at `clicked`: the others
-    /// hear it now, the guest's own client played it. Only the clicked block's own sound
-    /// (`flip::use_sound_is_the_users`, as the guest decides): what the use set off around it
-    /// stays captured, for everybody.
+    /// `level.playSound(player, ...)`: send placement sounds and the clicked
+    /// block's own use sound to everyone except the guest who predicted them.
+    /// A fluid placement has no clicked block on its UseItem packet.
     pub(super) fn guest_use_sounds(
         &mut self,
         conn: u32,
-        clicked: [i32; 3],
+        clicked: Option<[i32; 3]>,
         logged: usize,
         heard: usize,
     ) {
@@ -41,12 +40,14 @@ impl Game<'_> {
             .collect();
         // A use changes its own block first. A block placed against a gate changes first
         // instead, and the gate it powers opens for everybody.
-        let [x, y, z] = clicked;
-        let used = (changed.first() == Some(&(x, y, z))
-            && horizon_world::level::flip::use_sound_is_the_users(
-                self.res.behaviours().data(self.world.block(x, y, z)),
-            ))
-        .then(|| clicked.map(|c| f64::from(c) + 0.5));
+        let used = clicked
+            .filter(|&[x, y, z]| {
+                changed.first() == Some(&(x, y, z))
+                    && horizon_world::level::flip::use_sound_is_the_users(
+                        self.res.behaviours().data(self.world.block(x, y, z)),
+                    )
+            })
+            .map(|pos| pos.map(|c| f64::from(c) + 0.5));
         let mut sounds = Vec::new();
         if let Some(capture) = self.audio.capture.as_mut() {
             let mut i = heard.min(capture.len());

@@ -14,6 +14,23 @@ fn scheduled_tick_in_range(
 }
 
 impl GameLevel<'_> {
+    /// An integrated window keeps prepared items, and a remote gameplay
+    /// table need not include fluid tags. Read the tags the server sent in
+    /// configuration or on reload, including an authoritative empty tag.
+    fn synced_tag_contains(&self, registry: &str, tag: &str, member: &str) -> Option<bool> {
+        let names = self.synced_tags.as_ref()?;
+        let tags = names.dynamic.tags.get(registry)?;
+        let builtin = names.builtin.get(registry);
+        Some(tags.get(tag).is_some_and(|ids| {
+            ids.iter().any(|&id| {
+                builtin
+                    .and_then(|table| table.name(id))
+                    .or_else(|| names.dynamic.name(registry, id))
+                    == Some(member)
+            })
+        }))
+    }
+
     fn install_block_entity(
         &mut self,
         pos: BlockPos,
@@ -89,6 +106,18 @@ impl LevelAccess for GameLevel<'_> {
     }
     fn golem_heads(&self) -> Option<&horizon_world::level::data::BlockSet> {
         self.world.golem_heads.as_deref()
+    }
+    fn block_tag_contains(&self, tag: &str, block: &str) -> Option<bool> {
+        Some(
+            self.synced_tag_contains("minecraft:block", tag, block)
+                .unwrap_or_else(|| self.items.block_in_tag(tag, block)),
+        )
+    }
+    fn fluid_tag_contains(&self, tag: &str, fluid: &str) -> Option<bool> {
+        Some(
+            self.synced_tag_contains("minecraft:fluid", tag, fluid)
+                .unwrap_or_else(|| self.items.fluid_in_tag(tag, fluid)),
+        )
     }
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         if self.cake_probe {

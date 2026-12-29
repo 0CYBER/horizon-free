@@ -1265,7 +1265,7 @@ impl Game<'_> {
             consumed = used.is_some_and(|u| u.1);
             let swung = used.map(|u| u.0);
             self.lan_swing_back(conn, swung);
-            self.guest_use_sounds(conn, hit.pos, logged, heard);
+            self.guest_use_sounds(conn, Some(hit.pos), logged, heard);
             // A placement that did nothing at the top or bottom of the
             // world says why. Vanilla asks twice for the top (once
             // before the swing, once in the check that also has the
@@ -1356,6 +1356,8 @@ impl Game<'_> {
                 return Err(ActionRefused::Protected);
             }
         }
+        let placed = self.blocks_placed;
+        let logged = self.world.block_log.as_ref().map_or(0, Vec::len);
         let heard = self.audio.capture.as_ref().map_or(0, Vec::len);
         let used = self
             .as_guest_at(gi, conn, |g| {
@@ -1367,10 +1369,15 @@ impl Game<'_> {
                 let saved = g.guest_use;
                 g.guest_use = Some(GuestUse::Item(hand));
                 let swings = g.swings_started;
+                let predicted = g.predicted_swings;
                 let consumed = matches!(g.use_item(), Ok(Some(_)));
                 g.guest_use = saved;
                 reset_use_attack_strength(&mut g.attack_ticks, swings, g.swings_started);
-                (g.swings_started != swings, horn, consumed)
+                (
+                    g.swings_started != swings && g.predicted_swings == predicted,
+                    horn,
+                    consumed,
+                )
             })
             .ok();
         let (swung, horn, consumed) = match used {
@@ -1378,6 +1385,9 @@ impl Game<'_> {
             None => (None, None, false),
         };
         self.lan_swing_back(conn, swung);
+        if self.blocks_placed != placed {
+            self.guest_use_sounds(conn, None, logged, heard);
+        }
         self.guest_instrument_sound(conn, heard, horn);
         Ok(consumed)
     }

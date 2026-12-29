@@ -527,6 +527,12 @@ impl Game<'_> {
                 if result.should_swing() && block_answer != Some(Answer::SuccessServer) {
                     self.with_hand(hand, Game::swing_arm);
                 }
+            } else if item_used
+                && held_block
+                && held.as_ref().is_some_and(|s| self.places_on_fluid(s))
+            {
+                // PlaceOnFluidBlockItem.useOn passes so the client sends UseItem.
+                return false;
             } else if item_used && held.as_ref().is_some_and(|s| &*s.item == "minecraft:brush") {
                 // BrushItem.useOn: brushing starts here (CONSUME, no swing); the
                 // server brushes and the dust is this client's own.
@@ -654,44 +660,24 @@ impl Game<'_> {
                 self.with_hand(hand, Game::swing_arm);
                 return true;
             }
-            if item_used && held_block {
-                let info = held
-                    .as_ref()
-                    .and_then(|stack| self.items().get(&stack.item).cloned());
-                let placed = if reacts {
-                    None
+            if item_used
+                && held_block
+                && let Some(stack) = &held
+            {
+                if let Some(placed) = self.remote_can_place(&hit, stack) {
+                    self.predict_held_block(hand, stack, &placed, seq);
                 } else {
-                    held.as_ref()
-                        .and_then(|stack| self.remote_can_place(&hit, stack))
-                };
-                // BlockItem.useOn: a consumable that could not be placed is used
-                // (Item.use), which the server does for this same packet. CONSUME
-                // does not swing, and a full player's FAIL still ends the click.
-                // `start_eating` asks the stack, so a head the server made edible is
-                // eaten too. Adventure's can_place_on leaves the placing to the server.
-                if !reacts
-                    && placed.is_none()
-                    && self.may_build()
-                    && let Some(info) = &info
-                {
-                    self.with_hand(hand, |g| g.start_eating(info));
-                }
-                if let Some(placed) = &placed {
-                    self.predict_place(placed, seq);
-                    if let Some(stack) = &held {
-                        let pos = placed.0;
-                        self.apply_predicted_item([pos.x, pos.y, pos.z], stack);
-                        self.with_hand(hand, |g| {
-                            g.consume_placed_item(&*stack.item == "minecraft:powder_snow_bucket");
-                        });
+                    // BlockItem.useOn: a consumable that could not be placed is used.
+                    // A full player's FAIL still ends the click.
+                    if self.may_build()
+                        && let Some(info) = self.items().get(&stack.item).cloned()
+                    {
+                        self.with_hand(hand, |g| g.start_eating(&info));
                     }
-                } else if let Some(r) = self.remote.as_mut() {
-                    // BlockItem.place plays its sound only once the block is set: the
-                    // server's resend of the target it refused is no placement.
-                    r.placing = None;
-                }
-                if placed.is_some() {
-                    self.with_hand(hand, Game::swing_arm);
+                    if let Some(r) = self.remote.as_mut() {
+                        // A resend of the refused target plays no placement sound.
+                        r.placing = None;
+                    }
                 }
                 // BlockItem.place returns FAIL when placement is rejected:
                 // stop this click without trying the item or the other hand.

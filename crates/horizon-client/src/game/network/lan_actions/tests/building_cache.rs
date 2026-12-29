@@ -664,6 +664,53 @@ fn only_placed_blocks_count_toward_the_placement_cadence() {
     assert!(level(&game) > 0.0);
 }
 
+/// A guest can place on a source with UseItem alone. Each success counts
+/// once against the same limit as an ordinary block placement.
+#[test]
+#[ignore = "daily"]
+fn fluid_placement_counts_toward_the_guests_placement_cadence() {
+    use horizon_client::items::ItemStack;
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let hub = &mut game.lan.as_mut().unwrap().hub;
+    let mut config = horizon_anticheat::Config {
+        log: String::new(),
+        ..Default::default()
+    };
+    config.world_interaction.max_places_per_second = 1;
+    hub.set_anticheat(config);
+    hub.update_guest(3, |g| {
+        g.inventory[g.selected] = Some(ItemStack::new("minecraft:lily_pad", 2));
+    })
+    .unwrap();
+
+    let registry = game.pack.assets.registry;
+    let water = registry.default_state("minecraft:water").unwrap();
+    let pad = registry.default_state("minecraft:lily_pad").unwrap();
+    game.world.set(14, 98, 8, water).unwrap();
+    for sequence in 1..=2 {
+        game.world.set(14, 99, 8, game.world.air).unwrap();
+        game.lan_guest_packet(
+            3,
+            S::UseItem(play::UseItem {
+                hand: 0,
+                sequence,
+                yaw: 0.0,
+                pitch: 90.0,
+            }),
+        );
+        assert_eq!(game.world.block(14, 99, 8), pad);
+        let hub = &game.lan.as_ref().unwrap().hub;
+        let ac = hub.anticheat.as_deref().unwrap();
+        let check = horizon_anticheat::Check::WorldInteraction;
+        let at = ac.now_ms(hub.ticks);
+        let violation = hub.guests[1].anticheat.vl_at(&ac.config, check, at);
+        assert_eq!(violation > 0.0, sequence == 2);
+    }
+}
+
 /// `inventory` counts what the player did, not the packets a large chest's drag or Shift
 /// double-click takes.
 #[test]

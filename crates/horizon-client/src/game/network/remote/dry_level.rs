@@ -46,6 +46,12 @@ impl horizon_world::level::LevelAccess for DryLevel<'_> {
     fn infiniburn(&self) -> Option<&horizon_world::level::data::BlockSet> {
         self.base.infiniburn()
     }
+    fn block_tag_contains(&self, tag: &str, block: &str) -> Option<bool> {
+        self.base.block_tag_contains(tag, block)
+    }
+    fn fluid_tag_contains(&self, tag: &str, fluid: &str) -> Option<bool> {
+        self.base.fluid_tag_contains(tag, fluid)
+    }
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         self.base.cake_can_eat(vanilla)
     }

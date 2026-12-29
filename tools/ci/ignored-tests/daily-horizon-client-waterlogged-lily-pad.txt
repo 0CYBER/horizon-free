@@ -1,1 +1,8 @@
 horizon-client game::use_hand::lily_pad_tests::lily_pads_and_frogspawn_go_on_top_of_waterlogged_blocks lib daily resources
+horizon-client game::use_hand::lily_pad_tests::fluid_placement_waits_for_the_item_use_packet lib daily resources
+horizon-client game::use_hand::lily_pad_tests::fluid_placement_failure_leaves_the_off_hand_its_turn lib daily resources
+horizon-client game::use_hand::lily_pad_tests::fluid_placement_reports_the_build_limit lib daily resources
+horizon-client game::remote::use_prediction::tests::fluid_placement_predicts_the_source_above_the_clicked_floor lib daily resources
+horizon-client game::lan_actions::tick::building_cache_tests::fluid_placement_counts_toward_the_guests_placement_cadence lib daily resources
+horizon-client game::use_hand::lily_pad_tests::fluid_placement_uses_the_worlds_support_tags lib daily resources
+horizon-client game::remote::use_prediction::tests::fluid_placement_prediction_uses_server_support_tags lib daily resources

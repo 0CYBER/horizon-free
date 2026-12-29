@@ -1189,6 +1189,14 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn golem_heads(&self) -> Option<&data::BlockSet> {
         None
     }
+    /// Membership in this world's loaded tags. An absent tag in a loaded
+    /// registry answers false. None uses the bundled block or fluid tags.
+    fn block_tag_contains(&self, _tag: &str, _block: &str) -> Option<bool> {
+        None
+    }
+    fn fluid_tag_contains(&self, _tag: &str, _fluid: &str) -> Option<bool> {
+        None
+    }
     /// The level's dimension type.
     fn dimension_type(&self) -> &DimensionFacts {
         DimensionFacts::of_level(self.level_key())
