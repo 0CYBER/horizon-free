@@ -661,6 +661,11 @@ impl ServerPerf {
         true
     }
 
+    pub(crate) fn capture_file(&self, t: f64) -> Option<(&Path, f64)> {
+        let session = self.session.as_ref()?;
+        Some((&session.path, t - session.origin))
+    }
+
     /// The running capture's file, age and size so far; None when none runs.
     pub fn status(&self, t: f64) -> Option<CaptureStatus> {
         let session = self.session.as_ref()?;

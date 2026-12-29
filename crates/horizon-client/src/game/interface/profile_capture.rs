@@ -238,7 +238,7 @@ impl Profile {
 
     /// The reply to `profile status`; a finished server-only capture is not reported.
     fn status(&self) -> Status {
-        let client = self.perf.status(self.perf.now());
+        let client = self.perf.capture_file(self.perf.now());
         let alone = self
             .server_only
             .as_ref()
@@ -247,24 +247,21 @@ impl Profile {
             .server_link
             .status(Instant::now())
             .filter(|_| client.is_none() && alone.is_none());
+        let path = client
+            .map(|(path, _)| path)
+            .or_else(|| alone.map(|s| s.path.as_path()));
         Status {
             ok: true,
             capturing: client.is_some() || alone.is_some() || remote.is_some(),
             sides: self.sides(),
-            path: client
-                .as_ref()
-                .map(|s| shown(&s.path))
-                .or_else(|| alone.map(|s| shown(&s.path)))
+            path: path
+                .map(shown)
                 .or_else(|| remote.map(|(path, _)| path.to_owned())),
             elapsed_s: client
-                .as_ref()
-                .map(|s| s.elapsed_s)
+                .map(|(_, elapsed)| elapsed)
                 .or_else(|| alone.map(|s| s.since.elapsed().as_secs_f64()))
                 .or_else(|| remote.map(|(_, elapsed)| elapsed)),
-            bytes: client
-                .as_ref()
-                .map(|s| s.bytes)
-                .or_else(|| alone.and_then(|s| Some(std::fs::metadata(&s.path).ok()?.len()))),
+            bytes: path.and_then(|path| std::fs::metadata(path).ok().map(|m| m.len())),
         }
     }
 
@@ -1485,6 +1482,27 @@ mod tests {
         let (client, server) = profile.mark(None, "x");
         assert_eq!(client, None);
         assert!((130.0..140.0).contains(&server.unwrap()), "{server:?}");
+    }
+
+    #[test]
+    fn client_status_distinguishes_unavailable_size_from_zero() {
+        let dir = scratch("client-status");
+        let mut profile = joined(&dir, Phase::Ended);
+        let path = profile.perf.status(0.0).unwrap().path;
+        // Keep the writer on its own file while controlling what status can see.
+        let writer = dir.join("writer");
+        std::fs::rename(&path, &writer).unwrap();
+        let reply = json_of(&profile.status()).unwrap().unwrap();
+        assert_eq!(reply["capturing"], true);
+        assert_eq!(reply.get("bytes"), Some(&serde_json::Value::Null));
+        std::fs::write(&path, []).unwrap();
+        assert_eq!(profile.status().bytes, Some(0));
+        std::fs::write(&path, [0; 7]).unwrap();
+        assert_eq!(profile.status().bytes, Some(7));
+        std::fs::rename(writer, path).unwrap();
+        profile.perf.stop(profile.perf.now(), StopReason::Normal);
+        profile.perf.take_saved(true).pop().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

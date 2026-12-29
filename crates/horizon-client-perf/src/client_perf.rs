@@ -281,6 +281,11 @@ impl ClientPerf {
         self.perf.warn(t, code)
     }
 
+    /// The running capture's path and age in seconds, without reading file metadata.
+    pub fn capture_file(&self, t: f64) -> Option<(&Path, f64)> {
+        self.perf.capture_file(t)
+    }
+
     pub fn status(&self, t: f64) -> Option<CaptureStatus> {
         self.perf.status(t)
     }
