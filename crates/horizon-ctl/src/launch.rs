@@ -289,12 +289,12 @@ fn launch_from(cwd: &Path, socket: &Path, args: &[String]) -> Result<Value, Valu
             return Ok(reply);
         }
         if let Ok(Some(status)) = child.try_wait() {
-            let tail = std::fs::read_to_string(&log).unwrap_or_default();
-            let tail: Vec<&str> = tail.lines().rev().take(15).collect();
+            // Read lossily: a path or a driver's message in it needn't be UTF-8.
+            let tail = horizon_client::logging::tail(&log, 15).unwrap_or_default();
             return Err(json!({
                 "error": format!("the game exited ({status}) before opening the control socket"),
                 "kind": "launch",
-                "log_tail": tail.into_iter().rev().collect::<Vec<_>>(),
+                "log_tail": tail,
                 "log": log,
             }));
         }
@@ -320,6 +320,27 @@ mod tests {
         assert_eq!(reply["kind"], "usage", "{reply}");
         assert!(reply["error"].as_str().unwrap().contains("too long"));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    /// What the game wrote before it ended is reported even where a line of it isn't UTF-8.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "daily"]
+    fn launch_reports_the_end_of_a_log_that_is_not_utf_8() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("log-not-utf-8");
+        let game = dir.join(CLIENT);
+        let script =
+            "#!/bin/sh\nprintf 'no such folder: caf\\351\\nno graphics card\\n' >&2\nexit 1\n";
+        std::fs::write(&game, script).unwrap();
+        std::fs::set_permissions(&game, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let args = ["--game".to_owned(), game.display().to_string()];
+        let reply = launch(&dir.join("ctl.sock"), &args).unwrap_err();
+        assert_eq!(reply["kind"], "launch", "{reply}");
+        assert_eq!(
+            reply["log_tail"],
+            json!(["no such folder: caf\u{fffd}", "no graphics card"]),
+        );
     }
 
     /// The game starts in another directory than the caller's, yet gets the socket the ctl polls.

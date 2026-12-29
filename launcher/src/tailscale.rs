@@ -201,7 +201,6 @@ pub fn open_app(failed: &std::sync::mpsc::Sender<String>) -> Result<(), String> 
 /// opens the sign-in link it prints in the browser. Returns once it started; it ends when the
 /// sign-in is finished.
 fn linux_sign_in(failed: &std::sync::mpsc::Sender<String>) -> Result<(), String> {
-    use std::io::BufRead;
     let cli = cli().ok_or_else(|| crate::i18n::tr("Tailscale isn't installed."))?;
     let user = std::env::var("USER")
         .map_err(|_| crate::i18n::tr("Your user name isn't known (USER is unset)."))?;
@@ -222,24 +221,12 @@ fn linux_sign_in(failed: &std::sync::mpsc::Sender<String>) -> Result<(), String>
     let stderr = child.stderr.take();
     let failed = failed.clone();
     std::thread::spawn(move || {
-        let mut opened = false;
-        let mut diagnostic = String::new();
-        // Read to the end, so the command never writes into a closed pipe. The lines are
-        // kept: the last one is the diagnostic if the sign-in then fails (a dismissed
-        // password prompt, say), which the caller shows instead of discarding it.
-        for line in stderr
-            .into_iter()
-            .flat_map(|e| std::io::BufReader::new(e).lines().map_while(Result::ok))
-        {
-            if let Some(url) = line.split_whitespace().find(|w| w.starts_with("https://")) {
-                if !opened {
-                    opened = Command::new("xdg-open").arg(url).spawn().is_ok();
-                }
-            }
-            if !line.trim().is_empty() {
-                diagnostic = line.trim().to_string();
-            }
-        }
+        // Read to the end, so the command never writes into a closed pipe.
+        let diagnostic = stderr.map_or_else(String::new, |stderr| {
+            read_sign_in(stderr, |url| {
+                Command::new("xdg-open").arg(url).spawn().is_ok()
+            })
+        });
         let problem = match child.wait() {
             Ok(status) if status.success() => return,
             Ok(status) if diagnostic.is_empty() => status.to_string(),
@@ -252,6 +239,34 @@ fn linux_sign_in(failed: &std::sync::mpsc::Sender<String>) -> Result<(), String>
         ));
     });
     Ok(())
+}
+
+/// Reads all that `tailscale up` prints, a line that isn't UTF-8 included, and gives `open` the
+/// sign-in link until it opened once. Returns the last line: the diagnostic if the sign-in then
+/// fails (a dismissed password prompt, say), which the caller shows instead of discarding it.
+fn read_sign_in(output: impl std::io::Read, mut open: impl FnMut(&str) -> bool) -> String {
+    use std::io::BufRead;
+    let mut opened = false;
+    let mut diagnostic = String::new();
+    for line in std::io::BufReader::new(output)
+        .split(b'\n')
+        .map_while(Result::ok)
+    {
+        let line = String::from_utf8_lossy(&line);
+        // A link with a byte that isn't UTF-8 in it is no link to open.
+        if let Some(url) = line
+            .split_whitespace()
+            .find(|w| w.starts_with("https://") && !w.contains(char::REPLACEMENT_CHARACTER))
+        {
+            if !opened {
+                opened = open(url);
+            }
+        }
+        if !line.trim().is_empty() {
+            diagnostic = line.trim().to_string();
+        }
+    }
+    diagnostic
 }
 
 // ----- The API --------------------------------------------------------------------------------------
