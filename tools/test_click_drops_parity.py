@@ -10,6 +10,10 @@ Then, with a full inventory, she milks mobs, fills bowls, buckets, bottles, maps
 leaves a container. `ItemUtils.createFilledResult` and `Player.drop` throw what doesn't fit along the view, and a creative
 player drops nothing. After each click the held stack, the results in the inventory and the thrown item are read.
 
+Last, she clicks wolves and cats with dye. `Wolf.mobInteract` dyes the collar in a new colour, and any other click of the
+owner makes the wolf sit or stand, also one with dye of the collar's own colour. That answer is `withoutItem`, so a scute on
+a standing wolf in undamaged armour does not count as its repair.
+
 The motion to the side is random, so only its kind is compared (still, pop, other), with the place the item started
 from; `check` pins that every case drops its items that way in vanilla. Horizon announces an item after its first tick,
 so that tick's move is taken off again. The block over a ceiling frame always stops that move, and the wall behind a
@@ -162,6 +166,49 @@ full('bottle-creative-has-one', 'minecraft:glass_bottle 3', 'potion', use='on', 
      offhand='potion[minecraft:potion_contents={potion:"minecraft:water"}]',
      block='0 -60 2 minecraft:water_cauldron[level=3]')
 
+PETS = {}  # case of a pet: whether it sits, its collar, the held stack and the last read in vanilla
+RED, BLUE = 'minecraft:red_dye', 'minecraft:blue_dye'
+
+
+def pet(name, held, sits, *, collar=14, left=5, mob='wolf', data='', owner=ALICE, sitting=0, clicks=1, off=False,
+        read=None, last='none'):
+    """Alice clicks a pet with a red collar, which sits or stands (`sitting`), with 5 of `held`. `last` is what `read`,
+    or else the data of its armour, says after it."""
+    slot = 'weapon.offhand' if off else 'hotbar.0'
+    CASES.append((name, ['item replace entity @s weapon.offhand with minecraft:air', f'item replace entity @s {slot} with {held} 5',
+                         f'summon minecraft:{mob} 0.5 -60 2.5 {{NoAI:1b,Silent:1b,CollarColor:14b,Sitting:{sitting}b'
+                         f'{f",Owner:{owner}" if owner else ""}{data}}}'],
+                  [f'click-entity{"-off" if off else ""} Alice minecraft:{mob}'] * clicks))
+    PETS[name] = [f'{sits} b', f'{collar} b', str(left), last]
+    entity = f'@e[type=minecraft:{mob},limit=1]'
+    READS[name] = [f'data get entity {entity} Sitting', f'data get entity {entity} CollarColor',
+                   f'data get entity @s {"equipment.offhand" if off else "Inventory[{Slot:0b}]"}.count',
+                   read or f'data get entity {entity} equipment.body.components']
+
+
+HURT_ARMOUR = ',equipment:{body:{id:"minecraft:wolf_armor",count:1,components:{"minecraft:damage":%d}}}'
+REPAIRED = 'execute if entity @s[advancements={minecraft:husbandry/repair_wolf_armor=true}]'
+pet('wolf-same-colour', RED, 1)
+pet('wolf-same-colour-sitting', RED, 0, sitting=1)
+pet('wolf-same-colour-twice', RED, 0, clicks=2)
+pet('wolf-same-colour-offhand', RED, 1, off=True)
+pet('wolf-same-colour-hurt', RED, 1, data=',Health:5f')
+pet('wolf-same-colour-baby', RED, 1, data=',Age:-24000')
+pet('wolf-same-colour-armour', RED, 0, data=HURT_ARMOUR % 30, sitting=1, last='30 minecraft:damage')
+pet('wolf-same-colour-stranger', RED, 0, owner='[I;1,2,3,4]')
+pet('wolf-same-colour-wild', RED, 0, owner=None)
+pet('wolf-other-colour', BLUE, 0, collar=11, left=4)
+pet('wolf-other-colour-sitting', BLUE, 1, collar=11, left=4, sitting=1)
+pet('wolf-other-colour-twice', BLUE, 1, collar=11, left=4, clicks=2)
+pet('wolf-dye-without-colour', f'{RED}[!minecraft:dye]', 1)
+pet('wolf-dye-of-new-colour', f'{RED}[minecraft:dye="blue"]', 0, collar=11, left=4)
+pet('wolf-dye-made-same-colour', f'{BLUE}[minecraft:dye="red"]', 1)
+pet('wolf-stick', 'minecraft:stick', 1)
+pet('cat-same-colour', RED, 1, mob='cat')
+pet('cat-other-colour', BLUE, 0, mob='cat', collar=11, left=4)
+pet('wolf-scute-undamaged', 'minecraft:armadillo_scute', 1, data=HURT_ARMOUR % 0, read=REPAIRED)
+pet('wolf-scute-repair', 'minecraft:armadillo_scute', 1, data=HURT_ARMOUR % 5, sitting=1, left=4, read=REPAIRED, last='1')
+
 TWO_ITEMS = {'frame-both', 'frame-blast'}
 WALL_CASES = {name for name, setup, _ in CASES if f'setblock {WALL[0]} minecraft:stone' in setup}
 
@@ -244,6 +291,10 @@ def check(vanilla, vanilla_all):
         if (drops != ([f'drop {throw}'] if throw else []) or len(reads) != len(READS[case])
                 or (result in reads[3]) != bool(throw)):
             return f'{case} does not leave what it should: {drops} {reads}'
+    for case, expected in PETS.items():
+        reads = [line.split(' ', 1)[1] for line in vanilla if line.startswith(f'{case}:read')]
+        if reads != expected:
+            return f'{case} does not leave the pet as it should: {reads}'
     for case in HOPS:
         drops = [line for line in vanilla if line.startswith(f'{case} from')]
         if len(drops) != 1 + (case in TWO_ITEMS) or not all(line.endswith(' pop') for line in drops):

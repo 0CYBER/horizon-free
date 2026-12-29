@@ -8675,8 +8675,8 @@ impl Game<'_> {
             .get(&item)
             .is_some_and(|i| i.max_damage > 0);
         // Wolf/Cat.mobInteract: an owner's #wolf_collar_dyes /
-        // #cat_collar_dyes item only ever dyes the collar; one of the colour
-        // the collar already has (or with no dye component) does nothing.
+        // #cat_collar_dyes item dyes the collar; one of the colour the collar
+        // already has (or with no dye component) makes the pet sit or stand.
         let wolf_collar_dye = world_items!(self)
             .item_tags
             .get("minecraft:wolf_collar_dyes")
@@ -8735,6 +8735,8 @@ impl Game<'_> {
         // Its `getSoundSource()`, read now: a love-mode hook may remove the mob.
         let mob_source = m.sound_source();
         let mut handled = true;
+        // The answer is `SUCCESS.withoutItem()`.
+        let mut without_item = false;
         let mut ignited_creeper = false;
         let mut clear_wolf_target = false;
         let mut drops: Vec<(String, u32)> = Vec::new();
@@ -8745,9 +8747,8 @@ impl Game<'_> {
         let mut wool = false;
         // A cat collar-dye item of the collar's own colour (or with no dye
         // component) skips the heal branch below (vanilla's `else if`) but
-        // still falls through to sitting; the wolf dye branch instead passes
-        // to `super.mobInteract` past heal (which vanilla checks first),
-        // armour and sit. A different colour dyes instead on both.
+        // still falls through to sitting; the wolf's skips armour and repair
+        // (heal comes first) and sits too. A different colour dyes on both.
         let collar_dye_blocked = cat_collar_dye
             && m.extra.tame
             && m.extra.owner == Some(acting)
@@ -8925,11 +8926,9 @@ impl Game<'_> {
             // grows a baby with the food; only when it did not does the owner
             // make the pet sit or stand.
             Species::Wolf
-                if m.extra.tame
-                    && m.extra.owner == Some(acting)
-                    && !wolf_collar_dye
-                    && !(is_food && takes_food(m)) =>
+                if m.extra.tame && m.extra.owner == Some(acting) && !(is_food && takes_food(m)) =>
             {
+                without_item = true;
                 m.extra.sitting = !m.extra.sitting;
                 // The goal's stop normally clears the pose, but a goal that
                 // never started (a loaded pose) has no stop to run.
@@ -9304,7 +9303,12 @@ impl Game<'_> {
             });
         }
         // For PlayerInteractTrigger below: a mod's drops hook may take the mob away before it.
-        let target = (!fed_mob_left && held.is_some()).then(|| self.mob_entity(&self.mobs[index]));
+        let used = if without_item {
+            Some(ItemStack::new("minecraft:air", 0))
+        } else {
+            held.clone()
+        };
+        let target = (!fed_mob_left && used.is_some()).then(|| self.mob_entity(&self.mobs[index]));
         // Turtle.ageBoundaryReached: food that finishes a baby's growth.
         if baby_turtle && !self.mobs[index].is_baby() {
             self.handle_mob_events(vec![MobEvent::GiftLoot {
@@ -9443,7 +9447,7 @@ impl Game<'_> {
             }
         }
         // PlayerInteractTrigger: the item used on the mob, once the interaction took.
-        if let (Some(stack), Some(target)) = (&held, &target) {
+        if let (Some(stack), Some(target)) = (&used, &target) {
             self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, target);
         }
         Ok(true)
