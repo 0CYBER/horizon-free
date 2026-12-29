@@ -15,7 +15,8 @@ impl Game<'_> {
         self.titles.reset_times();
     }
 
-    pub(super) fn send_body(&self, packet: S) {
+    /// Whether this action was queued, including the carried-slot check before the action.
+    pub(super) fn send_body(&self, packet: S) -> bool {
         if self.remote.is_some() {
             // MultiPlayerGameMode's attack, interact, useItem, useItemOn, releaseUsingItem, dropItem and
             // piercingAttack run ensureHasSentCarriedItem before their packet: a slot the number keys
@@ -27,20 +28,23 @@ impl Game<'_> {
             {
                 self.remote_send_carried();
             }
-            self.send_play(packet);
+            return self.send_play(packet);
         }
+        false
     }
     /// `Connection.send` for the game's play packets: a mod may cancel one
     /// (`client_packet_send`), and the server never hears of it. True when queued.
     pub(super) fn send_play_body(&self, packet: S) -> bool {
-        let queued = self.remote.is_some() && !self.client_packet_send_canceled(&packet);
-        if let (true, Some(r)) = (queued, &self.remote) {
-            if let S::ContainerClick(click) = &packet {
-                self.observe_container_click(click, &r.builtin);
-            }
-            r.session.send(packet);
+        let Some(remote) = &self.remote else {
+            return false;
+        };
+        if self.client_packet_send_canceled(&packet) {
+            return false;
         }
-        queued
+        if let S::ContainerClick(click) = &packet {
+            self.observe_container_click(click, &remote.builtin);
+        }
+        remote.session.try_send(packet)
     }
     pub(super) fn send_action_body(&self, action: i32) {
         self.send(S::PlayerAction(play::PlayerAction {

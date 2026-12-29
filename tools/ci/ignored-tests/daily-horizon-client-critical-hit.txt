@@ -1,0 +1,6 @@
+horizon-client game::remote::interaction_event_tests::critical_hit_tests::external_forced_critical_prevents_prediction_but_server_denial_keeps_base_damage lib daily resources
+horizon-client game::remote::interaction_event_tests::critical_hit_tests::integrated_hit_decides_once_per_mod_and_only_server_multiplier_scales_damage lib daily resources
+horizon-client game::remote::interaction_event_tests::critical_hit_tests::attacking_client_hears_criticals_without_a_sweep_listener lib daily resources
+horizon-client game::remote::interaction_event_tests::critical_hit_tests::canceled_attack_target_and_dropped_attack_packet_do_not_predict_criticals lib daily resources
+horizon-client game::remote::interaction_event_tests::critical_hit_tests::reconfiguring_and_disconnected_sessions_do_not_predict_criticals lib daily resources
+horizon-client game::remote::interaction_event_tests::critical_hit_tests::remote_denial_precedes_sweep_and_requires_a_damaging_living_hit lib daily resources

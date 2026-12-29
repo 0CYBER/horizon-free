@@ -1117,7 +1117,7 @@ impl Game<'_> {
         self.hud_disconnected_body()
     }
     pub(super) fn send(&self, packet: S) {
-        self.send_body(packet)
+        self.send_body(packet);
     }
     pub(super) fn send_play(&self, packet: S) -> bool {
         self.send_play_body(packet)
@@ -1748,8 +1748,8 @@ impl Game<'_> {
     pub(super) fn remote_send_carried(&self) {
         self.remote_send_carried_body()
     }
-    fn remote_sweep_event(&mut self, target: &str, living: bool) {
-        self.remote_sweep_event_body(target, living)
+    fn remote_sweep_event(&mut self, target: &str, living: bool, sent: bool) {
+        self.remote_sweep_event_body(target, living, sent)
     }
     fn remote_attacked_object(&self, id: i32) -> Option<(String, bool)> {
         self.remote_attacked_object_body(id)

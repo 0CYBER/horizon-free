@@ -825,6 +825,13 @@ impl Session {
     /// that did would reach the server as a configuration packet, and
     /// Velocity drops such a client.
     pub fn send(&self, packet: play::Serverbound) {
+        self.try_send(packet);
+    }
+
+    /// Whether this play packet entered the writer queue. A successful enqueue
+    /// does not tell the game whether the server will accept the action.
+    #[doc(hidden)]
+    pub fn try_send(&self, packet: play::Serverbound) -> bool {
         if self.debug
             && !matches!(
                 packet,
@@ -839,7 +846,7 @@ impl Session {
             Ok(body) => body,
             Err(error) => {
                 eprintln!("[net] send refused: {error}");
-                return;
+                return false;
             }
         };
         let mut writer = self.writer.lock().unwrap();
@@ -847,13 +854,16 @@ impl Session {
             || self.client_play_epoch.load(Ordering::Acquire)
                 != self.play_epoch.load(Ordering::Acquire)
         {
-            return;
+            return false;
         }
-        if let Some(w) = writer.as_mut()
-            && w.send(&body).is_err()
-        {
+        let Some(w) = writer.as_mut() else {
+            return false;
+        };
+        if w.send(&body).is_err() {
             w.shutdown();
+            return false;
         }
+        true
     }
     /// Far terrain the server samples, as it offered (`Event::FarTerrain`):
     /// biomes named by this client's indices, block states below `states`.
@@ -6167,19 +6177,30 @@ mod tests {
                 data: vec![0x83; size],
             })
         };
-        session.send(payload(32_767));
+        assert!(session.try_send(payload(32_767)));
         let (id, bytes) = server.recv().unwrap();
         assert_eq!(
             play::Serverbound::decode(id, &bytes).unwrap(),
             payload(32_767)
         );
-        session.send(payload(32_768));
+        assert!(!session.try_send(payload(32_768)));
         session.send(play::Serverbound::ClientTickEnd(Empty));
         let (id, bytes) = server.recv().unwrap();
         assert_eq!(
             play::Serverbound::decode(id, &bytes).unwrap(),
             play::Serverbound::ClientTickEnd(Empty)
         );
+    }
+
+    #[test]
+    fn a_closed_play_writer_refuses_packets_before_session_cleanup() {
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        let (_, writer) = Connection::local(client).split();
+        let (_, events) = event_channel();
+        let session = local_test_session(writer, events, "Player");
+        // A queue failure shuts down the writer before the reader removes it.
+        session.writer.lock().unwrap().as_ref().unwrap().shutdown();
+        assert!(!session.try_send(play::Serverbound::ClientTickEnd(Empty)));
     }
 
     #[test]

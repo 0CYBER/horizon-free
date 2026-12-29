@@ -11,7 +11,8 @@ pub trait Hooks {
     /// particles); `damage_multiplier` starts at 1.5 for vanilla's critical and
     /// 1.0 otherwise, and scales the damage only while `critical` ends true. Not fired for a
     /// target that is no living entity (a dragon part) or when the hit does
-    /// no damage. Fires on the Game that runs the attack.
+    /// no damage. Server only, before `critical_hit_v2`. A mod that also
+    /// subscribes to `critical_hit_v2` hears only that hook.
     #[hook(
         side = "server",
         contract = "listen",

@@ -166,28 +166,28 @@ impl Game<'_> {
 
     /// `MultiPlayerGameMode.attack` runs `Player.attack` on this client too: its
     /// `isSweepAttack` for a damaging hit on `target` (`living`: a
-    /// `LivingEntity`, which may be hit critically), heard by native mods on
-    /// both sides. Only the server sweeps.
-    pub(super) fn remote_sweep_event_body(&mut self, target: &str, living: bool) {
-        if mod_api::__private::mods().is_empty() {
+    /// `LivingEntity`, which may be hit critically). Only the server sweeps.
+    pub(super) fn remote_sweep_event_body(&mut self, target: &str, living: bool, sent: bool) {
+        if !mod_api::__private::listened(mod_api::HookId::SweepAttack)
+            && !mod_api::__private::listened(mod_api::HookId::CriticalHitV2)
+            && !mod_api::__private::has_part_hook(mod_api::HookId::CanPerformAction)
+        {
             return;
         }
-        let speed = self
-            .own_attribute("minecraft:attack_speed")
-            .unwrap_or_else(|| self.main_hand_attack_speed());
-        let scale = self.hand_strength.scale(0.5, speed);
-        let spin = self.player.as_ref().map_or(0.0, |p| p.auto_spin_attack_dmg);
-        let damage = if spin > 0.0 {
-            spin
-        } else {
-            self.own_attribute("minecraft:attack_damage")
-                .map_or(1.0, |v| v as f32)
-        };
-        let magic = scale * (self.enchanted_damage(target, damage, None) - damage);
-        if damage <= 0.0 && magic <= 0.0 {
+        let (scale, damage) = self.remote_base_attack();
+        // Player.getEnchantedDamage returns the base unchanged on the client:
+        // no magic boost can admit a hit with zero scaled base damage here.
+        let damaging = damage * (0.2 + scale * scale * 0.8) > 0.0;
+        if !damaging {
             return;
         }
-        let crit = living && self.critical_attack(scale);
+        let mut crit = living && self.critical_attack(scale);
+        // The integrated server hears this hit over its memory connection.
+        // Only a client of an external server makes a separate mod decision.
+        if living && sent && self.input_is_external_multiplayer() {
+            let mut ignored_multiplier = if crit { 1.5 } else { 1.0 };
+            crit = self.decide_critical_hit(target, crit, &mut ignored_multiplier);
+        }
         self.sweep_decision(scale, crit, target);
     }
     /// The entity type of the boat, minecart, armor stand, primed TNT or End crystal with
@@ -253,7 +253,7 @@ impl Game<'_> {
         self.stop_sprint_after_extra_knockback();
     }
 
-    fn remote_attack_inputs(&mut self) -> (f32, f32, f32, bool) {
+    fn remote_base_attack(&mut self) -> (f32, f32) {
         // `getAttackStrengthScale(0.5)`: here the ticker is `hand_strength`'s
         // (`attack_ticks` only counts in the local world), and the attack
         // speed is the player's synced attribute, which a server may change.
@@ -270,6 +270,11 @@ impl Game<'_> {
             self.own_attribute("minecraft:attack_damage")
                 .map_or(1.0, |v| v as f32)
         };
+        (strength, damage)
+    }
+
+    fn remote_attack_inputs(&mut self) -> (f32, f32, f32, bool) {
+        let (strength, damage) = self.remote_base_attack();
         let knockback = self
             .own_attribute("minecraft:attack_knockback")
             .map_or(0.0, |v| v as f32);

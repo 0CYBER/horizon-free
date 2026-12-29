@@ -3640,7 +3640,7 @@ impl Game<'_> {
     /// particles); `damage_multiplier` starts at 1.5 for vanilla's critical and
     /// 1.0 otherwise, and scales the damage only while `critical` ends true. Not fired for a
     /// target that is no living entity (a dragon part) or when the hit does
-    /// no damage. Fires on the Game that runs the attack.
+    /// no damage. Server only, before `native_critical_hit_v2`.
     pub(in crate::game) fn native_critical_hit(
         &mut self,
         target_kind: &str,

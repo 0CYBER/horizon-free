@@ -2086,7 +2086,8 @@ pub(super) mod tests {
     #[test]
     fn send_use_item_on_refuses_face_above_5() {
         with_client_game(|game| {
-            let _server = logged_client(game);
+            let _server = crate::game::remote::tests::connect_menu_test(game);
+            crate::game::remote::tests::spawn_menu_test(game);
             assert!(
                 !game.send_use_item_on([0, 0, 0], 6, false),
                 "face 6 refused"

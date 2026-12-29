@@ -1,0 +1,3 @@
+ids = ["hook:critical_hit_v2", "type:CriticalHitV2Event"]
+why = "An attacking client on an external server can now predict the critical flag before sweep_attack. The server alone sets damage, and an integrated attack gives just one critical notification."
+migrate = "The server-only critical_hit signature is unchanged. For prediction, implement critical_hit_v2 with HostSide and CriticalHitV2Event. A mod with both hooks hears only critical_hit_v2. On the server it sees the changes of earlier critical_hit listeners."

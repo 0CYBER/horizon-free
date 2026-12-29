@@ -1,4 +1,6 @@
 //! Behavioural proofs of the broadcast events around scoped interaction Parts.
+#[path = "critical_hit_tests.rs"]
+mod critical_hit_tests;
 #[path = "interaction_event_wasm_tests.rs"]
 mod interaction_event_wasm_tests;
 #[path = "item_fallthrough_tests.rs"]
