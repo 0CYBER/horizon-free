@@ -2199,6 +2199,86 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
 }
 
 #[test]
+fn black_glow_keeps_its_section_across_the_outline_distance() {
+    let renderer = BlockEntityRenderer {
+        kinds: vec![Kind::Sign {
+            hanging: false,
+            wall: false,
+            angle: 180.0,
+        }]
+        .into(),
+        ..Default::default()
+    };
+    let world = World::new(BlockStateId(0), 1);
+    let sprites = sprites("glyph");
+    let glyph = |_| Glyph {
+        rect: Some(sprites["glyph"]),
+        right: 8.0,
+        bottom: 8.0,
+        advance: 6.0,
+        offset: 1.0,
+        ..Glyph::default()
+    };
+    let defaults = SceneDefaults::default();
+    let blocks = [([0, 64, 0], 0)];
+    let options = CacheOptions {
+        signs: true,
+        ..Default::default()
+    };
+    let draw = |data: &SignData, distance: f64, spyglass_outline: bool| {
+        let scene = Scene {
+            camera: DVec3::new(0.5, 64.5, 0.5 + distance),
+            spyglass_outline,
+            sign: &|_| Some(data),
+            glyph: &glyph,
+            ..defaults.scene(&world, &sprites)
+        };
+        let (sections, _, stats) = renderer.render_with_gpu_cache_options(
+            &scene,
+            blocks.iter(),
+            blocks.iter(),
+            options,
+            1,
+            |_| Some(INITIAL_SECTION_REVISION),
+            &mut Vec::new(),
+        );
+        let quads = sections
+            .first()
+            .map_or(0, |section| section.vertices.len() / 4);
+        (quads, stats.snapshot_rebuilds)
+    };
+
+    // Black glow always draws one glyph plus its eight outline quads. An
+    // empty yellow side contributes nothing, even through a spyglass.
+    let mut sign = SignData::default();
+    sign.front.glowing = true;
+    sign.front.lines[0] = "A".into();
+    sign.back.glowing = true;
+    sign.back.color = 4;
+    assert_eq!(draw(&sign, 16.0, false), (9, 1));
+    assert_eq!(draw(&sign, 15.0, false), (9, 0));
+    assert_eq!(draw(&sign, 16.0, true), (9, 0));
+
+    // Once written, the back gains an outline when scoped or closer than 16.
+    sign.back.lines[0] = "B".into();
+    assert_eq!(draw(&sign, 16.0, false), (10, 1));
+    assert_eq!(draw(&sign, 16.0, true), (18, 1));
+    assert_eq!(draw(&sign, 15.0, false), (18, 0));
+    assert_eq!(draw(&sign, 16.0, false), (10, 1));
+
+    // Dye the front and remove the glow from the back.
+    sign.front.color = 3;
+    sign.back.glowing = false;
+    assert_eq!(draw(&sign, 16.0, false), (2, 1));
+    assert_eq!(draw(&sign, 15.0, false), (10, 1));
+
+    sign.front.lines[0].clear();
+    sign.back.lines[0].clear();
+    assert_eq!(draw(&sign, 15.0, false), (0, 1));
+    assert_eq!(draw(&sign, 16.0, false), (0, 0));
+}
+
+#[test]
 fn a_kept_sign_leaves_its_buffer_out_of_view_and_follows_the_language() {
     let renderer = BlockEntityRenderer {
         kinds: vec![Kind::Sign {

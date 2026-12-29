@@ -908,10 +908,11 @@ fn sign_text_near(scene: &Scene, pos: [i32; 3]) -> bool {
     scene.spyglass_outline || centre.distance_squared(scene.camera) < 256.0
 }
 
-/// Whether a sign's glowing text draws its outline at this distance (false for plain text).
-fn sign_outline_near(scene: &Scene, pos: [i32; 3]) -> bool {
-    (scene.sign)(pos).is_some_and(|data| data.front.glowing || data.back.glowing)
-        && sign_text_near(scene, pos)
+/// Only key the cache by distance for text whose outline can change. Glowing
+/// text is always outlined if its dye colour resolves to black after pack overrides.
+fn sign_outline_near(scene: &Scene, pos: [i32; 3], data: &SignData) -> bool {
+    let varies = |side: &SignText| side.glowing && side.text_color() != 0 && !side.is_empty();
+    (varies(&data.front) || varies(&data.back)) && sign_text_near(scene, pos)
 }
 
 fn sign_source(scene: &Scene, pos: [i32; 3]) -> Option<Box<SignSource>> {
@@ -2306,8 +2307,7 @@ impl BlockEntityRenderer {
             Kind::Banner { .. } => entry.key.pose == self.banner_key_pose(scene, pos),
             Kind::CopperGolem { .. } => true,
             Kind::Sign { .. } => entry.sign.as_deref().is_some_and(|source| {
-                let near = (source.data.front.glowing || source.data.back.glowing)
-                    && sign_text_near(scene, pos);
+                let near = sign_outline_near(scene, pos, &source.data);
                 source.glyphs == scene.glyphs
                     && (source.revision.is_some() && source.revision == scene.sign_revision
                         || (scene.sign)(pos).is_some_and(|data| source.data == *data))
@@ -2438,9 +2438,8 @@ impl BlockEntityRenderer {
         StaticCacheFrameStats,
     ) {
         let shapes = self.shapes();
-        // Fast single-pass path when no static model caches are enabled (the default:
-        // `cache_signs: true`, all 6 model caches `false`). Skips `cache_candidates`,
-        // `static_geometry` locking, `cache.sweep()`, and per-section revision probes.
+        // With all caches disabled, skip `cache_candidates`, `static_geometry` locking,
+        // `cache.sweep()` and per-section revision probes.
         if !options.any_model_cache() {
             let snapshot_revision = if self.static_cache_has_data.swap(false, Ordering::Relaxed)
                 && let Ok(mut cache) = self.static_geometry.lock()
@@ -3237,7 +3236,9 @@ impl BlockEntityRenderer {
             }
             // The text's own inputs are in [`SignSource`]; here, only the outline's distance.
             Kind::Sign { .. } if options.signs => {
-                pose[0] = u32::from(sign_outline_near(scene, pos));
+                pose[0] = u32::from(
+                    (scene.sign)(pos).is_some_and(|data| sign_outline_near(scene, pos, data)),
+                );
             }
             _ => return None,
         }
@@ -3273,7 +3274,7 @@ impl BlockEntityRenderer {
         let Some(data) = (scene.sign)(pos) else {
             return;
         };
-        let near = (data.front.glowing || data.back.glowing) && sign_text_near(scene, pos);
+        let near = sign_outline_near(scene, pos, data);
         let now = scene.game_time;
         let glyphs = scene.glyphs;
         let atlas_revision = scene.atlas_revision;
