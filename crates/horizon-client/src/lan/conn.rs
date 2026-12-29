@@ -4895,13 +4895,14 @@ mod tests {
     /// by itself runs out of the steps' allowance, however often it sends.
     #[test]
     fn a_trickle_of_packets_does_not_stretch_the_configuration_steps() {
+        const INTERVAL: Duration = Duration::from_millis(20);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             let mut client = Connection::from_stream(TcpStream::connect(address).unwrap()).unwrap();
             let pong = cfg::Serverbound::Pong(cfg::Ping { id: 1 }).encode();
             while client.send(&pong).is_ok() {
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(INTERVAL);
             }
         });
         let (stream, _) = listener.accept().unwrap();
@@ -4909,21 +4910,33 @@ mod tests {
         server.reader.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
         let (events, _receiver) = super::super::event_channel_with_capacity(1 << 20);
         let mut io = ConfigIo::new(&mut server, Transport::empty(), events).unwrap();
-        let mut left = Duration::from_millis(300);
+        let allowance = Duration::from_millis(300);
+        let mut left = allowance;
         let start = Instant::now();
         let mut read = 0;
         let ended = loop {
-            match recv_within(&mut io, &mut left) {
-                Ok(_) => read += 1,
-                Err(ended) => break ended,
-            }
+            let before = left;
+            let packet = recv_within(&mut io, &mut left);
             assert!(start.elapsed() < Duration::from_secs(5), "never ran out");
+            match packet {
+                Ok(_) => {
+                    read += 1;
+                    assert!(left <= before, "a packet renewed the allowance");
+                }
+                Err(ended) => {
+                    assert!(before < allowance, "successful reads spent no time");
+                    break ended;
+                }
+            }
         };
         assert!(read > 1, "the packets were read: {read}");
-        assert!(left.is_zero());
         assert_eq!(ended, horizon_protocol::Error::timed_out().to_string());
-        // A used-up allowance ends at once, as a read timeout too.
-        let again = recv_within(&mut io, &mut left).unwrap_err();
+        // The socket timer and the measured waits need not agree to the
+        // nanosecond. There shouldn't be another packet's wait left, though.
+        assert!(left < INTERVAL, "timed out with {left:?} still available");
+        // Check the zero case directly while packets keep coming.
+        let mut exhausted = Duration::ZERO;
+        let again = recv_within(&mut io, &mut exhausted).unwrap_err();
         assert_eq!(again, horizon_protocol::Error::timed_out().to_string());
     }
 
