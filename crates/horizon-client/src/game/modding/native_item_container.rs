@@ -25,8 +25,7 @@ fn vanilla_shulker_box_slots(item: &str) -> Option<u32> {
     horizon_client::containers::is_vanilla_shulker_box_item(item).then_some(SHULKER_BOX_SLOTS)
 }
 
-/// The slots of one item of `stack`, empty ones included; slots past `size`
-/// are dropped, as the item has no room for them.
+/// Only the slots currently accessible on one item of `stack`, empty ones included.
 fn contents(stack: &ItemStack, size: u32) -> Vec<Option<ItemStack>> {
     let mut slots = vec![None; size as usize];
     for (slot, item) in stack.data().map_or(&[][..], |d| &d.container[..]) {
@@ -46,15 +45,19 @@ fn one_of(stack: &ItemStack) -> ItemStack {
     one
 }
 
-/// One item of `stack` holding `slots`, its other data kept. An empty item
-/// carries nothing, so it stacks with a new one.
+/// Replace the visible slots of one item. A mod can shrink its container and
+/// later grow it again, so keep the remaining entries at their original indices.
 fn with_contents(stack: &ItemStack, slots: &[Option<ItemStack>]) -> ItemStack {
     let mut one = one_of(stack);
     let data = one.data_mut();
+    let hidden = std::mem::take(&mut data.container)
+        .into_iter()
+        .filter(|(slot, _)| usize::from(*slot) >= slots.len());
     data.container = slots
         .iter()
         .enumerate()
         .filter_map(|(i, s)| Some((i as u8, s.clone().filter(|s| s.count > 0)?)))
+        .chain(hidden)
         .collect();
     // What a server sent for the stack no longer describes it; kept, an
     // emptied item would not stack with a new one.
@@ -496,11 +499,107 @@ mod tests {
     }
 
     #[test]
-    fn slots_past_the_size_are_dropped() {
-        // A mod that shrank its bag after it was filled.
-        let (_, big) = insert_one(&bag(1), Some(3), &of("minecraft:stone", 64 * 3), 64).unwrap();
-        assert_eq!(held(&big, 2).len(), 2);
-        assert_eq!(extract_one(&big, Some(2), 2, 64).unwrap().0, None);
+    fn extracting_while_the_bag_is_smaller_keeps_hidden_slots() {
+        let diamonds = of("minecraft:diamond", 7);
+        let emeralds = of("minecraft:emerald", 5);
+        let (_, big) = insert_into(&bag(1), Some(2), 1, &diamonds, 64).unwrap();
+        let (_, full) = insert_into(&big, Some(2), 0, &emeralds, 64).unwrap();
+        assert_eq!(contents(&full, 1), [Some(emeralds.clone())]);
+        assert_eq!(
+            extract_one(&full, Some(1), 1, 64).unwrap(),
+            (None, full.clone())
+        );
+        assert_eq!(
+            insert_into(&full, Some(1), 1, &diamonds, 64).unwrap(),
+            (0, full.clone())
+        );
+
+        let (taken, rest) = extract_one(&full, Some(1), 0, 64).unwrap();
+        assert_eq!(taken, Some(emeralds));
+        assert_eq!(rest.container(), &[(1, diamonds.clone())]);
+        assert_eq!(contents(&rest, 2), [None, Some(diamonds)]);
+    }
+
+    #[test]
+    fn hidden_slots_survive_a_visible_insert_between_player_saves() {
+        use super::super::native_item_places::tests::guest;
+        use horizon_client::lan::playerdata;
+        use horizon_core::provenance::StackId;
+
+        for active in [false, true] {
+            let world = tempfile::tempdir().unwrap();
+            let reopen = |holder| {
+                let mut player = guest(1);
+                player.inventory[0] = Some(holder);
+                playerdata::save_now_disk(&player, world.path(), active).unwrap();
+                let mut joined = guest(1);
+                assert!(
+                    playerdata::try_load_disk(
+                        &mut joined,
+                        world.path(),
+                        &Default::default(),
+                        active
+                    )
+                    .unwrap()
+                );
+                joined.inventory[0].take().unwrap()
+            };
+            let mut diamonds = of("minecraft:diamond", 7);
+            diamonds.stack_id = StackId::new(1, 42);
+            let emeralds = of("minecraft:emerald", 5);
+            let (_, large) = insert_into(&bag(1), Some(2), 1, &diamonds, 64).unwrap();
+            let small = reopen(large);
+            assert_eq!(small.container(), &[(1, diamonds.clone())]);
+            let (moved, changed) = insert_into(&small, Some(1), 0, &emeralds, 64).unwrap();
+            assert_eq!(moved, 5);
+            let restored = reopen(changed);
+            assert_eq!(
+                restored.container(),
+                &[(0, emeralds), (1, diamonds.clone())]
+            );
+            let (taken, rest) = extract_one(&restored, Some(2), 1, 64).unwrap();
+            let taken = taken.unwrap();
+            assert_eq!(taken, diamonds);
+            assert_eq!(
+                taken.stack_id.raw(),
+                if active { diamonds.stack_id.raw() } else { 0 }
+            );
+            assert_eq!(rest.container().len(), 1);
+        }
+    }
+
+    #[test]
+    fn split_and_merge_holders_keep_each_hidden_stack_once() {
+        let diamonds = of("minecraft:diamond", 7);
+        let mut pair = bag(2);
+        pair.data_mut().container = vec![(255, diamonds.clone())];
+        let chest = of("mymod:chest", 1);
+        let (_, chest) = insert_one(&chest, Some(1), &pair, 64).unwrap();
+        let (single, chest) = extract_one(&chest, Some(1), 0, 1).unwrap();
+        let single = single.unwrap();
+        // An ordinary insert must not top up the matching hidden stack.
+        let (moved, changed) = insert_one(&single, Some(1), &diamonds, 64).unwrap();
+        assert_eq!(moved, 7);
+        assert_eq!(
+            changed.container(),
+            &[(0, diamonds.clone()), (255, diamonds.clone())]
+        );
+        let (_, restored) = extract_one(&changed, Some(1), 0, 7).unwrap();
+        assert_eq!(restored, single);
+        let mut different = restored.clone();
+        different.data_mut().container[0].1.count = 6;
+        assert_eq!(
+            insert_one(&chest, Some(1), &different, 64).unwrap(),
+            (0, chest.clone())
+        );
+        let (moved, merged) = insert_one(&chest, Some(1), &restored, 64).unwrap();
+        assert_eq!(moved, 1);
+        assert_eq!(merged.container(), &[(0, pair)]);
+        let (single, remaining) = extract_one(&merged, Some(1), 0, 1).unwrap();
+        assert_eq!(remaining, chest);
+        let (taken, empty) = extract_one(&single.unwrap(), Some(MAX_SLOTS), 255, 7).unwrap();
+        assert_eq!(taken, Some(diamonds));
+        assert_eq!(empty, bag(1));
     }
 
     #[test]
