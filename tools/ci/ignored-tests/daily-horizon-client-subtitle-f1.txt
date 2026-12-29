@@ -1,0 +1,1 @@
+horizon-client game::subtitle_hud::tests::subtitles_draw_over_the_inventory_with_f1 lib daily resources
