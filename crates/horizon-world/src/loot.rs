@@ -8305,7 +8305,7 @@ impl LootData {
     pub fn item_matches(&self, p: &Value, stack: &LootStack) -> bool {
         p.is_null()
             || (p["items"].is_null() || self.item_in(stack.item(), &p["items"]))
-                && matches!(json_tag(p), Some(Tag::Compound(p)) if matches_stack(self, &p, stack, 0))
+                && json_tag(p).is_some_and(|p| matches_stack(self, &p, stack, 0))
     }
 }
 

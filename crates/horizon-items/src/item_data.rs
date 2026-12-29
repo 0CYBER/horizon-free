@@ -1724,6 +1724,79 @@ pub fn all_bricks(sides: &[Option<ItemStack>; 4]) -> bool {
 /// outer creative stack's (possibly modded) maximum.
 pub const TEMPLATE_COUNTS: std::ops::RangeInclusive<i64> = 1..=99;
 
+/// The components whose value is a compound of any shape: vanilla reads their JSON with
+/// `JsonOps.convertTo`, which gives a number its smallest type.
+const RAW_COMPONENTS: [&str; 4] = [
+    "custom_data",
+    "entity_data",
+    "block_entity_data",
+    "bucket_entity_data",
+];
+
+/// One component's JSON as the NBT its codec reads. A codec takes a number of any type, so
+/// numbers are plain ints, longs and doubles, except inside [`RAW_COMPONENTS`]: there `1` is a
+/// byte and `0.5` a float, as in an ingredient that asks for the item.
+pub fn component_json_to_tag(id: &str, value: &serde_json::Value) -> Tag {
+    match (id.strip_prefix("minecraft:").unwrap_or(id), value) {
+        // `TagParser.LENIENT_CODEC`: a compound, or the SNBT text of one.
+        (raw, serde_json::Value::String(_)) if RAW_COMPONENTS.contains(&raw) => {
+            horizon_world::loot::nbt_predicate_tag(value)
+                .filter(|tag| matches!(tag, Tag::Compound(_)))
+                .unwrap_or_else(|| item_json_to_tag(value))
+        }
+        (raw, _) if RAW_COMPONENTS.contains(&raw) => {
+            horizon_core::json_nbt::json_to_tag(value).unwrap_or_else(|_| item_json_to_tag(value))
+        }
+        // `BeehiveBlockEntity.Occupant` names its bee's data as the component is named.
+        ("bees", serde_json::Value::Array(bees)) => {
+            Tag::List(bees.iter().map(components_json_to_tag).collect())
+        }
+        _ => item_json_to_tag(value),
+    }
+}
+
+/// What a predicate's JSON for a component may be saved as: [`component_json_to_tag`], and the
+/// plain ints and doubles that items made by earlier versions hold.
+pub fn component_readings(id: &str, value: &serde_json::Value) -> Vec<Tag> {
+    let typed = component_json_to_tag(id, value);
+    let plain = horizon_client_core::scoreboard::json_to_tag(value);
+    if typed == plain {
+        vec![typed]
+    } else {
+        vec![typed, plain]
+    }
+}
+
+/// The JSON of a patch of components as NBT: each is read by [`component_json_to_tag`].
+pub fn components_json_to_tag(patch: &serde_json::Value) -> Tag {
+    let serde_json::Value::Object(patch) = patch else {
+        return item_json_to_tag(patch);
+    };
+    let read = |(id, value): (&String, _)| (id.as_str().into(), component_json_to_tag(id, value));
+    Tag::Compound(patch.iter().map(read).collect())
+}
+
+/// The JSON of an item (a recipe's result), or of a component that may hold items, as NBT. Its
+/// `components`, and a predicate's `predicates`, are read by [`components_json_to_tag`]. No other key
+/// names a component, whatever it is called: a map's decorations have names of their own.
+pub fn item_json_to_tag(v: &serde_json::Value) -> Tag {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => Tag::List(a.iter().map(item_json_to_tag).collect()),
+        Value::Object(o) => {
+            let read = |(key, value): (&String, _)| {
+                let tag = match key.as_str() {
+                    "components" | "predicates" => components_json_to_tag(value),
+                    _ => item_json_to_tag(value),
+                };
+                (key.as_str().into(), tag)
+            };
+            Tag::Compound(o.iter().map(read).collect())
+        }
+        plain => horizon_client_core::scoreboard::json_to_tag(plain),
+    }
+}
+
 /// Decodes an `ItemStackTemplate` (an id string, or `{id, count, components}`), as
 /// brewing outputs and `show_item` hover events carry it; `None` when it doesn't decode.
 pub fn template_from(tag: &Tag) -> Option<ItemStack> {
@@ -4331,6 +4404,77 @@ mod tests {
             encode_components(&stack),
             Some(Tag::Compound(patch(r#"{"minecraft:container":[]}"#))),
         );
+    }
+
+    /// Only a component's own name makes its JSON raw: a decoration, a key of a map or a field may be
+    /// called the same.
+    #[test]
+    fn a_component_is_raw_by_its_place_not_by_a_name_further_in() {
+        use serde_json::json;
+        let read = |id: &str, value: serde_json::Value| component_json_to_tag(id, &value);
+        let mark = json!({"type": "minecraft:red_x", "x": 1, "z": 2, "rotation": 0});
+        for name in ["custom_data", "minecraft:entity_data", "components", "bees"] {
+            let tag = read("minecraft:map_decorations", json!({name: mark}));
+            let x = tag.get(name).and_then(|mark| mark.get("x"));
+            assert_eq!(x, Some(&Tag::Int(1)), "{name}");
+        }
+        let one = |tag: Option<&Tag>| tag.and_then(|tag| tag.get("a")).cloned();
+        let raw = json!({"a": 1});
+        // A component by either spelling of its name.
+        for id in ["custom_data", "minecraft:block_entity_data"] {
+            assert_eq!(
+                one(Some(&read(id, raw.clone()))),
+                Some(Tag::Byte(1)),
+                "{id}"
+            );
+        }
+        // SNBT text of a whole compound is that compound, for every raw component.
+        for id in RAW_COMPONENTS {
+            let text = |text: &str| read(id, json!(text));
+            let want = horizon_core::nbt::parse_snbt("{a:1b,b:0.5f,c:300}")
+                .unwrap()
+                .0;
+            assert_eq!(text("{a:1b,b:0.5f,c:300}"), want, "{id}");
+            assert_eq!(text(" {a:1b,b:0.5f,c:300} "), want, "{id}");
+            // Vanilla refuses any other text; it stays text here and gives the item no data.
+            for bad in ["hello", "[1]", "{a:1} x", "{a:1", ""] {
+                assert_eq!(text(bad), Tag::String(bad.into()), "{id}, {bad}");
+            }
+        }
+        // The components of an item inside, however deep, and the parts of a predicate on one.
+        let stick =
+            |key: &str| json!({"id": "minecraft:stick", key: {"minecraft:custom_data": raw}});
+        for key in ["components", "predicates"] {
+            let tag = read(
+                "minecraft:container",
+                json!([{"slot": 0, "item": stick(key)}]),
+            );
+            let Tag::List(slots) = &tag else {
+                panic!("{tag:?}")
+            };
+            let data = slots[0].get("item").and_then(|item| item.get(key));
+            let data = data.and_then(|data| data.get("minecraft:custom_data"));
+            assert_eq!(one(data), Some(Tag::Byte(1)), "{key}");
+            assert_eq!(slots[0].get("slot"), Some(&Tag::Int(0)));
+        }
+        // A bee's own data in a hive, and in an item that holds a hive.
+        let hive = json!([{"entity_data": raw, "ticks_in_hive": 7}]);
+        let nested = json!([{"id": "minecraft:beehive", "components": {"bees": hive}}]);
+        let nested = read("minecraft:bundle_contents", nested);
+        let Tag::List(items) = &nested else {
+            panic!("{nested:?}")
+        };
+        let inside = items[0]
+            .get("components")
+            .and_then(|c| c.get("bees"))
+            .unwrap();
+        for bees in [&read("minecraft:bees", hive.clone()), inside] {
+            let Tag::List(bees) = bees else {
+                panic!("{bees:?}")
+            };
+            assert_eq!(one(bees[0].get("entity_data")), Some(Tag::Byte(1)));
+            assert_eq!(bees[0].get("ticks_in_hive"), Some(&Tag::Int(7)));
+        }
     }
 
     /// `PatchedDataComponentMap.applyPatch`: values equal to the loaded prototype (whose

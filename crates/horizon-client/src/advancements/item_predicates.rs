@@ -2,13 +2,14 @@
 //! [`ItemView`] by the evaluator the commands and loot tables use.
 use super::{ItemView, World, full, same_component};
 use horizon_core::nbt::Tag;
-use horizon_world::item_predicate::{ItemLookup, eval_sub_predicate};
+use horizon_world::item_predicate::{ItemLookup, eval_json_sub_predicate};
 use serde_json::Value;
 
 /// `DataComponentPredicate.matches` of the predicate `id`.
 pub(super) fn matches(id: &str, predicate: &Value, it: &ItemView, w: &dyn World) -> bool {
-    let predicate = crate::scoreboard::json_to_tag(predicate);
-    eval_sub_predicate(&Views(w), it, id, &predicate, 0)
+    let typed = crate::item_data::component_json_to_tag(id, predicate);
+    let plain = crate::scoreboard::json_to_tag(predicate);
+    eval_json_sub_predicate(&Views(w), it, id, &typed, &plain)
 }
 
 struct Views<'a>(&'a dyn World);

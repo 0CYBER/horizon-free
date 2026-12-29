@@ -1933,7 +1933,7 @@ impl Items {
                 let expected = if id == "minecraft:custom_data" {
                     custom_data_tags(expected)
                 } else {
-                    Some(vec![horizon_client_core::scoreboard::json_to_tag(expected)])
+                    Some(crate::item_data::component_readings(id, expected))
                 };
                 // A matcher that does not decode matches nothing, not an
                 // absent component.
@@ -4110,12 +4110,12 @@ fn apply_components(stack: &mut ItemStack, patch: &Value, items: &Items) -> bool
         } else {
             format!("minecraft:{id}")
         };
-        let key = if removed { format!("!{id}") } else { id };
         let value = if removed {
             Tag::compound(Vec::<(&str, Tag)>::new())
         } else {
-            horizon_client_core::scoreboard::json_to_tag(value)
+            crate::item_data::component_json_to_tag(&id, value)
         };
+        let key = if removed { format!("!{id}") } else { id };
         compound.insert(key.as_str().into(), value);
     }
     crate::item_data::apply_components_and_validate(stack, &compound, items)
@@ -6096,6 +6096,43 @@ mod tests {
         ));
     }
 
+    /// A loot filter and a block predicate find a component's data by its JSON, in vanilla's
+    /// number types and in the plain ints and doubles older items hold.
+    #[test]
+    fn exact_components_find_both_number_readings() {
+        let (items, props) = empty_loot_inputs();
+        let data = json!({"id": "minecraft:pig", "a": 1, "b": 0.5});
+        for id in [
+            "minecraft:custom_data",
+            "minecraft:entity_data",
+            "minecraft:block_entity_data",
+            "minecraft:bucket_entity_data",
+        ] {
+            for have in [
+                horizon_core::json_nbt::json_to_tag(&data).unwrap(),
+                horizon_client_core::scoreboard::json_to_tag(&data),
+            ] {
+                let mut stack = ItemStack::new("minecraft:stick", 1);
+                stack.data_mut().set_loot_component(id, &Some(have.clone()));
+                assert!(
+                    items.item_matches(&json!({"components": {id: data}}), &stack),
+                    "{id}: {have:?}"
+                );
+                let place = LootPlace {
+                    block_entity_components: Some(horizon_core::nbt::Tag::compound([(id, have)])),
+                    ..LootPlace::default()
+                };
+                assert!(with_native_loot_place(place, || {
+                    items.matches_block_state(
+                        &json!({"components": {id: data}}),
+                        "minecraft:chest",
+                        &props,
+                    )
+                }));
+            }
+        }
+    }
+
     /// `BlockPredicate.components`: every listed component must equal the
     /// block entity's collected value exactly; a different value, or one the
     /// entity does not carry, does not match.
@@ -6895,12 +6932,20 @@ mod tests {
         let effects = json!({"custom_effects":[{"id":"minecraft:absorption","duration":2400}]});
         let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:potion",
             "modifier":[
-                {"type":"minecraft:set_components","components":{"minecraft:potion_contents":effects}},
+                {"type":"minecraft:set_components","components":{"minecraft:potion_contents":effects,"custom_data":{"a":1,"b":0.5}}},
                 {"type":"minecraft:set_name","target":"item_name","name":{"text":"Potion of 1-Up","italic":false}},
                 {"type":"minecraft:set_name","name":"Lucky"},
                 {"type":"minecraft:set_name"}]}]}]});
         let drops = ctx(&items, None, &props, "").evaluate(&table, &mut LegacyRandom::new(1));
         let saved = crate::item_data::encode_components(&drops[0]).expect("components");
+        // Custom data has vanilla's number types, as a recipe's or a trade's has.
+        assert_eq!(
+            saved.get("minecraft:custom_data"),
+            Some(&Tag::compound([
+                ("a", Tag::Byte(1)),
+                ("b", Tag::Float(0.5f32.to_bits()))
+            ]))
+        );
         let saved = horizon_client_core::scoreboard::tag_to_json(&saved);
         assert_eq!(saved["minecraft:custom_name"], "Lucky");
         assert_eq!(saved["minecraft:item_name"]["text"], "Potion of 1-Up");
@@ -7439,7 +7484,7 @@ mod tests {
             saved
                 .get("minecraft:custom_data")
                 .and_then(|t| t.get("kept")),
-            Some(&horizon_core::nbt::Tag::Int(1))
+            Some(&horizon_core::nbt::Tag::Byte(1))
         );
     }
 

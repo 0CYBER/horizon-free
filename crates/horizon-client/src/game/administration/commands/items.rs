@@ -1683,22 +1683,18 @@ impl Game<'_> {
                         });
                     }
                     "minecraft:set_custom_data" => {
-                        let tag = match &m["tag"] {
-                            Value::String(snbt) => horizon_core::nbt::parse_snbt(snbt)
-                                .map(|(t, _)| t)
-                                .unwrap_or(Tag::Compound(Default::default())),
-                            v => horizon_client::scoreboard::json_to_tag(v),
-                        };
-                        set_custom_data(&mut stack, &tag);
+                        set_custom_data(&mut stack, &custom_data_tag(modifier.field("tag")));
                     }
                     "minecraft:set_components" => {
                         // SetComponentsFunction.run validates before ItemCommands limits the count.
                         let components = modifier.field("components");
                         let patch = components.snbt.map_or_else(
                             || {
-                                std::borrow::Cow::Owned(horizon_client::scoreboard::json_to_tag(
-                                    components.json,
-                                ))
+                                std::borrow::Cow::Owned(
+                                    horizon_client::item_data::components_json_to_tag(
+                                        components.json,
+                                    ),
+                                )
                             },
                             std::borrow::Cow::Borrowed,
                         );
@@ -2243,6 +2239,17 @@ fn edit_components(stack: &mut ItemStack, f: impl FnOnce(&mut horizon_core::nbt:
     stack.damage = damage;
     stack.extra = extra;
     stack.tidy();
+}
+/// `SetCustomDataFunction.tag`: SNBT text, or the tag itself: as typed in a command, else read from
+/// the modifier's JSON.
+fn custom_data_tag(tag: ItemModifier<'_>) -> Tag {
+    match (tag.json, tag.snbt) {
+        (serde_json::Value::String(snbt), _) => horizon_core::nbt::parse_snbt(snbt)
+            .map(|(t, _)| t)
+            .unwrap_or(Tag::Compound(Default::default())),
+        (_, Some(typed)) => typed.clone(),
+        (json, None) => horizon_client::item_data::component_json_to_tag("custom_data", json),
+    }
 }
 /// `SetCustomDataFunction.run`: `CustomData.update(stack, tag -> tag.merge(value))`.
 fn set_custom_data(stack: &mut ItemStack, value: &Tag) {
@@ -4059,6 +4066,25 @@ mod set_custom_data_tests {
         set_custom_data(&mut stack, &Tag::Compound(Default::default()));
         let saved = horizon_client::item_data::encode_components(&stack);
         assert!(saved.is_none_or(|c| c.get("minecraft:custom_data").is_none()));
+    }
+
+    /// A number typed in a command keeps the type it was typed with; one in a modifier's file gets
+    /// the smallest type that holds it, as vanilla reads its JSON.
+    #[test]
+    fn a_tag_typed_in_a_command_keeps_its_number_types() {
+        let snbt = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let typed = snbt(r#"{type:"minecraft:set_custom_data",tag:{a:1,b:1b,c:{d:0.5}}}"#);
+        let json = horizon_client::scoreboard::tag_to_json(&typed);
+        let read = |json: &serde_json::Value, snbt: Option<&Tag>| {
+            custom_data_tag(ItemModifier { json, snbt }.field("tag"))
+        };
+        assert_eq!(read(&json, Some(&typed)), snbt("{a:1,b:1b,c:{d:0.5}}"));
+        assert_eq!(read(&json, None), snbt("{a:1b,b:1b,c:{d:0.5f}}"));
+        // Text is SNBT either way.
+        let text = snbt(r#"{tag:"{a:1}"}"#);
+        let json = horizon_client::scoreboard::tag_to_json(&text);
+        assert_eq!(read(&json, Some(&text)), snbt("{a:1}"));
+        assert_eq!(read(&json, None), snbt("{a:1}"));
     }
 }
 

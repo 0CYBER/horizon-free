@@ -604,8 +604,9 @@ fn cost<R: RandomSource>(items: &Items, v: &Value, additional: i32, random: &mut
     // contents and stack limits both land on the cost, and the price clamp
     // reads the stack's own limit.
     if let Some(components) = v.get("components") {
-        let (damage, extra) =
-            crate::item_data::decode_components(Some(&crate::scoreboard::json_to_tag(components)));
+        let (damage, extra) = crate::item_data::decode_components(Some(
+            &crate::item_data::components_json_to_tag(components),
+        ));
         stack.damage = damage;
         stack.extra = extra;
     }
@@ -980,6 +981,26 @@ mod tests {
             )>::new())),
         );
         assert_eq!(o.cost_a_count(&items), 1);
+    }
+
+    /// A trade takes the item a recipe made with the same custom data, numbers and all.
+    #[test]
+    fn a_trade_takes_the_crafted_item_it_names() {
+        let items = Items::for_tests(Default::default());
+        let named = |data: Value| json!({"id": "minecraft:stick", "components": {"minecraft:custom_data": data}});
+        let mut random = sequence_random(1, "cost");
+        for data in [
+            json!({"a": 1}),
+            json!({"a": 0.5}),
+            json!({"a": "x", "b": [300, 0.1]}),
+        ] {
+            let wanted = cost(&items, &named(data.clone()), 0, &mut random);
+            let made = crate::crafting::Template::parse(&named(data.clone())).unwrap();
+            assert!(wanted.test(&made.create()), "{data}");
+        }
+        let wanted = cost(&items, &named(json!({"a": 1})), 0, &mut random);
+        let made = crate::crafting::Template::parse(&named(json!({"a": 2}))).unwrap();
+        assert!(!wanted.test(&made.create()));
     }
 
     /// `TradeCost.toItemCost` builds the payment with the trade's exact

@@ -227,7 +227,7 @@ impl Items {
                 let wants = if id == "minecraft:custom_data" {
                     custom_data_tags(want).unwrap_or_default()
                 } else {
-                    vec![horizon_client_core::scoreboard::json_to_tag(want)]
+                    crate::item_data::component_readings(&id, want)
                 };
                 stack.component(&id, self).is_some_and(|have| {
                     wants

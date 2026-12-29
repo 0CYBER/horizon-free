@@ -1337,10 +1337,10 @@ pub fn item(v: &Value, it: &ItemView, w: &dyn World) -> bool {
         {
             continue;
         }
-        let wanted = crate::scoreboard::json_to_tag(want);
+        let wanted = crate::item_data::component_readings(&id, want);
         if !it
             .component(&id)
-            .is_some_and(|have| same_component(&id, &wanted, have))
+            .is_some_and(|have| wanted.iter().any(|want| same_component(&id, want, have)))
         {
             return false;
         }
@@ -1377,14 +1377,17 @@ pub fn item(v: &Value, it: &ItemView, w: &dyn World) -> bool {
         && let Some(actual) = it.custom_data.as_ref()
     {
         let parsed = match pattern {
-            Value::String(s) => crate::command::snbt::parse_fully(s).ok(),
-            Value::Object(_) => Some(crate::scoreboard::json_to_tag(pattern)),
-            _ => None,
+            Value::String(s) => crate::command::snbt::parse_fully(s)
+                .ok()
+                .into_iter()
+                .collect(),
+            Value::Object(_) => crate::item_data::component_readings("custom_data", pattern),
+            _ => Vec::new(),
         };
-        let Some(pattern @ horizon_core::nbt::Tag::Compound(_)) = parsed else {
-            return false;
-        };
-        if !crate::nbt_path::compare_nbt(&pattern, Some(actual)) {
+        if !parsed.iter().any(|pattern| {
+            matches!(pattern, horizon_core::nbt::Tag::Compound(_))
+                && crate::nbt_path::compare_nbt(pattern, Some(actual))
+        }) {
             return false;
         }
     }

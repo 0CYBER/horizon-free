@@ -81,11 +81,14 @@ fn content_brewing_recipe_is_loaded() {
     std::fs::create_dir_all(root.join("data/minecraft/recipe/brewing")).unwrap();
     std::fs::write(
         root.join("data/minecraft/recipe/brewing/test.json"),
-        br#"{"type":"minecraft:brewing","output":{"id":"minecraft:emerald"}}"#,
+        br#"{"type":"minecraft:brewing","output":{"id":"minecraft:emerald","components":{"minecraft:custom_data":{"a":0.5}}}}"#,
     )
     .unwrap();
     let items = Items::for_tests(Default::default());
     let recipes = Brewing::load(&root, &items, &PackOverlay::NONE);
+    // Raw data keeps the types vanilla gives it, as an ingredient reads them.
+    let made = recipes.recipes[1].output.custom_data().unwrap();
+    assert_eq!(made.get(&"a".into()), Some(&Tag::Float(0.5f32.to_bits())));
     assert_eq!(recipes.recipes[0].id, "example:brewing/test");
     assert_eq!(&*recipes.recipes[0].output.item, "minecraft:diamond");
     assert_eq!(recipes.recipes[1].id, "minecraft:brewing/test");

@@ -2,7 +2,7 @@
 //! component presence, and the nested predicates of containers and bundles.
 //! The `/clear` family and the loot tables' `filtered` function test through it.
 
-use horizon_core::nbt::{Compound, Tag, compare_nbt};
+use horizon_core::nbt::{Compound, JavaString, Tag, compare_nbt};
 
 pub const MAX_NESTING_DEPTH: usize = 16;
 
@@ -186,38 +186,93 @@ fn holder_set_matches<L: ItemLookup>(env: &L, registry: &str, set: &Tag, candida
     }
 }
 
+/// A predicate read from JSON, where a number in an item's own data has two readings: vanilla's
+/// smallest type, and the plain int or double that items made by earlier versions hold. Where the
+/// plain one lacks something (SNBT text stays text in it), the typed one stands in. Each component
+/// of each item is held against either, before anything is counted.
+#[derive(Clone, Copy)]
+struct Readings<'a> {
+    typed: &'a Tag,
+    plain: &'a Tag,
+}
+
+impl<'a> Readings<'a> {
+    /// A predicate with one reading: NBT.
+    fn one(tag: &'a Tag) -> Self {
+        Self {
+            typed: tag,
+            plain: tag,
+        }
+    }
+    fn field(self, key: &str) -> Option<Self> {
+        let typed = self.typed.get(key)?;
+        let plain = self.plain.get(key).unwrap_or(typed);
+        Some(Self { typed, plain })
+    }
+    /// The entries of a compound; `None` for any other tag.
+    fn entries(self) -> Option<impl Iterator<Item = (&'a JavaString, Self)>> {
+        let Tag::Compound(typed) = self.typed else {
+            return None;
+        };
+        Some(typed.iter().map(move |(key, typed)| {
+            let plain = match self.plain {
+                Tag::Compound(plain) => plain.get(key),
+                _ => None,
+            };
+            let plain = plain.unwrap_or(typed);
+            (key, Self { typed, plain })
+        }))
+    }
+    /// The elements of a list; `None` for any other tag.
+    fn elements(self) -> Option<impl Iterator<Item = Self>> {
+        let plain = list_slice(self.plain).unwrap_or(&[]);
+        let elements = list_slice(self.typed)?.iter().enumerate();
+        Some(elements.map(move |(i, typed)| Self {
+            typed,
+            plain: plain.get(i).unwrap_or(typed),
+        }))
+    }
+    fn any(self, test: impl Fn(&Tag) -> bool) -> bool {
+        test(self.typed) || (self.plain != self.typed && test(self.plain))
+    }
+}
+
 /// `CollectionPredicate.test`: `contains`, `count`, and `size`.
 fn matches_collection<T>(pred: &Tag, elements: &[T], test_elem: impl Fn(&Tag, &T) -> bool) -> bool {
-    let Tag::Compound(c) = pred else {
+    matches_collection_readings(Readings::one(pred), elements, |p, elem| {
+        test_elem(p.typed, elem)
+    })
+}
+
+/// [`matches_collection`] for a predicate with two readings.
+fn matches_collection_readings<T>(
+    pred: Readings,
+    elements: &[T],
+    test_elem: impl Fn(Readings, &T) -> bool,
+) -> bool {
+    let Tag::Compound(c) = pred.typed else {
         return false;
     };
-    if let Some(contains) = c.get(&"contains".into()) {
-        let Some(tests) = list_slice(contains) else {
+    if let Some(contains) = pred.field("contains") {
+        let Some(mut tests) = contains.elements() else {
             return false;
         };
         // `CollectionContentsPredicate.Multiple`: every predicate must match at
         // least one element (a single element may satisfy multiple predicates).
-        if !tests
-            .iter()
-            .all(|p| elements.iter().any(|elem| test_elem(p, elem)))
-        {
+        if !tests.all(|p| elements.iter().any(|elem| test_elem(p, elem))) {
             return false;
         }
     }
-    if let Some(counts) = c.get(&"count".into()) {
-        let Some(entries) = list_slice(counts) else {
+    if let Some(counts) = pred.field("count") {
+        let Some(entries) = counts.elements() else {
             return false;
         };
         for entry in entries {
-            let Tag::Compound(ec) = entry else {
-                return false;
-            };
-            let (Some(test_p), Some(bound)) = (ec.get(&"test".into()), ec.get(&"count".into()))
-            else {
+            let (Some(test_p), Some(bound)) = (entry.field("test"), entry.field("count")) else {
                 return false;
             };
             let matched = elements.iter().filter(|e| test_elem(test_p, e)).count() as i64;
-            if !matches_int_bounds(matched, bound) {
+            if !matches_int_bounds(matched, bound.typed) {
                 return false;
             }
         }
@@ -248,22 +303,39 @@ pub fn eval_sub_predicate<L: ItemLookup>(
     pred: &Tag,
     depth: usize,
 ) -> bool {
+    eval_readings(env, stack, id, Readings::one(pred), depth)
+}
+
+/// [`eval_sub_predicate`] for a predicate from JSON whose numbers have two readings: vanilla's
+/// smallest type, and the plain ints and doubles of items made by earlier versions. An item that
+/// fits either counts once.
+pub fn eval_json_sub_predicate<L: ItemLookup>(
+    env: &L,
+    stack: &L::Stack,
+    id: &str,
+    typed: &Tag,
+    plain: &Tag,
+) -> bool {
+    eval_readings(env, stack, id, Readings { typed, plain }, 0)
+}
+
+fn eval_readings<L: ItemLookup>(
+    env: &L,
+    stack: &L::Stack,
+    id: &str,
+    readings: Readings,
+    depth: usize,
+) -> bool {
     if depth > MAX_NESTING_DEPTH {
         return false;
     }
+    // Only an item's own data tells the readings apart.
+    let pred = readings.typed;
     match id {
         "minecraft:count" => matches_int_bounds(env.count(stack), pred),
         // `CustomDataPredicate` -> `NbtPredicate.matches(DataComponentGetter)`:
         // `getter.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).matchedBy(tag)`.
         "minecraft:custom_data" => {
-            let pattern = match pred {
-                Tag::Compound(_) => pred.clone(),
-                Tag::String(s) => match env.snbt(&s.to_string_lossy()) {
-                    Some(c @ Tag::Compound(_)) => c,
-                    _ => return false,
-                },
-                _ => return false,
-            };
             let actual = match env.component(stack, "minecraft:custom_data") {
                 None => Tag::Compound(Compound::new()),
                 Some(c @ Tag::Compound(_)) => c,
@@ -273,7 +345,14 @@ pub fn eval_sub_predicate<L: ItemLookup>(
                 },
                 Some(_) => return false,
             };
-            compare_nbt(&pattern, Some(&actual))
+            match pred {
+                Tag::Compound(_) => readings.any(|pattern| compare_nbt(pattern, Some(&actual))),
+                Tag::String(s) => {
+                    let pattern = env.snbt(&s.to_string_lossy());
+                    matches!(pattern, Some(p @ Tag::Compound(_)) if compare_nbt(&p, Some(&actual)))
+                }
+                _ => false,
+            }
         }
         // `DamagePredicate.matches(DataComponentGetter)`:
         // requires `DAMAGE` present; `maxDamage = getOrDefault(MAX_DAMAGE, 0)`;
@@ -325,14 +404,14 @@ pub fn eval_sub_predicate<L: ItemLookup>(
             let Some(have) = env.component(stack, id) else {
                 return false;
             };
-            let Tag::Compound(c) = pred else {
+            if !matches!(pred, Tag::Compound(_)) {
                 return false;
-            };
-            let Some(items_pred) = c.get(&"items".into()) else {
+            }
+            let Some(items_pred) = readings.field("items") else {
                 return true;
             };
             let items = extract_container_items(env, &have);
-            matches_collection(items_pred, &items, |ip, item_stack| {
+            matches_collection_readings(items_pred, &items, |ip, item_stack| {
                 matches_item_predicate(env, ip, item_stack, depth + 1)
             })
         }
@@ -341,14 +420,14 @@ pub fn eval_sub_predicate<L: ItemLookup>(
             let Some(have) = env.component(stack, id) else {
                 return false;
             };
-            let Tag::Compound(c) = pred else {
+            if !matches!(pred, Tag::Compound(_)) {
                 return false;
-            };
-            let Some(items_pred) = c.get(&"items".into()) else {
+            }
+            let Some(items_pred) = readings.field("items") else {
                 return true;
             };
             let items = extract_bundle_items(env, &have);
-            matches_collection(items_pred, &items, |ip, item_stack| {
+            matches_collection_readings(items_pred, &items, |ip, item_stack| {
                 matches_item_predicate(env, ip, item_stack, depth + 1)
             })
         }
@@ -699,52 +778,61 @@ fn extract_bundle_items<L: ItemLookup>(env: &L, have: &Tag) -> Vec<L::Stack> {
 /// `ItemPredicate.test(ItemInstance)` as encoded in NBT (`ContainerPredicate`, `BundlePredicate`).
 fn matches_item_predicate<L: ItemLookup>(
     env: &L,
-    pred: &Tag,
+    pred: Readings,
     stack: &L::Stack,
     depth: usize,
 ) -> bool {
     if depth > MAX_NESTING_DEPTH {
         return false;
     }
-    let Tag::Compound(c) = pred else {
-        return false;
-    };
-    if let Some(items_set) = c.get(&"items".into())
-        && !holder_set_matches(env, "minecraft:item", items_set, env.item(stack))
+    if let Some(items_set) = pred.field("items")
+        && !holder_set_matches(env, "minecraft:item", items_set.typed, env.item(stack))
     {
         return false;
     }
-    matches_stack(env, c, stack, depth)
+    matches_stack_readings(env, pred, stack, depth)
 }
 
 /// `ItemPredicate.test` after its `items`: the count, then `DataComponentMatchers.test`.
-pub fn matches_stack<L: ItemLookup>(env: &L, c: &Compound, stack: &L::Stack, depth: usize) -> bool {
-    if let Some(count_bound) = c.get(&"count".into())
-        && !matches_int_bounds(env.count(stack), count_bound)
+pub fn matches_stack<L: ItemLookup>(env: &L, pred: &Tag, stack: &L::Stack, depth: usize) -> bool {
+    matches_stack_readings(env, Readings::one(pred), stack, depth)
+}
+
+fn matches_stack_readings<L: ItemLookup>(
+    env: &L,
+    pred: Readings,
+    stack: &L::Stack,
+    depth: usize,
+) -> bool {
+    if !matches!(pred.typed, Tag::Compound(_)) {
+        return false;
+    }
+    if let Some(count_bound) = pred.field("count")
+        && !matches_int_bounds(env.count(stack), count_bound.typed)
     {
         return false;
     }
-    if let Some(exact) = c.get(&"components".into()) {
-        let Tag::Compound(map) = exact else {
+    if let Some(exact) = pred.field("components") {
+        let Some(components) = exact.entries() else {
             return false;
         };
-        for (k, want) in map {
+        for (k, want) in components {
             let id = canonical_id(&k.to_string_lossy());
             let Some(have) = env.component(stack, &id) else {
                 return false;
             };
-            if !env.component_equals(&id, &have, want, depth + 1) {
+            if !want.any(|want| env.component_equals(&id, &have, want, depth + 1)) {
                 return false;
             }
         }
     }
-    if let Some(partial) = c.get(&"predicates".into()) {
-        let Tag::Compound(map) = partial else {
+    if let Some(partial) = pred.field("predicates") {
+        let Some(predicates) = partial.entries() else {
             return false;
         };
-        for (k, sub_pred) in map {
+        for (k, sub_pred) in predicates {
             let id = canonical_id(&k.to_string_lossy());
-            if !eval_sub_predicate(env, stack, &id, sub_pred, depth + 1) {
+            if !eval_readings(env, stack, &id, sub_pred, depth + 1) {
                 return false;
             }
         }

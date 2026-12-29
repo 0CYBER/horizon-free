@@ -100,7 +100,9 @@ pub(crate) fn template_count(v: &Value) -> Option<u32> {
 }
 impl Template {
     pub(crate) fn parse(v: &Value) -> Option<Self> {
-        let components = v.get("components").map(json_tag);
+        let components = v
+            .get("components")
+            .map(crate::item_data::components_json_to_tag);
         let (damage, extra) = crate::item_data::decode_components(components.as_ref());
         Some(Self {
             item: horizon_world::loot::recipe_result_id(v).map(Arc::from),
@@ -196,17 +198,7 @@ fn assembly_components(stack: &ItemStack) -> Tag {
 }
 /// A JSON recipe value as the NBT a component codec reads.
 pub(crate) fn json_tag(v: &Value) -> Tag {
-    match v {
-        Value::Null => Tag::End,
-        Value::Bool(b) => Tag::Byte(i8::from(*b)),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => i32::try_from(i).map_or(Tag::Long(i), Tag::Int),
-            None => Tag::Double(n.as_f64().unwrap_or(0.0).to_bits()),
-        },
-        Value::String(s) => Tag::String(s.as_str().into()),
-        Value::Array(a) => Tag::List(a.iter().map(json_tag).collect()),
-        Value::Object(o) => Tag::compound(o.iter().map(|(k, v)| (k.as_str(), json_tag(v)))),
-    }
+    crate::item_data::item_json_to_tag(v)
 }
 #[derive(Clone, Debug)]
 pub enum Recipe {
@@ -3208,7 +3200,7 @@ pub(crate) mod tests {
                     .get("minecraft:custom_data")
                     .unwrap()
                     .get("rule"),
-                Some(&Tag::Int(1))
+                Some(&Tag::Byte(1))
             );
         }
     }
