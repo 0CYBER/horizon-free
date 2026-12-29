@@ -246,7 +246,7 @@ pub struct ModsScreen {
     entries: Vec<Entry>,
     /// The mods' icons by [`Entry::icon`], 128x128 RGBA, for [`Self::bind_icons`].
     pub icons: HashMap<String, Arc<[u8]>>,
-    search: TextField,
+    pub(crate) search: TextField,
     descending: bool,
     /// Indices into `entries` that the search keeps, in the order shown.
     shown: Vec<usize>,
@@ -591,11 +591,24 @@ impl ModsScreen {
             self.refresh();
         }
     }
-    /// Backspace in the search box.
-    pub fn erase(&mut self, m: &Measure, count: isize) {
-        if self.search.focused && self.search.delete_chars(m, -count) {
+    /// A key press on the search box with the `text` it types (`EditBox.keyPressed`, then
+    /// `charTyped`). Whether the box used it.
+    pub fn key(
+        &mut self,
+        m: &Measure,
+        key: winit::keyboard::KeyCode,
+        text: Option<&str>,
+        shift: bool,
+        ctrl: bool,
+    ) -> bool {
+        if !self.search.focused {
+            return false;
+        }
+        let used = self.search.key_or_text(m, key, text, shift, ctrl);
+        if used == Some(true) {
             self.refresh();
         }
+        used.is_some()
     }
     /// Ctrl+A/C/V/X in the search box; false when it does not have the focus.
     pub fn shortcut(
