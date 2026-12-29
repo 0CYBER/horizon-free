@@ -219,13 +219,7 @@ impl LegacyRandom {
         while draws < max {
             #[cfg(not(feature = "rng-trace"))]
             if low != 0 && max - draws >= 4 {
-                let state = self.state;
-                let next: [u64; 4] = std::array::from_fn(|i| {
-                    state
-                        .wrapping_mul(Self::JUMPS[i].0)
-                        .wrapping_add(Self::JUMPS[i].1)
-                        & Self::MASK
-                });
+                let next = self.four_states();
                 if next
                     .iter()
                     .fold(true, |miss, &s| miss & (s & low != 0) & (s < ceiling))
@@ -265,6 +259,42 @@ impl LegacyRandom {
         }
         jumps
     };
+
+    #[cfg(not(feature = "rng-trace"))]
+    #[inline]
+    fn four_states(&self) -> [u64; 4] {
+        Self::JUMPS.map(|(a, c)| self.state.wrapping_mul(a).wrapping_add(c) & Self::MASK)
+    }
+
+    /// Consume the draws of `Util.shuffle` when nobody observes the permutation.
+    /// A rejection must redraw at the same bound before it can decrease.
+    #[doc(hidden)]
+    pub fn skip_shuffle(&mut self, mut len: i32) {
+        if len < 2 {
+            return;
+        }
+        self.sync();
+        while len > 1 {
+            // A 31-bit draw up to 2^31 - len is accepted by all four
+            // descending bounds. If any lies above it, do just one
+            // ordinary draw, including its possible retries.
+            #[cfg(not(feature = "rng-trace"))]
+            if len >= 5 {
+                let next = self.four_states();
+                let limit = (1_u32 << 31) - len as u32;
+                if next
+                    .iter()
+                    .fold(true, |ok, &s| ok & ((s >> 17) as u32 <= limit))
+                {
+                    self.state = next[3];
+                    len -= 4;
+                    continue;
+                }
+            }
+            let _ = self.next_int_bound(len);
+            len -= 1;
+        }
+    }
 
     fn bits(&mut self, count: u32) -> i32 {
         self.sync();
@@ -510,6 +540,26 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn discarded_shuffle_preserves_draws_including_rejections() {
+        // Seed 340 with 4096 entries rejects the first draw at bound 1310.
+        for seed in [340, 0, -1, i64::MAX] {
+            for len in (0..=17).chain([63, 64, 65, 1352, 4096]) {
+                let mut drawing = LegacyRandom::new(seed);
+                let mut skipping = drawing.clone();
+                for bound in (2..=len).rev() {
+                    drawing.next_int_bound(bound).unwrap();
+                }
+                skipping.skip_shuffle(len);
+                assert_eq!(
+                    skipping.state(),
+                    drawing.state(),
+                    "seed {seed}, length {len}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn legacy_jdk_sequence_and_sign_extended_low_word() {

@@ -33,6 +33,26 @@ use {
     },
 };
 
+/// Check the final target box against the current section palettes. A stale
+/// palette entry or an oversized box just sends the blast through the full pass.
+fn targets_are_air(
+    world: &World,
+    targets: &[[i32; 3]],
+    is_air: impl Fn(BlockStateId) -> bool,
+) -> bool {
+    let Some((&first, rest)) = targets.split_first() else {
+        return true;
+    };
+    let (mut lo, mut hi) = (first, first);
+    for p in rest {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(p[axis]);
+            hi[axis] = hi[axis].max(p[axis]);
+        }
+    }
+    !horizon_client::block_contact::may_hold_near(world, lo, hi, |state| !is_air(state))
+}
+
 /// Keep each block's contribution while vanilla merges stacks across blocks.
 #[derive(Default)]
 struct ExplosionDrops {
@@ -2433,7 +2453,21 @@ impl Game<'_> {
         );
         self.combat.blast_hit_list = outer;
         self.combat.blast_hit_ids = outer_ids;
-        self.explosion_block_step(&mut targets, radius, interaction, fire, &start)?;
+        // Damage or a nested blast may have changed the world since the
+        // rays ran. Only the target count escapes this call. With no fire
+        // and nothing to hit, consume the shuffle without moving the cells.
+        let facts = self.res.facts();
+        if !fire
+            && interaction.affects_blocklike()
+            && targets.len() >= 64
+            && let Ok(len) = i32::try_from(targets.len())
+            && !mod_api::__private::listened(mod_api::HookId::BlockDrops)
+            && targets_are_air(&self.world, &targets, |state| facts.is_air(state))
+        {
+            self.world.random.skip_shuffle(len);
+        } else {
+            self.explosion_block_step(&mut targets, radius, interaction, fire, &start)?;
+        }
         let effects = self.blast_effects();
         if !source.silent {
             let pitch = (1.0 + (client_float() - client_float()) * 0.2) * 0.7;
@@ -2982,6 +3016,21 @@ fn blast_resistance(base: f32, cap: Option<f32>, kept: bool) -> f32 {
 mod tests {
     use super::*;
     use horizon_core::java_hash_map::JavaHashMap;
+
+    #[test]
+    fn air_targets_are_rechecked_after_a_block_appears_in_another_section() {
+        use horizon_client::chunk::Chunk;
+        use std::sync::Arc;
+
+        let air = BlockStateId(0);
+        let mut world = World::new(air, 0);
+        world.chunks.insert((-1, 0), Arc::new(Chunk::empty(-1, 0)));
+        let targets = [[1, 63, 1], [-1, 64, 0], [0, 63, 0]];
+        let clear = |world: &World| targets_are_air(world, &targets, |state| state == air);
+        assert!(clear(&world));
+        world.set(-1, 64, 0, BlockStateId(1)).unwrap();
+        assert!(!clear(&world));
+    }
 
     struct DropProbe {
         edit: bool,
