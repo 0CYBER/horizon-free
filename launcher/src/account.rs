@@ -30,8 +30,6 @@ pub const NOT_CONFIGURED: &str = "This build of the launcher has no Microsoft si
 pub const NEEDS_OWNER: &str =
     "Sign in with a Microsoft account that owns Minecraft: Java Edition to play";
 const DOES_NOT_OWN: &str = "This account doesn't own Minecraft: Java Edition.";
-const NO_PROFILE: &str =
-    "This account has no Minecraft profile yet. Create one at minecraft.net, then sign in again.";
 const OTHER_PROFILE: &str =
     "The Microsoft account now has another Minecraft profile. Sign in again.";
 const SIGN_IN_AGAIN: &str = "Your Microsoft sign-in expired. Sign in again.";
@@ -830,7 +828,7 @@ pub struct Account {
     pub cape: Option<String>,
 }
 
-/// The profile; none when the account has none (it doesn't own the game, or never made one).
+/// The Minecraft profile, or none if the service returned HTTP 404 for this sign-in.
 fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError> {
     let (status, v) = send(
         bearer(
@@ -846,9 +844,9 @@ fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError>
     if status == 404 {
         return Ok(None);
     }
-    let (Some(uuid), Some(name)) = (str_field(&v, "id"), str_field(&v, "name")) else {
+    let (200, Some(uuid), Some(name)) = (status, str_field(&v, "id"), str_field(&v, "name")) else {
         return Err(ServiceError::Other(
-            "Could not read the Minecraft profile.".into(),
+            crate::i18n::tr("Could not read the Minecraft profile.").into(),
         ));
     };
     let active = |key: &str| {
@@ -922,9 +920,16 @@ pub fn finish_sign_in_with_progress(
         return Err(DOES_NOT_OWN.into());
     }
     progress(session::Phase::Profile);
-    let account = profile(ep, &mc.token)
-        .map_err(|e| e.into_message("Could not read the Minecraft profile."))?
-        .ok_or(NO_PROFILE)?;
+    // Ownership succeeded. Give a missing profile one more read before asking the
+    // player to check their account. Keep the same sign-in and require a real profile.
+    let read = || {
+        profile(ep, &mc.token)
+            .map_err(|e| e.into_message(crate::i18n::tr("Could not read the Minecraft profile.")))
+    };
+    let account = match read()? {
+        Some(account) => account,
+        None => read()?.ok_or_else(|| crate::i18n::tr("Minecraft returned no Java profile for this sign-in (HTTP 404). Choose the Microsoft account you use in the official launcher or check your profile at minecraft.net."))?,
+    };
     Ok((account, Secrets::new(ms.refresh, mc)))
 }
 

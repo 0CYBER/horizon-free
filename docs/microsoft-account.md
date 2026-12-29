@@ -66,13 +66,19 @@ All requests use HTTPS and JSON except the two OAuth calls (form-encoded):
    `SandboxId=RETAIL`, `RelyingParty=rp://api.minecraftservices.com/`. The `XErr` codes become
    messages: 2148916233 no Xbox profile yet, 2148916235 Xbox Live not available in the country,
    2148916236/2148916237 adult verification (South Korea), 2148916238 child account (needs a family).
-5. **Minecraft**: `POST https://api.minecraftservices.com/authentication/login_with_xbox`
-   (`identityToken = "XBL3.0 x=<uhs>;<XSTS token>"`). Result: the Minecraft access token (24 h).
+5. **Minecraft** uses `POST /launcher/login` with the Xbox token and `PC_LAUNCHER`.
+   If that returns no access token, the launcher tries `POST /authentication/login_with_xbox`.
+   Both requests go to `https://api.minecraftservices.com` and send `XBL3.0 x=<uhs>;<XSTS token>`
+   as `xtoken` and `identityToken`, respectively. The launcher uses the token lifetime returned
+   by the service, defaulting to 24 hours.
 6. **Entitlements**: `GET https://api.minecraftservices.com/entitlements/mcstore`: the account must
    own `game_minecraft` or `product_minecraft` (Game Pass included), else "This account doesn't own
    Minecraft Java Edition".
 7. **Profile**: `GET https://api.minecraftservices.com/minecraft/profile`: UUID, name, skins, capes.
-   404 = owns the game but has no profile yet ("Create your Minecraft profile on minecraft.net first").
+   On a new sign-in, both the launcher window and CLI retry this request once after a 404.
+   If Minecraft still returns 404, sign-in stops. This means the service returned no profile
+   for this sign-in. If you already play Java Edition, make sure the browser picked the same
+   Microsoft account you use in the official launcher. You can check the profile at minecraft.net.
 
 ## The owner gate
 
