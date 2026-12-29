@@ -2717,6 +2717,12 @@ trait SeededPipeline: Send + Sync {
         set: &str,
         keep_searching: &dyn Fn() -> bool,
     ) -> Option<Vec<ChunkPos>>;
+    fn nearest_ring_position(
+        &self,
+        worker: &mut WorkerState,
+        set: &str,
+        at: [i32; 2],
+    ) -> Option<ChunkPos>;
     /// The structures whose random-spread set may start in `chunk`, each with whether a
     /// search's start check lets it start there.
     #[cfg(test)]
@@ -3082,6 +3088,22 @@ where
             },
             set,
             keep_searching,
+        )
+    }
+    fn nearest_ring_position(
+        &self,
+        worker: &mut WorkerState,
+        set: &str,
+        at: [i32; 2],
+    ) -> Option<ChunkPos> {
+        self.structures.as_ref()?.nearest_ring_position(
+            &mut StructureQueries {
+                pipeline: self,
+                worker,
+                valid: BTreeSet::new(),
+            },
+            set,
+            at,
         )
     }
     fn region_random(&self, center: ChunkPos) -> Box<dyn super::structure::legacy::PieceRandom> {
@@ -4344,6 +4366,13 @@ impl GeneratorWorker {
     /// `minecraft:strongholds`), searched for now if nothing needed them yet.
     pub fn ring_positions(&mut self, set: &str) -> Option<Vec<ChunkPos>> {
         self.ring_positions_while(set, &|| true)
+    }
+
+    /// The one of [`Self::ring_positions`] nearest to block `at` (x, z), the first of them when
+    /// several are as near. Searches only those that can be it, while the rest are not known.
+    pub fn nearest_ring_position(&mut self, set: &str, at: [i32; 2]) -> Option<ChunkPos> {
+        self.pipeline
+            .nearest_ring_position(&mut self.state, set, at)
     }
 
     /// Like ring_positions, but an idle worker may stop between searches
@@ -5885,6 +5914,51 @@ mod tests {
         }
         worker.forget_structure_starts();
         assert!(has_stronghold(&mut worker));
+    }
+
+    /// An eye of ender and `/locate` find the same stronghold before the rings are known as after,
+    /// from many places in several worlds, and don't make the whole table for it.
+    #[test]
+    #[ignore = "daily"]
+    fn the_nearest_stronghold_is_the_same_before_the_rings_are_known() {
+        const SET: &str = "minecraft:strongholds";
+        let names = ["minecraft:stronghold".to_owned()];
+        for seed in [1234, 0, -77, 8675309, 4321, i64::MAX] {
+            let data = prepared_data();
+            let generator = OverworldGenerator::new(data.clone(), seed).expect("generator");
+            let mut full = generator.worker();
+            let rings = full.ring_positions(SET).expect("ring positions");
+            for at in [
+                [0, 0],
+                [-1500, 900],
+                [2600, 2600],
+                [9000, -40],
+                [-20_000, 11_000],
+            ] {
+                data.ring_cache.lock().unwrap().clear();
+                let generator = OverworldGenerator::new(data.clone(), seed).expect("generator");
+                let mut fresh = generator.worker();
+                let eye = fresh.nearest_ring_position(SET, at);
+                let first = (rings.iter()).min_by_key(|c| {
+                    super::super::structure::stronghold::ring_distance(**c, at[0], at[1])
+                });
+                assert_eq!(eye.as_ref(), first, "seed {seed} from {at:?}");
+                assert_eq!(full.nearest_ring_position(SET, at), eye);
+                let from = [at[0], 64, at[1]];
+                let found = fresh.locate(&names, from, 100);
+                assert!(found.is_some());
+                assert_eq!(
+                    found,
+                    full.locate(&names, from, 100),
+                    "seed {seed} from {at:?}"
+                );
+                let shared = data.ring_cache.lock().unwrap();
+                assert!(
+                    shared.iter().all(|r| r.1.get().is_none()),
+                    "the whole table was made"
+                );
+            }
+        }
     }
 
     /// Seed 8675309's giant ruined portal starts in chunk (-26, 23) and lies

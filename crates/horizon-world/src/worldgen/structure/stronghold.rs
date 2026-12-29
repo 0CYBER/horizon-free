@@ -34,6 +34,15 @@ pub fn ring_positions(
 
 /// findBiomeHorizontal's radius, 112 blocks, in quarts.
 const SEARCH_QUARTS: i32 = 28;
+/// How far from its ring chunk a search can end, in chunks: 120 blocks, rounded up.
+const SEARCH_CHUNKS: i32 = (SEARCH_QUARTS * 4 + 8 + 15) / 16;
+
+/// How `findNearestMapStructure` compares ring chunks: the square of the distance from block
+/// (`x`, `z`) to the chunk's (8, 8) block. Its height is the same for all of them.
+pub fn ring_distance(chunk: ChunkPos, x: i32, z: i32) -> i128 {
+    let from = |chunk: i32, block: i32| (i128::from(chunk) * 16 + 8 - i128::from(block)).pow(2);
+    from(chunk.x, x) + from(chunk.z, z)
+}
 
 /// One ring position before its biome search: the chunk on the ring and the
 /// random its search uses. Vanilla runs each search as its own task.
@@ -48,8 +57,15 @@ impl RingSearch {
     /// `z`): it ends on its ring chunk or in the square it samples, at most
     /// 120 blocks from the ring chunk's corner (8 chunks, rounded up).
     pub fn may_land_near(&self, x: i32, z: i32, margin: i32) -> bool {
-        let reach = (SEARCH_QUARTS * 4 + 8 + 15) / 16 + margin;
+        let reach = SEARCH_CHUNKS + margin;
         (self.x - x).abs() <= reach && (self.z - z).abs() <= reach
+    }
+    /// The least [`ring_distance`] the search can end at, seen from block (`x`, `z`), known
+    /// without its biomes.
+    pub fn least_distance(&self, x: i32, z: i32) -> i128 {
+        let nearest =
+            |ring: i32, block: i32| (block >> 4).clamp(ring - SEARCH_CHUNKS, ring + SEARCH_CHUNKS);
+        ring_distance(ChunkPos::new(nearest(self.x, x), nearest(self.z, z)), x, z)
     }
     /// BiomeSource.findBiomeHorizontal around the ring chunk's centre: a
     /// random preferred biome within 112 blocks, else the ring chunk itself.

@@ -1816,31 +1816,18 @@ impl Game<'_> {
     /// then an EyeOfEnder signalled towards it, carrying one of `stack`
     /// (`setItem`). Without a stronghold (other dimensions) nothing is thrown.
     fn throw_ender_eye(&mut self, stack: &ItemStack) {
-        let rings = self
-            .end
-            .locator
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|t| t.ring_positions("minecraft:strongholds"));
-        let (Some(rings), Some(p)) = (rings, self.player.as_ref()) else {
+        let Some(p) = self.player.as_ref() else {
             return;
         };
-        let block = [
-            p.position.x.floor(),
-            p.position.y.floor(),
-            p.position.z.floor(),
-        ];
         // ChunkGenerator.getNearestGeneratedStructure: the ring chunk closest to
         // its (8, 32, 8) block, located at the chunk's corner.
-        let Some(nearest) = rings.iter().min_by(|a, b| {
-            let d = |c: &horizon_core::position::ChunkPos| {
-                (f64::from(c.x * 16 + 8) - block[0]).powi(2)
-                    + (32.0 - block[1]).powi(2)
-                    + (f64::from(c.z * 16 + 8) - block[2]).powi(2)
-            };
-            d(a).total_cmp(&d(b))
-        }) else {
+        let block = [p.position.x.floor() as i32, p.position.z.floor() as i32];
+        let locator = self.end.locator.lock().unwrap();
+        let nearest = locator
+            .as_ref()
+            .and_then(|t| t.nearest_ring_position("minecraft:strongholds", block));
+        drop(locator);
+        let Some(nearest) = nearest else {
             return;
         };
         let target = glam::DVec3::new(f64::from(nearest.x * 16), 0.0, f64::from(nearest.z * 16));

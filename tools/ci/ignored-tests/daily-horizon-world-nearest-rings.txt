@@ -1,0 +1,3 @@
+# The nearest stronghold, asked for before and after the rings are known. It reads the prepared client resources.
+# PACKAGE TEST TARGET daily REASON
+horizon-world worldgen::generator::tests::the_nearest_stronghold_is_the_same_before_the_rings_are_known lib daily resources

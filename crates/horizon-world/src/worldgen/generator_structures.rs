@@ -12,7 +12,7 @@ use super::{
             StructureStart, beardifier_across, create_starts, create_starts_with_saved, may_start,
             trim_starts, try_generate,
         },
-        stronghold::RingSearch,
+        stronghold::{RingSearch, ring_distance},
     },
 };
 use horizon_core::{
@@ -188,6 +188,36 @@ impl RingWork {
             }
         }
         rings
+    }
+
+    /// The nearest to block `at` (x, z) of the chunks `ask` takes, the first in vanilla's order
+    /// when several are as near. `ask` gets a search of `set` and which chunks would be nearer
+    /// than the best so far; it is asked by the least distance the searches can end at, until no
+    /// other can be as near.
+    fn nearest<T>(
+        &self,
+        set: usize,
+        at: [i32; 2],
+        ask: &mut dyn FnMut(usize, &dyn Fn(ChunkPos) -> bool) -> Option<(ChunkPos, T)>,
+    ) -> Option<(ChunkPos, T)> {
+        let mut order: Vec<(i128, usize)> = (self.searches.iter().enumerate())
+            .filter(|(_, (of, _))| *of == set)
+            .map(|(index, (_, search))| (search.least_distance(at[0], at[1]), index))
+            .collect();
+        order.sort_unstable();
+        let mut best: Option<((i128, usize), ChunkPos, T)> = None;
+        for (least, index) in order {
+            let so_far = best.as_ref().map(|(place, ..)| *place);
+            if so_far.is_some_and(|(distance, _)| least > distance) {
+                break;
+            }
+            let place = |chunk| (ring_distance(chunk, at[0], at[1]), index);
+            let nearer = |chunk| so_far.is_none_or(|so_far| place(chunk) < so_far);
+            if let Some((chunk, taken)) = ask(index, &nearer) {
+                best = Some((place(chunk), chunk, taken));
+            }
+        }
+        best.map(|(_, chunk, taken)| (chunk, taken))
     }
 
     /// Full lookups share the work. A closing world's background thread
@@ -672,6 +702,53 @@ impl StructureState {
         self.ring_zone_reach.or_else(|| {
             super::structure_terrain::any_registered().then(|| self.registry.zone_reach())
         })
+    }
+
+    /// The ring chunk of `set` nearest to block `at` (x, z) that `accept` takes, the first in
+    /// vanilla's order when several are as near. Without a completed table only the searches
+    /// that can end there or nearer are resolved, where safe.
+    fn nearest_ring<C: StartContext, T>(
+        &self,
+        context: &mut C,
+        set: usize,
+        at: [i32; 2],
+        accept: &dyn Fn(&mut C, ChunkPos, &Rings) -> Option<T>,
+    ) -> Option<(ChunkPos, T)> {
+        self.list_mod_placements(context);
+        if self.rings.get().is_none() && self.full_ring_margin().is_none() {
+            let work = self.ring_work(context);
+            let preferred = self.registry.ring_biomes(set);
+            return work.nearest(set, at, &mut |index, nearer| {
+                let chunk =
+                    work.resolve(index, preferred, &mut |quarts| context.noise_biomes(quarts));
+                let ring = Rings::from([(self.registry.sets[set].name.clone(), vec![chunk])]);
+                let taken = nearer(chunk).then(|| accept(context, chunk, &ring))??;
+                Some((chunk, taken))
+            });
+        }
+        let rings = self.rings(context, &|| true)?;
+        let mut best: Option<(i128, ChunkPos, T)> = None;
+        for &chunk in StructureRegistry::listed_chunks(&self.registry.sets[set], rings)? {
+            let distance = ring_distance(chunk, at[0], at[1]);
+            if best.as_ref().is_none_or(|(least, ..)| distance < *least)
+                && let Some(taken) = accept(context, chunk, rings)
+            {
+                best = Some((distance, chunk, taken));
+            }
+        }
+        best.map(|(_, chunk, taken)| (chunk, taken))
+    }
+    /// The chunk of the concentric-ring set called `set` nearest to block `at` (x, z).
+    pub(super) fn nearest_ring_position(
+        &self,
+        context: &mut impl StartContext,
+        set: &str,
+        at: [i32; 2],
+    ) -> Option<ChunkPos> {
+        let set = (self.ring_work(context).sets.iter().copied())
+            .find(|&index| self.registry.sets[index].name == set)?;
+        self.nearest_ring(context, set, at, &|_, _, _| Some(()))
+            .map(|(chunk, ())| chunk)
     }
 
     /// Use a completed table when one exists. Otherwise resolve only the
@@ -1315,25 +1392,27 @@ impl StructureState {
                     // Rings: nearest by the chunk's (8, 32, 8) block.
                     // A mod's placement that lists its chunks is searched the same way; one that
                     // doesn't is not found, as `findNearestMapStructure` skips other types.
-                    let rings = if set.is_mod_placed() {
-                        spread_rings
-                    } else {
-                        self.rings(context, &|| true)?
+                    let accept = |context: &mut C, c: ChunkPos, rings: &Rings| {
+                        (self.registry.is_structure_chunk(set, seed, c.x, c.z, rings))
+                            .then(|| found_at(self, context, c, seed))
+                            .flatten()
                     };
-                    let Some(chunks) = StructureRegistry::listed_chunks(set, rings) else {
-                        continue;
-                    };
-                    let mut nearest: Option<(f64, ChunkPos, String)> = None;
-                    for &c in chunks {
-                        let d = dist([c.x * 16 + 8, 32, c.z * 16 + 8]);
-                        if nearest.as_ref().is_none_or(|(n, ..)| d < *n)
-                            && self.registry.is_structure_chunk(set, seed, c.x, c.z, rings)
-                            && let Some(name) = found_at(self, context, c, seed)
-                        {
-                            nearest = Some((d, c, name));
+                    let nearest = if set.is_mod_placed() {
+                        let mut nearest: Option<(i128, ChunkPos, String)> = None;
+                        let listed = StructureRegistry::listed_chunks(set, spread_rings);
+                        for &c in listed.unwrap_or_default() {
+                            let d = ring_distance(c, from[0], from[2]);
+                            if nearest.as_ref().is_none_or(|(n, ..)| d < *n)
+                                && let Some(name) = accept(context, c, spread_rings)
+                            {
+                                nearest = Some((d, c, name));
+                            }
                         }
-                    }
-                    if let Some((_, c, name)) = nearest {
+                        nearest.map(|(_, c, name)| (c, name))
+                    } else {
+                        self.nearest_ring(context, si, [from[0], from[2]], &accept)
+                    };
+                    if let Some((c, name)) = nearest {
                         let p = set.locate_pos(c);
                         let d = dist(p);
                         if best.as_ref().is_none_or(|(b, ..)| d < *b) {
@@ -2874,6 +2953,131 @@ mod tests {
         });
         assert_eq!(all["strongholds"], serial);
         assert_eq!(samples.load(Ordering::Relaxed), 128 * 57 * 57);
+    }
+
+    /// `nearest` gives the nearest ring chunk, and the first of several as near, as looking
+    /// through the full table does, wherever the searches end and wherever one asks from.
+    #[test]
+    fn the_nearest_ring_needs_only_the_searches_that_can_be_it() {
+        let preferred = BTreeSet::from([BiomeId(1)]);
+        let (mut searched, mut asked) = (0, 0);
+        for seed in (0..60).map(|s: i64| s.wrapping_mul(0x9E37_79B9_7F4A_7C15_u64 as i64)) {
+            // One quart in 1 to 4,000 is right, so some searches end anywhere and some on their ring.
+            let rare = [1, 40, 4_000][seed.rem_euclid(3) as usize];
+            let sample = |quarts: &[[i32; 3]]| -> Vec<BiomeId> {
+                let mix = |q: &[i32; 3]| {
+                    let h = (i64::from(q[0]) << 32 ^ i64::from(q[2]) ^ seed)
+                        .wrapping_mul(0xFF51_AFD7_ED55_8CCD_u64 as i64);
+                    BiomeId(u32::from(
+                        (h ^ (h as u64 >> 33) as i64).rem_euclid(rare) == 0,
+                    ))
+                };
+                quarts.iter().map(mix).collect()
+            };
+            let work = RingWork::new(vec![(0, ring_searches(seed, 32, 3, 128))]);
+            let table = ring_positions(seed, 32, 3, 128, &preferred, &mut { sample });
+            // Each search has its own random: in any order they end where they do in a row.
+            for i in (0..128).rev() {
+                assert_eq!(work.resolve(i, &preferred, &mut { sample }), table[i]);
+            }
+            let middle = |i: usize| [table[i].x * 16 + 8, table[i].z * 16 + 8];
+            // Near and far, on a stronghold, and midway between two of them, where both are as near.
+            let mut places = vec![[0, 0], [-1, 16], [30_000_000 - 1, -30_000_000]];
+            places.extend((0..128).map(middle));
+            places.extend((1..128).map(|i| {
+                let (a, b) = (middle(i - 1), middle(i));
+                [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+            }));
+            places.extend((-6..=6).flat_map(|x| (-6..=6).map(move |z| [x * 4_001, z * 3_989])));
+            for at in places {
+                // Also when some of them are refused, as a map refuses one it has shown before.
+                for refuse in [0, 2, 7] {
+                    let taken = |i: usize| refuse == 0 || !i.is_multiple_of(refuse);
+                    let from = |c: ChunkPos| ring_distance(c, at[0], at[1]);
+                    let full = (0..table.len())
+                        .filter(|&i| taken(i))
+                        .min_by_key(|&i| (from(table[i]), i));
+                    let found = work.nearest(0, at, &mut |i, nearer| {
+                        searched += 1;
+                        (taken(i) && nearer(table[i])).then_some((table[i], i))
+                    });
+                    assert_eq!(found.map(|f| f.1), full, "seed {seed} from {at:?}");
+                    asked += 1;
+                }
+            }
+        }
+        assert!(
+            searched < asked * 8,
+            "{searched} searches for {asked} questions"
+        );
+    }
+
+    /// A caller may ask from anywhere: the squares of such distances don't fit an `i64`.
+    #[test]
+    fn the_nearest_ring_is_right_from_the_ends_of_the_coordinates() {
+        let chunk = ChunkPos::new(-100, 100);
+        let from = |chunk: i32, block: i32| i128::from(chunk) * 16 + 8 - i128::from(block);
+        let (x, z) = (from(-100, i32::MAX), from(100, i32::MIN));
+        let far = ring_distance(chunk, i32::MAX, i32::MIN);
+        assert_eq!(far, x * x + z * z);
+        assert!(far > i128::from(i64::MAX));
+        let searches = ring_searches(1, 32, 3, 128);
+        let ring =
+            |i: usize| searches[i].find(&BTreeSet::new(), &mut |q| vec![BiomeId(0); q.len()]);
+        let work = RingWork::new(vec![(0, searches.clone())]);
+        for x in [i32::MIN, i32::MAX] {
+            for z in [i32::MIN, i32::MAX] {
+                let full = (0..128).min_by_key(|&i| (ring_distance(ring(i), x, z), i));
+                let found = work.nearest(0, [x, z], &mut |i, nearer| {
+                    nearer(ring(i)).then_some((ring(i), i))
+                });
+                assert_eq!(found.map(|f| f.1), full, "from {x}, {z}");
+            }
+        }
+    }
+
+    /// A search asked later can end exactly as near as the best so far. When it comes first in
+    /// vanilla's order it is the one.
+    #[test]
+    fn a_ring_as_near_and_earlier_in_the_order_is_still_asked_for() {
+        let mut ties = 0;
+        for seed in 0..40 {
+            let searches = ring_searches(seed, 32, 3, 128);
+            let work = RingWork::new(vec![(0, searches.clone())]);
+            for i in 0..127 {
+                let (early, late) = (&searches[i], &searches[i + 1]);
+                let least = early.least_distance(8, 8);
+                if late.least_distance(8, 8) >= least {
+                    continue;
+                }
+                // Where each may end: the earlier one as near as it can, the later one just as near.
+                let ends = |search: &RingSearch| {
+                    let ring = search.find(&BTreeSet::new(), &mut |q| vec![BiomeId(0); q.len()]);
+                    (-8..=8)
+                        .flat_map(|x| (-8..=8).map(move |z| ChunkPos::new(ring.x + x, ring.z + z)))
+                        .find(|end| ring_distance(*end, 8, 8) == least)
+                };
+                let (Some(first), Some(second)) = (ends(early), ends(late)) else {
+                    continue;
+                };
+                let found = work.nearest(0, [8, 8], &mut |index, nearer| {
+                    let end = match index {
+                        _ if index == i => first,
+                        _ if index == i + 1 => second,
+                        _ => return None,
+                    };
+                    nearer(end).then_some((end, index))
+                });
+                assert_eq!(
+                    found,
+                    Some((first, i)),
+                    "seed {seed}, searches {i} and {}",
+                    i + 1
+                );
+                ties += 1;
+            }
+        }
+        assert!(ties > 0);
     }
 
     #[test]
