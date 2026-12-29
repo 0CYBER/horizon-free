@@ -1,4 +1,5 @@
 """The public-tree check scans HEAD's history, not every branch's."""
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import os
@@ -29,6 +30,67 @@ def check(repo, *args):
 
 
 class HistoryScopeTests(unittest.TestCase):
+    def test_artifact_paths_are_checked_at_every_depth_in_the_index_and_history(self):
+        private = [
+            "Assets/content.dat", "src/.LOCAL/x.dat", "nested/assets/file.dat",
+            "fixtures/HORIZON-DATA.BIN", "crates/horizon-client/assets/Minecraft/pack.dat",
+            "launcher/assets/logs/capture.txt", "mods/horizon/src/main/java/dev/horizonlab/run/Local.java",
+        ]
+        public = [
+            "crates/horizon-client/assets/horizon/lang/en_us.json", "launcher/assets/logos/example.png",
+            "tools/fixtures/datapacks/horizon_worldgen_test/data/minecraft/worldgen/noise/example.json",
+        ]
+        with TemporaryDirectory() as directory:
+            git(directory, "init", "-q", "-b", "main")
+            for name in private + public:
+                path = Path(directory) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fixture\n")
+            git(directory, "add", "-f", ".")
+            git(directory, "commit", "-qm", "fixtures")
+            for args in [(), ("--history",)]:
+                result = check(directory, *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(set(result.stderr.splitlines()[1:]), {"  " + p for p in private})
+
+    def test_a_merge_can_drop_a_retired_file_but_a_branch_cannot_reintroduce_it(self):
+        module = load_check_public_tree()
+        name = "tools/logs/latest.log"
+        with TemporaryDirectory() as directory, chdir(directory):
+            git(directory, "init", "-q", "-b", "main")
+
+            def add_log():
+                Path(name).parent.mkdir(parents=True, exist_ok=True)
+                Path(name).touch()
+                git(directory, "add", "-f", name)
+                git(directory, "commit", "-qm", "log")
+
+            def check_history(expected):
+                head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+                update = f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n"
+                for args in [("--history",), ("--pre-push",), ("--range", "main..HEAD")]:
+                    with (self.subTest(args=args, expected=expected),
+                          redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors,
+                          mock.patch.object(sys, "argv", [str(SCRIPT), *args]),
+                          mock.patch.object(sys, "stdin", io.StringIO(update))):
+                        self.assertEqual(module.main(), expected, errors.getvalue())
+                        if expected:
+                            self.assertIn(name, errors.getvalue())
+
+            add_log()
+            git(directory, "branch", "topic")
+            git(directory, "rm", "-q", name)
+            git(directory, "commit", "-qm", "retire log")
+            module.HISTORICAL_MAIN = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            git(directory, "checkout", "-q", "topic")
+            git(directory, "commit", "-qm", "unrelated", "--allow-empty")
+            git(directory, "merge", "-q", "--no-edit", "main")
+            check_history(0)
+            add_log()
+            git(directory, "rm", "-q", name)
+            git(directory, "commit", "-qm", "remove again")
+            check_history(1)
+
     def repo_with_artifact_on_a_branch(self, directory):
         git(directory, "init", "-q", "-b", "main")
         (Path(directory) / "readme.md").write_text("public\n")

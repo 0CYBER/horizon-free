@@ -6,8 +6,8 @@ no edit to SUMMARY.md, and check every page's links.
   name order, each titled by its first heading (and so on, one folder down).
   `<!-- section-pages -->` in such a page becomes a list of links to those sub-chapters.
 - A page directly in one of FOLDERS that SUMMARY.md doesn't list joins the end of its part, by title.
-- Every relative link, reference destination and `{{#include}}` must reach a file (or a generated
-  chapter) and, for a page, an existing heading anchor; root-relative links are refused.
+- Every relative link, reference destination and file directive must reach a file or generated
+  chapter inside the book, except for the Rust excerpts below. Page anchors must exist.
 - A page the book doesn't render, or one titled as a design, a plan or a work list, fails the build.
 """
 import argparse
@@ -22,9 +22,21 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "docs/modding/src"
+# The book quotes tested Rust examples. Keep these paths literal so replacing
+# an example with a symlink cannot authorize its destination.
+EXCERPTS = {
+    ROOT / "docs/modding/examples/src/biome_regions.rs",
+    ROOT / "docs/modding/examples/src/greeter.rs",
+    ROOT / "docs/modding/examples/src/lib.rs",
+    ROOT / "docs/modding/examples/src/multiblocks.rs",
+    ROOT / "docs/modding/examples/src/reload_recipes.rs",
+    ROOT / "docs/modding/examples/src/worldgen.rs",
+    ROOT / "docs/modding/examples/wasm-hello/src/lib.rs",
+    ROOT / "crates/horizon-client/src/game/blocks/machines/contents_changed_tests.rs",
+}
 LINK = re.compile(r"""(\!?\[[^\n]*?\]\()([^\s)]+)((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\))""")
 REFERENCE = re.compile(r"^( {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s>]+)(>?)", re.MULTILINE)
-INCLUDE = re.compile(r"(\{\{#(?:rustdoc_)?include )([^ }]+)(\s*\}\})")
+FILE_DIRECTIVE = re.compile(r"\{\{\s*#((?:rustdoc_)?include|playground|playpen)\s([^}]+)\}\}")
 ATX_HEADING = re.compile(r"^#{1,6}(?:[ \t]|$)")
 # A heading line as CommonMark allows it: up to three leading spaces (four is a code block), then
 # the opening hashes and the title without its trailing whitespace.
@@ -305,6 +317,7 @@ def prose(text, *, fenced=None):
 
 
 def validate(text, path, src, contents):
+    src = src.resolve()
     _, fenced = scan_fences(text)
     body = prose(text, fenced=fenced)
     for match in chain(LINK.finditer(body), REFERENCE.finditer(body)):
@@ -314,14 +327,34 @@ def validate(text, path, src, contents):
         assert not unquote(url.path).startswith("/"), f"{path}: root-relative link {match[2]}"
         target = (src / path).parent / unquote(url.path) if url.path else src / path
         target = target.resolve()
+        if not target.is_relative_to(src):
+            raise AssertionError(f"{path}: link outside the book {match[2]}")
         assert target in contents or target.is_file(), f"{path}: missing link target {match[2]}"
         if url.fragment and target.suffix == ".md":
             target_text = contents[target] if target in contents else target.read_text(encoding="utf-8")
             assert unquote(url.fragment) in {a for _, a in headings(target_text)}, f"{path}: missing anchor {match[2]}"
-    for match in INCLUDE.finditer(text):
-        name, _, anchor = match[2].partition(":")
+    for kind, arguments in FILE_DIRECTIVE.findall(text):
+        # mdBook 0.5.4 takes only the first token for the file. Playground
+        # attributes follow it, and quoted filenames vary across versions.
+        words = arguments.split(maxsplit=1)
+        if not words:
+            continue
+        name = words[0]
+        if name.startswith('"'):
+            raise AssertionError(f"{path}: use an unquoted filename for {kind}")
+        anchor = ""
+        if kind in ("include", "rustdoc_include"):
+            name, _, selector = name.partition(":")
+            anchor = selector.partition(":")[0]
         target = (src / path).parent / name
-        assert target.is_file(), f"{path}: missing include {name}"
+        resolved = target.resolve()
+        if not resolved.is_relative_to(src) and not (src == SRC and resolved in EXCERPTS):
+            raise AssertionError(f"{path}: include outside the book {name}")
+        # Windows folds directory/.. before asking the filesystem. Check the
+        # directory it skipped so the same include also opens on Linux.
+        skipped = (p.parent for p in target.parents if p.name == "..")
+        if not all(directory.is_dir() for directory in skipped) or not target.is_file():
+            raise AssertionError(f"{path}: missing include {name}")
         if anchor and not anchor[0].isdigit():
             source = target.read_text(encoding="utf-8")
             assert f"ANCHOR: {anchor}" in source, f"{path}: missing include anchor {anchor}"

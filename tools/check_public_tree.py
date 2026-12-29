@@ -13,6 +13,40 @@ import tempfile
 import time
 
 PRIVATE_ROOTS = {".local", "decompiled", "minecraft", "assets", "run", "logs"}
+# Only these exact directories hold Horizon artwork, translations or original
+# datapack overrides. A private directory nested inside one is still private.
+PUBLIC_DIRECTORIES = {
+    ".claude/skills/port-mod-to-horizon/assets",
+    "crates/horizon-client/assets",
+    "launcher/assets",
+    "tools/fixtures/biome_datapacks/horizon_biome_test/data/minecraft",
+    "tools/fixtures/datapacks/horizon_worldgen_test/data/minecraft",
+    "tools/fixtures/tall_datapacks/horizon_tall_test/data/minecraft",
+    "tools/fixtures/worldgen_preset_packs/drowned_ridges/data/minecraft",
+    "tools/fixtures/worldgen_preset_packs/hollow_depths/data/minecraft",
+}
+# Full history and pre-push also see these retired files. Only their old
+# occurrences on main are exempt. A new copy at the same path must fail.
+HISTORICAL_MAIN = "ec103f73863e7c82b0de8d8499a990bf75b0d7a1"
+HISTORICAL_FILES = {
+    "tools/logs/latest.log",
+    "mods/horizon-lab/src/main/resources/assets/horizonlab/lang/en_us.json",
+    "mods/horizon/src/main/resources/assets/horizonlab/lang/en_us.json",
+    "tools/fixtures/recipes_hmod/assets/recipe_pilot/items/pressed_fragment.json",
+    "tools/fixtures/recipes_hmod/assets/recipe_pilot/lang/en_us.json",
+    *("crates/horizon-mod-sdk/examples/ruby-content/" + file for file in (
+        "assets/ruby/blockstates/ruby_block.json", "assets/ruby/items/ruby.json",
+        "assets/ruby/items/ruby_block.json", "assets/ruby/lang/en_us.json",
+        "assets/ruby/models/block/ruby_block.json", "assets/ruby/models/item/ruby.json",
+        "assets/ruby/textures/block/ruby_block.png", "assets/ruby/textures/item/ruby.png",
+        "data/minecraft/tags/block/mineable/pickaxe.json", "data/minecraft/tags/block/needs_iron_tool.json",
+    )),
+    *(f"crates/horizon-client/{world}/data/minecraft/{file}"
+      for world in ("published-world", "stats-excluded", "stats-missing", "stats-stale")
+      for file in ("game_rules.dat", "weather.dat", "world_clocks.dat", "world_gen_settings.dat",
+                   "game_rules.dat_old", "weather.dat_old", "world_clocks.dat_old")
+      if world != "published-world" or not file.endswith("_old")),
+}
 PRIVATE_EXTENSIONS = {".jar", ".class", ".jfr", ".hprof", ".java"}
 ORIGINAL_JDK_TOOLS = {
     # Original observer of public Paper API events, with no server implementation code.
@@ -40,17 +74,18 @@ FINGERPRINT_RES = [re.compile(pattern) for pattern in TABLE_FINGERPRINTS]
 
 def prohibited(path):
     parsed = PurePosixPath(path)
+    for depth, part in enumerate(parsed.parts, 1):
+        if part.casefold() in PRIVATE_ROOTS:
+            directory = "/".join(parsed.parts[:depth])
+            if directory not in PUBLIC_DIRECTORIES:
+                return True
     # Original JDK-only tools are an exact allowlist; recovered game Java stays private.
     if path in ORIGINAL_JDK_TOOLS:
         return False
     # Original Horizon mod sources may also be tracked.
     if parsed.suffix == ".java" and path.startswith(("mods/horizon/src/", "mods/horizon-lab/src/")):
         return not ("/dev/horizonlab/" in path)
-    return (
-        bool(parsed.parts and parsed.parts[0] in PRIVATE_ROOTS)
-        or parsed.suffix.lower() in PRIVATE_EXTENSIONS
-        or parsed.name in PRIVATE_NAMES
-    )
+    return parsed.suffix.casefold() in PRIVATE_EXTENSIONS or parsed.name.casefold() in PRIVATE_NAMES
 
 
 def copied_tables():
@@ -396,6 +431,22 @@ def pushed_revisions(stream):
     return revisions
 
 
+def retired_paths(paths, revisions):
+    retired = paths & HISTORICAL_FILES
+    if not retired:
+        return set()
+    # A shallow checkout can lack the baseline. Do not fetch it or grant an
+    # exception without it. A merge can just drop its stale parent's copy.
+    # Exclude deletions, but keep the full history to see an earlier addition
+    # even if it is removed again before the tip.
+    if subprocess.run(["git", "--no-replace-objects", "cat-file", "-e", HISTORICAL_MAIN],
+                      env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, capture_output=True).returncode:
+        return set()
+    later = git_output("log", "--format=", "--name-only", "-z", "-m", "--no-renames", "--full-history",
+                       "--diff-filter=d", *revisions, "^" + HISTORICAL_MAIN, "--", *sorted(retired))
+    return retired.difference(name.lstrip("\n") for name in later.decode("utf-8").split("\0"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -409,7 +460,10 @@ def main():
                  else ["HEAD"] if args.history else None)
     history = args.history or args.pre_push or bool(args.range)
     # Millions of entries in a long history repeat a few thousand paths: judge each path once.
-    rejected = sorted(path for path in paths_in_repository(history, revisions) if path and prohibited(path))
+    paths = paths_in_repository(history, revisions)
+    if history:
+        paths.difference_update(retired_paths(paths, revisions))
+    rejected = sorted(path for path in paths if path and prohibited(path))
     tables = set()
     if history:
         # History/range/push modes judge only the selected committed objects. The index can hold
