@@ -26,15 +26,15 @@ handling. These are CPU budgets, not the GPU atlas size or limits for optional
 LabPBR maps.
 
 Sound effects are limited to 4 MiB encoded Ogg, 16 MiB of decoded samples, and
-90 seconds. Entries marked `stream` in `sounds.json` are limited to 24 MiB
-encoded Ogg, 384 MiB of decoded samples, and 20 minutes, including the vanilla
-End music. Each sound must meet its mode's encoded-size, decoded-size, and
-duration limits. An output admits two stream decodes at a time and holds up to
-640 MiB of stream samples across decoding and playback. A sound that exceeds
-its size or duration limit does not start, and the log names it, once until the
-packs are reloaded; use `stream` for long music instead of buffering it as an
-ordinary effect. Vanilla has no such limits. An ordinary effect in stereo at
-44.1 kHz reaches 16 MiB after 47 seconds.
+90 seconds. Entries marked `stream` in `sounds.json` (music, records) are
+limited to 24 MiB encoded Ogg and a 192 kHz sample rate, and are decoded while
+they play, keeping about four seconds of samples each; they have no duration
+limit. An output admits eight live streams per player sharing it. A sound that
+exceeds its size or duration limit does not start, and the log names it, once
+until the packs are reloaded; a stream over its size or sample rate is named the
+same way. Use `stream` for long music instead of buffering it as an ordinary
+effect. Vanilla has no such limits. An ordinary effect in stereo at 44.1 kHz
+reaches 16 MiB after 47 seconds.
 
 Vanilla 26.4.1's reload listeners (`Minecraft.<init>`, `Gui`, `Hud`): languages, textures, shaders, sounds, atlases,
 fonts, grass / foliage / dry foliage colour maps, models (block states, block models, item definitions), equipment

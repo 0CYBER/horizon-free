@@ -23,7 +23,7 @@ use std::path::Path;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -33,7 +33,7 @@ mod fx;
 mod reverb;
 #[cfg(test)]
 use decode::CACHE_BYTES;
-use decode::{Samples, SoundCache, decode};
+use decode::{Samples, SoundCache, StreamDecode, StreamState, decode};
 use fx::Muffle;
 
 /// An OpenAL source's state.
@@ -128,7 +128,7 @@ impl Released {
             samples: samples.clone(),
             source_channels: usize::from(*source_channels),
             position: c.position,
-            looping: c.looping,
+            looping: c.looping && c.stream.is_none(),
             played,
             muffled: !c.unmuffled,
             owner: c.owner,
@@ -160,6 +160,8 @@ struct Mixer {
     muffle: Muffle,
     /// Voices share buses within a player, so one level can unload independently.
     reverbs: reverb::Owners,
+    /// Blocks a stream sat silent waiting for its decoder.
+    underruns: u64,
     /// Channels stopped while they played, fading out.
     released: Vec<Released>,
     limiter_peak: f32,
@@ -212,6 +214,7 @@ impl Default for Mixer {
             stream_category_gains: [1.0; 11],
             muffle: Muffle::default(),
             reverbs: reverb::Owners::default(),
+            underruns: 0,
             released: Vec::new(),
             limiter_peak: 0.0,
             #[cfg(feature = "audio")]
@@ -447,7 +450,8 @@ pub struct MixerBackend {
     cache: Arc<Mutex<SoundCache>>,
     /// The decoder thread for static sounds, started with the first one.
     decoder: Option<std::sync::mpsc::SyncSender<Decode>>,
-    stream_budget: Arc<StreamBudget>,
+    /// Live stream decoders of every player sharing the output.
+    stream_workers: Arc<AtomicUsize>,
     next: ChannelId,
     live: bool,
     /// Whose channels these are (`Channel::owner`).
@@ -520,26 +524,18 @@ fn attach_at(
     start: u64,
 ) {
     if let Ok(mut m) = mixer.lock() {
-        m.attach_at(channel, samples, looping, start, None);
+        m.attach_at(channel, samples, looping, start);
     }
 }
 
 impl Mixer {
-    fn attach_at(
-        &mut self,
-        channel: ChannelId,
-        samples: Samples,
-        looping: bool,
-        start: u64,
-        stream: Option<StreamState>,
-    ) {
+    fn attach_at(&mut self, channel: ChannelId, samples: Samples, looping: bool, start: u64) {
         let Some(c) = self.channels.get_mut(&channel) else {
             return;
         };
         if !matches!(c.state, State::Initial | State::Held) {
             return;
         }
-        c.stream = stream;
         if let Some((_, _, channels)) = &samples {
             if *channels == 1 && self.hrtf.current().is_some() {
                 c.binaural = Some(hrtf::Voice::new());
@@ -558,195 +554,6 @@ impl Mixer {
     }
 }
 
-#[derive(Default)]
-struct StreamSamples {
-    used: usize,
-    slack: usize,
-    trim_requested: bool,
-}
-
-/// Per-output limits shared by its splitscreen players and resource generations.
-struct StreamBudget {
-    workers: AtomicUsize,
-    samples: Mutex<StreamSamples>,
-    trimmed: std::sync::Condvar,
-    max_workers: usize,
-    max_samples: usize,
-}
-
-impl StreamBudget {
-    fn new(max_workers: usize, max_samples: usize) -> Self {
-        Self {
-            workers: AtomicUsize::new(0),
-            samples: Mutex::default(),
-            trimmed: std::sync::Condvar::new(),
-            max_workers,
-            max_samples,
-        }
-    }
-}
-
-impl Default for StreamBudget {
-    fn default() -> Self {
-        // Two decoders and 640 MiB of PCM capacity between all decoding and retained
-        // streams. Two copies of the longest prepared track (~304 MiB each) fit once decoded.
-        Self::new(2, (640 << 20) / size_of::<f32>())
-    }
-}
-
-enum StreamState {
-    Decoding { _pending: Arc<()> },
-    Loaded { _pcm: StreamPcm },
-}
-
-/// Accounts for PCM capacity from before a decoder grows its buffer until the
-/// mixer drops that buffer, including while the sound is paused or looping.
-struct StreamPcm {
-    budget: Arc<StreamBudget>,
-    capacity: usize,
-    used_len: usize,
-}
-
-impl StreamPcm {
-    fn new(budget: Arc<StreamBudget>) -> Self {
-        Self {
-            budget,
-            capacity: 0,
-            used_len: 0,
-        }
-    }
-
-    fn trim_requested(&self) -> bool {
-        self.budget
-            .samples
-            .lock()
-            .is_ok_and(|state| state.trim_requested)
-    }
-
-    /// Prefer exponential growth, but only take the spare capacity the mixer has.
-    /// When another decoding stream holds unfilled growth slack that would cover
-    /// `minimum`, ask it to trim and wait briefly rather than failing early.
-    fn grow(
-        &mut self,
-        minimum: usize,
-        preferred: usize,
-        cancelled: &impl Fn() -> bool,
-    ) -> Option<usize> {
-        let mut state = self.budget.samples.lock().ok()?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-        loop {
-            let available = self.budget.max_samples.saturating_sub(state.used);
-            let next = preferred.min(self.capacity + available);
-            if next >= minimum {
-                let added = next - self.capacity;
-                state.used += added;
-                state.slack += added;
-                self.capacity = next;
-                return Some(self.capacity);
-            }
-            let my_slack = self.capacity - self.used_len;
-            let other_slack = state.slack.saturating_sub(my_slack);
-            let needed = minimum - self.capacity;
-            if cancelled() || available + other_slack < needed {
-                return None;
-            }
-            state.trim_requested = true;
-            let now = std::time::Instant::now();
-            if now >= deadline {
-                return None;
-            }
-            let wait = (deadline - now).min(std::time::Duration::from_millis(5));
-            let (guard, _) = self.budget.trimmed.wait_timeout(state, wait).ok()?;
-            state = guard;
-        }
-    }
-
-    fn record_len(&mut self, len: usize) -> bool {
-        let new_len = len.min(self.capacity);
-        let old_slack = self.capacity - self.used_len;
-        let new_slack = self.capacity - new_len;
-        self.used_len = new_len;
-        if let Ok(mut state) = self.budget.samples.lock() {
-            state.slack = state.slack - old_slack + new_slack;
-            state.trim_requested && new_slack > 0
-        } else {
-            false
-        }
-    }
-
-    fn trim(&mut self, capacity: usize) {
-        if self.capacity != capacity {
-            let old_slack = self.capacity - self.used_len;
-            let new_len = self.used_len.min(capacity);
-            let new_slack = capacity - new_len;
-            let released = self.capacity - capacity;
-            self.capacity = capacity;
-            self.used_len = new_len;
-            if let Ok(mut state) = self.budget.samples.lock() {
-                state.used -= released;
-                state.slack = state.slack - old_slack + new_slack;
-                if state.slack == 0 {
-                    state.trim_requested = false;
-                }
-                self.budget.trimmed.notify_all();
-            }
-        }
-    }
-}
-
-impl Drop for StreamPcm {
-    fn drop(&mut self) {
-        self.trim(0);
-    }
-}
-
-/// Holds a worker slot until exit, even after its channel is cancelled. Dropping
-/// an unfinished job (including on thread launch failure) stops its channel.
-struct StreamDecode {
-    budget: Arc<StreamBudget>,
-    mixer: Arc<Mutex<Mixer>>,
-    channel: Option<ChannelId>,
-    pending: Weak<()>,
-    /// Where a refused file is named.
-    cache: Arc<Mutex<SoundCache>>,
-}
-
-impl StreamDecode {
-    fn run(mut self, source: &ResourceSource, path: &str, looping: bool) {
-        let mut pcm = StreamPcm::new(self.budget.clone());
-        let samples = decode(
-            source,
-            path,
-            DecodeLimits::STREAM,
-            &self.cache,
-            Some(&mut pcm),
-            || self.cancelled(),
-        );
-        self.finish(samples.map(|(s, r, c)| ((Arc::new(s), r, c), pcm)), looping);
-    }
-
-    fn cancelled(&self) -> bool {
-        self.pending.strong_count() == 0
-    }
-
-    fn finish(&mut self, decoded: Option<(PcmSamples, StreamPcm)>, looping: bool) {
-        if let Some(channel) = self.channel.take()
-            && let Ok(mut m) = self.mixer.lock()
-        {
-            let (samples, stream) = decoded.map_or((None, None), |(s, pcm)| {
-                (Some(s), Some(StreamState::Loaded { _pcm: pcm }))
-            });
-            m.attach_at(channel, samples, looping, 0, stream);
-        }
-    }
-}
-
-impl Drop for StreamDecode {
-    fn drop(&mut self) {
-        self.finish(None, false);
-        self.budget.workers.fetch_sub(1, Ordering::Relaxed);
-    }
-}
 /// The open output stream. A build without the `audio` feature (the server build, which must not
 /// need libasound) never has one.
 ///
@@ -937,7 +744,6 @@ struct DecodeLimits {
     encoded_bytes: u64,
     pcm_samples: usize,
     seconds: u32,
-    streamed: bool,
 }
 
 impl DecodeLimits {
@@ -945,24 +751,7 @@ impl DecodeLimits {
         encoded_bytes: 4 << 20,
         pcm_samples: (16 << 20) / size_of::<f32>(),
         seconds: 90,
-        streamed: false,
     };
-    // The longest prepared track is about 15 minutes at stereo 44.1 kHz
-    // (~304 MiB of PCM, ~11 MiB on disk). Leave room for longer pack music.
-    const STREAM: Self = Self {
-        encoded_bytes: 24 << 20,
-        pcm_samples: (384 << 20) / size_of::<f32>(),
-        seconds: 20 * 60,
-        streamed: true,
-    };
-    /// What to do about a file over a limit, ending the warning that names it.
-    fn advice(self) -> &'static str {
-        if self.streamed {
-            ""
-        } else {
-            "; mark it `\"stream\": true` in sounds.json, which allows larger and longer sounds"
-        }
-    }
 }
 
 struct DecodedPcm {
@@ -1008,76 +797,28 @@ impl DecodedPcm {
         })
     }
 
-    fn append(
-        &mut self,
-        buffer: &symphonia::core::audio::AudioBuffer<f32>,
-        mut reservation: Option<&mut StreamPcm>,
-        cancelled: &impl Fn() -> bool,
-    ) -> Option<()> {
+    fn append(&mut self, buffer: &symphonia::core::audio::AudioBuffer<f32>) -> Option<()> {
         use symphonia::core::audio::Signal;
 
         let spec = buffer.spec();
         if spec.rate != self.rate || spec.channels.count() != self.source_channels {
             return None;
         }
-        let frames = buffer.frames();
-        let channels = self.source_channels.min(2);
-        let required = self
-            .samples
-            .len()
-            .checked_add(frames.checked_mul(channels)?)?;
+        let added = buffer.frames().checked_mul(self.source_channels.min(2))?;
+        let required = self.samples.len().checked_add(added)?;
         if required > self.limit {
             return None;
         }
         let capacity = self.samples.capacity();
         if required > capacity {
-            let preferred = required
+            let next = required
                 .max(capacity.saturating_add(capacity / 2))
                 .min(self.limit);
-            let next = match reservation.as_deref_mut() {
-                Some(pcm) => pcm.grow(required, preferred, cancelled)?,
-                None => preferred,
-            };
             self.samples
                 .try_reserve_exact(next - self.samples.len())
                 .ok()?;
         }
-        // Vorbis already gives us floats. Write its planar channels straight into the
-        // output, without a second interleaved allocation for a multichannel packet.
-        match self.source_channels {
-            1 => self.samples.extend_from_slice(buffer.chan(0)),
-            2 => {
-                for (&left, &right) in buffer.chan(0).iter().zip(buffer.chan(1)) {
-                    self.samples.push(left);
-                    self.samples.push(right);
-                }
-            }
-            n => {
-                // OpenAL direct stereo: keep the existing odd/even downmix.
-                let lefts = n.div_ceil(2) as f32;
-                let rights = (n / 2) as f32;
-                for frame in 0..frames {
-                    let (mut left, mut right) = (0.0, 0.0);
-                    for ch in 0..n {
-                        let sample = buffer.chan(ch)[frame];
-                        if ch.is_multiple_of(2) {
-                            left += sample;
-                        } else {
-                            right += sample;
-                        }
-                    }
-                    self.samples.push(left / lefts);
-                    self.samples.push(right / rights);
-                }
-            }
-        }
-        if let Some(pcm) = reservation
-            && (pcm.record_len(self.samples.len()) || pcm.trim_requested())
-            && self.samples.capacity() > self.samples.len()
-        {
-            self.samples.shrink_to_fit();
-            pcm.trim(self.samples.capacity());
-        }
+        decode::interleave(buffer, &mut self.samples);
         Some(())
     }
 }
@@ -1150,17 +891,24 @@ impl MixerBackend {
         }
     }
 
-    fn begin_stream(&self, channel: ChannelId) -> Option<StreamDecode> {
+    fn begin_stream(
+        &self,
+        channel: ChannelId,
+        path: String,
+        looping: bool,
+    ) -> Option<StreamDecode> {
         let mut m = self.mixer.lock().ok()?;
         let c = m.channels.get_mut(&channel)?;
         if c.state != State::Initial || c.stream.is_some() {
             return None;
         }
-        let budget = &self.stream_budget;
-        if budget
-            .workers
+        // A decoder lives as long as its stream: the streaming pool of each player.
+        let players = self.shares.load(Ordering::Relaxed) + 1;
+        let max = crate::sound_engine::STREAMING_CHANNELS * players;
+        if self
+            .stream_workers
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < budget.max_workers).then(|| n + 1)
+                (n < max).then(|| n + 1)
             })
             .is_err()
         {
@@ -1169,14 +917,21 @@ impl MixerBackend {
         }
         let pending = Arc::new(());
         let weak = Arc::downgrade(&pending);
-        c.stream = Some(StreamState::Decoding { _pending: pending });
-        Some(StreamDecode {
-            budget: budget.clone(),
-            mixer: self.mixer.clone(),
-            channel: Some(channel),
-            pending: weak,
-            cache: self.cache.clone(),
-        })
+        c.stream = Some(StreamState {
+            _pending: pending,
+            worker: None,
+            ended: false,
+        });
+        Some(StreamDecode::new(
+            self.stream_workers.clone(),
+            self.mixer.clone(),
+            channel,
+            weak,
+            self.root.clone(),
+            path,
+            looping,
+            self.cache.clone(),
+        ))
     }
 }
 impl Backend for MixerBackend {
@@ -1345,14 +1100,13 @@ impl Backend for MixerBackend {
             }
         }
         if sound.stream {
-            if let Some(job) = self.begin_stream(channel) {
-                let (namespace, path) = sound.path();
-                let path = format!("assets/{namespace}/{path}");
-                let root = self.root.clone();
+            let (namespace, path) = sound.path();
+            let path = format!("assets/{namespace}/{path}");
+            if let Some(job) = self.begin_stream(channel, path, looping) {
                 // A failed spawn drops the captured job, refusing its channel.
                 let _ = std::thread::Builder::new()
                     .name("sound stream decoder".into())
-                    .spawn(move || job.run(&root, &path, looping));
+                    .spawn(move || job.run());
             }
             return;
         }
@@ -1383,15 +1137,9 @@ impl Backend for MixerBackend {
                         // Queued twice before the first decode finished.
                         let cached = cache.lock().ok().and_then(|mut c| c.get(&job.key));
                         let samples = cached.unwrap_or_else(|| {
-                            let samples = decode(
-                                &job.source,
-                                &job.path,
-                                DecodeLimits::STATIC,
-                                &cache,
-                                None,
-                                || false,
-                            )
-                            .map(|(s, r, c)| (Arc::new(s), r, c));
+                            let samples =
+                                decode(&job.source, &job.path, DecodeLimits::STATIC, &cache)
+                                    .map(|(s, r, c)| (Arc::new(s), r, c));
                             if let Ok(mut c) = cache.lock() {
                                 c.insert(job.key, samples.clone());
                             }
@@ -1880,6 +1628,7 @@ fn mix_block(
             effects,
             fx,
             binaural,
+            stream,
             ..
         } = c;
         if *state != State::Playing {
@@ -1889,6 +1638,17 @@ fn mix_block(
             continue;
         };
         let source_channels = *source_channels as usize;
+        // A stream's decoder loops it: its window only plays out, and only once complete.
+        let looping = *looping && stream.is_none();
+        if stream.as_ref().is_some_and(|s| !s.ended) {
+            let step = f64::from(*source_rate) / f64::from(rate) * f64::from(pitch.max(0.0));
+            let fastest = played.map_or(step, |p| p.step.max(step));
+            let frames = samples.len() / source_channels;
+            if *position + fastest * buffer_frames as f64 >= frames as f64 - 1.0 {
+                mixer.underruns += 1;
+                continue;
+            }
+        }
         // OpenAL plays a multi-channel buffer direct: no panning and no distance attenuation
         // (`CalcVoiceParams`' non-spatialized path, vanilla's HRTF-off stereo context). Vanilla's
         // music and records are stereo. A mono buffer is the positional one.
@@ -1967,7 +1727,7 @@ fn mix_block(
                 }
                 let step = f64::from(*source_rate) / f64::from(rate) * f64::from(pitch.max(0.0));
                 let frames = samples.len() / source_channels;
-                advance_inaudible(position, state, *looping, frames, buffer_frames, step);
+                advance_inaudible(position, state, looping, frames, buffer_frames, step);
                 *played = Some(Played {
                     gains: [0.0; 3],
                     step,
@@ -2024,11 +1784,11 @@ fn mix_block(
             fx.mark_started_plain();
             if let Some((bank, voice)) = headphone {
                 if gain == 0.0 && from.gains[2] == 0.0 && !voice.ringing() {
-                    advance_inaudible(position, state, *looping, frames, buffer_frames, step);
+                    advance_inaudible(position, state, looping, frames, buffer_frames, step);
                     *played = Some(target);
                 } else {
                     *played = Some(voice.mix(
-                        bank, position, state, *looping, samples, out, from, target, GAIN_GLIDE,
+                        bank, position, state, looping, samples, out, from, target, GAIN_GLIDE,
                     ));
                 }
                 continue;
@@ -2038,7 +1798,7 @@ fn mix_block(
                 *played = Some(mix_gliding(
                     position,
                     state,
-                    *looping,
+                    looping,
                     samples,
                     source_channels,
                     frames,
@@ -2058,13 +1818,13 @@ fn mix_block(
                 gain == 0.0
             };
             if inaudible {
-                advance_inaudible(position, state, *looping, frames, buffer_frames, step);
+                advance_inaudible(position, state, looping, frames, buffer_frames, step);
                 continue;
             }
             mix_channel(
                 position,
                 state,
-                *looping,
+                looping,
                 samples,
                 source_channels,
                 frames,
@@ -2081,7 +1841,7 @@ fn mix_block(
             let src = fx::FxMixSource {
                 position,
                 state,
-                looping: *looping,
+                looping,
                 samples,
                 source_channels,
                 frames,
@@ -2348,14 +2108,9 @@ pub fn play_once(
     }
     std::thread::spawn(move || {
         let source = ResourceSource::directory(root);
-        let Some((samples, rate, channels)) = decode(
-            &source,
-            path,
-            DecodeLimits::STATIC,
-            &Mutex::default(),
-            None,
-            || false,
-        ) else {
+        let Some((samples, rate, channels)) =
+            decode(&source, path, DecodeLimits::STATIC, &Mutex::default())
+        else {
             log::info!("Horizon: boot sound skipped, {path} is not prepared yet");
             return;
         };
@@ -2945,7 +2700,7 @@ impl Audio {
                 root: root.to_owned(),
                 cache: Arc::default(),
                 decoder: None,
-                stream_budget: Arc::default(),
+                stream_workers: Arc::default(),
                 next: 0,
                 live,
                 owner: 0,
@@ -3201,7 +2956,7 @@ impl Audio {
                 root: self.backend.root.clone(),
                 cache: self.backend.cache.clone(),
                 decoder: None,
-                stream_budget: self.backend.stream_budget.clone(),
+                stream_workers: self.backend.stream_workers.clone(),
                 next: (SHARED_CHANNELS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
                     << 40,
                 live: self.backend.live,
@@ -4111,6 +3866,7 @@ impl Audio {
             .lock()
             .map_or(0, |m| m.channels.len())
             .into();
+        census["stream_underruns"] = self.backend.mixer.lock().map_or(0, |m| m.underruns).into();
         if let Ok(cache) = self.backend.cache.lock() {
             census["decoded"] = cache.entries.len().into();
             census["decoded_mib"] = (cache.bytes >> 20).into();
