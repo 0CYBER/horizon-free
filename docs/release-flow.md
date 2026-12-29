@@ -851,6 +851,8 @@ commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/h
 
 ### Published native mod compatibility
 
+See also the [pre-publication catalog check](nightly-mod-check.md) and its proposed Nightly call site.
+
 Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After a live
 publish, a two-core Blacksmith job checks the signed releases list about every five minutes for up to an
 hour. The Nightly tag and the SDK tag for its full commit must both pin this run's `sdk.json`. Until then
@@ -876,7 +878,7 @@ toolchain failures and timeouts. It processes native projects in descending orde
 ties sorted by mod ID. Live runs install serially and compare up to six projects concurrently in separate
 containers. Each project must build on the baseline first. The report keeps download order and counts the
 projects that fit in the same one-hour budget. A dry run samples
-five projects against the previous published SDK twice, exercising the worker with a real signed SDK.
+five projects against the signed public SDK once each and requires at least one successful build.
 Mods that need to compile patches against the game's source also require that source to be pinned in the
 signed releases list. A candidate with no source pin can still be checked for fit, but an attempted patch
 build on it is inconclusive until the source is pinned.
@@ -886,16 +888,17 @@ the Nightly release workflow.
 
 The coordinator installs packages without building them. Every build attempt runs in a fresh non-root
 container on a disposable runner. The Nightly uses `blacksmith-32vcpu-ubuntu-2404` for the worker. Pull requests
-and standalone smoke runs stay on GitHub's `ubuntu-24.04`. The image contains the launcher and its verified Rust
-toolchain. The SDK mirror and staged packages are mounted read only. Each attempt gets its own writable
-launcher home and compiler caches, including when the smoke test uses the same SDK twice. The worker can
-reach public dependency hosts and has no checkout, GitHub token, release keys or writable host mounts.
+and standalone smoke runs use `blacksmith-16vcpu-ubuntu-2404`. Image preparation installs the launcher's
+verified Rust toolchain and refreshes the signed release records for each workflow attempt. The coordinator
+fetches registry dependencies before each build. Compile published mods without network and with limits.
+Each attempt gets its own writable launcher home and compiler caches. The SDK mirror, staged packages
+and dependency inputs are mounted read only.
 The report is a triage aid because package code can influence logs and results in its own build container.
 Publication waits for the baseline snapshot attempt and the existing release prerequisites. The advisory
 worker's 100-minute timeout includes setup and starts after the signed list is ready.
 
-Only the first attempt saves the baseline. A live comparison requires a baseline with a different SDK
-commit from the candidate. While the original artifacts are available (three days), retry the compatibility
+Only the first attempt saves the baseline. When both SDKs have the same commit, the worker reuses the
+baseline result. While the original artifacts are available (three days), retry the compatibility
 job to reuse the snapshot. If the wait expired, retry **Wait for the signed Nightly and SDK** instead
 so it checks the list again and starts the comparison when ready. Check the wait logs for verification
 errors first. During a role rotation the list can move to a newer epoch before the checkout includes

@@ -2771,6 +2771,16 @@ pub fn fits_with_game<'a>(
     target: &Surface,
     game: &BTreeMap<String, String>,
 ) -> Fit {
+    fits_batch([entries], target, game).pop().unwrap()
+}
+
+/// Compare independent packages against one index. Keep routing and diagnostics local to
+/// each package so references into one untrusted table never outlive that table.
+pub fn fits_batch<'a>(
+    tables: impl IntoIterator<Item = impl IntoIterator<Item = &'a Entry>>,
+    target: &Surface,
+    game: &BTreeMap<String, String>,
+) -> Vec<Fit> {
     let hashes: BTreeMap<&str, &str> = target.entries().collect();
     let types: BTreeMap<&str, &Type> = target.types.iter().map(|t| (t.id.as_str(), t)).collect();
     let versions: BTreeMap<&str, u64> = target
@@ -2794,97 +2804,101 @@ pub fn fits_with_game<'a>(
     // What each trait a member is reached from leads to in the target, along references built
     // once: a table's `reached_from` strings are many and its own, the surface's size is not.
     let refs = target.refs(true);
-    let mut leads: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    let mut misfits = Vec::new();
-    for entry in entries {
-        let id = entry.id.as_str();
-        let mut misfit = |change| {
-            misfits.push(Misfit {
-                id: entry.id.clone(),
-                change,
-            })
-        };
-        if is_game_code_id(id) {
-            match game.get(id) {
-                None => misfit(Change::Removed),
-                Some(hash) if hash != &entry.hash => misfit(Change::Changed),
-                Some(_) => {}
+    let mut results = Vec::new();
+    for entries in tables {
+        let mut leads: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        let mut misfits = Vec::new();
+        for entry in entries {
+            let id = entry.id.as_str();
+            let mut misfit = |change| {
+                misfits.push(Misfit {
+                    id: entry.id.clone(),
+                    change,
+                })
+            };
+            if is_game_code_id(id) {
+                match game.get(id) {
+                    None => misfit(Change::Removed),
+                    Some(hash) if hash != &entry.hash => misfit(Change::Changed),
+                    Some(_) => {}
+                }
+                continue;
             }
-            continue;
-        }
-        let Some(hash) = hashes.get(id) else {
-            misfit(Change::Removed);
-            continue;
-        };
-        if *hash != entry.hash {
-            misfit(Change::Changed);
-        }
-        for path in &entry.paths {
-            if !public_paths
-                .get(id)
-                .is_some_and(|paths| paths.contains(path))
-            {
-                misfit(Change::Path(path.clone()));
+            let Some(hash) = hashes.get(id) else {
+                misfit(Change::Removed);
+                continue;
+            };
+            if *hash != entry.hash {
+                misfit(Change::Changed);
             }
-        }
-        if let Some(record) = types.get(id) {
-            for name in &entry.impls {
-                if !record.impls.contains(name) {
-                    misfit(Change::LostImpl(name.clone()));
+            for path in &entry.paths {
+                if !public_paths
+                    .get(id)
+                    .is_some_and(|paths| paths.contains(path))
+                {
+                    misfit(Change::Path(path.clone()));
                 }
             }
-            if matches!(entry.built, Some(Built::Full | Built::Base))
-                && !record.contract.constructible
-            {
-                misfit(Change::NotBuildable {
-                    at: entry.built_at.clone().unwrap_or_default(),
-                });
-            }
-            if entry.built == Some(Built::Full) && entry.fields_hash != record.fields_hash {
-                let gained = record
-                    .fields
-                    .iter()
-                    .map(|f| leaf(&f.id).to_owned())
-                    .filter(|name| !entry.fields.contains(name))
-                    .collect();
-                misfit(Change::Fields {
-                    gained,
-                    at: entry.built_at.clone().unwrap_or_default(),
-                });
-            }
-        }
-        if let Some(owner) = owner(id, &hashes) {
-            for from in &entry.reached_from {
-                // A trait the target lacks leads nowhere but to itself.
-                let leads_there = if hashes.contains_key(from.as_str()) {
-                    leads
-                        .entry(from.as_str())
-                        .or_insert_with(|| crate::walk_refs(&refs, [from.as_str()]))
-                        .contains(&owner)
-                } else {
-                    *from == owner
-                };
-                if !leads_there {
-                    misfit(Change::Route {
-                        from: from.clone(),
-                        owner: owner.clone(),
+            if let Some(record) = types.get(id) {
+                for name in &entry.impls {
+                    if !record.impls.contains(name) {
+                        misfit(Change::LostImpl(name.clone()));
+                    }
+                }
+                if matches!(entry.built, Some(Built::Full | Built::Base))
+                    && !record.contract.constructible
+                {
+                    misfit(Change::NotBuildable {
+                        at: entry.built_at.clone().unwrap_or_default(),
+                    });
+                }
+                if entry.built == Some(Built::Full) && entry.fields_hash != record.fields_hash {
+                    let gained = record
+                        .fields
+                        .iter()
+                        .map(|f| leaf(&f.id).to_owned())
+                        .filter(|name| !entry.fields.contains(name))
+                        .collect();
+                    misfit(Change::Fields {
+                        gained,
+                        at: entry.built_at.clone().unwrap_or_default(),
                     });
                 }
             }
+            if let Some(owner) = owner(id, &hashes) {
+                for from in &entry.reached_from {
+                    // A trait the target lacks leads nowhere but to itself.
+                    let leads_there = if hashes.contains_key(from.as_str()) {
+                        leads
+                            .entry(from.as_str())
+                            .or_insert_with(|| crate::walk_refs(&refs, [from.as_str()]))
+                            .contains(&owner)
+                    } else {
+                        *from == owner
+                    };
+                    if !leads_there {
+                        misfit(Change::Route {
+                            from: from.clone(),
+                            owner: owner.clone(),
+                        });
+                    }
+                }
+            }
+            if let (Some(named), Some(now)) = (entry.version, versions.get(id))
+                && named != *now
+            {
+                misfit(Change::Version { named, now: *now });
+            }
         }
-        if let (Some(named), Some(now)) = (entry.version, versions.get(id))
-            && named != *now
-        {
-            misfit(Change::Version { named, now: *now });
-        }
+        misfits.sort();
+        misfits.dedup();
+        results.push(if misfits.is_empty() {
+            Fit::Fits
+        } else {
+            Fit::DoesNotFit(misfits)
+        });
     }
-    misfits.sort();
-    misfits.dedup();
-    if misfits.is_empty() {
-        Fit::Fits
-    } else {
-        Fit::DoesNotFit(misfits)
-    }
+    results
 }
 
 /// The schema [`UsesTable`] writes and reads.

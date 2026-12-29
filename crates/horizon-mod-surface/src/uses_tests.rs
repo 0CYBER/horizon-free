@@ -2597,3 +2597,33 @@ fn a_used_call_is_told_by_its_owner_too() {
         assert!(!uses.may_use(unused), "{unused}");
     }
 }
+
+#[test]
+fn a_batch_keeps_verdicts_in_package_order_and_does_not_share_errors() {
+    let uses = scan(MOD);
+    let mut target = base();
+    target.traits[1].methods.clear();
+    let mut broken = uses.table("old");
+    broken
+        .entries
+        .retain(|entry| entry.id == "method:ServerHost::give_item");
+    let mut clean = uses.table("old");
+    clean
+        .entries
+        .retain(|entry| entry.id == "capability:registries");
+    assert!(!clean.entries.is_empty());
+    assert_eq!(
+        fits_batch(
+            [&broken.entries, &clean.entries],
+            &target.build(),
+            &BTreeMap::new(),
+        ),
+        [
+            Fit::DoesNotFit(vec![misfit(
+                "method:ServerHost::give_item",
+                Change::Removed
+            )]),
+            Fit::Fits
+        ]
+    );
+}

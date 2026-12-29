@@ -31,8 +31,8 @@ concurrency:
 jobs:
   mod-compatibility:
     name: Published native mod compatibility
-    # Only the Nightly caller supplies a candidate. PR and standalone smoke runs stay on GitHub.
-    runs-on: ${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    # Only the Nightly caller supplies a candidate. Use a smaller Blacksmith runner for smoke checks.
+    runs-on: ${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 100
     continue-on-error: ${{ inputs.candidate != '' }}
     permissions:
@@ -77,8 +77,9 @@ jobs:
           cp tools/ci/nightly-mod-worker/Dockerfile research-lock.json launcher/target/release/horizon-launcher "$context/"
           cp tools/lab.py "$context/tools/"
           cp tools/ci/nightly_mod_compat.py "$context/tools/ci/"
-          docker build --build-arg WORKER_UID="$(id -u)" --build-arg WORKER_GID="$(id -g)" -t nightly-mod-worker "$context"
-      - name: Build published packages against both SDKs
+          docker build --build-arg WORKER_UID="$(id -u)" --build-arg WORKER_GID="$(id -g)" \
+            --build-arg RELEASE_REFRESH="${{ github.run_id }}-${{ github.run_attempt }}" -t nightly-mod-worker "$context"
+      - name: Build published packages on each distinct SDK
         env:
           DRY_RUN: ${{ inputs.candidate == '' || inputs.smoke }}
         run: |

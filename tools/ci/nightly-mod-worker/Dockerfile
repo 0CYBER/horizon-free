@@ -13,9 +13,13 @@ COPY tools /audit/tools
 COPY research-lock.json /audit/research-lock.json
 USER $WORKER_UID:$WORKER_GID
 WORKDIR /audit
-# Seed only the launcher's own verified compiler. Every container gets a new
-# writable layer, and no registry package has run in the seed image.
-RUN HOME=/work/home HORIZON_HOME=/work/seed-game HORIZON_LAUNCHER_HOME=/work/launcher \
+# No registry package runs while seeding the launcher home.
+ENV HOME=/work/home HORIZON_HOME=/work/seed-game HORIZON_LAUNCHER_HOME=/work/launcher \
     XDG_DATA_HOME=/work/seed-data XDG_CONFIG_HOME=/work/seed-config \
     HORIZON_LAUNCHER_LOCATION_FILE=/work/seed-location.json \
-    HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1 /horizon-launcher rust install
+    HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
+RUN /horizon-launcher rust install
+# Fresh SDK signatures need current release keys even with a local mirror.
+# Refresh the verified records once per workflow attempt, after the reusable compiler layer.
+ARG RELEASE_REFRESH
+RUN test -n "$RELEASE_REFRESH" && /horizon-launcher versions > /dev/null

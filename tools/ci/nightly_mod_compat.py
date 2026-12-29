@@ -348,6 +348,87 @@ class Launcher:
         return Result(mod, "built")
 
 
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def registry_pins(manifest, lock):
+    """Only reachable crates.io coordinates. The SDK itself is already staged."""
+    todo = []
+    for owner in [manifest, *manifest.get("target", {}).values()]:
+        for table in ("dependencies", "build-dependencies"):
+            for name, spec in owner.get(table, {}).items():
+                name = spec.get("package", name) if isinstance(spec, dict) else name
+                todo.append(name)
+    # Locks may include an entire unrelated workspace, even without the
+    # published package itself. Follow the actual declared roots and edges.
+    packages = {}
+    for entry in lock.get("package", []):
+        name, version = entry["name"], entry["version"]
+        packages.setdefault(name, []).append(entry)
+        packages.setdefault(f"{name} {version}", []).append(entry)
+    pins, seen = set(), set()
+    while todo:
+        key = todo.pop().split(" (", 1)[0]
+        if key in seen or key in ("horizon-mod-api", "horizon-mod-points", "horizon-internals"):
+            continue
+        seen.add(key)
+        for entry in packages.get(key, []):
+            todo.extend(entry.get("dependencies", []))
+            if entry.get("source") != CRATES_IO:
+                continue
+            name, version = entry["name"], entry["version"]
+            if not (re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name)
+                    and re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,127}", version)):
+                raise AuditError("invalid registry dependency")
+            pins.add((name, version))
+    return pins
+
+
+def fetch_registry(home, seed, deadline):
+    """Populate a fresh Cargo cache using only generated, empty projects and cargo fetch."""
+    for package in (home / NATIVE_PACKAGES).glob("*.hmod"):
+        with zipfile.ZipFile(package) as archive:
+            if "Cargo.lock" not in archive.namelist():
+                continue
+            if archive.getinfo("Cargo.lock").file_size > 4 << 20 or archive.getinfo("Cargo.toml").file_size > 1 << 20:
+                raise AuditError("oversized Cargo metadata")
+            try:
+                manifest = tomllib.loads(archive.read("Cargo.toml").decode("utf-8-sig"))
+                lock = tomllib.loads(archive.read("Cargo.lock").decode("utf-8-sig"))
+                pins = registry_pins(manifest, lock)
+            except (TypeError, AttributeError, RecursionError) as error:
+                raise AuditError("invalid registry lock") from error
+        if not pins:
+            continue
+        if len(pins) > 1024:
+            raise AuditError("too many registry dependencies")
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            (project / "lib.rs").touch()
+            header = ('[workspace]\n[package]\nname="fetch_mod_deps"\nversion="0.0.0"\n'
+                      'edition="2024"\n[lib]\npath="lib.rs"\n[dependencies]\n')
+            deps = "".join(f'crate{i} = {{ package = "{name}", version = "={version}", default-features = false }}\n'
+                           for i, (name, version) in enumerate(sorted(pins)))
+            (project / "Cargo.toml").write_text(header + deps)
+            # Cargo permits a yanked release only if it was already locked.
+            # Reconstruct just these registry nodes, never a package's workspace.
+            roots = [f"{name} {version}" for name, version in sorted(pins)]
+            lock = ('version = 4\n[[package]]\nname="fetch_mod_deps"\nversion="0.0.0"\n'
+                    f'dependencies = {json.dumps(roots)}\n')
+            lock += "".join(f'[[package]]\nname="{name}"\nversion="{version}"\nsource="{CRATES_IO}"\n'
+                            for name, version in sorted(pins))
+            (project / "Cargo.lock").write_text(lock)
+            env = {k: os.environ[k] for k in ("PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN") if k in os.environ}
+            env["CARGO_HOME"] = str(seed)
+            if time.monotonic() >= deadline:
+                raise AuditError("native registry fetch timed out")
+            result = subprocess.run(["cargo", "fetch", "--quiet"], cwd=project, env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=max(1, deadline - time.monotonic()))
+            if result.returncode:
+                raise AuditError("could not fetch native registry dependencies")
+
+
 class DockerProbes:
     """One disposable container per attempt, including retries of the same SDK."""
 
@@ -357,7 +438,16 @@ class DockerProbes:
         self.timeout = timeout
         self.deadline = deadline
 
-    def probe(self, installed_home, nightly, mod):
+    def probe(self, installed_home, nightly, mod, *, wasm=False):
+        with tempfile.TemporaryDirectory() as directory:
+            seed = Path(directory)
+            if not wasm:
+                if self.deadline <= time.monotonic():
+                    raise AuditError("the comparison exhausted its time budget")
+                fetch_registry(installed_home, seed, min(self.deadline, time.monotonic() + self.timeout))
+            return self._isolated(installed_home, nightly, mod, wasm, seed / "registry")
+
+    def _isolated(self, installed_home, nightly, mod, wasm, registry):
         remaining = self.deadline - time.monotonic()
         if remaining < 1:
             raise AuditError("the comparison exhausted its time budget")
@@ -368,10 +458,15 @@ class DockerProbes:
             raise AuditError("Docker is required for isolated native builds")
         command = [docker, "run", "--rm", "--name", name, "--init", "--cap-drop", "ALL",
                    "--security-opt", "no-new-privileges", "--pids-limit", "512",
+                   "--network", "none", "--memory", "8g", "--cpus", "4",
                    "--mount", f"type=bind,src={self.mirror},dst=/sdk,readonly",
-                   "--mount", f"type=bind,src={installed_home},dst=/package,readonly",
-                   self.image, "python3", "-m", "tools.ci.nightly_mod_compat", "probe",
-                   "--version", nightly.version, "--mod", mod, "--timeout", str(timeout)]
+                   "--mount", f"type=bind,src={installed_home},dst=/package,readonly"]
+        if registry.is_dir():
+            command.extend(["--mount", f"type=bind,src={registry},dst=/registry,readonly"])
+        command.extend([self.image, "python3", "-m", "tools.ci.nightly_mod_compat", "probe",
+                        "--version", nightly.version, "--mod", mod, "--timeout", str(timeout)])
+        if wasm:
+            command.append("--wasm")
         with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
             try:
                 child = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
@@ -401,7 +496,7 @@ class DockerProbes:
         return Result(mod, response["status"], diagnostic)
 
 
-def run_probe(version, mod, timeout):
+def run_probe(version, mod, timeout, wasm=False):
     if not Path("/.dockerenv").is_file() or not MOD_ID.fullmatch(mod) or timeout < 1:
         raise AuditError("a native build probe requires its isolated Docker worker")
     root = Path("/work")
@@ -413,6 +508,17 @@ def run_probe(version, mod, timeout):
     nightly.stage(launcher.home)
     home = root / "game"
     shutil.copytree("/package", home, symlinks=True)
+    if wasm:
+        binary = mirror / nightly.version / "catalog_load"
+        os.chdir(home)
+        os.execve(binary, [str(binary), mod], launcher.environment(home))
+    cargo = launcher.home / "cargo"
+    cargo.mkdir(exist_ok=True)
+    (cargo / "config.toml").write_text("[net]\noffline = true\n")
+    for part in ("index", "cache"):
+        source = Path("/registry") / part
+        if source.is_dir():
+            shutil.copytree(source, cargo / "registry" / part, dirs_exist_ok=True)
     return launcher.probe(home, nightly, mod)
 
 
@@ -426,6 +532,8 @@ def compare(worker, home, mod, baseline, candidate):
         if before.status != "built":
             status = "baseline_failed" if before.status == "failed" else before.status
             return Result(mod, status, before.diagnostic)
+        if candidate.commit == baseline.commit:
+            return before
         after = worker.probe(home, candidate, mod)
         status = "regression" if after.status == "failed" else after.status
         return Result(mod, status, after.diagnostic)
@@ -529,7 +637,7 @@ def summarize(report):
             raise AuditError("invalid comparison scope note")
         lines.extend((f"<p>{safe_text(note)}</p>", ""))
     for status, label in (
-        ("built", "Built on both SDKs"),
+        ("built", "Built on each distinct SDK"),
         ("regression", "Built only on the baseline"),
         ("baseline_failed", "Already failing on the baseline"),
         ("exact", "Pinned to an exact build"),
@@ -566,6 +674,7 @@ def main():
     run.add_argument("--jobs", type=int, choices=range(1, 9), default=1)
     probe = sub.add_parser("probe")
     probe.add_argument("--version", required=True)
+    probe.add_argument("--wasm", action="store_true")
     probe.add_argument("--mod", required=True)
     probe.add_argument("--timeout", type=int, required=True)
     summary = sub.add_parser("summary")
@@ -576,7 +685,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "probe":
-            print(json.dumps(asdict(run_probe(args.version, args.mod, args.timeout))))
+            print(json.dumps(asdict(run_probe(args.version, args.mod, args.timeout, args.wasm))))
             return
         if args.command == "failure-summary":
             print(failure_summary(args.log), end="")
@@ -585,7 +694,7 @@ def main():
             report = read_json(args.report, RESULT_LIMIT)
             print(summarize(report), end="")
             if args.require_built and not any(row["status"] == "built" for row in report["results"]):
-                raise AuditError("the smoke sample did not build any mod on both SDKs")
+                raise AuditError("the smoke sample did not build any mod")
             return
         if min(args.timeout, args.budget) < 1 or (args.limit is not None and args.limit < 1):
             parser.error("timeouts and limits must be positive")

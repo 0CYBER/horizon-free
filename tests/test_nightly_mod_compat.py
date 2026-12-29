@@ -223,6 +223,18 @@ class NightlyModCompatibilityTests(unittest.TestCase):
         self.assertNotIn("\x1b", summary)
         self.assertIn("&lt;registry refused&gt;", summary)
 
+    def test_fetch_only_needs_reachable_registry_packages_from_a_workspace_lock(self):
+        manifest = {"dependencies": {"alias": {"package": "root"}, "horizon-mod-api": {}},
+                    "target": {"cfg(unix)": {"build-dependencies": {"tool": "1"}}}}
+        lock = {"package": [
+            dict(name="root", version="1", dependencies=["leaf 0.1.0", "horizon-mod-api"]),
+            dict(name="leaf", version="0.1.0", source=audit.CRATES_IO),
+            dict(name="leaf", version="0.2.0", source=audit.CRATES_IO),
+            dict(name="tool", version="1.0.0", source=audit.CRATES_IO),
+            dict(name="unrelated", version="1.0.0", source=audit.CRATES_IO),
+        ]}
+        self.assertEqual(audit.registry_pins(manifest, lock), {("leaf", "0.1.0"), ("tool", "1.0.0")})
+
     def test_same_sdk_builds_start_two_containers_and_share_no_writable_mounts(self):
         calls = []
 
@@ -249,6 +261,9 @@ class NightlyModCompatibilityTests(unittest.TestCase):
             self.assertEqual([run[i + 1].split(",")[-1] for i, part in enumerate(run) if part == "--mount"],
                              ["readonly", "readonly"])
             self.assertIn("--rm", run)
+            self.assertEqual(run[run.index("--network") + 1], "none")
+            for limit in ("--memory", "--pids-limit", "--cpus"):
+                self.assertIn(limit, run)
             self.assertNotIn("--env", run)
         self.assertNotEqual(*names)
 
@@ -331,7 +346,14 @@ else:
             same = subprocess.run(["bash", str(stage), str(live), BEFORE.version, BEFORE.commit, "live"],
                                   env=env, capture_output=True, text=True)
             self.assertNotEqual(same.returncode, 0)
-            self.assertIn("the captured baseline is the candidate build", same.stderr)
+            self.assertIn("Conflicting SDKs", same.stderr)
+            # On a full rerun there is only the retained first-attempt snapshot.
+            (live / "candidate-index" / "sdk.json").write_bytes((live / "baseline-index" / "sdk.json").read_bytes())
+            subprocess.run(["bash", str(stage), str(live), BEFORE.version, BEFORE.commit, "live"],
+                           env=env, check=True, capture_output=True, text=True)
+            self.assertEqual((live / "candidate").read_text(), (live / "baseline").read_text())
+            self.assertEqual((live / "mirror" / BEFORE.version / "SHA256SUMS.v2.sig").read_text(),
+                             "baseline SHA256SUMS.v2.sig")
 
     @unittest.skipUnless(os.name == "posix", "the isolated worker launches Linux executables")
     def test_successful_launcher_exit_still_has_to_include_the_requested_mod(self):

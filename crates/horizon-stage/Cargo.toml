@@ -19,6 +19,7 @@ horizon-mod-surface = { path = "../horizon-mod-surface" }
 serde_json = "1"
 
 [dev-dependencies]
+horizon-mod-package = { path = "../horizon-mod-package", features = ["index"] }
 tempfile = "3.27.0"
 
 [lints]

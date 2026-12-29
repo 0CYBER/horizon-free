@@ -760,7 +760,7 @@ class ConcurrencyTests(unittest.TestCase):
         job = worker["jobs"]["mod-compatibility"]
         self.assertTrue(caller["with"]["candidate"])
         self.assertEqual(worker[True]["workflow_call"]["inputs"]["candidate"]["default"], "")
-        self.assertEqual(job["runs-on"], "${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}")
+        self.assertEqual(job["runs-on"], "${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}")
         for step in job["steps"]:
             if "download-artifact@" in step.get("uses", ""):
                 self.assertEqual(step["if"], "inputs.candidate != '' && !inputs.smoke")
