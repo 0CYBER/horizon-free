@@ -570,10 +570,10 @@ fn plan(
         }
         let list = &mut by_source[list_at].1;
         if let Source::Shadow(_) = source {
-            // Four quads per lane in a workgroup of 64.
+            let group = shadow::GROUP_QUADS;
             let [quads, _, base, call] = range;
-            for first in (0..quads).step_by(256) {
-                list.push([(quads - first).min(256), first, base, call]);
+            for first in (0..quads).step_by(group as usize) {
+                list.push([(quads - first).min(group), first, base, call]);
             }
         } else {
             list.push(range);

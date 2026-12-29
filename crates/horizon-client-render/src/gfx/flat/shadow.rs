@@ -4,6 +4,9 @@
 use super::{BindingKey, CachedGroup, Flat, GROUP_LIMIT, Source};
 use crate::gfx::{arena::Arena, external, native_pack, native_shadow, upload::Uploads};
 
+/// One quad per invocation of `flatten_shadow` in shadow_cull.wgsl.
+pub(super) const GROUP_QUADS: u32 = 256;
+
 pub(in crate::gfx) struct View {
     matrix: [[f32; 4]; 4],
     map: [f32; 4],
@@ -43,8 +46,14 @@ pub(super) struct Filter {
 }
 
 impl Filter {
+    fn supported(limits: &wgpu::Limits) -> bool {
+        limits.max_storage_buffers_per_shader_stage >= 6
+            && limits.max_compute_invocations_per_workgroup >= GROUP_QUADS
+            && limits.max_compute_workgroup_size_x >= GROUP_QUADS
+    }
+
     pub(super) fn new(device: &wgpu::Device) -> Option<Self> {
-        if device.limits().max_storage_buffers_per_shader_stage < 6 {
+        if !Self::supported(&device.limits()) {
             return None;
         }
         let light = super::grown(
@@ -193,8 +202,8 @@ impl Flat {
     }
 }
 
-/// An off-map face, a face between samples, one crossing a sample and
-/// one inside the rounding margin. The camera still draws the first face.
+/// Keep the last face of the first group and the sole face of the next.
+/// The camera still draws its first face even though it misses the map.
 #[test]
 fn shadow_keeps_possible_samples_after_the_camera_indices() {
     use crate::gfx::test_gpu;
@@ -206,7 +215,7 @@ fn shadow_keeps_possible_samples_after_the_camera_indices() {
         .get_downlevel_capabilities()
         .flags
         .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
-        || device.limits().max_storage_buffers_per_shader_stage < 6
+        || !Filter::supported(&device.limits())
     {
         test_gpu::skip_or_fail("shadow compaction unavailable");
         return;
@@ -222,12 +231,14 @@ fn shadow_keeps_possible_samples_after_the_camera_indices() {
     };
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut uploads = Uploads::new(&device);
-    let (page, start) = arena.alloc(&device, &mut encoder, 16).unwrap();
+    let (page, start) = arena.alloc(&device, &mut encoder, 257 * 4).unwrap();
     assert_eq!(start, 0);
-    let id = flat.add(&device, &mut encoder, &mut uploads, page, start, 16);
+    let id = flat.add(&device, &mut encoder, &mut uploads, page, start, 257 * 4);
     // Coordinates in texels on an 8 x 8 map. Subtract the section's X origin.
     let mut vertices = Vec::new();
-    for (left, right) in [(8.25f32, 9.0), (4.0, 4.25), (4.25, 4.75), (4.45, 4.48)] {
+    // Off-map, between samples, crossing a sample and within the rounding margin.
+    let off_map = std::iter::repeat_n((8.25f32, 9.0), 254);
+    for (left, right) in off_map.chain([(4.0, 4.25), (4.25, 4.75), (4.45, 4.48)]) {
         for (x, y) in [(left, 4.0), (left, 5.0), (right, 5.0), (right, 4.0)] {
             vertices.push([x * 0.25 - 3.0, y * 0.25 - 1.0, 0.5, 0.0, 0.0, 0.0]);
         }
@@ -243,7 +254,7 @@ fn shadow_keeps_possible_samples_after_the_camera_indices() {
         &device,
         &mut encoder,
         &mut uploads,
-        &[[6, 1, 0, 0, 0], [24, 1, 0, 0, 0]],
+        &[[6, 1, 0, 0, 0], [257 * 6, 1, 0, 0, 0]],
         &[(page, None); 2],
         1,
         1,
@@ -280,6 +291,6 @@ fn shadow_keeps_possible_samples_after_the_camera_indices() {
     assert_eq!(&words[5..11], &[0, 1, 2, 0, 2, 3]);
     let mut kept = [&words[11..17], &words[17..23]];
     kept.sort_unstable();
-    assert_eq!(kept[0], &[8, 9, 10, 8, 10, 11]);
-    assert_eq!(kept[1], &[12, 13, 14, 12, 14, 15]);
+    assert_eq!(kept[0], &[1020, 1021, 1022, 1020, 1022, 1023]);
+    assert_eq!(kept[1], &[1024, 1025, 1026, 1024, 1026, 1027]);
 }

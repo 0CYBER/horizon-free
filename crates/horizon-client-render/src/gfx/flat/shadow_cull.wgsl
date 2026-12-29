@@ -85,13 +85,13 @@ fn hits_shadow_map(vertex: u32, origin: vec3<f32>) -> bool {
         (ceil(lo - vec2(0.5625)) > floor(hi - vec2(0.4375))));
 }
 
-// Up to four quads per lane. A solid shadow caster writes depth alone.
+// One quad per lane. A solid shadow caster writes depth alone.
 // Both sides can cast, and there is no blending to keep in draw order.
 var<workgroup> vertices: array<u32, 256>;
 var<workgroup> kept: atomic<u32>;
 var<workgroup> first_index: u32;
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(256)
 fn flatten_shadow(@builtin(workgroup_id) group: vec3<u32>,
     @builtin(local_invocation_index) lane: u32) {
     let index = group.y * 65535u + group.x;
@@ -111,20 +111,11 @@ fn flatten_shadow(@builtin(workgroup_id) group: vec3<u32>,
         }
         origin = shadow_origins[shadow_blocks[slot >> 6u]].xyz;
     }
-    var mine = 0u;
-    for (var i = lane; i < r.quads; i += 64u) {
-        if hits_shadow_map(r.base + (r.first + i) * 4u, origin) {
-            mine |= 1u << (i / 64u);
+    if lane < r.quads {
+        let v = r.base + (r.first + lane) * 4u;
+        if hits_shadow_map(v, origin) {
+            vertices[atomicAdd(&kept, 1u)] = v;
         }
-    }
-    // Pack base vertices in workgroup memory so neighbouring lanes write
-    // neighbouring quads, with one reservation per range in the global list.
-    let start = atomicAdd(&kept, countOneBits(mine));
-    var i = start;
-    while mine != 0u {
-        vertices[i] = r.base + (r.first + lane + firstTrailingBit(mine) * 64u) * 4u;
-        i++;
-        mine &= mine - 1u;
     }
     workgroupBarrier();
     if lane == 0u {
@@ -135,9 +126,9 @@ fn flatten_shadow(@builtin(workgroup_id) group: vec3<u32>,
     // Every draw starts on a multiple of six indices. Write them in pairs.
     let first = workgroupUniformLoad(&first_index) >> 1u;
     let count = atomicLoad(&kept);
-    for (var j = lane; j < count; j += 64u) {
-        let v = vertices[j];
-        let at = first + 3u * j;
+    if lane < count {
+        let v = vertices[lane];
+        let at = first + 3u * lane;
         shadow_indices[at] = vec2(v, v + 1u);
         shadow_indices[at + 1u] = vec2(v + 2u, v);
         shadow_indices[at + 2u] = vec2(v + 2u, v + 3u);
