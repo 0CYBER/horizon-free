@@ -2,7 +2,8 @@ name: Prepare Minecraft 26.4.1 facts for Windows 7
 
 on:
   push:
-    branches: [Dev-ChatGPT]
+    branches:
+      - Dev-ChatGPT
   workflow_dispatch:
 
 permissions:
@@ -35,7 +36,11 @@ jobs:
 
       - name: Build horizon-prepare
         shell: pwsh
-        run: cargo +nightly build --release --locked -p horizon-prepare
+        run: |
+          cargo +nightly build --release --locked -p horizon-prepare
+          if ($LASTEXITCODE -ne 0) {
+            throw "horizon-prepare build failed with exit code $LASTEXITCODE"
+          }
 
       - name: Download and verify official Minecraft inputs
         shell: pwsh
@@ -52,11 +57,20 @@ jobs:
 
             $parent = Split-Path -Parent $Path
             New-Item -ItemType Directory -Force -Path $parent | Out-Null
-            $temporary = "$Path.download"
 
+            if (Test-Path -LiteralPath $Path) {
+              $existing = (Get-FileHash -LiteralPath $Path -Algorithm SHA1).Hash.ToLowerInvariant()
+              if ($existing -eq $Sha1.ToLowerInvariant()) {
+                Write-Host "Already verified: $Path"
+                return
+              }
+              Remove-Item -LiteralPath $Path -Force
+            }
+
+            $temporary = "$Path.download"
             for ($attempt = 1; $attempt -le 3; $attempt++) {
               try {
-                Invoke-WebRequest -Uri $Url -OutFile $temporary -TimeoutSec 180
+                Invoke-WebRequest -Uri $Url -OutFile $temporary -TimeoutSec 240
                 $actual = (Get-FileHash -LiteralPath $temporary -Algorithm SHA1).Hash.ToLowerInvariant()
                 $expected = $Sha1.ToLowerInvariant()
                 if ($actual -ne $expected) {
@@ -78,6 +92,7 @@ jobs:
           $lock = Get-Content -LiteralPath 'research-lock.json' -Raw | ConvertFrom-Json
           $pin = $lock.minecraft
           $version = [string]$pin.version
+
           if ($version -ne '26.4.1') {
             throw "This workflow is pinned to 26.4.1, but research-lock.json says $version"
           }
@@ -112,57 +127,29 @@ jobs:
           Get-VerifiedDownload -Url $manifest.downloads.client.url -Path $clientJar -Sha1 $pin.client_sha1
           Get-VerifiedDownload -Url $manifest.downloads.server.url -Path $serverJar -Sha1 $pin.server_sha1
 
+          # Download every Maven artifact listed by this pinned version. The preparer itself
+          # applies Mojang's OS/architecture rules and imports only the Windows x64 libraries.
+          # Extra platform artifacts are harmless and avoid duplicating that rule parser here.
           $libraryCount = 0
           foreach ($library in @($manifest.libraries)) {
-            $name = [string]$library.name
-            $rules = @()
-            if ($null -ne $library.rules) { $rules = @($library.rules) }
-            $allowed = ($rules.Count -eq 0)
-
-            foreach ($rule in $rules) {
-              $osName = 'windows'
-              if ($null -ne $rule.os -and $rule.os.name) {
-                $osName = [string]$rule.os.name
-              }
-              if ($osName -ne 'windows') { continue }
-
-              if ($rule.os -and $rule.os.arch) {
-                $pattern = [string]$rule.os.arch
-                $archMatches = $false
-                foreach ($candidate in @('x86_64', 'amd64', 'x64')) {
-                  if ($candidate -match "^(?:$pattern)$") { $archMatches = $true }
-                }
-                if (-not $archMatches) { continue }
-              }
-
-              # Match horizon-prepare's Windows rule handling (Windows release string is empty).
-              if ($rule.os -and $rule.os.version) {
-                if ('' -notmatch [string]$rule.os.version) { continue }
-              }
-
-              $featureProperties = @()
-              if ($null -ne $rule.features) { $featureProperties = @($rule.features.PSObject.Properties) }
-              if ($featureProperties.Count -gt 0) { continue }
-
-              $allowed = ([string]$rule.action -eq 'allow')
-            }
-
-            if (-not $allowed) { continue }
-
-            # This runner is x64; do not download ARM-only native classifiers.
-            $nameParts = $name -split ':'
-            if ($nameParts.Length -ge 4 -and $nameParts[3] -match '(?i)(arm64|aarch64|aarch_64)              continue
-            }
-
             $artifact = $library.downloads.artifact
             if ($null -eq $artifact) { continue }
+
             $relative = [string]$artifact.path
             $sha1 = [string]$artifact.sha1
             $url = [string]$artifact.url
-            if ([string]::IsNullOrWhiteSpace($relative) -or [string]::IsNullOrWhiteSpace($sha1) -or [string]::IsNullOrWhiteSpace($url)) {
-              throw "Library $name has incomplete download metadata"
+
+            if ([string]::IsNullOrWhiteSpace($relative) -or
+                [string]::IsNullOrWhiteSpace($sha1) -or
+                [string]::IsNullOrWhiteSpace($url)) {
+              throw "Library $($library.name) has incomplete download metadata"
             }
-            if ($relative.StartsWith('/') -or $relative.Contains('\') -or ($relative -split '/') -contains '..' -or $relative.Contains(':')) {
+
+            $parts = $relative -split '/'
+            if ($relative.StartsWith('/') -or
+                $relative.Contains('\') -or
+                ($parts -contains '..') -or
+                $relative.Contains(':')) {
               throw "Unsafe library path in version JSON: $relative"
             }
 
@@ -171,7 +158,7 @@ jobs:
             $libraryCount++
           }
 
-          Write-Host "Downloaded and verified $libraryCount Windows x64 library artifacts."
+          Write-Host "Downloaded and verified $libraryCount library artifacts."
           "HORIZON_MINECRAFT_DIR=$game" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "HORIZON_VERSION_JSON=$versionJson" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "HORIZON_CLIENT_JAR=$clientJar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -183,6 +170,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $preparer = Join-Path $env:GITHUB_WORKSPACE 'target\release\horizon-prepare.exe'
+
           & $preparer --prepare --root $env:GITHUB_WORKSPACE --minecraft-dir $env:HORIZON_MINECRAFT_DIR --version-json $env:HORIZON_VERSION_JSON --client-jar $env:HORIZON_CLIENT_JAR --server-jar $env:HORIZON_SERVER_JAR
           if ($LASTEXITCODE -ne 0) {
             throw "horizon-prepare failed with exit code $LASTEXITCODE"
@@ -211,99 +199,22 @@ jobs:
           $guide = @(
             "Horizon facts for Minecraft $env:HORIZON_VERSION"
             ""
-            "This archive contains only computed Horizon tables. It does not contain Minecraft"
+            "This archive contains computed Horizon tables only. It does not contain Minecraft"
             "client/server JARs, textures, sounds, or other Minecraft assets."
             ""
-            "On your Windows 7 PC, assemble using your own Minecraft files:"
-            "horizon-prepare.exe assemble --facts PATH_TO\horizon-facts-$env:HORIZON_VERSION.zip --client-jar PATH_TO\versions\$env:HORIZON_VERSION\$env:HORIZON_VERSION.jar --asset-index PATH_TO\assets\indexes\36.json --assets-dir PATH_TO\assets --output PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
-            ""
-            "Then verify with:"
-            "horizon-prepare.exe --check --root PATH_TO\Horizon --output PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
+            "Extract the downloaded GitHub artifact. Keep horizon-facts-26.4.1.zip in Downloads."
+            "Then open PowerShell and run the following, adjusting the Horizon folder if needed:"
+            '$base = "$env:USERPROFILE\Desktop\Horizon"'
+            '$game = "$env:APPDATA\.tlauncher\legacy\Minecraft\game"'
+            '$facts = "$env:USERPROFILE\Downloads\horizon-facts-26.4.1.zip"'
+            '& "$base\horizon-prepare.exe" assemble --facts "$facts" --client-jar "$game\versions\26.4.1\26.4.1.jar" --asset-index "$game\assets\indexes\36.json" --assets-dir "$game\assets" --output "$base\.local\horizon-client\26.4.1"'
+            'if ($LASTEXITCODE -ne 0) { throw "assemble failed: $LASTEXITCODE" }'
+            '& "$base\horizon-prepare.exe" --check --root "$base" --output "$base\.local\horizon-client\26.4.1"'
+            'if ($LASTEXITCODE -ne 0) { throw "resource check failed: $LASTEXITCODE" }'
           )
           $guide | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'ASSEMBLE-WINDOWS7.txt') -Encoding utf8
 
-      - name: Upload the facts archive
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: horizon-facts-26.4.1
-          path: |
-            horizon-facts-26.4.1.zip
-            SHA256SUMS.txt
-            ASSEMBLE-WINDOWS7.txt
-          if-no-files-found: error
-          retention-days: 30
-) {
-              continue
-            }
-
-            $artifact = $library.downloads.artifact
-            if ($null -eq $artifact) { continue }
-            $relative = [string]$artifact.path
-            $sha1 = [string]$artifact.sha1
-            $url = [string]$artifact.url
-            if ([string]::IsNullOrWhiteSpace($relative) -or [string]::IsNullOrWhiteSpace($sha1) -or [string]::IsNullOrWhiteSpace($url)) {
-              throw "Library $name has incomplete download metadata"
-            }
-            if ($relative.StartsWith('/') -or $relative.Contains('\') -or ($relative -split '/') -contains '..' -or $relative.Contains(':')) {
-              throw "Unsafe library path in version JSON: $relative"
-            }
-
-            $destination = Join-Path $librariesRoot ($relative -replace '/', [IO.Path]::DirectorySeparatorChar)
-            Get-VerifiedDownload -Url $url -Path $destination -Sha1 $sha1
-            $libraryCount++
-          }
-
-          Write-Host "Downloaded and verified $libraryCount Windows x64 library artifacts."
-          "HORIZON_MINECRAFT_DIR=$game" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "HORIZON_VERSION_JSON=$versionJson" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "HORIZON_CLIENT_JAR=$clientJar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "HORIZON_SERVER_JAR=$serverJar" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "HORIZON_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-      - name: Prepare the computed tables
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $preparer = Join-Path $env:GITHUB_WORKSPACE 'target\release\horizon-prepare.exe'
-          & $preparer --prepare --root $env:GITHUB_WORKSPACE --minecraft-dir $env:HORIZON_MINECRAFT_DIR --version-json $env:HORIZON_VERSION_JSON --client-jar $env:HORIZON_CLIENT_JAR --server-jar $env:HORIZON_SERVER_JAR
-          if ($LASTEXITCODE -ne 0) {
-            throw "horizon-prepare failed with exit code $LASTEXITCODE"
-          }
-
-      - name: Pack only the computed facts
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $preparer = Join-Path $env:GITHUB_WORKSPACE 'target\release\horizon-prepare.exe'
-          $resources = Join-Path $env:GITHUB_WORKSPACE ".local\horizon-client\$env:HORIZON_VERSION"
-          $archive = Join-Path $env:GITHUB_WORKSPACE "horizon-facts-$env:HORIZON_VERSION.zip"
-
-          if (-not (Test-Path -LiteralPath (Join-Path $resources 'horizon-resources.json'))) {
-            throw "Preparation did not create horizon-resources.json in $resources"
-          }
-
-          & $preparer pack-facts --resources $resources --out $archive
-          if ($LASTEXITCODE -ne 0) {
-            throw "pack-facts failed with exit code $LASTEXITCODE"
-          }
-
-          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $(Split-Path -Leaf $archive)" | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'SHA256SUMS.txt') -Encoding ascii
-
-          @"
-          Horizon facts for Minecraft $env:HORIZON_VERSION
-
-          This archive contains only computed Horizon tables. It does not contain Minecraft
-          client/server JARs, textures, sounds, or other Minecraft assets.
-
-          On your Windows 7 PC, use your own Minecraft files with:
-          horizon-prepare.exe assemble --facts "PATH_TO\horizon-facts-$env:HORIZON_VERSION.zip" --client-jar "PATH_TO\versions\$env:HORIZON_VERSION\$env:HORIZON_VERSION.jar" --asset-index "PATH_TO\assets\indexes\36.json" --assets-dir "PATH_TO\assets" --output "PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
-
-          Then run:
-          horizon-prepare.exe --check --root "PATH_TO\Horizon" --output "PATH_TO\Horizon\.local\horizon-client\$env:HORIZON_VERSION"
-          "@ | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'ASSEMBLE-WINDOWS7.txt') -Encoding utf8
-
-      - name: Upload the facts archive
+      - name: Upload the facts archive and assembly instructions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: horizon-facts-26.4.1
