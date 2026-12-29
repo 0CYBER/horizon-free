@@ -11391,7 +11391,8 @@ CHECK_FNS['sprint-fov'] = check_sprint_fov
 
 def check_critical_hits(host, guest, out):
     """#1898: a real falling melee hit emits crits on the attacker and observer.
-    Grounded hits and refused falling hits emit none, against mobs and players.
+    Only the attacker predicts crit particles against a player when PvP is disabled.
+    Grounded hits and refused hits on invulnerable mobs emit none.
     """
     x, y, z = map(math.floor, pos_of(host))
     target = [x + 2.5, y, z + 0.5]
@@ -11459,10 +11460,12 @@ def check_critical_hits(host, guest, out):
                         f'{case}: unexpected damage: {seen[case]}'
                     assert all(n == int(hit == 'critical') for n in sounds.values()), \
                         f'{case}: the server did not recognize the expected crit: {seen[case]}'
-        wrong = {case: result for case, result in seen.items()
-                 if any((n <= 0 if case.endswith('-critical') else n != 0)
-                        for n in result['particles'].values())}
-        assert not wrong, f'critical-hit particles: {wrong}'
+                    # RemotePlayer.hurtClient predicts a hit before the server checks PvP.
+                    predicted = kind == 'player' and hit == 'refused'
+                    for side in ('own crit', 'other crit'):
+                        expect = hit == 'critical' or (predicted and side == 'own crit')
+                        assert (particles[side] > 0 if expect else particles[side] == 0), \
+                            f'{case}: unexpected {side} particles: {seen[case]}'
         return seen
     finally:
         host('command', command=f'kill @e[tag={tag}]')
