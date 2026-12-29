@@ -3749,12 +3749,7 @@ impl Audio {
     }
     /// Removal belongs to the old object even if its numeric id is immediately reused.
     pub fn remove_sound_entity(&mut self, id: u32) {
-        for entity in self
-            .engine
-            .bound_entities()
-            .into_iter()
-            .filter(|e| e.id == id)
-        {
+        for entity in self.engine.bound_entity_refs().filter(|e| e.id == id) {
             let mut state = entity.state();
             state.removed = true;
             entity.update(state);

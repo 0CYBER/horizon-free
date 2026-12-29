@@ -1128,6 +1128,9 @@ pub struct SoundEngine {
     pub loaded: bool,
     tick_count: i32,
     instances: FxHashMap<InstanceId, SoundInstance>,
+    /// Bound instances and those exposed by instance_mut, which can gain or
+    /// lose a binding. Only the instance map owns the targets and defines their lifetime.
+    binding_candidates: FxHashSet<InstanceId>,
     /// Instances their owner still refers to.
     retained: FxHashSet<InstanceId>,
     next_instance: InstanceId,
@@ -1186,6 +1189,7 @@ impl SoundEngine {
             loaded: true,
             tick_count: 0,
             instances: FxHashMap::default(),
+            binding_candidates: FxHashSet::default(),
             retained: FxHashSet::default(),
             next_instance: 1,
             instance_to_channel: Vec::new(),
@@ -1247,6 +1251,9 @@ impl SoundEngine {
     pub fn add(&mut self, instance: SoundInstance, retain: bool) -> InstanceId {
         let id = self.next_instance;
         self.next_instance += 1;
+        if instance.bound_entity.is_some() {
+            self.binding_candidates.insert(id);
+        }
         self.instances.insert(id, instance);
         if retain {
             self.retained.insert(id);
@@ -1268,6 +1275,7 @@ impl SoundEngine {
     fn collect(&mut self, id: InstanceId) {
         if !self.referenced(id) {
             self.instances.remove(&id);
+            self.binding_candidates.remove(&id);
         }
     }
     /// Table sizes, for soak tests watching what the engine holds.
@@ -1296,7 +1304,9 @@ impl SoundEngine {
         self.instances.get(&id)
     }
     pub fn instance_mut(&mut self, id: InstanceId) -> Option<&mut SoundInstance> {
-        self.instances.get_mut(&id)
+        let instance = self.instances.get_mut(&id)?;
+        self.binding_candidates.insert(id);
+        Some(instance)
     }
     pub fn tick_count(&self) -> i32 {
         self.tick_count
@@ -1394,10 +1404,12 @@ impl SoundEngine {
     }
     /// Live object references used by entity-bound instances, including queued ones.
     pub fn bound_entities(&self) -> Vec<SoundEntity> {
-        self.instances
-            .values()
-            .filter_map(|s| s.bound_entity.clone())
-            .collect()
+        self.bound_entity_refs().cloned().collect()
+    }
+    pub(crate) fn bound_entity_refs(&self) -> impl Iterator<Item = &SoundEntity> {
+        self.binding_candidates
+            .iter()
+            .filter_map(|id| self.instances[id].bound_entity.as_ref())
     }
     /// `stop(SoundInstance)`.
     pub fn stop(&mut self, id: InstanceId, backend: &mut impl Backend) {
@@ -2544,6 +2556,43 @@ mod entity_bound_tests {
             entity,
         )
     }
+    #[test]
+    fn removal_reaches_each_binding_and_reload_keeps_only_retained_targets() {
+        let root = horizon_assets::resource_source::ResourceSource::indexed(Default::default());
+        let mut audio = crate::audio::Audio::silent(&root);
+        audio.engine.loaded = true;
+        let a = SoundEntity::new(7, [1.0; 3], false);
+        let b = SoundEntity::new(7, [2.0; 3], false);
+        let other = SoundEntity::new(8, [3.0; 3], false);
+        let retained = audio.engine.add(instance(a.clone()), true);
+        let delayed = audio.engine.add(instance(b.clone()), false);
+        audio.engine.play_delayed(delayed, 10);
+        let queued = audio.engine.add(instance(other.clone()), false);
+        audio.engine.queue_ticking(queued);
+        assert_eq!(audio.engine.bound_entities().len(), 3);
+        audio.remove_sound_entity(7);
+        assert!(a.state().removed && b.state().removed);
+        assert!(!other.state().removed);
+
+        audio.reload_with(&root, SoundRegistry::default());
+        let remaining = audio.engine.bound_entities();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].state().position, [1.0; 3]);
+        audio.engine.release(retained);
+        assert!(audio.engine.bound_entities().is_empty());
+    }
+
+    #[test]
+    fn replacing_an_instance_observes_its_current_binding() {
+        let mut engine = SoundEngine::new(SoundRegistry::default());
+        let ui = || SoundInstance::for_ui("example:click", 1.0, 1.0, LegacyRandom::new(1));
+        let id = engine.add(ui(), true);
+        *engine.instance_mut(id).unwrap() = instance(SoundEntity::new(7, [0.0; 3], false));
+        assert_eq!(engine.bound_entities()[0].id, 7);
+        *engine.instance_mut(id).unwrap() = ui();
+        assert!(engine.bound_entities().is_empty());
+    }
+
     #[test]
     fn an_entity_bound_sound_tracks_float_positions_and_stops_before_the_removed_position() {
         let entity = SoundEntity::new(7, [0.123456789, 64.123456789, -3.123456789], false);
