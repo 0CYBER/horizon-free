@@ -90,25 +90,31 @@ fn the_check_reads_the_status_there() {
     let server = root.join("srv");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&server).unwrap();
+    // Written by a child process: a parallel test's fork can inherit our writable descriptor
+    // until exec and leave the new script busy.
+    let script = |path: &std::path::Path, body: &str| {
+        assert!(std::process::Command::new("sh")
+            .args(["-c", r#"printf %s "$1" > "$2""#, "write-script", body])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success());
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
     // ssh: the last argument is the remote line.
     let ssh = root.join("ssh");
-    std::fs::write(
+    script(
         &ssh,
-        format!(
+        &format!(
             "#!/bin/sh\nfor a; do line=$a; done\nPATH={}:/usr/bin:/bin; export PATH\nexec sh -c \"$line\"\n",
             bin.display()
         ),
-    )
-    .unwrap();
+    );
     let program = bin.join("horizon-server");
-    std::fs::write(
+    script(
         &program,
         "#!/bin/sh\necho '{\"phase\":\"running\",\"sample\":{\"game\":{\"players\":[{\"name\":\"Alex\"}],\"max_players\":20}}}'\n",
-    )
-    .unwrap();
-    for f in [&ssh, &program] {
-        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let dir = server.to_string_lossy();
     let err = check_with(&ssh, "box", &dir).unwrap_err();
     assert!(err.contains("There's no server in"), "{err}");
