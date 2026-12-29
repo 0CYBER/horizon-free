@@ -3,7 +3,7 @@ name: Prepare Minecraft 26.4.1 facts for Windows 7
 on:
   push:
     branches:
-      - Dev-ChatGPT
+      - main
   workflow_dispatch:
 
 permissions:
@@ -213,6 +213,7 @@ jobs:
             'if ($LASTEXITCODE -ne 0) { throw "resource check failed: $LASTEXITCODE" }'
           )
           $guide | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'ASSEMBLE-WINDOWS7.txt') -Encoding utf8
+          Copy-Item -LiteralPath $versionJson -Destination (Join-Path $env:GITHUB_WORKSPACE '26.4.1-official.json') -Force
 
       - name: Upload the facts archive and assembly instructions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -222,5 +223,6 @@ jobs:
             horizon-facts-26.4.1.zip
             SHA256SUMS.txt
             ASSEMBLE-WINDOWS7.txt
+            26.4.1-official.json
           if-no-files-found: error
           retention-days: 30
