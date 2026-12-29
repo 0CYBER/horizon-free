@@ -164,3 +164,27 @@ A mod reads and writes only its own settings: another mod's id, or a key its own
 The settings folder is settings only, not bulk storage: ordinary files there are read as setting keys and
 subfolders or unsafe entries still warn during snapshots. Use the bulk services above instead; their files are
 not included in settings snapshots.
+
+### Find a missing setting
+
+Select your mod in **Options > Mods**. Its details show which definition the game skipped and why, even
+when no setting made it onto the Config page. These messages count toward the first 16 loading warnings
+for this mod. The game log also records the mod ID, the warning key and its arguments. The rest of the mod
+can still load. Handle the `Result` from `register_setting` if your mod needs to respond to the error.
+
+`cargo horizon-mod check` doesn't run `Hooks::register`. To catch invalid bounds, steps or defaults
+before launching the game, use the same definition in your registration code and a Rust test.
+
+```rust
+fn speed() -> mod_api::SettingSpec {
+    mod_api::SettingSpec::range("speed", "example.speed", 0.0, 1.0, 0.1, 0.5)
+}
+
+#[test]
+fn speed_has_valid_bounds() {
+    speed().check().unwrap();
+}
+```
+
+`SettingSpec::check` validates one definition. The registrar also checks for duplicate keys and
+conflicts between a setting and a group, such as `render` and `render.fog`.

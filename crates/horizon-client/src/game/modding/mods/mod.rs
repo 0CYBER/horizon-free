@@ -1825,6 +1825,25 @@ fn live_switch_of(
     }
 }
 
+/// The built-in version of a mod replaces its package row. Keep warnings for
+/// that id, including dependency notices already added before a page refresh.
+pub(super) fn list_package_info(
+    info: &mut BTreeMap<String, mod_list::ModInfo>,
+    manifest: &horizon_mod_package::Manifest,
+    icon: Option<&horizon_mod_package::icon::Icon>,
+) {
+    let id = &manifest.id;
+    let mut row = mod_list::ModInfo::of(manifest, icon);
+    row.warnings = match info.get_mut(id) {
+        Some(previous) => std::mem::take(&mut previous.warnings),
+        None => mod_api::__private::registration_warnings(id)
+            .into_iter()
+            .map(|w| (w.key().to_owned(), w.args().to_vec()))
+            .collect(),
+    };
+    info.insert(id.clone(), row);
+}
+
 /// Lists the native mods installed in `dir` but not compiled into this executable, each with a
 /// row saying so.
 pub(super) fn not_built(
@@ -2001,10 +2020,7 @@ impl Game<'_> {
                     &mut content_ids,
                     &mut live_ids,
                 );
-                info.insert(
-                    m.id.clone(),
-                    mod_list::ModInfo::of(m, package.icon.as_ref()),
-                );
+                list_package_info(&mut info, m, package.icon.as_ref());
                 Installed {
                     id: m.id.clone(),
                     title: format!("{} {}", m.name, m.version),
@@ -2015,12 +2031,6 @@ impl Game<'_> {
                 }
             })
             .collect();
-        for (id, info) in &mut info {
-            info.warnings = mod_api::__private::registration_warnings(id)
-                .into_iter()
-                .map(|w| (w.key().to_owned(), w.args().to_vec()))
-                .collect();
-        }
         self.settings.mods.info = info;
         (self.mods.content_ids, self.mods.live_ids) = (content_ids, live_ids);
         if self.mods.applied.is_none() {
@@ -3744,6 +3754,50 @@ mod tests {
         );
         assert!(mods.is_on(0));
         assert!(mods.info.values().all(|i| i.icon.as_deref() == Some(ICON)));
+    }
+
+    #[test]
+    fn a_rejected_setting_is_visible_on_its_native_mods_page() {
+        use mod_api::{Hooks, Registrar, SettingSpec};
+
+        struct Settings;
+        #[mod_api::__subscriptions]
+        impl Hooks for Settings {
+            fn register(&self, r: &mut dyn Registrar, cx: &RegistrationContext) {
+                let _ = r.register_setting(SettingSpec::range(
+                    "speed",
+                    "sample.speed",
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.5,
+                ));
+                r.register_setting(SettingSpec::toggle("on", "sample.on", true))
+                    .unwrap();
+                cx.warn("sample.optional", &["other"]);
+            }
+        }
+        let entries = [ModEntry::new("machine_sample", Box::new(Settings))];
+        mod_platform::__private::part_tests::install_parts_fixture(&entries).unwrap();
+        let f = Fixture::new("setting-warning");
+        hmod(&f.0, "machine_sample");
+        let runtime = f.runtime();
+        let mut mods = mod_list::ModList::default();
+        crate::game::startup_menu::list_menu_mods(&mut mods, &f.0, &runtime);
+
+        assert!(mods.is_on(0));
+        assert!(mod_api::__private::setting("machine_sample", "speed").is_none());
+        assert!(mod_api::__private::setting("machine_sample", "on").is_some());
+        assert_eq!(
+            mods.info["machine_sample"].warnings,
+            [
+                (
+                    "horizon.mods.warning.setting.step".into(),
+                    vec!["speed".into()]
+                ),
+                ("sample.optional".into(), vec!["other".into()]),
+            ]
+        );
     }
 
     #[test]

@@ -48,6 +48,31 @@ pub mod tests {
     }
 
     #[test]
+    fn a_setting_key_conflict_names_both_keys_on_the_owners_page() {
+        struct Settings;
+        impl Hooks for Settings {
+            fn subscribed(&self) -> &'static [Option<HookId>] {
+                &[]
+            }
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let toggle = |key| SettingSpec::toggle(key, "test.label", true);
+                r.register_setting(toggle("fog")).unwrap();
+                let _ = r.register_setting(toggle("fog.enabled"));
+            }
+        }
+        let mods = [ModEntry::new("weather", Box::new(Settings))];
+        crate::__private::install_parts(&mods, &crate::parts::tests::rule_schema(), |_| false)
+            .unwrap();
+        assert_eq!(
+            crate::__private::registration_warnings("weather"),
+            [LoadingMessage::new(
+                "horizon.mods.warning.setting.conflict",
+                &["fog.enabled", "fog"]
+            )]
+        );
+    }
+
+    #[test]
     pub(crate) fn nested_setting_keys_refuse_a_leaf_prefix_collision() {
         let mut registrar = super::PartRegistrar::new("first");
         let toggle = |key: &str| SettingSpec::toggle(key, "first.label", true);
@@ -344,18 +369,71 @@ pub mod tests {
     }
 }
 
+/// A mod may discard the registration error. Keep the key and reason for its
+/// Mods page without publishing the player's value or the mod's default text.
+fn invalid_setting(
+    spec: &crate::SettingSpec,
+    error: &crate::SettingError,
+) -> crate::LoadingMessage {
+    use crate::{LoadingMessage, SettingError, SettingKind};
+    let message = match error {
+        SettingError::InvalidKey(_) => {
+            let key: String = spec
+                .key
+                .chars()
+                .take(crate::SETTING_KEY_MAX + 1)
+                .flat_map(char::escape_debug)
+                .collect();
+            return LoadingMessage::new(
+                "horizon.mods.warning.setting.key",
+                &[&key, &crate::SETTING_KEY_MAX.to_string()],
+            );
+        }
+        SettingError::EmptyLabel => "horizon.mods.warning.setting.label",
+        SettingError::InvalidChoice => "horizon.mods.warning.setting.choice",
+        SettingError::EmptyRange => "horizon.mods.warning.setting.range",
+        SettingError::InvalidStep => "horizon.mods.warning.setting.step",
+        SettingError::DefaultOutOfRange
+            if matches!(
+                &spec.kind,
+                SettingKind::TextLine { .. } | SettingKind::TextList { .. }
+            ) =>
+        {
+            return LoadingMessage::new(
+                "horizon.mods.warning.setting.text",
+                &[
+                    &spec.key,
+                    &crate::SETTING_TEXT_MAX.to_string(),
+                    &crate::SETTING_LIST_MAX.to_string(),
+                ],
+            );
+        }
+        SettingError::DefaultOutOfRange => "horizon.mods.warning.setting.default",
+        SettingError::ColorAlpha => "horizon.mods.warning.setting.color",
+        _ => "horizon.mods.warning.setting.invalid",
+    };
+    LoadingMessage::new(message, &[&spec.key])
+}
+
 impl SettingsRegistrar for PartRegistrar {
     fn register_setting(&mut self, setting: crate::SettingSpec) -> Result<(), crate::SettingError> {
-        setting.check()?;
+        if let Err(error) = setting.check() {
+            self.registration_warning(invalid_setting(&setting, &error));
+            return Err(error);
+        }
         if self
             .parts
             .settings
             .iter()
             .any(|(owner, prior)| *owner == self.mod_id && prior.key == setting.key)
         {
+            self.registration_warning(crate::LoadingMessage::new(
+                "horizon.mods.warning.setting.duplicate",
+                &[&setting.key],
+            ));
             return Err(crate::SettingError::Duplicate(setting.key));
         }
-        let collision = self.parts.settings.iter().any(|(owner, prior)| {
+        let collision = self.parts.settings.iter().find(|(owner, prior)| {
             if *owner != self.mod_id {
                 return false;
             }
@@ -368,7 +446,11 @@ impl SettingsRegistrar for PartRegistrar {
                     .strip_prefix(prior_key)
                     .is_some_and(|rest| rest.starts_with('.'))
         });
-        if collision {
+        if let Some((_, prior)) = collision {
+            self.registration_warning(crate::LoadingMessage::new(
+                "horizon.mods.warning.setting.conflict",
+                &[&setting.key, &prior.key],
+            ));
             return Err(crate::SettingError::InvalidKey(setting.key));
         }
         self.parts.settings.push((self.mod_id, setting));
