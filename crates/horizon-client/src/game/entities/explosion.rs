@@ -205,6 +205,9 @@ static RAY_STEPS: LazyLock<Vec<[f64; 3]>> = LazyLock::new(|| {
     steps
 });
 
+#[path = "explosion/power_four.rs"]
+mod power_four;
+
 /// What a blast's rays learnt of the cells around its centre, which thousands of their steps
 /// share. A cell outside the grid (a blast far larger than TNT's) is asked and put each time.
 struct RayGrid {
@@ -1155,6 +1158,59 @@ impl Game<'_> {
             && settings.calculator.is_none()
             && matches!(settings.source_calculator, SourceCalculator::Default);
         let hooked = mod_api::__private::has_scoped_hook(mod_api::HookId::ExplosionResistance);
+        // With no calculator or resistance overrides every cost is
+        // nonnegative, so a power-four walk has a strict spatial bound.
+        if radius == 4.0
+            && repeats
+            && !hooked
+            && rules.cap.is_none()
+            && resists.is_none()
+            && !portal_proof
+            && center.iter().all(|c| c.abs() < 1.0e9)
+        {
+            let base = center.map(floor_i32_in_range);
+            let lo = base.map(|v| v - 7);
+            let hi = base.map(|v| v + 7);
+            let facts = self.res.facts();
+            if lo[1] >= min_y
+                && hi[1] < max_y
+                && lo[0] >= -30_000_000
+                && hi[0] < 30_000_000
+                && lo[2] >= -30_000_000
+                && hi[2] < 30_000_000
+            {
+                // Each blast consults the current palettes. In mixed sections
+                // ask the original calculator once per cell, as RayGrid does.
+                let air = facts.get(facts.air).fluid == Fluid::None
+                    && !self.world.may_hold(lo, hi, |s| s != facts.air);
+                let added = if air {
+                    power_four::walk::<true, _>(
+                        &mut self.world.random,
+                        center,
+                        lo,
+                        |r| r.next_float(),
+                        |_, _| 0.0,
+                    )
+                } else {
+                    power_four::walk::<false, _>(
+                        self,
+                        center,
+                        lo,
+                        |g| g.world.random.next_float(),
+                        |g, pos| {
+                            let (resistance, spared) =
+                                g.cell_explosion_resistance(pos, &rules, explosion, None);
+                            debug_assert!(!spared);
+                            resistance.map_or(0.0, |r| (r + 0.3) * 0.3)
+                        },
+                    )
+                };
+                return java_hash_map::put_order(added)
+                    .into_iter()
+                    .map(|k| k.0)
+                    .collect();
+            }
+        }
         let mut grid = RayGrid::new(center, radius);
         // A ray stops at its first position outside the level, so each one it floors is the
         // centre or a step from inside the level: in `floor_i32_in_range`'s range if the
@@ -3256,6 +3312,15 @@ mod tests {
             ([0.5, 64.0, 0.2], 4.0, None, false),
             (middle, 40.0, None, false),
             ([-3.0, 64.0, -2.0], 4.0, None, false),
+            // In air, with a ray exactly on a face or one ulp away.
+            ([0.0, 192.0, -0.5], 4.0, None, false),
+            ([0.0_f64.next_down(), 192.0, -0.5], 4.0, None, false),
+            (
+                [29_999_992.999_999_99, 197.5, -29_999_993.0],
+                4.0,
+                None,
+                false,
+            ),
             ([8.3, -63.0, 7.9], 4.0, None, false),
             ([8.0, 319.5, 8.0], 4.0, None, false),
             ([29_999_999.0, 64.0, -30_000_000.0], 4.0, None, false),
@@ -3266,6 +3331,7 @@ mod tests {
             game.world.random.set_seed(7);
             let expected =
                 exploded_positions_stepwise(&mut game, center, radius, resists, portal_proof);
+            let expected_state = game.world.random.state();
             game.world.random.set_seed(7);
             let start = ExplosionStart::from(mod_api::__private::built::ExplosionStart {
                 dimension: "minecraft:overworld",
@@ -3283,6 +3349,7 @@ mod tests {
                 assert!(expected.len() > 20, "{center:?}: {}", expected.len());
             }
             assert_eq!(got, expected, "radius {radius}, {resists:?}");
+            assert_eq!(game.world.random.state(), expected_state, "{center:?}");
         }
     }
 
