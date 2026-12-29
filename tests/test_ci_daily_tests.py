@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.environment import workflow_bash
+from tests.environment import patched_environment, workflow_bash
 from tools.ci import daily_each
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,7 +86,7 @@ class DailyTestsWorkflowTests(unittest.TestCase):
         # A testbox runs any command, those that need the daily tests too. Not even a comment there names the variable.
         self.assertNotIn(name, (workflows / "testbox.yml").read_text(encoding="utf-8"))
         self.assertNotIn(name, self.text)
-        with mock.patch.dict("os.environ", {name: "1"}), \
+        with patched_environment({name: "1"}), \
                 mock.patch.object(daily_each.subprocess, "run") as run:
             run.return_value.returncode = 1
             daily_each.build("horizon-client", "unused")

@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from tests.environment import patched_environment
 from tools import check_changed
 from tools.ci.test_scope import NOT_READS, READERS, SCANNED, Workspace, cargo_metadata, flags, reads, under
 
@@ -82,7 +83,7 @@ class CheckChangedTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cargo"), "needs cargo metadata")
     def test_check_changed_finds_untracked_files_from_a_sibling_crate(self):
         env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
-        with TemporaryDirectory() as directory, mock.patch.dict(os.environ, env, clear=True):
+        with TemporaryDirectory() as directory, patched_environment(env, clear=True):
             root = Path(directory)
             (root / "Cargo.toml").write_text(
                 '[workspace]\nresolver = "2"\nmembers = ["crates/changed", "crates/sibling"]\n',

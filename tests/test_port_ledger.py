@@ -17,6 +17,7 @@ try:
     from .test_class_index import Pool
 except ImportError:  # unittest discover -s tests imports this module at top level
     from test_class_index import Pool
+from tests.environment import patched_environment
 from tools import port_ledger
 
 SCRIPT = Path(port_ledger.__file__).resolve()
@@ -24,9 +25,7 @@ SCRIPT = Path(port_ledger.__file__).resolve()
 
 def setUpModule():
     """The builds here keep what they parse in their own output folder, whatever the caller's environment says."""
-    environment = mock.patch.dict(os.environ)
-    environment.start()
-    unittest.addModuleCleanup(environment.stop)
+    unittest.enterModuleContext(patched_environment())
     os.environ.pop("PORT_LEDGER_PARSED", None)
 
 

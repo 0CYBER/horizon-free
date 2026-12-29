@@ -9,8 +9,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
+from tests.environment import patched_environment
 from tests.symlinks import symlink_or_skip
 from tools.server_bench import drain, engine_memory, horizon_server_env, parse_args, spread, spread_points, worker_utilization
 from tools.server_bench import (DONE, PERF, PUMPKIN_READY, RUN_RECORD, TICK_AVERAGE, TICK_PERCENTILES, finish_profile,
@@ -78,12 +78,12 @@ class ServerBenchLogTests(unittest.TestCase):
 class ServerBenchTickReportTests(unittest.TestCase):
     def test_regions_on_overrides_inherited_switches_that_disable_regions(self):
         switches = ('HORIZON_REGIONS', 'HORIZON_PARALLEL_TICK', 'HORIZON_REGION_THREADS')
-        with patch.dict('os.environ', dict.fromkeys(switches, '0')):
+        with patched_environment(dict.fromkeys(switches, '0')):
             env = horizon_server_env(regions_on=True, region_profile=False)
         self.assertEqual([env[key] for key in switches], ['1', '1', '1'])
 
     def test_regions_off_disables_regions_and_preserves_parallel_tick(self):
-        with patch.dict('os.environ', {'HORIZON_REGIONS': 'true', 'HORIZON_PARALLEL_TICK': 'auto'}):
+        with patched_environment({'HORIZON_REGIONS': 'true', 'HORIZON_PARALLEL_TICK': 'auto'}):
             env = horizon_server_env(regions_on=False, region_profile=False)
         self.assertEqual(env['HORIZON_REGIONS'], '0')
         self.assertEqual(env['HORIZON_PARALLEL_TICK'], 'auto')

@@ -6,12 +6,12 @@ import hashlib
 import http.client
 import io
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.environment import patched_environment
 from tools.ci import recording
 
 COUNTS = b"counts of the game " * 1000
@@ -124,7 +124,7 @@ class RecordingTests(unittest.TestCase):
             with self.subTest(problem=problem):
                 outputs.write_text("", encoding="utf-8")
                 with mock.patch.object(recording, "fetch", return_value=problem), \
-                        mock.patch.dict(os.environ, GITHUB_OUTPUT=str(outputs)), \
+                        patched_environment(GITHUB_OUTPUT=str(outputs)), \
                         mock.patch("sys.argv", ["recording.py", "fetch", "linux", str(self.out)]), \
                         contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(recording.main(), 0)

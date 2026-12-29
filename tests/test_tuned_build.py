@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.environment import patched_environment
 from tools import tuned_build
 
 
@@ -40,7 +41,7 @@ class TunedBuildTests(unittest.TestCase):
              patch.object(tuned_build.lab, "cargo_target", return_value=self.folder), \
              patch.object(tuned_build, "play_server"), patch.object(tuned_build, "play_game"), \
              patch.object(tuned_build.sys, "argv", ["tuned_build.py"]), \
-             patch.dict(tuned_build.os.environ, RUSTFLAGS="-Ctarget-feature=+crt-static"):
+             patched_environment(RUSTFLAGS="-Ctarget-feature=+crt-static"):
             tuned_build.os.environ.pop("CARGO_ENCODED_RUSTFLAGS", None)
             tuned_build.main()
             tuned_build.main()

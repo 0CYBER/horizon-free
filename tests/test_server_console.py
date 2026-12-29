@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.environment import patched_environment
 from tools import test_dedicated_server_parity as dedicated
 from tools import test_locator_bar_parity as locator
 from tools.test_dedicated_server_parity import Server, game_time
@@ -80,7 +81,7 @@ class FlatWorld(unittest.TestCase):
 
     def test_busy_template_falls_back_to_a_private_world(self):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
-                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
+                patched_environment(PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
                 patch.object(locator, 'TEMPLATE_WAIT_SECONDS', 0), patch.object(locator, '_generate_world', self.generate):
             template = locator.template_dir()
             build = Path(root) / 'private'
@@ -98,7 +99,7 @@ class FlatWorld(unittest.TestCase):
 
     def test_only_the_pristine_world_is_shared_and_only_within_one_run(self):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
-                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''):
+                patched_environment(PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''):
             def copy(name):
                 return locator.generate_world(['java'], Path(root) / name, share=True) / 'level.dat'
 
@@ -115,7 +116,7 @@ class FlatWorld(unittest.TestCase):
 
     def test_chunk_write_variants_do_not_replace_each_other(self):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
-                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
+                patched_environment(PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
                 patch.object(locator, '_generate_world', self.generate):
             def copy(name):
                 world = locator.generate_world(['java'], Path(root) / name, share=True)

@@ -1,13 +1,13 @@
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.environment import patched_environment
 from tools.ci import nightly_mod_list as gate
 
 
@@ -45,7 +45,7 @@ class SignedListTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             index, output, summary = [Path(tmp) / name for name in ("sdk.json", "output", "summary")]
             index.write_bytes(INDEX)
-            with (patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)),
+            with (patched_environment(GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)),
                   patch.object(gate.time, "monotonic", lambda: now),
                   patch.object(gate.time, "sleep", advance),
                   patch.object(gate.subprocess, "run", command)):
