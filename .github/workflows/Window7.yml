@@ -2,7 +2,7 @@ name: Windows 7 build
 
 on:
   push:
-    branches: [Dev]
+    branches: [Dev, Dev-ChatGPT]
   workflow_dispatch:
 
 jobs:
@@ -43,13 +43,25 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $link = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\link.exe" | Select-Object -First 1
           $dumpbin = Join-Path (Split-Path $link) dumpbin.exe
-          # Windows 7 has no combase.dll; forward this function to ole32.dll.
-          "LIBRARY combase`nEXPORTS`n    CoTaskMemFree=ole32.CoTaskMemFree" | Set-Content combase.def
-          & $link /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll
-          if ($LASTEXITCODE) { throw 'combase.dll failed' }
+          # Windows 7 has no combase.dll. Forward CoTaskMemFree to ole32 and
+          # provide the Windows 8+ CoIncrementMTAUsage behavior with a persistent MTA thread.
+          "LIBRARY combase\`nEXPORTS\`n    CoTaskMemFree=ole32.CoTaskMemFree\`n    CoIncrementMTAUsage" | Set-Content -Encoding ascii combase.def
+          $cl = Join-Path (Split-Path $link) cl.exe
+          & $cl /nologo /O2 /MT /W4 /c /Fo:dist\combase.obj tools\windows7\combase.c
+          if ($LASTEXITCODE) { throw 'combase.c compilation failed' }
+          & $link /DLL /NOENTRY /MACHINE:X64 /DEF:combase.def /OUT:dist\combase.dll dist\combase.obj kernel32.lib ole32.lib
+          if ($LASTEXITCODE) { throw 'combase.dll link failed' }
+          & $dumpbin /exports dist\combase.dll | Set-Content dist\combase-exports.txt
+          if (-not (Select-String -Path dist\combase-exports.txt -Pattern 'CoIncrementMTAUsage')) { throw 'combase.dll is missing CoIncrementMTAUsage export' }
+
           & $dumpbin /imports dist\horizon-client.exe | Set-Content dist/imports.txt
-          $newer = 'CpuSet|GetCurrentThreadStackLimits|CoIncrementMTAUsage|RoGetActivationFactory|api-ms-win-|GetSystemTimePreciseAsFileTime|WaitOnAddress|ProcessPrng'
-          Select-String -Path dist/imports.txt -Pattern $newer | ForEach-Object { Write-Output "::warning::Not on Windows 7: $($_.Line.Trim())" }
+          # These are absent on Windows 7 and must not remain as static imports.
+          $unsupported = 'CpuSet|GetCurrentThreadStackLimits|RoGetActivationFactory|api-ms-win-|GetSystemTimePreciseAsFileTime|WaitOnAddress|ProcessPrng'
+          $bad = Select-String -Path dist/imports.txt -Pattern $unsupported
+          if ($bad) {
+            $bad | ForEach-Object { Write-Output "::error::Not available on Windows 7: $($_.Line.Trim())" }
+            throw 'The executable still has Windows 7-incompatible static imports'
+          }
 
       - uses: actions/upload-artifact@v4
         with:

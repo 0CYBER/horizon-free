@@ -43,6 +43,100 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+
+/// Windows 7 compatibility for Windows 8+ CPU-set APIs.
+///
+/// These APIs are resolved at runtime. On Windows 7 they are absent, so the
+/// scheduler falls back to the ordinary processor count and does not reserve
+/// a dedicated server core.
+#[cfg(windows)]
+pub(crate) mod win7_compat {
+    use core::ffi::c_void;
+    use std::sync::OnceLock;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(module_name: *const u8) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, procedure_name: *const u8) -> *mut c_void;
+    }
+
+    unsafe fn resolve<T: Copy>(name: &'static [u8]) -> Option<T> {
+        // kernel32 is already loaded in every Windows process.
+        let module = unsafe { GetModuleHandleA(b"kernel32.dll\0".as_ptr()) };
+        if module.is_null() {
+            return None;
+        }
+        let address = unsafe { GetProcAddress(module, name.as_ptr()) };
+        if address.is_null() {
+            return None;
+        }
+        // All resolved values below are Windows function pointers, which have
+        // the same pointer representation as the FARPROC returned by GetProcAddress.
+        Some(unsafe { core::mem::transmute_copy(&address) })
+    }
+
+    pub(crate) type GetSystemCpuSetInformationFn = unsafe extern "system" fn(
+        *mut c_void, u32, *mut u32, *mut c_void, u32
+    ) -> i32;
+    pub(crate) type GetProcessDefaultCpuSetsFn =
+        unsafe extern "system" fn(*mut c_void, *mut u32, u32, *mut u32) -> i32;
+    pub(crate) type GetThreadSelectedCpuSetsFn =
+        unsafe extern "system" fn(*mut c_void, *mut u32, u32, *mut u32) -> i32;
+    pub(crate) type SetThreadSelectedCpuSetsFn =
+        unsafe extern "system" fn(*mut c_void, *const u32, u32) -> i32;
+
+    pub(crate) fn get_system_cpu_set_information() -> Option<GetSystemCpuSetInformationFn> {
+        static FUNCTION: OnceLock<Option<GetSystemCpuSetInformationFn>> = OnceLock::new();
+        *FUNCTION.get_or_init(|| unsafe { resolve(b"GetSystemCpuSetInformation\0") })
+    }
+
+    pub(crate) fn get_process_default_cpu_sets() -> Option<GetProcessDefaultCpuSetsFn> {
+        static FUNCTION: OnceLock<Option<GetProcessDefaultCpuSetsFn>> = OnceLock::new();
+        *FUNCTION.get_or_init(|| unsafe { resolve(b"GetProcessDefaultCpuSets\0") })
+    }
+
+    pub(crate) fn get_thread_selected_cpu_sets() -> Option<GetThreadSelectedCpuSetsFn> {
+        static FUNCTION: OnceLock<Option<GetThreadSelectedCpuSetsFn>> = OnceLock::new();
+        *FUNCTION.get_or_init(|| unsafe { resolve(b"GetThreadSelectedCpuSets\0") })
+    }
+
+    pub(crate) fn set_thread_selected_cpu_sets() -> Option<SetThreadSelectedCpuSetsFn> {
+        static FUNCTION: OnceLock<Option<SetThreadSelectedCpuSetsFn>> = OnceLock::new();
+        *FUNCTION.get_or_init(|| unsafe { resolve(b"SetThreadSelectedCpuSets\0") })
+    }
+
+    // GetCurrentThreadStackLimits was added in Windows 8. A few transitive
+    // libraries import it directly. Supply the expected IAT symbol locally
+    // on x64, using the TEB fields read by the Windows implementation:
+    // DeallocationStack and NT_TIB.StackBase.
+    #[cfg(target_arch = "x86_64")]
+    unsafe extern "system" fn get_current_thread_stack_limits_win7(
+        low_limit: *mut usize,
+        high_limit: *mut usize,
+    ) {
+        let teb: *const u8;
+        unsafe {
+            core::arch::asm!(
+                "mov {}, gs:[0x30]",
+                out(reg) teb,
+                options(nostack, readonly, preserves_flags),
+            );
+            if !low_limit.is_null() {
+                low_limit.write(teb.add(0x1478).cast::<usize>().read_unaligned());
+            }
+            if !high_limit.is_null() {
+                high_limit.write(teb.add(0x08).cast::<usize>().read_unaligned());
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[unsafe(no_mangle)]
+    pub static __imp_GetCurrentThreadStackLimits:
+        unsafe extern "system" fn(*mut usize, *mut usize) =
+        get_current_thread_stack_limits_win7;
+}
+
 /// The worker threads the machine offers this process: `available_parallelism`'s
 /// answer (its share of the cores — CPU affinity, a container's quota), resolved
 /// once, since it doesn't change under a run and asking again on a later path
@@ -199,13 +293,15 @@ fn performance_cores() -> Option<usize> {
 #[cfg(windows)]
 fn performance_cores() -> Option<usize> {
     use windows_sys::Win32::System::SystemInformation::{
-        CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+        CpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
     };
 
+    let get_system_cpu_set_information =
+        win7_compat::get_system_cpu_set_information()?;
     let mut length = 0u32;
     // SAFETY: probing the required buffer size with a null pointer is documented.
     unsafe {
-        GetSystemCpuSetInformation(
+        get_system_cpu_set_information(
             std::ptr::null_mut(),
             0,
             &mut length,
@@ -220,7 +316,7 @@ fn performance_cores() -> Option<usize> {
     let mut buf = vec![0u8; length as usize];
     // SAFETY: `buf` has `length` bytes; `length` receives the bytes written.
     let ok = unsafe {
-        GetSystemCpuSetInformation(
+        get_system_cpu_set_information(
             buf.as_mut_ptr().cast(),
             length,
             &mut length,

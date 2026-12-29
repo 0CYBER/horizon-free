@@ -647,12 +647,11 @@ mod os {
     use super::{Core, Plan};
     use std::sync::Mutex;
     use windows_sys::Win32::System::SystemInformation::{
-        CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+        CpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
     };
     use windows_sys::Win32::System::Threading::{
         GetActiveProcessorGroupCount, GetCurrentProcess, GetCurrentThread, GetProcessAffinityMask,
-        GetProcessDefaultCpuSets, GetThreadGroupAffinity, GetThreadSelectedCpuSets,
-        SetThreadSelectedCpuSets,
+        GetThreadGroupAffinity,
     };
 
     /// Logical processor index → CPU set id, for the machine's one processor group.
@@ -676,13 +675,21 @@ mod os {
     pub fn topology() -> Option<(Vec<Core>, Vec<usize>)> {
         // SAFETY: plain calls; the out pointers are live locals, the buffer is as long as said,
         // and each record is read within the length the system returned, by its own size.
+        let get_process_default_cpu_sets =
+            crate::win7_compat::get_process_default_cpu_sets()?;
+        let get_system_cpu_set_information =
+            crate::win7_compat::get_system_cpu_set_information()?;
         unsafe {
             if GetActiveProcessorGroupCount() != 1 {
                 return None;
             }
             let mut count = 0;
-            if GetProcessDefaultCpuSets(GetCurrentProcess(), std::ptr::null_mut(), 0, &mut count)
-                == 0
+            if get_process_default_cpu_sets(
+                GetCurrentProcess(),
+                std::ptr::null_mut(),
+                0,
+                &mut count,
+            ) == 0
                 || count != 0
             {
                 return None;
@@ -693,7 +700,7 @@ mod os {
                 return None;
             }
             let mut length = 0u32;
-            GetSystemCpuSetInformation(
+            get_system_cpu_set_information(
                 std::ptr::null_mut(),
                 0,
                 &mut length,
@@ -704,7 +711,7 @@ mod os {
                 return None;
             }
             let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
-            if GetSystemCpuSetInformation(
+            if get_system_cpu_set_information(
                 buffer.as_mut_ptr().cast(),
                 length,
                 &mut length,
@@ -764,10 +771,12 @@ mod os {
     /// The CPU set ids this thread has selected, sorted (empty: none); `None` if the system
     /// doesn't say.
     fn selection() -> Option<Vec<u32>> {
+        let get_thread_selected_cpu_sets =
+            crate::win7_compat::get_thread_selected_cpu_sets()?;
         // SAFETY: this thread's own handle; the buffer holds as many ids as the count passed.
         unsafe {
             let mut count = 0;
-            if GetThreadSelectedCpuSets(GetCurrentThread(), std::ptr::null_mut(), 0, &mut count)
+            if get_thread_selected_cpu_sets(GetCurrentThread(), std::ptr::null_mut(), 0, &mut count)
                 != 0
             {
                 return (count == 0).then(Vec::new);
@@ -776,7 +785,7 @@ mod os {
                 return None;
             }
             let mut selected = vec![0u32; count as usize];
-            if GetThreadSelectedCpuSets(
+            if get_thread_selected_cpu_sets(
                 GetCurrentThread(),
                 selected.as_mut_ptr(),
                 count,
@@ -796,6 +805,8 @@ mod os {
         if !selection()?.is_empty() {
             return None;
         }
+        let set_thread_selected_cpu_sets =
+            crate::win7_compat::set_thread_selected_cpu_sets()?;
         let mut given = ids(cpus);
         if given.len() != cpus.len() || given.is_empty() {
             return None;
@@ -803,7 +814,7 @@ mod os {
         given.sort_unstable();
         // SAFETY: this thread's own handle; the ids are live for the call.
         unsafe {
-            (SetThreadSelectedCpuSets(GetCurrentThread(), given.as_ptr(), given.len() as u32) != 0)
+            (set_thread_selected_cpu_sets(GetCurrentThread(), given.as_ptr(), given.len() as u32) != 0)
                 .then_some(State { given })
         }
     }
@@ -853,8 +864,12 @@ mod os {
             return;
         }
         // SAFETY: this is the calling thread; no ids, which clears its selection.
-        unsafe {
-            SetThreadSelectedCpuSets(GetCurrentThread(), std::ptr::null(), 0);
+        if let Some(set_thread_selected_cpu_sets) =
+            crate::win7_compat::set_thread_selected_cpu_sets()
+        {
+            unsafe {
+                set_thread_selected_cpu_sets(GetCurrentThread(), std::ptr::null(), 0);
+            }
         }
     }
 }
