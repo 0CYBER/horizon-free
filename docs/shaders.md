@@ -626,6 +626,20 @@ override saturation: f32 = 1.15;   // type = "float"; bool → bool, int → i32
 The game shows the options on the pack's settings screen. Branches on an option are on a constant, so the GPU
 skips the side that isn't taken.
 
+To control which terrain fragments cast shadows, set `file = "caster.wgsl"` in `[shadow]`.
+The file below changes the translucent cutoff and keeps the usual solid coverage and transmission.
+Only `discard` rejects a fragment. Returning zero alpha still writes depth, including for solid casters.
+See [terrain shadow fragments](api/shaders-reference-0.2.md#terrain-shadow-fragments) for the inputs.
+
+```wgsl
+fn shadow(input: ShadowInput) -> vec4<f32> {
+    if input.translucent {
+        if input.sprite.a < 0.3 { discard; }
+    } else if !input.covered { discard; }
+    return input.transmission;
+}
+```
+
 For light shafts that need the sprite separately from tinted transmission, set `sprite = true` in
 `[shadow]`. In a raster or compute post pass, when `frame.has_shadow != 0u`, use
 `textureLoad(horizon_shadow_sprite, p, 0)` at the same texel `p` as `shadow_color`. It gives the nearest

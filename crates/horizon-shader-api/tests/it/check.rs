@@ -2195,6 +2195,38 @@ fn looks_are_read_through_pointers_copies_and_other_files() {
 }
 
 #[test]
+fn terrain_shadow_function_is_checked_in_isolation() {
+    let manifest = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n\
+                    [[post]]\nfile = \"post.wgsl\"\n[shadow]\nfile = \"caster.wgsl\"\n";
+    let build = |source: &str| {
+        let files = [
+            (MANIFEST, manifest),
+            ("post.wgsl", POST),
+            ("caster.wgsl", source),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
+        .into();
+        check(&Pack::from_files(files).unwrap())
+    };
+    let good = "fn shadow(input: ShadowInput) -> vec4<f32> {
+        if !input.covered && input.sprite.a < 0.3 { discard; }
+        return input.transmission;
+    }";
+    assert!(build(good).unwrap().shadow_source.is_some());
+    assert!(build(&format!("// alias Frame = f32;\n{good}")).is_ok());
+    for bad in [
+        format!("alias Frame = f32;\n{good}"),
+        format!("alias Frame = ShadowInput;\n{good}"),
+        good.replace("shadow(", "wrong("),
+        good.replace("vec4<f32>", "vec3<f32>"),
+        format!("@group(0) @binding(0) var t: texture_2d<f32>;\n{good}"),
+        format!("@compute @workgroup_size(1) fn extra() {{}}\n{good}"),
+    ] {
+        assert!(build(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn shadow_sprite_is_opt_in_and_keeps_the_transmission_map() {
     let source = "fn post(input: PostInput) -> vec4<f32> {
         let p = vec2<i32>(input.uv * vec2<f32>(textureDimensions(shadow_color)));

@@ -426,6 +426,9 @@ pub const DISPLACEMENT_CELLS: std::ops::RangeInclusive<u32> = 4..=64;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Shadow {
+    /// Standalone terrain shadow fragment function. Absent keeps engine coverage.
+    #[serde(default)]
+    pub file: Option<String>,
     /// The map's side, in texels.
     #[serde(default = "default_shadow_resolution")]
     pub resolution: u32,
@@ -461,6 +464,7 @@ impl Default for Shadow {
     /// `[shadow]` with no keys.
     fn default() -> Self {
         Shadow {
+            file: None,
             resolution: default_shadow_resolution(),
             distance: default_shadow_distance(),
             solid_materials: Vec::new(),
@@ -1539,6 +1543,7 @@ impl Manifest {
         for file in raw
             .shared
             .iter()
+            .chain(raw.shadow.iter().filter_map(|s| s.file.as_ref()))
             .chain(stages.flat_map(|s| s.files.iter().chain(std::iter::once(&s.file))))
         {
             if !crate::package::plain_path(file) || !file.ends_with(".wgsl") {
@@ -1661,7 +1666,10 @@ impl Manifest {
                 )));
             }
         }
-        let solid_ids = raw.shadow.iter().any(|s| !s.solid_materials.is_empty());
+        let solid_ids = raw
+            .shadow
+            .iter()
+            .any(|s| s.file.is_some() || !s.solid_materials.is_empty());
         if !raw.materials.is_empty()
             && raw.material.is_none()
             && !solid_ids
@@ -2358,6 +2366,7 @@ impl Manifest {
         for file in self
             .shared
             .iter()
+            .chain(self.shadow.iter().filter_map(|s| s.file.as_ref()))
             .chain(stages.flat_map(|s| s.files.iter().chain(std::iter::once(&s.file))))
         {
             if !files.contains(&file.as_str()) {
