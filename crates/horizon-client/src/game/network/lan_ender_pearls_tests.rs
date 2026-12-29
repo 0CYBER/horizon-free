@@ -545,6 +545,89 @@ fn a_pearl_loaded_before_its_thrower_joined_takes_them_where_it_lands() {
     );
 }
 
+/// A pearl over a stone floor, linked to connection 1, whose thrower has logged out and in again on connection 3.
+fn pearl_of_a_reconnected_thrower<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+) -> Game<'a> {
+    let mut game = server_with_guest(resources);
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    let stone = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:stone")
+        .unwrap();
+    game.world.set(0, 63, 0, stone).unwrap();
+    game.load_throwable(pearl(1, OWNER, [0.5, 64.2, 0.5]), Some([7, 7, 7, 1]), None);
+    assert_eq!(game.creatures.projectiles[0].guest, Some(1));
+    game.creatures
+        .projectiles
+        .update(0, |p| p.velocity.y = -0.5);
+    let guests = &mut game.lan.as_mut().unwrap().hub.guests;
+    guests.update(0, |g| g.conn = 3);
+    game
+}
+
+/// A thrower who logs out and in again before their pearl's region files it is on a new connection: the pearl names
+/// them in its data, and takes them where it lands.
+#[test]
+#[ignore = "daily"]
+fn a_pearl_takes_its_thrower_after_they_reconnected() {
+    let mut resources = None;
+    let mut game = pearl_of_a_reconnected_thrower(&mut resources);
+    let id = game.creatures.projectiles[0].id;
+    let data = game
+        .command_target_nbt(crate::game::commands::Target::Projectile(id))
+        .unwrap();
+    assert_eq!(data.get("Owner"), Some(&Tag::IntArray(OWNER.to_vec())));
+
+    game.tick_projectiles_now().unwrap();
+
+    assert!(
+        pearls_of(&game, OWNER).is_empty(),
+        "the pearl landed and is spent"
+    );
+    let at = game.lan.as_ref().unwrap().hub.guest(3).unwrap().position;
+    assert!(
+        (at[0] - 0.5).abs() < 1.0 && (at[2] - 0.5).abs() < 1.0,
+        "their pearl took them from (8.5, 100, 8.5) to where it landed: {at:?}"
+    );
+}
+
+/// `ThrownEnderpearl.tick`: the pearl of a thrower who died goes (`ender_pearls_vanish_on_death`), whichever
+/// connection it is linked to.
+#[test]
+#[ignore = "daily"]
+fn a_pearl_goes_when_its_reconnected_thrower_is_dead() {
+    let mut resources = None;
+    let mut game = pearl_of_a_reconnected_thrower(&mut resources);
+    game.creatures.projectiles.update(0, |p| p.velocity.y = 0.0);
+    let guests = &mut game.lan.as_mut().unwrap().hub.guests;
+    guests.update(0, |g| g.dead = true);
+
+    game.tick_projectiles_now().unwrap();
+
+    assert!(pearls_of(&game, OWNER).is_empty());
+}
+
+/// A thrower whose new connection is not in the world yet is not taken: the pearl lands as nobody's.
+#[test]
+#[ignore = "daily"]
+fn a_pearl_leaves_a_thrower_who_is_not_placed_yet() {
+    let mut resources = None;
+    let mut game = pearl_of_a_reconnected_thrower(&mut resources);
+    let guests = &mut game.lan.as_mut().unwrap().hub.guests;
+    guests.update(0, |g| (g.conn, g.placed) = (1, false));
+
+    game.tick_projectiles_now().unwrap();
+
+    assert!(pearls_of(&game, OWNER).is_empty());
+    let at = game.lan.as_ref().unwrap().hub.guest(1).unwrap().position;
+    assert_eq!(at, [8.5, 100.0, 8.5]);
+}
+
 /// A server whose world folder holds the file of the guest, as their last logout wrote it, with no pearls.
 fn server_with_file<'a>(
     dir: &tempfile::TempDir,

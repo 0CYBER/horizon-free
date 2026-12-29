@@ -624,6 +624,38 @@ fn a_pearl_that_lands_in_another_region_takes_its_thrower_there() {
     });
 }
 
+/// A pearl linked to a connection its thrower has left since (they logged in again, in another region) takes them
+/// by their UUID.
+#[test]
+#[ignore = "daily"]
+fn a_pearl_takes_a_thrower_who_reconnected_in_another_region() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            let mut b = a.region_topology().born.into_iter().next().unwrap().game;
+            a.lan.as_ref().unwrap().hub.publish_roster();
+            let stone = b.pack.assets.registry.default_state("minecraft:stone");
+            b.world.set(4803, 63, 4, stone.unwrap()).unwrap();
+            // Player 12, in A, threw it on connection 99.
+            hanging_pearl(&mut b, FAR + 3.5);
+            b.creatures.projectiles.update(0, |p| {
+                p.position = Vec3::new(FAR + 3.5, 64.2, 4.5);
+                p.velocity = Vec3::new(0.0, -0.5, 0.0);
+                (p.owner, p.guest) = (Some(Who::Player), Some(99));
+            });
+
+            b.tick_projectiles_now().unwrap();
+            a.run_region_tasks();
+            b.run_region_tasks();
+
+            assert!(b.creatures.projectiles.is_empty(), "the pearl is spent");
+            assert_eq!(guest_conns(&b), [12, 13]);
+            let at = b.lan.as_ref().unwrap().hub.guest(12).unwrap().position;
+            assert!((at[0] - FAR - 3.5).abs() < 1.0, "taken to {at:?}");
+        });
+    });
+}
+
 /// The saved copies of the entity with `uuid` in `chunks`, read by a save handle opened afresh
 /// on the level's folder: what a reopened world finds.
 fn saved_copies_in(game: &Game<'_>, uuid: [i32; 4], chunks: &[(i32, i32)]) -> usize {

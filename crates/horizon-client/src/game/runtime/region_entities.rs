@@ -1989,8 +1989,9 @@ impl Game<'_> {
             .map(|e| e.uuid)
     }
 
-    /// The UUID of the player who threw pearl `p` when another region's game holds them and the pearl has no
-    /// connection to go by (it joined this game from a chunk or a file, with its thrower elsewhere).
+    /// The UUID of the player who threw pearl `p` when another region's game holds them, whatever connection the
+    /// pearl is linked to: none (it joined this game from a chunk or a file, with its thrower elsewhere) or one
+    /// they have left since.
     pub(super) fn far_pearl_owner_by_uuid(
         &self,
         p: &horizon_client::projectiles::Projectile,

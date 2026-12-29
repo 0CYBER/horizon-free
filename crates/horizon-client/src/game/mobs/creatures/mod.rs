@@ -5770,9 +5770,11 @@ impl Game<'_> {
                 projectiles.update(i, |p| {
                     if vanish
                         && matches!(p.kind, ProjectileKind::EnderPearl)
-                        && p.owner == Some(Who::Player)
-                        && p.guest
-                            .map_or(cache.host_dead, |c| cache.dead_guests.contains(&c))
+                        && (p.owner == Some(Who::Player)
+                            && p.guest
+                                .map_or(cache.host_dead, |c| cache.dead_guests.contains(&c))
+                            || p.owner_uuid
+                                .is_some_and(|u| cache.dead_guest_uuids.contains(&u)))
                     {
                         keep_flags[i] = false;
                         return;
@@ -6273,11 +6275,17 @@ impl Game<'_> {
                     ..
                 }
             );
-            // A pearl that loaded before its thrower joined this game is theirs now: it takes them.
+            // A pearl that loaded before its thrower joined this game, or on a connection they have left since, is
+            // theirs: it takes them.
             if let Some(conn) = self.pearl_thrower_here(&p) {
                 (p.owner, p.guest) = (Some(Who::Player), Some(conn));
+            } else if p.kind == ProjectileKind::EnderPearl
+                && p.owner_uuid.is_some()
+                && p.guest.take().is_some()
+            {
+                p.owner = None;
             }
-            // A pearl with no connection to go by whose thrower another region holds takes them too.
+            // One whose thrower another region holds takes them too.
             let far_owner = (p.guest.is_none()
                 && p.kind == horizon_client::projectiles::ProjectileKind::EnderPearl)
                 .then(|| self.far_pearl_owner_by_uuid(&p))

@@ -361,11 +361,11 @@ impl Game<'_> {
         }
     }
 
-    /// The connection of the player in this game who threw the pearl `p`, when the pearl has no link to them: it
-    /// joined from a chunk or a file before they joined this game (a login after the chunk loaded, a hand-off
-    /// into this region), and the link `claim_owner` makes at load found no one.
+    /// The connection of the player in this game who threw the pearl `p`, by their UUID. The pearl may have no link
+    /// to them (it joined from a chunk or a file before they joined this game: a login after the chunk loaded, a
+    /// hand-off into this region) or one to the connection they had before they logged in again.
     pub(in crate::game) fn pearl_thrower_here(&self, p: &Projectile) -> Option<u32> {
-        if p.guest.is_some() || !matches!(p.kind, ProjectileKind::EnderPearl) {
+        if !matches!(p.kind, ProjectileKind::EnderPearl) {
             return None;
         }
         let owner = p.owner_uuid?;

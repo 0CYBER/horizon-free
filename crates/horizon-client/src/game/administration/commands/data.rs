@@ -203,11 +203,14 @@ impl Game<'_> {
             _ => None,
         };
         let mob_owner = self.projectile_owner_uuid_of(p.owner_uuid, p.owner);
-        let owner = if p.owner == Some(horizon_client::mobs::Who::Player) {
-            player_uuid
-        } else {
-            mob_owner
-        };
+        // The kept reference first: the player bound to it may be a guest, not `player_uuid`.
+        let owner = p
+            .owner_uuid
+            .or(if p.owner == Some(horizon_client::mobs::Who::Player) {
+                player_uuid
+            } else {
+                mob_owner
+            });
         let in_block = p
             .arrow
             .as_ref()
@@ -216,7 +219,7 @@ impl Game<'_> {
         let raw = self.persist.raw.get(&p.id);
         // Projectile.addAdditionalSaveData stores the retained EntityReference,
         // including an owner that is not currently resolved to a live entity.
-        let mut tag = entity_nbt::arrow_to_nbt(p, uuid, p.owner_uuid.or(owner), in_block, raw)
+        let mut tag = entity_nbt::arrow_to_nbt(p, uuid, owner, in_block, raw)
             .or_else(|| entity_nbt::fireball_to_nbt(p, uuid, owner, raw))
             .or_else(|| entity_nbt::throwable_to_nbt(p, uuid, owner, raw))
             .or_else(|| entity_nbt::spit_or_bullet_to_nbt(p, uuid, owner, target, raw))?;

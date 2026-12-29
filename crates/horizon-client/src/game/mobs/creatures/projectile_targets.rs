@@ -230,6 +230,8 @@ pub(super) struct ProjectileTargetCache {
     pub(super) guest_entities: Vec<(u32, u32)>,
     pub(super) host_dead: bool,
     pub(super) dead_guests: Vec<u32>,
+    /// Their UUIDs, for a pearl linked to a connection its thrower has left since.
+    pub(super) dead_guest_uuids: Vec<[i32; 4]>,
 }
 
 impl Game<'_> {
@@ -257,14 +259,12 @@ impl Game<'_> {
         let cells = horizon_client::projectile_reach::TargetCells::new(&targets);
         let guest_entities = self.lan_guest_entities();
         let host_dead = self.player_view().is_some_and(|p| !p.alive);
-        let dead_guests: Vec<u32> = self.lan.as_ref().map_or_else(Vec::new, |h| {
-            h.hub
-                .guests
-                .iter()
-                .filter(|g| g.dead)
-                .map(|g| g.conn)
-                .collect()
-        });
+        let (dead_guests, dead_guest_uuids) =
+            self.lan.as_ref().map_or_else(Default::default, |h| {
+                let dead = h.hub.guests.iter().filter(|g| g.dead);
+                dead.map(|g| (g.conn, horizon_client::lan::playerdata::uuid_ints(g.uuid)))
+                    .unzip()
+            });
         ProjectileTargetCache {
             targets,
             cells,
@@ -277,6 +277,7 @@ impl Game<'_> {
             guest_entities,
             host_dead,
             dead_guests,
+            dead_guest_uuids,
         }
     }
 
