@@ -1242,6 +1242,7 @@ impl Launcher {
                 Event::About(search, id, about) => m.found_about(&search, id, about),
                 Event::AutoUpdated(lines) => {
                     if !lines.is_empty() {
+                        done = true;
                         m.report = Some(lines.join("\n"));
                         m.message = m.report.clone().map(Ok);
                         m.reload_pending = true;
@@ -1249,6 +1250,7 @@ impl Launcher {
                     }
                 }
                 Event::TakenDown(lines) => {
+                    done = true;
                     m.report = Some(lines.join("\n"));
                     m.message = m.report.clone().map(Ok);
                     m.reload_pending = true;
@@ -1287,6 +1289,7 @@ impl Launcher {
         }
         self.mods_check(to_check);
         if done {
+            self.recheck_held();
             // Home may already have read these lists before the browser installed a pack.
             self.world_packs.reread();
             self.game_packs.stale();
@@ -1542,6 +1545,7 @@ impl Launcher {
                 )
             }),
         });
+        self.recheck_held();
     }
 
     /// Checks the Java mods among `found` that aren't checked yet, a few at a time, on threads:
@@ -2388,6 +2392,7 @@ impl Launcher {
         .map(|e| trf("Removed {name}.", &[("name", &e.title)]));
         if let Ok(said) = &removed {
             crate::glass_toast::say(said.clone());
+            self.instance_mods_changed();
         }
         self.mods.message = Some(removed.clone());
         self.mods.reload_installed();

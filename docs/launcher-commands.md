@@ -33,6 +33,7 @@ Download and install a release (a tag such as v2026.10.13, or "latest").
     horizon-launcher install <TAG>
 
 - `TAG`
+- `--download-only`: Install the files without choosing a version for the selected instance
 
 MCP: `install`.
 
@@ -540,6 +541,7 @@ Keep an instance on one installed Horizon version, or "latest" to follow updates
 - `INSTANCE`
 - `VERSION`
 - `--without-failed`: With "latest": when a mod's version that fits the new build can't be installed, go on without that mod instead of staying
+- `--skip-mod-check`: With "latest" and a missing held build, back up worlds and switch without checking mods
 
 MCP: `instance_version`.
 

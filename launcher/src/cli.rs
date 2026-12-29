@@ -5,7 +5,7 @@ use progress::{native_progress, progress};
 
 use clap::{Parser, Subcommand};
 use horizon_launcher::account::{self, Accounts};
-use horizon_launcher::backend::{self, Release};
+use horizon_launcher::backend::{self, InstallMode, Release};
 use horizon_launcher::github_mods;
 use horizon_launcher::held_update;
 use horizon_launcher::i18n::{tr, trf};
@@ -302,6 +302,9 @@ enum InstanceCmd {
         /// without that mod instead of staying
         #[arg(long)]
         without_failed: bool,
+        /// With "latest" and a missing held build, back up worlds and switch without checking mods
+        #[arg(long, conflicts_with = "without_failed")]
+        skip_mod_check: bool,
     },
     /// Export an instance (or a port) to share: its settings, packs, Horizon mods and the worlds
     /// named, as a .mrpack (resource packs from Modrinth listed by download) or a zip. Never
@@ -726,7 +729,12 @@ enum Cmd {
         installed: bool,
     },
     /// Download and install a release (a tag such as v2026.10.13, or "latest")
-    Install { tag: String },
+    Install {
+        tag: String,
+        /// Install the files without choosing a version for the selected instance
+        #[arg(long)]
+        download_only: bool,
+    },
     /// Install a local unsigned developer build from a trusted checkout
     #[command(about = tr("Install a local unsigned developer build from a trusted checkout"), after_help = tr("Example: horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned\nThis executes the checkout's build code and an unsigned game with your rights. Trust both before continuing."), long_about = tr("Install a local unsigned developer build. This runs the checkout's build code through cargo run -p xtask -- package. Commit tracked changes and build the game program with cargo build -p horizon-game first. Build horizon-ctl, horizon-prepare and horizon-server beside the game, generate horizon-wasm-std.wasm beside it with cargo run --locked -p cargo-horizon-mod -- wasm-std PATH, and compile exporters into the checkout's exporters folder. Native builds use the saved local source commit, including unpublished commits. Select this base explicitly; automatic updates never replace it."))]
     DeveloperInstall(developer_builds::DeveloperInstall),
@@ -1474,10 +1482,17 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 println!("{:<15} {}  {}", r.tag, r.date, state);
             }
         }
-        Cmd::Install { tag } => {
+        Cmd::Install { tag, download_only } => {
             let label = format!("Installing {tag}");
-            let tag = backend::install_tag(&tag, false, progress(label))?;
-            say_held();
+            let mode = if download_only {
+                InstallMode::DownloadOnly
+            } else {
+                InstallMode::Select
+            };
+            let tag = backend::install_tag(&tag, mode, progress(label))?;
+            if !download_only {
+                say_held();
+            }
             if as_json {
                 json(
                     serde_json::json!({ "installed": tag, "prepared": backend::check_prepared(&tag) }),
@@ -1610,7 +1625,10 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             let base = match version {
                 Some(v) => backend::resolve_version(Some(&v))?,
                 None => {
-                    let plays = target.resolve_version(None).ok();
+                    let plays = match target.resolve_version(None) {
+                        Err(e) if !update && target.held.on.is_some() => return Err(e),
+                        resolved => resolved.ok(),
+                    };
                     native_mods::base_for(plays.as_deref(), &backend::installed(), update)
                         .ok_or_else(backend::no_version_installed)?
                 }
@@ -2258,8 +2276,11 @@ fn update(check: bool, as_json: bool) -> Result<(), String> {
         None => println!("Horizon: up to date."),
         Some(r) if check => println!("Horizon: {} is available.", r.tag),
         Some(r) => {
-            let tag =
-                backend::install_tag(&r.tag, true, progress(format!("Installing {}", r.tag)))?;
+            let tag = backend::install_tag(
+                &r.tag,
+                InstallMode::Update,
+                progress(format!("Installing {}", r.tag)),
+            )?;
             println!("Horizon: installed {tag}.");
         }
     }
@@ -3397,8 +3418,21 @@ fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
             instance,
             version,
             without_failed,
+            skip_mod_check,
         } => {
             let pin = (version != "latest").then_some(version.as_str());
+            if skip_mod_check {
+                let i = instances::find(&instance)?;
+                if pin.is_some() {
+                    return Err(held_update::recovery_hint(&i.id));
+                }
+                let (on, to) = held_update::held_back(&i)
+                    .ok_or_else(|| tr("Already up to date.").to_owned())?;
+                eprintln!("{}", held_update::recovery_cli(&i.home, &on, &to));
+                held_update::recover_missing(&i.id, &on, &to)?;
+                changed(instances::find_id(&i.id)?);
+                return Ok(());
+            }
             if pin.is_none() {
                 let label = tr("Updating mods").to_string();
                 let bar = progress(label);

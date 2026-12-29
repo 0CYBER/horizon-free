@@ -263,6 +263,12 @@ impl Launcher {
         // attempt's (`native_log_page`).
         self.native_log_reset();
         self.native_for = Some(instance.id.clone());
+        if base.is_none() && instance.held.on.is_some() {
+            if let Some(tag) = instance.missing_pin(&self.installed) {
+                self.refuse_native_build(instance.id.clone(), backend::version_gone(tag));
+                return;
+            }
+        }
         let plays = self.version_of(&instance).cloned();
         let base = base.or_else(|| native_mods::base_for(plays.as_deref(), &self.installed, false));
         let Some(base) = base else {

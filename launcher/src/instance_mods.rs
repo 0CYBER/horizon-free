@@ -618,6 +618,7 @@ impl Launcher {
     pub(super) fn instance_mods_changed(&mut self) {
         self.instance_mods.invalidate();
         self.instance_mods.cull.reset();
+        self.recheck_held();
     }
 
     /// Whether the selected instance has mods to show: Horizon's always, a Java one with a loader.

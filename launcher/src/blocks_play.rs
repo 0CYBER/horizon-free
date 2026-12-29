@@ -91,7 +91,15 @@ impl Launcher {
                         .child(actions),
                 ),
                 None => {
-                    let mid = centered(&waiting, &t);
+                    let mid = if self.installing.is_none()
+                        && self
+                            .selected_instance()
+                            .is_some_and(|i| i.held.on.is_some())
+                    {
+                        div()
+                    } else {
+                        centered(&waiting, &t)
+                    };
                     if self.installing.is_some() {
                         crate::glass_ui::tabular(mid)
                     } else {
@@ -112,6 +120,7 @@ impl Launcher {
                 ))
                 // A version deleted while the window was open leaves none selected: why, here too.
                 .children(self.prepare_notice(cx))
+                .children(self.held_notice(cx))
                 // A failed Steam launch can open Home before any version is installed.
                 .children(self.client_error.clone().map(|message| {
                     if t.glass {
@@ -463,19 +472,41 @@ impl Launcher {
             pin,
             self.prepare_error.clone(),
             self.prepare_fix.clone(),
-            |pin| backend::version_gone(&self.version_name(pin)),
+            |pin| {
+                let gone = backend::version_gone(&self.version_name(pin));
+                let Load::Ready(list) = &self.releases else {
+                    return gone;
+                };
+                if !self
+                    .selected_instance()
+                    .is_some_and(|i| i.held.on.as_deref() == Some(pin))
+                {
+                    return gone;
+                }
+                match list.iter().find(|r| r.tag == pin) {
+                    Some(r) if r.asset.is_some() => gone,
+                    Some(r) if !r.withdrawn => {
+                        format!("{gone} {}", tr("No build for this platform"))
+                    }
+                    _ => format!("{gone} {}", horizon_launcher::refusals::withdrawn()),
+                }
+            },
         )?;
         let busy = self.preparing || installing.is_some();
         let action = match fix.filter(|_| !busy) {
             Some(PrepareFix::Reinstall(tag)) => self.release_to_install(&tag).map(|release| {
-                button("prepare-reinstall", "Reinstall", Kind::Secondary, &t).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.prepare_error = None;
-                        this.prepare_fix = None;
-                        this.reinstall(&release);
-                        cx.notify();
-                    },
-                ))
+                button(
+                    "prepare-reinstall",
+                    trf("Install {name}", &[("name", &self.version_name(&tag))]),
+                    Kind::Secondary,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.prepare_error = None;
+                    this.prepare_fix = None;
+                    this.reinstall(&release);
+                    cx.notify();
+                }))
             }),
             Some(PrepareFix::Mojang(tag)) => Some(
                 button(

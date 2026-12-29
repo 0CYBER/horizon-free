@@ -2209,3 +2209,23 @@ fn copied_registry_packs_and_a_manual_port_keep_their_pins() {
     assert!(store.instances.is_empty());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn duplicating_a_busy_instance_refuses_without_waiting_for_its_mods() {
+    let root = tempfile::tempdir().unwrap();
+    let (home, data) = (root.path().join("home"), root.path().join("data"));
+    let source = create_in(&home, &data, "Source", None, None).unwrap();
+    let duplicate = || create_in(&home, &data, "Copy", Some(&source), None);
+    std::thread::scope(|scope| {
+        let guard = crate::browser::lock_home(&source.home).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = send.send(duplicate());
+        });
+        let result = receive.recv_timeout(Duration::from_secs(5));
+        drop(guard);
+        assert!(result.unwrap().is_err());
+    });
+    assert!(!list_in(&home, &data).iter().any(|i| i.name == "Copy"));
+    assert_eq!(duplicate().unwrap().name, "Copy");
+}

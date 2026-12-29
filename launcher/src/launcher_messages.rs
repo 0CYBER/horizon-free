@@ -326,7 +326,9 @@ impl Launcher {
                             // A pin may have changed while the instance download was running.
                             let instance = for_instance.then(|| {
                                 horizon_launcher::instances::list().iter().any(|i| {
-                                    i.java.is_none() && i.version.as_deref() == Some(tag.as_str())
+                                    i.java.is_none()
+                                        && (i.version.as_ref() == Some(&tag)
+                                            || i.held.on.as_ref() == Some(&tag))
                                 })
                             });
                             let saved = if let Some(target) = manual_target {
@@ -420,10 +422,8 @@ impl Launcher {
                     self.checking_updates = false;
                     self.update_error = None;
                     self.updates = *updates;
-                    // Back online: a check that couldn't be made is made now.
-                    if self.held.unknown() {
-                        self.check_held();
-                    }
+                    // Files or compatibility information can change without another Nightly.
+                    self.recheck_held();
                     if self.settings.auto_install() {
                         self.install_update();
                     }

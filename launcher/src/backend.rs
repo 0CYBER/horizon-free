@@ -4604,12 +4604,18 @@ pub fn check_updates() -> Result<Updates, String> {
 mod update_selection;
 pub use update_selection::{select_after_update, selection_after_install, InstallCause};
 
-/// Installs `tag` (or with "latest" the newest release, pre-releases left out). A manual install
-/// uses it for the instance Play starts. Updates maintain the old launcher's compatibility fields.
-pub fn install_tag(tag: &str, as_update: bool, progress: impl Fn(f32)) -> Result<String, String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InstallMode {
+    Select,
+    Update,
+    DownloadOnly,
+}
+
+/// Installs `tag` (or with "latest" the newest release, pre-releases left out).
+pub fn install_tag(tag: &str, mode: InstallMode, progress: impl Fn(f32)) -> Result<String, String> {
     install_tag_with(
         tag,
-        as_update,
+        mode,
         || Ok([releases()?, release_selection::snapshot(tag)?].concat()),
         |release| install(release, progress),
     )
@@ -4617,11 +4623,12 @@ pub fn install_tag(tag: &str, as_update: bool, progress: impl Fn(f32)) -> Result
 
 fn install_tag_with(
     tag: &str,
-    as_update: bool,
+    mode: InstallMode,
     releases: impl FnOnce() -> Result<Vec<Release>, String>,
     download: impl FnOnce(&Release) -> Result<(), String>,
 ) -> Result<String, String> {
-    let target = if as_update {
+    let as_update = mode == InstallMode::Update;
+    let target = if mode != InstallMode::Select {
         None
     } else {
         let settings = Settings::load_checked()?;
@@ -4650,6 +4657,9 @@ fn install_tag_with(
         eprintln!("{warning}");
     }
     download(release)?;
+    if mode == InstallMode::DownloadOnly {
+        return Ok(release.tag.clone());
+    }
     if as_update && release.nightly.is_some() {
         if let Err(e) = mark_auto_installed(&release.tag) {
             eprintln!("Could not mark updated Nightly {}: {e}", release.tag);
@@ -10478,9 +10488,8 @@ pub fn {f}("
         false
     }
 
-    fn update_with_settings(tag: &str, during: &[u8]) -> Result<String, String> {
-        let path = data_dir().join("settings.json");
-        let release = Release {
+    fn cli_release(tag: &str) -> Release {
+        Release {
             tag: tag.into(),
             name: tag.into(),
             body: String::new(),
@@ -10491,10 +10500,62 @@ pub fn {f}("
             prerelease: false,
             nightly: crate::nightly::date_of(tag).map(|_| "nightly".into()),
             minecraft: None,
+        }
+    }
+
+    #[test]
+    fn reinstalling_a_held_build_leaves_the_selected_instance_alone() {
+        use crate::instances;
+        if !in_cli_settings_home(
+            "backend::tests::reinstalling_a_held_build_leaves_the_selected_instance_alone",
+        ) {
+            return;
+        }
+        let old = "nightly-2026-11-21-aaaaaaa";
+        let latest = "nightly-2026-11-22-bbbbbbb";
+        let publish = |tag: &str| {
+            fs::create_dir_all(version_dir(tag)).unwrap();
+            fs::write(version_dir(tag).join(COMPLETE), "").unwrap();
         };
+        publish(latest);
+        let held = instances::create("Modded", None).unwrap();
+        instances::edit_id(&held.id, |m| m.held.on = Some(old.into())).unwrap();
+        let other = instances::create("Other", None).unwrap();
+        instances::pin_installed_version(&other.id, Some(latest)).unwrap();
+        instances::select(&other.id).unwrap();
+        let install = |release: Release, fetch: fn(&Release) -> Result<(), String>| {
+            install_tag_with(old, InstallMode::DownloadOnly, || Ok(vec![release]), fetch)
+        };
+        let mut withdrawn = cli_release(old);
+        withdrawn.withdrawn = true;
+        withdrawn.asset = None;
+        assert!(install(withdrawn, |_| panic!("withdrawn")).is_err());
+        assert!(install(cli_release(old), |_| Err("offline".into())).is_err());
+        let target = || instances::find_id(&held.id).unwrap();
+        assert_eq!(target().missing_pin(&installed()), Some(old));
+        assert_eq!(instances::selected().version.as_deref(), Some(latest));
+        install_tag_with(
+            old,
+            InstallMode::DownloadOnly,
+            || Ok(vec![cli_release(old)]),
+            |_| {
+                publish(old);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(target().resolve_version(None).unwrap(), old);
+        assert!(target().follows_horizon());
+        assert_eq!(instances::selected().id, other.id);
+        assert_eq!(instances::selected().version.as_deref(), Some(latest));
+    }
+
+    fn update_with_settings(tag: &str, during: &[u8]) -> Result<String, String> {
+        let path = data_dir().join("settings.json");
+        let release = cli_release(tag);
         install_tag_with(
             tag,
-            true,
+            InstallMode::Update,
             || Ok(vec![release]),
             |_| {
                 let dir = version_dir(tag);
@@ -10639,7 +10700,7 @@ pub fn {f}("
             };
             install_tag_with(
                 tag,
-                false,
+                InstallMode::Select,
                 || Ok(vec![release]),
                 |release| {
                     instances::select(&second.id)?;

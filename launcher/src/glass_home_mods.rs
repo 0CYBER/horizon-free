@@ -899,7 +899,6 @@ impl Launcher {
             let project = entry.project.clone();
             let _ = self.mods_remove(&project);
             self.instance_mods.untick(&row.file);
-            self.instance_mods_changed();
             return;
         }
         let result = self.remove_one_mod(row);

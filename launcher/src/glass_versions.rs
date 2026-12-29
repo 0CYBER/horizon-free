@@ -286,7 +286,9 @@ impl Launcher {
         );
         let follows = latest.as_deref() == Some(tag);
         let pin = (!follows).then_some(tag);
-        (instance.version.as_deref() != pin).then(|| {
+        // Use opens the held-update question, including when the old build is gone.
+        let held = follows && self.held_builds().is_some();
+        (held || instance.version.as_deref() != pin).then(|| {
             let tip = if follows {
                 trf(
                     "Play the latest in {instance}. It moves to each new one.",

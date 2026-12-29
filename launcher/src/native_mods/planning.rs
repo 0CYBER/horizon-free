@@ -257,6 +257,10 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
     let all = crate::worlds::list(home);
     let at_stake = crate::worlds::saved_with(&all, &ids);
     let retry = verdicts.iter().any(|(id, v)| v.retry() && !replaced(id));
+    if let Some(check) = &plan {
+        notes.extend(crate::held_update::unchanged_lines(&check.mods));
+        notes.extend(crate::held_update::patch_warning(&check.mods));
+    }
     let along = plan.and_then(crate::held_update::Check::for_native);
     let worlds = match &along {
         Some(along) => crate::held_update::world_names(&along.worlds),

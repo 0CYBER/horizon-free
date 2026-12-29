@@ -3,6 +3,24 @@ use super::super::{install_version, Files};
 use super::*;
 use std::fs;
 
+fn report(mods: Mods) -> String {
+    use crate::held_update::{lines, Check, State, Waiting};
+    let check = Check {
+        on: "old".into(),
+        to: "new".into(),
+        mods,
+        worlds: vec![],
+    };
+    lines(&Waiting {
+        id: "fixture".into(),
+        name: "Fixture".into(),
+        on: check.on.clone(),
+        to: check.to.clone(),
+        state: State::Ask(check),
+    })
+    .join("\n")
+}
+
 /// Writes content mod `id`, which needs `versions` of `on`, and turns it on.
 fn needs(home: &Path, id: &str, on: &str, versions: &str) {
     let manifest = format!(
@@ -29,12 +47,13 @@ fn a_build_that_refuses_an_installed_mod_names_the_version_that_fits_or_leaves_i
             })
         }
     };
-    let check = |index: &index::Index| check_from(&home, true, loaded(index)).unwrap();
+    let check = |index: &index::Index| check_from(&home, true, false, loaded(index)).unwrap();
     on_build(dir.path(), OLD, || {
         let p = &index.projects[0];
         install_version(&index, &Files::LOCAL, p, &p.versions[1], &home, &|_, _| {}).unwrap();
         needs(&home, "addon", "coords_hud", "*");
         let mods = check(&index);
+        assert!(report(mods.clone()).contains("addon: Fits"));
         assert_eq!((mods.total, mods.fitting, mods.unfit), (2, vec![], vec![]));
     });
     let file = home.join("horizon-mods/coords_hud.hmod");
@@ -81,7 +100,7 @@ fn an_older_version_is_never_taken_along_with_the_game() {
         install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).unwrap();
     });
     on_build(dir.path(), OLD, || {
-        let mods = check_from(&home, true, || {
+        let mods = check_from(&home, true, false, || {
             Ok(Loaded {
                 index: std::sync::Arc::new(index.clone()),
                 files: Files::LOCAL,
@@ -108,7 +127,7 @@ fn a_registry_outage_is_not_a_mod_without_a_version_that_fits() {
         install_version(&index, &Files::LOCAL, p, &p.versions[1], &home, &|_, _| {}).unwrap();
     });
     let check = |index: &index::Index, files: Files| {
-        check_from(&home, true, || {
+        check_from(&home, true, false, || {
             Ok(Loaded {
                 index: std::sync::Arc::new(index.clone()),
                 files: files.clone(),
@@ -117,7 +136,7 @@ fn a_registry_outage_is_not_a_mod_without_a_version_that_fits() {
         })
     };
     on_build(dir.path(), NEW, || {
-        let refused = check_from(&home, true, || Err("no connection".into())).unwrap_err();
+        let refused = check_from(&home, true, false, || Err("no connection".into())).unwrap_err();
         assert!(refused.contains("no connection"), "{refused}");
         assert_eq!(check(&index, Files::LOCAL).unwrap().fitting.len(), 1);
         // The registry answers, but nothing answers for the version's file.
@@ -173,7 +192,7 @@ fn a_failed_version_leaves_every_file_as_it_was() {
         })
     };
     on_build(dir.path(), NEW, || {
-        let mods = check_from(&home, true, || load(&index)).unwrap();
+        let mods = check_from(&home, true, false, || load(&index)).unwrap();
         let install = |index: &index::Index, shown: &Mods, before: Before<'_>| {
             install_all(
                 &home,
@@ -205,6 +224,16 @@ fn a_failed_version_leaves_every_file_as_it_was() {
         // Going on without it is a plan of its own, also once the version could be had again.
         index.projects[0].versions[0].file.url = url;
         assert_eq!(install(&index, &left, &|_| Ok(())), Ok(()));
+        // A missing compatibility list can leave the same failed replacement untested.
+        let mut unknown = mods.clone();
+        unknown
+            .checked
+            .iter_mut()
+            .find(|m| m.id == "coords_hud")
+            .unwrap()
+            .untested = true;
+        let skipped = without(&home, &unknown, &failed).unwrap();
+        assert_eq!(install(&index, &skipped, &|_| Ok(())), Ok(()));
         assert_eq!(fs::read(&file).unwrap(), ours);
 
         // Only what the player was shown is installed, over what it was shown for.
@@ -216,7 +245,7 @@ fn a_failed_version_leaves_every_file_as_it_was() {
             let mut other = mods.clone();
             change(&mut other.fitting[0]);
             let done = install(&index, &other, &never);
-            assert_eq!(done, Err(NotInstalled::Changed(mods.clone())));
+            assert_eq!(done, Err(NotInstalled::Changed(Box::new(mods.clone()))));
         }
         assert_eq!(fs::read(&file).unwrap(), ours);
         install(&index, &mods, &|_| Ok(())).unwrap();
@@ -278,7 +307,7 @@ fn a_library_that_is_replaced_too_is_part_of_the_plan() {
                 at: std::time::Instant::now(),
             })
         };
-        let mods = check_from(&home, true, load).unwrap();
+        let mods = check_from(&home, true, false, load).unwrap();
         let mut planned: Vec<_> = (mods.fitting.iter())
             .map(|m| (m.id.as_str(), m.from.as_str(), m.to.as_str(), m.wanted))
             .collect();
@@ -302,7 +331,7 @@ fn a_library_that_is_replaced_too_is_part_of_the_plan() {
             &|_, _| {},
             &|| Ok(()),
         );
-        assert_eq!(done, Err(NotInstalled::Changed(mods)));
+        assert_eq!(done, Err(NotInstalled::Changed(Box::new(mods))));
     });
 }
 
@@ -335,7 +364,11 @@ fn a_mod_that_cannot_be_compared_now_is_not_taken_to_load() {
             }
             let target = crate::game_shader_api::wasm_target().unwrap();
             target.plays_native(build);
-            found = Some(check_from(&home, true, || Err("no connection".into())));
+            let follower = check_from(&home, true, true, || Err("no connection".into())).unwrap();
+            assert!(report(follower).contains("HUD: it changes the game's own code"));
+            found = Some(check_from(&home, true, false, || {
+                Err("no connection".into())
+            }));
         });
         found.unwrap()
     };
@@ -344,10 +377,9 @@ fn a_mod_that_cannot_be_compared_now_is_not_taken_to_load() {
     assert_eq!(check(None).unwrap().unfit[0].id, "coords_hud");
 }
 
-/// Nothing tells whether a Wasm mod fits when its SDK was never published: that is asked, and
-/// another version like it is no way out.
+/// No published SDK means untested. Leave the file and its dependents alone.
 #[test]
-fn a_wasm_mod_from_an_unpublished_sdk_is_left_out() {
+fn a_wasm_mod_from_an_unpublished_sdk_is_untested() {
     let unpublished = "3333333333333333333333333333333333333333";
     let dir = tempfile::tempdir().unwrap();
     let versions = [("2.0.0", unpublished), ("1.0.0", unpublished)];
@@ -364,10 +396,10 @@ fn a_wasm_mod_from_an_unpublished_sdk_is_left_out() {
                 at: std::time::Instant::now(),
             })
         };
-        let mods = check_from(&home, true, load).unwrap();
+        let mods = check_from(&home, true, false, load).unwrap();
         assert_eq!(mods.fitting, []);
-        assert_eq!(mods.unfit[0].id, "coords_hud");
-        assert!(mods.unfit[0].why.contains("can't be compared"));
+        assert!(mods.unfit.is_empty());
+        assert!(report(mods).contains("Not tested with this game"));
     });
 }
 
@@ -396,7 +428,7 @@ fn a_version_another_mod_cannot_be_used_with_is_not_planned() {
                     at: std::time::Instant::now(),
                 })
             };
-            let mods = check_from(&home, true, load).unwrap();
+            let mods = check_from(&home, true, false, load).unwrap();
             let unfit: Vec<_> = mods.unfit.iter().map(|m| m.id.as_str()).collect();
             assert_eq!(unfit, left, "{on} {versions}");
             let replaced = if left.is_empty() { 2 } else { 0 };
@@ -432,7 +464,7 @@ fn a_native_build_gets_the_new_versions_before_the_game_folder_does() {
         })
     };
     on_build(dir.path(), "new", || {
-        let mods = check_from(&home, true, load).unwrap();
+        let mods = check_from(&home, true, false, load).unwrap();
         assert_eq!(mods.fitting[0].to, "2.0.0");
         let out = tempfile::tempdir().unwrap();
         native_after_from(&home, true, &mods, &load, out.path(), &|| Ok(())).unwrap();
@@ -498,7 +530,7 @@ fn a_native_build_gets_a_library_that_was_turned_off() {
         })
     };
     on_build(dir.path(), "new", || {
-        let mods = check_from(&home, true, load).unwrap();
+        let mods = check_from(&home, true, false, load).unwrap();
         let out = tempfile::tempdir().unwrap();
         let after = native_after_from(&home, true, &mods, &load, out.path(), &|| Ok(())).unwrap();
         let mut ids: Vec<_> = after
@@ -529,7 +561,7 @@ fn a_new_required_edge_stops_a_switch_planned_with_the_old_graph() {
         install_version(&index, &Files::LOCAL, p, &p.versions[1], &home, &|_, _| {}).unwrap();
         needs(&home, "map", "coords_hud", "*");
         needs(&home, "pins", "coords_hud", "*");
-        let plan = check_from(&home, true, load).unwrap();
+        let plan = check_from(&home, true, false, load).unwrap();
         needs(&home, "pins", "map", "*");
         assert!(matches!(
             install_all(&home, true, &plan, &load, &|_| Ok(()), &|_, _| {}, &|| Ok(
@@ -571,7 +603,7 @@ fn stopping_native_staging_does_not_cancel_an_independent_mod_check() {
             assert_eq!(result, Err(NotInstalled::Stopped(CANCELLED.into())));
             assert!(!stage.path().join(INSTALLED).exists());
         } else {
-            let plan = check_from(&home, true, registry).unwrap();
+            let plan = check_from(&home, true, false, registry).unwrap();
             assert!(plan.unfit.is_empty() && plan.total == 1);
         }
     };
@@ -592,4 +624,30 @@ fn historical_stop_before_the_final_switch_keeps_the_instance() {
         &|| Err("Stopped".into()),
     );
     assert_eq!(result, Err(NotInstalled::Stopped("Stopped".into())));
+}
+
+#[test]
+fn raw_game_dependencies_warn_instead_of_waiting_for_a_build_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mods = home.join(crate::native_mods::INSTALLED);
+    fs::create_dir_all(&mods).unwrap();
+    let manifest = format!(
+        "id='hud'\nname='HUD'\nversion='1.0.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='26.3'\nhorizon='{}'\nmixins='{}'\n",
+        "a".repeat(40), "b".repeat(40)
+    );
+    let files: &[(&str, &[u8])] = &[
+        ("Cargo.toml", b"[package]\nname='hud'\nversion='1.0.0'\n[dependencies]\nhorizon-mod-api='1'\nraw={package='horizon-internals', version='1'}\n"),
+        ("src/lib.rs", b"pub fn hooks() {}"),
+    ];
+    fs::write(
+        mods.join("hud.hmod"),
+        Package::write_files(&manifest, files).unwrap(),
+    )
+    .unwrap();
+    crate::browser::java::set_enabled(home, "hud", true).unwrap();
+    let plan = check_from(home, true, true, || Err("offline".into())).unwrap();
+    assert!(plan.patch("hud"));
+    assert!(plan.fitting.is_empty());
+    assert!(plan.unfit.is_empty());
 }
