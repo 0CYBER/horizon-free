@@ -3,8 +3,14 @@ use super::{
     smoothstep_derivative, stack::TypedLayer, wrap,
 };
 use crate::{geometry::floor_i32, jmath::floor_i32_in_range, random::RandomSource};
-use horizon_simd::{CpuWisdom, F32, Isa, Simd, Wisdom};
-use std::sync::Arc;
+use horizon_simd::{CpuWisdom, F32, Isa, Simd, Wisdom, lut256::PerlinVbmiDispatch};
+use std::sync::{Arc, OnceLock};
+
+#[inline]
+fn vbmi_dispatch() -> Option<PerlinVbmiDispatch> {
+    static VBMI: OnceLock<Option<PerlinVbmiDispatch>> = OnceLock::new();
+    *VBMI.get_or_init(PerlinVbmiDispatch::try_new)
+}
 
 /// Constant X-, Y-, and Z-components (`PERLIN_GRADIENTS[g][axis]`) for all 16 Perlin gradients,
 /// pre-packed as contiguous 64-byte tables so AVX-512 / AVX2 / NEON keep them hot in SIMD regs.
@@ -144,6 +150,8 @@ pub struct PerlinNoise {
     perm: [u8; 257],
     /// `perm[i] & 15`, avoiding the final gradient mask on every corner lookup.
     perm_grad: [u8; 257],
+    /// `perm_grad[i] | (perm_grad[i + 1] << 4)` for 256-entry AVX-512VBMI LUTs.
+    perm_grad_pair: [u8; 256],
     /// Precomputed X-to-Y permutation tables for `shifted_y0 = 0.0 + offsets[1]`
     /// (valid for `y == +0.0`, and for `y == -0.0` unless `offsets[1]` is also `-0.0`).
     perm_y0_lo: [u8; 257],
@@ -160,6 +168,8 @@ impl PerlinNoise {
         let raw = &table.permutations;
         let perm: [u8; 257] = std::array::from_fn(|i| raw[i & 255]);
         let perm_grad: [u8; 257] = std::array::from_fn(|i| perm[i] & 15);
+        let perm_grad_pair: [u8; 256] =
+            std::array::from_fn(|i| perm_grad[i] | (perm_grad[i + 1] << 4));
         let shifted_y0 = 0.0 + table.offsets[1];
         let cell_y0 = floor_i32(shifted_y0);
         let dy0 = (shifted_y0 - f64::from(cell_y0)) as f32;
@@ -179,6 +189,7 @@ impl PerlinNoise {
             table,
             perm,
             perm_grad,
+            perm_grad_pair,
             perm_y0_lo,
             perm_y0_hi,
             y0_gy_dy,
@@ -670,6 +681,7 @@ impl PerlinNoise {
                     isa,
                     Surface2dCtx {
                         perm_grad: &self.perm_grad,
+                        perm_grad_pair: &self.perm_grad_pair,
                         buffer: plane,
                         amplitude,
                         size_x,
@@ -1437,6 +1449,29 @@ horizon_simd::kernel! {
                     i32::from(ctx.x_q[x]),
                 );
             }
+            if S::ISA == Isa::Avx512F
+                && size_y >= 16
+                && let Some(vbmi) = vbmi_dispatch()
+            {
+                vbmi.add_full_volume_16(
+                    &ctx.noise.perm_grad_pair,
+                    &Y_GRADS_16,
+                    ctx.buffer,
+                    ctx.size_x,
+                    size_y,
+                    ctx.size_z,
+                    ctx.offsets,
+                    ctx.fades,
+                    ctx.x_dx,
+                    ctx.x_fade,
+                    ctx.z_cell,
+                    ctx.z_dz,
+                    ctx.z_fade,
+                    ctx.xy_perm,
+                    ctx.amplitude,
+                );
+                return;
+            }
         }
 
         let mut index = 0;
@@ -1613,6 +1648,11 @@ horizon_simd::kernel! {
         };
         let max_win = S::F32_LANES.max(4);
 
+        let vbmi = if S::ISA == Isa::Avx512F && ctx.size_y >= 16 {
+            vbmi_dispatch()
+        } else {
+            None
+        };
         for x in 0..ctx.size_x {
             let mut x_union = 0_u64;
             for z in 0..ctx.size_z {
@@ -1621,11 +1661,15 @@ horizon_simd::kernel! {
             if x_union == 0 {
                 continue;
             }
-            let mut x_union_ext = x_union;
-            for shift in 1..max_win {
-                x_union_ext |= x_union.wrapping_shl(shift as u32);
-            }
-            x_union_ext &= valid_mask;
+            let x_union_ext = if vbmi.is_some() {
+                x_union
+            } else {
+                let mut ext = x_union;
+                for shift in 1..max_win {
+                    ext |= x_union.wrapping_shl(shift as u32);
+                }
+                ext & valid_mask
+            };
 
             let dx = ctx.x_dx[x];
             let fade_x = ctx.x_fade[x];
@@ -1639,6 +1683,30 @@ horizon_simd::kernel! {
                 i32::from(ctx.x_q[x]),
                 x_union_ext,
             );
+
+            if let Some(vbmi) = vbmi {
+                let x_start = x * ctx.size_z * ctx.size_y;
+                let x_len = ctx.size_z * ctx.size_y;
+                vbmi.add_masked_x_slice_16(
+                    &ctx.noise.perm_grad_pair,
+                    &Y_GRADS_16,
+                    &mut ctx.buffer[x_start..x_start + x_len],
+                    ctx.size_y,
+                    ctx.size_z,
+                    ctx.offsets,
+                    ctx.fades,
+                    dx,
+                    fade_x,
+                    ctx.z_cell,
+                    ctx.z_dz,
+                    ctx.z_fade,
+                    ctx.xy_perm,
+                    &needed[x * ctx.size_z..(x + 1) * ctx.size_z],
+                    valid_mask,
+                    ctx.amplitude,
+                );
+                continue;
+            }
 
             for z in 0..ctx.size_z {
                 let mut rem = needed[z + x * ctx.size_z] & valid_mask;
@@ -1723,6 +1791,7 @@ fn lerp3_v<S: Simd>(fx: F32<S>, fy: F32<S>, fz: F32<S>, v: [F32<S>; 8]) -> F32<S
 
 struct Surface2dCtx<'a> {
     perm_grad: &'a [u8; 257],
+    perm_grad_pair: &'a [u8; 256],
     buffer: &'a mut [f32],
     amplitude: f32,
     size_x: usize,
@@ -1799,6 +1868,33 @@ horizon_simd::kernel! {
         let lut_gy_dy1 = s.prepare_lut16_f32(&gy_dy1_tbl);
         let pg = ctx.perm_grad;
 
+        let x_vbmi_start = if S::ISA == Isa::Avx512F
+            && ctx.size_x >= 16
+            && let Some(vbmi) = vbmi_dispatch()
+        {
+            vbmi.add_surface_2d_16(
+                ctx.perm_grad_pair,
+                &Y_GRADS_16,
+                ctx.buffer,
+                ctx.size_x,
+                ctx.size_z,
+                ctx.dy,
+                ctx.dy1,
+                ctx.fade_y,
+                ctx.x_dx,
+                ctx.x_fade,
+                ctx.xy_rows,
+                ctx.z_cell,
+                ctx.z_dz,
+                ctx.z_fade,
+                ctx.amplitude,
+            )
+        } else {
+            0
+        };
+        if x_vbmi_start == ctx.size_x {
+            return;
+        }
         for z in 0..ctx.size_z {
             let cell_z = ctx.z_cell[z];
             let dz = ctx.z_dz[z];
@@ -1808,7 +1904,7 @@ horizon_simd::kernel! {
             let row = &mut ctx.buffer[z * ctx.size_x..(z + 1) * ctx.size_x];
             let mut gz_luts: Option<(S::Lut16F32, S::Lut16F32)> = None;
 
-            let mut x = 0;
+            let mut x = x_vbmi_start;
             while x < ctx.size_x {
                 let run = usize::from(ctx.same_run_x[x]);
                 if n >= 4 && run >= n {

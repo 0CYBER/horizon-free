@@ -16,6 +16,7 @@ use core::arch::x86::*;
 use core::arch::x86_64::*;
 
 pub(crate) mod light;
+pub(crate) mod lut256;
 #[cfg(target_endian = "little")]
 pub(crate) mod nibble;
 
