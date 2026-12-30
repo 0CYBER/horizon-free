@@ -763,7 +763,7 @@ impl StairPillar {
     ) -> Result<Self, DecodeError> {
         let id = |v: &Value| -> Result<String, DecodeError> {
             let name = v.as_str().ok_or(DecodeError::Field("stair_pillar block"))?;
-            Ok(crate::worldgen::tags::identifier(name)?.to_string())
+            crate::worldgen::tags::identifier(name)
         };
         let blocks_to = v["blocks"]
             .as_object()

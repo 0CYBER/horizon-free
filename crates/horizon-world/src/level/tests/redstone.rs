@@ -628,6 +628,28 @@ fn a_torch_toggled_eight_times_in_sixty_ticks_burns_out_and_relights_after_160()
         "true",
         "eight toggles spread over 96 ticks never burn it out"
     );
+
+    // A region returns older toggles behind a toggle exactly 60 ticks old.
+    // They still keep the torch dark until that first surviving entry expires.
+    let mut w = world!();
+    let (torch, _) = build(&mut w);
+    let dark = w.id("redstone_torch", &[("lit", "false")]);
+    w.put(torch, dark);
+    w.ticks.torch_toggles = vec![(torch, 1), (torch, 2), (torch, 40)];
+    let mut region = Ticks::new(0);
+    region.torch_toggles = vec![(torch, 3); 7];
+    w.ticks.take_back(region, &[]);
+    w.level.time = 100;
+    w.b()
+        .sim(&mut w.level, &mut w.ticks)
+        .torch_tick(torch, dark);
+    assert_eq!(w.prop(torch, "lit"), "false");
+    assert_eq!(w.ticks.torch_toggles.len(), 8);
+    w.level.time = 101;
+    w.b()
+        .sim(&mut w.level, &mut w.ticks)
+        .torch_tick(torch, dark);
+    assert_eq!(w.prop(torch, "lit"), "true");
 }
 /// `RepeaterBlock.isLocked` is `getAlternateSignal > 0` with `sideInputDiodesOnly`:
 /// only a diode beside it that is powered and outputs into it locks a repeater. An

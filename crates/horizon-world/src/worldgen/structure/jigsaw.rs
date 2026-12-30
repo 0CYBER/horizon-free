@@ -427,12 +427,6 @@ impl Pool {
             .unwrap_or(0) as usize]
             .clone()
     }
-    /// The entries of `templates`, shuffled.
-    fn shuffled(&self, random: &mut impl RandomSource) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.templates.len()).collect();
-        shuffle(&mut order, random);
-        order.into_iter().map(|i| self.entries[i]).collect()
-    }
     /// YUNG's API's pick: `nextInt` of the entries' total weight, walked in
     /// `order` (indices into `raw`); the entry that takes it below zero.
     fn weighted(&self, order: &[usize], random: &mut impl RandomSource) -> Option<usize> {
@@ -899,24 +893,61 @@ pub enum Draws {
 }
 
 /// The elements a jigsaw tries, in order.
-enum Candidates {
+enum Candidates<'a> {
     /// Vanilla: the target pool's weight-expanded entries, then the
     /// fallback's, each shuffled up front. A pool's Lithostitched
     /// `guaranteed` entries come first when it is reached, in file order,
     /// and are not drawn again (spec-lithostitched §3, OPEN-L4).
-    Listed(std::vec::IntoIter<(Arc<Pool>, usize)>),
+    Listed {
+        target: Option<Batch<'a>>,
+        fallback: Batch<'a>,
+    },
     /// YUNG's: picks from each pool in turn (the fallback's only once the
     /// target's are spent), each pool's entries shuffled when it is
     /// reached: its priority entries in that order, then weighted picks
     /// from the others.
     Weighted {
-        pools: Vec<Arc<Pool>>,
-        current: Option<Drawing>,
+        target: Option<&'a Pool>,
+        fallback: Option<&'a Pool>,
+        current: Option<Drawing<'a>>,
     },
 }
+/// One vanilla pool's file-order guarantees followed by its weighted draws.
+struct Batch<'a> {
+    pool: &'a Pool,
+    guaranteed: std::slice::Iter<'a, usize>,
+    drawn: std::vec::IntoIter<usize>,
+}
+impl<'a> Batch<'a> {
+    fn new(pool: &'a Pool, random: &mut impl RandomSource) -> Self {
+        let mut drawn = pool.entries.clone();
+        shuffle(&mut drawn, random);
+        if !pool.guaranteed.is_empty() {
+            drawn.retain(|i| !pool.guaranteed.contains(i));
+        }
+        Self {
+            pool,
+            guaranteed: pool.guaranteed.iter(),
+            drawn: drawn.into_iter(),
+        }
+    }
+
+    fn next(&mut self, counts: &HashMap<Arc<str>, i32>, depth: i32) -> Option<Pick> {
+        let pool = self.pool;
+        let mut entries = self.guaranteed.by_ref().copied().chain(&mut self.drawn);
+        entries.find_map(|entry| {
+            let limit = pool.limits[entry].as_ref();
+            limit.is_none_or(|l| l.allows(counts, depth)).then(|| Pick {
+                element: pool.raw[entry].0.clone(),
+                name: limit.map(|l| l.key.clone()),
+                ignore_bounds: false,
+            })
+        })
+    }
+}
 /// A YUNG pool being drawn: entries (indices into `raw`) not tried yet.
-struct Drawing {
-    pool: Arc<Pool>,
+struct Drawing<'a> {
+    pool: &'a Pool,
     priority: VecDeque<usize>,
     others: Vec<usize>,
 }
@@ -928,32 +959,23 @@ struct Pick {
     name: Option<Arc<str>>,
     ignore_bounds: bool,
 }
-impl Candidates {
+impl<'a> Candidates<'a> {
     fn new(
         draws: Draws,
-        target: &Arc<Pool>,
-        fallback: &Arc<Pool>,
+        target: &'a Pool,
+        fallback: &'a Pool,
         below_max_depth: bool,
         random: &mut impl RandomSource,
     ) -> Self {
-        let pools = if below_max_depth {
-            vec![target.clone(), fallback.clone()]
-        } else {
-            vec![fallback.clone()]
-        };
+        let target = below_max_depth.then_some(target);
         match draws {
-            Draws::Vanilla => {
-                let mut listed = Vec::new();
-                for pool in &pools {
-                    listed.extend(pool.guaranteed.iter().map(|&e| (pool.clone(), e)));
-                    let drawn = pool.shuffled(random).into_iter();
-                    let drawn = drawn.filter(|&e| !pool.guaranteed.contains(&e));
-                    listed.extend(drawn.map(|e| (pool.clone(), e)));
-                }
-                Self::Listed(listed.into_iter())
-            }
+            Draws::Vanilla => Self::Listed {
+                target: target.map(|pool| Batch::new(pool, random)),
+                fallback: Batch::new(fallback, random),
+            },
             Draws::Yung => Self::Weighted {
-                pools: pools.into_iter().rev().collect(),
+                target,
+                fallback: Some(fallback),
                 current: None,
             },
         }
@@ -966,19 +988,19 @@ impl Candidates {
         random: &mut impl RandomSource,
     ) -> Option<Pick> {
         match self {
-            Self::Listed(entries) => entries.find_map(|(pool, entry)| {
-                let limit = pool.limits[entry].as_ref();
-                limit.is_none_or(|l| l.allows(counts, depth)).then(|| Pick {
-                    element: pool.raw[entry].0.clone(),
-                    name: limit.map(|l| l.key.clone()),
-                    ignore_bounds: false,
-                })
-            }),
-            Self::Weighted { pools, current } => loop {
+            Self::Listed { target, fallback } => target
+                .as_mut()
+                .and_then(|batch| batch.next(counts, depth))
+                .or_else(|| fallback.next(counts, depth)),
+            Self::Weighted {
+                target,
+                fallback,
+                current,
+            } => loop {
                 let drawing = match current {
                     Some(d) if !d.priority.is_empty() || !d.others.is_empty() => d,
                     _ => {
-                        let pool = pools.pop()?;
+                        let pool = target.take().or_else(|| fallback.take())?;
                         let mut order: Vec<usize> = (0..pool.raw.len()).collect();
                         shuffle(&mut order, random);
                         let (priority, others): (Vec<usize>, _) =
@@ -1505,7 +1527,7 @@ impl Placer<'_, '_> {
                                 .or_default()
                                 .push_back(PieceState {
                                     piece: self.pieces.len() - 1,
-                                    free: children_free.clone(),
+                                    free: children_free,
                                     depth: depth + 1,
                                 });
                         }
@@ -1741,6 +1763,64 @@ mod tests {
         counts.insert(Arc::from(guaranteed.to_string()), 1);
         let full = tried(&p, &empty, &counts, 3, true);
         assert_eq!(full, [0, 0, 0]);
+    }
+
+    #[test]
+    fn yung_shuffles_the_fallback_only_after_the_target_is_spent() {
+        let priority = json!({"element_type": "yungsapi:yung_single_element", "is_priority": true});
+        let target = pool(&[(3, delegate()), (1, priority.clone())]);
+        let fallback = pool(&[(1, priority), (5, delegate())]);
+        let mut random = LegacyRandom::new(7);
+        let mut expected = random.clone();
+        let mut candidates = Candidates::new(Draws::Yung, &target, &fallback, true, &mut random);
+        let counts = HashMap::new();
+        // Shuffle two raw entries, then draw the non-priority one by weight.
+        for (pool, entry, bound) in [
+            (&target, 1, 2),
+            (&target, 0, 3),
+            (&fallback, 0, 2),
+            (&fallback, 1, 5),
+        ] {
+            expected.next_int_bound(bound).unwrap();
+            let pick = candidates.next(&counts, 0, &mut random).unwrap();
+            assert!(Arc::ptr_eq(&pick.element, &pool.raw[entry].0));
+            assert_eq!(random.clone().next_long(), expected.clone().next_long());
+        }
+        assert!(candidates.next(&counts, 0, &mut random).is_none());
+    }
+
+    #[test]
+    fn vanilla_shuffles_before_the_first_pick_even_with_a_guaranteed_fallback() {
+        let guaranteed = json!({"element_type": "lithostitched:guaranteed", "count": 1,
+            "delegate": delegate()});
+        let target = pool(&[(1, delegate()), (1, delegate())]);
+        let fallback = pool(&[(1, delegate()), (2, guaranteed)]);
+        let counts = HashMap::new();
+        for below_max in [true, false] {
+            let mut expected = LegacyRandom::new(7);
+            let mut trace = Vec::new();
+            if below_max {
+                let swap = expected.next_int_bound(2).unwrap() as usize;
+                trace.extend([1 - swap, swap]);
+            }
+            // Both guaranteed copies participate in the three-entry shuffle.
+            expected.next_int_bound(3).unwrap();
+            expected.next_int_bound(2).unwrap();
+            trace.extend([101, 100]);
+            assert_eq!(tried(&target, &fallback, &counts, 0, below_max), trace);
+
+            let mut random = LegacyRandom::new(7);
+            let mut candidates =
+                Candidates::new(Draws::Vanilla, &target, &fallback, below_max, &mut random);
+            let first = candidates.next(&counts, 0, &mut random).unwrap();
+            let want = if below_max {
+                &target.raw[trace[0]].0
+            } else {
+                &fallback.raw[1].0
+            };
+            assert!(Arc::ptr_eq(&first.element, want));
+            assert_eq!(random.next_long(), expected.next_long());
+        }
     }
 
     /// A fallback pool's guaranteed entries come first once it is reached,

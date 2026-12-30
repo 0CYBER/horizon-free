@@ -541,13 +541,14 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let b = self.b;
         let signal = self.torch_has_neighbor_signal(pos, state);
         let time = self.level.game_time();
-        while self
-            .ticks
-            .torch_toggles
-            .first()
-            .is_some_and(|(_, when)| time - when > 60)
-        {
-            self.ticks.torch_toggles.remove(0);
+        // Returned regions append their own histories, so only the prefix expires.
+        let toggles = &mut self.ticks.torch_toggles;
+        let expired = toggles
+            .iter()
+            .take_while(|(_, when)| time - when > 60)
+            .count();
+        if expired != 0 {
+            toggles.drain(..expired);
         }
         if b.table.bool(state, b.props.lit) {
             if signal {

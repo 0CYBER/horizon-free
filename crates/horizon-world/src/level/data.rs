@@ -1032,7 +1032,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
     let mut item_definitions = TagDefinitions::default();
     let item_dir = root.join("data/minecraft/tags/item");
     if item_dir.is_dir() {
-        let mut pending = vec![(item_dir.clone(), PathBuf::new())];
+        let mut pending = vec![(item_dir, PathBuf::new())];
         while let Some((dir, relative)) = pending.pop() {
             for entry in fs::read_dir(&dir)? {
                 let path = entry?.path();

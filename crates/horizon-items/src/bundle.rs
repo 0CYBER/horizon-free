@@ -1,11 +1,13 @@
 //! `BundleContents.Mutable` and generalized custom bundle storage: what a bundle
 //! or custom bundle-like container takes in and gives back, by vanilla `Fraction`
 //! weight. The menus (`menu`, `lan::menu`) run `BundleItem`'s click overrides on it.
-use crate::item_data::BundleSelected;
+use crate::item_data::{BundleSelected, StackData};
 use crate::items::{ItemStack, Items};
 use horizon_core::nbt::Tag;
 use horizon_world::bundle_weight::{ExcessiveWeight, Fraction};
+use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 fn one_sixteenth() -> Fraction {
     Fraction::new(1, 16).expect("1/16 fits i32")
@@ -169,20 +171,17 @@ fn decode_custom_list(items: &Items, tag: &Tag) -> Result<Vec<ItemStack>, Custom
 
 /// Nested bundle contents on `stack` for weighting: checks the custom component first
 /// (when `component != "minecraft:bundle_contents"`), then vanilla `minecraft:bundle_contents`.
-fn nested_contents_of(
+fn nested_contents_of<'a>(
     items: &Items,
-    stack: &ItemStack,
+    stack: &'a ItemStack,
     component: &str,
-) -> Result<Option<Vec<ItemStack>>, CustomBundleError> {
+) -> Result<Option<Cow<'a, [ItemStack]>>, CustomBundleError> {
     if component != BundleSpec::VANILLA.component
         && let Some(tag) = custom_component_tag(items, stack, component)
     {
-        return Ok(Some(decode_custom_list(items, tag)?));
+        return Ok(Some(Cow::Owned(decode_custom_list(items, tag)?)));
     }
-    if let Some(inside) = contents_of(items, stack) {
-        return Ok(Some(inside.to_vec()));
-    }
-    Ok(None)
+    Ok(contents_of(items, stack).map(Cow::Borrowed))
 }
 
 /// Single non-bundle item weight: non-empty `minecraft:bees` is 1, else `1 / max_stack`.
@@ -206,16 +205,23 @@ fn contents_weight_for(
     inside: &[ItemStack],
     component: &str,
 ) -> Result<Fraction, CustomBundleError> {
-    struct Frame {
-        items: Vec<ItemStack>,
+    // A parent can itself own a decoded list. Share its child's data instead
+    // of storing references into another frame of the growing traversal stack.
+    enum Backing<'a> {
+        Borrowed(&'a [ItemStack]),
+        Vanilla(Arc<StackData>),
+        Custom(Vec<ItemStack>),
+    }
+    struct Frame<'a> {
+        items: Backing<'a>,
         index: usize,
         total: Fraction,
         /// Count of the parent stack that owns this nested frame (unused for root frame).
         parent_count: i32,
-        prototype: Option<std::sync::Arc<str>>,
+        prototype: Option<Arc<str>>,
     }
     let mut stack = vec![Frame {
-        items: inside.to_vec(),
+        items: Backing::Borrowed(inside),
         index: 0,
         total: Fraction::ZERO,
         parent_count: 1,
@@ -223,11 +229,22 @@ fn contents_weight_for(
     }];
     let base = one_sixteenth();
     while let Some(frame) = stack.last_mut() {
-        if frame.index < frame.items.len() {
-            let item = &frame.items[frame.index];
+        let children = match &frame.items {
+            Backing::Borrowed(slice) => *slice,
+            Backing::Vanilla(data) => &data.bundle_contents[..],
+            Backing::Custom(decoded) => &decoded[..],
+        };
+        if let Some(item) = children.get(frame.index) {
             frame.index += 1;
             let count = i32::try_from(item.count).map_err(|_| CustomBundleError::Weight)?;
             if let Some(nested) = nested_contents_of(items, item, component)? {
+                let nested = match nested {
+                    Cow::Owned(decoded) => Backing::Custom(decoded),
+                    Cow::Borrowed([]) => Backing::Borrowed(&[]),
+                    Cow::Borrowed(_) => {
+                        Backing::Vanilla(item.extra.clone().expect("nonempty bundle has data"))
+                    }
+                };
                 // Only an inherited custom list can introduce an unbounded edge.
                 let prototype = (component != BundleSpec::VANILLA.component
                     && item.data().is_none_or(|d| {
@@ -1158,6 +1175,37 @@ mod custom_bundle_tests {
         let first = reloaded.remove_one(&items).unwrap().unwrap();
         assert_eq!(first, ItemStack::new("minecraft:stone", 64));
         assert!(!reloaded.is_full());
+    }
+
+    #[test]
+    fn deep_vanilla_bundles_resume_at_each_sibling() {
+        let items = test_items();
+        let mut inner = ItemStack::new("minecraft:stone", 1);
+        for _ in 0..128 {
+            let mut outer = ItemStack::new("minecraft:bundle", 1);
+            outer.data_mut().bundle_contents = vec![inner, ItemStack::new("minecraft:arrow", 1)];
+            inner = outer;
+        }
+        // The initial stone plus 128 lots of (1/16 bundle + 1/64 arrow).
+        let contents =
+            CustomBundleContents::from_items(&items, vec![inner], BundleSpec::VANILLA).unwrap();
+        assert_eq!(contents.weight(), Fraction::new(641, 64).unwrap());
+    }
+
+    #[test]
+    fn nested_weight_must_fit_before_multiplying_by_the_bundle_count() {
+        let items = test_items();
+        let mut leaf = ItemStack::new("minecraft:stone", 1);
+        leaf.data_mut()
+            .set_other("minecraft:max_stack_size", Some(Tag::Int(140_000_001)));
+        let mut bundle = ItemStack::new("minecraft:bundle", 16);
+        bundle.data_mut().bundle_contents = vec![leaf];
+        // Adding 1/16 overflows the denominator, even though a later
+        // multiplication by 16 would bring the reduced result back in range.
+        assert_eq!(
+            CustomBundleContents::from_items(&items, vec![bundle], BundleSpec::VANILLA).err(),
+            Some(CustomBundleError::Weight)
+        );
     }
 
     #[test]

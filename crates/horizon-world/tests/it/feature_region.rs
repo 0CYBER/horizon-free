@@ -292,6 +292,26 @@ fn query_bindings_reject_foreign_registries_and_preserve_resolved_tag_snapshot()
 }
 
 #[test]
+fn proto_ticks_share_one_fluid_identity_across_flowing_and_source_levels() {
+    use horizon_core::{position::BlockPos, ticks::TickTypeId};
+    use horizon_world::fluid::FluidKind;
+
+    let registry = registry();
+    let chunk = TerrainChunk::new(ChunkPos::new(0, 0), 0, 16, &registry, Properties).unwrap();
+    let mut region =
+        TerrainRegion::new(vec![chunk], WorldGenerationContext::new(0, 16, 8)).unwrap();
+    for fluid in [FluidKind::FlowingWater, FluidKind::Water] {
+        region.schedule_fluid_tick([2, 3, 4], fluid, 5).unwrap();
+    }
+    let ticks = region.chunk(0, 0).unwrap().fluid_ticks();
+    assert_eq!(ticks.count(), 1);
+    assert!(ticks.has_scheduled(
+        BlockPos::new(2, 3, 4),
+        TickTypeId(FluidKind::Water.tick_id())
+    ));
+}
+
+#[test]
 fn upgrade_height_rejects_mutations_before_callbacks_but_preserves_reads_and_ticks() {
     use horizon_world::worldgen::write_zone::{GenerationWriteZone, UpgradeWriteHeight};
     use std::cell::Cell;

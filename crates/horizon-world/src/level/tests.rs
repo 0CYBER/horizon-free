@@ -2026,6 +2026,36 @@ fn crops_grow_and_leaves_decay() {
     w.set(BlockPos::new(8, 5, 5), log);
     w.tick();
     assert_eq!(w.prop(BlockPos::new(9, 5, 5), "distance"), "1");
+
+    // During generation a waterlogged leaf must request both updates, in order.
+    use ticks::{CapturedTick, CapturedTickKind};
+    let pos = BlockPos::new(9, 5, 5);
+    let wet = w.id("oak_leaves", &[("distance", "7"), ("waterlogged", "true")]);
+    w.put(pos, wet);
+    w.ticks.capture = Some(Vec::new());
+    w.b().update_shape(
+        &mut w.level,
+        &mut w.ticks,
+        wet,
+        pos,
+        Direction::West,
+        pos.offset(-1, 0, 0),
+        log,
+    );
+    let captured = w.ticks.capture.take().unwrap();
+    let [water, leaves] = captured.as_slice() else {
+        panic!("expected water and leaf ticks, got {captured:?}");
+    };
+    assert!(matches!(
+        water,
+        CapturedTick {
+            kind: CapturedTickKind::Fluid(crate::fluid::FluidKind::Water),
+            delay: 5,
+            ..
+        }
+    ));
+    assert!(matches!(leaves.kind, CapturedTickKind::Block(id) if id == w.b().block(leaf)));
+    assert_eq!((water.pos, leaves.pos, leaves.delay), (pos, pos, 1));
 }
 
 impl World<'_> {

@@ -595,13 +595,12 @@ impl SectorStore {
         }
         let epoch = self.begin_epoch(writer)?;
         let flush = epoch.flush;
-        let regions: Vec<Arc<Region>> = writer.dirty.values().cloned().collect();
-        for region in &regions {
+        for region in writer.dirty.values() {
             if !region.is_staged() {
                 region.stage(epoch)?;
             }
         }
-        for region in &regions {
+        for region in writer.dirty.values() {
             region.file.sync()?;
         }
         for &rk in self.created.lock().unwrap().iter() {
@@ -621,10 +620,9 @@ impl SectorStore {
         self.committed.store(flush, SeqCst);
         // The directory sync above made their names durable.
         self.created.lock().unwrap().clear();
-        for region in &regions {
+        for region in writer.dirty.values() {
             region.finish();
         }
-        drop(regions);
         writer.dirty.clear();
         writer.moved = false;
         writer.epoch = None;

@@ -40,6 +40,7 @@ use crate::{
     dynamic_support::DynamicSupportWorld,
     fluid::{FluidKind, FluidState},
     heightmap::{HeightmapState, HeightmapType},
+    level::ticks::{CapturedTick, CapturedTickKind},
     registry::{BlockStateId, StateSet},
 };
 use horizon_core::random::{WorldgenRandom, XoroshiroRandom};
@@ -825,7 +826,7 @@ struct World<'a> {
     /// Heightmaps change only through this world's writes, which raise it.
     floor_bounds: [Option<i32>; 9],
     /// Reusable capture storage for shape updates in this decoration region.
-    shape_capture: std::cell::RefCell<Vec<crate::level::ticks::CapturedTick>>,
+    shape_capture: std::cell::RefCell<Vec<CapturedTick>>,
     /// The only heights written while the center chunk is upgrading.
     upgrade_height: Option<UpgradeWriteHeight>,
 }
@@ -919,7 +920,7 @@ impl World<'_> {
         direction: Direction,
         neighbor_pos: [i32; 3],
         neighbor: BlockStateId,
-    ) -> (BlockStateId, Vec<crate::level::ticks::CapturedTick>) {
+    ) -> (BlockStateId, Vec<CapturedTick>) {
         let mut level = ShapeLevel {
             world: self,
             random: horizon_core::random::LegacyRandom::new(0),
@@ -965,20 +966,20 @@ impl World<'_> {
     fn schedule_captured(
         &mut self,
         behaviours: &crate::level::Behaviours,
-        mut ticks: Vec<crate::level::ticks::CapturedTick>,
+        mut ticks: Vec<CapturedTick>,
     ) -> Result<(), PlacementQueryError> {
         let result = (|| {
             for t in &ticks {
                 let at = [t.pos.x, t.pos.y, t.pos.z];
-                if t.fluid {
-                    if let Some(fluid) = crate::fluid::FluidKind::from_tick_id(t.kind) {
+                match t.kind {
+                    CapturedTickKind::Block(block) => {
+                        let state = behaviours.table.default_state(block);
+                        self.schedule_block_tick(at, state, t.delay)?;
+                    }
+                    CapturedTickKind::Fluid(fluid) => {
+                        // TerrainRegion uses tick_type_id, shared by source and flowing levels.
                         self.schedule_fluid_tick(at, fluid, t.delay)?;
                     }
-                } else {
-                    let state = behaviours
-                        .table
-                        .default_state(crate::level::BlockId(t.kind as u16));
-                    self.schedule_block_tick(at, state, t.delay)?;
                 }
             }
             Ok(())

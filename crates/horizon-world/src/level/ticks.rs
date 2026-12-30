@@ -70,11 +70,14 @@ pub struct Ticks {
 /// A tick scheduled while `Ticks::capture` is set.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CapturedTick {
-    pub fluid: bool,
-    /// `BlockId` for block ticks, `FluidKind` for fluid ticks.
-    pub kind: u32,
+    pub kind: CapturedTickKind,
     pub pos: BlockPos,
     pub delay: i32,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CapturedTickKind {
+    Block(BlockId),
+    Fluid(FluidKind),
 }
 impl Default for Ticks {
     fn default() -> Self {
@@ -406,8 +409,7 @@ impl Ticks {
         let pos = self.stored(pos);
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
-                fluid: false,
-                kind: u32::from(block.0),
+                kind: CapturedTickKind::Block(block),
                 pos,
                 delay,
             });
@@ -443,8 +445,7 @@ impl Ticks {
         let pos = self.stored(pos);
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
-                fluid: true,
-                kind: fluid.tick_type_id(),
+                kind: CapturedTickKind::Fluid(fluid),
                 pos,
                 delay,
             });

@@ -1655,7 +1655,7 @@ where
             return Ok(ProtoChunk {
                 terrain: chunk,
                 biomes: center,
-                baked_biomes: baked_biomes.clone(),
+                baked_biomes,
                 biomes_replaced: false,
                 data: data.clone(),
                 decorated: false,

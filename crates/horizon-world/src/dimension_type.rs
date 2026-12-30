@@ -261,7 +261,7 @@ static VANILLA: LazyLock<[DimensionFacts; 4]> = LazyLock::new(|| {
         cloud_color_alpha: 0.0,
         bed_rule: BedRule::destroy_on_use(),
         straw_bed_rule: BedRule::destroy_on_use(),
-        ..overworld_type.clone()
+        ..overworld_type
     };
     let end = DimensionFacts {
         id: "minecraft:the_end".to_owned(),
@@ -284,7 +284,7 @@ static VANILLA: LazyLock<[DimensionFacts; 4]> = LazyLock::new(|| {
         cloud_color_alpha: 0.0,
         bed_rule: BedRule::destroy_on_use(),
         straw_bed_rule: BedRule::destroy_on_use(),
-        ..overworld_type.clone()
+        ..overworld_type
     };
     [overworld_type, caves, nether, end]
 });

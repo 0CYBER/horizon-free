@@ -1944,7 +1944,7 @@ impl LootData {
             .map(|id| &recipes[id])
             .filter(|r| r["type"] == "minecraft:smelting")
             .filter_map(|r| {
-                let result = recipe_result_id(&r["result"])?.to_owned();
+                let result = recipe_result_id(&r["result"])?;
                 let count = r["result"]["count"].as_i64().unwrap_or(1) as i32;
                 Some((canonical_ingredient(&r["ingredient"]), result, count))
             })

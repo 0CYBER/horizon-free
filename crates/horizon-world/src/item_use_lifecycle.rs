@@ -89,7 +89,7 @@ pub fn tick<W: UseLifecycleWorld>(w: &mut W, s: &mut UseState<W::Item>) -> Resul
     if w.using_item(s)? {
         let hand = w.used_hand(s)?;
         let held = w.hand_item(s, hand)?;
-        if w.same_item_type(held.clone(), s.item.clone()) {
+        if w.same_item_type(held, s.item.clone()) {
             let hand = w.used_hand(s)?;
             s.item = w.hand_item(s, hand)?;
             w.update_using_item(s, s.item.clone())?;

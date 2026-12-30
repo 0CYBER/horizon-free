@@ -114,7 +114,7 @@ impl KeepWorldBlock {
                 let b = b
                     .as_str()
                     .ok_or(DecodeError::Field("keep_world_block blocks"))?;
-                Ok(crate::worldgen::tags::identifier(b)?.to_string())
+                crate::worldgen::tags::identifier(b)
             })
             .collect::<Result<_, DecodeError>>()?;
         Ok(Self { blocks })

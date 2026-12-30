@@ -1322,7 +1322,7 @@ fn update_chunk_tag(
         let target = if last == "full" {
             string("heightmaps")
         } else {
-            status.clone()
+            status
         };
         // `BitSet.toLongArray`: trailing zero words dropped.
         let used = missing.iter().rposition(|&w| w != 0).map_or(0, |i| i + 1);

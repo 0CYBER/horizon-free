@@ -771,7 +771,7 @@ fn trial_config_key(normal: &Tag, ominous: &Tag) -> Option<&'static str> {
             return None;
         }
         let o = snbt(o);
-        let mut merged = n.clone();
+        let mut merged = n;
         merge(&mut merged, &o);
         let mut trimmed = merged.clone();
         remove_trial_defaults(&mut trimmed);
