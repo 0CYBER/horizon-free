@@ -64,6 +64,166 @@ class FingerprintInputs(unittest.TestCase):
                 self.assertNotEqual(before, after, f"{relative} must invalidate a resume")
                 before = after
 
+    def test_the_fingerprint_covers_every_file_under_tools_and_crates(self):
+        # Regression (#30196): only tools/**/*.py|json and crates/**/*.rs|Cargo.toml
+        # were hashed, so fixture/data/shader changes resumed stale coverage.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            inputs = ("tools/fixture.txt", "tools/data.tsv", "tools/helper.sh",
+                      "tools/data.toml", "tools/probe.rs", "tools/Oracle.java",
+                      "tools/no_extension", "tools/.hidden",
+                      "crates/horizon-world/shader.wgsl", "crates/horizon-world/data.json",
+                      "crates/horizon-world/config.toml", "crates/horizon-world/notes.txt")
+            for relative in inputs:
+                write(root, relative, "v1")
+            image = root / "crates/horizon-world/texture.png"
+            image.write_bytes(b"\x89PNG v1")
+            paths = {path.relative_to(root).as_posix() for path in coverage.fingerprint_paths(root)}
+            for relative in (*inputs, "crates/horizon-world/texture.png"):
+                self.assertIn(relative, paths)
+            before = coverage.fingerprint({}, root=root)
+            for relative in inputs:
+                write(root, relative, "v2")
+                after = coverage.fingerprint({}, root=root)
+                self.assertNotEqual(before, after, f"{relative} must invalidate a resume")
+                before = after
+            image.write_bytes(b"\x89PNG v2")
+            self.assertNotEqual(before, coverage.fingerprint({}, root=root))
+
+    def test_generated_outputs_do_not_churn_the_fingerprint(self):
+        # Build/cache artifacts that can appear under tools/ or crates/ during a
+        # run (see .gitignore and the nested ones); their sources are hashed.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            generated = ("tools/__pycache__/lab.cpython-312.pyc", "tools/lab.pyc",
+                         "tools/lab.pyo", "tools/logs/run.log", "tools/Foo.class",
+                         "tools/helper.jar", "tools/.DS_Store",
+                         "tools/shader_scenes/reference/scene.png",
+                         "tools/shader_scenes/out/scene.png",
+                         "tools/shader_scenes/scene.world/level.dat",
+                         "crates/horizon-world/target/debug/build-output",
+                         "crates/horizon-client/.horizon-cache/cache.bin",
+                         "crates/horizon-client/horizon-player.txt",
+                         "crates/horizon-mod-wasm/tests/fixture/mod.wasm",
+                         "crates/horizon-mod-wasm/tests/fixture/target/wasm32/mod.wasm")
+            for relative in generated:
+                write(root, relative, "generated v1")
+            paths = {path.relative_to(root).as_posix() for path in coverage.fingerprint_paths(root)}
+            for relative in generated:
+                self.assertNotIn(relative, paths)
+            before = coverage.fingerprint({}, root=root)
+            for relative in generated:
+                write(root, relative, "generated v2")
+            self.assertEqual(before, coverage.fingerprint({}, root=root))
+
+    def test_an_in_tree_report_folder_does_not_churn_the_fingerprint(self):
+        # --out inside tools/ or crates/: a rerun must not hash its own
+        # summary/exec output, or the fingerprint moves and resume never hits.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            out = root / "tools" / "coverage"
+            write(root, "tools/coverage/summary.json", "report v1")
+            write(root, "tools/coverage/exec/food/sample.exec", "exec v1")
+            write(root, "tools/sibling.txt", "sibling v1")
+            paths = {path.relative_to(root).as_posix()
+                     for path in coverage.fingerprint_paths(root, exclude=out)}
+            self.assertNotIn("tools/coverage/summary.json", paths)
+            self.assertNotIn("tools/coverage/exec/food/sample.exec", paths)
+            self.assertIn("tools/sibling.txt", paths)
+            before = coverage.fingerprint({}, root=root, exclude=out)
+            write(root, "tools/coverage/summary.json", "report v2")
+            write(root, "tools/coverage/harness/food.json", "record")
+            self.assertEqual(before, coverage.fingerprint({}, root=root, exclude=out))
+            if os.name != "nt":  # a symlinked --out excludes where it points
+                link = root / "coverage-link"
+                link.symlink_to(out, target_is_directory=True)
+                self.assertEqual(before, coverage.fingerprint({}, root=root, exclude=link))
+            write(root, "tools/sibling.txt", "sibling v2")
+            self.assertNotEqual(before, coverage.fingerprint({}, root=root, exclude=out))
+
+    def test_report_beside_crate_sources_still_tracks_edits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            out = root / "crates/horizon-world"
+            before = coverage.fingerprint({}, root=root, exclude=out)
+            write(out, "summary.json", "generated")
+            self.assertEqual(before, coverage.fingerprint({}, root=root, exclude=out))
+            write(out, "src/lib.rs", "rust v2")
+            self.assertNotEqual(before, coverage.fingerprint({}, root=root, exclude=out))
+
+    def test_a_report_folder_that_is_a_hashed_tree_keeps_its_inputs(self):
+        # --out == tools/ (or the root, or above it): only the report outputs
+        # directly under it are skipped, never the inputs beside them.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            write(root, "tools/summary.json", "report v1")
+            write(root, "tools/exec/food/sample.exec", "exec v1")
+            for exclude in (root / "tools", root, root.parent):
+                with self.subTest(exclude=exclude):
+                    paths = {path.relative_to(root).as_posix()
+                             for path in coverage.fingerprint_paths(root, exclude=exclude)}
+                    self.assertIn("tools/orb_fire_corpus.py", paths)
+                    if exclude == root / "tools":
+                        self.assertNotIn("tools/summary.json", paths)
+                        self.assertNotIn("tools/exec/food/sample.exec", paths)
+            before = coverage.fingerprint({}, root=root, exclude=root / "tools")
+            write(root, "tools/summary.json", "report v2")
+            write(root, "tools/exec/food/sample.exec", "exec v2")
+            self.assertEqual(before, coverage.fingerprint({}, root=root, exclude=root / "tools"))
+            write(root, "tools/orb_fire_corpus.py", "helper v2")
+            self.assertNotEqual(before, coverage.fingerprint({}, root=root, exclude=root / "tools"))
+
+    def test_the_fingerprint_covers_the_test_resources_environment(self):
+        # harness_environment preserves HORIZON_TEST_RESOURCES for the run, so a
+        # different resources tree must not resume coverage from another one.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            # patched_environment restores removals too; it has no "unset"
+            # value, so pop inside it and set values in nested patches.
+            with patched_environment():
+                os.environ.pop("HORIZON_TEST_RESOURCES", None)
+                default = coverage.fingerprint({}, root=root)
+                # Naming the default explicitly is the same run, not a new input.
+                with patched_environment(
+                        {"HORIZON_TEST_RESOURCES": str(Path(coverage.lab.RESOURCES))}):
+                    self.assertEqual(default, coverage.fingerprint({}, root=root))
+                with patched_environment(
+                        {"HORIZON_TEST_RESOURCES": str(root / "other-resources")}):
+                    self.assertNotEqual(default, coverage.fingerprint({}, root=root))
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlink and exec-bit semantics")
+    def test_symlinks_and_exec_bits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.tree(root)
+            # The target sits outside every hashed tree (only named root
+            # files are hashed), so the fingerprint can only move through
+            # the link itself, never through the target's own entry.
+            target = write(root, "real_fixture.txt", "v1")
+            (root / "tools/linked_fixture.txt").symlink_to(target)
+            (root / "tools/broken.txt").symlink_to(root / "tools/missing.txt")
+            (root / "tools/loop").symlink_to(root / "tools", target_is_directory=True)
+            paths = {path.relative_to(root).as_posix() for path in coverage.fingerprint_paths(root)}
+            self.assertIn("tools/linked_fixture.txt", paths)
+            self.assertNotIn("real_fixture.txt", paths)
+            self.assertNotIn("tools/broken.txt", paths)
+            self.assertNotIn("tools/loop", paths)
+            before = coverage.fingerprint({}, root=root)
+            target.write_text("v2", encoding="utf-8")  # through the symlink, too
+            after = coverage.fingerprint({}, root=root)
+            self.assertNotEqual(before, after)
+            script = write(root, "tools/helper.sh", "#!/bin/sh\n")
+            script.chmod(0o644)
+            before = coverage.fingerprint({}, root=root)
+            script.chmod(0o755)  # same bytes, now runnable: a different input
+            self.assertNotEqual(before, coverage.fingerprint({}, root=root))
+
 
 class HarnessEnvironment(unittest.TestCase):
     def test_reuse_switches_are_cleared_and_the_selected_java_is_passed_through(self):
