@@ -409,6 +409,12 @@ impl<'a> Skin<'a> {
         }
     }
 
+    /// The last draw's jobs have changed since: a layer over the same model walks it again
+    /// instead of repeating them.
+    pub(super) fn forget_walk(&mut self) {
+        self.last = None;
+    }
+
     /// `render::draw_scrolled` on the GPU: false (nothing done) when the
     /// model cannot take this path.
     pub fn draw(
@@ -694,6 +700,37 @@ mod tests {
     use super::*;
     use crate::gfx::entity_skin::expand;
     use crate::mobs::{Mob, MobData, MobTypes, render};
+
+    /// A layer over the body's own model repeats the body's jobs, but not the culling a
+    /// see-through body got after it was drawn.
+    #[test]
+    fn a_layer_does_not_take_a_see_through_bodys_culling() {
+        let face = [
+            [0, 0, 0, 0, 0],
+            [1, 0, 0, 1, 0],
+            [1, 1, 0, 1, 1],
+            [0, 1, 0, 0, 1],
+        ];
+        let model = Arc::new(Part::parse(
+            "root",
+            &serde_json::json!({"children": {"body": {"pose": [0, 0, 0], "polygons": [face]}}}),
+        ));
+        let poses = Poses::new(&model);
+        let (mut models, mut frame) = (SkinModels::default(), SkinFrame::default());
+        let mut skin = Skin::new(&mut models, &mut frame);
+        let paint = Paint {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            scroll: 0.0,
+            color: 0x26FF_FFFF,
+            light: 0,
+            overlay: 0,
+        };
+        assert!(skin.draw(&model, glam::Mat4::IDENTITY, &poses, paint));
+        skin.frame.jobs[0].cull = 1;
+        skin.forget_walk();
+        assert!(skin.draw(&model, glam::Mat4::IDENTITY, &poses, paint));
+        assert_eq!([frame.jobs[0].cull, frame.jobs[1].cull], [1, 0]);
+    }
 
     #[test]
     fn an_arm_belongs_to_the_last_visible_body_pose() {

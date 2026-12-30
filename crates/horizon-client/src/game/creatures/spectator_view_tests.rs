@@ -94,7 +94,8 @@ fn client_game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resourc
 /// sets the shared invisible flag a client reads (`LivingEntity.updateInvisibilityStatus`).
 /// `Entity.isInvisibleTo` is false for a spectator, so `LivingEntityRenderer.submit`
 /// draws the body it cannot show as visible as `entityTranslucentCull` at
-/// `ARGB.multiply(654311423, getModelTint)`: alpha 38, in the blending pass.
+/// `ARGB.multiply(654311423, getModelTint)`: alpha 38, in the blending pass, without
+/// back faces, so a camera inside the body sees none of it.
 #[test]
 #[ignore = "daily"]
 fn a_spectator_sees_the_invisible_body() {
@@ -125,6 +126,11 @@ fn a_spectator_sees_the_invisible_body() {
         out.iter()
             .all(|v| v.layer & horizon_client::gfx::OIT_ENTITY != 0),
         "the translucent body blends"
+    );
+    assert!(
+        out.iter()
+            .all(|v| horizon_client::mesher::culls_back(v.normal)),
+        "its back faces are culled"
     );
 }
 

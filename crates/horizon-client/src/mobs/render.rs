@@ -3649,12 +3649,24 @@ fn render_visible_with_packs(
                     }
                 }
             }
-            // A body below full alpha (`forceTransparent`'s 654311423) blends too.
-            if dynamic_handle.is_none() && (translucent_body(m) || tint >> 24 != 0xFF) {
+            // A body below full alpha (`forceTransparent`'s 654311423) blends too, without its
+            // back faces (`RenderTypes.entityTranslucentCull`): a camera inside such a body sees
+            // nothing of it, and it hides nothing drawn after it.
+            let see_through = tint >> 24 != 0xFF;
+            if dynamic_handle.is_none() && (translucent_body(m) || see_through) {
                 mark_oit(&mut out[start..]);
+                if see_through {
+                    for vertex in &mut out[start..] {
+                        vertex.normal = crate::mesher::cull_back(vertex.normal);
+                    }
+                }
                 if let (Some(skin), Some((first, ..))) = (skin.as_deref_mut(), mark) {
                     for job in &mut skin.frame.jobs[first..] {
                         job.overlay |= crate::gfx::OIT_ENTITY;
+                        job.cull |= u32::from(see_through);
+                    }
+                    if see_through {
+                        skin.forget_walk();
                     }
                 }
             }
