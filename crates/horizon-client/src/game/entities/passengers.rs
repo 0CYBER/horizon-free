@@ -280,12 +280,15 @@ impl Game<'_> {
         let boats: std::collections::HashSet<u32> = self.boats.iter().map(|b| b.id).collect();
         let carts: std::collections::HashSet<u32> = self.carts.iter().map(|c| c.id).collect();
         let cushions: std::collections::HashSet<u32> = self.cushions.iter().map(|c| c.id).collect();
-        let tnts: std::collections::HashSet<u32> = self
-            .tnts
-            .iter()
-            .map(|t| t.id)
-            .filter(|&id| id != 0)
-            .collect();
+        // Index primed TNT only when a live mob has a mount that
+        // is neither a boat nor a cart.
+        let tnts = std::cell::LazyCell::new(|| {
+            self.tnts
+                .iter()
+                .map(|t| t.id)
+                .filter(|&id| id != 0)
+                .collect::<std::collections::HashSet<_>>()
+        });
         let index: HashMap<u32, usize> = self
             .mobs
             .iter()
@@ -733,7 +736,9 @@ impl Game<'_> {
         }
         self.seat_boat_mobs(&riders);
         self.seat_cart_mobs(&riders);
-        self.seat_tnt_mobs(&riders);
+        if !riders.is_empty() {
+            self.seat_tnt_mobs(&riders);
+        }
         self.seat_cushion_mobs(&riders);
         self.seat_static_mobs(&riders);
         let index: HashMap<u32, usize> = self
