@@ -314,10 +314,7 @@ impl Recipes {
         hint: Option<&str>,
         map_scale: &dyn Fn(i32) -> Option<u8>,
     ) -> Option<(&str, ItemStack)> {
-        let hinted = hint.and_then(|hint| {
-            let bare = hint.strip_prefix("minecraft:").unwrap_or(hint);
-            self.crafting.iter().find(|(n, _)| n == hint || n == bare)
-        });
+        let hinted = hint.and_then(|hint| self.crafting.hinted(hint));
         if let Some((id, recipe)) = hinted {
             let vanilla = Input::of_rect(grid, size, size, size);
             let vanilla_stacks = vanilla.as_ref().map(InputStacks::from_input);

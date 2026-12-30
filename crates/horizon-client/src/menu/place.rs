@@ -595,7 +595,7 @@ impl Menu {
             Kind::Furnace(_) => {
                 let name = id.trim_start_matches("minecraft:");
                 match (
-                    env.recipes.cooking.iter().find(|c| c.id == name),
+                    env.recipes.cooking.exact(name),
                     self.state.containers[MAIN][0].as_ref(),
                 ) {
                     (Some(c), Some(input)) => c.ingredient.test_in(env.loop_context, input),

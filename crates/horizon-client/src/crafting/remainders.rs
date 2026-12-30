@@ -13,11 +13,7 @@ impl Recipes {
         remainder: &dyn Fn(&ItemStack) -> Option<ItemStack>,
     ) -> Vec<Option<ItemStack>> {
         let mut out = vec![None; size * size];
-        let kind = self
-            .crafting
-            .iter()
-            .find(|(n, _)| n == recipe)
-            .map(|(_, r)| r);
+        let kind = self.crafting.exact(recipe);
         if let Some(Recipe::Mod(recipe)) = kind
             && let Some(result) = recipe.remainders(context, grid, size, remainder)
         {
