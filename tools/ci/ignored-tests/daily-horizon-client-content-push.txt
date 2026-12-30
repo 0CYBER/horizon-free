@@ -1,0 +1,6 @@
+# Content living types can override isPushable and doPush independently.
+horizon-client-lib mobs::content_box_tests::content_push_rules_control_each_turn_and_recoil_independently lib daily resources
+horizon-client-lib mobs::ai::cramming_tests::a_mob_with_empty_do_push_still_takes_cramming_damage lib daily resources
+horizon-client game::boat_passengers::tests::content_push_rules_apply_to_boats_and_carts lib daily resources
+horizon-client game::remote::tests::content_do_push_also_controls_a_guests_local_push lib daily resources
+horizon-client game::minecarts::tests::content_shulkers_can_refuse_cart_pickup lib daily resources

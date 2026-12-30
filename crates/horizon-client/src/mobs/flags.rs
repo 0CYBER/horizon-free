@@ -33,11 +33,17 @@ pub struct Flags {
     /// allows Peaceful; set from the species table or a content declaration's
     /// `allowed_in_peaceful`.
     pub not_allowed_in_peaceful: bool,
+    /// A content type can replace its template's `isPushable` with a constant.
+    pub is_pushable: Option<bool>,
+    /// Empty `doPush`. The mob still checks for cramming and can be pushed by others.
+    pub skip_do_push: bool,
 }
 
 impl Flags {
-    /// Applies an explicit `allowed_in_peaceful` boolean from an `entity-types.json` row.
-    pub(super) fn apply_peaceful(&mut self, row: &serde_json::Value) {
+    /// Applies the content type's overrides from its `entity-types.json` row.
+    pub(super) fn apply_overrides(&mut self, row: &serde_json::Value) {
+        self.is_pushable = row["is_pushable"].as_bool();
+        self.skip_do_push = row["do_push"].as_bool() == Some(false);
         if let Some(allowed) = row["allowed_in_peaceful"].as_bool() {
             self.not_allowed_in_peaceful = !allowed;
         }

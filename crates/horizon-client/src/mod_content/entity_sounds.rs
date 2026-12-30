@@ -53,11 +53,14 @@ pub(super) fn mod_entity_row(
         }
     }
     fields.insert("template".into(), to_raw_value(&t.template).map_err(fail)?);
-    if let Some(allowed) = t.allowed_in_peaceful {
-        fields.insert(
-            "allowed_in_peaceful".into(),
-            to_raw_value(&allowed).map_err(fail)?,
-        );
+    for (key, value) in [
+        ("allowed_in_peaceful", t.allowed_in_peaceful),
+        ("is_pushable", t.is_pushable),
+        ("do_push", t.do_push),
+    ] {
+        if let Some(value) = value {
+            fields.insert(key.into(), to_raw_value(&value).map_err(fail)?);
+        }
     }
     if t.baby == Some(true) {
         fields.insert("baby".into(), to_raw_value(&true).map_err(fail)?);

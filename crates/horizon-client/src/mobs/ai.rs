@@ -3294,23 +3294,24 @@ impl Mob {
     /// by the last tick) unless its own `isPushable` says otherwise
     /// (`Parrot.isPushable` is a plain true), nor a ridden horse
     /// (`AbstractHorse.isPushable` is `!isVehicle`). The ticking gate is
-    /// LivingEntity's own: the two overrides that never call super --
-    /// `Parrot.isPushable` (a plain true) and `AbstractHorse.isPushable`
-    /// (`!isVehicle`, the equines) -- bypass it entirely, while Creaking's
-    /// and Warden's overrides call super and keep it. The audited
-    /// `isPushable` declarations are Bat's and the armor stand's constant
-    /// false (neither a pushable mob here), the vehicles' plain true
-    /// (not mobs), and those five.
+    /// LivingEntity's own. Parrot, AbstractHorse and a content type with a
+    /// constant `is_pushable` bypass it. Creaking and Warden call super.
     pub fn pushable(&self) -> bool {
+        let declared = self.kind.flags.is_pushable;
         self.alive()
             && (self.entity_ticking
                 || self.species() == Species::Parrot
-                || super::equine::is_equine(self.species()))
-            && !matches!(self.species(), Species::Bat | Species::Shulker)
-            && (!self.on_climbable || self.species() == Species::Parrot)
-            && (self.species() != Species::Creaking || super::creaking::can_move(self))
-            && (self.species() != Species::Warden || !super::warden::digging_or_emerging(self))
-            && !(super::equine::is_equine(self.species()) && super::equine::is_vehicle(self))
+                || super::equine::is_equine(self.species())
+                || declared.is_some())
+            && declared.unwrap_or_else(|| {
+                !matches!(self.species(), Species::Bat | Species::Shulker)
+                    && (!self.on_climbable || self.species() == Species::Parrot)
+                    && (self.species() != Species::Creaking || super::creaking::can_move(self))
+                    && (self.species() != Species::Warden
+                        || !super::warden::digging_or_emerging(self))
+                    && !(super::equine::is_equine(self.species())
+                        && super::equine::is_vehicle(self))
+            })
     }
 }
 /// LivingEntity.onClimbable for the pusher (Spider.onClimbable: climbing a wall).
@@ -3419,6 +3420,12 @@ pub(super) fn push_entities(
     {
         m.damage(level, 6.0, Damage::of(DamageKind::Cramming));
         hurt_teleports(m, w, events);
+    }
+    // An empty doPush suppresses the contact effects (including Warden anger)
+    // and both impulses for this turn only. Cramming above still sees the crowd.
+    if m.kind.flags.skip_do_push {
+        super::world::give_push_targets(targets);
+        return;
     }
     // The server's collision cap, after the cramming check above, which counts every entity.
     let mut cap = Cap::new(m, w);

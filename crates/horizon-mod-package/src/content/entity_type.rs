@@ -53,6 +53,12 @@ pub struct EntityType {
     /// thrown types cannot set it.
     #[serde(default, deserialize_with = "deserialize_allowed_in_peaceful")]
     pub allowed_in_peaceful: Option<bool>,
+    /// A living type's constant `Entity.isPushable` answer. Omitted inherits the template's rule.
+    #[serde(default, deserialize_with = "deserialize_is_pushable")]
+    pub is_pushable: Option<bool>,
+    /// A living type can leave `LivingEntity.doPush` empty by setting this to false.
+    #[serde(default, deserialize_with = "deserialize_do_push")]
+    pub do_push: Option<bool>,
     /// Whether a living type is always a baby: `Mob.isBaby()` answers true
     /// whatever the mob's age. Omitted or false is not always a baby; `null`
     /// and non-booleans are refused, and thrown types cannot set it.
@@ -141,17 +147,18 @@ impl EntityType {
                 self.template
             ));
         }
-        if self.allowed_in_peaceful.is_some() {
-            return Err(format!(
-                "{name}: only a living type has allowed_in_peaceful (its template is {})",
-                self.template
-            ));
-        }
-        if self.baby.is_some() {
-            return Err(format!(
-                "{name}: only a living type has baby (its template is {})",
-                self.template
-            ));
+        for (field, value) in [
+            ("allowed_in_peaceful", self.allowed_in_peaceful),
+            ("is_pushable", self.is_pushable),
+            ("do_push", self.do_push),
+            ("baby", self.baby),
+        ] {
+            if value.is_some() {
+                return Err(format!(
+                    "{name}: only a living type has {field} (its template is {})",
+                    self.template
+                ));
+            }
         }
         if self.experience_multiplier.is_some() {
             return Err(format!(
@@ -220,19 +227,33 @@ fn deserialize_height<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f
     deserialize_side(d, "height")
 }
 
-fn deserialize_allowed_in_peaceful<'de, D: serde::Deserializer<'de>>(
+fn deserialize_flag<'de, D: serde::Deserializer<'de>>(
     d: D,
+    field: &str,
 ) -> Result<Option<bool>, D::Error> {
-    let value = bool::deserialize(d).map_err(|e| {
-        serde::de::Error::custom(format!("allowed_in_peaceful is not a boolean: {e}"))
-    })?;
+    let value = bool::deserialize(d)
+        .map_err(|e| serde::de::Error::custom(format!("{field} is not a boolean: {e}")))?;
     Ok(Some(value))
 }
 
+fn deserialize_allowed_in_peaceful<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_flag(d, "allowed_in_peaceful")
+}
+
+fn deserialize_is_pushable<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<bool>, D::Error> {
+    deserialize_flag(d, "is_pushable")
+}
+
+fn deserialize_do_push<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    deserialize_flag(d, "do_push")
+}
+
 fn deserialize_baby<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
-    let value = bool::deserialize(d)
-        .map_err(|e| serde::de::Error::custom(format!("baby is not a boolean: {e}")))?;
-    Ok(Some(value))
+    deserialize_flag(d, "baby")
 }
 
 fn deserialize_experience_multiplier<'de, D: serde::Deserializer<'de>>(
@@ -473,6 +494,32 @@ capabilities = ["registries"]
                 error.contains(name) && error.contains(why),
                 "{file}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn push_rules_require_booleans_on_living_types() {
+        let name = "data/bird/horizon/entity_type/mob.json";
+        for key in ["is_pushable", "do_push"] {
+            for value in ["null", "0", r#""false""#] {
+                let file = format!(r#"{{"template":"minecraft:zombie","{key}":{value}}}"#);
+                let error = read(&file).unwrap_err();
+                assert!(
+                    error.contains(name) && error.contains(&format!("{key} is not a boolean")),
+                    "{error}"
+                );
+            }
+            for value in [false, true] {
+                let file = format!(
+                    r#"{{"template":"minecraft:snowball","item":"bird:gem","{key}":{value}}}"#
+                );
+                let error = read(&file).unwrap_err();
+                assert!(
+                    error.contains(name)
+                        && error.contains(&format!("only a living type has {key}")),
+                    "{error}"
+                );
+            }
         }
     }
 

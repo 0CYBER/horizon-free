@@ -35,6 +35,47 @@ fn rejected_boat_passengers_fill_actual_capacity_without_becoming_resident() {
     });
 }
 
+/// Even an unpushable type may shove an empty boat or cart on its own turn.
+/// It never boards or receives a push from either.
+#[test]
+#[ignore = "daily"]
+fn content_push_rules_apply_to_boats_and_carts() {
+    use super::super::minecarts::{CartKind, Minecart};
+    use std::sync::Arc;
+    for pushes in [false, true] {
+        let mut resources = None;
+        let mut game = super::super::game_tests::tests::server_game(&mut resources);
+        let mut kind = game
+            .res
+            .mob_types()
+            .get("minecraft:zombie")
+            .unwrap()
+            .clone();
+        let flags = &mut Arc::make_mut(&mut kind).flags;
+        flags.is_pushable = Some(false);
+        flags.skip_do_push = !pushes;
+        for (id, x) in [(1, 0.75), (2, 10.75)] {
+            game.mobs
+                .push(Mob::new(id, kind.clone(), Vec3::new(x, 64.0, 0.5), 0.0));
+        }
+        game.boats
+            .push(Boat::new(3, "oak".into(), Vec3::new(0.5, 64.0, 0.5), 0.0));
+        game.carts.push(Minecart::new(
+            4,
+            CartKind::Chest,
+            Vec3::new(10.5, 64.0, 0.5),
+        ));
+        game.boat_contacts(0);
+        game.tick_carts();
+        assert_eq!(game.boats[0].velocity.x < 0.0, pushes);
+        assert_eq!(game.carts[0].velocity.x < 0.0, pushes);
+        for mob in game.mobs.iter() {
+            assert_eq!(mob.extra.mount, None);
+            assert_eq!(mob.velocity.x, 0.0);
+        }
+    }
+}
+
 #[test]
 fn push_is_capped_and_scaled() {
     // One block apart on x: the full 0.05 along x.

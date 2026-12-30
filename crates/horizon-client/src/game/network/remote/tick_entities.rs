@@ -51,6 +51,7 @@ impl Game<'_> {
             // box test comes before the lookups that far mobs never need (#14053).
             if !m.alive()
                 || m.species() == horizon_client::mobs::Species::Bat
+                || m.kind.flags.skip_do_push
                 || self
                     .riding
                     .is_some_and(|v| v == m.id || m.extra.mount == Some(v))

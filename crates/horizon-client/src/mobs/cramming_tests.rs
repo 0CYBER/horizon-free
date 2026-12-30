@@ -25,6 +25,24 @@ fn crammed(m: &mut Mob, w: &MobWorld) -> bool {
     hurt
 }
 
+/// Empty doPush still leaves the cramming check before it.
+#[test]
+#[ignore = "daily"]
+fn a_mob_with_empty_do_push_still_takes_cramming_damage() {
+    assert!(with_test_world(&[], |w, types| {
+        let mut kind = types.types["minecraft:zombie"].clone();
+        kind.flags.skip_do_push = true;
+        let mut mob = Mob::new(1, std::sync::Arc::new(kind), Vec3::new(0.5, 64.0, 0.5), 0.0);
+        let world = MobWorld {
+            player: Some(crate::mobs::world::test_player(Vec3::new(0.8, 64.0, 0.5))),
+            max_entity_cramming: 1,
+            ..w.clone()
+        };
+        assert!(crammed(&mut mob, &world));
+        assert_eq!(mob.velocity, Vec3::ZERO);
+    }));
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_ridden_horse_is_not_counted_for_cramming() {

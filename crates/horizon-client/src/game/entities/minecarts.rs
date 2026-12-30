@@ -1305,6 +1305,7 @@ impl Game<'_> {
                         .is_none_or(|c| c.may_meet(r.around(m.position)))
                 }) && !m.removed
                     && m.alive()
+                    && !m.kind.flags.skip_do_push
                     && m.species() != Species::Bat
                     && reach.is_none_or(|r| self.mob_may_meet_cart(r, m, cells, &mut near))
                     && pushable_by(teams.of(Who::Mob(m.id)), None, true)
@@ -1440,12 +1441,14 @@ impl Game<'_> {
             Vec::new()
         } else {
             let (teams, own) = (self.mob_teams(), self.team_with_owner(id, || None));
+            // A type's explicit refusal also wins over the shulker pickup exception.
             // `Entity.startRiding` and `Entity.push` both refuse what carries the cart.
             let carriers = self.vehicle_carriers(id);
             near.iter()
                 .map(|&j| &self.mobs[j as usize])
                 .filter(|m| {
-                    offered_pickup(m.pushable(), m.species(), m.alive())
+                    m.kind.flags.is_pushable != Some(false)
+                        && offered_pickup(m.pushable(), m.species(), m.alive())
                         && !carriers.contains(&m.id)
                         && pushable_by(own, teams.of(Who::Mob(m.id)), true)
                 })
@@ -1526,6 +1529,7 @@ impl Game<'_> {
                     !m.removed
                         && m.extra.mount != Some(c.id)
                         && hitbox.intersects(m.bounds())
+                        && m.kind.flags.is_pushable != Some(false)
                         && offered_pickup(m.pushable(), m.species(), m.alive())
                         && pushable_by(own, teams.of(Who::Mob(m.id)), true)
                         && pickup_instead_of_push(m.species(), m.extra.mount.is_some(), false)
@@ -1567,6 +1571,7 @@ impl Game<'_> {
                 .filter(|m| {
                     !m.removed
                         && hitbox.intersects(m.bounds())
+                        && m.kind.flags.is_pushable != Some(false)
                         && pushable_by(own, teams.of(Who::Mob(m.id)), true)
                 })
                 .map(|m| m.id)

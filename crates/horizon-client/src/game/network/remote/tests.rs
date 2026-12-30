@@ -26,6 +26,28 @@ mod client_living_hurt_tests {
 
 #[test]
 #[ignore = "daily"]
+fn content_do_push_also_controls_a_guests_local_push() {
+    with_client_game(|game| {
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "Push").unwrap();
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        let mut kind = game
+            .res
+            .mob_types()
+            .get("minecraft:zombie")
+            .unwrap()
+            .clone();
+        Arc::make_mut(&mut kind).flags.is_pushable = Some(false);
+        game.mobs
+            .push(Mob::new(9, kind, Vec3::new(0.75, 64.0, 0.5), 0.0));
+        assert!(game.remote_pushes(false).x < 0.0);
+        Arc::make_mut(&mut game.mobs[0].kind).flags.skip_do_push = true;
+        assert_eq!(game.remote_pushes(false), Vec3::ZERO);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn vehicle_tick_groups_boat_pushes_and_preserves_the_drivers_codec() {
     use super::*;
     use crate::game::{boats::Boat, native_entity_refs::tests::with_client_game};

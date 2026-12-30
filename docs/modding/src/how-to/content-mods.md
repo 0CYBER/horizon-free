@@ -1058,6 +1058,22 @@ A living type can set optional `allowed_in_peaceful` to `true` or `false` (`Enti
 it inherits its template's Peaceful eligibility; `null` and non-booleans are refused, and thrown types cannot set the
 key. The flag governs ordinary spawning, Peaceful despawn, spawn egg use/dispensing/prediction, `/summon`, and tooltips.
 
+A living type can change how it pushes against other entities. Each option takes a boolean.
+Omit either one to keep the template's rule. Thrown types reject both options.
+
+- `is_pushable` gives a constant answer to `Entity.isPushable`. Set it to `false` to
+  keep the mob out of other entities' push queries and prevent recoil when it shoves them.
+  Set it to `true` to let other entities push it even on a ladder.
+- `do_push` set to `false` leaves `LivingEntity.doPush` empty. The mob skips its own
+  shove but still checks for crowding damage. Other mobs can still push it if it is pushable.
+
+For a statue that neither shoves passersby nor moves when they walk into it, set both to `false`.
+Movement from AI, gravity and knockback still follows the template.
+
+```json
+{ "template": "minecraft:zombie", "is_pushable": false, "do_push": false }
+```
+
 A living type can set `sounds.ambient`, `sounds.hurt`, `sounds.death` and `sounds.step`:
 
 ```json
