@@ -19,6 +19,14 @@ pub(crate) fn game_of<'a>(
     resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
     guests: &[(u32, &str, f64)],
 ) -> (Game<'a>, Vec<(u32, mpsc::Receiver<Out>)>) {
+    game_with_entity_ids(resources, guests, |_, conn| conn as i32)
+}
+
+pub(in crate::game) fn game_with_entity_ids<'a>(
+    resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+    guests: &[(u32, &str, f64)],
+    entity_id: impl Fn(&mut u32, u32) -> i32,
+) -> (Game<'a>, Vec<(u32, mpsc::Receiver<Out>)>) {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
@@ -97,6 +105,7 @@ pub(crate) fn game_of<'a>(
     for &(conn, name, x) in guests {
         let (tx, rx) = mpsc::channel();
         received.push((conn, rx));
+        let id = entity_id(&mut game.next_entity, conn);
         let mut guest = Guest::new(
             Joined {
                 conn,
@@ -110,7 +119,7 @@ pub(crate) fn game_of<'a>(
                 address: "127.0.0.1:25565".parse().unwrap(),
                 expected: false,
             },
-            conn as i32,
+            id,
             [x, 100.0, 8.5],
             0,
         );
