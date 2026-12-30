@@ -1861,7 +1861,14 @@ impl Game<'_> {
         let right_arm = self.main_hand_rod() != self.settings.main_hand_left;
         let invert: f32 = if right_arm { 1.0 } else { -1.0 };
         let swing = trig::sin(f64::from(
-            self.swing.animation(alpha as f32).sqrt() * std::f32::consts::PI,
+            // In first person the line leaves the hand as it is drawn.
+            if self.camera_type.is_first_person() {
+                self.first_person_swing().animation(alpha as f32)
+            } else {
+                self.swing.animation(alpha as f32)
+            }
+            .sqrt()
+                * std::f32::consts::PI,
         ));
         let feet = self.previous_position.lerp(p.position, alpha);
         let eye = glam::DVec3::new(feet.x, feet.y + f64::from(p.dimensions.eye_height), feet.z);

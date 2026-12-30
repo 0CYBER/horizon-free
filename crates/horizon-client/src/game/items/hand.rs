@@ -361,6 +361,8 @@ impl Game<'_> {
             .max(effects.amplifier("conduit_power"));
         let fatigue = effects.amplifier("mining_fatigue");
         let duration = swing_duration(animation, dig_speed, fatigue);
+        // Ahead of the real swing's own rule: the drawn one restarts by its own duration.
+        self.draw_swing(hand, animation, duration);
         if self.swing.start_if_able(hand, animation, duration) {
             self.sync_swing_mirror();
             self.swings_started += 1;
@@ -1037,6 +1039,7 @@ impl Game<'_> {
             self.sway.tick_wrapped(self.pitch, self.yaw);
         }
         self.swing.tick();
+        self.drawn_swing.tick();
         self.sync_swing_mirror();
         if self
             .legacy_block_suppressed
@@ -1155,6 +1158,7 @@ impl Game<'_> {
             old_off: 1.0,
         };
         self.swing = Default::default();
+        self.drawn_swing = Default::default();
         self.sway = Default::default();
     }
 

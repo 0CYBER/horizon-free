@@ -599,6 +599,22 @@ fn render_worn_equipment(&self, _: &dyn ClientHost, event: &mut RenderWornEquipm
 It is a hook of its own rather than a field of `RenderLivingPreEvent` so that wasm mods built
 before it keep loading.
 
+## How long the first-person swing takes to draw
+
+`first_person_swing_duration` lets a viewmodel mod draw the swing slower or faster. It is asked each time
+the local player is to swing, a held attack included. `item_ticks` is the held item's own swing duration;
+`ticks` comes in as vanilla's for this swing, with Haste, Conduit Power and Mining Fatigue applied.
+
+```rust,ignore
+fn first_person_swing_duration(&self, _: &dyn ClientHost, event: &mut FirstPersonSwingDurationEvent<'_>) {
+    // Slower than the item swings, whatever effects the player has.
+    event.ticks = event.item_ticks * 3 / 2;
+}
+```
+
+Only the first-person hand is drawn over it. The swing itself, the player model, what the server and other
+players see, and when hits and digs land stay vanilla's. A value outside 1 to 1200 keeps vanilla's.
+
 ## Unlit drawing
 
 `BlockEntityDrawContext::unlit(true)` makes what is drawn next full bright with no directional

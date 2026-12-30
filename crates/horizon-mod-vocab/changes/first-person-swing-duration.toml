@@ -1,0 +1,3 @@
+ids = ["method:Hooks::first_person_swing_duration"]
+why = "A viewmodel mod can draw the first-person swing slower or faster, or without Mining Fatigue's slowing, while the swing, what the server sees and hit and dig timing stay vanilla (#31680)."
+migrate = "Additive. Implement Hooks::first_person_swing_duration and set event.ticks; without a listener nothing changes."

@@ -1,0 +1,2 @@
+# Boots a client Game with prepared resources.
+horizon-client game::native_hooks::first_person_swing_duration::tests::a_mods_swing_duration_changes_the_drawing_alone lib daily resources

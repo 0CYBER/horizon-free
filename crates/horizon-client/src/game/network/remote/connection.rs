@@ -911,6 +911,7 @@ impl Game<'_> {
     }
 
     fn leave_server_with(&mut self, reason: Option<Text>, transferring: bool) -> Result<()> {
+        self.drawn_swing = Default::default();
         // The connection this detached menu belonged to is ending: it
         // must not be served again on a later connection, even if a
         // vetoed screen change below keeps a mod screen up meanwhile.

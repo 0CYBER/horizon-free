@@ -570,6 +570,7 @@ impl Game<'_> {
     fn reset_replay_world_extras(&mut self) {
         // A swing that starts after the seek target must not survive the rebuild.
         self.swing = Default::default();
+        self.drawn_swing = Default::default();
         // A new LocalPlayer holds nothing (vanilla's handleLogin): the snapshot sends only the
         // slots that were full, so an item the replaced session held must not stay in an empty
         // slot.

@@ -208,6 +208,7 @@ impl Game<'_> {
                 // new LocalPlayer (slot 0, no effects, riding nothing: the server
                 // pairs a vehicle again with ClientboundSetPassengersPacket).
                 self.selected = 0;
+                self.drawn_swing = Default::default();
                 self.cooldowns = Default::default();
                 self.shield_cooldown = 0;
                 self.stats = Default::default();
@@ -310,6 +311,7 @@ impl Game<'_> {
                 self.end_mod_use();
                 // handleRespawn's new LocalPlayer has an empty `ItemCooldowns`: the hotbar
                 // draws no cooldown left from before, on a death or a change of level.
+                self.drawn_swing = Default::default();
                 self.cooldowns = Default::default();
                 self.shield_cooldown = 0;
                 // After a death (no KEEP_ENTITY_DATA) the new LocalPlayer
