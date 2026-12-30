@@ -21,6 +21,7 @@ mod model;
 mod presence;
 mod service;
 
+pub use blocklist::cached_player_blocked;
 use list_updates::Handler;
 pub use list_updates::{State, set_foreground};
 use manager::Manager;

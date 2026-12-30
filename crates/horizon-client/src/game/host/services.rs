@@ -42,6 +42,13 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_server_brand()
     }
+    fn should_hide_messages_from(&self, sender: u128) -> Option<bool> {
+        mod_api::__private::check_access(
+            "should_hide_messages_from",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_should_hide_messages_from(sender)
+    }
     fn client_tab_list(&self) -> Option<ClientTabList> {
         mod_api::__private::check_access(
             "client_tab_list",

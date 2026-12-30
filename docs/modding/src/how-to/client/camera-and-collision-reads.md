@@ -257,6 +257,12 @@ These read the local player as the client sees it. None of them sends packets.
   team name, name) and stop at the 80 it draws. Header and footer are `None` when empty. It is what
   this client has been sent and changes as the server updates the list; `None` outside a world.
   There is no NeoForge call for this: it is Horizon's own read.
+- `host.client_session().should_hide_messages_from(uuid)` lets a voice chat or emote mod
+  follow Social Interactions. Skip the sender when the result is `Some(true)`. That covers
+  both hidden messages and the account's cached block list. The local player and the nil UUID
+  give `Some(false)`. Outside a logged-in client world the result is `None`. The call reads
+  one UUID, sends nothing and ignores unrelated settings such as friends-only chat. Until
+  the block list arrives, only the player's own hide choices count.
 - `ClientHost::client_session().client_waypoints()` is the locator bar's tracked waypoints:
   `ClientWaypoints { entries }`. Each `ClientWaypointEntry` has the waypoint's `id` (`Uuid` for
   a player's waypoint, `Name` for a named one), its `target` (`Block`, `Chunk`, `Azimuth` or

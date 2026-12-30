@@ -58,6 +58,16 @@ impl Game<'_> {
         remote.brand_received.then(|| remote.brand.clone())
     }
 
+    pub(super) fn native_should_hide_messages_from(&self, sender: u128) -> Option<bool> {
+        self.native_session()?;
+        Some(
+            sender != 0
+                && self.social_hides_with(sender, |id| {
+                    horizon_client::social::cached_player_blocked(id).unwrap_or(false)
+                }),
+        )
+    }
+
     /// The player list as the Tab overlay draws it ([`tab_list`]); None outside a logged-in
     /// client world.
     pub(super) fn native_client_tab_list(&self) -> Option<mod_api::ClientTabList> {
@@ -1732,6 +1742,42 @@ pub(super) mod tests {
             game.last_server
                 .connecting("stale.example:25565", "OldPlayer", false);
             assert_eq!(game.client_session().client_server(), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn message_filter_follows_social_interactions_and_connection() {
+        with_client_game(|game| {
+            let sender = 0x1111_2222_3333_4444_5555_6666_7777_8888;
+            assert_eq!(
+                game.client_session().should_hide_messages_from(sender),
+                None
+            );
+            let _server = logged_client(game);
+            game.social.hidden.extend([sender, 42, 0]);
+            assert_eq!(
+                game.client_session().should_hide_messages_from(sender),
+                Some(true)
+            );
+            assert_eq!(
+                game.client_session().should_hide_messages_from(42),
+                Some(false)
+            );
+            assert_eq!(
+                game.client_session().should_hide_messages_from(0),
+                Some(false)
+            );
+            game.social.hidden.remove(&sender);
+            assert_eq!(
+                game.client_session().should_hide_messages_from(sender),
+                Some(false)
+            );
+            game.remote.as_mut().unwrap().logged_in = false;
+            assert_eq!(
+                game.client_session().should_hide_messages_from(sender),
+                None
+            );
         });
     }
 

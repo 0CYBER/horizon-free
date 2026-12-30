@@ -40,7 +40,12 @@ impl ServicesClientHost for Client {
         self
     }
 }
+const HIDDEN_SENDER: u128 = 0xfedc_ba98_7654_3210_0123_4567_89ab_cdef;
+
 impl ClientSession for Client {
+    fn should_hide_messages_from(&self, sender: u128) -> Option<bool> {
+        self.world.get().then_some(sender == HIDDEN_SENDER)
+    }
     fn client_latency(&self) -> Option<u32> {
         self.world.get().then_some(87)
     }
@@ -139,6 +144,12 @@ fn client_reads_and_rotation_body() {
             vec![Text::literal("Log in"), Text::literal("Cancel")],
         ))
     );
+    let session = guest::Guest.client_session();
+    assert_eq!(session.should_hide_messages_from(HIDDEN_SENDER), Some(true));
+    assert_eq!(
+        session.should_hide_messages_from(HIDDEN_SENDER ^ (1 << 127)),
+        Some(false)
+    );
     assert_eq!(guest::Guest.client_latency(), Some(87));
     assert_eq!(guest::Guest.client_server_brand().as_deref(), Some("Paper"));
     assert_eq!(
@@ -158,6 +169,7 @@ fn client_reads_and_rotation_body() {
         assert_eq!(client.look.get(), (450.0, 90.0));
     }
     client.world.set(false);
+    assert_eq!(session.should_hide_messages_from(HIDDEN_SENDER), None);
     assert_eq!(guest::Guest.client_latency(), None);
     assert_eq!(guest::Guest.client_server_brand(), None);
     assert_eq!(guest::Guest.local_item_use(), None);

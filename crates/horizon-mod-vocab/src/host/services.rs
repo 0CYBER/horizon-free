@@ -137,6 +137,18 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// Whether the player hid this sender's messages in Social Interactions or the
+    /// account's cached block list includes them. The local player and the nil UUID
+    /// return `Some(false)`. This reads one UUID without refreshing the block list or
+    /// applying other chat settings. Returns `None` outside a logged-in client world.
+    fn should_hide_messages_from(&self, sender: u128) -> Option<bool> {
+        crate::world::phase::unprovided(
+            "ClientSession::should_hide_messages_from",
+            "should_hide_messages_from",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// The player list as the Tab overlay draws it: each listed player's drawn name, profile
     /// name, UUID, game mode and latency in drawn order, at most the 80 it draws, with the
     /// header and footer. What this client has been sent; None outside a logged-in client

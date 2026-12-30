@@ -1,0 +1,3 @@
+ids = ["method:ClientSession::should_hide_messages_from"]
+why = "A client mod can respect the player's hidden or blocked senders without keeping its own list."
+migrate = "Additive. Pass one sender UUID and check for Some(true). Outside a logged-in client world the result is None."

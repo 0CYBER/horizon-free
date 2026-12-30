@@ -120,9 +120,6 @@ impl Game<'_> {
         let id = self.guess_chat_uuid(message);
         id != 0 && self.social_hides(id)
     }
-    /// `Minecraft.isBlocked`: whether a player's chat is hidden by the player
-    /// or the account has blocked them (`PlayerSocialManager
-    /// .shouldHideMessageFrom`), never for the player's own.
     /// The local player's id the sender checks compare against: the remote
     /// profile on a connection, else the level's player uuid. Reading it
     /// directly (instead of through `social_players`) keeps a chat line from
@@ -138,10 +135,13 @@ impl Game<'_> {
         }
     }
     pub(super) fn social_hides(&mut self, id: u128) -> bool {
-        if !self.social.hidden.contains(&id) && !social::is_blocked_player(id) {
-            return false;
-        }
-        id != self.social_me()
+        self.social_hides_with(id, social::is_blocked_player)
+    }
+    /// `Minecraft.isBlocked` uses `PlayerSocialManager.shouldHideMessageFrom`
+    /// for other players. Chat delivery can refresh the block list, while a
+    /// session read uses the cache alone.
+    pub(super) fn social_hides_with(&self, id: u128, blocked: impl FnOnce(u128) -> bool) -> bool {
+        (self.social.hidden.contains(&id) || blocked(id)) && id != self.social_me()
     }
     /// `Minecraft.isFriendOnlyRestricted`: with chat limited to friends
     /// (`UserFlag.CHAT_FRIENDS_ONLY`), a sender who is not the local player

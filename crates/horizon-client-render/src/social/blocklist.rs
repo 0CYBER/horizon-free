@@ -115,18 +115,22 @@ pub(super) fn parse_block_list(body: &str) -> Option<HashSet<u128>> {
 /// unknown set is kicked onto a thread where vanilla would fetch on the
 /// calling thread. Until an answer lands, nobody counts as blocked.
 pub(super) fn is_blocked_player(id: u128) -> bool {
-    if id == 0 {
-        return false;
+    if let Some(blocked) = cached_player_blocked(id) {
+        return blocked;
     }
-    let state = lock();
-    let Some(set) = &state.set else {
-        drop(state);
-        if can_make_request(&lock()) {
-            refresh();
-        }
-        return false;
-    };
-    set.contains(&id)
+    if can_make_request(&lock()) {
+        refresh();
+    }
+    false
+}
+
+/// The local block-list answer for one UUID, without starting a request.
+/// A missing list is unknown. The nil UUID is always unblocked.
+pub fn cached_player_blocked(id: u128) -> Option<bool> {
+    if id == 0 {
+        return Some(false);
+    }
+    lock().set.as_ref().map(|set| set.contains(&id))
 }
 
 /// `UserApiService`'s set of blocked players, empty while it is unknown.

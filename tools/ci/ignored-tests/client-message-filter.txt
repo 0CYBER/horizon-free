@@ -1,0 +1,1 @@
+horizon-client game::native_client_session::tests::message_filter_follows_social_interactions_and_connection lib daily resources
