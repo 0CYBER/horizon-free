@@ -550,7 +550,6 @@ impl Split<'_> {
             host.renderer.as_ref(),
             None,
             host.settings.horizon.effective_api(),
-            host.settings.horizon.translucent_batching,
             host.settings.vsync,
             &host.settings.horizon,
             // The pack its own game loads, from its profile.

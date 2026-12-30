@@ -286,7 +286,6 @@ fn fixture(window: Arc<Window>) -> Result<(), Box<dyn std::error::Error>> {
         None,
         None,
         GraphicsApi::Vulkan,
-        false,
         (true, false),
         &client::graphics::Graphics::default(),
         Default::default(),

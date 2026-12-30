@@ -619,9 +619,9 @@ SESSIONS = {
     # pipeline of their own.
     'entity_off': ('', {'HORIZON_SHADER_PACK': 'entity_off'}, ['entities', 'items'], False),
     'entity_stage': ('', {'HORIZON_SHADER_PACK': 'entity_stage'}, ['entities', 'items'], False),
-    'entity_off_hdr': ('hdr:true\nblockEntityCache:true\n',
+    'entity_off_hdr': ('hdr:true\n',
                        {'HORIZON_SHADER_PACK': 'entity_off', 'HORIZON_HDR_OUTPUT': 'pq'}, ['entities', 'items'], False),
-    'entity_stage_hdr': ('hdr:true\nblockEntityCache:true\n', {'HORIZON_SHADER_PACK': 'entity_stage',
+    'entity_stage_hdr': ('hdr:true\n', {'HORIZON_SHADER_PACK': 'entity_stage',
                                                                'HORIZON_HDR_OUTPUT': 'pq'}, ['entities', 'items'], False),
     # 🤖 Agent: Horizon's HDR look drawn by its pack, at float_hdr's settings (look_gates); and the look and the pack
     # on a display below the scene's peak, where the tone curve, the pack's [tonemap], bends what shines.

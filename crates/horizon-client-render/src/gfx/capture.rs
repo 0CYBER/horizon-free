@@ -106,7 +106,6 @@ pub struct Request {
 pub struct Settings {
     /// `GraphicsApi`'s variant name.
     pub graphics_api: String,
-    pub translucent_batching: bool,
     /// `textureFiltering` and `maxAnisotropyBit` (`Renderer::set_texture_filtering`).
     pub texture_filtering: i32,
     pub anisotropy_bit: i32,

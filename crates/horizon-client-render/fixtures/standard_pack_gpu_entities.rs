@@ -165,7 +165,6 @@ fn fixture(window: Arc<Window>, out: &Path) -> Result<(), Box<dyn std::error::Er
         None,
         None,
         GraphicsApi::Vulkan,
-        false,
         (true, true),
         &client::graphics::Graphics::default(),
         Default::default(),

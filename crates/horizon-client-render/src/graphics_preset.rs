@@ -5,13 +5,12 @@
 //! choice: the display preferences (`graphics_ui`'s `touched`), the anti-aliasing and the resolution, Far Detail and Leaf
 //! Culling, which follow the machine and the look the player picked, and Translucent
 //! Batching, on unless the player turned it off.
-use super::{EntityCullingMode, GpuCullingMode, ParticleCullingMode, Preset};
+use super::{EntityCullingMode, ParticleCullingMode, Preset};
 use crate::settings::Settings;
 
 /// What differs between the presets. Every one of them also turns on entity and particle
-/// culling on a worker, the block-entity caches and GPU Culling's Auto (which tries it only
-/// where it makes frames faster), keeps cave culling, the sky, the fog, the weather and the
-/// animated textures on and uploads meshes unthrottled.
+/// culling on a worker, keeps the sky, the fog, the weather and the animated textures on and
+/// uploads meshes unthrottled.
 struct Table {
     render_distance: i32,
     simulation_distance: i32,
@@ -129,18 +128,9 @@ pub fn apply_preset(preset: Preset, s: &mut Settings) {
     let g = &mut s.horizon;
     g.preset = preset;
     g.lod_distance = t.lod_distance;
-    g.cave_culling = true;
-    g.gpu_culling = GpuCullingMode::Auto;
     g.entity_culling = EntityCullingMode::Asynchronous;
     g.particle_culling = ParticleCullingMode::Asynchronous;
     g.opaque_ice = t.opaque_ice;
-    g.cache_shulker_boxes = true;
-    g.cache_signs = true;
-    g.cache_decorated_pots = true;
-    g.cache_bells = true;
-    g.cache_chests = true;
-    g.cache_banners = true;
-    g.cache_copper_golem_statues = true;
     g.chunk_updates = 0;
     g.upload_budget_kib = 0;
     g.sky = true;

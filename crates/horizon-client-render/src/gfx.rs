@@ -438,7 +438,7 @@ fn debug_lines_opaque_first(lines: &[[f32; 8]]) -> impl Iterator<Item = &[f32; 8
     opaque.chain(lines.iter().filter(|l| !debug_line_opaque(l)))
 }
 
-/// Whether Translucent Batching is offered (`graphics::offer_translucent_batching`): where
+/// Whether Translucent Batching is on: where
 /// indirect multi-draws take its batches. OpenGL needs the native list command too,
 /// otherwise the backend loops over the entries on the CPU.
 /// Frames drawn flat (Metal, Intel Gen11/Gen12's Vulkan driver) take it too: their
@@ -2579,8 +2579,8 @@ pub struct Renderer {
     /// one sorted-index page) and draws in a few multi-draws rather than one per
     /// few sections.
     translucent_arena: Option<arena::Arena>,
-    /// Translucent Batching (`Graphics::translucent_batching`, read when a renderer
-    /// is made), where it is offered (`graphics::offer_translucent_batching`).
+    /// Translucent Batching: translucent quads in an arena of their own, where the device
+    /// can batch them.
     translucent_batching: bool,
     /// Every section and far tile was dropped to change the layout since the game
     /// last asked (`take_dropped_sections`).
@@ -3697,7 +3697,6 @@ impl Renderer {
         prepared: Option<PreparedTextures>,
         previous: Option<&Self>,
         api: GraphicsApi,
-        translucent_batching: bool,
         (shader_pack, pack_starts_wide): (bool, bool),
         // The settings and the pack's `request` pick the frame (`output::resolve_frame`),
         // with what this window's display reported to the renderer before (`display`).
@@ -5902,9 +5901,8 @@ impl Renderer {
         #[cfg(target_vendor = "apple")]
         let gl_multi_draw = false;
         let batchable = translucent_batchable(&info, multi_draw, gl_multi_draw);
-        crate::graphics::offer_translucent_batching(batchable);
         crate::graphics::offer_flat_pipeline(flat.is_some());
-        let translucent_batching = batchable && translucent_batching;
+        let translucent_batching = batchable;
         // A new renderer runs no shader pack: the game loads the picked one on its
         // first world frame (`shader_pack`: the picked pack draws flat, a `shaders/`
         // pack or one of Horizon's own with `[shadow]`), and the frames before it, the

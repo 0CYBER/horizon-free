@@ -1,8 +1,8 @@
 use crate::{
     block_entity_render::{
-        AnimKind, BlockAnim, BlockEntityRenderer, BlockEntityShapes, CacheOptions, ChestPart,
-        FlagQuads, Kind, ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene, SceneDefaults,
-        SkullCandidates, SkullType, SkullWorld, StaticSectionRevision, StillSkullFrame, classify,
+        AnimKind, BlockAnim, BlockEntityRenderer, BlockEntityShapes, ChestPart, FlagQuads, Kind,
+        ModelPart, Paint, SHULKER_FACINGS, SIGN_TEXT_KEEP, Scene, SceneDefaults, SkullCandidates,
+        SkullType, SkullWorld, StaticSectionRevision, StillSkullFrame, classify,
         collect_part_quads, diffuse_lights, draw_part, emit_flag_layer, is_baked_lights,
         vertex_light,
     },
@@ -348,20 +348,15 @@ fn batched_callbacks_preserve_entity_ranges_and_allow_immediate_culling() {
     // Reverse local-position order to check that cache indexing does not
     // change the order of emitted entities.
     let blocks = [([1, 64, 0], 0), ([0, 64, 0], 0)];
-    let options = CacheOptions {
-        shulker_boxes: true,
-        ..Default::default()
-    };
     let mut expected = Vec::new();
     renderer.render(&scene, blocks.iter(), &mut expected);
 
     let before = RefCell::new(Vec::new());
     let after = RefCell::new(Vec::new());
     let mut actual = Vec::new();
-    renderer.render_with_cache_options_and_callbacks(
+    renderer.render_cached_with_callbacks(
         &scene,
         blocks.iter(),
-        options,
         0,
         None,
         &mut actual,
@@ -384,10 +379,9 @@ fn batched_callbacks_preserve_entity_ranges_and_allow_immediate_culling() {
     let starts = RefCell::new(Vec::new());
     let ranges = RefCell::new(Vec::new());
     actual.clear();
-    renderer.render_with_cache_options_and_callbacks(
+    renderer.render_cached_with_callbacks(
         &scene,
         blocks.iter(),
-        options,
         0,
         None,
         &mut actual,
@@ -413,20 +407,16 @@ fn static_cache_qualifies_local_positions_by_section_and_drops_old_entries() {
     let sprites = sprites("entity/shulker/shulker");
     let defaults = SceneDefaults::default();
     let mut scene = defaults.scene(&world, &sprites);
-    let options = CacheOptions {
-        shulker_boxes: true,
-        ..Default::default()
-    };
     let same_local_index = [([0, 64, 0], 0), ([0, 80, 0], 0)];
     let mut both = Vec::new();
-    renderer.render_with_cache_options(&scene, same_local_index.iter(), options, &mut both);
+    renderer.render_cached(&scene, same_local_index.iter(), &mut both);
     assert_same_vertices(&both, &render_direct(&renderer, &scene, &same_local_index));
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 2);
 
     scene.game_time = SIGN_TEXT_KEEP + 1;
     let one = [same_local_index[0]];
     let mut retained = Vec::new();
-    renderer.render_with_cache_options(&scene, one.iter(), options, &mut retained);
+    renderer.render_cached(&scene, one.iter(), &mut retained);
     assert_same_vertices(&retained, &render_direct(&renderer, &scene, &one));
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
 }
@@ -478,14 +468,10 @@ fn watched_chests_draw_once_per_visible_position_and_leave_other_states_cached()
     };
     let frame = |scene: &Scene, visible: &[([i32; 3], u32)]| {
         let mut dynamic = Vec::new();
-        let (sections, _, _) = renderer.render_with_gpu_cache_options(
+        let (sections, _, _) = renderer.render_with_gpu_cache(
             scene,
             visible.iter(),
             blocks.iter(),
-            CacheOptions {
-                chests: true,
-                ..Default::default()
-            },
             1,
             |_| {
                 Some(StaticSectionRevision {
@@ -616,34 +602,28 @@ fn gpu_static_cache_uses_section_local_chests_and_keeps_visibility_separate() {
     let candidates = [blocks[0], other_block[0]];
     let first_section_membership_revision = Cell::new(1);
     let membership_revision = Cell::new(1);
-    let options = CacheOptions {
-        chests: true,
-        ..Default::default()
-    };
-    let render_static = |scene: &Scene,
-                         visible: &[([i32; 3], u32)],
-                         candidates: &[([i32; 3], u32)]| {
-        let mut dynamic = Vec::new();
-        let (static_sections, visible_sections, stats) = renderer.render_with_gpu_cache_options(
-            scene,
-            visible.iter(),
-            candidates.iter(),
-            options,
-            membership_revision.get(),
-            |pos| {
-                Some(StaticSectionRevision {
-                    mesh: 1,
-                    block_entities: if pos[0] == 6 {
-                        first_section_membership_revision.get()
-                    } else {
-                        1
-                    },
-                })
-            },
-            &mut dynamic,
-        );
-        (dynamic, static_sections, visible_sections, stats)
-    };
+    let render_static =
+        |scene: &Scene, visible: &[([i32; 3], u32)], candidates: &[([i32; 3], u32)]| {
+            let mut dynamic = Vec::new();
+            let (static_sections, visible_sections, stats) = renderer.render_with_gpu_cache(
+                scene,
+                visible.iter(),
+                candidates.iter(),
+                membership_revision.get(),
+                |pos| {
+                    Some(StaticSectionRevision {
+                        mesh: 1,
+                        block_entities: if pos[0] == 6 {
+                            first_section_membership_revision.get()
+                        } else {
+                            1
+                        },
+                    })
+                },
+                &mut dynamic,
+            );
+            (dynamic, static_sections, visible_sections, stats)
+        };
     let (dynamic, first, first_visible, first_stats) = render_static(&scene, &blocks, &candidates);
     assert!(dynamic.is_empty());
     assert_eq!(first.len(), 2);
@@ -742,70 +722,6 @@ fn gpu_static_cache_uses_section_local_chests_and_keeps_visibility_separate() {
 }
 
 #[test]
-fn sign_text_cache_can_be_disabled_and_reenabled_without_changing_output() {
-    let renderer = BlockEntityRenderer {
-        kinds: vec![Kind::Sign {
-            hanging: false,
-            wall: false,
-            angle: 0.0,
-        }]
-        .into(),
-        ..Default::default()
-    };
-    let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
-    let data = SignData {
-        front: SignText {
-            lines: ["cached".into(), "text".into(), String::new(), String::new()],
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let sign_data = &data;
-    let sign = move |_: [i32; 3]| Some(sign_data);
-    let glyph = |_: char| Glyph {
-        rect: Some(Rect {
-            u0: 0.0,
-            v0: 0.0,
-            u1: 0.0625,
-            v1: 0.0625,
-            w: 8,
-            h: 8,
-        }),
-        right: 8.0,
-        bottom: 8.0,
-        advance: 6.0,
-        ..Glyph::default()
-    };
-    let defaults = SceneDefaults::default();
-    let scene = Scene {
-        sign: &sign,
-        glyph: &glyph,
-        ..defaults.scene(&world, &sprites)
-    };
-    let blocks = [([0, 64, 0], 0)];
-    let enabled = CacheOptions {
-        signs: true,
-        ..Default::default()
-    };
-    let disabled = CacheOptions::default();
-    let mut cached = Vec::new();
-    renderer.render_with_cache_options(&scene, blocks.iter(), enabled, &mut cached);
-    assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks));
-    assert_eq!(renderer.sign_texts.lock().unwrap().signs.len(), 1);
-
-    let mut uncached = Vec::new();
-    renderer.render_with_cache_options(&scene, blocks.iter(), disabled, &mut uncached);
-    assert_same_vertices(&uncached, &render_direct(&renderer, &scene, &blocks));
-    assert_eq!(renderer.sign_texts.lock().unwrap().signs.len(), 0);
-
-    let mut recached = Vec::new();
-    renderer.render_with_cache_options(&scene, blocks.iter(), enabled, &mut recached);
-    assert_same_vertices(&recached, &uncached);
-    assert_eq!(renderer.sign_texts.lock().unwrap().signs.len(), 1);
-}
-
-#[test]
 fn shulker_cache_tracks_settled_poses_and_does_not_freeze_opening_animation() {
     let renderer = shulker_renderer();
     let world = World::new(BlockStateId(0), 1);
@@ -822,13 +738,9 @@ fn shulker_cache_tracks_settled_poses_and_does_not_freeze_opening_animation() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
-    let options = CacheOptions {
-        shulker_boxes: true,
-        ..Default::default()
-    };
     let render_cached = |scene: &Scene| {
         let mut vertices = Vec::new();
-        renderer.render_with_cache_options(scene, blocks.iter(), options, &mut vertices);
+        renderer.render_cached(scene, blocks.iter(), &mut vertices);
         vertices
     };
     let render_uncached = |scene: &Scene| {
@@ -902,16 +814,12 @@ fn shulker_cache_covers_all_colors_and_facing_directions() {
     let world = World::new(BlockStateId(0), 1);
     let defaults = SceneDefaults::default();
     let scene = defaults.scene(&world, &sprites);
-    let options = CacheOptions {
-        shulker_boxes: true,
-        ..Default::default()
-    };
     let pos = [0, 64, 0];
     let mut previous: Option<Vec<Vertex>> = None;
     for state in 0..colors.len() as u32 {
         let blocks = [(pos, state)];
         let mut cached = Vec::new();
-        renderer.render_with_cache_options(&scene, blocks.iter(), options, &mut cached);
+        renderer.render_cached(&scene, blocks.iter(), &mut cached);
         assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks));
         let sprite = sprites.get(&textures[state as usize]).unwrap();
         assert_eq!(cached[0].uv, [sprite.u0, sprite.v0]);
@@ -943,13 +851,9 @@ fn cached_bells_keep_shaking_until_the_animation_ends() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
-    let options = CacheOptions {
-        bells: true,
-        ..Default::default()
-    };
     let render = || {
         let mut vertices = Vec::new();
-        renderer.render_with_cache_options(&scene, blocks.iter(), options, &mut vertices);
+        renderer.render_cached(&scene, blocks.iter(), &mut vertices);
         vertices
     };
 
@@ -987,13 +891,9 @@ fn cached_closed_chests_match_the_direct_model_and_rebuild_when_opening() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
-    let options = CacheOptions {
-        chests: true,
-        ..Default::default()
-    };
     let render_cached = |scene: &Scene| {
         let mut vertices = Vec::new();
-        renderer.render_with_cache_options(scene, blocks.iter(), options, &mut vertices);
+        renderer.render_cached(scene, blocks.iter(), &mut vertices);
         vertices
     };
 
@@ -1064,16 +964,12 @@ fn closed_chest_cache_covers_all_materials_and_atlas_reloads() {
     let defaults = SceneDefaults::default();
     let mut scene = defaults.scene(&world, &sprites);
     let pos = [0, 64, 0];
-    let options = CacheOptions {
-        chests: true,
-        ..Default::default()
-    };
     let mut previous_texture = None;
     let mut previous_uv = None;
     for (state, (_, texture)) in variants.iter().enumerate() {
         let blocks = [(pos, state as u32)];
         let mut cached = Vec::new();
-        renderer.render_with_cache_options(&scene, blocks.iter(), options, &mut cached);
+        renderer.render_cached(&scene, blocks.iter(), &mut cached);
         assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks));
         let sprite = sprites.get(*texture).unwrap();
         assert_eq!(cached[0].uv, [sprite.u0, sprite.v0]);
@@ -1103,7 +999,7 @@ fn closed_chest_cache_covers_all_materials_and_atlas_reloads() {
     let old_uv = previous_uv.unwrap();
     scene.sprites = &changed;
     let mut after_reload = Vec::new();
-    renderer.render_with_cache_options(&scene, blocks.iter(), options, &mut after_reload);
+    renderer.render_cached(&scene, blocks.iter(), &mut after_reload);
     assert_same_vertices(&after_reload, &render_direct(&renderer, &scene, &blocks));
     assert_eq!(after_reload[0].uv, [0.75, 0.5]);
     assert_ne!(old_uv, after_reload[0].uv);
@@ -1135,26 +1031,22 @@ fn double_chest_cache_bypasses_both_halves_while_either_lid_is_open() {
         ..defaults.scene(&world, &sprites)
     };
     let pair = [([0, 64, 0], 0), ([1, 64, 0], 1)];
-    let options = CacheOptions {
-        chests: true,
-        ..Default::default()
-    };
     let mut closed = Vec::new();
-    renderer.render_with_cache_options(&scene, pair.iter(), options, &mut closed);
+    renderer.render_cached(&scene, pair.iter(), &mut closed);
     assert_same_vertices(&closed, &render_direct(&renderer, &scene, &pair));
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 2);
 
     openings.set([0.0, 0.6]);
     let left = [pair[0]];
     let mut opening_neighbor = Vec::new();
-    renderer.render_with_cache_options(&scene, left.iter(), options, &mut opening_neighbor);
+    renderer.render_cached(&scene, left.iter(), &mut opening_neighbor);
     assert_same_vertices(&opening_neighbor, &render_direct(&renderer, &scene, &left));
     assert_vertices_move(&closed[..24], &opening_neighbor);
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
 
     openings.set([0.0, 0.0]);
     let mut closed_again = Vec::new();
-    renderer.render_with_cache_options(&scene, pair.iter(), options, &mut closed_again);
+    renderer.render_cached(&scene, pair.iter(), &mut closed_again);
     assert_same_vertices(&closed_again, &render_direct(&renderer, &scene, &pair));
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 2);
 
@@ -1202,17 +1094,13 @@ fn only_the_real_half_of_a_double_chest_reacts_to_either_servers_lid() {
             lid: &lid,
             ..defaults.scene(&world, &sprites)
         };
-        let options = CacheOptions {
-            chests: true,
-            ..Default::default()
-        };
         let mut real_open = Vec::new();
-        renderer.render_with_cache_options(&scene, real.iter(), options, &mut real_open);
+        renderer.render_cached(&scene, real.iter(), &mut real_open);
         assert_vertices_move(&real_closed, &real_open);
         assert_same_vertices(&real_open, &render_direct(&renderer, &scene, &real));
 
         let mut ghost_still_closed = Vec::new();
-        renderer.render_with_cache_options(&scene, ghost.iter(), options, &mut ghost_still_closed);
+        renderer.render_cached(&scene, ghost.iter(), &mut ghost_still_closed);
         assert_same_vertices(&ghost_closed, &ghost_still_closed);
         assert_same_vertices(&ghost_closed, &render_direct(&renderer, &scene, &ghost));
     }
@@ -1238,13 +1126,9 @@ fn decorated_pot_cache_tracks_sherds_and_bypasses_wobble_animation() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
-    let options = CacheOptions {
-        decorated_pots: true,
-        ..Default::default()
-    };
     let render_cached = || {
         let mut vertices = Vec::new();
-        renderer.render_with_cache_options(&scene, blocks.iter(), options, &mut vertices);
+        renderer.render_cached(&scene, blocks.iter(), &mut vertices);
         vertices
     };
 
@@ -1317,13 +1201,9 @@ fn banner_cache_keeps_the_pole_static_while_the_flag_and_patterns_update() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
-    let options = CacheOptions {
-        banners: true,
-        ..Default::default()
-    };
     let render_cached = |scene: &Scene| {
         let mut vertices = Vec::new();
-        renderer.render_with_cache_options(scene, blocks.iter(), options, &mut vertices);
+        renderer.render_cached(scene, blocks.iter(), &mut vertices);
         vertices
     };
 
@@ -1363,20 +1243,16 @@ fn cached_wall_banner_poles_use_the_wall_model() {
     let defaults = SceneDefaults::default();
     let scene = defaults.scene(&world, &sprites);
     let pos = [0, 64, 0];
-    let options = CacheOptions {
-        banners: true,
-        ..Default::default()
-    };
     let standing = [(pos, 0)];
     let wall = [(pos, 1)];
     let mut cached_standing = Vec::new();
-    renderer.render_with_cache_options(&scene, standing.iter(), options, &mut cached_standing);
+    renderer.render_cached(&scene, standing.iter(), &mut cached_standing);
     assert_same_vertices(
         &cached_standing,
         &render_direct(&renderer, &scene, &standing),
     );
     let mut cached_wall = Vec::new();
-    renderer.render_with_cache_options(&scene, wall.iter(), options, &mut cached_wall);
+    renderer.render_cached(&scene, wall.iter(), &mut cached_wall);
     assert_same_vertices(&cached_wall, &render_direct(&renderer, &scene, &wall));
     assert_vertices_differ(&cached_standing[..4], &cached_wall[..4]);
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
@@ -1389,19 +1265,15 @@ fn copper_statue_cache_rebuilds_when_its_pose_state_changes() {
     let sprites = sprite_atlas(&["entity/copper_golem/copper_golem"]);
     let defaults = SceneDefaults::default();
     let scene = defaults.scene(&world, &sprites);
-    let options = CacheOptions {
-        copper_golem_statues: true,
-        ..Default::default()
-    };
     let standing = [([0, 64, 0], 0)];
     let sitting = [([0, 64, 0], 1)];
     let mut cached = Vec::new();
-    renderer.render_with_cache_options(&scene, standing.iter(), options, &mut cached);
+    renderer.render_cached(&scene, standing.iter(), &mut cached);
     assert_same_vertices(&cached, &render_direct(&renderer, &scene, &standing));
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
 
     cached.clear();
-    renderer.render_with_cache_options(&scene, sitting.iter(), options, &mut cached);
+    renderer.render_cached(&scene, sitting.iter(), &mut cached);
     assert_same_vertices(&cached, &render_direct(&renderer, &scene, &sitting));
     assert_eq!(cached.len(), 8, "the sitting model has two fixture quads");
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
@@ -1474,10 +1346,6 @@ fn copper_statue_cache_covers_weathering_waxing_and_all_poses() {
     let world = World::new(BlockStateId(0), 1);
     let defaults = SceneDefaults::default();
     let scene = defaults.scene(&world, &sprites);
-    let options = CacheOptions {
-        copper_golem_statues: true,
-        ..Default::default()
-    };
     let pos = [0, 64, 0];
     let mut previous_texture = None;
     let mut previous_uv = None;
@@ -1486,7 +1354,7 @@ fn copper_statue_cache_covers_weathering_waxing_and_all_poses() {
             let state = (variant * poses.len() + pose) as u32;
             let blocks = [(pos, state)];
             let mut cached = Vec::new();
-            renderer.render_with_cache_options(&scene, blocks.iter(), options, &mut cached);
+            renderer.render_cached(&scene, blocks.iter(), &mut cached);
             assert_same_vertices(&cached, &render_direct(&renderer, &scene, &blocks));
             assert_eq!(cached.len(), 4 * (pose + 1));
             let sprite = sprites.get(*texture).unwrap();
@@ -1865,122 +1733,6 @@ const INITIAL_SECTION_REVISION: StaticSectionRevision = StaticSectionRevision {
 };
 
 #[test]
-fn single_pass_gpu_cache_default_skips_candidates_and_clears_on_disable() {
-    let renderer = chest_renderer();
-    let world = World::new(BlockStateId(0), 1);
-    let sprites = sprites("entity/chest/normal");
-    let defaults = SceneDefaults::default();
-    let scene = Scene {
-        camera: DVec3::new(0.5, 64.5, 0.5),
-        partial: 0.0,
-        game_time: 1,
-        ..defaults.scene(&world, &sprites)
-    };
-    let blocks = [([0, 64, 0], 0u32), ([2, 64, 0], 0u32)];
-    let default_options = CacheOptions::default();
-
-    // With default options (`!any_model_cache()`), neither `cache_candidates` nor
-    // `section_revision` may be polled.
-    let candidate_polls = Cell::new(0u32);
-    let revision_polls = Cell::new(0u32);
-    let mut single_pass_out = Vec::new();
-    let (sections, visible_sections, stats) = renderer.render_with_gpu_cache_options(
-        &scene,
-        blocks.iter(),
-        blocks.iter().inspect(|_| {
-            candidate_polls.set(candidate_polls.get() + 1);
-        }),
-        default_options,
-        1,
-        |_| {
-            revision_polls.set(revision_polls.get() + 1);
-            Some(INITIAL_SECTION_REVISION)
-        },
-        &mut single_pass_out,
-    );
-    assert_eq!(candidate_polls.get(), 0);
-    assert_eq!(revision_polls.get(), 0);
-    assert!(sections.is_empty());
-    assert!(visible_sections.is_empty());
-    assert_eq!(stats.snapshot_revision, 0);
-    assert_eq!(stats.dynamic_entities_drawn, 2);
-
-    let mut uncached_out = Vec::new();
-    renderer.render_with_cache_options(&scene, blocks.iter(), default_options, &mut uncached_out);
-    assert_eq!(single_pass_out.len(), uncached_out.len());
-    for (a, b) in single_pass_out.iter().zip(&uncached_out) {
-        assert_eq!(a.pos.map(f32::to_bits), b.pos.map(f32::to_bits));
-        assert_eq!(a.uv.map(f32::to_bits), b.uv.map(f32::to_bits));
-        assert_eq!(a.normal, b.normal);
-        assert_eq!(a.color, b.color);
-        assert_eq!(a.light, b.light);
-    }
-
-    // Enable chest model cache -> populates static GPU section snapshot.
-    let chest_options = CacheOptions {
-        chests: true,
-        signs: true,
-        ..Default::default()
-    };
-    let mut cached_out = Vec::new();
-    let (cached_sections, cached_visible, cached_stats) = renderer.render_with_gpu_cache_options(
-        &scene,
-        blocks.iter(),
-        blocks.iter(),
-        chest_options,
-        1,
-        |_| Some(INITIAL_SECTION_REVISION),
-        &mut cached_out,
-    );
-    assert_eq!(cached_sections.len(), 1);
-    assert_eq!(cached_visible.len(), 1);
-    assert!(cached_stats.snapshot_revision > 0);
-    assert!(cached_out.is_empty());
-
-    // Disable chest model cache -> clears cached sections and bumps snapshot_revision
-    // so GPU drops stale buffers, still without polling `cache_candidates` or `section_revision`.
-    let mut cleared_out = Vec::new();
-    let (cleared_sections, cleared_visible, cleared_stats) = renderer
-        .render_with_gpu_cache_options(
-            &scene,
-            blocks.iter(),
-            blocks.iter().inspect(|_| {
-                candidate_polls.set(candidate_polls.get() + 1);
-            }),
-            default_options,
-            1,
-            |_| {
-                revision_polls.set(revision_polls.get() + 1);
-                Some(INITIAL_SECTION_REVISION)
-            },
-            &mut cleared_out,
-        );
-    assert_eq!(candidate_polls.get(), 0);
-    assert_eq!(revision_polls.get(), 0);
-    assert!(cleared_sections.is_empty());
-    assert!(cleared_visible.is_empty());
-    assert!(cleared_stats.snapshot_revision > cached_stats.snapshot_revision);
-    assert_eq!(cleared_out.len(), uncached_out.len());
-
-    // Subsequent default frame keeps the cleared snapshot_revision steady.
-    let mut steady_out = Vec::new();
-    let (_, _, steady_stats) = renderer.render_with_gpu_cache_options(
-        &scene,
-        blocks.iter(),
-        std::iter::empty(),
-        default_options,
-        1,
-        |_| unreachable!("section_revision must not run when model caches are off"),
-        &mut steady_out,
-    );
-    assert_eq!(
-        steady_stats.snapshot_revision,
-        cleared_stats.snapshot_revision
-    );
-    assert_eq!(steady_out.len(), uncached_out.len());
-}
-
-#[test]
 fn gpu_static_cache_pass2_dedups_validation_and_matches_uncached() {
     let renderer = shulker_renderer();
     let world = World::new(BlockStateId(0), 1);
@@ -2000,19 +1752,14 @@ fn gpu_static_cache_pass2_dedups_validation_and_matches_uncached() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0u32), ([2, 64, 0], 0u32), ([4, 64, 0], 0u32)];
-    let options = CacheOptions {
-        shulker_boxes: true,
-        ..Default::default()
-    };
     let rev = |_: [i32; 3]| Some(INITIAL_SECTION_REVISION);
 
     // Warm frame.
     let mut dynamic_out = Vec::new();
-    let (sections, visible, stats) = renderer.render_with_gpu_cache_options(
+    let (sections, visible, stats) = renderer.render_with_gpu_cache(
         &scene,
         blocks.iter(),
         blocks.iter(),
-        options,
         1,
         rev,
         &mut dynamic_out,
@@ -2026,11 +1773,10 @@ fn gpu_static_cache_pass2_dedups_validation_and_matches_uncached() {
     // `validated_frame` fast path without re-querying `scene.anim`!
     anim_calls.set(0);
     let mut steady_dynamic = Vec::new();
-    let (sections2, visible2, stats2) = renderer.render_with_gpu_cache_options(
+    let (sections2, visible2, stats2) = renderer.render_with_gpu_cache(
         &scene,
         blocks.iter(),
         blocks.iter(),
-        options,
         1,
         rev,
         &mut steady_dynamic,
@@ -2068,10 +1814,6 @@ fn gpu_static_cache_pass2_banner_fast_path_reads_live_light() {
         "entity/banner/stripe_bottom",
     ]);
     let blocks = [([0, 64, 0], 0u32)];
-    let options = CacheOptions {
-        banners: true,
-        ..Default::default()
-    };
     let set_light = |world: &mut World, packed: u8| {
         let mut chunk = Chunk::empty(0, 0);
         let section_idx = chunk.section_index(64).unwrap();
@@ -2097,11 +1839,10 @@ fn gpu_static_cache_pass2_banner_fast_path_reads_live_light() {
             })
         };
         let mut dynamic_out = Vec::new();
-        let (sections, visible, _) = renderer.render_with_gpu_cache_options(
+        let (sections, visible, _) = renderer.render_with_gpu_cache(
             &scene,
             blocks.iter(),
             blocks.iter(),
-            options,
             1,
             rev,
             &mut dynamic_out,
@@ -2380,10 +2121,6 @@ fn black_glow_keeps_its_section_across_the_outline_distance() {
     };
     let defaults = SceneDefaults::default();
     let blocks = [([0, 64, 0], 0)];
-    let options = CacheOptions {
-        signs: true,
-        ..Default::default()
-    };
     let draw = |data: &SignData, distance: f64, spyglass_outline: bool| {
         let scene = Scene {
             camera: DVec3::new(0.5, 64.5, 0.5 + distance),
@@ -2392,11 +2129,10 @@ fn black_glow_keeps_its_section_across_the_outline_distance() {
             glyph: &glyph,
             ..defaults.scene(&world, &sprites)
         };
-        let (sections, _, stats) = renderer.render_with_gpu_cache_options(
+        let (sections, _, stats) = renderer.render_with_gpu_cache(
             &scene,
             blocks.iter(),
             blocks.iter(),
-            options,
             1,
             |_| Some(INITIAL_SECTION_REVISION),
             &mut Vec::new(),
@@ -2486,10 +2222,6 @@ fn a_kept_sign_leaves_its_buffer_out_of_view_and_follows_the_language() {
     let sprites = HashMap::new();
     let defaults = SceneDefaults::default();
     let blocks = [([0, 64, 0], 0u32), ([10, 64, 0], 0u32)];
-    let options = CacheOptions {
-        signs: true,
-        ..Default::default()
-    };
     let kept = |camera_x: f64, frame: u64, language: u64| {
         let scene = Scene {
             camera: DVec3::new(camera_x, 64.5, 0.5),
@@ -2498,11 +2230,10 @@ fn a_kept_sign_leaves_its_buffer_out_of_view_and_follows_the_language() {
             glyphs: (0, language),
             ..defaults.scene(&world, &sprites)
         };
-        let (sections, _, _) = renderer.render_with_gpu_cache_options(
+        let (sections, _, _) = renderer.render_with_gpu_cache(
             &scene,
             blocks.iter(),
             blocks.iter(),
-            options,
             frame,
             |_| Some(StaticSectionRevision::default()),
             &mut Vec::new(),
@@ -2545,17 +2276,12 @@ fn a_banner_past_the_simple_distance_is_cached_whole_and_follows_its_layers() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([2, 64, 20], 0)];
-    let options = CacheOptions {
-        banners: true,
-        ..Default::default()
-    };
     let render = |scene: &Scene| {
         let mut dynamic = Vec::new();
-        let (sections, _, _) = renderer.render_with_gpu_cache_options(
+        let (sections, _, _) = renderer.render_with_gpu_cache(
             scene,
             blocks.iter(),
             std::iter::empty(),
-            options,
             1,
             |_| Some(INITIAL_SECTION_REVISION),
             &mut dynamic,
@@ -2619,13 +2345,9 @@ fn a_sign_past_the_simple_distance_draws_no_text() {
         ..defaults.scene(&world, &sprites)
     };
     let blocks = [([2, 64, 20], 0)];
-    let options = CacheOptions {
-        signs: true,
-        ..Default::default()
-    };
     let text = |scene: &Scene| {
         let mut out = Vec::new();
-        renderer.render_with_cache_options(scene, blocks.iter(), options, &mut out);
+        renderer.render_cached(scene, blocks.iter(), &mut out);
         out.len()
     };
     let near = text(&scene);

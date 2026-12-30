@@ -228,7 +228,6 @@ fn replay(window: Arc<Window>) -> Result<(), Box<dyn std::error::Error>> {
         Some(prepared),
         None,
         settings.graphics_api(),
-        settings.translucent_batching,
         (false, false),
         // HDR off, as the replays draw.
         &horizon_client_render::graphics::Graphics::default(),

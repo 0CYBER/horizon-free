@@ -371,9 +371,8 @@ impl Game<'_> {
             && self.model_packs_are_vanilla()
             && self.player.is_some()
             && !self.spectator();
-        let cave_culling = self.settings.horizon.cave_culling;
         self.occlusion
-            .prepare(section_scene!(self), mode, camera, eligible, cave_culling);
+            .prepare(section_scene!(self), mode, camera, eligible);
     }
 
     pub(super) fn finish_async_occlusion_culling(&mut self) {

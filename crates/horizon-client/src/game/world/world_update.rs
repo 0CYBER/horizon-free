@@ -531,7 +531,6 @@ impl Game<'_> {
             std::env::var_os("HORIZON_DEFER_HIDDEN").is_none_or(|v| v != "0")
         });
         *ENABLED
-            && self.settings.horizon.cave_culling
             && self.title.is_none()
             && self
                 .renderer

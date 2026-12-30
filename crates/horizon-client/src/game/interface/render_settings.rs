@@ -49,7 +49,6 @@ impl Game<'_> {
             self.renderer.as_ref(),
             None,
             self.settings.horizon.effective_api(),
-            self.settings.horizon.translucent_batching,
             self.settings.vsync,
             &self.settings.horizon,
             shader_packs::picked_pack_shape(&self.settings),

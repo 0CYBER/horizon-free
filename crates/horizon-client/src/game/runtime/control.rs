@@ -452,7 +452,6 @@ impl Game<'_> {
         let s = &self.settings;
         horizon_client::gfx::capture::Settings {
             graphics_api: format!("{:?}", s.horizon.api),
-            translucent_batching: s.horizon.translucent_batching,
             texture_filtering: s.file.int("textureFiltering"),
             anisotropy_bit: s.file.int("maxAnisotropyBit"),
             mipmap_levels: s.mipmap_levels.max(0) as u32,

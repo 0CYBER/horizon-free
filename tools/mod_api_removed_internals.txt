@@ -1095,5 +1095,7 @@ horizon_client::game::transactions::entities::EntityJournal::bolts  kind=field  
 horizon_client::game::transactions::entities::EntityJournal::mark  kind=field  #30542
 horizon_client::game::transactions::entities::EntityJournal::potions  kind=field  #30542
 horizon_client::game::transactions::entities::Game<'_>::discard_joined_since  kind=method  #30542
+# The model cache switches are gone, so there are no per-cache options to pass.
+horizon_client_render::block_entity_render::CacheOptions  kind=struct  #31380
 # WebSocket numbers count on across worlds in one counter, no longer in each queue.
 horizon_client::game::native_websocket::WebSocketQueue::next_id  kind=field  #31468

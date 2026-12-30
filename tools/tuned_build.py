@@ -242,7 +242,7 @@ def sessions() -> list[Session]:
         found += [
             Session("settings", api, MESH, changes=PRESETS + SETTINGS),
             # Cards without mesh shaders, and what `software` adapters get. Mesh shaders leave no work for GPU culling.
-            Session("indirect", api, {**CARD, "HORIZON_MESH_SHADER": "0"}, changes=({"gpuCulling": "true"},)),
+            Session("indirect", api, {**CARD, "HORIZON_MESH_SHADER": "0"}, changes=({"forceGpuCulling": "true"},)),
             Session("plain", api),
             Session("flat", api, {**CARD, "HORIZON_FLAT_DRAWS": "1"}, "terrainPipeline:flat\n"),
             Session("hdr", api, {**CARD, "HORIZON_HDR_OUTPUT": "pq"}, "hdr:true\n"),

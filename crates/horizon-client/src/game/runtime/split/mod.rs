@@ -362,7 +362,6 @@ impl<'a> Split<'a> {
         let mut old = self.host.renderer.take().ok_or("no renderer")?;
         old.release_surface();
         let api = self.host.settings.horizon.effective_api();
-        let batching = self.host.settings.horizon.translucent_batching;
         let shader_pack = super::shader_packs::picked_pack_shape(&self.host.settings);
         let built = build_renderer(
             window.clone(),
@@ -372,7 +371,6 @@ impl<'a> Split<'a> {
             Some(&old),
             None,
             api,
-            batching,
             self.host.settings.vsync,
             &self.host.settings.horizon,
             shader_pack,
@@ -449,7 +447,6 @@ impl<'a> Split<'a> {
         let old = self.host.renderer.take().ok_or("no renderer")?;
         old.take_back(main.compositor);
         let api = self.host.settings.horizon.effective_api();
-        let batching = self.host.settings.horizon.translucent_batching;
         let shader_pack = super::shader_packs::picked_pack_shape(&self.host.settings);
         let built = build_renderer(
             window.clone(),
@@ -459,7 +456,6 @@ impl<'a> Split<'a> {
             Some(&old),
             None,
             api,
-            batching,
             self.host.settings.vsync,
             &self.host.settings.horizon,
             shader_pack,

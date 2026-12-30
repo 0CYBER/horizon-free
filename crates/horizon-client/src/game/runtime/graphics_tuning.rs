@@ -316,8 +316,7 @@ fn prepare_worker(dir: &Path, profile: &Profile) -> Result<(), String> {
     };
     fs::write(
         dir.join(horizon_client::graphics::FILE),
-        // GPU culling stays on auto: the benchmark never changes it.
-        format!("graphicsApi:{api}\ngpuCulling:auto\n"),
+        format!("graphicsApi:{api}\n"),
     )
     .map_err(|e| e.to_string())
 }
