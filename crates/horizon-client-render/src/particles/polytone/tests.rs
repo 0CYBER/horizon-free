@@ -325,6 +325,87 @@ fn entity_emitters_run_on_their_entity_near_the_camera_up_to_the_limit() {
 }
 
 #[test]
+fn force_spawn_bypasses_distance_and_minimal_but_keeps_the_type_limit() {
+    let root = pack(&[
+        (
+            "assets/test/polytone/custom_particles/spark.json",
+            serde_json::json!({"force_spawn": true, "has_physics": false, "limit": 1}),
+        ),
+        (
+            "assets/minecraft/polytone/custom_particles/smoke.json",
+            serde_json::json!({"force_spawn": true, "render_type": "invisible"}),
+        ),
+        (
+            "assets/test/polytone/custom_particles/dot.json",
+            serde_json::json!({"render_type": "invisible"}),
+        ),
+        (
+            "assets/test/polytone/custom_particles/rain.json",
+            serde_json::json!({"force_spawn": true, "type": "gpu",
+                "texture": "test:textures/particle/rain.png"}),
+        ),
+    ]);
+    let mut engine = engine(Registry::read(
+        &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
+        Default::default(),
+        blocks(),
+    ));
+    engine.particle_level = 2;
+    let far = [41.0, 65.0, 1.0];
+    // A named particle uses Smoke internally, but does not inherit Smoke's override.
+    engine.add(&ParticleOptions::named("test:dot"), far, [0.0; 3]);
+    assert!(engine.pending.is_empty());
+    for _ in 0..2 {
+        engine.add(&ParticleOptions::named("test:spark"), far, [0.0; 3]);
+    }
+    assert_eq!(engine.pending.len(), 1);
+    engine.add(&ParticleOptions::simple(ParticleType::Smoke), far, [0.0; 3]);
+    assert_eq!(engine.pending.len(), 2);
+    engine.add(&ParticleOptions::named("test:rain"), far, [0.0; 3]);
+    assert_eq!(engine.polytone_gpu_records(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_entity_emitter_can_extend_the_range_without_forcing_particles() {
+    let blocks = blocks();
+    let root = pack(&[
+        (
+            "assets/test/polytone/custom_particles/spark.json",
+            serde_json::json!({"has_physics": false}),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/player.json",
+            serde_json::json!({"emitters": [{"particle": "test:spark", "max_distance": 40}]}),
+        ),
+    ]);
+    let scene = scene(blocks);
+    let level = ParticleLevel {
+        world: &scene.world,
+        facts: &scene.facts,
+        collision: &scene.collision,
+        player: None,
+        cached_chunk: std::cell::Cell::new(None),
+    };
+    let mut engine = engine(Registry::read(
+        &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
+        Default::default(),
+        blocks,
+    ));
+    let edge = [41.0, 65.0, 1.0];
+    engine.polytone_entity(&level, "minecraft:player", [41.1, 65.0, 1.0]);
+    engine.particle_level = 2;
+    engine.polytone_entity(&level, "minecraft:player", edge);
+    assert!(engine.pending.is_empty());
+    engine.particle_level = 0;
+    engine.polytone_entity(&level, "minecraft:player", edge);
+    assert_eq!(engine.pending.len(), 1);
+    engine.add(&ParticleOptions::named("test:spark"), edge, [0.0; 3]);
+    assert_eq!(engine.pending.len(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn no_particle_spawns_within_the_exclusion_radius_of_its_type() {
     let blocks = blocks();
     let root = pack(&[

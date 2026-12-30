@@ -1738,6 +1738,13 @@ impl ParticleEngine {
     pub fn level_random(&mut self) -> &mut LegacyRandom {
         &mut self.level_random
     }
+    /// A named type takes precedence over its vanilla placeholder (Smoke).
+    fn polytone_name<'a>(&'a self, options: &'a ParticleOptions) -> Option<&'a str> {
+        options
+            .mod_particle
+            .as_deref()
+            .or_else(|| self.polytone_overrides.get(&options.ty).map(String::as_str))
+    }
     /// `ClientLevel.addParticle`: dropped beyond 32 blocks of the camera unless
     /// the type overrides the limiter, and thinned by the Particles option.
     pub fn add(&mut self, options: &ParticleOptions, p: [f64; 3], v: [f64; 3]) {
@@ -1761,7 +1768,20 @@ impl ParticleEngine {
             return;
         }
         let minimal = self.calculate_particle_level(always_show) == 2;
-        if override_limiter || options.ty.override_limiter() || (d2 <= 1024.0 && !minimal) {
+        let range = options
+            .polytone_seed
+            .as_ref()
+            .and_then(|seed| seed.max_distance)
+            .unwrap_or(32.0);
+        if override_limiter
+            || options.ty.override_limiter()
+            || (d2 <= range * range && !minimal)
+            || self
+                .polytone
+                .as_ref()
+                .and_then(|registry| registry.get(self.polytone_name(options)?))
+                .is_some_and(|def| def.force_spawn)
+        {
             self.create(options, p, v);
         }
     }
@@ -2118,31 +2138,26 @@ impl ParticleEngine {
         use ParticleType as T;
         let ty = o.ty;
         // A pack's custom particle: a new type, or one replacing the vanilla type of its id.
-        if let Some(registry) = &self.polytone {
-            let custom = match &o.mod_particle {
-                Some(name) => Some(name.as_ref()),
-                None => self.polytone_overrides.get(&ty).map(String::as_str),
-            };
-            if let Some(name) = custom
-                && let Some(def) = registry.get(name)
-            {
-                let (registry, def, name) = (registry.clone(), def.clone(), name.to_owned());
-                let particle = polytone::make(self, &registry, &name, &def, o, p, v, seed)?;
-                if def.gpu.is_some() {
-                    // A GPU particle is only a record: it never becomes an engine particle.
-                    let now = self.polytone_ticks;
-                    let store = match self.polytone_gpu.iter().position(|s| s.is(&def)) {
-                        Some(i) => &mut self.polytone_gpu[i],
-                        None => {
-                            self.polytone_gpu.push(polytone_gpu::Store::new(&def)?);
-                            self.polytone_gpu.last_mut()?
-                        }
-                    };
-                    store.spawn(&particle, now, seed as u64);
-                    return None;
-                }
-                return Some(particle);
+        if let Some(registry) = &self.polytone
+            && let Some(name) = self.polytone_name(o)
+            && let Some(def) = registry.get(name)
+        {
+            let (registry, def, name) = (registry.clone(), def.clone(), name.to_owned());
+            let particle = polytone::make(self, &registry, &name, &def, o, p, v, seed)?;
+            if def.gpu.is_some() {
+                // A GPU particle is only a record: it never becomes an engine particle.
+                let now = self.polytone_ticks;
+                let store = match self.polytone_gpu.iter().position(|s| s.is(&def)) {
+                    Some(i) => &mut self.polytone_gpu[i],
+                    None => {
+                        self.polytone_gpu.push(polytone_gpu::Store::new(&def)?);
+                        self.polytone_gpu.last_mut()?
+                    }
+                };
+                store.spawn(&particle, now, seed as u64);
+                return None;
             }
+            return Some(particle);
         }
         if let Some(name) = &o.mod_particle {
             return self.make_native(name.as_ref(), o, p, v, seed);
