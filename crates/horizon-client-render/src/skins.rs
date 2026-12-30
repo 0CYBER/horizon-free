@@ -1526,6 +1526,8 @@ pub struct Downloader {
     image_order: std::collections::VecDeque<String>,
     /// Skins and capes drawn from the atlas since `take_drawn`.
     drawn: std::collections::HashSet<String>,
+    /// How many images `again` may still queue this frame ([`SkinSlots::room`]).
+    room: usize,
     /// The resource packs' root, where a profile's `texture` patch is read.
     resource_root: horizon_assets::resource_source::ResourceSource,
     /// How each `patch/` texture of the resource packs loaded, by location.
@@ -1620,6 +1622,7 @@ impl Downloader {
             images: Default::default(),
             image_order: Default::default(),
             drawn: Default::default(),
+            room: usize::MAX,
             resource_root: horizon_assets::resource_source::ResourceSource::indexed(
                 Default::default(),
             ),
@@ -1831,11 +1834,19 @@ impl Downloader {
         self.queued.insert(location.clone());
         self.ready.push((location, rgba));
     }
+    /// A new frame, with room in the atlas for this many more skins (`SkinSlots::room`): the
+    /// ones past it wait without their images being read and copied to find no slot.
+    pub fn set_room(&mut self, room: usize) {
+        self.room = room;
+    }
     /// A ready skin whose atlas slot was evicted (`show_skin` answered no):
     /// its image for upload again, from memory or the disk cache.
     pub fn again(&mut self, location: &str) -> bool {
         if self.queued.contains(location) {
             return true;
+        }
+        if self.room == 0 {
+            return false;
         }
         if location.starts_with("patch/") {
             let Some(image) = self.images.get(location).cloned() else {
@@ -1844,6 +1855,7 @@ impl Downloader {
                 return false;
             };
             self.queue(location.to_owned(), image);
+            self.room -= 1;
             return true;
         }
         let (kind, digest, process): (_, _, fn(u32, u32, &[u8]) -> Option<Vec<u8>>) =
@@ -1870,6 +1882,7 @@ impl Downloader {
             return false;
         };
         self.queue(location.to_owned(), image);
+        self.room -= 1;
         true
     }
     /// Drops the ready texture of `kind` drawn as `location`, so `state` loads it again.
@@ -1911,7 +1924,8 @@ impl Downloader {
 }
 
 /// Which downloaded skins and capes hold the atlas's skin slots
-/// (`hud::SKIN_SLOTS`). Vanilla's `SkinManager.TextureCache.getOrLoad`
+/// (`hud::SKIN_SLOTS`, and past them the map slots no map took:
+/// [`Self::lend`]). Vanilla's `SkinManager.TextureCache.getOrLoad`
 /// registers a texture per skin and keeps it. Here the slots are shared: a
 /// new skin takes a free slot, else the least recently drawn skin's, but
 /// never one drawn in the last frame. With every slot drawn, the new skin
@@ -1919,60 +1933,100 @@ impl Downloader {
 /// use, which then came back by pushing out another, so players vanished
 /// for a frame and heads swapped textures as the slots went round.
 pub struct SkinSlots {
+    /// The slots it always has.
+    own: usize,
+    /// The slots it may use now: `own`, and those lent to it.
     capacity: usize,
-    /// Stored locations and their slot, the least recently drawn first.
-    slots: Vec<(String, usize)>,
-    /// Drawn in the last frame, or stored since: kept from eviction.
-    kept: std::collections::HashSet<String>,
+    /// Each stored location, its slot and the frame it was last drawn or stored in.
+    slots: std::collections::HashMap<String, (usize, u64)>,
+    /// Slots under `capacity` that hold nothing; the lowest goes first.
+    free: std::collections::BTreeSet<usize>,
+    /// Stored locations drawn in the last frame, or stored since: kept from eviction.
+    kept: usize,
+    frame: u64,
 }
 impl SkinSlots {
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(own: usize) -> Self {
         Self {
-            capacity,
-            slots: Vec::new(),
-            kept: Default::default(),
+            own,
+            capacity: own,
+            slots: Default::default(),
+            free: (0..own).collect(),
+            kept: 0,
+            frame: 0,
         }
     }
     /// The atlas was replaced (a resource pack reload): every slot is blank,
     /// so no skin counts as stored and each uploads again.
     pub fn forget(&mut self) {
-        self.slots.clear();
-        self.kept.clear();
+        *self = Self::new(self.own);
+    }
+    /// Lets it use `extra` more slots, numbered after its own, until the next call. Fewer than
+    /// before: the skins in the slots given back lose them, and their locations are returned.
+    pub fn lend(&mut self, extra: usize) -> Vec<String> {
+        let capacity = self.own + extra;
+        self.free.extend(self.capacity..capacity);
+        if capacity >= self.capacity {
+            self.capacity = capacity;
+            return Vec::new();
+        }
+        self.capacity = capacity;
+        self.free.retain(|slot| *slot < capacity);
+        let frame = self.frame;
+        let mut lost = Vec::new();
+        self.slots.retain(|location, (slot, drawn)| {
+            let keeps = *slot < capacity;
+            if !keeps {
+                self.kept -= usize::from(*drawn == frame);
+                lost.push(location.clone());
+            }
+            keeps
+        });
+        lost
     }
     /// Whether `location` is in a slot.
     pub fn contains(&self, location: &str) -> bool {
-        self.slots.iter().any(|(l, _)| l == location)
+        self.slots.contains_key(location)
+    }
+    /// How many skins [`Self::place`] can still take in this frame.
+    pub fn room(&self) -> usize {
+        self.capacity - self.kept
     }
     /// A new frame: the skins `drawn` in the last one
     /// (`Downloader::take_drawn`) become the most recently drawn, and keep
     /// their slots through this frame's `place`s.
     pub fn next_frame(&mut self, drawn: std::collections::HashSet<String>) {
-        let (recent, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.slots)
-            .into_iter()
-            .partition(|(l, _)| drawn.contains(l));
-        self.slots = old;
-        self.slots.extend(recent);
-        self.kept = drawn;
+        self.frame += 1;
+        self.kept = 0;
+        for location in &drawn {
+            if let Some((_, last)) = self.slots.get_mut(location) {
+                *last = self.frame;
+                self.kept += 1;
+            }
+        }
     }
     /// A slot for `location`: its own, a free one, else the least recently
     /// drawn one not kept, with the location it held. `None` while every
     /// slot is kept.
     pub fn place(&mut self, location: String) -> Option<(usize, Option<String>)> {
-        if let Some((_, slot)) = self.slots.iter().find(|(l, _)| *l == location) {
+        if let Some((slot, _)) = self.slots.get(&location) {
             return Some((*slot, None));
         }
-        let (slot, evicted) = if self.slots.len() < self.capacity {
-            (self.slots.len(), None)
-        } else {
-            let i = self
-                .slots
-                .iter()
-                .position(|(l, _)| !self.kept.contains(l))?;
-            let (old, slot) = self.slots.remove(i);
-            (slot, Some(old))
+        let (slot, evicted) = match self.free.pop_first() {
+            Some(slot) => (slot, None),
+            None => {
+                let (old, slot) = self
+                    .slots
+                    .iter()
+                    .filter(|(_, (_, drawn))| *drawn != self.frame)
+                    .min_by_key(|(_, (slot, drawn))| (*drawn, *slot))
+                    .map(|(location, (slot, _))| (location.clone(), *slot))?;
+                self.slots.remove(&old);
+                (slot, Some(old))
+            }
         };
-        self.kept.insert(location.clone());
-        self.slots.push((location, slot));
+        self.slots.insert(location, (slot, self.frame));
+        self.kept += 1;
         Some((slot, evicted))
     }
 }
@@ -2663,6 +2717,37 @@ mod tests {
         // Stored this frame, kept through it.
         assert_eq!(slots.place("skins/d".into()), None);
         assert!(slots.contains("skins/b") && slots.contains("skins/c"));
+    }
+
+    /// The map slots no map took hold skins too. A map that takes one back leaves its skins
+    /// without a slot, and only them; while none is left, no image is read again for nothing.
+    #[test]
+    fn lent_slots_hold_skins_until_they_are_taken_back() {
+        let mut slots = super::SkinSlots::new(2);
+        let skin = |i: usize| format!("skins/{i}");
+        assert_eq!(slots.lend(4), Vec::<String>::new());
+        slots.next_frame(Default::default());
+        assert_eq!(slots.room(), 6);
+        for i in 0..6 {
+            assert_eq!(slots.place(skin(i)), Some((i, None)));
+        }
+        assert_eq!((slots.place(skin(6)), slots.room()), (None, 0));
+        let mut lost = slots.lend(2);
+        lost.sort();
+        assert_eq!(lost, [skin(4), skin(5)]);
+        assert!((0..4).all(|i| slots.contains(&skin(i))));
+        assert_eq!((slots.place(skin(6)), slots.room()), (None, 0));
+        // Skin 1 is no longer drawn: its slot, not a lent one that is gone.
+        slots.next_frame([skin(0), skin(2), skin(3)].into());
+        assert_eq!(slots.place(skin(6)), Some((1, Some(skin(1)))));
+
+        let mut d = super::Downloader::new(std::env::temp_dir().join("horizon-test-skin-room"));
+        for i in 0..3 {
+            d.remember(skin(i), vec![i as u8]);
+        }
+        d.set_room(2);
+        assert_eq!([0, 1, 2].map(|i| d.again(&skin(i))), [true, true, false]);
+        assert_eq!(d.take_ready().len(), 2);
     }
 
     /// A skin evicted from the atlas re-uploads (`again`), once per ask.

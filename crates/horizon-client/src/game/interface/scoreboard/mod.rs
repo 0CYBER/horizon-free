@@ -1127,9 +1127,23 @@ impl Game<'_> {
             (downloads.take_ready(), downloads.take_drawn())
         };
         self.skin_slots.next_frame(drawn);
+        self.lend_map_slots();
         for (location, rgba) in ready {
             self.store_skin(location, rgba);
         }
+        let room = self.skin_slots.room();
+        self.skin_downloads.borrow_mut().set_room(room);
+    }
+    /// Skins use the map slots no map has taken. True when a map just took one that held skins,
+    /// which then have no slot until they are stored again.
+    pub(super) fn lend_map_slots(&mut self) -> bool {
+        use horizon_client::hud::{MAP_SLOTS, SKINS_PER_MAP_SLOT};
+        let unused = MAP_SLOTS - self.maps.slots.taken();
+        let lost = self.skin_slots.lend(unused * SKINS_PER_MAP_SLOT);
+        for location in &lost {
+            self.gui.atlas.sprites.remove(location);
+        }
+        !lost.is_empty()
     }
 
     pub(super) fn flush_skin_slots(&mut self) {

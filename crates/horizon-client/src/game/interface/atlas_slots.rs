@@ -9,6 +9,8 @@ pub(super) struct AtlasSlots<K> {
     held: Vec<(K, usize, u64)>,
     /// The frame being drawn (`next_frame`).
     frame: u64,
+    /// The images not to show before the next frame ([`Self::wait`]).
+    waiting: Vec<K>,
 }
 
 impl<K: PartialEq> AtlasSlots<K> {
@@ -17,11 +19,21 @@ impl<K: PartialEq> AtlasSlots<K> {
             count,
             held: Vec::new(),
             frame: 0,
+            waiting: Vec::new(),
         }
     }
     /// A new frame starts: what was shown before it may give up its slot.
     pub(super) fn next_frame(&mut self) {
         self.frame += 1;
+        self.waiting.clear();
+    }
+    /// Something else may have been drawn from `key`'s slot already in this frame: until the
+    /// next one it [`Self::waits`].
+    pub(super) fn wait(&mut self, key: K) {
+        self.waiting.push(key);
+    }
+    pub(super) fn waits(&self, key: &K) -> bool {
+        self.waiting.contains(key)
     }
     /// The slot holding `key`, marking it recently shown.
     pub(super) fn show<Q: PartialEq + ?Sized>(&mut self, key: &Q) -> Option<usize>
@@ -50,9 +62,14 @@ impl<K: PartialEq> AtlasSlots<K> {
         self.held.push((key, slot, self.frame));
         Some((slot, evicted))
     }
+    /// The slots given out so far, the first ones: an image never leaves its slot blank.
+    pub(super) fn taken(&self) -> usize {
+        self.held.len()
+    }
     /// The atlas was replaced: every slot is blank.
     pub(super) fn forget(&mut self) {
         self.held.clear();
+        self.waiting.clear();
     }
 }
 

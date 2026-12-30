@@ -2069,12 +2069,21 @@ impl Game<'_> {
     /// The atlas slot showing map `id`, its texture uploaded when it changed.
     pub(super) fn map_texture(&mut self, id: i32) -> Option<Rect> {
         drop(self.map(id)?);
+        if self.maps.slots.waits(&id) {
+            return None;
+        }
         let slot = match self.maps.slots.show(&id) {
             Some(slot) => slot,
             None => {
                 let (slot, _) = self.maps.slots.claim(id)?;
                 if let Some(mut m) = self.maps.data.get_mut(id) {
                     m.texture_dirty = true;
+                }
+                // Skins had it: this frame may have drawn some of them already, so the map
+                // goes over their pixels from the next one.
+                if self.lend_map_slots() {
+                    self.maps.slots.wait(id);
+                    return None;
                 }
                 slot
             }
@@ -2500,6 +2509,45 @@ mod tests {
                 });
             }
             assert_eq!(game.maps.data.len(), super::MOST_REMOTE_MAPS);
+        });
+    }
+
+    /// Skins fill the map slots no map took, the last one first. The map that takes one back is
+    /// drawn from the next frame, once the skins over it are gone, and no other skin goes.
+    #[test]
+    #[ignore = "daily"]
+    fn a_map_takes_back_the_slot_lent_to_skins() {
+        use horizon_client::hud::SKIN_SLOTS;
+        with_client_game(|game| {
+            for i in 1..MAP_SLOTS as i32 {
+                game.maps.slots.claim(-i).unwrap();
+            }
+            game.lend_map_slots();
+            for i in 0..SKIN_SLOTS + 5 {
+                game.store_skin(format!("skins/{i}"), vec![0; 64 * 64 * 4]);
+            }
+            let sprites = &game.gui.atlas.sprites;
+            let map = sprites[map_slot_sprite(MAP_SLOTS - 1).unwrap()];
+            let lent: Vec<Rect> = (SKIN_SLOTS..SKIN_SLOTS + 5)
+                .filter_map(|i| sprites.get(&format!("skins/{i}")).copied())
+                .collect();
+            assert_eq!(lent.len(), 4, "a quarter of the map's slot each");
+            for (i, a) in lent.iter().enumerate() {
+                assert!(map.u0 < a.u0 && a.u1 < map.u1 && map.v0 < a.v0 && a.v1 < map.v1);
+                let apart = |b: &Rect| a.u1 < b.u0 || b.u1 < a.u0 || a.v1 < b.v0 || b.v1 < a.v0;
+                assert!(lent[i + 1..].iter().all(apart));
+            }
+
+            let map = MapData::fresh(0.0, 0.0, 0, "minecraft:overworld");
+            game.maps.data.insert(7, map);
+            for _item_frame in 0..2 {
+                assert!(game.map_texture(7).is_none(), "its skins may be drawn");
+            }
+            game.maps.slots.next_frame();
+            assert!(game.map_texture(7).is_some());
+            let sprites = &game.gui.atlas.sprites;
+            let held = (0..SKIN_SLOTS + 5).filter(|i| sprites.contains_key(&format!("skins/{i}")));
+            assert!(held.eq(0..SKIN_SLOTS), "only those the map covers are gone");
         });
     }
 

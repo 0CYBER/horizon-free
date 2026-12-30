@@ -517,13 +517,7 @@ impl Game<'_> {
         if let Some(old) = evicted {
             self.gui.atlas.sprites.remove(&old);
         }
-        let Some(mut rect) = self
-            .gui
-            .atlas
-            .sprites
-            .get(&format!("horizon/skin{slot}"))
-            .copied()
-        else {
+        let Some(mut rect) = self.gui.atlas.skin_slot(slot) else {
             return;
         };
         let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);

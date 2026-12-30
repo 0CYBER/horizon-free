@@ -1,0 +1,2 @@
+# More skins than the atlas holds: the slots lent to them boot a client Game with prepared resources.
+horizon-client game::maps::tests::a_map_takes_back_the_slot_lent_to_skins lib daily resources
