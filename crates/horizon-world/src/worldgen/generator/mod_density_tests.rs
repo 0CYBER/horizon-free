@@ -513,3 +513,66 @@ fn a_panicking_mod_function_is_not_turned_into_an_error() {
     let message = panics_with(|| worker.noise_biomes(&[[0, 60, 0]]));
     assert_eq!(message, "the mod's sample panicked");
 }
+
+#[test]
+#[ignore = "daily"]
+fn only_reachable_mod_densities_prevent_surface_sharing() {
+    let root = crate::test_prepared::mandatory_prepared_root("worldgen/world_presets.json");
+    install();
+    let mut data = data(&root);
+    let inputs = Arc::get_mut(&mut data).unwrap();
+    inputs.densities.insert(
+        "worldgen_test:offset".into(),
+        r#"{"type":"worldgen_test:flat","value":0.25}"#.into(),
+    );
+    inputs.densities.insert(
+        "worldgen_test:wrapped".into(),
+        r#"{"type":"cache","input":{"type":"domain_warp","input":1,"offset_x":"worldgen_test:offset"}}"#.into(),
+    );
+    let mut ore: Value =
+        serde_json::from_str(&inputs.rules["minecraft:overworld/copper_ore_vein"]).unwrap();
+    ore["richness"] = "worldgen_test:wrapped".into();
+    inputs
+        .rules
+        .insert("worldgen_test:ore".into(), ore.to_string());
+
+    // Inspect the surface a neighbouring chunk could actually reuse.
+    let shares = |p: Arc<Pipeline<XoroshiroRandom>>| {
+        let generator = OverworldGenerator {
+            pipeline: p.clone(),
+            noise_clamped: None,
+            chunk_shaper: None,
+        };
+        generator
+            .worker()
+            .generate_proto(ChunkPos::new(0, 0))
+            .unwrap();
+        p.surface_levels.get(0, 0).is_some()
+    };
+    let wrapped = "worldgen_test:wrapped";
+    assert!(shares(pipeline(&data, 1, false, |_| {}).unwrap()));
+    for field in RouterField::ALL {
+        let p = pipeline(&data, 1, false, |s| {
+            s["noise_router"][field.name()] = wrapped.into()
+        });
+        assert!(!shares(p.unwrap()), "router {field:?}");
+    }
+    for field in AquiferField::ALL {
+        let p = pipeline(&data, 1, false, |s| {
+            s["aquifers"][field.name()] = wrapped.into()
+        });
+        assert!(!shares(p.unwrap()), "aquifer {field:?}");
+    }
+    for (name, value) in [
+        (
+            "debug_functions",
+            serde_json::json!([{"label":"probe","function":wrapped}]),
+        ),
+        ("spawn_target", serde_json::json!([{(wrapped):[-1,1]}])),
+        ("material_rule", "worldgen_test:ore".into()),
+    ] {
+        let p = pipeline(&data, 1, false, |s| s[name] = value);
+        assert!(!shares(p.unwrap()), "{name}");
+    }
+    assert!(shares(pipeline(&data, -7, false, |_| {}).unwrap()));
+}

@@ -8,6 +8,7 @@ pub struct DensityCompiler {
     graph: DensityGraph,
     samplers: HashMap<FunctionId, Arc<dyn DensitySampler>>,
     prepared: HashMap<FunctionId, FunctionId>,
+    external_inputs: bool,
     next_cache: usize,
     context: Option<seeded::SeededContext>,
     /// Where the level's X/Z noise leaves read (`coordinate_map`); `None` reads them in place.
@@ -142,6 +143,7 @@ impl DensityCompiler {
             graph,
             samplers: HashMap::new(),
             prepared: HashMap::new(),
+            external_inputs: false,
             next_cache: 0,
             context: None,
             coordinate_map: None,
@@ -163,6 +165,11 @@ impl DensityCompiler {
     }
     pub fn graph_mut(&mut self) -> &mut DensityGraph {
         &mut self.graph
+    }
+    /// Has preparing any requested root reached a bound or seeded input?
+    /// A named function can be in the graph without ever being requested.
+    pub fn has_external_inputs(&self) -> bool {
+        self.external_inputs
     }
     pub fn cache_count(&self) -> usize {
         self.next_cache
@@ -214,8 +221,13 @@ impl DensityCompiler {
         {
             id = input;
         }
-        if let Definition::Node(GraphNode::Cache(input)) = self.graph.entry(id)?.definition.clone()
-        {
+        // Check before replacing a cache with our own bound sampler. Its
+        // first preparation visits the input, even if later roots reuse it.
+        let Definition::Node(node) = &self.graph.entry(id)?.definition else {
+            self.external_inputs = true;
+            return Ok(id);
+        };
+        if let GraphNode::Cache(input) = *node {
             if let Some(prepared) = self.prepared.get(&input) {
                 return Ok(*prepared);
             }

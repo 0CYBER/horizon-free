@@ -873,8 +873,8 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
 
     /// Only chunk fill and carving can ignore pending updates for air.
     /// Standalone queries and custom density callbacks retain lazy sampling.
-    pub(in crate::worldgen) fn for_terrain(mut self) -> Self {
-        if crate::worldgen::mod_density_functions::mod_density_function_types().is_empty() {
+    pub(in crate::worldgen) fn for_terrain(mut self, plain_density: bool) -> Self {
+        if plain_density {
             self.fluid_bands = vec![None; 128];
         }
         self
@@ -1361,7 +1361,7 @@ mod tests {
                 &mut context,
             )
             .unwrap()
-            .for_terrain();
+            .for_terrain(true);
             let mut reference = NoiseBasedAquifer::new(
                 samplers(),
                 picker,

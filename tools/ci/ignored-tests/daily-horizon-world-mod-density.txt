@@ -1,0 +1,2 @@
+# Density reachability needs the prepared Overworld generator settings (#32055).
+horizon-world worldgen::generator::mod_density_tests::only_reachable_mod_densities_prevent_surface_sharing lib daily resources

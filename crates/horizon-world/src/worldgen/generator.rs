@@ -574,6 +574,7 @@ struct PipelineCore<R: RandomSource> {
     root: R::Positional,
     router: RouterSamplers,
     climate: ClimateSampler,
+    external_density: bool,
     aquifer: Option<[Arc<dyn DensitySampler>; 6]>,
     rule: MaterialRule,
     preliminary: Arc<dyn DensitySampler>,
@@ -978,6 +979,7 @@ where
         let registry = data.registry();
         let root = random.fork_positional();
         let DecodedNoiseSettings {
+            external_density,
             settings,
             router,
             debug_density,
@@ -1074,6 +1076,7 @@ where
             default("minecraft:air")?,
         );
         let core = PipelineCore {
+            external_density,
             coordinate_map,
             zoom: BiomeZoom::new(obfuscate_seed(seed)),
             data,
@@ -1679,11 +1682,11 @@ where
             .structures
             .as_ref()
             .and_then(|s| s.beardifier(&references, &across, pos));
-        // World fields belong to this chunk, and a mod's density function may answer anything.
-        let shares_surfaces = !upgrading
-            && beard.is_none()
-            && blender.is_empty()
-            && super::mod_density_functions::mod_density_function_types().is_empty();
+        // Keep external callbacks lazy. Only this level's compiled functions matter.
+        let plain_density =
+            !self.external_density && self.mod_terrain.is_none() && self.coordinate_map.is_none();
+        // World fields belong to this chunk.
+        let shares_surfaces = !upgrading && beard.is_none() && blender.is_empty() && plain_density;
         if beard.is_some() || !blender.is_empty() {
             let mut fields = horizon_core::density::WorldFields::default();
             if let Some(beard) = beard {
@@ -1726,7 +1729,7 @@ where
                     shares_surfaces.then(|| self.surface_levels.clone()),
                 )
                 .map_err(stage("aquifer"))?
-                .for_terrain(),
+                .for_terrain(plain_density),
             ),
             None => Box::new(DisabledAquifer::new(
                 self.picker,

@@ -105,6 +105,9 @@ impl MaterialRuleLibrary {
             compiled: BTreeMap::new(),
         })
     }
+    pub(crate) fn has_external_inputs(&self) -> bool {
+        self.compiler.has_external_inputs()
+    }
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.definitions.keys().map(String::as_str)
     }
