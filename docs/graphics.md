@@ -45,6 +45,19 @@ With VSync on, a surface that offers no FIFO uses Mailbox (then Immediate) inste
 configuring a mode it does not offer.
 The F3 display shows the mode that the surface actually uses. On Wayland, with Mailbox or Immediate the swapchain keeps 7 images, since only the newest frame is shown: a compositor that scans fullscreen frames out directly (GNOME on Wayland) returns images only at each refresh, and with the 3 images FIFO keeps the frame rate stopped at the refresh rate even with VSync off. Everywhere else the swapchain keeps 3 images in every mode: the presenter returns them as frames complete, and queueing more ahead only piles submissions on the GPU (on Windows Vulkan an Intel integrated GPU lost its device repeatedly above 100 FPS with 6 ahead in Immediate, #23086).
 
+**Suggested Preset** under General gives you a starting point. Hover or focus the suggestion for
+the reason and the render and simulation distances. To use it, pick the matching preset above,
+then adjust any setting. Reading the suggestion changes nothing. It leaves first-launch defaults
+and the separate Graphics Benchmark alone.
+
+The game checks locally when you open Video Settings. Fastest suits software rendering or very
+little memory or at most two CPU threads. Fast suits integrated graphics, few available CPU threads, limited
+video memory or low free RAM. Balanced keeps far terrain off on hard drives and mid-range
+systems. Quality needs a discrete GPU with at least 6 GiB of reported video memory, over
+16 GiB of RAM, eight or more available CPU threads and solid-state storage for the game folder.
+Unknown hardware details keep the suggestion below Quality. These are estimates based on
+capacity. The game doesn't measure FPS or reserve memory for the suggestion.
+
 Each preset is a fixed table (`graphics_preset.rs`), so picking one gives the same settings whatever was set before:
 
 | | Fastest | Fast | Balanced | Quality | Ultra |
