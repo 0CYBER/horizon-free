@@ -4,6 +4,7 @@ pub use context::{Argument, LaunchArguments, MissingValue, ModSelectionContext, 
 
 use crate::{
     Package, find,
+    manifest::run_together,
     mod_list::{DIR, NATIVE_DIR},
 };
 use std::{
@@ -27,13 +28,11 @@ pub struct StartupPackages {
 
 impl StartupPackages {
     pub fn read(paths: &[PathBuf]) -> Self {
-        let mut reads = HashMap::with_capacity(paths.len());
-        for path in paths {
-            reads
-                .entry(path.clone())
-                .or_insert_with_key(|path| Package::read(path).map(Arc::new));
+        let paths: Vec<_> = paths.iter().collect::<BTreeSet<_>>().into_iter().collect();
+        let reads = run_together(&paths, |path| Package::read(path).map(Arc::new));
+        Self {
+            reads: paths.into_iter().cloned().zip(reads).collect(),
         }
-        Self { reads }
     }
 
     /// `None` means the path wasn't in this launch's scan. A refusal is retained.
@@ -80,22 +79,24 @@ pub fn content_packages_with_snapshot<'a>(
     paths.extend(find(&game_dir.join(NATIVE_DIR)));
     paths.retain(|path| !dev.contains(path));
     paths.extend(dev.iter().cloned());
-    paths.into_iter().filter_map(move |path| {
-        let package = match startup {
-            Some(reads) => match reads.get(&path) {
-                Some(Ok(package)) => package.clone(),
-                Some(Err(_)) => return None,
-                // Not in the launch scan (a different base/spelling, or a
-                // package that appeared since): read it live, like the
-                // installed-list and native lookups, rather than dropping it.
-                None => Arc::new(Package::read(&path).ok()?),
-            },
-            None => Arc::new(Package::read(&path).ok()?),
-        };
-        let selected =
-            !package.is_native() && (enabled.contains(&package.manifest.id) || dev.contains(&path));
-        selected.then_some(SelectedPackage { path, package })
-    })
+    let packages = run_together(&paths, |path| {
+        match startup.and_then(|reads| reads.get(path)) {
+            Some(read) => read.ok().cloned(),
+            // Not in the launch scan (a different base/spelling, or a
+            // package that appeared since): read it live, like the
+            // installed-list and native lookups, rather than dropping it.
+            None => Package::read(path).ok().map(Arc::new),
+        }
+    });
+    paths
+        .into_iter()
+        .zip(packages)
+        .filter_map(|(path, package)| {
+            let package = package?;
+            let selected = !package.is_native()
+                && (enabled.contains(&package.manifest.id) || dev.contains(&path));
+            selected.then_some(SelectedPackage { path, package })
+        })
 }
 
 /// Retains invalid package diagnostics and manifest identities for loader refusals.

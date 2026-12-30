@@ -1034,3 +1034,17 @@ fn folder_links_and_executable_modes_are_refused() {
     assert!(error.contains("unsupported file type"), "{error}");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn items_run_together_keep_their_order() {
+    let items: Vec<u32> = (0..100).collect();
+    let doubled = run_together(&items, |item| {
+        // The first item finishes last.
+        if *item == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        item * 2
+    });
+    assert_eq!(doubled, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+    assert!(run_together(&[] as &[u32], |item| *item).is_empty());
+}

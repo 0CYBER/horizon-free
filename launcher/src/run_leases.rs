@@ -138,14 +138,16 @@ pub(crate) fn shared(command: &Command) -> Result<Vec<Claim>, Error> {
         for relative in [".horizon-cache", "wasm-cache", "cache"] {
             stamp(&home.join(relative))?;
         }
-        use horizon_platform::mod_package::{mod_list, Package};
+        use horizon_platform::mod_package::{manifest::run_together, mod_list, Package};
         for folder in [mod_list::DIR, mod_list::NATIVE_DIR] {
-            for path in horizon_platform::mod_package::find(&home.join(folder)) {
-                if let Ok(package) = Package::read(&path) {
-                    if crate::browser::java::is_enabled(&home, &package.manifest.id) {
-                        for jar in package.manifest.jar {
-                            stamp(&jar.cache_path(&home.join("jars")))?;
-                        }
+            let paths = horizon_platform::mod_package::find(&home.join(folder));
+            for package in run_together(&paths, |path| Package::read(path))
+                .into_iter()
+                .flatten()
+            {
+                if crate::browser::java::is_enabled(&home, &package.manifest.id) {
+                    for jar in package.manifest.jar {
+                        stamp(&jar.cache_path(&home.join("jars")))?;
                     }
                 }
             }

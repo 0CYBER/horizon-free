@@ -658,39 +658,50 @@ pub fn load_installed(
             .collect();
     let mut uses = UsesById::new();
     let mut selected_wasm = Vec::new();
-    let packages: Vec<WasmPackage> =
-        horizon_mod_package::selection::content_packages_with_snapshot(
-            game_dir,
-            &enabled,
-            dev,
-            Some(&reads),
-        )
-        .filter(|selected| selected.package.manifest.wasm.is_some())
-        .filter_map(|selected| {
-            if let Some(reason) = native.iter().find_map(|library| {
-                horizon_mod_package::layouts::mixed_refusal(&selected.package, library)
-            }) {
-                refused.push((
-                    selected.package.manifest.id.clone(),
-                    Refusal::Package(reason),
-                ));
-                return None;
+    let selected: Vec<_> = horizon_mod_package::selection::content_packages_with_snapshot(
+        game_dir,
+        &enabled,
+        dev,
+        Some(&reads),
+    )
+    .filter(|selected| selected.package.manifest.wasm.is_some())
+    .filter(|selected| {
+        if let Some(reason) = native.iter().find_map(|library| {
+            horizon_mod_package::layouts::mixed_refusal(&selected.package, library)
+        }) {
+            refused.push((
+                selected.package.manifest.id.clone(),
+                Refusal::Package(reason),
+            ));
+            return false;
+        }
+        selected_wasm.push(selected.package.clone());
+        true
+    })
+    .collect();
+    let modules = horizon_mod_package::manifest::run_together(&selected, |selected| {
+        let module = selected.package.wasm(&selected.path)?;
+        Ok((
+            module,
+            horizon_mod_package::Package::used_calls(&selected.path),
+        ))
+    });
+    let packages: Vec<WasmPackage> = selected
+        .into_iter()
+        .zip(modules)
+        .filter_map(|(selected, module)| match module {
+            Ok((module, used)) => {
+                if let Some(used) = used {
+                    uses.insert(selected.package.manifest.id.clone(), wrapped(used));
+                }
+                Some(WasmPackage {
+                    manifest: selected.package.manifest.clone(),
+                    module,
+                })
             }
-            selected_wasm.push(selected.package.clone());
-            match selected.package.wasm(&selected.path) {
-                Ok(module) => {
-                    if let Some(used) = horizon_mod_package::Package::used_calls(&selected.path) {
-                        uses.insert(selected.package.manifest.id.clone(), wrapped(used));
-                    }
-                    Some(WasmPackage {
-                        manifest: selected.package.manifest.clone(),
-                        module,
-                    })
-                }
-                Err(why) => {
-                    refused.push((selected.package.manifest.id.clone(), Refusal::Package(why)));
-                    None
-                }
+            Err(why) => {
+                refused.push((selected.package.manifest.id.clone(), Refusal::Package(why)));
+                None
             }
         })
         .collect();
