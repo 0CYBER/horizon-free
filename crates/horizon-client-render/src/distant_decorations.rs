@@ -1,4 +1,4 @@
-//! Simple Distant Decorations: which signs, banners, item frames and armor stands are far
+//! Simplify Decorations Past: which signs, banners, item frames and armor stands are far
 //! enough to draw with less detail.
 
 use crate::fast_hash::FxHashSet;

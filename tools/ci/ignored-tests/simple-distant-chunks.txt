@@ -1,3 +1,4 @@
 horizon-client-render streaming::mesh_job::tests::a_distant_section_drops_small_plants_and_draws_leaves_solid lib daily resources
 horizon-client-render streaming::mesh_job::tests::distant_leaves_keep_their_faces_toward_another_columns_leaves lib daily resources
-horizon-client-render streaming::mesh_job::tests::a_distant_floor_is_flat_lit_and_merges_into_one_face_a_side lib daily resources
+horizon-client-render streaming::mesh_job::tests::a_distant_floor_merges_into_one_face_a_side lib daily resources
+horizon-client-render streaming::mesh_job::tests::a_distant_section_keeps_smooth_lighting lib daily resources

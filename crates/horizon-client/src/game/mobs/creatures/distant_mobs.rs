@@ -1,4 +1,4 @@
-//! Simple Distant Mobs (`simpleDistantMobs`): a mob past the chosen distance is
+//! Simplify Mobs Past (`simpleDistantMobs`): a mob past the chosen distance is
 //! drawn without its armour and held items, and posed once in [`EVERY`] frames.
 //! In between its last pose is pushed again where it now stands and faces.
 

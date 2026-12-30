@@ -1,4 +1,5 @@
-//! Simple Distant Chunks: which columns mesh with less detail, and when they are meshed again.
+//! Simplify Chunks Past and Simplify Lighting Past: which columns are past a setting's
+//! distance, and when they are meshed again.
 
 use super::IMAGE_REACH;
 use crate::fast_hash::FxHashSet;

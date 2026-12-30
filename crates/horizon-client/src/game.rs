@@ -1524,7 +1524,7 @@ struct Game<'a> {
     /// and this frame's draws.
     skin_models: std::cell::RefCell<horizon_client::mobs::skin::SkinModels>,
     skin_frame: std::cell::RefCell<horizon_client::gfx::entity_skin::SkinFrame>,
-    /// Item frames drawn without their items (Simple Distant Decorations).
+    /// Item frames drawn without their items (Simplify Decorations Past).
     distant_entities:
         std::cell::RefCell<horizon_client::distant_decorations::DistantDecorations<u32>>,
     /// Armor stands' posed draws by entity id, kept while nothing they are

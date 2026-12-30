@@ -1390,7 +1390,7 @@ pub struct Scene<'a> {
     pub dynamic_visible: Option<&'a dyn Fn([i32; 3], u32, DVec3, DVec3) -> bool>,
     /// Live world only, never item, GUI or detached block draws.
     pub submission: Option<&'a dyn Submission>,
-    /// Simple Distant Decorations: blocks past which signs draw no text and banners do
+    /// Simplify Decorations Past: blocks past which signs draw no text and banners do
     /// not wave; 0 is off.
     pub simple_from: u32,
 }
@@ -2599,7 +2599,7 @@ impl BlockEntityRenderer {
                     VIEW_DISTANCE
                 };
                 let distance_sq = center.distance_squared(scene.camera);
-                // Past Simple Distant Decorations a sign has nothing to draw: its board is terrain.
+                // Past Simplify Decorations Past a sign has nothing to draw: its board is terrain.
                 let decoration = matches!(kind, Kind::Sign { .. } | Kind::Banner { .. });
                 let far = decoration
                     // A preview asks with the setting off: leave the world's answers alone.

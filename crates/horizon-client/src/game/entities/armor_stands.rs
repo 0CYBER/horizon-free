@@ -2989,7 +2989,7 @@ impl Game<'_> {
             let light = self.world.light(probe[0], probe[1], probe[2]);
             let packed = a.render_light(light);
             let at = p.as_vec3();
-            // Simple Distant Decorations: past it the hands are empty.
+            // Simplify Decorations Past: past it the hands are empty.
             let far = self.distant_entities.borrow_mut().is_far(
                 a.id,
                 p.length_squared(),
@@ -3143,7 +3143,7 @@ impl Game<'_> {
         a: &ArmorStand,
         base: glam::Mat4,
         packed: u32,
-        // Simple Distant Decorations: empty hands.
+        // Simplify Decorations Past: empty hands.
         far: bool,
         // The parts a mod's `render_living_pre` hid.
         hidden: &HiddenParts,

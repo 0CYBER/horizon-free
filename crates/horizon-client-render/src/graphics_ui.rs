@@ -150,6 +150,7 @@ pub enum H {
     AnimatedTextures,
     DitherCutoutMips,
     SimpleDistantChunks,
+    SimpleDistantLighting,
     SimpleDistantDecorations,
     SimpleDistantMobs,
     PresentMode,
@@ -547,7 +548,12 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::SimpleDistantChunks,
                             Medium,
-                            "Farther chunks lose small plants, see-through leaves and soft lighting.",
+                            "Farther chunks lose small plants and see-through leaves.",
+                        ),
+                        h(
+                            H::SimpleDistantLighting,
+                            Medium,
+                            "Farther chunks are lit flat, without soft shading, for more FPS.",
                         ),
                         h(
                             H::SimpleDistantDecorations,
@@ -946,6 +952,13 @@ impl H {
                     .unwrap_or(UPLOAD_STEPS.len() - 1);
                 Some(i as f32 / (UPLOAD_STEPS.len() - 1) as f32)
             }
+            H::SimpleDistantLighting => {
+                let steps = SIMPLE_DISTANT_STEPS.iter();
+                let i = steps
+                    .take_while(|&&d| d < g.simple_distant_lighting)
+                    .count();
+                Some(i as f32 / (SIMPLE_DISTANT_STEPS.len() - 1) as f32)
+            }
             H::SimpleDistantChunks => {
                 let steps = SIMPLE_DISTANT_STEPS.iter();
                 let i = steps.take_while(|&&d| d < g.simple_distant_chunks).count();
@@ -992,7 +1005,9 @@ impl H {
             H::ChunkUpdates => Some(64),
             H::EntityCullingPrecheck => Some(32),
             H::UploadBudget => Some((UPLOAD_STEPS.len() - 1) as u32),
-            H::SimpleDistantChunks => Some((SIMPLE_DISTANT_STEPS.len() - 1) as u32),
+            H::SimpleDistantChunks | H::SimpleDistantLighting => {
+                Some((SIMPLE_DISTANT_STEPS.len() - 1) as u32)
+            }
             H::SimpleDistantDecorations => Some((SIMPLE_DECORATION_STEPS.len() - 1) as u32),
             H::SimpleDistantMobs => Some((SIMPLE_DISTANT_MOBS_STEPS.len() - 1) as u32),
             H::Workers => Some(max_workers()),
@@ -1064,17 +1079,21 @@ impl H {
             H::Weather => labelled("Weather", on_off(g.weather)),
             H::AnimatedTextures => labelled("Animated Textures", on_off(g.animated_textures)),
             H::DitherCutoutMips => labelled("Distant Plant Dither", on_off(g.dither_cutout_mips)),
+            H::SimpleDistantLighting => match g.simple_distant_lighting {
+                0 => labelled("Simplify Lighting Past", "Never"),
+                n => labelled("Simplify Lighting Past", lang::tr("%s chunks", &[&n])),
+            },
             H::SimpleDistantChunks => match g.simple_distant_chunks {
-                0 => labelled("Simple Distant Chunks", "Off"),
-                n => labelled("Simple Distant Chunks", lang::tr("%s chunks", &[&n])),
+                0 => labelled("Simplify Chunks Past", "Never"),
+                n => labelled("Simplify Chunks Past", lang::tr("%s chunks", &[&n])),
             },
             H::SimpleDistantDecorations => match g.simple_distant_decorations {
-                0 => labelled("Simple Distant Decorations", "Off"),
-                n => labelled("Simple Distant Decorations", lang::tr("%s blocks", &[&n])),
+                0 => labelled("Simplify Decorations Past", "Never"),
+                n => labelled("Simplify Decorations Past", lang::tr("%s blocks", &[&n])),
             },
             H::SimpleDistantMobs => match g.simple_distant_mobs {
-                0 => labelled("Simple Distant Mobs", "Off"),
-                n => labelled("Simple Distant Mobs", lang::tr("%s blocks", &[&n])),
+                0 => labelled("Simplify Mobs Past", "Never"),
+                n => labelled("Simplify Mobs Past", lang::tr("%s blocks", &[&n])),
             },
             H::PresentMode => labelled("Present Mode", g.present_mode.label()),
             H::Pacing => labelled(
@@ -1175,6 +1194,10 @@ impl H {
             H::SimpleDistantChunks => {
                 let i = (v * (SIMPLE_DISTANT_STEPS.len() - 1) as f32).round() as usize;
                 g.simple_distant_chunks = SIMPLE_DISTANT_STEPS[i]
+            }
+            H::SimpleDistantLighting => {
+                let i = (v * (SIMPLE_DISTANT_STEPS.len() - 1) as f32).round() as usize;
+                g.simple_distant_lighting = SIMPLE_DISTANT_STEPS[i]
             }
             H::SimpleDistantDecorations => {
                 let i = (v * (SIMPLE_DECORATION_STEPS.len() - 1) as f32).round() as usize;
@@ -1381,6 +1404,7 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "animatedTextures" => H::AnimatedTextures,
         "ditherCutoutMips" => H::DitherCutoutMips,
         "simpleDistantChunks" => H::SimpleDistantChunks,
+        "simpleDistantLighting" => H::SimpleDistantLighting,
         "simpleDistantDecorations" => H::SimpleDistantDecorations,
         "simpleDistantMobs" => H::SimpleDistantMobs,
         "presentMode" => H::PresentMode,
@@ -1757,6 +1781,7 @@ impl Item {
                         | H::Pacing
                         | H::PresentMode
                         | H::SimpleDistantChunks
+                        | H::SimpleDistantLighting
                         | H::Workers
                         | H::ParallelTick
                         | H::FrameGeneration

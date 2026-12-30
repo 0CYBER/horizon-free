@@ -1,4 +1,4 @@
-//! What Simple Distant Chunks saves on real terrain: a forest, a plains and an ocean area are
+//! What Simplify Chunks Past saves on real terrain: a forest, a plains and an ocean area are
 //! generated and lit, then every section of each is meshed in full, with each of its two
 //! simplifications alone, and with both.
 //!

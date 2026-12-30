@@ -69,7 +69,7 @@ pub fn greedy_meshing() -> bool {
 
 static DISTANT_MERGING: AtomicBool = AtomicBool::new(false);
 
-/// Whether Simple Distant Chunks is on, whose sections merge their faces.
+/// Whether Simplify Chunks Past or Simplify Lighting Past is on, whose sections merge their faces.
 pub fn set_distant_merging(on: bool) {
     DISTANT_MERGING.store(on, Ordering::Relaxed);
 }
@@ -660,7 +660,7 @@ pub struct SectionMesh {
     /// quads were merged.
     pub(crate) solid_greedy: Vec<[u8; 2]>,
     /// Merge this mesh's faces in `sort_solid` without the Greedy Meshing option: a distant
-    /// section of Simple Distant Chunks.
+    /// section of Simplify Chunks Past.
     pub(crate) merge: bool,
     /// VisGraph: bit `a * 6 + b` is set when faces `a` and `b` (Direction
     /// order) are connected through non-opaque blocks.
@@ -1786,7 +1786,7 @@ struct InfoKey(
     [u8; 6],
     [u32; 6],
 );
-/// Whether Simple Distant Chunks leaves the state out: grass, ferns, flowers, bushes, saplings,
+/// Whether Simplify Chunks Past leaves the state out: grass, ferns, flowers, bushes, saplings,
 /// mushrooms and nether plants, by vanilla class. Nothing with a block entity, light, fluid or
 /// full collision, and no crop, stem, cane, vine or tall flower.
 fn small_plant(s: &StateFacts, fluid: FluidState, tint_count: u8) -> bool {

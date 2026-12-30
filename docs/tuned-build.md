@@ -37,7 +37,7 @@ functions had counts, and Vulkan is what players on Windows get first.
 So the game is played with every API of the system (Vulkan and OpenGL, on Windows DirectX 12 too), and with each:
 
 - all five presets, and the larger settings one after the other: anti-aliasing, upscaling, frame generation, resolution
-  scale, Improved Transparency, leaf culling, GPU culling, reduced far terrain and simple distant chunks and mobs;
+  scale, Improved Transparency, leaf culling, GPU culling, reduced far terrain, Simplify Chunks Past and Simplify Mobs Past;
 - mesh shaders, indirect draws and flat draws, and HDR;
 - a classic shader pack, and Horizon's own packs, traced ones included. OpenGL refuses Horizon's own.
 

@@ -39,7 +39,8 @@ pub(super) fn mesh_section(
         Some((tables, visibility)) if Arc::ptr_eq(&tables, &context.tables) => visibility,
         _ => context.tables.visibility.clone(),
     };
-    let flat = settings.distant && settings.merge_distant;
+    let flat = settings.flat_light && settings.merge_distant;
+    let simple = settings.distant && settings.merge_distant;
     let mut mesher = Mesher {
         nether_shading: settings.nether,
         shader_pack_lighting: settings.shader_pack_lighting,
@@ -64,14 +65,14 @@ pub(super) fn mesh_section(
     };
     scratch.better_grass_mode = settings.better_grass_mode;
     scratch.drop_small_plants = settings.distant;
-    scratch.one_variant = flat;
+    scratch.one_variant = simple;
     // Solid leaves beside another column's cutout ones must keep the faces toward them.
     scratch.seal_leaf_borders = settings.distant && settings.cutout_leaves;
     let mut mesh = mesher.mesh_reusing(&borrow(region), sy, recycled, scratch);
     if settings.shader_pack {
         mesh.apply_block_layers(&settings.block_layers, &context.tables);
     }
-    mesh.merge = flat;
+    mesh.merge = simple || flat;
     mesh.sort_solid_for_frame(settings.looks);
     *faces = Some((context.tables.clone(), mesher.visibility));
     mesh
@@ -98,13 +99,14 @@ impl Streaming {
             leaf_culling: self.leaf_culling,
             defer: false,
             distant: false,
-            // A shader pack's decoder and the ray scene's vertices do not take merged quads,
-            // and a pack that reads per-quad looks keeps smooth light.
+            // A shader pack's decoder, the ray scene's vertices and per-quad looks do not take
+            // merged quads.
             merge_distant: !self.shader_pack
                 && !self.looks
                 && !self.ray_looks
                 && packed::packing()
                 && packed::greedy_decodable(),
+            flat_light: false,
         }
     }
 }
@@ -171,6 +173,7 @@ mod tests {
             defer: false,
             distant,
             merge_distant: false,
+            flat_light: false,
         }
     }
 
@@ -268,7 +271,7 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
-    fn a_distant_floor_is_flat_lit_and_merges_into_one_face_a_side() {
+    fn a_distant_floor_merges_into_one_face_a_side() {
         let context = context();
         let mut column = Chunk::empty(0, 0);
         for x in 4..8 {
@@ -285,6 +288,36 @@ mod tests {
         // Stone turns and mirrors at random, which would keep the faces apart.
         mesh.greedy_merge_solid();
         assert_eq!(mesh.solid.len() / 4, 6);
+    }
+
+    /// Simplify Chunks Past leaves a section's shading as it is (a block on a floor shades the
+    /// corners around it); only Simplify Lighting Past takes it away.
+    #[test]
+    #[ignore = "daily"]
+    fn a_distant_section_keeps_smooth_lighting() {
+        let context = context();
+        let mut column = Chunk::empty(0, 0);
+        for x in 4..8 {
+            for z in 4..8 {
+                set(&context, &mut column, x, z, "minecraft:stone");
+            }
+        }
+        let stone = context.assets.registry.default_state("minecraft:stone");
+        column.set(5, BASE + 1, 5, stone.unwrap().0);
+        let empty = Chunk::empty(1, 0);
+        let shades = |distant, flat_light| {
+            let settings = MeshSettings {
+                merge_distant: true,
+                flat_light,
+                ..settings(true, distant)
+            };
+            let mesh = mesh(&context, &settings, &column, &empty);
+            (mesh.solid.iter())
+                .map(|v| v.color)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(shades(true, false), shades(false, false));
+        assert_ne!(shades(false, true), shades(false, false));
     }
 
     /// A floor of dark stone under the open sky, and what is meshed when a client mod has the
