@@ -72,7 +72,7 @@ Raw rows are deleted after `HORIZON_TELEMETRY_RETENTION_DAYS` (180). The `perf_d
 
 ## Settings
 
-All are environment variables:
+All are environment variables. A number or a `0`/`1` switch that doesn't parse (`HORIZON_TELEMETRY_RETENTION_DAYS=30d`, `HORIZON_TELEMETRY_TRUST_PROXY=true`) stops the server at start; an empty one keeps its default:
 
 - `HOST`, the IP address to listen on (`0.0.0.0`, every interface), and `PORT` (8080). A value that doesn't parse (`HOST=localhost`, an address with its port) stops the server at start, and the start line names the address bound
 - `HORIZON_TELEMETRY_DB`

@@ -5,15 +5,13 @@ use horizon_relay::{Config, Relay};
 use std::{net::TcpListener, time::Duration};
 
 fn main() {
-    let port: u16 = std::env::var("PORT")
-        .ok()
-        .and_then(|p| p.trim().parse().ok())
-        .unwrap_or(7000);
+    let port = horizon_relay::listen_port(horizon_relay::variable).unwrap_or_else(|e| {
+        eprintln!("horizon-relay: {e}");
+        std::process::exit(1);
+    });
     // RELAY_BIND picks one address (e.g. only a tailnet); else dual-stack
     // where the system allows it, else IPv4.
-    let bind = std::env::var("RELAY_BIND")
-        .ok()
-        .filter(|b| !b.trim().is_empty());
+    let bind = horizon_relay::variable("RELAY_BIND").filter(|b| !b.trim().is_empty());
     let listener = match bind {
         Some(address) => TcpListener::bind((address.trim(), port)),
         None => TcpListener::bind(("::", port)).or_else(|_| TcpListener::bind(("0.0.0.0", port))),

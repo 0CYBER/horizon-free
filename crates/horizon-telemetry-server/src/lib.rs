@@ -143,85 +143,111 @@ impl Default for Config {
 
 impl Config {
     /// The defaults, with `HORIZON_TELEMETRY_RETENTION_DAYS`, `…_MIN_INSTALL_DAYS`,
-    /// `…_REQUESTS_PER_HOUR`, `…_ITEMS_PER_DAY`, `…_TRUST_PROXY` (1), `…_ALLOW_ORIGIN`,
+    /// `…_REQUESTS_PER_HOUR`, `…_ITEMS_PER_DAY`, `…_TRUST_PROXY` (0 or 1), `…_ALLOW_ORIGIN`,
     /// `…_LIVE_PER_HOUR`, `…_LIVE_WINDOW_SECONDS`, `…_LIVE_MAX_SESSIONS`, `…_LIVE_MINUTE_DAYS`,
     /// `…_LIVE_HOUR_DAYS`, `…_OFFICIAL_SERVER` (`off` for none),
     /// `…_HUB_POSTS_PER_HOUR`, `…_GAME_REPORTS_PER_DAY`,
     /// `…_REPORTS_PER_ADDRESS_PER_DAY`, `…_HUB_KEEP_DAYS`, `…_GITHUB_TOKEN`,
     /// `…_GITHUB_REPO`, `…_READS_PER_HOUR`, `…_AGGREGATE_BUILDS_PER_HOUR` and `…_AGGREGATE_DAYS`, plus `TELEMETRY_EXPORT_TOKEN` (or `HORIZON_TELEMETRY_EXPORT_TOKEN`) for the
-    /// protected export. An empty token counts as unset.
-    pub fn from_env() -> Self {
-        let var = |k: &str| std::env::var(format!("HORIZON_TELEMETRY_{k}")).ok();
+    /// protected export. An empty token counts as unset. A number or a switch that does not parse is an error.
+    pub fn from_env() -> Result<Self, String> {
+        Self::from_vars(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    /// [`Config::from_env`] over any source of variables (the tests give a table). A number or a switch
+    /// that is unset or empty keeps its default; one that does not parse is an error naming it, not the
+    /// default kept without a word: `HORIZON_TELEMETRY_RETENTION_DAYS=30d` would keep rows for 180 days.
+    pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let var = |k: &str| get(&format!("HORIZON_TELEMETRY_{k}"));
         let secret = |k: &str| {
             var(k)
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
         };
+        fn number<T: std::str::FromStr>(
+            get: &impl Fn(&str) -> Option<String>,
+            name: &str,
+            default: T,
+        ) -> Result<T, String> {
+            let name = format!("HORIZON_TELEMETRY_{name}");
+            Ok(parsed(get(&name), &name, "a whole number")?.unwrap_or(default))
+        }
+        // The rates: a whole number or a fraction, never `inf` or `NaN`.
+        let rate = |name: &str, default: f64| {
+            let name = format!("HORIZON_TELEMETRY_{name}");
+            match parsed::<f64>(get(&name), &name, "a number")? {
+                Some(n) if n.is_finite() && n >= 0.0 => Ok(n),
+                Some(n) => Err(format!("{name} is {n}: use a number from 0")),
+                None => Ok(default),
+            }
+        };
+        let trust_proxy = "HORIZON_TELEMETRY_TRUST_PROXY";
         let d = Self::default();
-        Self {
-            retention_days: var("RETENTION_DAYS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.retention_days),
-            min_install_days: var("MIN_INSTALL_DAYS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.min_install_days),
-            requests_per_hour: var("REQUESTS_PER_HOUR")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.requests_per_hour),
-            items_per_day: var("ITEMS_PER_DAY")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.items_per_day),
-            trust_proxy: var("TRUST_PROXY").is_some_and(|v| v == "1"),
+        Ok(Self {
+            retention_days: number(&get, "RETENTION_DAYS", d.retention_days)?,
+            min_install_days: number(&get, "MIN_INSTALL_DAYS", d.min_install_days)?,
+            requests_per_hour: rate("REQUESTS_PER_HOUR", d.requests_per_hour)?,
+            items_per_day: number(&get, "ITEMS_PER_DAY", d.items_per_day)?,
+            trust_proxy: match parsed::<u8>(get(trust_proxy), trust_proxy, "0 or 1")? {
+                None | Some(0) => false,
+                Some(1) => true,
+                Some(n) => return Err(format!("{trust_proxy} is {n}: use 0 or 1")),
+            },
             client_ip_header: var("CLIENT_IP_HEADER").and_then(|v| header_name(&v)),
             allow_origin: var("ALLOW_ORIGIN").unwrap_or(d.allow_origin),
-            live_per_hour: var("LIVE_PER_HOUR")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.live_per_hour),
-            live_window: var("LIVE_WINDOW_SECONDS")
-                .and_then(|v| v.parse().ok())
-                .map_or(d.live_window, Duration::from_secs),
-            live_max_sessions: var("LIVE_MAX_SESSIONS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.live_max_sessions),
-            live_minute_days: var("LIVE_MINUTE_DAYS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.live_minute_days),
-            live_hour_days: var("LIVE_HOUR_DAYS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.live_hour_days),
+            live_per_hour: rate("LIVE_PER_HOUR", d.live_per_hour)?,
+            live_window: Duration::from_secs(number(
+                &get,
+                "LIVE_WINDOW_SECONDS",
+                d.live_window.as_secs(),
+            )?),
+            live_max_sessions: number(&get, "LIVE_MAX_SESSIONS", d.live_max_sessions)?,
+            live_minute_days: number(&get, "LIVE_MINUTE_DAYS", d.live_minute_days)?,
+            live_hour_days: number(&get, "LIVE_HOUR_DAYS", d.live_hour_days)?,
             official_server: match var("OFFICIAL_SERVER").as_deref().map(str::trim) {
                 Some("" | "off") => None,
                 Some(address) => Some(address.to_owned()),
                 None => d.official_server,
             },
-            hub_posts_per_hour: var("HUB_POSTS_PER_HOUR")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.hub_posts_per_hour),
-            game_reports_per_day: var("GAME_REPORTS_PER_DAY")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.game_reports_per_day),
-            reports_per_address_per_day: var("REPORTS_PER_ADDRESS_PER_DAY")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.reports_per_address_per_day),
-            hub_keep_days: var("HUB_KEEP_DAYS")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.hub_keep_days),
-            export_token: std::env::var("TELEMETRY_EXPORT_TOKEN")
-                .ok()
+            hub_posts_per_hour: rate("HUB_POSTS_PER_HOUR", d.hub_posts_per_hour)?,
+            game_reports_per_day: number(&get, "GAME_REPORTS_PER_DAY", d.game_reports_per_day)?,
+            reports_per_address_per_day: number(
+                &get,
+                "REPORTS_PER_ADDRESS_PER_DAY",
+                d.reports_per_address_per_day,
+            )?,
+            hub_keep_days: number(&get, "HUB_KEEP_DAYS", d.hub_keep_days)?,
+            export_token: get("TELEMETRY_EXPORT_TOKEN")
                 .map(|v| v.trim().to_owned())
                 .filter(|v| !v.is_empty())
                 .or_else(|| secret("EXPORT_TOKEN")),
             github_token: secret("GITHUB_TOKEN"),
             github_repo: var("GITHUB_REPO").unwrap_or(d.github_repo),
-            reads_per_hour: var("READS_PER_HOUR")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.reads_per_hour),
-            aggregate_builds_per_hour: var("AGGREGATE_BUILDS_PER_HOUR")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(d.aggregate_builds_per_hour),
+            reads_per_hour: rate("READS_PER_HOUR", d.reads_per_hour)?,
+            aggregate_builds_per_hour: rate(
+                "AGGREGATE_BUILDS_PER_HOUR",
+                d.aggregate_builds_per_hour,
+            )?,
             aggregate_days: var("AGGREGATE_DAYS").and_then(|v| parse_days(&v)),
-        }
+        })
     }
+}
+
+/// `text`, the variable `name`, as a `T`: None when unset or empty, an error naming it when it does not
+/// parse.
+fn parsed<T: std::str::FromStr>(
+    text: Option<String>,
+    name: &str,
+    expected: &str,
+) -> Result<Option<T>, String> {
+    let text = text.unwrap_or_default();
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    text.parse()
+        .map(Some)
+        .map_err(|_| format!("{name} is {text:?}: use {expected}"))
 }
 
 /// The address to listen on, from `HOST` and `PORT` as `get` gives them (`main.rs` gives the environment,
@@ -230,22 +256,8 @@ impl Config {
 /// interface, where a client that reaches the port directly writes the header that
 /// `HORIZON_TELEMETRY_TRUST_PROXY` counts.
 pub fn listen_address(get: impl Fn(&str) -> Option<String>) -> Result<SocketAddr, String> {
-    fn var<T: std::str::FromStr>(
-        text: Option<String>,
-        name: &str,
-        expected: &str,
-    ) -> Result<Option<T>, String> {
-        let text = text.unwrap_or_default();
-        let text = text.trim();
-        if text.is_empty() {
-            return Ok(None);
-        }
-        text.parse()
-            .map(Some)
-            .map_err(|_| format!("{name} is {text:?}: use {expected}"))
-    }
-    let host = var(get("HOST"), "HOST", "an IP address, such as 127.0.0.1")?;
-    let port = var(get("PORT"), "PORT", "a port from 0 to 65535")?;
+    let host = parsed(get("HOST"), "HOST", "an IP address, such as 127.0.0.1")?;
+    let port = parsed(get("PORT"), "PORT", "a port from 0 to 65535")?;
     Ok(SocketAddr::new(
         host.unwrap_or(IpAddr::from([0, 0, 0, 0])),
         port.unwrap_or(8080),
@@ -1016,6 +1028,42 @@ pub fn router(app: Arc<App>) -> Router {
 mod tests {
     /// A `HOST` or `PORT` that is set and does not parse is an error naming it and the value, not the
     /// default: `HOST=localhost` listened on every interface.
+    #[test]
+    fn a_setting_that_does_not_parse_is_refused() {
+        for (name, value) in [
+            ("RETENTION_DAYS", "30d"),
+            ("HUB_KEEP_DAYS", "-1"),
+            ("ITEMS_PER_DAY", "1.5"),
+            ("LIVE_MAX_SESSIONS", "200 000"),
+            ("REQUESTS_PER_HOUR", "60/h"),
+            ("READS_PER_HOUR", "NaN"),
+            ("LIVE_PER_HOUR", "-5"),
+            ("TRUST_PROXY", "true"),
+            ("TRUST_PROXY", "2"),
+        ] {
+            let name = format!("HORIZON_TELEMETRY_{name}");
+            let error = Config::from_vars(|n| (n == name).then(|| value.to_string())).err();
+            assert!(error.is_some_and(|e| e.contains(&name)), "{name}={value}");
+        }
+        let with = |name: &'static str, value: &'static str| {
+            Config::from_vars(move |n| (n == name).then(|| value.to_string())).unwrap()
+        };
+        assert_eq!(
+            with("HORIZON_TELEMETRY_RETENTION_DAYS", " 30 ").retention_days,
+            30
+        );
+        assert_eq!(
+            with("HORIZON_TELEMETRY_RETENTION_DAYS", "").retention_days,
+            180
+        );
+        assert_eq!(
+            with("HORIZON_TELEMETRY_REQUESTS_PER_HOUR", "0.5").requests_per_hour,
+            0.5
+        );
+        assert!(with("HORIZON_TELEMETRY_TRUST_PROXY", "1").trust_proxy);
+        assert!(!with("HORIZON_TELEMETRY_TRUST_PROXY", "0").trust_proxy);
+    }
+
     #[test]
     fn a_listen_address_that_does_not_parse_is_refused() {
         for (name, value) in [
