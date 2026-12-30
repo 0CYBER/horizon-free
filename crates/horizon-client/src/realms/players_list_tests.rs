@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 const SIZE: (f32, f32) = (800.0, 240.0);
 
 fn assets() -> (HudAtlas, crate::lang::Language) {
+    assets_with(8, "OP")
+}
+
+fn assets_with(cell_width: u32, op: &str) -> (HudAtlas, crate::lang::Language) {
     let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let width = chars.len() as u32 * 8;
+    let width = chars.len() as u32 * cell_width;
     let mut png_bytes = Vec::new();
     let mut png = png::Encoder::new(&mut png_bytes, width, 8);
     png.set_color(png::ColorType::Rgba);
@@ -20,13 +24,15 @@ fn assets() -> (HudAtlas, crate::lang::Language) {
     let font = format!(
         r#"{{"providers":[{{"type":"bitmap","file":"minecraft:font/players_test.png","ascent":7,"chars":["{chars}"]}}]}}"#
     );
-    let lang = br#"{
+    let lang = format!(
+        r#"{{
         "mco.configure.world.invited.number":"INVITED %s",
-        "mco.configure.world.invites.normal.tooltip":"OP",
+        "mco.configure.world.invites.normal.tooltip":"{op}",
         "mco.configure.world.invites.ops.tooltip":"DEOP",
         "mco.configure.world.invites.remove.tooltip":"REMOVE",
         "mco.invited.player.narration":"PLAYER %s"
-    }"#;
+    }}"#
+    );
     let source = ResourceSource::indexed(
         [
             (
@@ -39,7 +45,7 @@ fn assets() -> (HudAtlas, crate::lang::Language) {
             ),
             (
                 "assets/minecraft/lang/en_us.json".into(),
-                Resource::bytes(lang.to_vec()),
+                Resource::bytes(lang.into_bytes()),
             ),
         ]
         .into_iter()
@@ -135,6 +141,71 @@ fn confirmation_uuid(title: &Title) -> Option<u128> {
         return None;
     };
     player_uuid(player)
+}
+
+#[test]
+fn players_redraw_tracks_same_code_translations_font_metrics_and_invite_count() {
+    let (atlas, lang) = assets();
+    let (narrow, translated) = assets_with(4, "GIVE");
+    let mut title = title(1);
+    crate::lang::scoped(lang, || {
+        draw(&title, &atlas, (0.0, 0.0), 1);
+        title.tab_dir(false, SIZE);
+        title.tab_dir(false, SIZE);
+        // The remove button ends at 548, with an eight-pixel gap before it.
+        // Each solid bitmap glyph advances its cell width plus one.
+        let check = |atlas: &HudAtlas, frame, label: &str, x: f32, w: f32| {
+            let batch = draw(&title, atlas, (0.0, 0.0), frame);
+            // Compare the painted glyphs with a literal, independently of widget registration.
+            for (text, bounds) in [(label, x..x + w), ("REMOVE", x + w + 8.0..548.0)] {
+                let mut expected = HudBatch::scratch([800, 240]);
+                expected.text(atlas, text, 0.0, 0.0, u32::MAX, true);
+                let painted: Vec<_> = batch
+                    .vertices
+                    .iter()
+                    .filter(|v| {
+                        v.text == 1
+                            && bounds.contains(&v.pos[0])
+                            && (52.0..72.0).contains(&v.pos[1])
+                    })
+                    .map(|v| v.uv)
+                    .collect();
+                assert_eq!(
+                    painted,
+                    expected.vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                    "{text}"
+                );
+            }
+            let screen = screen(&title);
+            assert!(
+                widgets::last()
+                    .iter()
+                    .any(|b| b.label == label && b.x == x && b.w == w)
+            );
+            assert_eq!(screen.focused_player_rect(SIZE), Some([x, 52.0, w, 20.0]));
+            assert_eq!(
+                screen.player_control_at((x, 53.0), SIZE),
+                Some(PlayerAction::Op(1))
+            );
+            assert_eq!(screen.player_control_at((x - 1.0, 53.0), SIZE), None);
+        };
+        check(&atlas, 2, "OP", 436.0, 34.0);
+        crate::lang::scoped(translated, || {
+            check(&atlas, 3, "GIVE", 418.0, 52.0);
+            check(&narrow, 4, "GIVE", 458.0, 36.0);
+        });
+        check(&narrow, 5, "OP", 468.0, 26.0);
+        if let Mode::Realms(screen) = &mut title.mode
+            && let SubScreen::Configure {
+                detail: Some(Ok(realm)),
+                ..
+            } = &mut screen.subscreen
+        {
+            realm.players.resize(10, PlayerInfo::default());
+        }
+        draw(&title, &narrow, (0.0, 0.0), 6);
+        assert!(widgets::last().iter().any(|b| b.label == "INVITED 10"));
+    });
 }
 
 #[test]

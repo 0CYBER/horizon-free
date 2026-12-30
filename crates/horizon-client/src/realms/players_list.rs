@@ -1,6 +1,6 @@
 use super::{HudAtlas, HudBatch, Outcome, PlayerInfo, Screen, SubScreen, Text, player_uuid};
 use crate::{ui::Scroll, widgets};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use winit::keyboard::KeyCode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,12 +81,63 @@ const ICONS: [&str; 3] = [
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct PlayersList {
-    widths: Cell<Option<[f32; 3]>>,
-    heading_width: Cell<Option<f32>>,
+    labels: RefCell<Option<Box<PlayerLabels>>>,
     rendered: RefCell<Option<RenderedPlayers>>,
     focus: Option<(i64, ListFocus)>,
     #[cfg(test)]
     offline_faces: bool,
+}
+
+// Only the count enters the heading. Row identity, operator state, hover and
+// clipping are evaluated anew when publishing each frame's controls.
+#[derive(Clone, Debug)]
+struct PlayerLabels {
+    key: (u64, u64, i64, usize),
+    raw: [String; 3],
+    buttons: [Text; 3],
+    widths: [f32; 3],
+    heading: Text,
+    heading_label: String,
+    heading_width: f32,
+}
+
+impl PlayersList {
+    fn labels(
+        &self,
+        atlas: &HudAtlas,
+        realm: i64,
+        count: usize,
+    ) -> std::cell::Ref<'_, PlayerLabels> {
+        let key = (crate::lang::generation(), atlas.font.epoch(), realm, count);
+        if self
+            .labels
+            .borrow()
+            .as_ref()
+            .is_none_or(|labels| labels.key != key)
+        {
+            // Registration and sizing use the raw translations. Drawing uses
+            // components, which also interpret translation formats such as %%.
+            let labels = LABELS.map(crate::lang::get);
+            let widths = labels
+                .each_ref()
+                .map(|text| 16.0 + HudBatch::text_width(atlas, text));
+            let heading = Text::translate(
+                "mco.configure.world.invited.number",
+                &[Text::literal(count.to_string())],
+            )
+            .underlined();
+            self.labels.replace(Some(Box::new(PlayerLabels {
+                key,
+                raw: labels,
+                buttons: LABELS.map(|key| Text::translate(key, &[])),
+                widths,
+                heading_label: heading.plain(),
+                heading_width: atlas.font.width_text(&heading.resolved()),
+                heading,
+            })));
+        }
+        std::cell::Ref::map(self.labels.borrow(), |labels| labels.as_deref().unwrap())
+    }
 }
 
 /// The frame's clipped hit regions, invalid once the list scrolls, resizes, or changes realm.
@@ -194,7 +245,14 @@ struct Control {
 }
 
 impl Control {
-    fn draw(self, batch: &mut HudBatch, atlas: &HudAtlas, active: bool, highlighted: bool) {
+    fn draw(
+        self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        label: &Text,
+        active: bool,
+        highlighted: bool,
+    ) {
         let [x, y, w, h] = self.rect;
         let sprite = if !active {
             "gui/sprites/widget/button_disabled"
@@ -209,7 +267,7 @@ impl Control {
         crate::ui::scrolling_text_around_at(
             batch,
             atlas,
-            &Text::translate(LABELS[self.style], &[]),
+            label,
             x + (w / 2.0).floor(),
             x + 2.0,
             x + w - 12.0,
@@ -339,21 +397,17 @@ impl Screen {
     pub(crate) fn focused_player_rect(&self, size: (f32, f32)) -> Option<[f32; 4]> {
         let (_, players, scroll, active) = self.player_rows()?;
         let view = Viewport::new(size, players.len())?;
+        let labels = self.players_list.labels.borrow();
+        let labels = labels.as_ref()?;
         match self.current_list_focus()? {
-            ListFocus::Header => {
-                view.clip(view.heading_rect(self.players_list.heading_width.get()?, scroll))
-            }
+            ListFocus::Header => view.clip(view.heading_rect(labels.heading_width, scroll)),
             ListFocus::Player(focus) if active => {
                 let (row, player) = players
                     .iter()
                     .enumerate()
                     .find(|(_, player)| player_uuid(player) == Some(focus.uuid))?;
                 let control = view
-                    .controls(
-                        view.row_y(row, scroll),
-                        player.operator,
-                        self.players_list.widths.get()?,
-                    )
+                    .controls(view.row_y(row, scroll), player.operator, labels.widths)
                     .into_iter()
                     .find(|control| control.column == focus.column)?;
                 view.clip(control.rect)
@@ -595,22 +649,11 @@ impl Screen {
             .focus
             .filter(|(id, _)| show_focus && *id == realm)
             .map(|(_, focus)| focus);
-        let labels = LABELS.map(crate::lang::get);
-        let widths = labels
-            .each_ref()
-            .map(|text| 16.0 + HudBatch::text_width(atlas, text));
-        self.players_list.widths.set(Some(widths));
+        let labels = self.players_list.labels(atlas, realm, players.len());
 
         // HeaderEntry is the first scrolling entry, not a separate static label.
         let first = batch.vertices.len();
-        let heading = Text::translate(
-            "mco.configure.world.invited.number",
-            &[Text::literal(players.len().to_string())],
-        )
-        .underlined();
-        let width = atlas.font.width_text(&heading.resolved());
-        self.players_list.heading_width.set(Some(width));
-        let heading_rect @ [x, y, w, h] = view.heading_rect(width, scroll);
+        let heading_rect @ [x, y, w, h] = view.heading_rect(labels.heading_width, scroll);
         let mut rendered = RenderedPlayers {
             realm,
             viewport: view,
@@ -620,9 +663,9 @@ impl Screen {
         };
         if let Some(rect) = rendered.heading {
             let focused = focus == Some(ListFocus::Header);
-            widgets::record(&heading.plain(), rect, true);
+            widgets::record(&labels.heading_label, rect, true);
             widgets::narratable(|| {
-                widgets::Narratable::text(heading.plain(), rect).hovered(
+                widgets::Narratable::text(labels.heading_label.clone(), rect).hovered(
                     focused || crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]),
                 )
             });
@@ -630,7 +673,7 @@ impl Screen {
                 batch.fill(atlas, x, y, w, h, u32::MAX);
                 batch.fill(atlas, x + 1.0, y + 1.0, w - 2.0, h - 2.0, 0xFF00_0000);
             }
-            batch.text_styled(atlas, &heading, x + 4.0, y + 4.0, u32::MAX, true);
+            batch.text_styled(atlas, &labels.heading, x + 4.0, y + 4.0, u32::MAX, true);
         }
         for (i, player) in players.iter().enumerate() {
             let y = view.row_y(i, scroll);
@@ -670,7 +713,7 @@ impl Screen {
                 true,
             );
             let id = player_uuid(player);
-            for control in view.controls(y, player.operator, widths) {
+            for control in view.controls(y, player.operator, labels.widths) {
                 let Some(rect @ [x, y, w, h]) = view.clip(control.rect) else {
                     continue;
                 };
@@ -689,18 +732,24 @@ impl Screen {
                         }))
                 });
                 // Registration uses the same clipped bounds as pointer hit testing.
-                widgets::record(&labels[control.style], rect, enabled);
+                widgets::record(&labels.raw[control.style], rect, enabled);
                 widgets::widget_cursor(hover, enabled);
                 widgets::narratable(|| {
                     let named = crate::lang::tr("mco.invited.player.narration", &[&player.name]);
                     widgets::Narratable::button(
-                        widgets::join_for_narration(&[&named, &labels[control.style]]),
+                        widgets::join_for_narration(&[&named, &labels.raw[control.style]]),
                         rect,
                         enabled,
                     )
                     .hovered(hover || focused)
                 });
-                control.draw(batch, atlas, enabled, hover || focused);
+                control.draw(
+                    batch,
+                    atlas,
+                    &labels.buttons[control.style],
+                    enabled,
+                    hover || focused,
+                );
             }
         }
         self.players_list.rendered.replace(Some(rendered));
