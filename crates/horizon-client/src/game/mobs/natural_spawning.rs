@@ -971,6 +971,12 @@ fn mob_box(i: usize, m: &Mob) -> MobBox {
         alive && m.species() == Species::Shulker,
     )
 }
+fn scan_mobs(mobs: &[Mob]) -> impl Iterator<Item = MobBox> + '_ {
+    mobs.iter()
+        .enumerate()
+        .filter(|(_, m)| !m.removed)
+        .map(|(i, m)| mob_box(i, m))
+}
 /// The boxes of the game's mobs not removed, and a grid over them.
 pub(super) struct MobBoxes {
     entries: Vec<MobBox>,
@@ -978,12 +984,7 @@ pub(super) struct MobBoxes {
 }
 impl MobBoxes {
     fn new(mobs: &[Mob]) -> Self {
-        let entries: Vec<_> = mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| !m.removed)
-            .map(|(i, m)| mob_box(i, m))
-            .collect();
+        let entries: Vec<_> = scan_mobs(mobs).collect();
         let grid = SeenGrid::new(entries.iter().map(|e| e.1));
         Self { entries, grid }
     }
@@ -1012,27 +1013,22 @@ impl<'g, H: LevelHost> Level<'g, H> {
         chunk
     }
     /// The mobs not removed whose boxes may meet `area` (callers test them).
-    fn mobs_near(&self, area: Aabb) -> Box<dyn Iterator<Item = MobBox> + '_> {
-        if let Some(shared) = self.shared_boxes {
-            return Box::new(shared.near(area));
-        }
-        let asked = self.box_queries.get() + 1;
-        self.box_queries.set(asked);
-        if asked <= SCANNED_QUERIES && self.boxes.get().is_none() {
-            return Box::new(
-                self.game
-                    .mobs()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| !m.removed)
-                    .map(|(i, m)| mob_box(i, m)),
-            );
-        }
-        Box::new(
-            self.boxes
-                .get_or_init(|| MobBoxes::new(self.game.mobs()))
-                .near(area),
-        )
+    fn mobs_near(&self, area: Aabb) -> impl Iterator<Item = MobBox> + '_ {
+        let boxes = self.shared_boxes.or_else(|| {
+            let asked = self.box_queries.get() + 1;
+            self.box_queries.set(asked);
+            if asked <= SCANNED_QUERIES && self.boxes.get().is_none() {
+                return None;
+            }
+            Some(self.boxes.get_or_init(|| MobBoxes::new(self.game.mobs())))
+        });
+        // Exactly one source is active, so both paths can share a concrete iterator.
+        let scan = if boxes.is_none() {
+            self.game.mobs()
+        } else {
+            &[]
+        };
+        scan_mobs(scan).chain(boxes.into_iter().flat_map(move |grid| grid.near(area)))
     }
     /// Tests boxes in any order, with the same scan budget as `mobs_near`.
     fn any_mob_near(&self, area: Aabb, hit: impl Fn(MobBox) -> bool) -> bool {
