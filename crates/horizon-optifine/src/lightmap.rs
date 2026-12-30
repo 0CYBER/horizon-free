@@ -14,6 +14,19 @@ struct Palette {
 }
 
 impl Palette {
+    fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        if width == 0
+            || !matches!(height, 32 | 64)
+            || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4
+        {
+            return None;
+        }
+        Some(Self {
+            width: width as usize,
+            rgba,
+        })
+    }
+
     /// Both axes interpolate between neighbouring columns. The final sun column is for
     /// lightning; a one-column palette is constant, two columns just have night and day.
     fn columns(&self, daylight: f32, flash: bool, flicker: f32, vision: bool) -> Option<Columns> {
@@ -48,6 +61,16 @@ impl Palette {
     }
 }
 
+/// The five palette slots supported by OptiFine-compatible custom lightmaps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Overworld,
+    Nether,
+    End,
+    Rain,
+    Thunder,
+}
+
 /// A weather variant is only meaningful alongside the main Overworld picture.
 pub struct Lightmaps {
     overworld: Option<Palette>,
@@ -58,42 +81,51 @@ pub struct Lightmaps {
 }
 
 impl Lightmaps {
+    /// Build lightmaps from decoded `(width, height, rgba)` pictures for each slot.
+    /// Weather variants are requested only when `Overworld` is present; returns `None` when none
+    /// of the dimension slots has a valid picture.
+    pub fn from_slots(
+        mut load_slot: impl FnMut(Slot) -> Option<(u32, u32, Vec<u8>)>,
+    ) -> Option<Self> {
+        let mut palette = |slot| {
+            let (width, height, rgba) = load_slot(slot)?;
+            Palette::new(width, height, rgba)
+        };
+        let overworld = palette(Slot::Overworld);
+        let nether = palette(Slot::Nether);
+        let end = palette(Slot::End);
+        if overworld.is_none() && nether.is_none() && end.is_none() {
+            return None;
+        }
+        Some(Self {
+            rain: overworld.as_ref().and_then(|_| palette(Slot::Rain)),
+            thunder: overworld.as_ref().and_then(|_| palette(Slot::Thunder)),
+            overworld,
+            nether,
+            end,
+        })
+    }
+
     /// Read the winning image at each resource path. Prefer current paths over MCPatcher's
     /// legacy directory, as for `color.properties`.
     pub fn load(
         root: &ResourceSource,
         decode: impl Fn(&[u8]) -> Option<(u32, u32, Vec<u8>)>,
     ) -> Option<Self> {
-        let image = |name: &str| {
+        Self::from_slots(|slot| {
+            let name = match slot {
+                Slot::Overworld => "world0",
+                Slot::Nether => "world-1",
+                Slot::End => "world1",
+                Slot::Rain => "world0_rain",
+                Slot::Thunder => "world0_thunder",
+            };
             let path = ["optifine", "mcpatcher"]
                 .into_iter()
                 .map(|dir| format!("assets/minecraft/{dir}/lightmap/{name}.png"))
                 .find(|path| root.contains(path))?;
             let bytes = root.read_limited(&path, 16 << 20).ok()?;
-            let (width, height, rgba) = decode(&bytes)?;
-            if width == 0
-                || !matches!(height, 32 | 64)
-                || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4
-            {
-                return None;
-            }
-            Some(Palette {
-                width: width as usize,
-                rgba,
-            })
-        };
-        let overworld = image("world0");
-        let nether = image("world-1");
-        let end = image("world1");
-        if overworld.is_none() && nether.is_none() && end.is_none() {
-            return None;
-        }
-        Some(Self {
-            rain: overworld.as_ref().and_then(|_| image("world0_rain")),
-            thunder: overworld.as_ref().and_then(|_| image("world0_thunder")),
-            overworld,
-            nether,
-            end,
+            decode(&bytes)
         })
     }
 
