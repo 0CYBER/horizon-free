@@ -2,6 +2,11 @@
 //! slot positions and hit tests, highlights, and the crafting result slot.
 use super::*;
 
+/// The viewport slot geometry is measured in while there is no renderer (`--headless`).
+/// Any size gives the same slot ids; 854x480 is the game's small test window, wide enough
+/// for the recipe book to stay beside the menu rather than cover it.
+const SLOT_VIEWPORT: [u32; 2] = [854, 480];
+
 #[cfg(test)]
 thread_local! { pub(in crate::game) static SLOT_POSITIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 
@@ -186,6 +191,13 @@ impl Game<'_> {
             Some(layout) => layout.origin,
             None => self.inventory_origin_unbuilt(batch),
         }
+    }
+    /// The framebuffer slot clicks are measured in: the renderer's, or a fixed viewport
+    /// when there is none (`--headless`), so a click by slot id works without a frame.
+    pub(crate) fn slot_viewport(&self) -> [u32; 2] {
+        self.renderer
+            .as_ref()
+            .map_or(SLOT_VIEWPORT, |r| [r.config.width, r.config.height])
     }
     /// `inventory_origin` from the game's state alone: the container build's
     /// own arithmetic, and the fallback when no build holds this size. The

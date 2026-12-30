@@ -549,14 +549,7 @@ impl Game<'_> {
     /// A container click: the server answers with the authoritative slots.
     pub(super) fn remote_click_body(&mut self, right: bool) {
         let cursor = self.cursor.input();
-        let Some(size) = self
-            .renderer
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
-            return;
-        };
-        let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+        let batch = HudBatch::new(self.slot_viewport(), self.settings.gui_scale_inputs());
         let Some(internal) = self.slot_at(&batch, cursor.0, cursor.1) else {
             return;
         };

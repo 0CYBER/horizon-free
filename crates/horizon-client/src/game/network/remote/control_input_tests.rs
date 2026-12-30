@@ -289,3 +289,28 @@ fn control_chat_opens_after_the_screen_it_waited_behind_closes() {
         assert_eq!(input.map(|(_, body)| body[0]), Some(0), "{sent:?}");
     });
 }
+
+/// A server's menu is also clicked by slot id on a headless client: the click is predicted
+/// and sent as a `ContainerClick` even though no renderer can measure the slot's pixels.
+#[test]
+#[ignore = "daily"]
+fn control_click_slot_on_a_server_needs_no_renderer() {
+    with_playing_game(|game, log| {
+        assert!(game.renderer.is_none());
+        game.screen = Screen::Inventory;
+        game.inventory[30] = Some(ItemStack::new("minecraft:stone", 5));
+        let answer = command(game, "click-slot 30");
+        let reply: serde_json::Value = serde_json::from_str(&answer.try_recv().unwrap()).unwrap();
+        assert_eq!(reply["ok"], true);
+        let sent = log.lock().unwrap().clone();
+        assert!(
+            sent.iter().any(|(id, _)| id == "minecraft:container_click"),
+            "no ContainerClick sent: {sent:?}"
+        );
+        assert_eq!(
+            game.carried.as_ref().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:stone", 5))
+        );
+        assert!(game.inventory[30].is_none());
+    });
+}

@@ -195,6 +195,27 @@ impl Game<'_> {
         self.add_stack_to_inventory_with_instabuild(stack, self.instabuild())
     }
 
+    /// Whether all of `stack` fits in the inventory, by the rules `add_stack_to_inventory`
+    /// applies, without changing anything.
+    pub(super) fn inventory_fits_stack(&self, stack: &ItemStack) -> bool {
+        let max = self.stack_max_size(stack);
+        let damaged = stack.damage > 0 && crate::stations::is_damageable(self.res.items(), stack);
+        let mut inventory = self.inventory.clone();
+        let mut offhand = self.offhand.clone();
+        let mut hotbar_pop = self.hotbar_pop;
+        let mut trial = stack.clone();
+        !inventory_add(
+            &mut inventory,
+            &mut offhand,
+            self.selected,
+            max,
+            self.instabuild(),
+            damaged,
+            &mut hotbar_pop,
+            &mut trial,
+        )
+    }
+
     /// `Inventory.add` with an explicit `instabuild` flag; creative-give callers pass `false` so
     /// a damaged stack that finds no free slot is returned as the remainder instead of voided.
     pub(super) fn add_stack_to_inventory_with_instabuild(
