@@ -518,6 +518,39 @@ fn server_list_row_decorations(
 }
 ```
 
+## Reading and changing the saved servers
+
+`host.saved_servers()` gives a client mod the servers on the player's Multiplayer list, in its order, each
+a `SavedServer` with a `name` and an `address`. `add_saved_server` puts one at the end, as Add Server's Done
+does, and `remove_saved_server` takes one off. They work on the title and in a world, and an open Multiplayer
+list shows the change at once. Servers joined by Direct Connection and LAN games are not on the list.
+
+The addresses are private player data, so a native mod asks for all three in its own manifest:
+
+```toml
+[native]
+saved_servers = true
+```
+
+Without it, and for a wasm mod, each call answers `SavedServersError::NotPermitted`. The game doesn't ask the
+player before a change: add or remove a server when they choose to, and don't add again one they deleted. Do
+not log the addresses or send them off the client.
+
+A modpack that brings its own server adds it from a button on its screen:
+
+```rust,ignore
+let server = SavedServer::new("My Pack", "play.example.net");
+match host.add_saved_server(&server) {
+    Ok(()) | Err(SavedServersError::AlreadySaved) => {}
+    Err(error) => eprintln!("could not save the pack's server: {error}"),
+}
+```
+
+To remove a server, pass it as `saved_servers` gave it: it is named, not numbered, so a list that changed in
+between never loses another server. A change answers `Busy` while the player edits, deletes or drags a saved
+server, and `File` when the list can't be read in full; that file is never overwritten. Each call reads the
+file, so ask when your screen opens, not every frame.
+
 ## Quit Game
 
 A native client mod with its own Quit Game confirmation can call `host.request_client_quit()`

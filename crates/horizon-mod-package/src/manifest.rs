@@ -275,6 +275,11 @@ pub struct Native {
     /// declaration grants it, so users and reviewers can see which mods talk beyond the game server.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub udp_socket: bool,
+    /// Whether the mod may read and change the player's saved servers (`saved_servers`, `add_saved_server`,
+    /// `remove_saved_server`); default off. Only this mod's own declaration grants it, so users and reviewers can
+    /// see which mods read the addresses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saved_servers: bool,
 }
 
 /// One declared game internal, as listed in the pinned game's `internals.json`.

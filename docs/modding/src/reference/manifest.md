@@ -121,6 +121,17 @@ websocket = true
 
 `websocket` (default off) allows `host.websocket_open` on a client; it reaches public `ws`/`wss` hosts only.
 
+Set `saved_servers` in the `[native]` section (default off) to let the mod read the names and addresses on the player's
+Multiplayer list with `host.saved_servers()`, and change the list with `add_saved_server` and `remove_saved_server`:
+
+```toml
+[native]
+saved_servers = true
+```
+
+Without it, the three calls are refused with `NotPermitted`, whatever other mods declare. See
+[Reading and changing the saved servers](../how-to/client/screens.md#reading-and-changing-the-saved-servers).
+
 A wasm mod adds `[wasm]` instead, written by `cargo horizon-mod build --wasm`
 ([Building to `mod.wasm`](../how-to/wasm-mods.md)):
 

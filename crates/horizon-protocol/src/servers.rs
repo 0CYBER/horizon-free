@@ -175,6 +175,21 @@ impl<'a> ServerList<'a> {
         write_all(self.path, servers, &self.hidden)
     }
 
+    /// JoinMultiplayerScreen.addServerCallback: `ServerList.unhide` brings back a hidden entry
+    /// for the address, given the new name and icon (`copyNameIconFrom`), which keeps its other
+    /// settings; else the entry is new. Either goes last.
+    pub fn add_shown(&mut self, entry: ServerEntry) {
+        let entry = match self.hidden.iter().position(|h| h.ip == entry.ip) {
+            Some(i) => ServerEntry {
+                name: entry.name,
+                icon: entry.icon,
+                ..self.hidden.remove(i)
+            },
+            None => entry,
+        };
+        self.shown.push(entry);
+    }
+
     pub fn add_hidden(mut self, entry: ServerEntry) -> std::io::Result<()> {
         self.hidden.insert(0, entry);
         self.hidden.truncate(16);

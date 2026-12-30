@@ -233,6 +233,7 @@ impl DisconnectBack {
     }
 }
 mod page;
+pub mod saved;
 
 /// `DisconnectedScreen`'s title: which of vanilla's listeners saw the connection end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2132,18 +2133,7 @@ impl Screen {
                             e.ip = entry.ip;
                             e.accept_textures = entry.accept_textures;
                         }
-                        // addServerCallback: ServerList.unhide brings back a hidden entry
-                        // for the address, given the new name and icon
-                        // (copyNameIconFrom); it keeps its other settings.
-                        None => match list.hidden.iter().position(|h| h.ip == entry.ip) {
-                            Some(h) => {
-                                let mut e = list.hidden.remove(h);
-                                e.name = entry.name;
-                                e.icon = entry.icon;
-                                list.shown.push(e);
-                            }
-                            None => list.shown.push(entry),
-                        },
+                        None => list.add_shown(entry),
                     }
                     list.save()
                 });
