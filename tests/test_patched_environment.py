@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -104,8 +105,20 @@ class PatchedEnvironmentTests(unittest.TestCase):
             capture_output=True, text=True, check=True).stdout.strip()
 
 
-@unittest.skipUnless(os.name == "nt", "Windows executable lookup")
 class WorkflowBashTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "needs a POSIX bash")
+    def test_bash_from_a_relative_path_runs_in_the_workflow_directory(self):
+        bash = Path(shutil.which("bash")).absolute()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "bin" / "bash").symlink_to(bash)
+            (root / "work").mkdir()
+            with chdir(root), patched_environment(PATH="bin"):
+                output = subprocess.check_output([workflow_bash(), "-c", "printf ready"], cwd=root / "work")
+                self.assertEqual(output, b"ready")
+
+    @unittest.skipUnless(os.name == "nt", "Windows executable lookup")
     def test_wsl_launchers_do_not_mask_native_bash(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -18,7 +18,7 @@ from tools.ci import nightly
 from tools.ci import nightly_set as ns
 from tools.ci import cargo_isolation
 from tests.test_ci_concurrency import yaml
-from tests.environment import patched_environment
+from tests.environment import patched_environment, workflow_bash
 
 NOW = "2026-10-28T12:00:00+00:00"
 PATTERNS = ns.guarded_patterns((Path(__file__).resolve().parents[1] / ".github/CODEOWNERS").read_text())
@@ -206,11 +206,7 @@ if __name__ == "__main__":
 
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-# The bash on PATH, as tests/test_pr_ready.py resolves it (#5383, #16860): a bare "bash" on Windows can be
-# WSL's stub (System32 or a WindowsApps alias), which has none of the host's paths; Git Bash runs POSIX.
-BASH = shutil.which("bash")
-POSIX_BASH = BASH is not None and not (
-    os.name == "nt" and os.path.basename(os.path.dirname(os.path.normcase(BASH))) in ("system32", "windowsapps"))
+BASH = workflow_bash()
 
 
 class FirstNightlyTests(unittest.TestCase):
@@ -626,7 +622,7 @@ class UntrustedBuildTests(unittest.TestCase):
                 self.assertTrue(word.startswith(("$RUNNER_TEMP/", "/usr/bin/", "https://", "$dir/", "::error::/usr/bin/")),
                                 word)
 
-    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "needs a POSIX bash")
+    @unittest.skipUnless(os.name == "posix" and BASH, "needs a POSIX bash")
     def test_the_guard_step_passes_only_when_the_guard_finished(self):
         root = Path(__file__).resolve().parents[1]
         guard = (root / "tools/ci/cargo_isolation.py").read_text()
@@ -660,7 +656,7 @@ class UntrustedBuildTests(unittest.TestCase):
                 # The ancestor walk ends at the temporary folder: a developer machine may hold configs above it.
                 run = (SETUP_RUN.replace("/usr/bin/curl", str(curl)).replace("/usr/bin/python3", str(python))
                        .replace('"$GITHUB_WORKSPACE"', f'"$GITHUB_WORKSPACE" --top "{temporary.as_posix()}"'))
-                result = subprocess.run(["bash", "-c", run], cwd=checkout, env=environ, capture_output=True, text=True)
+                result = subprocess.run([BASH, "-c", run], cwd=checkout, env=environ, capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 # Nothing is written into the checkout, and the guard runs from a new folder each time.
                 self.assertEqual(list(checkout.iterdir()), [])
@@ -803,6 +799,7 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(report["jobs"]["catalog"]["uses"], "./.github/workflows/mod-catalog.yml")
         self.assertNotIn("secrets", report["jobs"]["catalog"])
 
+    @unittest.skipUnless(BASH, "needs a bash that is not WSL's")
     def test_catalog_request_round_trip_for_builds_and_reruns(self):
         send = yaml.safe_load(self.build)["jobs"]["mod-catalog"]["steps"][0]["run"]
         receive = yaml.safe_load((WORKFLOWS / "nightly-mod-report.yml").read_text())["jobs"]["request"]
@@ -818,7 +815,7 @@ class ConcurrencyTests(unittest.TestCase):
                            GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="horizon-rust/horizon",
                            BUILD=build, VERSION=version, SHA=sha)
                 for script in [send, read]:
-                    subprocess.run(["bash", "-ec", script], cwd=folder, env=env, check=True)
+                    subprocess.run([BASH, "-ec", script], cwd=folder, env=env, check=True)
                 self.assertEqual(output.read_text(), f"candidate={version}\ncommit={sha}\n" if build == "true" else "")
 
     def test_dispatch_finds_its_own_run_not_one_whose_base_names_its_request(self):
@@ -1488,7 +1485,7 @@ class PrebuiltGameBaseTests(unittest.TestCase):
                 break
         return done.returncode, text, [line for line in output.read_text().splitlines() if line]
 
-    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
+    @unittest.skipUnless(BASH, "needs a bash that is not WSL's")
     def test_the_source_job_takes_main_or_a_dry_run_branch_marked_off_main(self):
         with tempfile.TemporaryDirectory() as temp:
             folder, shas = self.workspace(Path(temp))
@@ -1503,7 +1500,7 @@ class PrebuiltGameBaseTests(unittest.TestCase):
             self.assertEqual(code, 0, text)
             self.assertEqual(outputs, [f"commit={shas['main']}", "publish=true"])
 
-    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
+    @unittest.skipUnless(BASH, "needs a bash that is not WSL's")
     def test_the_source_job_refuses_everything_else_before_it_writes_an_output(self):
         with tempfile.TemporaryDirectory() as temp:
             folder, shas = self.workspace(Path(temp))
@@ -1534,7 +1531,7 @@ class PrebuiltGameBaseTests(unittest.TestCase):
                         self.assertRegex(text, why)
                     self.assertEqual(outputs, [])
 
-    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
+    @unittest.skipUnless(BASH, "needs a bash that is not WSL's")
     def test_a_candidate_that_brings_its_own_judge_and_symlinks_is_judged_by_mains(self):
         with tempfile.TemporaryDirectory() as temp:
             folder, shas = self.workspace(Path(temp))

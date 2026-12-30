@@ -9,7 +9,9 @@ from pathlib import Path
 def workflow_bash():
     """Find Bash for workflow steps that receive native paths from Python."""
     if os.name != "nt":
-        return shutil.which("bash")
+        # Workflow steps often run with a different cwd from the PATH lookup.
+        bash = shutil.which("bash")
+        return str(Path(bash).absolute()) if bash else None
 
     # On Windows shutil.which can search the current directory before PATH.
     paths = [Path(os.path.abspath(d)) for d in os.get_exec_path() if d]
