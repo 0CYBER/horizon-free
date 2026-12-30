@@ -1328,28 +1328,68 @@ impl Game<'_> {
         for stack in std::mem::take(&mut menu.dropped) {
             self.player_drop(stack);
         }
-        self.lectern_menu_done(key, &menu);
+        if let Some(book) = self.lectern_menu_done(key, &menu) {
+            self.lectern_book_taken(key, &book);
+        }
         self.follow_lectern();
     }
+    /// Let listeners inspect the book before borrowing the menu or the player's
+    /// inventory. A listener can replace either the book or the whole lectern.
+    pub(super) fn approve_lectern_take(
+        &mut self,
+        key: (i32, i32, i32),
+    ) -> Option<(mod_api::BlockEntityRef, ItemStack)> {
+        let player = self.native_acting_player()?;
+        let level = self.level(self.dim.id())?;
+        let lectern = self.block_entity(level, [key.0, key.1, key.2])?;
+        let BlockEntity::Lectern(l) = self.world.block_entities.get(&key)? else {
+            return None;
+        };
+        let book = l.book.clone()?;
+        let mut canceled = false;
+        self.native_player_take_lectern_book_pre(player, lectern, &book, &mut canceled);
+        (!canceled && self.native_acting_player() == Some(player)).then_some((lectern, book))
+    }
+
+    /// Finish the guest turn before this check. Other callbacks can still
+    /// replace the approved book while the server restores the reader.
+    pub(super) fn same_lectern_book(
+        &self,
+        key: (i32, i32, i32),
+        (lectern, book): (mod_api::BlockEntityRef, ItemStack),
+    ) -> bool {
+        self.level(self.dim.id())
+            .and_then(|level| self.block_entity(level, [key.0, key.1, key.2]))
+            == Some(lectern)
+            // Stack equality deliberately ignores provenance. A listener may
+            // swap in another tracked copy of the same edition.
+            && matches!(self.world.block_entities.get(&key),
+                Some(BlockEntity::Lectern(l)) if l.book.as_ref().is_some_and(|current| {
+                    current == &book && current.stack_id.same_id(book.stack_id)
+                }))
+    }
+
+    pub(super) fn lectern_book_taken(&mut self, key: (i32, i32, i32), book: &ItemStack) {
+        if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone()) {
+            self.native_player_take_lectern_book(player, &name, [key.0, key.1, key.2], &book.item);
+        }
+    }
+
     /// LecternScreen's Take Book: the menu's button 3. The book leaves the
     /// lectern, so the screen closes (the server closes the menu once the
     /// book is gone; a server's client closes at once rather than wait).
     fn take_lectern_book(&mut self, key: (i32, i32, i32)) {
-        let before = match self.world.block_entities.get(&key) {
-            Some(BlockEntity::Lectern(l)) => l.book.clone(),
-            _ => None,
-        };
-        self.lectern_button(key, 3);
-        if let (Some(book), Some(player), Some(name)) = (
-            before.filter(|_| {
-                matches!(self.world.block_entities.get(&key),
-                Some(BlockEntity::Lectern(l)) if l.book.is_none())
-            }),
-            self.lan_acting_uuid,
-            self.lan_acting_name.clone(),
-        ) {
-            self.native_player_take_lectern_book(player, &name, [key.0, key.1, key.2], &book.item);
+        if self.remote.is_none()
+            && self.lan_acting_uuid.is_some()
+            && self.may_build()
+            && mod_api::__private::listened(mod_api::HookId::PlayerTakeLecternBookPre)
+            && !self
+                .approve_lectern_take(key)
+                .is_some_and(|approved| self.same_lectern_book(key, approved))
+        {
+            return;
         }
+        self.lectern_button(key, 3);
         if self.may_build()
             && matches!(
                 self.book,
@@ -1462,17 +1502,25 @@ impl Game<'_> {
     /// The lectern menu's book and page back in the block entity: a new page
     /// is `LecternBlock.signalPageChange` (the 2-tick pulse, level event
     /// 1043), a book gone `onBookItemRemove` (`resetBookState`).
-    pub(super) fn lectern_menu_done(&mut self, key: (i32, i32, i32), menu: &Menu) {
-        let Some(BlockEntity::Lectern(l)) = self.world.block_entities.get_mut(&key) else {
-            return;
+    /// Return the removed book so its notice follows both the menu and the
+    /// block entity changes, including on the server handling a guest's button.
+    pub(super) fn lectern_menu_done(
+        &mut self,
+        key: (i32, i32, i32),
+        menu: &Menu,
+    ) -> Option<ItemStack> {
+        let BlockEntity::Lectern(l) = self.world.block_entities.get_mut(&key)? else {
+            return None;
         };
-        let (had, before) = (l.book.is_some(), l.page);
-        l.book = menu.slot(0).cloned();
+        let before = l.page;
+        let previous = std::mem::replace(&mut l.book, menu.slot(0).cloned());
         l.page = menu.data[0];
-        if had && l.book.is_none() {
+        if previous.is_some() && l.book.is_none() {
             self.reset_lectern_book_state(key, false, None);
             self.container_changed(key);
-        } else if menu.data[0] != before {
+            return previous;
+        }
+        if menu.data[0] != before {
             self.set_lectern_powered(key, true);
             // LecternBlock` schedules a block tick to clear POWERED; the
             // saved tick restores the pulse after a reload or unload.
@@ -1492,6 +1540,7 @@ impl Game<'_> {
                 );
             }
         }
+        None
     }
     /// The open lectern screen follows its block entity (`LecternScreen`'s
     /// menu listener): the page, and closing once the book is gone or the

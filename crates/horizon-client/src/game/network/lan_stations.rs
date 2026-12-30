@@ -12,7 +12,7 @@ use super::{
 use horizon_client::{
     containers::BlockEntity,
     items::ItemStack,
-    menu::{AnvilCraft, Kind, Menu},
+    menu::{AnvilCraft, Input, Kind, Menu},
     sound_engine::BLOCKS,
 };
 use horizon_core::random::RandomSource;
@@ -550,6 +550,33 @@ impl Game<'_> {
         }
     }
 
+    /// A listener can close the menu, reopen another with the same window
+    /// id, or move the reader away. Never apply the old button to that menu.
+    fn lan_allow_lectern_take(&mut self, conn: u32, window: i32, key: (i32, i32, i32)) -> bool {
+        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+            return false;
+        };
+        if !matches!(guest.game_mode, 0 | 1) || !self.lan_lectern_valid(guest, key) {
+            return false;
+        }
+        let generation = guest.menu_generation;
+        self.as_guest_here(conn, |game| game.approve_lectern_take(key))
+            .flatten()
+            .is_some_and(|approved| self.same_lectern_book(key, approved))
+            && self.lan.as_ref().is_some_and(|host| {
+                host.hub.guest(conn).is_some_and(|g| {
+                    g.menu_generation == generation
+                        && matches!(g.game_mode, 0 | 1)
+                        && self.lan_lectern_valid(g, key)
+                }) && host
+                    .play
+                    .get(&conn)
+                    .and_then(|p| p.lectern.as_ref())
+                    .is_some_and(|l| l.window == window && l.key == key)
+            })
+            && !self.quarantine_holds_lectern_book(conn, window)
+    }
+
     /// Runs `op` on the guest's lectern menu (window `window`) with their
     /// inventory, the block entity takes the book and page back, and the
     /// client gets what changed. False when no such window is open.
@@ -557,6 +584,7 @@ impl Game<'_> {
         &mut self,
         conn: u32,
         window: i32,
+        take: bool,
         op: impl FnOnce(&mut Menu, &horizon_client::menu::Env),
     ) -> bool {
         let Some(key) = self
@@ -569,6 +597,13 @@ impl Game<'_> {
         else {
             return false;
         };
+        if take
+            && mod_api::__private::listened(mod_api::HookId::PlayerTakeLecternBookPre)
+            && !self.lan_allow_lectern_take(conn, window, key)
+        {
+            self.lan_send_lectern(conn, true);
+            return true;
+        }
         let guest = self
             .lan
             .as_ref()
@@ -591,7 +626,11 @@ impl Game<'_> {
                 menu.may_build = may_build;
                 op(menu, env);
             });
-            self.lectern_menu_done(key, &menu);
+            if let Some(book) = self.lectern_menu_done(key, &menu)
+                && mod_api::__private::listened(mod_api::HookId::PlayerTakeLecternBook)
+            {
+                self.as_guest_here(conn, |game| game.lectern_book_taken(key, &book));
+            }
         }
         self.lan_send_lectern(conn, true);
         true
@@ -622,9 +661,13 @@ impl Game<'_> {
         };
         // Quarantine keeps a held book on the lectern: the click only corrects the client.
         let held = self.quarantine_holds_lectern_book(conn, p.container);
-        let handled = self.lan_lectern_op(conn, p.container, |menu, env| {
+        // The lectern's only slot also accepts ordinary container clicks.
+        // A swap, throw or pickup can remove the book without pressing Take.
+        let action = input(p.input);
+        let take = !held && p.slot == 0 && !matches!(action, Input::Clone | Input::QuickCraft);
+        let handled = self.lan_lectern_op(conn, p.container, take, |menu, env| {
             if !held {
-                let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
+                let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), action);
             }
         });
         if handled {
@@ -1091,7 +1134,7 @@ impl Game<'_> {
         }
         // LecternMenu's page buttons and Take Book (3), which quarantine refuses for a held book.
         let held = id == 3 && self.quarantine_holds_lectern_book(conn, window);
-        if self.lan_lectern_op(conn, window, |menu, env| {
+        if self.lan_lectern_op(conn, window, id == 3 && !held, |menu, env| {
             if !held {
                 menu.button(env, id);
             }

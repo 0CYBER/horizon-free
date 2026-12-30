@@ -1,4 +1,8 @@
 # Prepared-resource lectern tests.
 # PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::books::lectern_tests::a_library_can_refuse_a_guest_take_and_hears_only_the_successful_removal lib daily resources
+horizon-client game::books::lectern_tests::a_library_can_refuse_lectern_slot_clicks lib daily resources
+horizon-client game::books::lectern_tests::a_listener_replacing_the_book_does_not_hand_out_either_copy lib daily resources
+horizon-client game::books::lectern_tests::a_replacement_during_guest_turn_restoration_stays_on_the_lectern lib daily resources
 horizon-client game::books::lectern_tests::placing_a_book_clears_powered_and_the_bulb_below lib daily resources
 horizon-client game::native_client_session::tests::lectern_read_follows_the_tracked_block_entity lib daily resources

@@ -1,0 +1,2 @@
+ids = ["hook:player_take_lectern_book_pre", "type:PlayerTakeLecternBookPreEvent"]
+why = "A library mod can let readers turn the pages of a protected book while refusing Take Book. The existing player_take_lectern_book notice is too late to prevent removal."
