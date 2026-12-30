@@ -173,6 +173,8 @@ pub enum Hello {
     Relayed(u64),
     /// A guest with the invite code.
     Code(u64),
+    /// No Horizon stream: its first bytes, a Minecraft: Java Edition player's or a stranger's.
+    Other([u8; 12]),
 }
 pub fn read_hello(stream: &mut TcpStream) -> io::Result<Hello> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -182,10 +184,7 @@ pub fn read_hello(stream: &mut TcpStream) -> io::Result<Hello> {
     match &theirs[..4] {
         m if m == MAGIC => Ok(Hello::Relayed(session)),
         m if m == CODE_MAGIC => Ok(Hello::Code(session)),
-        _ => Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "not a Horizon stream",
-        )),
+        _ => Ok(Hello::Other(theirs)),
     }
 }
 /// The guest's side of a code session's opening: send the hello, wait for

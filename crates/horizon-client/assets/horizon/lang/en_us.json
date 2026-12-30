@@ -714,6 +714,8 @@
   "horizon.friends.no_answer": "The world isn't answering, so it can't be shared yet. Go back and open this screen again.",
   "horizon.friends.new_code": "New Code",
   "horizon.friends.kick": "Kick",
+  "horizon.friends.copy_java": "Copy Java Address",
+  "horizon.friends.java_hint": "Without Horizon: paste the Java address in Minecraft's Multiplayer, Direct Connection.",
   "horizon.friends.finding_route": "Finding how friends can reach you…",
   "horizon.osk.caps": "CAPS",
   "horizon.osk.shift": "Shift",

@@ -86,6 +86,14 @@ fn symbol(c: char) -> Option<u8> {
         .map(|i| i as u8)
 }
 
+/// A new key for the address Minecraft: Java Edition players use
+/// ([`Host::java_address`](crate::Host::java_address)): as long as a code's secret, and never one,
+/// since the game sends it unencrypted.
+pub fn java_key() -> std::io::Result<String> {
+    let mut key = [0u8; SECRET];
+    crate::fill_random(&mut key)?;
+    Ok(encode32(&key))
+}
 fn encode32(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 8 / 5 + 1);
     let (mut acc, mut bits) = (0u32, 0u32);

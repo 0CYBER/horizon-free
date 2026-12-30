@@ -125,6 +125,28 @@ pub fn set_tcp_keepalive(stream: &TcpStream) -> io::Result<()> {
     sock.set_tcp_keepalive(&keepalive)
 }
 
+/// Carry a player's own connection to the integrated server as it is, until either side ends;
+/// then both are closed.
+pub fn splice(player: TcpStream, server: TcpStream) -> io::Result<()> {
+    for s in [&player, &server] {
+        s.set_read_timeout(None)?;
+        let _ = s.set_nodelay(true);
+        let _ = set_tcp_keepalive(s);
+    }
+    let copy = |mut from: TcpStream, mut to: TcpStream| {
+        let _ = io::copy(&mut from, &mut to);
+        let _ = from.shutdown(Shutdown::Both);
+        let _ = to.shutdown(Shutdown::Both);
+    };
+    let (player_in, server_out) = (player.try_clone()?, server.try_clone()?);
+    let inbound = std::thread::Builder::new()
+        .name("horizon-friends-in".into())
+        .spawn(move || copy(player_in, server_out))?;
+    copy(server, player);
+    let _ = inbound.join();
+    Ok(())
+}
+
 /// Carry one connection both ways between a plain stream (the game's) and a
 /// protected one, until either side ends; then both are closed.
 pub fn pump(

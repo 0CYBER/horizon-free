@@ -10,14 +10,14 @@ use crate::{
     Code, PathMode,
     crypto::{self, Role},
     direct,
-    invite::{Invite, RelayRef},
+    invite::{Invite, RelayRef, java_key},
     reach::{self, Reach, Verdict},
     resolve_relay, session,
     wire::{self, FromRelay, ToRelay},
 };
 use std::{
     collections::HashMap,
-    io::{self, BufReader},
+    io::{self, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
@@ -64,6 +64,12 @@ const MAX_HANDSHAKES_PER_IP: usize = 3;
 /// The most an inbound stream's opening (hello, key exchange, confirmation)
 /// may take, however slowly its bytes come.
 const HANDSHAKE: Duration = Duration::from_secs(10);
+/// The longest first packet read from a Minecraft: Java Edition player: a handshake is an
+/// address of at most 1024 characters and a few numbers.
+const MAX_JAVA_HANDSHAKE: usize = 2048;
+
+/// Reads the connection id (`_id`) in the address of a Minecraft handshake packet.
+pub type JavaId = fn(&[u8]) -> Option<String>;
 
 #[derive(Clone)]
 pub struct HostConfig {
@@ -227,6 +233,10 @@ struct Shared {
     /// How many codes [`Host::renew`] has ended. Changed only under the `invite` lock, so what
     /// checks it there acts wholly before or wholly after a new code.
     generation: AtomicU32,
+    /// None: friends with the official game aren't offered an address.
+    java_id: Option<JavaId>,
+    /// [`Host::java_address`]: the key and where. The key changes only under the `invite` lock.
+    java: Mutex<Option<(String, SocketAddr)>>,
 }
 impl Shared {
     fn emit(&self, e: HostEvent) {
@@ -286,6 +296,14 @@ impl Host {
     /// Start sharing in the background: the code arrives as an event once
     /// the host knows its addresses (a few seconds).
     pub fn start(config: HostConfig) -> io::Result<Self> {
+        Self::launch(config, None)
+    }
+    /// [`Self::start`], with an address for friends who have the official game
+    /// ([`Self::java_address`]). For a server that checks their accounts: nothing else does.
+    pub fn start_with_java(config: HostConfig, java_id: JavaId) -> io::Result<Self> {
+        Self::launch(config, Some(java_id))
+    }
+    fn launch(config: HostConfig, java_id: Option<JavaId>) -> io::Result<Self> {
         let (tx, events) = channel();
         let (listeners, port) = direct::listen(config.port).or_else(|_| direct::listen(0))?;
         let shared = Arc::new(Shared {
@@ -305,6 +323,8 @@ impl Host {
             guesses: Mutex::new(Guesses::default()),
             reach: Mutex::new(None),
             generation: AtomicU32::new(0),
+            java_id,
+            java: Mutex::new(None),
         });
         let mut threads = Vec::new();
         let s = shared.clone();
@@ -344,6 +364,14 @@ impl Host {
     pub fn sessions(&self) -> usize {
         self.shared.sessions.load(Ordering::Relaxed)
     }
+    /// The server address friends with the official Minecraft: Java Edition type:
+    /// `<key>@<address>`. The game sends the key with its handshake, and only a player with it is
+    /// let through to the integrated server. None while the host is finding its addresses, when
+    /// friends join through the relay only, or without [`Self::start_with_java`].
+    pub fn java_address(&self) -> Option<String> {
+        let java = self.shared.java.lock().unwrap();
+        java.as_ref().map(|(key, at)| format!("{key}@{at}"))
+    }
     /// A new code with a new secret, for one that went further than it should: the old one
     /// opens nothing any more (nor does the relay's short code), guests already in play on.
     /// Nothing before the first code.
@@ -353,7 +381,15 @@ impl Host {
         let Some(old) = invite.as_mut() else {
             return Ok(());
         };
-        *old = Invite::new(old.port, old.endpoints.clone(), None)?;
+        // Both or neither.
+        let (new, key) = (
+            Invite::new(old.port, old.endpoints.clone(), None)?,
+            java_key()?,
+        );
+        *old = new;
+        if let Some(java) = shared.java.lock().unwrap().as_mut() {
+            java.0 = key;
+        }
         shared.generation.fetch_add(1, Ordering::Relaxed);
         shared.wrong.store(0, Ordering::Relaxed);
         shared.publish(old, None);
@@ -421,6 +457,12 @@ fn share(shared: Arc<Shared>, port: u16) {
             reach.summary()
         };
         s.verdict = Some(reach.verdict());
+    }
+    if shared.java_id.is_some()
+        && config.path != PathMode::RelayOnly
+        && let (Some(at), Ok(key)) = (reach.single_endpoint(), java_key())
+    {
+        *shared.java.lock().unwrap() = Some((key, at));
     }
     *shared.invite.lock().unwrap() = Some(invite);
     *shared.reach.lock().unwrap() = Some(reach);
@@ -509,6 +551,9 @@ fn route_inbound(listeners: Vec<TcpListener>, shared: Arc<Shared>) {
                         }
                         Ok(direct::Hello::Code(session)) => {
                             serve_code(&shared, s, session, deadline, slot)
+                        }
+                        Ok(direct::Hello::Other(first)) => {
+                            serve_java(&shared, s, first, deadline, slot)
                         }
                         Err(_) => {}
                     }
@@ -599,16 +644,80 @@ fn serve_code(
     }
 }
 
-/// Count a guest who has the code of `generation`; false when it has ended since, or the world
-/// is full. A code that ends later leaves them in.
-fn admit(shared: &Shared, generation: u32) -> bool {
+/// A Minecraft: Java Edition player at the direct port. The handshake that opens every connection
+/// (the server list's too) carries the address they typed, and in it the key
+/// ([`Host::java_address`]): with it they go on to the integrated server, which checks their
+/// account and encrypts as for anyone on the LAN. Without it the connection closes unanswered.
+fn serve_java(
+    shared: &Arc<Shared>,
+    mut s: TcpStream,
+    first: [u8; 12],
+    deadline: crate::Deadline,
+    slot: Handshake,
+) {
+    let Some(java_id) = shared.java_id else {
+        return;
+    };
+    let handshake = read_java_handshake(&mut s, first);
+    drop(deadline);
+    drop(slot);
+    let Ok((handshake, packet)) = handshake else {
+        return;
+    };
+    let Some(id) = java_id(&handshake[packet..]) else {
+        return;
+    };
+    let known = || matches!(&*shared.java.lock().unwrap(), Some((key, _)) if *key == id);
+    if !admit(shared, known) {
+        return;
+    }
+    if let Some(mut server) = enter(shared, &s)
+        && server.write_all(&handshake).is_ok()
+    {
+        let _ = crate::splice(s, server);
+    }
+    shared.sessions.fetch_sub(1, Ordering::Relaxed);
+}
+
+/// The first packet with its length before it, as it came, and where the packet starts.
+fn read_java_handshake(s: &mut TcpStream, first: [u8; 12]) -> io::Result<(Vec<u8>, usize)> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    // Varint21FrameDecoder: a VarInt of at most three bytes.
+    let last = first[..3].iter().position(|b| b & 0x80 == 0);
+    let packet = last.ok_or_else(invalid)? + 1;
+    let length = first[..packet]
+        .iter()
+        .rev()
+        .fold(0, |n, b| (n << 7) | usize::from(b & 0x7f));
+    let end = packet + length;
+    // One with a key is longer than `first`.
+    if end < first.len() || length > MAX_JAVA_HANDSHAKE {
+        return Err(invalid());
+    }
+    let mut bytes = first.to_vec();
+    bytes.resize(end, 0);
+    s.read_exact(&mut bytes[first.len()..])?;
+    Ok((bytes, packet))
+}
+
+/// Count a guest whose code or key is still `current`, checked as [`Host::renew`] can't change
+/// it; false when it has ended, or the world is full. One that ends later leaves them in.
+fn admit(shared: &Shared, current: impl FnOnce() -> bool) -> bool {
     let _invite = shared.invite.lock().unwrap();
-    let free =
-        shared.generation() == generation && shared.sessions.load(Ordering::Relaxed) < MAX_SESSIONS;
+    let free = current() && shared.sessions.load(Ordering::Relaxed) < MAX_SESSIONS;
     if free {
         shared.sessions.fetch_add(1, Ordering::Relaxed);
     }
     free
+}
+
+/// The connection to the integrated server of a guest [`admit`]ted; or `guest` is closed.
+fn enter(shared: &Shared, guest: &TcpStream) -> Option<TcpStream> {
+    let server = TcpStream::connect_timeout(&shared.config.lan, Duration::from_secs(5)).ok();
+    if server.is_none() {
+        let _ = guest.shutdown(Shutdown::Both);
+    }
+    server
 }
 
 /// Connect a settled session to the integrated server and carry it.
@@ -619,12 +728,11 @@ fn carry(
     (r, w): session::Secure,
     direct: bool,
 ) {
-    if !admit(shared, generation) {
+    if !admit(shared, || shared.generation() == generation) {
         let _ = r.get_ref().shutdown(Shutdown::Both);
         return;
     }
-    let Ok(server) = TcpStream::connect_timeout(&shared.config.lan, Duration::from_secs(5)) else {
-        let _ = r.get_ref().shutdown(Shutdown::Both);
+    let Some(server) = enter(shared, r.get_ref()) else {
         shared.sessions.fetch_sub(1, Ordering::Relaxed);
         return;
     };
@@ -976,17 +1084,18 @@ mod tests {
         let shared = quiet_shared();
         *shared.invite.lock().unwrap() = Some(Invite::new(1, Vec::new(), None).unwrap());
         let before = shared.generation();
-        assert!(admit(&shared, before));
+        let under = |generation| admit(&shared, || shared.generation() == generation);
+        assert!(under(before));
         let host = Host {
             shared: shared.clone(),
             events: channel().1,
             threads: Vec::new(),
         };
         host.renew().unwrap();
-        assert!(!admit(&shared, before));
+        assert!(!under(before));
         assert!(!shared.publish_short(before, Code::new("7").unwrap()));
         assert_eq!(host.state().short, None);
-        assert!(admit(&shared, shared.generation()));
+        assert!(under(shared.generation()));
         assert_eq!(host.sessions(), 2, "who was in stays");
     }
 
@@ -1018,6 +1127,8 @@ mod tests {
             guesses: Mutex::new(Guesses::default()),
             reach: Mutex::new(None),
             generation: AtomicU32::new(0),
+            java_id: None,
+            java: Mutex::new(None),
         })
     }
 

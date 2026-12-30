@@ -43,6 +43,10 @@ pub struct FriendsView {
     pub notice: Option<String>,
     /// The code was just copied.
     pub copied: bool,
+    /// There is an address for friends with the official Minecraft: Java Edition.
+    pub java: bool,
+    /// It was just copied.
+    pub copied_java: bool,
     /// Who each of the guests is.
     pub guest_ids: Vec<u128>,
     /// None: the world didn't say what friends may do, so it isn't shared.
@@ -77,6 +81,8 @@ pub enum Action {
     /// A new code: the old one ends.
     Renew,
     Kick(u128),
+    /// The address for friends with the official game.
+    CopyJava,
     /// Open the troubleshooting page.
     Help,
     Done,
@@ -240,44 +246,69 @@ fn page_with(
             page.frame = Some([left, top, width, y - top]);
             y += 4.0;
         }
-        let third = ((width - 8.0) / 3.0).floor();
-        page.buttons.push(Button {
-            x: left,
-            y,
-            w: third,
-            label: if view.copied {
+        let half = ((width - 8.0) / 2.0).floor();
+        let copy = |done: bool, key, english| {
+            if done {
                 tr("horizon.friends.copied", "Copied")
             } else {
-                tr("horizon.friends.copy_code", "Copy Code")
-            },
-            action: Action::Copy,
-            active: view.code.is_some(),
-        });
-        page.buttons.push(Button {
-            x: left + third + 4.0,
-            y,
-            w: third,
-            label: tr("horizon.friends.new_code", "New Code"),
-            action: Action::Renew,
-            active: view.code.is_some(),
-        });
-        page.buttons.push(Button {
-            x: left + width - third,
-            y,
-            w: third,
-            label: tr("horizon.friends.stop_sharing", "Stop Sharing"),
-            action: Action::Stop,
-            active: true,
-        });
+                tr(key, english)
+            }
+        };
+        let ready = view.code.is_some();
+        let java = (
+            copy(
+                view.copied_java,
+                "horizon.friends.copy_java",
+                "Copy Java Address",
+            ),
+            Action::CopyJava,
+            view.java,
+        );
+        let buttons = [
+            (
+                copy(view.copied, "horizon.friends.copy_code", "Copy Code"),
+                Action::Copy,
+                ready,
+            ),
+            java,
+            (
+                tr("horizon.friends.new_code", "New Code"),
+                Action::Renew,
+                ready,
+            ),
+            (
+                tr("horizon.friends.stop_sharing", "Stop Sharing"),
+                Action::Stop,
+                true,
+            ),
+        ];
+        for (i, (label, action, active)) in buttons.into_iter().enumerate() {
+            page.buttons.push(Button {
+                x: left + (i % 2) as f32 * (width - half),
+                y: y + (i / 2) as f32 * 24.0,
+                w: half,
+                label,
+                action,
+                active,
+            });
+        }
+        y += 24.0;
         y += 26.0;
         if view.guests.is_empty() {
             let none = tr("horizon.friends.none_yet", "No friends here yet.");
             add(&mut page.lines, &none, grey(), &mut y);
             fits = y <= bottom;
-            // Where friends paste the code, while it fits above the footer.
-            let hint = hint();
-            if y + 10.0 * wrap(&hint, width, atlas).len() as f32 <= bottom {
-                add(&mut page.lines, &hint, grey(), &mut y);
+            // Where friends paste each, while it fits above the footer.
+            let java = view.java.then(|| {
+                tr(
+                    "horizon.friends.java_hint",
+                    "Without Horizon: paste the Java address in Minecraft's Multiplayer, Direct Connection.",
+                )
+            });
+            for hint in java.into_iter().chain([hint()]) {
+                if y + 10.0 * wrap(&hint, width, atlas).len() as f32 <= bottom {
+                    add(&mut page.lines, &hint, grey(), &mut y);
+                }
             }
         } else {
             let here = tr("horizon.friends.here_now", "Here now: %s").replacen(
@@ -573,11 +604,13 @@ mod tests {
             code: Some("0B33K-Q405Q-1Z5CV-X6NHY-R12N0-VK8T1-60N00-RA134-952PE-1HA08-910P0-K5M01-ST1NB-JDTB6-K4W1P-0".into()),
             status: "For friends on the internet: turn on UPnP on your router, or forward TCP port 25580 to this computer. This computer's address: 10.0.0.2.".into(),
             help: Some("https://example.invalid/help".into()),
+            java: true,
             ..sharing
         };
         let buttons = layout(&atlas, size, &with_code).1;
         for action in [
             Action::Copy,
+            Action::CopyJava,
             Action::Renew,
             Action::Stop,
             Action::Help,

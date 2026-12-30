@@ -30,7 +30,7 @@ pub(super) struct Sharing {
     /// Wrong codes tried so far.
     wrong: u32,
     notice: Option<String>,
-    copied: Option<Instant>,
+    copied: Option<(Action, Instant)>,
     /// The next code goes to the clipboard: it was asked for on the screen.
     copy_next: bool,
     /// The relay may still add its short code to the code.
@@ -70,6 +70,14 @@ fn stun_servers() -> Vec<String> {
 
 fn env_flag(name: &str, default: bool) -> bool {
     std::env::var(name).map_or(default, |v| v != "0")
+}
+
+/// The `_id` of the address in the handshake packet the official game opens a connection with.
+fn java_id(packet: &[u8]) -> Option<String> {
+    use horizon_protocol::packets::handshake;
+    let (&id, payload) = packet.split_first()?;
+    let intention = handshake::decode_intention(i32::from(id), payload, 1024).ok()?;
+    handshake::connection_id(&intention.host)
 }
 
 /// Whether a world with `guest_commands` and a mode it may `force` needs new settings for friends
@@ -191,6 +199,19 @@ impl Game<'_> {
         }
     }
 
+    /// Whether the world's server checks its players' accounts: an offline one takes any name, and
+    /// doesn't encrypt the official game's connection.
+    fn friends_accounts_checked(&self) -> bool {
+        let checked = |g: &Game<'_>| {
+            let lan = g.lan.as_ref();
+            lan.is_some_and(|lan| lan.hub.lan.shared.config.online.is_some())
+        };
+        match &self.integrated {
+            Some(server) => server.call(move |g| checked(g)).unwrap_or(false),
+            None => checked(self),
+        }
+    }
+
     /// Send a friend away, as `/kick` does.
     fn friends_kick(&mut self, id: u128) {
         let kick = move |g: &mut Game<'_>| {
@@ -246,7 +267,7 @@ impl Game<'_> {
         let port = self.lan_port().ok_or("the world isn't open to LAN")?;
         let relay = horizon_client::net::friends_relay_setting();
         let has_relay = relay.is_some();
-        let host = match Host::start(HostConfig {
+        let config = HostConfig {
             lan: std::net::SocketAddr::from(([127, 0, 0, 1], port)),
             protocol: PROTOCOL_VERSION,
             game: GAME_VERSION.to_owned(),
@@ -263,7 +284,13 @@ impl Game<'_> {
                 // Both ends on one machine (tests).
                 loopback: env_flag("HORIZON_FRIENDS_LOOPBACK", false),
             },
-        }) {
+        };
+        let started = if self.friends_accounts_checked() {
+            Host::start_with_java(config, java_id)
+        } else {
+            Host::start(config)
+        };
+        let host = match started {
             Ok(h) => h,
             Err(e) => {
                 if opened_lan {
@@ -359,7 +386,7 @@ impl Game<'_> {
             self.system_message(Text::literal(text));
         }
         if copy {
-            self.friends_copy();
+            self.friends_copy(Action::Copy);
             self.system_message(Text::literal(lang::get_or(
                 "horizon.friends.code_copied",
                 "Your invite code is copied: paste it to your friends.",
@@ -372,14 +399,19 @@ impl Game<'_> {
         }
     }
 
-    pub(super) fn friends_copy(&mut self) {
-        let Some(code) = self.friends.as_ref().and_then(|s| s.code.clone()) else {
+    /// Copy the code, or the address for the official game ([`Action::CopyJava`]).
+    pub(super) fn friends_copy(&mut self, what: Action) {
+        let text = self.friends.as_ref().and_then(|s| match what {
+            Action::CopyJava => s.host.java_address(),
+            _ => s.code.clone(),
+        });
+        let Some(text) = text else {
             return;
         };
         use horizon_client::clipboard::Clipboard;
-        self.clipboard.set(&code);
+        self.clipboard.set(&text);
         if let Some(s) = self.friends.as_mut() {
-            s.copied = Some(Instant::now());
+            s.copied = Some((what, Instant::now()));
         }
     }
 
@@ -450,7 +482,7 @@ impl Game<'_> {
                     ));
                 }
             }
-            Action::Copy => self.friends_copy(),
+            Action::Copy | Action::CopyJava => self.friends_copy(action),
             Action::Renew => {
                 if let Some(sharing) = self.friends.as_mut() {
                     match sharing.host.renew() {
@@ -505,6 +537,10 @@ impl Game<'_> {
         // Through the relay only, the code opens nothing before the relay answers.
         let usable = !s.host.relay_only() || state.short.is_some();
         let code = s.code.clone().filter(|_| usable);
+        let copied = s
+            .copied
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
+            .map(|(what, _)| what);
         let (guest_ids, guests) = self.friends_guests().into_iter().unzip();
         FriendsView {
             shown,
@@ -517,9 +553,9 @@ impl Game<'_> {
             guest_ids,
             setup: self.friends_setup,
             notice: s.notice.clone(),
-            copied: s
-                .copied
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(2)),
+            copied: copied == Some(Action::Copy),
+            java: s.host.java_address().is_some(),
+            copied_java: copied == Some(Action::CopyJava),
         }
     }
 
@@ -564,6 +600,7 @@ impl Game<'_> {
                 Ok(Some(json!({
                     "sharing": view.sharing,
                     "code": view.code,
+                    "java": self.friends.as_ref().and_then(|s| s.host.java_address()),
                     "short": state.as_ref().and_then(|s| s.short.as_ref().map(ToString::to_string)),
                     "summary": state.as_ref().map_or_else(String::new, summary),
                     "reachable": view.reachable,
@@ -583,6 +620,22 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// What 26.4.1 sends after typing `K7@10.0.0.2:25580` (`ServerConnectionDetails`).
+    #[test]
+    fn the_key_is_read_from_the_official_games_handshake() {
+        let host = b"10.0.0.2?_id=K7&_o=10.0.0.2%3A25580";
+        let packet = |host: &[u8]| {
+            let mut packet = vec![0, 0x89, 0x06, host.len() as u8];
+            packet.extend(host);
+            packet.extend([0x63, 0xec, 2]);
+            packet
+        };
+        assert_eq!(super::java_id(&packet(host)).as_deref(), Some("K7"));
+        assert_eq!(super::java_id(&packet(b"10.0.0.2")), None);
+        assert_eq!(super::java_id(&[]), None);
+        assert_eq!(super::java_id(&[0xfe, 1, 0xfa]), None);
+    }
+
     #[test]
     fn only_a_remote_session_without_sharing_or_an_integrated_server_hides_friends() {
         for (remote, integrated, visible) in [
