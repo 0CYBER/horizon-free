@@ -366,10 +366,7 @@ impl Game<'_> {
             // found again by id. Vanilla's `take` skips a removed item, but
             // the cube still swallows a copy of the stack it read first.
             if let Some((j, emptied)) = split_one(&mut self.dropped, taken_item.id) {
-                self.add_pickup(
-                    super::pickups::Taken::Item(Box::new(taken_item)),
-                    super::pickups::Collector::Mob(id),
-                );
+                horizon_gameplay::mob_level::MobLevel::take(self, id, 1, taken_item);
                 if emptied {
                     self.remove_dropped(j);
                 }

@@ -128,7 +128,7 @@ pub fn tick_allays<L: AllayLevel + ?Sized>(l: &mut L) {
                 .as_mut()
                 .unwrap()
                 .add(e.stack.clone(), max);
-            l.take(id, item);
+            l.take(id, take, item);
             let e = &mut l.parts().dropped[j];
             e.stack.count -= take;
             if e.stack.count == 0 {

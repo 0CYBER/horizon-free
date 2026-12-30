@@ -313,10 +313,12 @@ pub fn piglin_pickups<L: PiglinLevel + ?Sized>(l: &mut L) {
         // Nuggets come whole, anything else one at a time.
         let (taken_item, id) = (e.clone(), p.mobs[i].id);
         let item = e.stack.item.clone();
-        l.take(id, taken_item.clone());
+        let nuggets = &*item == "minecraft:gold_nugget";
+        let amount = if nuggets { e.stack.count } else { 1 };
+        l.take(id, amount, taken_item.clone());
         // LivingEntity.onItemPickup, before PiglinAi.pickUpItem splits the stack.
         l.on_item_pickup(i, &taken_item);
-        let stack = if &*item == "minecraft:gold_nugget" {
+        let stack = if nuggets {
             l.discard_item(j).stack
         } else {
             let e = &mut l.parts().dropped[j];

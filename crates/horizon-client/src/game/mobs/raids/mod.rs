@@ -1146,10 +1146,7 @@ impl Game<'_> {
         }
         for (i, mob) in collectors {
             let item = self.dropped[i].clone();
-            self.add_pickup(
-                super::pickups::Taken::Item(Box::new(item)),
-                super::pickups::Collector::Mob(mob),
-            );
+            horizon_gameplay::mob_level::MobLevel::take(self, mob, item.stack.count, item);
         }
         taken.sort_unstable();
         for i in taken.into_iter().rev() {

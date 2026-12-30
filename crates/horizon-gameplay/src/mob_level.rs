@@ -104,7 +104,7 @@ pub trait MobLevel {
     /// `LivingEntity.onItemPickup`: the thrower's advancement trigger.
     fn on_item_pickup(&mut self, mob: usize, item: &ItemEntity);
     /// `LivingEntity.take`: the pickup animation toward the mob `collector`.
-    fn take(&mut self, collector: u32, item: ItemEntity);
+    fn take(&mut self, collector: u32, amount: u32, item: ItemEntity);
     /// `Entity.discard` of item entity `index`: it leaves the level.
     fn discard_item(&mut self, index: usize) -> ItemEntity;
     /// `LivingEntity.onEquipItem`'s game event for the mob `id`: EQUIP, or UNEQUIP.

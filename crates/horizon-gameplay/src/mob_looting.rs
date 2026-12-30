@@ -85,7 +85,7 @@ pub fn tick_mob_looting<L: MobLevel + ?Sized>(l: &mut L) {
             let p = l.parts();
             let before = p.dropped[j].clone();
             let id = p.mobs[i].id;
-            l.take(id, before.clone());
+            l.take(id, taken, before.clone());
             l.on_item_pickup(i, &before);
             let e = &mut l.parts().dropped[j];
             e.stack.count -= taken;

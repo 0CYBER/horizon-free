@@ -112,7 +112,7 @@ pub fn tick_dolphins<L: MobLevel + ?Sized>(l: &mut L) {
                 set_item_stack(m, Slot::MainHand.index(), before.stack.clone());
                 set_drop_chance(m, Slot::MainHand.index(), 2.0);
                 let id = m.id;
-                l.take(id, before);
+                l.take(id, before.stack.count, before);
                 l.discard_item(j);
             }
         }
@@ -191,7 +191,7 @@ pub fn fox_pick_up<L: MobLevel + ?Sized>(l: &mut L, fox_index: usize, item_index
     set_drop_chance(m, Slot::MainHand.index(), 2.0);
     fox::took_item(m);
     let id = m.id;
-    // `take(entity, count)` and `entity.discard()`.
-    l.take(id, before);
+    // Fox.pickUpItem reads the count after splitting off the remainder and the held item.
+    l.take(id, 0, before);
     l.discard_item(item_index);
 }

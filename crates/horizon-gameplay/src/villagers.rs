@@ -438,9 +438,10 @@ pub fn villager_pickups<L: VillagerLevel + ?Sized>(l: &mut L) {
             }
             let before = l.dropped()[j].clone();
             let rest = villager::ext_mut(&mut l.parts().mobs[i]).add_item(stack, max);
-            if rest.as_ref().is_none_or(|r| r.count < before.stack.count) {
+            let remaining = rest.as_ref().map_or(0, |r| r.count);
+            if remaining < before.stack.count {
                 let id = l.mobs()[i].id;
-                l.take(id, before);
+                l.take(id, before.stack.count - remaining, before);
             }
             match rest {
                 None => {
