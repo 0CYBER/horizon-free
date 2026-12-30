@@ -218,6 +218,71 @@ fn block_broadcast_keeps_viewed_level_wrapping_separate() {
     );
 }
 
+/// Consecutive sections can share a column, but a different z at the same x
+/// interrupts the run. The next broadcast must see the current guest rows.
+#[test]
+fn section_packets_follow_the_current_column_holders() {
+    use horizon_world::registry::BlockStateId;
+    let (mut hub, _first) = hub_with_a_guest();
+    let _second = add_broadcast_test_guest(&mut hub, 2);
+    hub.guests
+        .update(0, |g| g.sent_chunks.extend([(0, 0), (0, 1)]));
+    hub.guests.update(1, |g| {
+        g.placed = false;
+        g.held = true;
+        g.sent_chunks.insert((0, 0));
+    });
+    let mut world = World::new(BlockStateId(0), 0);
+    let positions = [(1, 16, 2), (1, 32, 2), (1, 32, 18), (1, 48, 2)];
+    let _holding = Holding::start();
+    let mut check = |hub: &mut Hub, recipients: &[&[u32]]| {
+        world.block_log = Some(positions.into_iter().rev().collect());
+        for pos in positions {
+            world.block_packet_states.insert(pos, BlockStateId(7));
+        }
+        hub.broadcast_block_changes(&mut world);
+        for guest in hub.guests.iter() {
+            let bodies = guest.sender.held_bodies();
+            let expected: Vec<_> = positions
+                .iter()
+                .zip(recipients)
+                .filter(|(_, rows)| rows.contains(&guest.conn))
+                .map(|(&(x, y, z), rows)| {
+                    (
+                        C::BlockUpdate(play::BlockUpdate {
+                            pos: [x, y, z],
+                            state: 7,
+                        })
+                        .encode(),
+                        rows.len() > 1,
+                    )
+                })
+                .collect();
+            assert_eq!(bodies.len(), expected.len());
+            for (body, (bytes, shared)) in bodies.iter().zip(expected) {
+                assert_eq!(&body[..], bytes);
+                assert_eq!(matches!(body, Body::Shared(_)), shared);
+            }
+        }
+        flush_all(hub.guests.iter().map(|g| &g.sender));
+    };
+    check(&mut hub, &[&[1, 2], &[1, 2], &[1], &[1, 2]]);
+    hub.guests.update(0, |g| {
+        g.sent_chunks.remove(&(0, 0));
+    });
+    hub.guests
+        .update(1, |g| g.dimension = "minecraft:the_nether".into());
+    let _third = add_broadcast_test_guest(&mut hub, 3);
+    hub.guests.update(2, |g| {
+        g.sent_chunks.insert((0, 0));
+    });
+    check(&mut hub, &[&[3], &[3], &[1], &[3]]);
+    hub.guests.remove(0);
+    hub.guests
+        .update(0, |g| g.dimension = "minecraft:overworld".into());
+    check(&mut hub, &[&[2, 3], &[2, 3], &[], &[2, 3]]);
+}
+
 /// A light update reaches every direct holder with identical wire bytes.
 #[test]
 fn light_broadcast_reaches_direct_holders_once_in_order() {

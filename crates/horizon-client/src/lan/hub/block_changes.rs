@@ -36,30 +36,30 @@ impl Hub {
     fn chunk_holders(
         &self,
         key: (i32, i32),
-    ) -> Vec<(
-        usize,
-        Option<Level>,
-        (i32, i32),
-        &crate::fast_hash::FxHashSet<(i32, i32)>,
-    )> {
+    ) -> impl Iterator<
+        Item = (
+            usize,
+            Option<Level>,
+            (i32, i32),
+            &crate::fast_hash::FxHashSet<(i32, i32)>,
+        ),
+    > {
         let viewed = self.viewed.active();
-        (0..self.guests.len())
-            .filter_map(|i| {
-                let g = &self.guests[i];
-                if self.watches(g) {
-                    let held = self.held_key(g, key);
-                    g.sent_chunks
-                        .contains(&held)
-                        .then_some((i, None, held, &g.sent_chunks))
-                } else if viewed {
-                    self.view_here(g)
-                        .filter(|v| v.sent.contains(&key))
-                        .map(|v| (i, Some(v.level), key, &v.sent))
-                } else {
-                    None
-                }
-            })
-            .collect()
+        (0..self.guests.len()).filter_map(move |i| {
+            let g = &self.guests[i];
+            if self.watches(g) {
+                let held = self.held_key(g, key);
+                g.sent_chunks
+                    .contains(&held)
+                    .then_some((i, None, held, &g.sent_chunks))
+            } else if viewed {
+                self.view_here(g)
+                    .filter(|v| v.sent.contains(&key))
+                    .map(|v| (i, Some(v.level), key, &v.sent))
+            } else {
+                None
+            }
+        })
     }
 
     /// `body`, a play clientbound packet, to each of `holders`.
@@ -96,18 +96,19 @@ impl Hub {
         let mut changes: Vec<_> = log.drain().collect();
         // One entry per column, so the order is the columns'.
         changes.sort_unstable_by_key(|&(column, _)| column);
+        let mut viewers = Vec::new();
         for ((x, z), sections) in changes {
             if let Some(far) = self.far.as_mut() {
                 far.changed(x, z);
             }
-            let viewers: Vec<(usize, Option<Level>)> = self
-                .chunk_holders((x, z))
-                .into_iter()
-                .filter(|(_, _, (x, z), sent)| {
-                    (-1..=1).any(|dz| (-1..=1).any(|dx| !sent.contains(&(x + dx, z + dz))))
-                })
-                .map(|(i, level, ..)| (i, level))
-                .collect();
+            viewers.clear();
+            viewers.extend(
+                self.chunk_holders((x, z))
+                    .filter(|(_, _, (x, z), sent)| {
+                        (-1..=1).any(|dz| (-1..=1).any(|dx| !sent.contains(&(x + dx, z + dz))))
+                    })
+                    .map(|(i, level, ..)| (i, level)),
+            );
             if viewers.is_empty() {
                 continue;
             }
@@ -171,12 +172,14 @@ impl Hub {
                 .collect();
             self.update_retention();
             self.encoder.warm(&columns);
+            let mut holders = Vec::new();
             for &chunk in &columns {
                 let key = (chunk.x, chunk.z);
                 if let Some(far) = self.far.as_mut() {
                     far.changed(key.0, key.1);
                 }
-                let holders = self.holders(key);
+                holders.clear();
+                holders.extend(self.holders(key));
                 if holders.is_empty() {
                     continue;
                 }
@@ -282,11 +285,21 @@ impl Hub {
         } else {
             sections.values().flatten().copied().collect()
         };
+        // Sections stay in (x, y, z) packet order. Consecutive sections of one column
+        // have the same holders: only prediction records change during this loop. Keep
+        // one list for this pass only, and always consult a mod's alias at query time.
+        let mut last_column = None;
+        let mut holders = Vec::new();
         for ((sx, sy, sz), positions) in sections {
             if let Some(far) = self.far.as_mut() {
                 far.changed(sx, sz);
             }
-            let holders = self.holders((sx, sz));
+            let column = (sx, sz);
+            if last_column != Some(column) || self.level_alias.is_some() {
+                holders.clear();
+                holders.extend(self.holders(column));
+                last_column = Some(column);
+            }
             if holders.is_empty() {
                 continue;
             }
@@ -453,11 +466,8 @@ impl Hub {
     }
 
     /// [`Self::chunk_holders`] without the chunks they were sent.
-    fn holders(&self, key: (i32, i32)) -> Vec<(usize, Option<Level>)> {
-        self.chunk_holders(key)
-            .into_iter()
-            .map(|(i, level, ..)| (i, level))
-            .collect()
+    fn holders(&self, key: (i32, i32)) -> impl Iterator<Item = (usize, Option<Level>)> {
+        self.chunk_holders(key).map(|(i, level, ..)| (i, level))
     }
 }
 
