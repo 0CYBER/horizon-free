@@ -214,6 +214,70 @@ fn dimension_transition_draw_distinguishes_login_death_respawn_and_travel() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn loading_does_not_spend_the_arrival_portal_cooldown() {
+    with_client_game(|game| {
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "PortalTest").unwrap();
+        login(game);
+        position(game, 1);
+        // The last movement before the respawn left a portal contact pending.
+        game.client_inside_nether_portal();
+        let mut destination = spawn(NETHER);
+        destination.portal_cooldown = 10;
+        game.handle_packet(Clientbound::Respawn(play::Respawn {
+            spawn: destination,
+            keep: 3,
+        }))
+        .unwrap();
+        position(game, 2);
+        game.audio.capture = Some(Vec::new());
+        let triggers = |game: &Game<'_>| {
+            game.audio
+                .capture
+                .as_ref()
+                .unwrap()
+                .iter()
+                .filter(|s| s.event == "minecraft:block.portal.trigger")
+                .count()
+        };
+        for _ in 0..20 {
+            game.tick_remote_player(true, false).unwrap();
+        }
+        let remote = game.remote.as_mut().unwrap();
+        assert!(!remote.loaded_sent);
+        remote.level_load.finish();
+        remote.loaded_sent = true;
+        game.streaming
+            .insert_remote(&mut game.world, horizon_client::chunk::Chunk::empty(0, 0));
+        let registry = game.pack.assets.registry;
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let portal = registry.default_state("minecraft:nether_portal").unwrap();
+        for x in 0..=2 {
+            game.world.set(x, 64, 0, stone).unwrap();
+        }
+        game.world.set(0, 65, 0, portal).unwrap();
+        game.world.set(0, 66, 0, portal).unwrap();
+        for _ in 0..20 {
+            game.tick_remote_player(true, false).unwrap();
+            assert_eq!(game.screen_fx.portal, 0.0);
+        }
+        assert_eq!(triggers(game), 0);
+
+        game.player.as_mut().unwrap().position.x = 2.5;
+        for _ in 0..10 {
+            game.tick_remote_player(true, false).unwrap();
+        }
+        game.player.as_mut().unwrap().position.x = 0.5;
+        for _ in 0..2 {
+            game.tick_remote_player(true, false).unwrap();
+        }
+        assert_eq!(game.screen_fx.portal, 0.0125);
+        assert_eq!(triggers(game), 1);
+    });
+}
+
 /// A proxy's next server starts its level without the last one's entities being removed, and both
 /// number their entities from 1 (#27992).
 #[test]

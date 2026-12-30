@@ -301,6 +301,7 @@ impl Game<'_> {
             .remote
             .as_ref()
             .is_some_and(|r| r.level_load.is_active());
+        self.tick_player_screen_effects(loading);
         let playing = self.screen == Screen::Playing && !loading && !self.dialog_open();
         let external_server = self.input_is_external_multiplayer();
         let (stick, bypass_square_movement, stick_keys) = if playing {

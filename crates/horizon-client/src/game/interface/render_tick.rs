@@ -749,6 +749,20 @@ impl Game<'_> {
         self.tick_particle_engine();
     }
 
+    /// `LocalPlayer.aiStep`: the loading screen pauses the portal effect and
+    /// cooldown together. A local world's player counts down in handlePortal.
+    pub(super) fn tick_player_screen_effects(&mut self, loading: bool) {
+        if !loading {
+            let inside_portal = self.client_portal_effect();
+            self.screen_fx.tick_portal(inside_portal);
+            if self.remote.is_some() && self.portals.player.cooldown > 0 {
+                self.portals.player.cooldown -= 1;
+            }
+        }
+        let nausea = self.potions.effects.get("nausea").map(nausea_has_effect);
+        self.screen_fx.tick_spinning(nausea);
+    }
+
     /// The screen effects and fog, then what the level spawns around the camera
     /// (`ClientLevel.animateTick`, rain splashes, campfire smoke).
     pub(super) fn tick_particle_spawns(&mut self) {
@@ -760,15 +774,9 @@ impl Game<'_> {
         let mut animate_picks = mod_api::__private::listened(mod_api::HookId::BlockAnimateTick)
             .then(|| Vec::with_capacity(1334));
         if let Some(e) = eye {
-            let inside_portal = self.client_portal_effect();
-            self.screen_fx.tick_portal(inside_portal);
-            // LocalPlayer.aiStep: processPortalCooldown after the transition
-            // effect (a local world's player counts down in handlePortal).
-            if self.remote.is_some() && self.portals.player.cooldown > 0 {
-                self.portals.player.cooldown -= 1;
+            if self.remote.is_none() {
+                self.tick_player_screen_effects(false);
             }
-            let nausea = self.potions.effects.get("nausea").map(nausea_has_effect);
-            self.screen_fx.tick_spinning(nausea);
             // LocalPlayer water vision and AtmosphericFogEnvironment rain fog.
             let in_water = self.camera_fog_type(e) == FogType::Water;
             self.fog.tick(in_water, self.spectator());
