@@ -1,4 +1,8 @@
 {
+  "Approve one required mod (ID@VERSION:SHA256 to install or ID@VERSION:enable to turn on). Repeat for each": "批准一个必需的模组（使用 ID@VERSION:SHA256 安装或使用 ID@VERSION:enable 启用）。每个模组需单独指定一次",
+  "Approve one required mod (ID@VERSION:SHA256 to install or ID@VERSION:enable to turn on). Repeat for each with a single update ID": "批准一个必需的模组（使用 ID@VERSION:SHA256 安装或使用 ID@VERSION:enable 启用）。每个模组需单独指定一次，更新时请指定一个模组 ID",
+  "No additional mods are required. Remove the --approve-dependency options.": "无需其他模组。请移除所有 --approve-dependency 选项。",
+  "Review the required mods and repeat with the listed --approve-dependency options. For update-github, specify one mod ID.": "请检查所需的模组，添加列出的 --approve-dependency 选项后重新运行命令。使用 update-github 时，请指定一个模组 ID。",
   "This build may be older than the one you were playing.": "这个版本可能比你之前玩的版本更旧。",
   "{mod}: CurseForge downloads unavailable": "{mod}：无法从 CurseForge 下载",
   "CurseForge search and downloads are unavailable in the mod browser.": "模组浏览器无法搜索或下载 CurseForge 的内容。",

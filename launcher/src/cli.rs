@@ -642,6 +642,8 @@ enum ModsCmd {
         /// The instance (default: the selected one)
         #[arg(long)]
         instance: Option<String>,
+        #[arg(long, help = tr("Approve one required mod (ID@VERSION:SHA256 to install or ID@VERSION:enable to turn on). Repeat for each"))]
+        approve_dependency: Vec<String>,
         /// Allow native code for this install (remembered; revoke in Settings, Storage)
         #[arg(long)]
         trust_native_code: bool,
@@ -657,6 +659,8 @@ enum ModsCmd {
         /// The instance (default: the selected one)
         #[arg(long)]
         instance: Option<String>,
+        #[arg(long, requires = "id", conflicts_with = "check", help = tr("Approve one required mod (ID@VERSION:SHA256 to install or ID@VERSION:enable to turn on). Repeat for each with a single update ID"))]
+        approve_dependency: Vec<String>,
         /// Allow native code for this install (remembered; revoke in Settings, Storage)
         #[arg(long)]
         trust_native_code: bool,
@@ -3069,6 +3073,7 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
             url,
             mod_id,
             all,
+            approve_dependency,
             trust_native_code,
             ..
         } => {
@@ -3081,11 +3086,13 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 mod_id.as_deref(),
                 all,
                 trust_native_code,
+                &approve_dependency,
             )?;
         }
         ModsCmd::UpdateGithub {
             id,
             check,
+            approve_dependency,
             trust_native_code,
             ..
         } => {
@@ -3100,8 +3107,15 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     None => "No native mod was installed from GitHub: horizon-launcher mods add-github <url>".into(),
                 });
             }
+            let mut failed = Vec::new();
             for o in origins {
-                let latest = github_mods::resolve(&o.follows(), &github_mods::api)?;
+                let latest = match github_mods::resolve(&o.follows(), &github_mods::api) {
+                    Ok(latest) => latest,
+                    Err(error) => {
+                        failed.push(format!("{}: {error}", o.id));
+                        continue;
+                    }
+                };
                 if !github_mods::is_update(&o, &latest) {
                     println!("{} {}: up to date ({}).", o.id, o.version, o.label());
                     continue;
@@ -3114,8 +3128,21 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     )
                 );
                 if !check {
-                    github_native(&home, false, &latest, Some(&o.id), false, trust_native_code)?;
+                    if let Err(error) = github_native(
+                        &home,
+                        false,
+                        &latest,
+                        Some(&o.id),
+                        false,
+                        trust_native_code,
+                        &approve_dependency,
+                    ) {
+                        failed.push(format!("{}: {error}", o.id));
+                    }
                 }
+            }
+            if !failed.is_empty() {
+                return Err(failed.join("\n"));
             }
         }
         ModsCmd::Remove { project, .. }
@@ -4737,6 +4764,23 @@ mod tests {
         assert_eq!(parse_window("Default"), Ok(None));
         assert!(parse_window("0x720").is_err());
         assert!(parse_window("big").is_err());
+    }
+
+    #[test]
+    fn github_update_approvals_apply_to_one_mod_only() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from([&["horizon-launcher", "mods", "update-github"], args].concat())
+        };
+        assert!(parse(&["--approve-dependency", "a@1:enable"]).is_err());
+        assert!(parse(&["zoom", "--check", "--approve-dependency", "a@1:enable"]).is_err());
+        parse(&[
+            "zoom",
+            "--approve-dependency",
+            "a@1:enable",
+            "--approve-dependency",
+            "b@2:enable",
+        ])
+        .unwrap();
     }
 
     #[test]

@@ -12,6 +12,14 @@ installing. Before downloading the package or source, the launcher presents the
 exact resolved source commit link with its warning so you can review that revision.
 GitHub installs are not reviewed by the Horizon registry.
 
+When a mod needs extra registry packages or needs to turn on disabled mods, the CLI stops
+before installing that mod. Review the list and repeat the command with one
+`--approve-dependency ID@VERSION:SHA256` per download and `--approve-dependency ID@VERSION:enable`
+per disabled mod. Copy each option as printed, including any percent escapes in its version.
+Bulk updates continue with other mods and report failures at the end. To approve an update,
+specify the GitHub mod ID. If the plan changes, review it again.
+Native build consent is separate.
+
 ## Choose a source
 
 | URL | Selection |
