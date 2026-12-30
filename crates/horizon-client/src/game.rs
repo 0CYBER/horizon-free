@@ -9178,6 +9178,192 @@ impl Game<'_> {
         self.begin_frame_draws();
         let prepare = spans::guard("prepare");
         let mut pr = spans::laps();
+        self.prepare_frame_resources();
+        if self.integrated_starting.is_some()
+            || (self.pending_entry.is_some() && !self.graphics_api_shown())
+        {
+            return self.render_entry_progress(prepare, &mut pr);
+        }
+        let Some(size) = self
+            .renderer
+            .as_ref()
+            .map(|r| [r.config.width, r.config.height])
+        else {
+            return Ok(false);
+        };
+        self.blur_regions.begin_frame();
+        let (reload_frame, v2_opaque) = self.prepare_reload_overlay(size);
+        if let Some(mut hud) = v2_opaque {
+            self.finish_opaque_overlay_batch(&mut hud);
+            pr.lap("pr_loading");
+            drop(prepare);
+            let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
+            self.hud_throttle.frame_ended(matches!(result, Ok(true)));
+            return result;
+        }
+        if let Some((frame, style, logo)) = &reload_frame
+            && frame.is_opaque(style)
+        {
+            let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
+            frame.draw(&mut hud, &self.gui.atlas, style, logo);
+            pr.lap("pr_loading");
+            drop(prepare);
+            let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
+            self.hud_throttle.frame_ended(matches!(result, Ok(true)));
+            return result;
+        }
+        if let Some((progress, next)) = self.loading_overlay_preview_frame() {
+            let now = Instant::now();
+            let elapsed_ms = match self.loading_overlay_preview.get() {
+                Some(LoadingOverlayPreview::Showing { start, .. }) => {
+                    now.duration_since(start).as_secs_f32() * 1000.0
+                }
+                _ => 0.0,
+            };
+            let finishing = matches!(next, LoadingOverlayPreview::Closing);
+            if finishing {
+                if self.loading_overlay_preview_finished.get().is_none() {
+                    self.loading_overlay_preview_finished.set(Some(now));
+                }
+            } else {
+                self.loading_overlay_preview_finished.set(None);
+            }
+            let finishing_ms = self
+                .loading_overlay_preview_finished
+                .get()
+                .map(|at| now.duration_since(at).as_secs_f32() * 1000.0);
+            let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+            let (style, _) = Self::native_loading_overlay_brand(
+                self.settings.file.bool("darkMojangStudiosBackground"),
+                gui.width,
+                gui.height,
+                mod_api::LoadingOverlayPhase::Preview,
+                progress,
+            );
+            let v2_state = mod_api::ReloadOverlayState::new(
+                mod_api::ReloadOverlayCause::Preview,
+                progress,
+                style,
+            )
+            .with_timing(progress, elapsed_ms, self.frame_ticks * 50.0, finishing_ms);
+            if let Some((mut hud, rep)) = self.try_reload_overlay_v2(size, v2_state, "") {
+                let was_blocked = self.loading_overlay_preview_blocks_input();
+                self.loading_overlay_preview_policy.set(Some(rep));
+                if !was_blocked && rep.block_input {
+                    self.clear_held_inputs_for_overlay();
+                }
+                let keep_alive = finishing_ms.is_some_and(|ms| {
+                    rep.keep_alive && ms < mod_api::MAX_RELOAD_OVERLAY_KEEP_ALIVE_MS as f32
+                });
+                let clear_finished = !keep_alive && finishing;
+                let advance = if keep_alive {
+                    self.loading_overlay_preview.get()
+                } else {
+                    Some(next)
+                };
+                if rep.opaque {
+                    self.finish_opaque_overlay_batch(&mut hud);
+                    pr.lap("pr_loading");
+                    drop(prepare);
+                    let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
+                    self.frame_drawn = matches!(result, Ok(true));
+                    self.hud_throttle.frame_ended(self.frame_drawn);
+                    if self.frame_drawn {
+                        if clear_finished {
+                            self.loading_overlay_preview_finished.set(None);
+                        }
+                        self.loading_overlay_preview.set(advance);
+                    }
+                    return result;
+                }
+                if clear_finished {
+                    self.loading_overlay_preview_finished.set(None);
+                }
+                self.reload_overlay_draw = Some(hud);
+                self.loading_overlay_preview.set(advance);
+            } else {
+                self.loading_overlay_preview_finished.set(None);
+                self.loading_overlay_preview_policy.set(None);
+                let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
+                Self::draw_native_loading_overlay(
+                    &mut hud,
+                    &self.gui.atlas,
+                    "",
+                    progress,
+                    self.settings.file.bool("darkMojangStudiosBackground"),
+                    mod_api::LoadingOverlayPhase::Preview,
+                );
+                pr.lap("pr_loading");
+                drop(prepare);
+                let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
+                self.frame_drawn = matches!(result, Ok(true));
+                self.hud_throttle.frame_ended(self.frame_drawn);
+                if self.frame_drawn {
+                    self.loading_overlay_preview.set(Some(next));
+                }
+                return result;
+            }
+        }
+        pr.lap("pr_setup");
+        if mod_api::__private::listened(mod_api::HookId::RenderFrame)
+            && self.title.is_none()
+            && self.player.is_some()
+            && !self.remote_screen_up()
+            && self
+                .remote
+                .as_ref()
+                .is_none_or(|remote| remote.reconfiguring.is_none())
+            && self.pending_save.is_none()
+        {
+            let mut gui_only = false;
+            self.native_render_frame(&mut gui_only);
+            if gui_only {
+                self.native_camera_frame = None;
+                self.locator_camera = None;
+                self.screen_blur_requested.set(false);
+                // The inventory preview in the HUD below draws the player model,
+                // so this frame's poses are extracted before it, as in the world pass.
+                self.extract_arm_poses();
+                let mut hud = self.prepare_frame_hud(size, reload_frame);
+                hud.dynamic_store = Some(self.dynamic_textures.gpu_store());
+                hud.dynamic_commands = self.dynamic_textures.take_commands();
+                hud.patches.append(&mut self.map_patches);
+                hud.patches.append(self.text_patches.get_mut());
+                pr.lap("pr_hud");
+                drop(prepare);
+                return self.draw_gui_only_frame(hud, consume);
+            }
+        }
+        self.render_scene_with(size, reload_frame, prepare, pr, consume)
+    }
+}
+
+type ReloadOverlayFrame = (
+    horizon_client::level_loading::ReloadFrame,
+    mod_api::LoadingOverlayStyle,
+    LoadingOverlayLogo,
+);
+
+/// The viewed entity's pose, before panorama rotation and projection effects.
+struct SceneView {
+    camera: glam::DVec3,
+    eye: Option<(glam::DVec3, [f32; 2])>,
+    underwater: bool,
+    view_yaw: f32,
+    view_pitch: f32,
+}
+
+struct SceneEnvironment {
+    sky: horizon_client::environment::Sky,
+    biome: u16,
+    water_fog: [f32; 3],
+    rain: f32,
+    thunder: f32,
+    polytone_frame: Option<horizon_client::environment::Frame>,
+}
+
+impl Game<'_> {
+    fn prepare_frame_resources(&mut self) {
         // The window's GPU holds the atlas: its copy in memory is kept
         // compressed (a no-op once it is).
         if self.renderer.is_some() {
@@ -9208,6 +9394,13 @@ impl Game<'_> {
         if self.loading_overlay_preview_blocks_input() {
             self.prepare_loading_overlay_preview_input();
         }
+    }
+
+    fn render_entry_progress(
+        &mut self,
+        prepare: spans::Guard,
+        pr: &mut spans::Laps,
+    ) -> Result<bool> {
         // Minecraft.doWorldLoad: the LevelLoadingScreen while single player's
         // server starts, with the server's chunk map and progress.
         if let Some(starting) = &self.integrated_starting {
@@ -9283,35 +9476,31 @@ impl Game<'_> {
             }
             return Ok(false);
         }
-        if self.pending_entry.is_some() && !self.graphics_api_shown() {
-            if let (Some(renderer), Some(loader)) = (&mut self.renderer, &self.rest_loader) {
-                horizon_client::widgets::begin_screen(|| {
-                    screen_info::level_loading(Some(loader.progress.fraction()), &screen_info::tr)
-                });
-                let mut hud = HudBatch::new(
-                    [renderer.config.width, renderer.config.height],
-                    self.settings.gui_scale_inputs(),
-                );
-                horizon_client::level_loading::draw_progress(
-                    &mut hud,
-                    &self.gui.atlas,
-                    loader.progress.line(),
-                    loader.progress.fraction(),
-                );
-                pr.lap("pr_loading");
-                drop(prepare);
-                return renderer.render(&loading_frame(&hud));
-            }
-            return Ok(false);
+        if let (Some(renderer), Some(loader)) = (&mut self.renderer, &self.rest_loader) {
+            horizon_client::widgets::begin_screen(|| {
+                screen_info::level_loading(Some(loader.progress.fraction()), &screen_info::tr)
+            });
+            let mut hud = HudBatch::new(
+                [renderer.config.width, renderer.config.height],
+                self.settings.gui_scale_inputs(),
+            );
+            horizon_client::level_loading::draw_progress(
+                &mut hud,
+                &self.gui.atlas,
+                loader.progress.line(),
+                loader.progress.fraction(),
+            );
+            pr.lap("pr_loading");
+            drop(prepare);
+            return renderer.render(&loading_frame(&hud));
         }
-        let Some(size) = self
-            .renderer
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
-            return Ok(false);
-        };
-        self.blur_regions.begin_frame();
+        Ok(false)
+    }
+
+    fn prepare_reload_overlay(
+        &mut self,
+        size: [u32; 2],
+    ) -> (Option<ReloadOverlayFrame>, Option<HudBatch>) {
         // A pack reload covers the frame with its progress (`LoadingOverlay`)
         // until its fade-out finishes, unless a mod hides it in
         // `reload_overlay`: then the frame below draws the world or screen as
@@ -9500,151 +9689,10 @@ impl Game<'_> {
                 self.tick_shader_pack_loading();
             }
         }
-        if let Some(mut hud) = v2_opaque {
-            self.finish_opaque_overlay_batch(&mut hud);
-            pr.lap("pr_loading");
-            drop(prepare);
-            let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
-            self.hud_throttle.frame_ended(matches!(result, Ok(true)));
-            return result;
-        }
-        if let Some((frame, style, logo)) = &reload_frame
-            && frame.is_opaque(style)
-        {
-            let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
-            frame.draw(&mut hud, &self.gui.atlas, style, logo);
-            pr.lap("pr_loading");
-            drop(prepare);
-            let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
-            self.hud_throttle.frame_ended(matches!(result, Ok(true)));
-            return result;
-        }
-        if let Some((progress, next)) = self.loading_overlay_preview_frame() {
-            let now = Instant::now();
-            let elapsed_ms = match self.loading_overlay_preview.get() {
-                Some(LoadingOverlayPreview::Showing { start, .. }) => {
-                    now.duration_since(start).as_secs_f32() * 1000.0
-                }
-                _ => 0.0,
-            };
-            let finishing = matches!(next, LoadingOverlayPreview::Closing);
-            if finishing {
-                if self.loading_overlay_preview_finished.get().is_none() {
-                    self.loading_overlay_preview_finished.set(Some(now));
-                }
-            } else {
-                self.loading_overlay_preview_finished.set(None);
-            }
-            let finishing_ms = self
-                .loading_overlay_preview_finished
-                .get()
-                .map(|at| now.duration_since(at).as_secs_f32() * 1000.0);
-            let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
-            let (style, _) = Self::native_loading_overlay_brand(
-                self.settings.file.bool("darkMojangStudiosBackground"),
-                gui.width,
-                gui.height,
-                mod_api::LoadingOverlayPhase::Preview,
-                progress,
-            );
-            let v2_state = mod_api::ReloadOverlayState::new(
-                mod_api::ReloadOverlayCause::Preview,
-                progress,
-                style,
-            )
-            .with_timing(progress, elapsed_ms, self.frame_ticks * 50.0, finishing_ms);
-            if let Some((mut hud, rep)) = self.try_reload_overlay_v2(size, v2_state, "") {
-                let was_blocked = self.loading_overlay_preview_blocks_input();
-                self.loading_overlay_preview_policy.set(Some(rep));
-                if !was_blocked && rep.block_input {
-                    self.clear_held_inputs_for_overlay();
-                }
-                let keep_alive = finishing_ms.is_some_and(|ms| {
-                    rep.keep_alive && ms < mod_api::MAX_RELOAD_OVERLAY_KEEP_ALIVE_MS as f32
-                });
-                let clear_finished = !keep_alive && finishing;
-                let advance = if keep_alive {
-                    self.loading_overlay_preview.get()
-                } else {
-                    Some(next)
-                };
-                if rep.opaque {
-                    self.finish_opaque_overlay_batch(&mut hud);
-                    pr.lap("pr_loading");
-                    drop(prepare);
-                    let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
-                    self.frame_drawn = matches!(result, Ok(true));
-                    self.hud_throttle.frame_ended(self.frame_drawn);
-                    if self.frame_drawn {
-                        if clear_finished {
-                            self.loading_overlay_preview_finished.set(None);
-                        }
-                        self.loading_overlay_preview.set(advance);
-                    }
-                    return result;
-                }
-                if clear_finished {
-                    self.loading_overlay_preview_finished.set(None);
-                }
-                self.reload_overlay_draw = Some(hud);
-                self.loading_overlay_preview.set(advance);
-            } else {
-                self.loading_overlay_preview_finished.set(None);
-                self.loading_overlay_preview_policy.set(None);
-                let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
-                Self::draw_native_loading_overlay(
-                    &mut hud,
-                    &self.gui.atlas,
-                    "",
-                    progress,
-                    self.settings.file.bool("darkMojangStudiosBackground"),
-                    mod_api::LoadingOverlayPhase::Preview,
-                );
-                pr.lap("pr_loading");
-                drop(prepare);
-                let result = consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
-                self.frame_drawn = matches!(result, Ok(true));
-                self.hud_throttle.frame_ended(self.frame_drawn);
-                if self.frame_drawn {
-                    self.loading_overlay_preview.set(Some(next));
-                }
-                return result;
-            }
-        }
-        pr.lap("pr_setup");
-        if mod_api::__private::listened(mod_api::HookId::RenderFrame)
-            && self.title.is_none()
-            && self.player.is_some()
-            && !self.remote_screen_up()
-            && self
-                .remote
-                .as_ref()
-                .is_none_or(|remote| remote.reconfiguring.is_none())
-            && self.pending_save.is_none()
-        {
-            let mut gui_only = false;
-            self.native_render_frame(&mut gui_only);
-            if gui_only {
-                self.native_camera_frame = None;
-                self.locator_camera = None;
-                self.screen_blur_requested.set(false);
-                // The inventory preview in the HUD below draws the player model,
-                // so this frame's poses are extracted before it, as in the world pass.
-                self.extract_arm_poses();
-                let mut hud = self.prepare_frame_hud(size, reload_frame);
-                hud.dynamic_store = Some(self.dynamic_textures.gpu_store());
-                hud.dynamic_commands = self.dynamic_textures.take_commands();
-                hud.patches.append(&mut self.map_patches);
-                hud.patches.append(self.text_patches.get_mut());
-                pr.lap("pr_hud");
-                drop(prepare);
-                return self.draw_gui_only_frame(hud, consume);
-            }
-        }
-        let alpha = self.frame_world_partial_tick();
-        // Camera.getCameraEntityPartialTicks: the view, the hand and the
-        // player's own model stay smooth while the level is frozen.
-        let camera_alpha = self.clock.camera_fraction();
+        (reload_frame, v2_opaque)
+    }
+
+    fn prepare_scene_view(&mut self, camera_alpha: f64) -> SceneView {
         self.apply_requested_camera_type();
         let vanilla = self.camera_view(camera_alpha as f32);
         let mod_camera = !self.shows_panorama();
@@ -9699,17 +9747,16 @@ impl Game<'_> {
                 self.pitch,
             ),
         };
-        pr.lap("pr_camera");
-        self.update_audio_listener([camera.x, camera.y, camera.z], view_yaw, view_pitch);
-        pr.lap("pr_listener");
-        let block = [
-            camera.x.floor() as i32,
-            camera.y.floor() as i32,
-            camera.z.floor() as i32,
-        ];
-        // LevelRenderer.compileSections uses the positioned camera, including a
-        // spectator's view and third-person pullback, to identify nearby edits.
-        self.flush_immediate_meshes(Some(block));
+        SceneView {
+            camera,
+            eye,
+            underwater,
+            view_yaw,
+            view_pitch,
+        }
+    }
+
+    fn start_scene_occlusion(&mut self, camera: glam::DVec3, block: [i32; 3]) -> bool {
         // The camera inside an opaque block sees nothing through it: disable.
         let cave_culling = !self
             .res
@@ -9726,7 +9773,18 @@ impl Game<'_> {
             });
         }
         self.wake_hidden_meshes(camera, cave_culling);
-        pr.lap("pr_occlusion");
+        cave_culling
+    }
+
+    fn sample_scene_environment(
+        &mut self,
+        pose: &SceneView,
+        block: [i32; 3],
+        alpha: f64,
+    ) -> SceneEnvironment {
+        let SceneView {
+            camera, underwater, ..
+        } = *pose;
         let biome = self
             .world
             .chunks
@@ -9861,6 +9919,61 @@ impl Game<'_> {
             sky.sky_light_factor = 1.0;
             sky.lightning_flash = true;
         }
+
+        SceneEnvironment {
+            sky,
+            biome,
+            water_fog,
+            rain,
+            thunder,
+            polytone_frame,
+        }
+    }
+
+    fn render_scene_with(
+        &mut self,
+        size: [u32; 2],
+        reload_frame: Option<ReloadOverlayFrame>,
+        prepare: spans::Guard,
+        mut pr: spans::Laps,
+        consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
+    ) -> Result<bool> {
+        let alpha = self.frame_world_partial_tick();
+        // Camera.getCameraEntityPartialTicks: the view, the hand and the
+        // player's own model stay smooth while the level is frozen.
+        let camera_alpha = self.clock.camera_fraction();
+
+        let pose = self.prepare_scene_view(camera_alpha);
+        let SceneView {
+            camera,
+            eye,
+            underwater,
+            view_yaw,
+            view_pitch,
+        } = pose;
+        pr.lap("pr_camera");
+        self.update_audio_listener([camera.x, camera.y, camera.z], view_yaw, view_pitch);
+        pr.lap("pr_listener");
+        let block = [
+            camera.x.floor() as i32,
+            camera.y.floor() as i32,
+            camera.z.floor() as i32,
+        ];
+        // LevelRenderer.compileSections uses the positioned camera, including a
+        // spectator's view and third-person pullback, to identify nearby edits.
+        self.flush_immediate_meshes(Some(block));
+
+        let cave_culling = self.start_scene_occlusion(camera, block);
+        pr.lap("pr_occlusion");
+
+        let SceneEnvironment {
+            mut sky,
+            biome,
+            water_fog,
+            rain,
+            thunder,
+            polytone_frame,
+        } = self.sample_scene_environment(&pose, block, alpha);
         pr.lap("pr_environment");
         let mut lines = Vec::new();
         let visuals = if self.title.is_none() {
@@ -10661,11 +10774,7 @@ impl Game<'_> {
     fn prepare_frame_hud(
         &mut self,
         size: [u32; 2],
-        reload: Option<(
-            horizon_client::level_loading::ReloadFrame,
-            mod_api::LoadingOverlayStyle,
-            LoadingOverlayLogo,
-        )>,
+        reload: Option<ReloadOverlayFrame>,
     ) -> HudBatch {
         let mut hud = std::mem::replace(&mut self.hud_batch, HudBatch::scratch([1, 1]));
         // A reload overlay draws this frame only, so neither reuse nor cache its batch.
