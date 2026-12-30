@@ -332,6 +332,32 @@ cannot start, for example when a real reload is underway. Its lifetime is
 bounded; Escape or the controller's Back action dismisses it and returns to the
 underlying settings screen. A preview does not reload resources or save settings.
 
+## Skipping the screen on a dimension change
+
+`level_loading_screen` is asked when a change of dimension is about to show its loading screen. Return
+`Flow::Cancel` and the screen is not drawn: the new level and the HUD show while it loads.
+
+```rust,ignore
+fn level_loading_screen(
+    &self,
+    _host: &mut dyn ClientHost,
+    event: &mut LevelLoadingScreenEvent<'_>,
+) -> Flow {
+    // A network's lobbies are dimensions of one world: keep the view while moving between them.
+    if event.from.starts_with("lobby:") && event.to.starts_with("lobby:") {
+        return Flow::Cancel;
+    }
+    Flow::Continue
+}
+```
+
+Only the drawing changes. The player is held still until the level is ready, the load waits for the
+same things and times out the same way, and the server is sent the same packets. So the player sees
+the level before it can be played in: chunks still arriving, from where the player stands. A key that
+opens a menu does what it does behind the drawn screen, so the menu is seen. It is not asked for
+joining a world, for a respawn or teleport within one dimension, or for a travel into a viewed level,
+which shows no screen.
+
 ## World loading screen (native client)
 
 Implement `ModHooks::level_loading_style` to change the vanilla loading screen

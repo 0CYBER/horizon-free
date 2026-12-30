@@ -8,7 +8,7 @@ impl Game<'_> {
     pub(super) fn shows_panorama(&self) -> bool {
         // The two cases that always had one: the title screen and waiting on
         // a server. Left exactly as they were.
-        self.title.is_some() || self.remote_loading() || self.screen_wants_panorama()
+        self.title.is_some() || self.remote_loading_drawn() || self.screen_wants_panorama()
     }
     /// Whether the screen on top asked for the panorama through
     /// [`horizon_client::screen_draw::Backdrop`].
@@ -114,7 +114,7 @@ impl Game<'_> {
     /// `Screen.extractBlurredBackground` over the panorama or the world and
     /// HUD, when `menuBackgroundBlurriness` is at least 1.
     pub(super) fn menu_blur(&self) -> Option<f32> {
-        let blurred = self.remote_loading()
+        let blurred = self.remote_loading_drawn()
             || self.title.as_ref().is_some_and(|t| {
                 matches!(self.screen, Screen::Options | Screen::Win)
                     || !matches!(t.mode, horizon_client::title::Mode::Main)

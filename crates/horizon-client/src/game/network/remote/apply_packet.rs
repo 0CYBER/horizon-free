@@ -373,6 +373,17 @@ impl Game<'_> {
                     r.sequence = 0;
                 }
                 self.portals.respawn_attributes.respawn(p.keep & 1 != 0);
+                // The level being left, for `level_loading_screen`. A replay draws no
+                // loading screen, so there is none to ask about.
+                let left = self
+                    .remote
+                    .as_ref()
+                    .filter(|_| {
+                        dimension_changed
+                            && !self.replay.playing()
+                            && mod_api::__private::listened(mod_api::HookId::LevelLoadingScreen)
+                    })
+                    .map(|r| r.level.clone());
                 self.enter_respawn_level(&p, reason);
                 // handleRespawn adds the new LocalPlayer after what the kept
                 // level holds; a new level holds nothing yet.
@@ -390,6 +401,30 @@ impl Game<'_> {
                     };
                     r.level_load.set_transition_cause(cause);
                     r.ticked_before_player = before;
+                }
+                // A travel into a viewed level swaps worlds with no screen to ask about.
+                if let Some(left) = left
+                    && self
+                        .remote
+                        .as_ref()
+                        .is_some_and(|r| r.level_load.is_active())
+                {
+                    let cause = if died {
+                        DimensionTransitionCause::DeathRespawn
+                    } else {
+                        DimensionTransitionCause::Travel
+                    };
+                    let mut cancel = false;
+                    self.native_level_loading_screen(
+                        &left,
+                        &p.spawn.dimension,
+                        Self::dimension_transition_reason(reason),
+                        cause,
+                        &mut cancel,
+                    );
+                    if cancel && let Some(r) = self.remote.as_mut() {
+                        r.level_load.hide_screen();
+                    }
                 }
                 if dimension_changed {
                     // LevelExtractor.setLevel: a new level drops the highlights.

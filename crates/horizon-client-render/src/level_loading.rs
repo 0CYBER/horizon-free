@@ -109,6 +109,8 @@ pub struct LevelLoadTracker {
     transition_screen: Option<usize>,
     transition_cause: Option<DimensionTransitionCause>,
     close_delay_ms: u64,
+    /// A client mod keeps this load's screen from being drawn.
+    hidden: bool,
     /// `LevelLoadingScreen.reason`.
     pub reason: Reason,
 }
@@ -119,6 +121,7 @@ impl LevelLoadTracker {
             transition_screen: None,
             transition_cause: None,
             close_delay_ms,
+            hidden: false,
             reason: Reason::Other,
         }
     }
@@ -130,6 +133,7 @@ impl LevelLoadTracker {
         self.reason = reason;
         self.transition_screen = None;
         self.transition_cause = None;
+        self.hidden = false;
     }
     /// The tracker's work is over and the screen has closed
     /// (`ClientPacketListener.tick` drops it once the level is ready).
@@ -137,6 +141,7 @@ impl LevelLoadTracker {
         self.state = None;
         self.transition_screen = None;
         self.transition_cause = None;
+        self.hidden = false;
     }
     /// Retain the presentation selected once at dimension entry, until this load finishes.
     pub fn set_transition_screen(&mut self, screen: Option<usize>) {
@@ -157,6 +162,14 @@ impl LevelLoadTracker {
     /// The cause of the active client load, once its packet has been handled.
     pub fn transition_cause(&self) -> Option<DimensionTransitionCause> {
         self.transition_cause
+    }
+    /// Leave this load's screen undrawn until it finishes. The load itself runs as ever.
+    pub fn hide_screen(&mut self) {
+        self.hidden = self.is_active();
+    }
+    /// Whether the load under way has its screen left undrawn.
+    pub fn screen_hidden(&self) -> bool {
+        self.hidden
     }
     /// A load is under way, so its screen is up.
     pub fn is_active(&self) -> bool {
@@ -1641,6 +1654,25 @@ pub fn draw_file_fixer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_screen_lasts_one_load_and_changes_nothing_else() {
+        let mut load = LevelLoadTracker::new(0);
+        load.hide_screen();
+        assert!(!load.screen_hidden(), "nothing to hide");
+        load.start_client_load(10, Reason::Other);
+        let mut shown = load;
+        load.hide_screen();
+        assert!(load.screen_hidden() && load.is_active());
+        assert!(load.needs_load_packets(false));
+        load.loading_packets_received();
+        shown.loading_packets_received();
+        assert_eq!(load.wants_player_section(), shown.wants_player_section());
+        load.finish();
+        assert!(!load.screen_hidden());
+        load.start_client_load(20, Reason::NetherPortal);
+        assert!(!load.screen_hidden());
+    }
 
     #[test]
     fn mod_bars_draw_under_the_stage_bar_at_most_four() {

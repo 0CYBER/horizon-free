@@ -1,0 +1,3 @@
+ids = ["hook:level_loading_screen"]
+why = "A client mod can leave the loading screen of a dimension change undrawn, so the new level and the HUD show while it loads. Only the drawing changes: input, the load and the packets sent are as before."
+migrate = "Nothing: the screen shows as before until a mod cancels it."
