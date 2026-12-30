@@ -152,9 +152,11 @@ fn weigh(c: vec3<f32>) -> vec3<f32> {
     if !linear_light {
         return c;
     }
-    // A pack's floats may be negative, NaN (no comparison holds) or infinite, which the
-    // history would keep: black, as the tonemap takes the first, and a half float's largest.
-    let light = select(vec3(0.0), min(c, vec3(65504.0)), c > vec3(0.0));
+    // A pack's floats may be negative, NaN or infinite, which the history would keep: black,
+    // as the tonemap takes the first, and a half float's largest. NaN is told by its bits: a
+    // driver may assume there is none in a comparison (AMD's Vulkan gave 65504 for it).
+    let nan = (bitcast<vec3<u32>>(c) & vec3(0x7fffffffu)) > vec3(0x7f800000u);
+    let light = select(clamp(c, vec3(0.0), vec3(65504.0)), vec3(0.0), nan);
     return light / (1.0 + max(light.r, max(light.g, light.b)));
 }
 
