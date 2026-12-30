@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::is_valid_bonemeal_target"]
+why = "Machines, mobs and crosshairs need to know whether bone meal would work on a block now, as vanilla's BonemealableBlock.isValidBonemealTarget says. is_bonemealable only tells the kind of block, and bone_meal grows it."
+migrate = "Additive. Call `level.is_valid_bonemeal_target(host, pos)` on either side; None means the block can't be read."

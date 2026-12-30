@@ -527,6 +527,15 @@ pub trait LevelsBackend {
     /// world, never the player's, and never loads a column.
     #[access(WorldOnly)]
     fn level_block_state(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockState>;
+    /// Side: both.
+    /// Whether bone meal would work on the block at `pos` now
+    /// (`BonemealableBlock.isValidBonemealTarget`): young wheat yes, ripe wheat and stone no.
+    /// Asks the mods' `is_valid_bonemeal_target` hook too, and changes nothing. As in vanilla, a
+    /// client says no for a sapling, an azalea and a mushroom, which only a server can judge.
+    /// None for a position that isn't loaded, a stale, parked or viewed level, and in a listener
+    /// for a block change that a later one has already replaced.
+    #[access(WorldOnly)]
+    fn level_is_valid_bonemeal_target(&self, level: LevelRef, pos: [i32; 3]) -> Option<bool>;
     /// Side: server.
     /// Preview a held tool's transformation without changing the block or stack. The existing
     /// block-tool hook fires with `simulated` true; listeners must not mutate the level in a

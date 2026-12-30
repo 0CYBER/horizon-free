@@ -1,0 +1,3 @@
+# Resource-backed LevelRef::is_valid_bonemeal_target tests.
+horizon-client game::native_level_notify_tests::a_client_can_ask_whether_bone_meal_would_work lib daily resources
+horizon-client game::native_level_notify_tests::asking_whether_bone_meal_would_work_grows_nothing lib daily resources

@@ -1,4 +1,5 @@
-//! Read-only `BlockState.canSurvive(level, pos)` query through `LevelRef::can_survive`.
+//! Read-only `BlockState.canSurvive(level, pos)` query through `LevelRef::can_survive`, and
+//! `BonemealableBlock.isValidBonemealTarget` through `LevelRef::is_valid_bonemeal_target`.
 //!
 //! Evaluates vanilla survival, both light layers (sky and block), support shapes, and
 //! `BlockPart` callbacks (`can_survive`, `can_sustain_plant`, `may_place_on`, `fire_odds`)
@@ -41,7 +42,8 @@ impl Drop for ReentryGuard {
     }
 }
 
-/// Read-only view of one server level (active or parked) for `LevelRef::can_survive`.
+/// Read-only view of one level: a server's (active or parked) for `LevelRef::can_survive`, or the
+/// level in place on either side for `LevelRef::is_valid_bonemeal_target`.
 struct SurvivalView<'g, 'a> {
     game: &'g Game<'a>,
     level: LevelRef,
@@ -127,6 +129,24 @@ impl LevelAccess for SurvivalView<'_, '_> {
             .shulkers
             .get(&[pos.x, pos.y, pos.z])
             .map(|s| s.progress)
+    }
+    fn is_client_side(&self) -> bool {
+        !self.game.is_logical_server()
+    }
+    fn is_valid_bonemeal_target(&self, pos: BlockPos, state: BlockStateId) -> Option<bool> {
+        let hook = mod_api::HookId::IsValidBonemealTarget;
+        if !super::api_values::block_state::block_listens(hook, state) {
+            return None;
+        }
+        let state = state.try_into_api().ok()?;
+        let side = if self.is_client_side() {
+            mod_api::LevelSide::Client(self)
+        } else {
+            mod_api::LevelSide::Server(self)
+        };
+        let mut valid = None;
+        mod_api::dispatch_is_valid_bonemeal_target(side, self.dimension, pos, state, &mut valid);
+        valid
     }
     fn before_can_survive(
         &self,
@@ -422,6 +442,39 @@ impl Game<'_> {
         } else {
             Ok(survives)
         }
+    }
+    /// `BonemealableBlock.isValidBonemealTarget` for the block at `pos` of the level in place, the
+    /// mods' hook included. None for a position that isn't loaded, a stale, parked or viewed
+    /// level, and in a listener for a change that a later one has already replaced: the level no
+    /// longer holds the block the listener sees.
+    pub(super) fn level_is_valid_bonemeal_target(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+    ) -> Option<bool> {
+        let world = self.native_level_view_world(level)?;
+        let seen = self.level_block_state(level, pos)?;
+        if !std::ptr::eq(world, &self.world) || seen != world.block(pos[0], pos[1], pos[2]) {
+            return None;
+        }
+        let mut view = SurvivalView {
+            game: self,
+            level,
+            world,
+            ticks: &self.block_ticks,
+            dimension: self.dim.level(),
+            darken: self.sky_darken_in(world, self.dim),
+            missing: Cell::new(false),
+            random: LegacyRandom::new(0),
+        };
+        let at = BlockPos::new(pos[0], pos[1], pos[2]);
+        let client = !self.is_logical_server();
+        let behaviours = self.res.behaviours();
+        Some(
+            behaviours
+                .is_valid_bonemeal_target(&mut view, at, client)
+                .is_valid(),
+        )
     }
 }
 
