@@ -58,13 +58,18 @@ public final class VanillaSprintInputOracle {
         @Override public boolean isInWater(){return flag(13);}
         @Override public boolean isInSwimmableLiquid(){return flag(13);}
         @Override public boolean onGround(){return flag(14);}
+        @Override public boolean isSpectator(){return false;}
         @Override public boolean isSleeping(){return false;}
         @Override public boolean canPlayerFitWithinBlocksAndEntitiesWhen(Pose pose){
             if(controlled==null)return true;
             try{var method=Player.class.getDeclaredMethod("canPlayerFitWithinBlocksAndEntitiesWhen",Pose.class);method.setAccessible(true);return (Boolean)method.invoke(controlled,pose);}catch(ReflectiveOperationException e){throw new AssertionError(e);}
         }
         @Override public float getEffectBlendFactor(Holder<MobEffect> effect,float partial){return 0;}
-        @Override public boolean isEyeInFluid(TagKey<Fluid> tag){return net.minecraft.tags.FluidTags.SWIMMABLE.equals(tag)&&flag(10);}
+        @Override public boolean isEyeInFluid(TagKey<Fluid> tag){
+            // The scene actor has a live fluid tracker. Its isUnderWater() still
+            // uses the sample from the beginning of Player.tick.
+            return controlled!=null?controlled.isEyeInFluid(tag):net.minecraft.tags.FluidTags.SWIMMABLE.equals(tag)&&flag(10);
+        }
         @Override public boolean onClimbable(){return false;}
         @Override public boolean tryToStartFallFlying(){return false;}
         // The controlled actor sinks (LivingEntity.goDownInWater on it).

@@ -786,6 +786,13 @@ def sprint_corpus():
     # the floor, the middle and the surface; out through a one-block gap.
     def fill(name,a,b):
         return op('fill',name='minecraft:'+name,position=list(a),to=list(b))
+    # #28277: the player crouches just as the eyes clear the water. The old
+    # eye sample still admits a sprint in shallow water, but only the current
+    # sample can override crouching in LocalPlayer.canStartSprinting.
+    yield dict(position=vec((12.5,4,4.5)),ops=[
+        fill('water',(10,4,2),(14,7,8)),op('controlled_tick',32),
+        fill('air',(10,5,2),(14,7,8)),op('controlled_tick',65),
+        fill('air',(10,4,2),(14,4,8))])
     runs={
         'sprint':[65]*40+[1]*20+[0]*20,
         'tap':[1,0,1]+[1]*40+[0]*20,
@@ -877,7 +884,8 @@ def main():
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaSceneMotionOracle.java'
     helpers=[oracle.with_name(name+'.java') for name in ['VanillaSceneCollisionOracle','VanillaRegistryCollisionScanOracle',
         'VanillaHeightmapOracle','VanillaCollisionOracle','VanillaBlockStateCodecOracle','VanillaSuffocationOracle',
-        'VanillaFaceSupportOracle','VanillaEntityAttributeOracle','VanillaBlockLandingOracle','VanillaMovementRegistryOracle','VanillaDamageSourceOracle']]
+        'VanillaFaceSupportOracle','VanillaEntityAttributeOracle','VanillaBlockLandingOracle','VanillaMovementRegistryOracle','VanillaDamageSourceOracle',
+        'VanillaLevelShapeOracle']]
     if args.sprint_input:helpers.append(oracle.with_name('VanillaSprintInputOracle.java'))
     sources=[Path(__file__),lab.ROOT/'tools/test_native_client.py',lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',
              lab.ROOT/'tools/prepare_native_client.py',oracle,*helpers,lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',

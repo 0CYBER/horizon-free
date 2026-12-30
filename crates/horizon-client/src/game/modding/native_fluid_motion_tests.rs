@@ -126,8 +126,8 @@ fn motion(game: &mut Game<'_>, side: LoopSide, fluid: &str, resistant: bool) -> 
         sprint: true,
         ..Keys::default()
     };
-    // Warm up with local keys to exercise shallow-water sprint admission and the
-    // earlier eye sample required to enter swimming. Then replay with the sprint
+    // Warm up with local keys to exercise the shallow-water sprint guard,
+    // which still uses the previous eye sample. Then replay with the sprint
     // flag the client would send (the server does not run the keyboard latch).
     world.controlled_simulation_tick(keys).unwrap();
     let first_sprinting = world.player.sprinting;
@@ -201,7 +201,7 @@ fn exercise(game: &mut Game<'_>, side: LoopSide) {
     assert!(modded_lava.swimming);
     assert!(
         !modded_lava.first_sprinting,
-        "the first eye sample is not submerged yet"
+        "the shallow-water check still sees dry eyes on the first tick"
     );
     assert!(
         modded_lava.position.z > vanilla_lava.position.z + 1.0,

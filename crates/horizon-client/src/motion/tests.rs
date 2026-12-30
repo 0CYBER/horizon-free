@@ -2499,13 +2499,12 @@ fn a_riding_guest_keeps_no_swim_in_the_fluid_phase() {
     }
     let mut player = PlayerMotion::new(&v.motion, Vec3::new(20.5, 4.0, 20.5)).unwrap();
     let mut w = motion_world(v, &mut player, &mut scene);
-    // `fluid_base_tick` samples `was_eye_in_water` before it updates the
-    // fluids (`motion/fluids.rs:222`), so a fresh body needs one tick
-    // before `is_under_water` can answer: the first call records the eye,
-    // the second acts on it. Without that warm-up this test panicked as
-    // soon as `.local/` existed, so it never ran for the author or CI.
     w.player.sprinting = true;
     w.fluid_base_tick().unwrap();
+    // Swimming starts as soon as the eyes go under, before LocalPlayer's
+    // isUnderWater sample catches up.
+    assert!(w.player.swimming);
+    assert!(!w.player.is_under_water());
     w.fluid_base_tick().unwrap();
     assert!(w.player.is_under_water());
     assert!(w.player.swimming);
@@ -2877,7 +2876,7 @@ fn resident_water_and_lava_are_not_treated_as_air() {
 
 #[test]
 #[ignore = "daily"]
-fn resident_swimming_uses_previous_eyes_and_requires_water_at_the_feet() {
+fn resident_swimming_keeps_the_shallow_water_guard_and_requires_wet_feet() {
     let Some((v, mut scene)) = vanilla_scene(3) else {
         return;
     };
@@ -2900,7 +2899,7 @@ fn resident_swimming_uses_previous_eyes_and_requires_water_at_the_feet() {
     w.player.sprint_input_tick(sprint).unwrap();
     assert!(
         !w.player.sprinting,
-        "new eye immersion cannot bypass crouching"
+        "the shallow-water check still uses last tick's eye sample"
     );
     w.fluid_base_tick().unwrap();
     assert!(w.player.is_under_water());

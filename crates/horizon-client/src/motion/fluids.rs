@@ -105,7 +105,7 @@ pub struct PlayerFluids {
     pub interaction: EntityFluidInteraction,
     /// `Entity.wasTouchingWater` (`isInWater`).
     pub was_touching_water: bool,
-    /// `Entity.wasEyeInWater`.
+    /// `Player.wasUnderwater`: the sample from before the fluid phase.
     pub was_eye_in_water: bool,
     /// Edited admission for the previous eye sample, or the vanilla answer when absent.
     pub(crate) previous_swimmable_eye: Option<bool>,
@@ -148,12 +148,12 @@ impl PlayerMotion {
     pub fn fluid_height(&self, tag: FluidTagId) -> f64 {
         self.fluids.interaction.fluid_height(&FluidTags, tag)
     }
+    /// `Entity.isEyeInFluid` reads the current fluid interaction.
     pub fn is_eye_in_fluid(&self, tag: FluidTagId) -> bool {
         self.fluids.interaction.is_eye_in_fluid(&FluidTags, tag)
     }
     /// `LocalPlayer.isUnderWater`: `wasUnderwater`, the eye sample `Player.tick`
-    /// takes before the base tick (`Entity.isUnderWater` also needs the body
-    /// still in water).
+    /// takes before the base tick.
     pub fn is_under_water(&self) -> bool {
         self.fluids.was_eye_in_water
     }
@@ -458,11 +458,17 @@ impl MotionWorld<'_, '_, '_> {
         })
     }
 
-    pub(super) fn eyes_in_swimmable_fluid(&self) -> bool {
-        self.player
+    pub(super) fn swim_sprint_conditions(&self, in_water: bool) -> crate::sprint::Conditions {
+        let was_under_water = self
+            .player
             .fluids
             .previous_swimmable_eye
-            .unwrap_or(self.player.is_under_water())
+            .unwrap_or_else(|| self.player.is_under_water());
+        let swimmable_eye = self
+            .sample_swimmable_eyes(false)
+            .unwrap_or_else(|| self.player.is_eye_in_fluid(WATER));
+        self.player
+            .sprint_conditions_for_swim(in_water, was_under_water, swimmable_eye)
     }
 
     fn feet_fluid(&self) -> FluidKind {
@@ -470,23 +476,17 @@ impl MotionWorld<'_, '_, '_> {
             .kind()
     }
 
-    fn sample_swimmable_eyes(&self, starting: bool) -> Option<(bool, bool)> {
+    fn sample_swimmable_eyes(&self, starting: bool) -> Option<bool> {
         let trackers = self.player.fluids.interaction.trackers();
         if trackers.is_empty() || !crate::native_client_hooks::can_swim_in_fluid_listened() {
             return None;
         }
         let feet = starting.then(|| self.feet_fluid());
-        let mut eye_allowed = false;
-        let mut can_start = false;
-        for tracker in trackers.iter().filter(|tracker| tracker.eyes_inside) {
-            let eye = tracker.fluid;
-            if self.can_swim_in(eye) {
-                eye_allowed = true;
-                // One fluid, flowing or not, since 26.4: its answer is the eyes'.
-                can_start |= feet.is_some_and(|feet| feet.same_family(eye));
-            }
-        }
-        Some((eye_allowed, can_start))
+        Some(trackers.iter().any(|tracker| {
+            tracker.eyes_inside
+                && self.can_swim_in(tracker.fluid)
+                && feet.is_none_or(|feet| feet.same_family(tracker.fluid))
+        }))
     }
 
     pub(super) fn edit_player_fluid_travel(
@@ -525,31 +525,29 @@ impl MotionWorld<'_, '_, '_> {
         });
     }
 
-    /// `Entity.baseTick`'s fluid phase: `wasEyeInWater`, `updateFluidInteraction`,
-    /// swimming and remaining fire, then the first-tick clear.
+    /// `Player.updateIsUnderwater` precedes `Entity.baseTick`. Swimming uses
+    /// the new eye sample from `updateFluidInteraction` in the same tick.
     pub fn fluid_base_tick(&mut self) -> Result<()> {
         if self.is_dry_air_fast() {
             self.player.fluids.previous_swimmable_eye = None;
             return Ok(());
         }
         self.player.fluids.was_eye_in_water = self.player.is_eye_in_fluid(WATER);
-        let wants_swim = !self.player.flying && !self.player.is_passenger && self.player.sprinting;
-        let swim_eyes = self.sample_swimmable_eyes(wants_swim && !self.player.swimming);
-        self.player.fluids.previous_swimmable_eye = swim_eyes.map(|(allowed, _)| allowed);
+        self.player.fluids.previous_swimmable_eye = self.sample_swimmable_eyes(false);
         self.update_fluids()?;
         // `Player.updateSwimming`'s flying guard over `Entity.updateSwimming`,
         // whose both branches need `!isPassenger()`: a rider keeps no swim, so
         // the server's copy of a guest who boards a boat while swimming is not
         // left in the swimming box (eye 0.4) in the seat, at the waterline,
         // where the boat drowned and suffocated them (#4427).
+        let wants_swim = !self.player.flying && !self.player.is_passenger && self.player.sprinting;
         self.player.swimming = wants_swim
             && if self.player.swimming {
                 self.touching_swimmable_fluid()
             } else {
-                swim_eyes.map_or_else(
-                    || self.player.is_under_water() && is_tagged(self.feet_fluid(), WATER),
-                    |(_, can_start)| can_start,
-                )
+                self.sample_swimmable_eyes(true).unwrap_or_else(|| {
+                    self.player.is_eye_in_fluid(WATER) && is_tagged(self.feet_fluid(), WATER)
+                })
             };
         self.tick_remaining_fire()?;
         // No fall halving here any more: since 26.4 the fall update scales

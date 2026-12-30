@@ -7,6 +7,7 @@ import java.nio.file.*;
 import java.util.*;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.advancements.triggers.EnterBlockTrigger;
 import net.minecraft.advancements.triggers.EntityHurtPlayerTrigger;
 import net.minecraft.resources.Identifier;
@@ -19,6 +20,7 @@ import net.minecraft.world.entity.player.*;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.gameevent.GameEvent;
@@ -98,6 +100,8 @@ public final class VanillaSceneMotionOracle {
     }
     static final class Level extends net.minecraft.server.level.ServerLevel {
         Map<Long,Chunk> chunks;WorldBorder border;Actor actor;Sources sources;net.minecraft.util.RandomSource rng;
+        RegistryAccess registries;
+        @Override public RegistryAccess registryAccess(){return registries;}
         net.minecraft.server.MinecraftServer server;
         Rules rules;net.minecraft.world.Difficulty difficulty;long time;Waypoints waypoints;
         @Override public net.minecraft.server.waypoints.ServerWaypointManager getWaypointManager(){return waypoints;}
@@ -366,10 +370,7 @@ public final class VanillaSceneMotionOracle {
     @SuppressWarnings("unchecked") public static void main(String[] args)throws Exception{
         net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();Path dir=Path.of(args[1]);
         VanillaHeightmapOracle.bindTags(JsonParser.parseString(Files.readString(Path.of(args[2]).resolve("block-tags.json"))).getAsJsonObject());
-        // The vanilla data pack's #water and #lava fluid tags.
-        net.minecraft.core.registries.BuiltInRegistries.FLUID.prepareTagReload(new net.minecraft.tags.TagLoader.LoadResult<>(net.minecraft.core.registries.Registries.FLUID,Map.of(
-            net.minecraft.tags.FluidTags.WATER,List.<Holder<net.minecraft.world.level.material.Fluid>>of(net.minecraft.world.level.material.Fluids.WATER.builtInRegistryHolder()),
-            net.minecraft.tags.FluidTags.LAVA,List.<Holder<net.minecraft.world.level.material.Fluid>>of(net.minecraft.world.level.material.Fluids.LAVA.builtInRegistryHolder())))).apply();
+        VanillaLevelShapeOracle.bindFluidTags(Path.of(args[2]).resolve("data/minecraft/tags/fluid"));
         var u=Class.forName("sun.misc.Unsafe");var f=u.getDeclaredField("theUnsafe");f.setAccessible(true);var unsafe=f.get(null);var allocate=u.getMethod("allocateInstance",Class.class);
         position=field(Entity.class,"position");blockPositionField=field(Entity.class,"blockPosition");history=field(Entity.class,"movementThisTick");support=field(Entity.class,"mainSupportingBlockPos");noBlocks=field(Entity.class,"onGroundNoBlocks");last=field(LivingEntity.class,"lastClimbablePos");stuck=field(Entity.class,"stuckSpeedMultiplier");
         var abilities=field(Player.class,"abilities");
@@ -387,6 +388,12 @@ public final class VanillaSceneMotionOracle {
         var description=JsonParser.parseString(Files.readString(dir.resolve("scene.json"))).getAsJsonObject();
         var trace=new Trace();trace.out=new PrintWriter(OutputStream.nullOutputStream());trace.fail=-1;
         var level=(Level)allocate.invoke(unsafe,Level.class);level.chunks=VanillaSceneCollisionOracle.scene(description,trace);level.border=new Border();
+        // Player.playStepSound reads the muffled step from the block sound registry.
+        var builtins=RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var sounds=new RegistrySetBuilder().add(Registries.BLOCK_SOUND_SET,BlockSoundSets::bootstrap).build(builtins);
+        var registry=new MappedRegistry<>(Registries.BLOCK_SOUND_SET,com.mojang.serialization.Lifecycle.stable());
+        sounds.lookupOrThrow(Registries.BLOCK_SOUND_SET).listElements().forEach(entry->registry.register(entry.key(),entry.value(),RegistrationInfo.BUILT_IN));
+        level.registries=new RegistryAccess.ImmutableRegistryAccess(List.of(registry.freeze()));
         level.rng=net.minecraft.util.RandomSource.create(0);level.sources=(Sources)allocate.invoke(unsafe,Sources.class);
         level.sources.fall=damageSources.get("minecraft:fall");level.sources.stalagmite=damageSources.get("minecraft:stalagmite");level.sources.starve=damageSources.get("minecraft:starve");level.sources.freeze=damageSources.get("minecraft:freeze");level.sources.sweetBerryBush=damageSources.get("minecraft:sweet_berry_bush");level.sources.drown=damageSources.get("minecraft:drown");
         level.waypoints=(Waypoints)allocate.invoke(unsafe,Waypoints.class);level.waypoints.level=level;

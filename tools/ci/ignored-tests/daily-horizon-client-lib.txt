@@ -450,7 +450,7 @@ horizon-client-lib motion::tests::resident_fire_precedes_first_tick_lava_and_wat
 horizon-client-lib motion::tests::resident_fluid_heights_are_measured_from_the_feet lib daily resources
 horizon-client-lib motion::tests::resident_mixed_fluids_use_lava_height_for_ground_jumps lib daily resources
 horizon-client-lib motion::tests::resident_spectator_flight_ignores_solid_and_climbable_blocks lib daily resources
-horizon-client-lib motion::tests::resident_swimming_uses_previous_eyes_and_requires_water_at_the_feet lib daily resources
+horizon-client-lib motion::tests::resident_swimming_keeps_the_shallow_water_guard_and_requires_wet_feet lib daily resources
 horizon-client-lib motion::tests::resident_water_and_lava_are_not_treated_as_air lib daily resources
 horizon-client-lib motion::tests::resident_water_landing_cancels_a_preset_fall lib daily resources
 horizon-client-lib motion::tests::server_forced_flight_survives_without_permission_to_toggle_it lib daily resources
