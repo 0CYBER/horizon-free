@@ -1107,7 +1107,6 @@
   "Whole pack": "Увесь пакет",
   "Reset all": "Скинути все",
   "Every option is at its default already.": "Усі налаштування вже мають стандартні значення.",
-  "Only with the default resource pack.": "Доступно лише зі стандартним пакетом ресурсів.",
   "key.fullbright": "Перемкнути максимальну яскравість",
   "horizon.pvp.sneak_snap": "Миттєве опускання камери під час підкрадання",
   "horizon.pvp.sneak_snap.tooltip": "Під час підкрадання камера опускається одразу, як у версії 1.8.9.",

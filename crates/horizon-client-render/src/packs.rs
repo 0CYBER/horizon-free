@@ -6,7 +6,7 @@
 mod cache;
 mod import;
 mod leaf_overrides;
-use crate::resource_source::stays_inside;
+use crate::resource_source::{LeafCullingSupport, stays_inside};
 use crate::text::Style;
 use crate::text::Text;
 pub use horizon_client_core::pattern;
@@ -1095,29 +1095,34 @@ fn resolve_opened(
     packs: &[Pack],
     sources: &[crate::resource_source::ResourceSource],
     leaf_overrides: bool,
-) -> io::Result<(ResolvedPacks, bool)> {
+) -> io::Result<(ResolvedPacks, LeafCullingSupport)> {
     // Final owner of every overridden file.
     let mut files: BTreeMap<String, (usize, Provided)> = BTreeMap::new();
     // Lower-pack copies shadowed by a later pack in `packs`, lowest first.
     let mut shadowed: BTreeMap<String, Vec<crate::resource_source::Resource>> = BTreeMap::new();
     // Every pack's copy of the files vanilla reads as a resource stack.
     let mut stacks: BTreeMap<String, Vec<(usize, Provided)>> = BTreeMap::new();
-    let mut overrides_leaves = false;
+    let mut support = LeafCullingSupport::Compatible;
     for (i, (p, source)) in packs.iter().zip(sources).enumerate() {
         // A pack's filter hides what the packs below it provide.
         files.retain(|name, _| !p.filter.iter().any(|f| f.blocks(name)));
         shadowed.retain(|name, _| !p.filter.iter().any(|f| f.blocks(name)));
         stacks.retain(|name, _| !p.filter.iter().any(|f| f.blocks(name)));
-        if leaf_overrides && !overrides_leaves {
-            overrides_leaves = leaf_overrides::pack_header_overrides_leaves(p);
-        }
         let listed = pack_files(p, source)?;
-        if leaf_overrides && !overrides_leaves {
-            overrides_leaves = leaf_overrides::listed_files_override_leaves(
-                listed
-                    .iter()
-                    .map(|(name, (_, source, inner))| (name.as_str(), source, inner.as_str())),
-            );
+        if leaf_overrides
+            && support == LeafCullingSupport::Compatible
+            && let Some(reason) = leaf_overrides::header_override(p).or_else(|| {
+                leaf_overrides::listed_override(
+                    listed
+                        .iter()
+                        .map(|(name, (_, source, inner))| (name.as_str(), source, inner.as_str())),
+                )
+            })
+        {
+            support = LeafCullingSupport::Blocked {
+                pack: p.id.as_str().into(),
+                reason,
+            };
         }
         for (name, provided) in listed {
             if merge_kind(&name).is_some() {
@@ -1182,7 +1187,7 @@ fn resolve_opened(
             stacks,
             hidden,
         },
-        overrides_leaves,
+        support,
     ))
 }
 
@@ -1210,14 +1215,14 @@ pub fn resources(
 pub fn resources_with_leaf_overrides(
     base: crate::resource_source::ResourceSource,
     packs: &[Pack],
-) -> io::Result<(crate::resource_source::ResourceSource, bool)> {
+) -> io::Result<(crate::resource_source::ResourceSource, LeafCullingSupport)> {
     if packs.is_empty() {
-        return Ok((base, false));
+        return Ok((base, LeafCullingSupport::Compatible));
     }
     let sources = open_layers(packs)?;
-    let (resolved, overrides_leaves) = resolve_opened(packs, &sources, true)?;
+    let (resolved, support) = resolve_opened(packs, &sources, true)?;
     let source = resolved_source(base, packs, resolved);
-    Ok((source, overrides_leaves))
+    Ok((source, support))
 }
 
 /// The layered source of an already resolved selection.

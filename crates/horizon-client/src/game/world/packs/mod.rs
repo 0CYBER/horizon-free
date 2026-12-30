@@ -72,15 +72,14 @@ fn compose_root(
     base: horizon_assets::resource_source::ResourceRoot,
     enabled: &[Pack],
 ) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
-    let (source, overrides_leaves) =
-        packs::resources_with_leaf_overrides(base.source().clone(), enabled)?;
+    let (source, support) = packs::resources_with_leaf_overrides(base.source().clone(), enabled)?;
     Ok(horizon_assets::resource_source::ResourceRoot::new(
         base.prepared().to_path_buf(),
         cache_dir(),
         source,
     )
     .with_data(base.data().clone(), base.data_changes().clone())
-    .with_packs_override_leaves(overrides_leaves))
+    .with_leaf_culling(support))
 }
 fn info(p: &Pack) -> PackInfo {
     if let Some(info) = &p.selection {
@@ -661,7 +660,7 @@ impl Game<'_> {
         {
             env.reload_packs(&remote.level, self.pack.environment_of(&remote.level));
         }
-        self.settings.packs_override_leaves = Some(self.pack.packs_override_leaves);
+        self.settings.leaf_culling_support = Some(self.pack.leaf_culling.clone());
         let skip = self
             .settings
             .extras
@@ -1349,24 +1348,32 @@ mod tests {
             ..Default::default()
         };
 
+        use horizon_assets::resource_source::{LeafCullingSupport, LeafOverride};
         let with_grass = compose_root(base.clone(), std::slice::from_ref(&grass)).unwrap();
-        assert!(!with_grass.packs_override_leaves());
+        assert_eq!(with_grass.leaf_culling(), &LeafCullingSupport::Compatible);
         assert_eq!(
-            g.leaf_culling_effective(with_grass.packs_override_leaves()),
+            g.leaf_culling_effective(with_grass.leaf_culling().blocked()),
             horizon_client::graphics::LeafCullingMode::Hollow
         );
 
+        let server_id = leaves.id.clone();
         let with_leaves = compose_root(base.clone(), &[grass.clone(), leaves]).unwrap();
-        assert!(with_leaves.packs_override_leaves());
         assert_eq!(
-            g.leaf_culling_effective(with_leaves.packs_override_leaves()),
+            with_leaves.leaf_culling(),
+            &LeafCullingSupport::Blocked {
+                pack: server_id.into(),
+                reason: LeafOverride::Model,
+            }
+        );
+        assert_eq!(
+            g.leaf_culling_effective(with_leaves.leaf_culling().blocked()),
             horizon_client::graphics::LeafCullingMode::Off
         );
 
         let removed = compose_root(base, &[grass]).unwrap();
-        assert!(!removed.packs_override_leaves());
+        assert_eq!(removed.leaf_culling(), with_grass.leaf_culling());
         assert_eq!(
-            g.leaf_culling_effective(removed.packs_override_leaves()),
+            g.leaf_culling_effective(removed.leaf_culling().blocked()),
             horizon_client::graphics::LeafCullingMode::Hollow
         );
 

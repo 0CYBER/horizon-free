@@ -274,7 +274,7 @@ pub struct Settings {
     pub running_pack: Option<String>,
     /// Whether the currently loaded resource packs prevent leaf culling (set by the
     /// game on pack load/reload, not saved). `None` falls back to `!horizon.vanilla_models(...)`.
-    pub packs_override_leaves: Option<bool>,
+    pub leaf_culling_support: Option<crate::resource_source::LeafCullingSupport>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -363,7 +363,7 @@ impl Default for Settings {
             shader_packs: Vec::new(),
             shader_options: None,
             running_pack: None,
-            packs_override_leaves: None,
+            leaf_culling_support: None,
         }
     }
 }
@@ -657,7 +657,7 @@ impl Settings {
             shader_packs: Vec::new(),
             shader_options: None,
             running_pack: None,
-            packs_override_leaves: None,
+            leaf_culling_support: None,
             auto_jump: f.bool("autoJump"),
             language: f.string("lang"),
             force_unicode: f.bool("forceUnicodeFont"),
@@ -844,7 +844,7 @@ impl Settings {
             shader_packs: self.shader_packs.clone(),
             shader_options: self.shader_options.clone(),
             running_pack: self.running_pack.clone(),
-            packs_override_leaves: self.packs_override_leaves,
+            leaf_culling_support: self.leaf_culling_support.clone(),
             ..parsed
         };
         // Horizon's own bindings aren't in options.txt.

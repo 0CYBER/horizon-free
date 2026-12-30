@@ -322,7 +322,7 @@ pub(super) fn start_game<'a>(
         Some(settings) => settings,
         None => Settings::load(&Game::options_path()),
     };
-    settings.packs_override_leaves = Some(pack.packs_override_leaves);
+    settings.leaf_culling_support = Some(pack.leaf_culling.clone());
     if let Some(d) = options.distance_override {
         settings.render_distance = d;
     }

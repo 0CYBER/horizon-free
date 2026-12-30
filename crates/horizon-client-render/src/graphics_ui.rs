@@ -16,6 +16,7 @@ use crate::{
     graphics_style::Cost,
     lang,
     options_ui::{Event, Page as OptionsPage},
+    resource_source::{LeafCullingSupport, LeafOverride},
     settings::{Opt, Settings},
     settings_shell::{self as shell, Group, Output, Row, Screen, Segments, Sheet, Value},
     text::Text,
@@ -1604,12 +1605,19 @@ impl Item {
             Item::Vanilla(Opt::MaxAnisotropy) if s.file.int("textureFiltering") != 2 => {
                 Some("Only with Anisotropic texture filtering.")
             }
-            Item::Horizon(H::LeafCulling)
-                if s.packs_override_leaves
-                    .unwrap_or_else(|| !s.horizon.vanilla_models(&s.resource_packs)) =>
-            {
-                Some("Only with the default resource pack.")
-            }
+            Item::Horizon(H::LeafCulling) => match &s.leaf_culling_support {
+                Some(LeafCullingSupport::Blocked { reason, .. }) => Some(match reason {
+                    LeafOverride::Model => "horizon.graphics.leaves.model",
+                    LeafOverride::Texture => "horizon.graphics.leaves.texture",
+                    LeafOverride::Filter => "horizon.graphics.leaves.filter",
+                    LeafOverride::ConnectedTextures => "horizon.graphics.leaves.connected",
+                    LeafOverride::Unreadable => "horizon.graphics.leaves.unreadable",
+                }),
+                None if !s.horizon.vanilla_models(&s.resource_packs) => {
+                    Some("horizon.graphics.leaves.unchecked")
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1815,6 +1823,14 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
     let item = setting.item;
     let (name, value) = value(item, s, out);
     let blocked = item.blocked(s, out).map(|why| {
+        if item == Item::Horizon(H::LeafCulling)
+            && let Some(LeafCullingSupport::Blocked { pack, .. }) = &s.leaf_culling_support
+        {
+            if pack.starts_with("server/") {
+                return lang::tr(why, &[&lang::get("resourcePack.server.name")]);
+            }
+            return lang::tr(why, &[&pack.strip_prefix("file/").unwrap_or(pack)]);
+        }
         let reason = lang::get(why);
         if item == Item::Horizon(H::EntityCullingPrecheck) {
             let page = lang::get(Page::Performance.name());
@@ -2026,7 +2042,7 @@ impl Screen for GraphicsScreen {
             read(s),
             s.fullbright_held,
             &s.running_pack,
-            s.packs_override_leaves,
+            &s.leaf_culling_support,
             offers,
             self.framebuffer,
             self.benchmark.as_ref().map(std::sync::Arc::as_ptr),
@@ -3338,41 +3354,52 @@ mod tests {
         assert_eq!(s.horizon.leaf_culling, LeafCullingMode::Hidden);
         assert_eq!(s.horizon.preset, Preset::Custom);
 
-        // A custom resource pack blocks leaf culling and explains why.
+        // A custom pack is held off until the loader has checked it.
         s.resource_packs = vec!["vanilla".into(), "faithful.zip".into()];
         assert_eq!(
             item.blocked(&s, &NONE),
-            Some("Only with the default resource pack.")
+            Some("horizon.graphics.leaves.unchecked")
         );
         let before_mode = s.horizon.leaf_culling;
         item.cycle(&mut s, false, FB, &NONE);
         assert_eq!(s.horizon.leaf_culling, before_mode);
-        let screen_row = GraphicsScreen::default()
-            .sheets(&s)
-            .into_iter()
-            .flat_map(|sh| sh.groups)
-            .flat_map(|g| g.rows)
-            .find(|row| row.id == item)
-            .unwrap();
+        let leaf_row = |s: &Settings| {
+            lang::scoped(lang::Language::load(&[], "en_us"), || {
+                GraphicsScreen::default()
+                    .sheets(s)
+                    .into_iter()
+                    .flat_map(|sh| sh.groups)
+                    .flat_map(|g| g.rows)
+                    .find(|row| row.id == item)
+                    .unwrap()
+            })
+            .0
+        };
+        let screen_row = leaf_row(&s);
         assert!(!screen_row.live);
         assert_eq!(
             screen_row.why.as_deref(),
-            Some("Only with the default resource pack.")
+            Some("Waiting for the leaf checks on your resource packs.")
         );
 
         // A non-leaf custom pack unblocks leaf culling once inspected.
-        s.packs_override_leaves = Some(false);
+        s.leaf_culling_support = Some(LeafCullingSupport::Compatible);
         assert_eq!(item.blocked(&s, &NONE), None);
 
         // A leaf-overriding pack blocks leaf culling even if local ids look vanilla.
         s.resource_packs = vec!["vanilla".into()];
-        s.packs_override_leaves = Some(true);
+        s.leaf_culling_support = Some(LeafCullingSupport::Blocked {
+            pack: "file/Autumn.zip".into(),
+            reason: LeafOverride::Model,
+        });
+        let row = leaf_row(&s);
+        assert!(!row.live);
         assert_eq!(
-            item.blocked(&s, &NONE),
-            Some("Only with the default resource pack.")
+            row.why.as_deref(),
+            Some("Autumn.zip changes leaf models or block states.")
         );
 
-        s.packs_override_leaves = None;
+        s.leaf_culling_support = None;
         assert_eq!(item.blocked(&s, &NONE), None);
     }
 
@@ -3545,7 +3572,12 @@ mod tests {
                 "No settings match.",
                 "Undo",
                 "Done",
-                "Only with the default resource pack.",
+                "horizon.graphics.leaves.model",
+                "horizon.graphics.leaves.texture",
+                "horizon.graphics.leaves.filter",
+                "horizon.graphics.leaves.connected",
+                "horizon.graphics.leaves.unreadable",
+                "horizon.graphics.leaves.unchecked",
                 MESH_MEMORY,
                 "%s changed",
             ] {

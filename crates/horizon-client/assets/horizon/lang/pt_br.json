@@ -1181,7 +1181,6 @@
   "horizon.extras.spyglass_polar_look": "Visão dos polos através de uma luneta",
   "horizon.extras.spyglass_polar_look.tooltip": "Olhando para cima ou para baixo com uma luneta, a visão horizontal fica mais lenta como cos(inclinação): isso a acelera em 1/cos(inclinação), até 8 vezes (de 82,8°), então a imagem se move lateralmente quase tanto quanto no horizontal.",
   "An earlier start lost the graphics device, so HDR stays off. Choose a mode to try again.": "Uma inicialização anterior desativou o dispositivo gráfico, portanto o HDR permanece desativado. Escolha um modo para tentar novamente.",
-  "Only with the default resource pack.": "Apenas com o pacote de recurso padrão.",
   "horizon.commands.restart.restarting": "Reiniciando o servidor",
   "horizon.commands.restart.unsupervised": "Não é possível reiniciar o jogo: o comando /restart só funciona em servidores iniciados pelo horizon-server",
   "horizon.proxy.restarting": "Reiniciando, voltaremos em instantes",

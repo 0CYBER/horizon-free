@@ -181,6 +181,32 @@ impl std::fmt::Debug for ResourceSource {
     }
 }
 
+/// The first pack that prevents leaf culling, in resource stack order.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LeafCullingSupport {
+    Compatible,
+    Blocked {
+        pack: Arc<str>,
+        reason: LeafOverride,
+    },
+}
+
+impl LeafCullingSupport {
+    pub fn blocked(&self) -> bool {
+        matches!(self, Self::Blocked { .. })
+    }
+}
+
+/// What the pack changes, or why inspection failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LeafOverride {
+    Model,
+    Texture,
+    Filter,
+    ConnectedTextures,
+    Unreadable,
+}
+
 /// Prepared registry tables, resource reads and disposable loader caches have
 /// separate locations. Archive resources never acquire a filesystem pathname.
 #[derive(Clone, Debug)]
@@ -194,7 +220,7 @@ struct Root {
     data_changes: ResourceSource,
     block_source: Option<ResourceSource>,
     runtime_block_sprites: Vec<String>,
-    packs_override_leaves: bool,
+    leaf_culling: LeafCullingSupport,
 }
 impl ResourceRoot {
     pub fn directory(path: PathBuf) -> Self {
@@ -210,7 +236,7 @@ impl ResourceRoot {
             data_changes: ResourceSource::default(),
             block_source: None,
             runtime_block_sprites: Vec::new(),
-            packs_override_leaves: false,
+            leaf_culling: LeafCullingSupport::Compatible,
         }))
     }
     /// Passive server data is independent of the client's selected asset packs.
@@ -223,17 +249,16 @@ impl ResourceRoot {
             data_changes,
             block_source: self.0.block_source.clone(),
             runtime_block_sprites: self.0.runtime_block_sprites.clone(),
-            packs_override_leaves: self.0.packs_override_leaves,
+            leaf_culling: self.0.leaf_culling.clone(),
         }))
     }
     /// Record whether any active resource pack in this root prevents leaf culling.
-    pub fn with_packs_override_leaves(mut self, overrides: bool) -> Self {
-        Arc::make_mut(&mut self.0).packs_override_leaves = overrides;
+    pub fn with_leaf_culling(mut self, support: LeafCullingSupport) -> Self {
+        Arc::make_mut(&mut self.0).leaf_culling = support;
         self
     }
-    /// Whether any active resource pack in this root prevents leaf culling.
-    pub fn packs_override_leaves(&self) -> bool {
-        self.0.packs_override_leaves
+    pub fn leaf_culling(&self) -> &LeafCullingSupport {
+        &self.0.leaf_culling
     }
     /// Add generated client textures as the highest asset layer, keeping the
     /// prepared tables and passive server data on their original sources.

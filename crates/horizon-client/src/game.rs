@@ -980,6 +980,9 @@ pub struct PackResources {
     polytone_colors: Arc<horizon_client::pack_palette::PackColors>,
     /// Whether any active local or server resource pack prevents leaf culling.
     pub(crate) packs_override_leaves: bool,
+    /// The same check with the pack and reason for the graphics screen. The mesher's
+    /// boolean above is also a field native mods can declare.
+    leaf_culling: horizon_assets::resource_source::LeafCullingSupport,
 }
 
 /// A quick craft drag as the screen draws it: each dragged slot's count and

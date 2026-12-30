@@ -1064,7 +1064,6 @@
   "Whole pack": "Pack complet",
   "Reset all": "Tout remettre à zéro",
   "Every option is at its default already.": "Toutes les options sont déjà à leur valeur par défaut.",
-  "Only with the default resource pack.": "Seulement avec le pack de ressources par défaut.",
   "key.fullbright": "Activer/désactiver Fullbright",
   "horizon.pad.action.radial": "Menu radial",
   "horizon.debug.pass_detail.title": "Détail du passe Horizon (%s)",

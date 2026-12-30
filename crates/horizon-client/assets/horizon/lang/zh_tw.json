@@ -791,7 +791,6 @@
   "How textures are sampled: sharper at a slant with Anisotropic.": "材質的取樣方式：使用非等向性過濾可讓斜視畫面更清晰。",
   "How far Anisotropic filtering goes. Higher is sharper at a slant.": "非等向性過濾的等級。越高斜視時越清晰。",
   "Only with Anisotropic texture filtering.": "僅在啟用非等向性材質過濾時可用。",
-  "Only with the default resource pack.": "僅在使用預設資源包時可用。",
   "Shader Packs...": "光影包…",
   "Picks a shader pack, Horizon's or a shaders/ folder one, and sets its options.": "選擇 Horizon 內建或 shaders/ 資料夾中的光影包，並調整其選項。",
   "Reuses the pack shadow map when sun, view and world match. Off by default.": "當太陽、視角與世界狀態相符時重複使用光影包的陰影貼圖。預設為關閉。",
