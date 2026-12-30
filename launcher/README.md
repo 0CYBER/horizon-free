@@ -90,7 +90,8 @@ The opening, then Play ([clip](docs/opening.webm)):
   web panel**, and four tabs: **Overview**; **Players** (online players with Make operator, Kick
   and Ban; who may join, with Friends only, Let in and Remove; Unban); **Settings** (the message
   in the server list, game mode, difficulty, PvP, most players, view and simulation distance,
-  port, account checks, **Run in the background and at login**); **Backups** (Back up now, the
+  port, account checks, **Run in the background and at login**, your own commands before and
+  after the game, a wrapper and environment variables); **Backups** (Back up now, the
   list with dates and sizes, Restore with a confirmation, Back up automatically, and **Updates**:
   Check for updates, Update now with its automatic rollback, and how many older versions to
   keep). Changes the running game can take apply at once, the others say "Restart to apply".

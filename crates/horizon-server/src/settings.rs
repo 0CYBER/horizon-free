@@ -359,7 +359,7 @@ pub fn apply(
     Ok(outcome)
 }
 
-/// The settings the control API may change: none of `[engine]` (which program runs), `[panel]` and `[api]`
+/// The settings the control API may change: none of `[engine]` and `[launch]` (which programs run), `[panel]` and `[api]`
 /// (who can reach the server), `[discord]` (its webhook is a secret), nor the vanilla keys that open another remote console.
 pub fn changeable_remotely(key: &str) -> bool {
     // Checked as written, but applied trimmed (parse_change): a key with any space in it,
@@ -373,7 +373,7 @@ pub fn changeable_remotely(key: &str) -> bool {
         return false;
     }
     let (section, field) = key.split_once('.').unwrap_or((key, ""));
-    !matches!(section, "engine" | "panel" | "api" | "discord" | "mod_http")
+    !matches!(section, "engine" | "launch" | "panel" | "api" | "discord" | "mod_http")
         // Selecting a backup directory is local server administration, not a remote API setting.
         && !(section == "backups" && field == "path")
         // Files the game writes to.
@@ -411,6 +411,10 @@ mod tests {
     fn keys_the_api_may_not_change_stay_refused_however_spaced() {
         for key in [
             "engine.path",
+            "launch.before",
+            "launch.wrapper",
+            "launch.after",
+            "launch.env",
             "mod_http.audit.hosts",
             "mod_http.audit.local_hosts",
             " engine.path",

@@ -149,6 +149,15 @@ Any other server.properties key, spelled as vanilla spells it, for example: spaw
 | `low_memory` | `false` |  | true: no transparent huge pages, ~60 MB less idle for ~1 % more tick time |
 | `parallel_tick` | `false` |  | true: the tick shares its work among helper threads; "auto": it decides (docs/hosting.md) |
 
+### `[launch]`
+
+| Key | Default | In `server.properties` | What it does |
+| --- | --- | --- | --- |
+| `before` | `""` |  | a shell command run here before every start; the game starts only if it succeeds |
+| `wrapper` | `""` |  | a program the game runs through, like nice -n 5; it must run until the game ends |
+| `after` | `""` |  | a shell command run here each time the game stops, restarts or crashes |
+| `env` | `""` |  | variables for the game and the commands: NAME=value OTHER='two words' |
+
 ### `[backups]`
 
 | Key | Default | In `server.properties` | What it does |
@@ -241,6 +250,6 @@ HTTP (or HTTPS with `[api] tls = true`) and JSON on 127.0.0.1 by default. A runn
 | `POST` | `/api/v1/whitelist` | `{"enabled": bool}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Turn the whitelist on or off |
 | `POST` | `/api/v1/whitelist/add` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Whitelist a player |
 | `POST` | `/api/v1/whitelist/remove` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Take a player off the whitelist (kicked if enforce-whitelist) |
-| `GET` | `/api/v1/config` | nothing | `{"config": {...}}`: server.toml's settings by section (`api.token` and `api.tls_keystore_password` hidden) | The settings |
-| `PATCH` | `/api/v1/config` | `{"changes": {"world.difficulty": "hard", ...}}` | `saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running` | Change settings as `config set` does. Only the host can change `engine.*`, `panel.*`, `api.*`, `mod_http.*`, RCON, query and management keys |
+| `GET` | `/api/v1/config` | nothing | `{"config": {...}}`: server.toml's settings by section (`api.token`, `api.tls_keystore_password` and `launch.*` hidden) | The settings |
+| `PATCH` | `/api/v1/config` | `{"changes": {"world.difficulty": "hard", ...}}` | `saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running` | Change settings as `config set` does. Only the host can change `engine.*`, `launch.*`, `panel.*`, `api.*`, `mod_http.*`, RCON, query and management keys |
 | `POST` | `/api/v1/panel/login` | nothing | `{"url": "..."}` | A one-time login link for the web panel (with the token only, not from the panel) |

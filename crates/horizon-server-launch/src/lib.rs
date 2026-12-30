@@ -12,6 +12,7 @@ pub(crate) use freebsd_rename::{AT_FDCWD, RENAME_NOREPLACE, renameat2};
 
 pub mod config;
 mod install;
+pub mod launch;
 pub mod prune;
 
 use config::Config;
@@ -19,7 +20,7 @@ pub use install::Install;
 use std::{
     fmt, io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 /// The game's program names, most specific first: the server build (the game without sound or
@@ -234,19 +235,8 @@ pub fn command_with_transfers(
     command
         .args(["--dedicated", "--nogui"])
         .current_dir(&dir)
-        .env("HORIZON_NO_AUDIO", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // The terminal's Ctrl-C reaches the supervisor alone, which then stops the game cleanly.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP
-            | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-    );
+        .env("HORIZON_NO_AUDIO", "1");
+    launch::supervised(&mut command);
     // `[engine] low_memory`: mimalloc then keeps transparent huge pages off. Mostly empty huge pages cost
     // 60 MB idle and 190 MB at 20 players, and save ~1 % of tick time (docs/hosting.md).
     if low_memory {

@@ -26,6 +26,12 @@
           "resources": "",
           "restart_on_crash": true
         },
+        "launch": {
+          "after": "",
+          "before": "",
+          "env": "",
+          "wrapper": ""
+        },
         "panel": {"allow_public": false, "bind": "127.0.0.1:8130"},
         "properties": {},
         "server": {

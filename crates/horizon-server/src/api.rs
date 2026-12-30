@@ -260,7 +260,7 @@ pub const ROUTES: [Route; 32] = [
         method: "GET",
         path: "/api/v1/config",
         takes: "",
-        answers: "`{\"config\": {...}}`: server.toml's settings by section (`api.token` and `api.tls_keystore_password` hidden)",
+        answers: "`{\"config\": {...}}`: server.toml's settings by section (`api.token`, `api.tls_keystore_password` and `launch.*` hidden)",
         what: "The settings",
     },
     Route {
@@ -268,7 +268,7 @@ pub const ROUTES: [Route; 32] = [
         path: "/api/v1/config",
         takes: "`{\"changes\": {\"world.difficulty\": \"hard\", ...}}`",
         answers: "`saved`, `applied` (taken by the running game at once), `restart` (from the next start), `running`",
-        what: "Change settings as `config set` does. Only the host can change `engine.*`, `panel.*`, `api.*`, `mod_http.*`, RCON, query and management keys",
+        what: "Change settings as `config set` does. Only the host can change `engine.*`, `launch.*`, `panel.*`, `api.*`, `mod_http.*`, RCON, query and management keys",
     },
     Route {
         method: "POST",
@@ -607,8 +607,9 @@ impl Shared {
     /// process exits, as vanilla's does. Only a `stop` that reaches the game some other way leaves the supervisor
     /// in [`Phase::Stopped`].
     pub fn shut_down(&self) {
-        self.shutdown.store(true, Ordering::SeqCst);
+        // `stop` first: whoever sees `shutdown` without it knows the request was already taken.
         self.stop.store(true, Ordering::SeqCst);
+        self.shutdown.store(true, Ordering::SeqCst);
         self.wake();
     }
 
@@ -1186,7 +1187,19 @@ pub fn route(shared: &Arc<Shared>, request: &Request) -> Response {
             }
         }
         ("GET", "/api/v1/config") => match settings::shown(&shared.dir) {
-            Ok(config) => Response::json(200, &json!({ "config": config })),
+            Ok(mut config) => {
+                // The owner's commands and variables can hold passwords, and only the host sets them.
+                for value in config["launch"]
+                    .as_object_mut()
+                    .into_iter()
+                    .flat_map(|l| l.values_mut())
+                {
+                    if value.as_str() != Some("") {
+                        *value = json!("(set)");
+                    }
+                }
+                Response::json(200, &json!({ "config": config }))
+            }
             Err(e) => Response::error(409, &e),
         },
         ("PATCH", "/api/v1/config") => patch_config(shared, &request.body),

@@ -4,6 +4,7 @@
 //! start the supervisor writes them into `server.properties`, which the game reads exactly as vanilla's
 //! server does; what the game changes there itself (`/whitelist on`) is copied back afterwards.
 
+use crate::launch::Launch;
 use horizon_platform::java_properties::{Properties, date_string, now_millis};
 use horizon_platform::server_files::biome_regions::BiomeRegions;
 #[cfg(test)]
@@ -74,6 +75,12 @@ resources = ""               # the prepared game files; empty: resources/ here, 
 restart_on_crash = true      # start the game again when it crashes
 low_memory = false           # true: no transparent huge pages, ~60 MB less idle for ~1 % more tick time
 parallel_tick = false        # true: the tick shares its work among helper threads; "auto": it decides (docs/hosting.md)
+
+[launch]
+before = ""                  # a shell command run here before every start; the game starts only if it succeeds
+wrapper = ""                 # a program the game runs through, like nice -n 5; it must run until the game ends
+after = ""                   # a shell command run here each time the game stops, restarts or crashes
+env = ""                     # variables for the game and the commands: NAME=value OTHER='two words'
 
 [backups]
 path = "backups"             # backup folder: relative to the server folder, or an absolute path on another drive
@@ -258,6 +265,9 @@ pub struct Config {
     pub properties: BTreeMap<String, toml::Value>,
     #[serde(default)]
     pub engine: Engine,
+    /// The owner's commands around the game (launch.rs).
+    #[serde(default)]
+    pub launch: Launch,
     #[serde(default)]
     pub backups: Backups,
     #[serde(default)]
@@ -1109,6 +1119,12 @@ impl Config {
         self.entities.check()?;
         self.mod_http.check()?;
         self.virtual_operator.check()?;
+        self.launch.check()?;
+        // The approved engine is held open from its check to its start; a wrapper would start it
+        // again by itself, past that check.
+        if !self.launch.wrapper.trim().is_empty() && !self.mod_http.is_default() {
+            return Err("launch.wrapper can't be used with [mod_http]: remove one of them".into());
+        }
         if !(1..=3600).contains(&self.proxy.hold_seconds) {
             return Err("proxy.hold_seconds must be from 1 to 3600".into());
         }
@@ -1381,6 +1397,10 @@ pub fn render(config: &Config) -> String {
         ("engine", "restart_on_crash"),
         ("engine", "low_memory"),
         ("engine", "parallel_tick"),
+        ("launch", "before"),
+        ("launch", "wrapper"),
+        ("launch", "after"),
+        ("launch", "env"),
         ("backups", "path"),
         ("backups", "every"),
         ("backups", "keep"),

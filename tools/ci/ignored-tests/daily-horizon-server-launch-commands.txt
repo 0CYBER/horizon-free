@@ -1,0 +1,5 @@
+# [launch] commands: each test starts a shell.
+horizon-server hooks::tests::a_command_gets_the_variables_and_its_exit_decides lib daily child-process
+horizon-server hooks::tests::a_stop_ends_a_command_that_hangs lib daily child-process
+horizon-server supervisor::tests::a_stop_during_the_after_command_lets_it_finish_and_starts_no_other_game lib daily child-process
+horizon-server supervisor::tests::the_game_starts_only_after_its_before_command_succeeds lib daily child-process

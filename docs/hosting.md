@@ -268,6 +268,12 @@ restart_on_crash = true
 low_memory = false           # true: less memory, slightly slower ticks (see below)
 parallel_tick = false        # true: the tick shares its work among helper threads; "auto": it decides (see below)
 
+[launch]                     # your own commands around the game (see "Your own start commands" below)
+before = ""
+wrapper = ""
+after = ""
+env = ""
+
 [backups]
 path = "backups"             # backup folder: relative to the server folder, or an absolute path on another drive
 every = "6h"                 # 30m, 6h, 1d...; "0" turns automatic backups off
@@ -1077,6 +1083,36 @@ a Ryzen 5 5600X, with 0 to 100 players walking, exploring and standing around sp
   4 to 14 times the Java servers', at the cost of its tick (17.7 TPS with 25 explorers).
 
 For more than 100 active players, give it more cores.
+
+### Your own start commands: `[launch]`
+
+```toml
+[launch]
+before = "./sync-config.sh"      # a shell command (cmd on Windows) before every start
+wrapper = "nice -n 5"            # a program the game runs through
+after = "./upload-backup.sh"     # a shell command each time the game has ended
+env = "RUST_BACKTRACE=1 NOTE='two words'"
+```
+
+`horizon-server` runs them itself, in the server folder, so they also run when it starts the game again after a
+crash and when it starts at login. In the launcher they are on the server's **Settings** tab. Their output goes to
+the server's log, and they get `HORIZON_SERVER_DIR` and the variables in `env`.
+
+- **`before`**: the game starts only if it succeeds. If it fails, `horizon-server` ends with an error. It runs before
+  `server.toml` is read for that start, so it can change the file. Stopping the server ends it.
+- **`wrapper`**: the game's command line goes after its words. It must stay until the game ends, and pass on its
+  input and output. A path such as `./wrap.sh` is in the server folder. RAM and CPU in the status are the wrapper's,
+  unless it becomes the game as `nice` does. A Windows script must not end with `pause`: the server
+  would wait 2 minutes for it at every stop. It can't be used with `[mod_http]`.
+- **`after`**: `HORIZON_SERVER_EXIT` is `stopped`, `restarted` or `crashed`. The next start waits for it. Stopping the
+  server lets it finish; a second stop ends it, and a forced stop skips it. A service manager ends the server 3 minutes
+  after it asked it to stop, this command included.
+
+Backups hold `server.toml` as it is, so anyone who can download one from the panel can read these settings: keep
+passwords in a file the command reads, not here.
+
+Whoever can edit `server.toml` can run programs as the server's account, so check it in a server folder you got
+from someone else. The control API and the web panel can't change these settings, and show them as `(set)`.
 
 ### Less memory: `low_memory`
 

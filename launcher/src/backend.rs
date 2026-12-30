@@ -3799,51 +3799,7 @@ pub fn read_logs(lines: usize, crash: bool) -> Result<(PathBuf, String), String>
     Ok((path, text))
 }
 
-/// Splits the player's extra game arguments (Settings' one line) into words, the way a shell
-/// would: spaces separate them, single or double quotes group a word with spaces in it, and a
-/// backslash escapes the next character (outside quotes, or inside double quotes).
-pub fn split_args(line: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut started = false;
-    let mut quote: Option<char> = None;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        match quote {
-            Some(q) => {
-                if c == q {
-                    quote = None;
-                } else if c == '\\' && q == '"' && chars.peek() == Some(&'"') {
-                    // Inside double quotes only `\"` escapes a quote so Windows and UNC paths stay intact.
-                    chars.next();
-                    word.push('"');
-                } else {
-                    word.push(c);
-                }
-            }
-            None => match c {
-                '\'' | '"' if !started || matches!(word.chars().last(), Some('=' | ':')) => {
-                    quote = Some(c);
-                    started = true;
-                }
-                c if c.is_whitespace() => {
-                    if started {
-                        words.push(std::mem::take(&mut word));
-                        started = false;
-                    }
-                }
-                _ => {
-                    word.push(c);
-                    started = true;
-                }
-            },
-        }
-    }
-    if started {
-        words.push(word);
-    }
-    words
-}
+pub use horizon_server_launch::launch::split_args;
 
 /// The extra game arguments the player set in Settings, split into words.
 pub fn game_args() -> Vec<String> {

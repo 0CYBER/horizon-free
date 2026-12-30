@@ -63,6 +63,7 @@ These belong to `horizon-server`, not to the game:
 | `server.toml` | Meaning |
 |---|---|
 | `[engine] path`, `resources`, `restart_on_crash` | Which game program and prepared files to run, and whether to restart it after a crash. |
+| `[launch] before`, `wrapper`, `after`, `env` | Your own commands around the game ([hosting.md](hosting.md#your-own-start-commands-launch)). |
 | `[backups] path`, `every`, `keep`, `replaced_keep` | Where backups and replaced worlds go (`"backups"` beside the server by default, or an absolute path on another drive), automatic backups (`"6h"`, `"0"` turns them off), how many to keep, and how many `replaced-<time>/` worlds to keep (`0` keeps all). |
 | `[updates] keep` | Other releases kept besides the one in use and the one rollback goes to. |
 | `[panel] bind`, `allow_public` | The web panel's address (`""` turns it off); `allow_public` is legacy and ignored — the panel (plain HTTP) never listens beyond loopback/tailnet. |

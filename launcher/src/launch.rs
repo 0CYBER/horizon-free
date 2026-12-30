@@ -278,30 +278,7 @@ impl Launch {
     }
 }
 
-fn valid_key(key: &str) -> bool {
-    let mut chars = key.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-/// `KEY=value KEY2="two words"` (one line, or one per line) as variables.
-pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut env = BTreeMap::new();
-    for word in split_args(text) {
-        let (key, value) = word
-            .split_once('=')
-            .ok_or_else(|| format!("{word}: write it as NAME=value"))?;
-        if !valid_key(key) {
-            return Err(format!(
-                "{key}: a variable's name is letters, digits and _, not starting with a digit"
-            ));
-        }
-        env.insert(key.to_string(), value.to_string());
-    }
-    Ok(env)
-}
+pub use horizon_server_launch::launch::parse_env;
 
 /// The variables as [`parse_env`] reads them back.
 pub fn env_line(env: &BTreeMap<String, String>) -> String {

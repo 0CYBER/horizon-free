@@ -47,6 +47,14 @@ const POLL_LIST: Duration = Duration::from_secs(3);
 /// Lines of the server's log kept on the page.
 const CONSOLE_KEEP: usize = 1000;
 
+/// The Settings tab's fields for server.toml's `[launch]`, with their keys.
+const SERVER_LAUNCH: [(Field, &str); 4] = [
+    (Field::ServerBefore, "before"),
+    (Field::ServerWrapper, "wrapper"),
+    (Field::ServerAfter, "after"),
+    (Field::ServerEnv, "env"),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Field {
     Name,
@@ -76,6 +84,11 @@ pub(super) enum Field {
     Wrapper,
     LaunchEnv,
     PostExit,
+    /// A server's own commands around its game (Settings tab).
+    ServerBefore,
+    ServerWrapper,
+    ServerAfter,
+    ServerEnv,
     /// Home's memory row (`launch_page.rs`).
     MemoryLimit,
     DeleteServer,
@@ -565,6 +578,9 @@ impl Launcher {
         s.texts.remove(&Field::Motd);
         s.texts.remove(&Field::Port);
         s.texts.remove(&Field::BackupPath);
+        for (field, _) in SERVER_LAUNCH {
+            s.texts.remove(&field);
+        }
         s.invalid = None;
         s.polled = None;
         self.load_details();
@@ -1101,6 +1117,10 @@ impl Launcher {
                             | Field::Motd
                             | Field::Port
                             | Field::BackupPath
+                            | Field::ServerBefore
+                            | Field::ServerWrapper
+                            | Field::ServerAfter
+                            | Field::ServerEnv
                             | Field::Token
                             | Field::AddPlayer
                             | Field::DeleteServer
@@ -1258,6 +1278,12 @@ impl Launcher {
             }
             Field::Port => self.save_port(),
             Field::BackupPath => self.save_backup_path(),
+            Field::ServerBefore | Field::ServerWrapper | Field::ServerAfter | Field::ServerEnv => {
+                let value = self.servers.value(f).trim().to_string();
+                if let Some((_, key)) = SERVER_LAUNCH.iter().find(|(field, _)| *field == f) {
+                    self.set_setting(&format!("launch.{key}"), value);
+                }
+            }
             Field::Token => self.save_token(),
             Field::Email => self.invite_friend(),
             Field::InstanceName
@@ -2378,7 +2404,11 @@ impl Launcher {
                     .flex_1()
                     .min_w_0()
                     .gap(px(2.))
-                    .child(text(theme::UI).text_color(t.ink).child(name.to_string()))
+                    .child(
+                        text(theme::UI)
+                            .text_color(t.ink)
+                            .child(tr(name).to_string()),
+                    )
                     .child(match error {
                         Some(e) => text(theme::CAPTION).text_color(t.danger).child(e),
                         None => text(theme::CAPTION).text_color(t.muted).child(about),
@@ -2631,6 +2661,7 @@ impl Launcher {
                 accounts_switch,
             ))
             .child(self.background_row(cx))
+            .children(self.server_launch_rows(later, cx))
             .child(self.delete_server_section(status, cx));
         div()
             .flex()
@@ -2641,6 +2672,63 @@ impl Launcher {
                  a restart, and the page says so.",
             )))
             .child(form)
+    }
+
+    /// The owner's commands around the game. None for a server whose Horizon is from before them: its
+    /// `config` doesn't list the section.
+    fn server_launch_rows(&mut self, later: &str, cx: &mut Context<Self>) -> Vec<Div> {
+        if self.servers.setting("launch", "before").is_none() {
+            return Vec::new();
+        }
+        let t = self.theme;
+        SERVER_LAUNCH
+            .into_iter()
+            .map(|(field, key)| {
+                if self.servers.focused != Some(field) && !self.servers.texts.contains_key(&field) {
+                    let value = self.servers.shown("launch", key);
+                    self.servers.text(field).set(value);
+                }
+                let (name, placeholder, about) = match field {
+                    Field::ServerBefore => (
+                        "Before the game",
+                        tr("For example ./backup.sh"),
+                        tr("A shell command, run in the server's folder before every start. The game starts only if it succeeds."),
+                    ),
+                    Field::ServerWrapper => (
+                        "Run the game through",
+                        tr("For example nice -n 5"),
+                        tr("A program and its arguments; the game's command line goes after them."),
+                    ),
+                    Field::ServerAfter => (
+                        "After the game",
+                        tr("For example ./backup.sh"),
+                        tr("A shell command, run in the server's folder each time the game stops, restarts or crashes."),
+                    ),
+                    _ => (
+                        "Environment variables",
+                        tr("For example NAME=value OTHER=\"two words\""),
+                        tr("For the game and the commands."),
+                    ),
+                };
+                let save = button(format!("launch-{key}-save"), "Save", Kind::Secondary, &t)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.field_enter(field);
+                        cx.notify();
+                    }));
+                let control = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        self.field(field, placeholder, 260., cx)
+                            .font_family(theme::MONO),
+                    )
+                    .child(save)
+                    .into_any_element();
+                let key = format!("launch.{key}");
+                self.setting_row_key(name, format!("{about} {later}"), &key, control)
+            })
+            .collect()
     }
 
     fn delete_server_section(&mut self, status: &Status, cx: &mut Context<Self>) -> Div {

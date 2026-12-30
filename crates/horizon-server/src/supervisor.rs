@@ -5,7 +5,7 @@
 
 use crate::{
     api::{self, Phase, Shared},
-    backup, engine, prune, signals,
+    backup, engine, hooks, prune, signals,
     update::{self, UpdateInstall},
 };
 use horizon_server_launch::{
@@ -383,6 +383,11 @@ pub fn run(dir: &Path) -> Result<(), String> {
     let mut watch: Option<Watch> = None;
     let (mut program, mut resources) = (program, resources);
     loop {
+        // First, so that it can prepare anything this start reads, server.toml included, and so that its
+        // failure leaves a queued restore or update undone.
+        if !run_before(&shared, dir, &console, &force_stop)? {
+            return Ok(());
+        }
         let backup_gate = shared.backing_up.lock().unwrap();
         // Read again before every start: edits to server.toml apply on the next restart, and so does a
         // switch to another release.
@@ -462,7 +467,8 @@ pub fn run(dir: &Path) -> Result<(), String> {
         if let Some(w) = &mut watch {
             w.deadline = Instant::now() + w.timeout;
         }
-        let exit = supervise(&shared, &mut child, &console, &mut watch);
+        let wrapped = !config.launch.wrapper.trim().is_empty();
+        let exit = supervise(&shared, &mut child, wrapped, &console, &mut watch);
         // A game that ended for good has no one to start it again: its players are sent away. Any other end is
         // a restart or a crash: they were held, or are now.
         let for_good = matches!(exit, Exit::Stopped)
@@ -489,6 +495,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
                 &format!("Could not update server.toml: {e}"),
             ),
         }
+        let stopped_since = run_after(&shared, dir, &config, &exit, &console, &force_stop);
         // Started on another release, the game never came up: back to the release before.
         if let Some(w) = watch.take() {
             let reason = match &exit {
@@ -498,10 +505,16 @@ pub fn run(dir: &Path) -> Result<(), String> {
                 Exit::Restart => "the game was restarted before it was up".into(),
             };
             roll_back(&shared, dir, &config, &w, &reason);
-            if matches!(exit, Exit::Stopped) && shared.shutdown.load(Ordering::SeqCst) {
+            if stopped_since
+                || matches!(exit, Exit::Stopped) && shared.shutdown.load(Ordering::SeqCst)
+            {
                 return Ok(());
             }
             continue;
+        }
+        if stopped_since {
+            shared.proxy(|p| p.game_exited(true));
+            return Ok(());
         }
         let status = match exit {
             Exit::Stopped => {
@@ -568,10 +581,133 @@ pub fn run(dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Console lines typed while one of the owner's commands runs: whether one asks to stop.
+fn stop_typed(shared: &Shared, console: &mpsc::Receiver<String>) -> bool {
+    let mut stop = false;
+    while let Ok(line) = console.try_recv() {
+        match line.trim().trim_start_matches('/') {
+            "stop" | "horizon:force-stop" => stop = true,
+            _ => note(
+                shared,
+                "INFO",
+                "A command of server.toml's [launch] is running, not the game: type `stop` to end the server",
+            ),
+        }
+    }
+    stop
+}
+
+/// `[launch] before`. `Ok(false)` when the server was stopped meanwhile; an error when it failed, and
+/// the game must not start.
+fn run_before(
+    shared: &Arc<Shared>,
+    dir: &Path,
+    console: &mpsc::Receiver<String>,
+    force_stop: &AtomicBool,
+) -> Result<bool, String> {
+    let launch = Config::load(dir)?.launch;
+    let line = launch.before.trim();
+    if line.is_empty() {
+        return Ok(true);
+    }
+    shared.set_phase(Phase::Starting);
+    note(shared, "INFO", "Running the command before the game");
+    let ended = hooks::run(shared, dir, "before", line, &launch, &[], || {
+        stop_typed(shared, console)
+            || force_stop.load(Ordering::SeqCst)
+            || signals::requests() > 0
+            || shared.stop.load(Ordering::SeqCst)
+    });
+    match ended {
+        hooks::Ended::Done => Ok(true),
+        hooks::Ended::Stopped => {
+            handle_force_stop(shared);
+            shared.proxy(|p| p.game_exited(true));
+            Ok(false)
+        }
+        hooks::Ended::Failed(why) => {
+            shared.proxy(|p| p.game_exited(true));
+            Err(format!(
+                "the command before the game failed ({why}), so the game did not start (server.toml, launch.before)"
+            ))
+        }
+    }
+}
+
+/// `[launch] after`, once the game has ended however it did. The first request to stop lets the command
+/// finish and starts no other game; the next one ends the command too. Whether such a request came.
+fn run_after(
+    shared: &Arc<Shared>,
+    dir: &Path,
+    config: &Config,
+    exit: &Exit,
+    console: &mpsc::Receiver<String>,
+    force_stop: &AtomicBool,
+) -> bool {
+    let line = config.launch.after.trim();
+    if line.is_empty() || force_stop.load(Ordering::SeqCst) {
+        return false;
+    }
+    let how = match exit {
+        Exit::Stopped => "stopped",
+        Exit::Restart => "restarted",
+        Exit::Crashed(_) | Exit::NotUp => "crashed",
+    };
+    // A request still in `stop` is the first one, taken below, not a second.
+    let mut stopping =
+        shared.shutdown.load(Ordering::SeqCst) && !shared.stop.load(Ordering::SeqCst);
+    let mut asked = false;
+    // No game runs any more: `running` would tell a waiting `restart` that the new one is up.
+    shared.set_phase(if matches!(exit, Exit::Stopped) {
+        Phase::Stopping
+    } else {
+        Phase::Restarting
+    });
+    note(shared, "INFO", "Running the command after the game");
+    let mut handled = signals::requests();
+    let vars = [("HORIZON_SERVER_EXIT", how)];
+    let ended = hooks::run(shared, dir, "after", line, &config.launch, &vars, || {
+        let requests = signals::requests();
+        let request = stop_typed(shared, console)
+            | shared.stop.swap(false, Ordering::SeqCst)
+            | (requests > handled);
+        handled = requests;
+        if force_stop.load(Ordering::SeqCst) || (request && stopping) {
+            asked = true;
+            return true;
+        }
+        if request {
+            (asked, stopping) = (true, true);
+            shared.shutdown.store(true, Ordering::SeqCst);
+            shared.set_phase(Phase::Stopping);
+        }
+        false
+    });
+    match ended {
+        hooks::Ended::Done => {}
+        hooks::Ended::Stopped => note(shared, "WARN", "Ended the command after the game"),
+        hooks::Ended::Failed(why) => note(
+            shared,
+            "WARN",
+            &format!("The command after the game failed ({why})"),
+        ),
+    }
+    if asked {
+        shared.shutdown.store(true, Ordering::SeqCst);
+    }
+    asked
+}
+
 /// The restore and the release switch asked for since the last start, done now: the world is
 /// replaced and `current` moved before the next game starts. The switch's [`Watch`], if any.
 fn apply_queued(shared: &Shared, dir: &Path, config: &Config) -> Option<Watch> {
-    let restore = shared.restore.lock().unwrap().take();
+    let (restore, pending) = {
+        let mut restore = shared.restore.lock().unwrap();
+        let mut update = shared.update.lock().unwrap();
+        // The start this comes before serves the request; left set, it would stop the new game.
+        shared.restart.store(false, Ordering::SeqCst);
+        (restore.take(), update.pending.take())
+    };
     if let Some(crate::api::PendingRestore {
         name,
         dimension,
@@ -599,7 +735,6 @@ fn apply_queued(shared: &Shared, dir: &Path, config: &Config) -> Option<Watch> {
             Err(e) => note(shared, "ERROR", &format!("Could not restore {name}: {e}")),
         }
     }
-    let pending = shared.update.lock().unwrap().pending.take();
     pending.and_then(|(to, timeout)| switch(shared, dir, config, &to, timeout))
 }
 
@@ -1150,10 +1285,19 @@ fn force_stop_requested(stopping: bool, new_signals: u32) -> bool {
 fn supervise(
     shared: &Arc<Shared>,
     child: &mut Child,
+    wrapped: bool,
     console: &mpsc::Receiver<String>,
     watch: &mut Option<Watch>,
 ) -> Exit {
     let pid = child.id();
+    // `[launch] wrapper`: the child is the wrapper, and the game may be a process under it.
+    let kill = |child: &mut Child| {
+        if wrapped {
+            hooks::kill_tree(child)
+        } else {
+            child.kill()
+        }
+    };
     shared.proxy(|proxy| proxy.game_starting(pid));
     let output_closed = Arc::new(AtomicBool::new(false));
     if let Some(out) = child.stdout.take() {
@@ -1195,7 +1339,7 @@ fn supervise(
                     );
                     not_up = true;
                     stopping = Some(Instant::now());
-                    let _ = child.kill();
+                    let _ = kill(child);
                 }
             }
         }
@@ -1212,7 +1356,7 @@ fn supervise(
                 restart = false;
                 not_up = false;
                 stopping = Some(Instant::now());
-                if let Err(error) = child.kill() {
+                if let Err(error) = kill(child) {
                     note(
                         shared,
                         "WARN",
@@ -1270,7 +1414,7 @@ fn supervise(
             }
             if force_stop {
                 note(shared, "WARN", "Stopping the game at once, without saving");
-                let _ = child.kill();
+                let _ = kill(child);
             }
         }
         stdin.try_send_stop();
@@ -1283,7 +1427,7 @@ fn supervise(
                     STOP_TIMEOUT.as_secs()
                 ),
             );
-            let _ = child.kill();
+            let _ = kill(child);
             stopping = Some(Instant::now());
         }
         if let Some(status) = child_status {

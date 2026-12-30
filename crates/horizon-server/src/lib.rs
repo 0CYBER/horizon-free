@@ -9,6 +9,7 @@ mod console;
 mod discord;
 mod engine;
 mod events;
+mod hooks;
 mod http;
 mod import_resources;
 mod init;
