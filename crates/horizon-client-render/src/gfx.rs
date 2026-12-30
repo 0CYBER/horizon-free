@@ -10581,7 +10581,6 @@ impl Renderer {
         if stage_hand || scene_hand {
             self.entity_batch.stage_hand(&self.hand_materials);
         }
-        self.entity_batch.append_shadow_only(frame.shadow_only);
         // The posed models' vertices come first: the ordinary entities' draw takes them in.
         let posed = if pack_skin {
             0
@@ -10735,7 +10734,19 @@ impl Renderer {
         let additive_quads = (frame.additive.len() / 4) as u32 - self.entity_batch.moved_additive;
         let see_through_quads = (frame.see_through.len() / 4) as u32;
         let see_through_after_pack = see_through_quads > 0 && pack_redraws_world;
-        let shadow_only_quads = (frame.shadow_only.len() / 4) as u32;
+        // Keep the shadow-only range together after the made frame's hand.
+        self.entity_batch.append_shadow_only(frame.shadow_only);
+        let mut shadow_only_quads = (frame.shadow_only.len() / 4) as u32;
+        // Moving faded models out of the ordinary draw must still let a native pack's
+        // entity_shadow decide whether they cast. Its second range ends at outline_base.
+        if self.native_entity_shadow()
+            && let Some((first, count)) = self.entity_batch.classic_models()
+        {
+            self.entity_batch
+                .combined
+                .extend_from_within(first as usize * 4..(first + count) as usize * 4);
+            shadow_only_quads += count;
+        }
         // The outline pass reads the posed silhouettes after the CPU stream.
         // Standalone skins follow them, in their own texture runs.
         let outline_base = posed + self.entity_batch.combined.len() as u32;
@@ -12986,12 +12997,13 @@ impl Renderer {
                 drop(pass);
                 pass = plain_pass(&mut encoder);
             }
+            let model_stage = entity_stage.filter(|e| !prepared || e.surface.is_none());
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             if entity_quads > 0 || prepared {
                 pass.stage(self.own_timing.as_mut(), "entities");
                 external::set_entity_pipeline(
                     &mut pass,
-                    entity_stage.filter(|e| !prepared || e.surface.is_none()),
+                    model_stage,
                     &self.entity_pipeline,
                     false,
                     self.entity_quads.group(),
@@ -13044,8 +13056,52 @@ impl Renderer {
                 // draws translucent terrain with the scene's.
                 pack_frame(&mut pass);
             }
-            // The method borrows all of `self`, so the timing is taken out for the call.
+            // The methods borrow all of `self`, so take timing out for the calls.
             let mut own_timing = self.own_timing.take();
+            if !oit_on {
+                self.draw_text_and_shadows(&mut pass, own_timing.as_mut(), &counts);
+            }
+            // FeatureRenderDispatcher.PreparedFrame.executeTranslucent: a spectator blends
+            // over the opaque displays and shadows, before translucent blocks and items.
+            if !oit_on && oit_entity_quads > 0 {
+                // A pack's entity stage still stores the frontmost surface and albedo.
+                // Load both targets over what the ordinary entities already wrote.
+                let target = model_stage.and_then(|e| e.surface);
+                if let Some(target) = target {
+                    drop(pass);
+                    pass = terrain_pass(
+                        &mut encoder,
+                        target,
+                        entity_albedo,
+                        false,
+                        false,
+                        own_timing.as_mut(),
+                        "World, translucent model surface",
+                    );
+                }
+                pass.stage(own_timing.as_mut(), "translucent models");
+                external::set_entity_pipeline(
+                    &mut pass,
+                    model_stage,
+                    &self.entity_pipeline,
+                    false,
+                    self.entity_quads.group(),
+                );
+                pass.set_bind_group(0, &self.entity_group, &[]);
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+                pass.draw_indexed(0..oit_entity_quads * 6, (base_quads * 4) as i32, 0..1);
+                if target.is_some() {
+                    drop(pass);
+                    pass = plain_pass(&mut encoder);
+                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                } else {
+                    pass.set_bind_group(0, &self.group, &[]);
+                    if model_stage.is_some() {
+                        pack_frame(&mut pass);
+                    }
+                }
+            }
             self.draw_features(
                 &mut pass,
                 own_timing.as_mut(),

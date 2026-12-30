@@ -388,7 +388,8 @@ impl Renderer {
             );
         }
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        if lists.entity_quads > 0 || !self.prepared_draws.is_empty() {
+        let faded = self.entity_batch.classic_models();
+        if lists.entity_quads > 0 || !self.prepared_draws.is_empty() || faded.is_some() {
             let pipeline = match view.clip_plane {
                 Some(_) => &self.world_views.clipped_entities,
                 None => &self.entity_pipeline,
@@ -417,6 +418,15 @@ impl Renderer {
                     &self.prepared_draws,
                     &self.prepared_ranges,
                 );
+            }
+            if let Some((first, count)) = faded {
+                // The CPU stream follows the GPU-posed models in this buffer.
+                let posed = lists.entity_quads - self.entity_batch.ray_ranges[0].1;
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &self.entity_group, &[]);
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+                pass.draw_indexed(0..count * 6, ((posed + first) * 4) as i32, 0..1);
             }
         }
         pass.set_bind_group(0, &self.group, &[]);

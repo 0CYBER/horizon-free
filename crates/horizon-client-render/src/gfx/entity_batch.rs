@@ -15,8 +15,8 @@ use super::rt::scene::GEOMETRIES;
 ///
 /// With improved transparency on, quads tagged `OIT_ENTITY` are a tenth
 /// material at the end: the render types vanilla gives an `OitPipelineSet`
-/// (translucent, emissive, eyes and breeze wind entity models). Off, the tag is
-/// ignored and they stay in the first one, in their order.
+/// (translucent, emissive, eyes and breeze wind entity models). With it off,
+/// only faded models use that slot, sorted back to front after opaque features.
 /// Sorted still-fluid geometry follows, then the two native world-canvas text materials,
 /// NORMAL and POLYGON_OFFSET, the four native terrain model materials, and finally the two
 /// dynamic-texture entity quad materials (opaque/cutout in submission order, translucent sorted
@@ -28,7 +28,7 @@ pub(super) const ORDINARY: usize = 0;
 pub(super) const TRANSLUCENT_PARTICLES: usize = 7;
 /// The materials a pack's `[entity]` stage draws, its runs' quads taking their kind
 /// (`tag_kinds`): ordinary entities, translucent-layer particles, translucent items and
-/// improved transparency's.
+/// translucent models.
 const STAGED: [usize; 4] = [0, 7, 8, 9];
 pub const TERRAIN_MODEL_SOLID_OVERLAY: u32 = 42;
 pub const TERRAIN_MODEL_CUTOUT_OVERLAY: u32 = 43;
@@ -367,7 +367,7 @@ pub const FLUID_OVERLAY: u32 = 41;
 /// A bit of `Vertex::layer`, above the overlay (low 16 bits) and the HDR tier
 /// (bits 16 to 23): the quad's render type has an `OitPipelineSet`
 /// (`RenderTypes.entityTranslucent`, `entityTranslucentEmissive`, `eyes`,
-/// `breezeWind`). Only the improved transparency path reads it.
+/// `breezeWind`). Classic transparency also uses the tag on faded bodies.
 pub const OIT_ENTITY: u32 = 1 << 24;
 /// A bit of `Vertex::layer`, above the native entity kind bits: a banner pattern layer
 /// (`RenderPipelines.BANNER_PATTERN`: translucent, no depth write). Only the shader-pack path
@@ -450,7 +450,7 @@ pub(super) fn ordinary_vertices_at_cuts(
             let slice = &quads[cursor..target];
             walked += slice.len() as u64;
             for quad in slice {
-                ordinary += u32::from(material(quad[0].layer, oit) == 0) * 4;
+                ordinary += u32::from(quad_material(&quad[0], oit) == ORDINARY) * 4;
             }
             cursor = target;
         }
@@ -528,6 +528,24 @@ pub(in crate::gfx) fn material(layer: u32, oit: bool) -> usize {
     }
 }
 
+/// `SubmitNodeCollection.submitModel` sends the `forceTransparent` body to
+/// `translucentModels`. Its living overlay can be plain, hurt or flashing white,
+/// and its base tint (654311423) can only lose alpha to a mod's tint. The OIT tag
+/// alone is shared with ordinary players, experience orbs and beacon beams.
+#[inline]
+fn quad_material(vertex: &Vertex, oit: bool) -> usize {
+    const FORCE_TRANSPARENT_ALPHA: u32 = 0x26;
+    if !oit && vertex.layer & OIT_ENTITY != 0 && vertex.color >> 24 <= FORCE_TRANSPARENT_ALPHA {
+        let overlay = vertex.layer & 0xffff;
+        if overlay <= 1
+            || (crate::overlay::WHITE + 1..=crate::overlay::WHITE + 15).contains(&overlay)
+        {
+            return 9;
+        }
+    }
+    material(vertex.layer, oit)
+}
+
 #[derive(Default)]
 pub(super) struct EntityBatch {
     // Runs of consecutive quads of one material (first quad, quad count): a
@@ -548,7 +566,7 @@ pub(super) struct EntityBatch {
     /// Each quad of `combined`'s `[[entity_materials]]` id as the last `update` left it
     /// (`EntityRuns::tags`): 0 outside the runs and for the other materials. Empty without runs.
     pub(super) quad_ids: Vec<u32>,
-    /// The ordinary quads, the improved transparency ones and the ray-only ones in `combined`,
+    /// The ordinary quads, the translucent models and the ray-only ones in `combined`,
     /// as (first quad, quads): the entity layer's geometries (gfx/rt/scene.rs).
     pub(super) ray_ranges: [(u32, u32); GEOMETRIES],
     /// The entities the camera doesn't draw within the ray scene's reach, which the game moved
@@ -574,7 +592,7 @@ impl EntityBatch {
     }
 
     /// Appends the quads of `ray_only` the entity layer takes, marked as `tag_kinds` marks the
-    /// stream's: those in a run, of the ordinary material or improved transparency's. No pass
+    /// stream's: those in a run, of the ordinary or translucent model material. No pass
     /// draws them: they lie past every material, the hand and the see-through quads, and before
     /// the shadow-only ones, which the native shadow pass counts back to from the end.
     fn append_ray_only(&mut self) {
@@ -588,7 +606,7 @@ impl EntityBatch {
         let quads = self.ray_only.as_chunks::<4>().0;
         let bits = self.ray_kinds.bits((0..quads.len() as u32).map(|q| q * 4));
         for (quad, bits) in quads.iter().zip(bits) {
-            if bits != 0 && matches!(material(quad[0].layer, self.oit), 0 | 9) {
+            if bits != 0 && matches!(quad_material(&quad[0], self.oit), 0 | 9) {
                 let extra = with_ray_layer(bits);
                 self.combined.extend(quad.iter().map(|v| Vertex {
                     layer: v.layer | extra,
@@ -637,15 +655,19 @@ impl EntityBatch {
         let mut counts = [0usize; MATERIALS];
         if let Some((first_quad, rest)) = quads.split_first() {
             let mut run_start = 0usize;
-            let mut prev_layer = first_quad[0].layer;
-            let mut kind = material(prev_layer, oit);
+            let mut previous = &first_quad[0];
+            let mut kind = quad_material(previous, oit);
             for (offset, quad) in rest.iter().enumerate() {
-                let layer = quad[0].layer;
-                if layer == prev_layer {
+                let vertex = &quad[0];
+                if vertex.layer == previous.layer
+                    && (oit
+                        || vertex.layer & OIT_ENTITY == 0
+                        || vertex.color >> 24 == previous.color >> 24)
+                {
                     continue;
                 }
-                prev_layer = layer;
-                let next_kind = material(layer, oit);
+                previous = vertex;
+                let next_kind = quad_material(vertex, oit);
                 if next_kind != kind {
                     let index = offset + 1;
                     let len = index - run_start;
@@ -869,17 +891,62 @@ impl EntityBatch {
         }
     }
 
+    /// The sorted models in the CPU stream. Improved transparency draws this range itself.
+    pub(super) fn classic_models(&self) -> Option<(u32, u32)> {
+        let (first, count) = self.ray_ranges[1];
+        (!self.oit && count != 0).then_some((first, count))
+    }
+
+    /// Tag the quads in submission order before any model moves.
+    fn tag_kinds(&mut self, counts: &[usize]) {
+        self.quad_ids.clear();
+        if !self.kinds.is_empty() {
+            self.tag_runs(counts);
+        }
+        if let Some((first, count)) = self.classic_models()
+            && count > 1
+        {
+            self.sort_faded_models(first, count);
+        }
+    }
+
+    /// `RenderTypes.entityTranslucentCull` sorts on upload. Keep submission order on
+    /// distance ties, as in `TranslucentFeatureRenderPhase.sortIndices`.
+    fn sort_faded_models(&mut self, first: u32, count: u32) {
+        let range = first as usize..(first + count) as usize;
+        let quads = &mut self.combined.as_chunks_mut::<4>().0[range.clone()];
+        let mut ids = self.quad_ids.get_mut(range);
+        self.sort_keys.clear();
+        self.sort_keys
+            .extend(quads.iter().zip(0..).map(|(q, i)| (quad_distance_sq(q), i)));
+        self.sort_keys
+            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        // Follow each permutation cycle once, marking finished positions with their own
+        // index. This needs no second copy of the models, even without a native pack.
+        for start in 0..quads.len() {
+            let mut to = start;
+            loop {
+                let from = self.sort_keys[to].1 as usize;
+                self.sort_keys[to].1 = to as u32;
+                if from == start {
+                    break;
+                }
+                quads.swap(to, from);
+                if let Some(ids) = &mut ids {
+                    ids.swap(to, from);
+                }
+                to = from;
+            }
+        }
+    }
+
     /// Writes into each quad's layer of the materials the stage draws (`STAGED`) the kind of the
     /// run of `kinds` it is in, and whether it is in the ray scene's entity layer
-    /// (`with_ray_layer`, ordinary and improved transparency's quads only), and forgets the
+    /// (`with_ray_layer`, ordinary and translucent model quads only), and forgets the
     /// runs: they are one frame's. The other materials' quads take none, in a run or not: each
     /// has a pipeline of its own, the same with the stage as without. `counts` is each
     /// material's quads in `combined`, in order.
-    fn tag_kinds(&mut self, counts: &[usize]) {
-        self.quad_ids.clear();
-        if self.kinds.is_empty() {
-            return;
-        }
+    fn tag_runs(&mut self, counts: &[usize]) {
         let combined = self.combined.as_chunks_mut::<4>().0;
         self.quad_ids.resize(combined.len(), 0);
         // Each material's quads are together in `combined`, in the order the game drew them.
@@ -896,8 +963,8 @@ impl EntityBatch {
             for ((quad, (bits, id)), slot) in combined[first..].iter_mut().zip(tags).zip(ids) {
                 *slot = id;
                 if bits != 0 {
-                    // The ray scene's entity layer takes the ordinary and improved
-                    // transparency's quads (`ray_ranges`), not the translucent items'.
+                    // The ray scene's entity layer takes the ordinary and translucent
+                    // models' quads (`ray_ranges`), not the translucent items'.
                     let ray = matches!(material, 0 | 9);
                     let extra = if ray { with_ray_layer(bits) } else { bits };
                     for vertex in quad {
@@ -1056,7 +1123,7 @@ fn ordinary_vertices_before(vertices: &[Vertex], cut: u32, oit: bool) -> u32 {
     let cut = (cut as usize).min(vertices.len()) / 4 * 4;
     let mut ordinary = 0u32;
     for quad in vertices[..cut].as_chunks::<4>().0 {
-        if material(quad[0].layer, oit) == 0 {
+        if quad_material(&quad[0], oit) == ORDINARY {
             ordinary += 4;
         }
     }

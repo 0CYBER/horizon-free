@@ -15,6 +15,7 @@ pub(super) struct QuadCounts {
     pub(super) shadow_quads: u32,
     pub(super) translucent_particle_quads: u32,
     pub(super) translucent_item_quads: u32,
+    /// The improved transparency pass's models, or the faded ones in classic mode.
     pub(super) oit_entity_quads: u32,
     pub(super) fluid_quads: u32,
     pub(super) world_text_quads: u32,
@@ -34,6 +35,53 @@ pub(super) struct QuadCounts {
 }
 
 impl Renderer {
+    /// The opaque text and shadows that precede translucent models in the classic pass.
+    pub(super) fn draw_text_and_shadows(
+        &self,
+        pass: &mut pack_timing::CountedPass<'_>,
+        mut own_timing: Option<&mut pack_timing::PassTiming>,
+        counts: &QuadCounts,
+    ) {
+        let QuadCounts {
+            entity_quads,
+            text_quads,
+            shadow_quads,
+            translucent_particle_quads,
+            translucent_item_quads,
+            posed,
+            base_quads,
+            ..
+        } = *counts;
+        if text_quads > 0 {
+            pass.stage(own_timing.as_deref_mut(), "entity text");
+            pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+            self.draw_world_text(
+                pass,
+                core_text::Mode::PolygonOffset,
+                &self.text_polygon_offset_pipeline,
+                entity_quads,
+                text_quads,
+                posed,
+            );
+            pass.set_bind_group(0, &self.group, &[]);
+        }
+        // FeatureRenderDispatcher.PreparedFrame.executeTranslucent: the shadows
+        // come before the translucent items, which then cover them (#7026).
+        if shadow_quads > 0 {
+            pass.stage(own_timing, "shadows");
+            pass.set_pipeline(&self.shadow_blob_pipeline);
+            pass.set_bind_group(0, &self.entity_group, &[]);
+            pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+            pass.draw_indexed(
+                0..shadow_quads * 6,
+                ((base_quads - translucent_item_quads - translucent_particle_quads - shadow_quads)
+                    * 4) as i32,
+                0..1,
+            );
+            pass.set_bind_group(0, &self.group, &[]);
+        }
+    }
+
     /// What follows the entities, before translucent terrain. With Improved Transparency (`oit_on`),
     /// only what its own pass doesn't draw.
     pub(super) fn draw_features(
@@ -53,8 +101,6 @@ impl Renderer {
             translucent_crumbling_quads,
             water_mask_quads,
             swirl_quads,
-            shadow_quads,
-            translucent_particle_quads,
             translucent_item_quads,
             oit_entity_quads,
             fluid_quads,
@@ -64,39 +110,10 @@ impl Renderer {
             native_translucent_quads,
             dynamic_opaque_quads,
             dynamic_translucent_quads,
-            posed,
             world_quads,
             base_quads,
             ..
         } = *counts;
-        if text_quads > 0 && !oit_on {
-            pass.stage(own_timing.as_deref_mut(), "entity text");
-            pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
-            self.draw_world_text(
-                pass,
-                core_text::Mode::PolygonOffset,
-                &self.text_polygon_offset_pipeline,
-                entity_quads,
-                text_quads,
-                posed,
-            );
-            pass.set_bind_group(0, &self.group, &[]);
-        }
-        // FeatureRenderDispatcher.PreparedFrame.executeTranslucent: the shadows
-        // come before the translucent items, which then cover them (#7026).
-        if shadow_quads > 0 && !oit_on {
-            pass.stage(own_timing.as_deref_mut(), "shadows");
-            pass.set_pipeline(&self.shadow_blob_pipeline);
-            pass.set_bind_group(0, &self.entity_group, &[]);
-            pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
-            pass.draw_indexed(
-                0..shadow_quads * 6,
-                ((base_quads - translucent_item_quads - translucent_particle_quads - shadow_quads)
-                    * 4) as i32,
-                0..1,
-            );
-            pass.set_bind_group(0, &self.group, &[]);
-        }
         if translucent_item_quads > 0 && !oit_on {
             pass.stage(own_timing.as_deref_mut(), "translucent items");
             // The entity stage draws them too (blended, depth writing, as Horizon's own
