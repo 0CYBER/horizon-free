@@ -777,21 +777,27 @@ mod tests {
                             .note_attachment_snapshot(id);
                     }
                 }
+                // Each walk seats 105 on 106, away from the east exit. Start
+                // each probe with the wall back in place, just like the player.
+                let walk_boxed = |game: &mut Game<'_>| {
+                    game.place_remote_general_rider(105, [4.5, 64.0, 5.5]);
+                    walk(game, Vec3::ZERO).x
+                };
                 // East is occupied only by an indirect passenger of this player.
                 game.remote_set_passengers(7, &[106]);
                 game.remote_set_passengers(106, &[105]);
-                assert_eq!(walk(game, Vec3::ZERO).x, at.x, "center not shown yet");
+                assert_eq!(walk_boxed(game), at.x, "center not shown yet");
                 game.remote
                     .as_mut()
                     .unwrap()
                     .general_entities
                     .note_attachment_snapshot(101);
-                assert_eq!(walk(game, Vec3::ZERO).x, 3.6);
+                assert_eq!(walk_boxed(game), 3.6, "indirect passenger");
                 game.riding = Some(999);
-                assert_eq!(walk(game, Vec3::ZERO).x, 3.6, "seat gone this tick");
+                assert_eq!(walk_boxed(game), 3.6, "seat gone this tick");
                 assert_eq!(game.riding, None);
                 game.remote_set_passengers(7, &[]);
-                assert_eq!(walk(game, Vec3::ZERO).x, at.x, "no free side");
+                assert_eq!(walk_boxed(game), at.x, "no free side");
                 game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![101] }))
                     .unwrap();
                 let end = walk(game, Vec3::new(0.0, 0.0, 0.8));

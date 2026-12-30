@@ -346,9 +346,10 @@ fn a_push_in_the_turn_is_told_over_an_earlier_hits_velocity() {
         motion.velocity = Vec3::new(-0.4, 0.0, 0.0);
         motion.health.sync_velocity = true;
     });
-    // (-0.4, 0, 0) and the push, after one tick of travel through the air.
+    // ServerPlayer.doTick runs FoodData.tick after travel. The starvation
+    // hook adds its push to (-0.4 * 0.91, -0.08 * 0.98, 0).
     assert!(
-        (x - 0.091).abs() < 0.001 && (y - 0.6566).abs() < 0.001 && (z + 0.2275).abs() < 0.001,
+        (x - 0.136).abs() < 0.001 && (y - 0.6716).abs() < 0.001 && (z + 0.25).abs() < 0.001,
         "{:?}",
         [x, y, z]
     );
@@ -362,5 +363,5 @@ fn a_gliding_players_movement_does_not_replace_the_push() {
         g.fall_flying = true;
         g.armor[1] = Some(super::ItemStack::new("minecraft:elytra", 1));
     });
-    assert!(y > 0.5, "the push's 0.75 up reaches the travel: {y}");
+    assert!(y > 0.5, "the push's 0.75 up reaches the packet: {y}");
 }

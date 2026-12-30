@@ -295,27 +295,33 @@ fn an_orb_counts_its_drop_after_a_web_but_not_in_water() {
         }
     });
 }
-/// An orb dropping from dry air into a bubble column below a glass pane
-/// touches water and forgets its fall that tick (`Entity.checkInsideBlocks`).
+/// The covered column clears the previous fall before `Entity.applyEffectsFromBlocks`
+/// adds this tick's drop. Only the deeper orb reaches the water and loses that drop too.
 #[test]
 #[ignore = "daily"]
 fn an_orb_dropping_into_a_bubble_column_forgets_its_fall() {
     with_game(|game| {
-        assert!(game.run_command("setblock 6 199 10 soul_sand"));
-        assert!(game.run_command("setblock 6 200 10 bubble_column[drag=false]"));
-        assert!(game.run_command("setblock 6 201 10 glass_pane"));
+        // Vanilla 26.4.1: z, initial vertical motion, y and fall_distance after one tick.
+        let cases = [
+            (10, -0.07, 200.95000000000002, 0.09999999999999432),
+            (14, -0.17, 200.85000000000002, 0.0),
+        ];
         game.orbs.clear();
-        assert!(game.run_command(
-            "summon experience_orb 6.15 201.05 10.15 {Value:1,fall_distance:2d,Motion:[0d,-0.07d,0d]}"
-        ));
+        for (z, motion, ..) in cases {
+            assert!(game.run_command(&format!("setblock 6 199 {z} soul_sand")));
+            assert!(game.run_command(&format!("setblock 6 200 {z} bubble_column[drag=false]")));
+            assert!(game.run_command(&format!("setblock 6 201 {z} glass_pane")));
+            assert!(game.run_command(&format!(
+                "summon experience_orb 6.15 201.05 {z}.15 {{Value:1,fall_distance:2d,Motion:[0d,{motion}d,0d]}}"
+            )));
+        }
         game.tick_world(true).unwrap();
-        let orb = &game.orbs[0];
-        assert!(
-            orb.position.y < 201.0,
-            "into the column: {:?}",
-            orb.position
-        );
-        assert_eq!(orb.fall_distance, 0.0, "the column reset the fall");
+        assert_eq!(game.orbs.len(), cases.len());
+        for (z, _, y, fall) in cases {
+            let orb = game.orbs.iter().find(|o| o.position.z as i32 == z).unwrap();
+            assert_eq!(orb.position.y, y);
+            assert_eq!(orb.fall_distance, fall, "at {:?}", orb.position);
+        }
     });
 }
 /// `Entity.checkFallDamage`: an orb landing after a fall runs the block's
