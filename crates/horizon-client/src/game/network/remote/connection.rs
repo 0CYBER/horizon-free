@@ -4,6 +4,25 @@ use super::*;
 // The point generator reads a signature's types through named imports only, not the glob.
 use horizon_client::text::Text;
 
+enum SessionSource {
+    Live {
+        external_server: bool,
+        transferred: bool,
+    },
+    Replay,
+}
+
+struct RemoteStart {
+    source: SessionSource,
+    session: Session,
+    info: horizon_protocol::packets::configuration::ClientInformation,
+    builtin: Arc<Builtin>,
+    lang: Arc<Language>,
+    services_keys: Arc<std::sync::Mutex<ServicesKeys>>,
+    chat_tree: horizon_client::command::Dispatcher,
+    player_type: Option<Arc<MobType>>,
+}
+
 impl Game<'_> {
     /// A `Holder<SoundEvent>` off the wire: an inline event's location, or
     /// the name of a registered one.
@@ -392,212 +411,21 @@ impl Game<'_> {
                     };
                 });
         }
-        self.ui.registries.selector_tokens.clear();
-        self.replay.connections += 1;
-        self.remote = Some(Remote {
-            selector_metadata_supported: true,
-            professions: self.client_professions()?,
-            session,
-            external_server,
-            brand: "unknown".into(),
-            brand_received: false,
-            recipe_viewer: Default::default(),
-            features: ["minecraft:vanilla".to_string()].into(),
-            quiet_commands: false,
-            custom_books: false,
-            logged_out: false,
-            entities_left: false,
-            attachments: HashMap::new(),
-            general_entities: Default::default(),
-            far_terrain: None,
-            splash_sound: Default::default(),
-            builtin,
-            status: if transferred {
-                lang.get("connect.transferring")
-                    .cloned()
-                    .unwrap_or_else(|| "Transferring to new server...".into())
-            } else {
-                lang.get("connect.connecting")
-                    .cloned()
-                    .unwrap_or_else(|| "Connecting to the server...".into())
+        self.install_remote(RemoteStart {
+            source: SessionSource::Live {
+                external_server,
+                transferred,
             },
+            session,
+            info,
+            builtin,
             lang,
-            registries: Arc::new(Dynamic::default()),
-            tags: None,
-            has_item_tags: false,
-            data_maps: None,
-            initial_data_maps: None,
-            data_map_transfer: Default::default(),
-            enchantments: None,
-            banners: None,
-            painting_variants: None,
-            joined: false,
-            transferred,
-            quick_play: false,
-            reconfiguring: None,
-            logged_in: false,
-            entity_id: 0,
-            own_tick_count: 0,
-            local_entity_silent: false,
-            camera: None,
-            use_item: None,
-            dimension: DimensionType::vanilla("minecraft:overworld"),
-            level: "minecraft:overworld".into(),
-            level_key: mod_api::DimensionKey::OVERWORLD,
-            level_facts: None,
-            definitions: None,
-            tests: None,
-            transformers: None,
-            sulfur: None,
-            level_environment: None,
-            facts_cache: Default::default(),
-            added_levels: Default::default(),
-            viewed: Default::default(),
-            hashed_seed: 0,
-            chunk_format: Arc::new(ChunkFormat::new(
-                &DimensionType::vanilla("minecraft:overworld"),
-                Vec::new(),
-                7,
-            )),
-            decoder: ChunkDecoder::new(),
-            chunk_batch: Default::default(),
-            view_distance: self.settings.render_distance,
-            simulation_distance: self.settings.simulation_distance,
-            sequence: 0,
-            last_teleport_sequence: -1,
-            position_sender: Default::default(),
-            local_position_base: None,
-            last_input: 0,
-            was_sprinting: false,
-            sent_movement: Default::default(),
-            carried: std::cell::Cell::new(None),
-            was_shared_flags: 0,
-            was_living_flags: 0,
-            last_recorded_pose: None,
-            abilities: None,
-            loaded_sent: false,
-            heard_level: None,
-            level_load: horizon_client::level_loading::LevelLoadTracker::new(0),
-            sent_info: info,
-            predictions: HashMap::new(),
-            cake_prediction: None,
-            menu: ClientMenu::default(),
-            ticked_before_player: std::collections::HashSet::new(),
-            craft_result: None,
-            menu_title: None,
-            menu_title_snapshot: None,
-            inventory_state_id: 0,
-            menu_state_id: 0,
-            use_target: None,
-            menu_extra: None,
-            inventory_extra_slots: Vec::new(),
-            inventory_extra_generation: 0,
-            inventory_extra_press: None,
-            inventory_extra_geometry_rev: 0,
-            entities: HashMap::new(),
-            entity_uuids: HashMap::new(),
-            discarded: Default::default(),
-            tick_fluids: Vec::new(),
-            tick_rain: Vec::new(),
-            tick_standings: Vec::new(),
-            tick_water_fx: Vec::new(),
-            passenger_vehicles: HashMap::new(),
-            lerps: HashMap::new(),
-            cart_lerps: HashMap::new(),
-            stepped: HashMap::new(),
-            vehicle_step: None,
-            head_lerps: HashMap::new(),
-            ghast_dismount: None,
-            first_passenger: false,
-            passenger_index: 0,
-            pending_items: HashMap::new(),
-            entity_mirror: Default::default(),
-            health: (20.0, 20, 5.0),
-            exhaustion: None,
-            own_synced: Default::default(),
-            flash_on_set_health: false,
-            hurt_feedback_tick: None,
-            game_mode: 0,
-            chat: Vec::new(),
-            chat_received: 0,
-            chat_queue: VecDeque::new(),
-            signatures: Default::default(),
-            chat_previous: None,
-            next_chat_index: 0,
-            enforces_secure_chat: false,
             services_keys,
-            chat_sessions: HashMap::new(),
-            chat_validators: HashMap::new(),
-            joining_narrated: None,
             chat_tree,
-            chat_tree_received: false,
-            secure_chat: Default::default(),
-            custom_completions: Default::default(),
-            players: HashMap::new(),
-            tab_players: HashMap::new(),
-            skin_textures: HashMap::new(),
-            own_profile: OwnProfile::Idle,
-            skins: HashMap::new(),
-            skin_slim: Default::default(),
-            skins_revision: 0,
-            published_skins: None,
-            listed: Default::default(),
-            online_mode: false,
-            levels: Vec::new(),
-            level_players: HashMap::new(),
-            level_player_names: HashMap::new(),
-            level_player_textures: HashMap::new(),
-            seen_players: std::collections::HashSet::new(),
-            glowing: Default::default(),
-            own_invisible: false,
-            own_glowing: false,
-            own_on_fire: false,
-            own_arrows: 0,
-            own_stingers: 0,
-            own_shoulders: [None; 2],
-            own_pose: None,
-            profile: 0,
-            profile_name: String::new(),
-            destroying: None,
-            destroying_item: None,
-            is_destroying: false,
-            interaction_swing: [true; 2],
-            destroy_delay: 0,
-            input: Default::default(),
-            pending_keys: InputQueue::new(queued_keys::PENDING_KEYS),
-            swap_answer: [false; 2],
-            unpredicted_use: [false; 2],
-            stop_mining: false,
-            placing: None,
-            flat: false,
-            death_message: None,
-            show_death_screen: true,
-            reduced_debug_info: false,
-            do_limited_crafting: false,
             player_type,
-            synced: vec![None; CREATIVE_SYNCED],
-            creative_drops: 0,
-            decode_errors: 0,
-            clocks: HashMap::new(),
-            default_clock: None,
-            overworld_clock: None,
-            clock_game_time: 0,
-            spawn_dimension: None,
-            chunk_center: (0, 0),
-            chunk_slots: Default::default(),
-            backlog: VecDeque::new(),
-            backlog_since: None,
-            server_links: Vec::new(),
-            debug_query: Default::default(),
-            transfer: None,
-        });
-        // The level's TickRateManager follows the server's ticking packets.
-        self.clock = horizon_client::clock::FixedStep::client();
-        // The player's advancements and statistics are the server's.
-        self.adv = Default::default();
-        self.stats = Default::default();
-        Ok(())
+        })
     }
+
     /// Prepare a client session and remote state to receive packets from a studio replay.
     pub(super) fn init_remote_for_replay_body(&mut self) -> Result<()> {
         // A replay sought back, or another one opened over it, takes the level it had.
@@ -691,37 +519,82 @@ impl Game<'_> {
             ServicesKeySets::default(),
         )));
 
+        self.install_remote(RemoteStart {
+            source: SessionSource::Replay,
+            session,
+            info,
+            builtin,
+            lang,
+            services_keys,
+            chat_tree,
+            player_type,
+        })
+    }
+
+    /// Each connection starts with fresh client state, including when seeking in a replay.
+    fn install_remote(&mut self, start: RemoteStart) -> Result<()> {
+        let RemoteStart {
+            source,
+            session,
+            info,
+            builtin,
+            lang,
+            services_keys,
+            chat_tree,
+            player_type,
+        } = start;
         self.ui.registries.selector_tokens.clear();
         self.replay.connections += 1;
-        // The session made here is the replay's (an open's, or a seek's rebuild).
-        self.replay.connection = self.replay.connections;
-        // A recording without kept registry data still names biomes by the network registry ids
-        // its server used; assume the game's own registry order rather than mapping every id to 0.
-        let replay_biomes = super::super::remote_chunks::default_biome_map(self.res.biomes());
+        let replay = matches!(source, SessionSource::Replay);
+        let (external_server, transferred) = match source {
+            SessionSource::Live {
+                external_server,
+                transferred,
+            } => (external_server, transferred),
+            SessionSource::Replay => {
+                // A replay open or seek owns this connection.
+                self.replay.connection = self.replay.connections;
+                (false, false)
+            }
+        };
+        // Recordings without configuration data still use network biome IDs and clock names.
+        // apply_replay_registries replaces these defaults when configuration was recorded.
+        let registries = if replay {
+            super::super::replay::replay_dynamic_registries(&self.ui.registries.clocks, &builtin)
+        } else {
+            Dynamic::default()
+        };
         self.remote = Some(Remote {
             selector_metadata_supported: true,
             professions: self.client_professions()?,
             session,
-            external_server: false,
-            brand: "horizon-studio".into(),
-            brand_received: true,
+            external_server,
+            brand: if replay { "horizon-studio" } else { "unknown" }.into(),
+            brand_received: replay,
             recipe_viewer: Default::default(),
             features: ["minecraft:vanilla".to_string()].into(),
             quiet_commands: false,
             custom_books: false,
+            logged_out: false,
+            entities_left: false,
             attachments: HashMap::new(),
             general_entities: Default::default(),
             far_terrain: None,
             splash_sound: Default::default(),
-            builtin: builtin.clone(),
-            status: "Playing Studio Replay".into(),
+            builtin,
+            status: if replay {
+                "Playing Studio Replay".into()
+            } else if transferred {
+                lang.get("connect.transferring")
+                    .cloned()
+                    .unwrap_or_else(|| "Transferring to new server...".into())
+            } else {
+                lang.get("connect.connecting")
+                    .cloned()
+                    .unwrap_or_else(|| "Connecting to the server...".into())
+            },
             lang,
-            // For a recording that kept no registries, the clocks `SetTime` names resolve here;
-            // a kept configuration replaces these (`apply_replay_registries`).
-            registries: Arc::new(super::super::replay::replay_dynamic_registries(
-                &self.ui.registries.clocks,
-                &builtin,
-            )),
+            registries: Arc::new(registries),
             tags: None,
             has_item_tags: false,
             data_maps: None,
@@ -731,15 +604,13 @@ impl Game<'_> {
             banners: None,
             painting_variants: None,
             joined: false,
-            transferred: false,
+            transferred,
             quick_play: false,
             reconfiguring: None,
-            logged_in: true,
-            logged_out: false,
-            entities_left: false,
-            local_entity_silent: false,
+            logged_in: replay,
             entity_id: 0,
             own_tick_count: 0,
+            local_entity_silent: false,
             camera: None,
             use_item: None,
             dimension: DimensionType::vanilla("minecraft:overworld"),
@@ -755,7 +626,17 @@ impl Game<'_> {
             added_levels: Default::default(),
             viewed: Default::default(),
             hashed_seed: 0,
-            chunk_format: Arc::new(ChunkFormat::for_replay(replay_biomes)),
+            chunk_format: Arc::new(if replay {
+                ChunkFormat::for_replay(super::super::remote_chunks::default_biome_map(
+                    self.res.biomes(),
+                ))
+            } else {
+                ChunkFormat::new(
+                    &DimensionType::vanilla("minecraft:overworld"),
+                    Vec::new(),
+                    7,
+                )
+            }),
             decoder: ChunkDecoder::new(),
             chunk_batch: Default::default(),
             view_distance: self.settings.render_distance,
@@ -767,10 +648,10 @@ impl Game<'_> {
             last_input: 0,
             was_sprinting: false,
             sent_movement: Default::default(),
+            carried: std::cell::Cell::new(None),
             was_shared_flags: 0,
             was_living_flags: 0,
             last_recorded_pose: None,
-            carried: std::cell::Cell::new(None),
             abilities: None,
             loaded_sent: false,
             heard_level: None,
@@ -853,7 +734,11 @@ impl Game<'_> {
             own_stingers: 0,
             own_shoulders: [None; 2],
             own_pose: None,
-            profile: horizon_client::studio::recorder::RECORDER_UUID,
+            profile: if replay {
+                horizon_client::studio::recorder::RECORDER_UUID
+            } else {
+                0
+            },
             profile_name: String::new(),
             destroying: None,
             destroying_item: None,
@@ -888,7 +773,9 @@ impl Game<'_> {
             debug_query: Default::default(),
             transfer: None,
         });
+        // The level's TickRateManager follows the server's ticking packets.
         self.clock = horizon_client::clock::FixedStep::client();
+        // The player's advancements and statistics are the server's.
         self.adv = Default::default();
         self.stats = Default::default();
         Ok(())

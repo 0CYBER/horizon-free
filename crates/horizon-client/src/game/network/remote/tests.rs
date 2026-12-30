@@ -4211,6 +4211,48 @@ fn client_epochs_follow_level_replacement_and_logout() {
 
 #[test]
 #[ignore = "daily"]
+fn replay_and_memory_connections_do_not_inherit_the_replaced_session() {
+    use super::super::native_entity_refs::tests::with_client_game;
+    use horizon_protocol::connection::Pipe;
+
+    with_client_game(|game| {
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "First").unwrap();
+        let first = game.remote.as_mut().unwrap();
+        first.inventory_state_id = 17;
+        first.menu_state_id = 8;
+        first.sequence = 42;
+        first.last_teleport_sequence = 40;
+        first.skins.insert(1, "skins/old".into());
+        first.brand = "old".into();
+        first.brand_received = true;
+
+        game.init_remote_for_replay().unwrap();
+        let replay = game.remote.as_ref().unwrap();
+        assert_eq!(replay.state_id_for(0), 0);
+        assert_eq!(replay.state_id_for(1), 0);
+        assert_eq!(replay.sequence, 0);
+        assert_eq!(replay.last_teleport_sequence, -1);
+        assert!(replay.skins.is_empty());
+        assert_eq!(
+            replay.profile,
+            horizon_client::studio::recorder::RECORDER_UUID
+        );
+        assert_eq!(replay.brand, "horizon-studio");
+        assert!(replay.logged_in && !replay.external_server);
+
+        let (client, _next_server) = Pipe::pair();
+        game.connect_local(client, "Next").unwrap();
+        let next = game.remote.as_ref().unwrap();
+        assert!(!next.logged_in && !next.external_server);
+        assert_eq!(next.profile, 0);
+        assert!(!next.brand_received);
+        assert_eq!(next.brand, "unknown");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn connection_and_dimension_replacement_clear_every_particle_group() {
     use super::super::native_hooks::particle_count_tests::fill;
     with_game(|game| {
