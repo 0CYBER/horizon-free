@@ -16,8 +16,12 @@ horizon_client_render::font::Font::take_patches
 horizon_client_render::gfx::Renderer::draw_outline
 horizon_client_render::gfx::Renderer::release_surface
 horizon_client_render::gfx::Renderer::render
+horizon_client_render::gfx::draw_frame::Renderer
 horizon_client_render::gfx::pack_loading::Renderer
+horizon_client_render::gfx::present::Renderer
+horizon_client_render::gfx::renderer_shaders::Renderer
 horizon_client_render::gfx::section_store::Renderer
+horizon_client_render::gfx::surface_lifecycle::Renderer
 horizon_client_render::gfx::terrain_layout::Renderer
 horizon_client_render::gfx::stars::Stars::draw
 horizon_client_render::hud::HudBatch::fill
