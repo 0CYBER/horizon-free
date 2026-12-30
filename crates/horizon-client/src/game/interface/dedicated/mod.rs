@@ -4791,7 +4791,7 @@ fn console_level(active: super::Dim) -> Option<super::Dim> {
 
 impl Game<'_> {
     pub(super) fn stop_after_crash(&mut self, message: &str) -> Result<()> {
-        self.stop_players.get_or_insert_default();
+        self.stop_ledger().begin();
         // Single player's server thread (`integrated.rs`) has no console: it logs to the game's log.
         let integrated = self.serving.is_some();
         let warn = |message: &str| {

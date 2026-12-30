@@ -408,6 +408,18 @@ pub(super) enum StopSave {
     Failed { retried: bool },
 }
 
+impl StopSave {
+    /// Only a failed first attempt is eligible for the retry pass, even
+    /// when the server has to re-enter shutdown after a panic.
+    fn needs_write(self, retry: bool) -> bool {
+        match self {
+            Self::Unsaved => !retry,
+            Self::Saved => false,
+            Self::Failed { retried } => retry && !retried,
+        }
+    }
+}
+
 /// A stable UUID for an entity that has none.
 pub(super) fn entity_uuid(id: u32) -> u128 {
     0x4856_5a4e_0000_0000_0000_0000_0000_0000u128 | u128::from(id)
@@ -1851,12 +1863,7 @@ impl Game<'_> {
                 break;
             };
             let (uuid, simulated) = (guest.uuid, guest.participates_in_player_simulation());
-            let wanted = match self.stop_save(uuid) {
-                StopSave::Saved => false,
-                StopSave::Unsaved => !retry,
-                StopSave::Failed { retried } => retry && !retried,
-            };
-            if !simulated || !wanted {
+            if !simulated || !self.stop_save(uuid).needs_write(retry) {
                 continue;
             }
             let Some(host) = self.lan.as_mut() else {
@@ -1868,11 +1875,9 @@ impl Game<'_> {
                 // PlayerList.remove: their ender pearls go into their file and leave the world,
                 // once a stop: a retry or the fallback writes the ones taken, which are no longer
                 // in the world for another take to find.
-                if !self.stop_pearls_taken.contains(&uuid) {
+                if self.stop_ledger().needs_pearls(uuid) {
                     self.take_ender_pearls(&mut g);
-                    if self.stop_players.is_some() {
-                        self.stop_pearls_taken.insert(uuid);
-                    }
+                    self.stop_ledger().record_pearls(uuid);
                 }
                 crate::game::dedicated::crash_fixture("pearls_taken", || true);
                 self.take_parent_vehicle(&mut g);
@@ -1965,15 +1970,7 @@ impl Game<'_> {
                 }
                 host.hub.record_player_logout_save(guest.uuid, saved);
             }
-            if let Some(players) = self.stop_players.as_mut() {
-                let retried = matches!(players.get(&guest.uuid), Some(StopSave::Failed { .. }));
-                let state = if saved {
-                    StopSave::Saved
-                } else {
-                    StopSave::Failed { retried }
-                };
-                players.insert(guest.uuid, state);
-            }
+            self.stop_ledger().record_write(guest.uuid, saved);
             if saved {
                 let directory = playerdata::directory(&self.world_root);
                 self.native_player_save_to_file(guest.uuid, &guest.name, &directory);

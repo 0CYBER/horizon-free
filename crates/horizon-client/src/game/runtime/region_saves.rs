@@ -630,8 +630,7 @@ impl Game<'_> {
         }
         // Seed the shutdown player-save ledger so `save_leaving_guests` retries failed writes once
         // and records any remaining `StopSave::Failed` entries for the server's stop summary.
-        self.stop_players.get_or_insert_default();
-        self.stop_pearls_taken.clear();
+        self.stop_ledger().begin_region();
         self.native_players_leaving();
         horizon_client::spans::startup::quiet_time("stop.regions.players", || {
             self.save_leaving_guests()
@@ -682,9 +681,7 @@ impl Game<'_> {
         if self.region_write_allowed() {
             self.save_region_level_data();
         }
-        let failed = (self.stop_players.iter().flatten())
-            .filter(|(_, state)| matches!(state, super::lan::StopSave::Failed { .. }))
-            .count();
+        let failed = self.failed_stop_saves();
         if failed > 0 {
             return Err(format!("region player files not saved: {failed}").into());
         }

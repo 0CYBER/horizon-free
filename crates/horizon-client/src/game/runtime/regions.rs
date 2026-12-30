@@ -3323,11 +3323,7 @@ impl Game<'_> {
                         horizon_client::spans::startup::quiet_time("stop.regions.region", || {
                             w.stop_region()
                         });
-                    if let Some(region_stop_players) = w.stop_players.take() {
-                        self.stop_players
-                            .get_or_insert_default()
-                            .extend(region_stop_players);
-                    }
+                    self.stop_ledger().absorb_region(w.stop_ledger());
                     if let Err(e) = stop_res {
                         log::error!("regions: stop_region failed in {}: {e}", dim.id());
                     }
