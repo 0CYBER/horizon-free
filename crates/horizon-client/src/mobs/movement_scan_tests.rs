@@ -138,6 +138,35 @@ fn movement_shortcuts_match_the_cell_by_cell_walk() {
     }
 }
 
+#[test]
+fn support_at_a_chunk_border_respects_ties_and_the_retry_footprint() {
+    crate::mobs::world::with_built_test_world(
+        &[],
+        |world, registry| {
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for x in [-1, 0] {
+                world
+                    .chunks
+                    .insert((x, 0), Arc::new(crate::chunk::Chunk::empty(x, 0)));
+                world.set(x, 15, 0, stone).unwrap();
+            }
+        },
+        |w, _| {
+            let from = Vec3::new(0.5, 16.0, 0.5);
+            let feet = Aabb::new(Vec3::new(0.2, 15.999999, 0.2), Vec3::new(0.8, 16.0, 0.8));
+            assert_eq!(w.supporting_block(feet, from), Some([0, 15, 0]));
+            let back = feet.move_by(Vec3::new(-1.0, 0.0, 0.0));
+            assert_eq!(w.supporting_block(back, from), Some([-1, 15, 0]));
+
+            // Just west of zero, both centre distances round to the same value.
+            // The greater x wins even though the mob's centre is in the other cell.
+            let both = feet.move_by(Vec3::new(-0.5, 0.0, 0.0));
+            let edge = Vec3::new(-1.0e-18, 16.0, 0.5);
+            assert_eq!(w.supporting_block(both, edge), Some([0, 15, 0]));
+        },
+    );
+}
+
 /// A floor at y 15 (a section boundary) with holes and slabs, and a few things on it.
 fn floor(
     seed: i64,
