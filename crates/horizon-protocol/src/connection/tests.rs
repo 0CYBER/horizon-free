@@ -932,6 +932,34 @@ fn body_of(id: u8, len: usize) -> Vec<u8> {
     body
 }
 
+#[test]
+fn recv_into_reuses_plain_storage_and_replaces_the_whole_payload() {
+    let (a, b) = Pipe::pair();
+    let mut sender = network_pipe(b);
+    let mut c = network_pipe(a);
+    sender.set_compression(8);
+    c.set_compression(8);
+    let mut payload = vec![99; 32];
+    let storage = payload.as_ptr();
+    sender.writer.send_contents(&[0]).unwrap();
+    sender.send(&[0xac, 2, 0, 255, 7]).unwrap();
+    assert_eq!(c.reader.recv_into(&mut payload).unwrap(), 300);
+    assert_eq!(payload, [0, 255, 7]);
+    assert_eq!(payload.as_ptr(), storage);
+    sender.send(&[1]).unwrap();
+    assert_eq!(c.reader.recv_into(&mut payload).unwrap(), 1);
+    assert!(payload.is_empty());
+    assert_eq!(payload.as_ptr(), storage);
+
+    sender.send(&[2, 9, 8, 7, 6, 5, 4, 3]).unwrap();
+    assert_eq!(c.reader.recv_into(&mut payload).unwrap(), 2);
+    assert_eq!(payload, [9, 8, 7, 6, 5, 4, 3]);
+    sender.writer.send_contents(&[0, 0x80]).unwrap();
+    assert!(c.reader.recv_into(&mut payload).is_err());
+    assert!(payload.is_empty());
+    assert_eq!(c.reader.counters.received.load(Ordering::Relaxed), 3);
+}
+
 /// The frame a framed read gives is, byte for byte, the frame's contents
 /// the sender wrote, for bodies around the threshold and far past it, with
 /// encryption on; a body under the threshold has none.

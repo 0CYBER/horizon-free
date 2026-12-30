@@ -614,7 +614,8 @@ impl Session {
 
     /// The client's packets: noted for a later replay, then to the game, or swallowed while held.
     fn read_client(self: &Arc<Self>, mut reader: ConnReader) {
-        while let Ok((id, payload)) = reader.recv() {
+        let mut payload = Vec::new();
+        while let Ok(id) = reader.recv_into(&mut payload) {
             // Fast path: do NOT acquire `self.client()` while reading client packets, so outbound
             // TCP backpressure in `read_game` can never freeze inbound `Pong`, `TickEnd`,
             // `AcceptTeleportation`, `ChunkBatchReceived`, or `KeepAlive` packets.
