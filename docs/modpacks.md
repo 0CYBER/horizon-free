@@ -7,8 +7,8 @@ pipeline, not a list of hand ports. It takes a pack as players download it and p
 Horizon mods. The pipeline is AI agents in dependency order, each port checked against the
 original mod running in a dev-only Java instance.
 
-This page is the design. It builds on [mods.md](modding/src/how-to/content-mods.md) (content mods, native mods, and
-why Java jars cannot run in Horizon, so we port instead). The ATM10 inventory behind the numbers below is
+The [installation guide](modding/src/start/installing.md#installing-a-mod) explains which mod formats Horizon runs
+and why Java mods need a port. The ATM10 inventory behind the numbers below is
 [modpacks/atm10-mods.csv](modpacks/atm10-mods.csv).
 
 ## In one picture
@@ -156,7 +156,7 @@ with advice if needed.
 ## What packs need, and what runs today
 
 Content mods (`.hmod`, API 0.2) carry data: blocks, items, and everything in the 26.3 data-pack and resource-pack
-formats ([mods.md](modding/src/how-to/content-mods.md#content-mods-api-02)). Behaviour that needs code is not a content-mod feature: it is
+formats ([Content mods](modding/src/how-to/content-mods.md#content-mods-api-02)). Behaviour that needs code is not a content-mod feature: it is
 written as a native mod ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)), one per ported mod. What a content pack needs:
 
 | Feature | Content mod today | Needed by (ATM10 content+integration, by tier) |

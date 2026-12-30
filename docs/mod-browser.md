@@ -5,7 +5,7 @@ Search Horizon's registry and Modrinth for available packs; see how well each on
 
 ## What it offers
 
-Horizon doesn't run Java code ([mods.md](modding/src/how-to/content-mods.md)). It ports what a Java mod
+Horizon [cannot run Fabric or NeoForge jars](modding/src/start/installing.md#installing-a-mod). It ports what a Java mod
 carries as data (blocks, items, recipes, loot tables, tags, worldgen, textures, names) with `horizon-port-pack`, and
 says before install which of the mod's features that leaves out. Horizon's own mods (content mods, `.hmod`, and native
 mods, `.hmod`) aren't on Modrinth or CurseForge (Modrinth has no `horizon` loader).

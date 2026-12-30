@@ -123,7 +123,7 @@ playback, `/studio record|replay`, and the mod API for both ([recording](modding
 [replay playback](modding/src/how-to/client/replay-playback.md)). A camera path the built-in editor saved stays in
 its recording and opens in the mod.
 
-The game retains minimap drawing hooks (`native_minimap` in `native_hooks/`, [mods.md](modding/src/how-to/content-mods.md)):
+The game retains minimap drawing hooks (`native_minimap` in `native_hooks/`, [Minimap support](modding/src/start/installing.md#horizons-own-mods)):
 - a corner map (top right by default), square or round, small/medium/large, zoom 0.5 to 4 blocks per pixel, rotating
   with the player or north up, with the player arrow (vanilla's map decoration sprite);
 - markers from `minimap_markers`: any listening mod pushes world positions, and the engine projects, clips, clamps
