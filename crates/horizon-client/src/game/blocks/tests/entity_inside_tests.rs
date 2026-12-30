@@ -63,3 +63,74 @@ fn a_boat_breaks_a_lily_pad_only_inside_the_simulation_distance() {
         "the boat past the simulation distance broke the pad"
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_cart_sees_a_plate_added_by_the_previous_contact_in_the_same_chunk() {
+    use crate::game::minecarts::{CartKind, Minecart};
+    use mod_api::{
+        BlockPart, BlockUpdateFlags, Hooks, LevelWriteHost, ModEntry, Mods, NeighborChangedV2Event,
+        Registrar, RegistrationContext,
+    };
+
+    struct PlacePlate;
+    #[mod_api::horizon_part]
+    impl BlockPart for PlacePlate {
+        fn neighbor_changed_v2(
+            &self,
+            level: &mut dyn LevelWriteHost,
+            _: &mut NeighborChangedV2Event,
+        ) {
+            let plate = level
+                .block_state_id("minecraft:oak_pressure_plate")
+                .unwrap();
+            level.set_block([4, 64, 8], plate, BlockUpdateFlags::CLIENTS);
+        }
+    }
+    struct PlacePlateMod;
+    #[mod_api::__subscriptions]
+    impl Hooks for PlacePlateMod {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let glass = r.block_key("minecraft:glass");
+            r.block_part(glass, PlacePlate);
+        }
+    }
+    let mods: Mods = vec![ModEntry::new("plate_test", Box::new(PlacePlateMod))].into();
+    mod_platform::testing::with_mods(mods.clone(), || {
+        mod_platform::__private::part_tests::install_parts_fixture(&mods).unwrap();
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let [glass, plate, stone] = [
+                "minecraft:glass",
+                "minecraft:stone_pressure_plate",
+                "minecraft:stone",
+            ]
+            .map(|name| registry.default_state(name).unwrap());
+            game.world.set(8, 79, 8, glass).unwrap();
+            game.world.set(8, 80, 8, plate).unwrap();
+            game.world.set(4, 63, 8, stone).unwrap();
+            // The host presses the upper plate. Its neighbour adds the first sensor
+            // in the cart's section, at a position earlier in coordinate order.
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(8.5, 80.0, 8.5))
+                    .unwrap(),
+            );
+            game.carts.push(Minecart::new(
+                42,
+                CartKind::Rideable,
+                Vec3::new(4.5, 64.0, 8.5),
+            ));
+            game.tick_blocks().unwrap();
+            let lower = registry.state(game.world.block(4, 64, 8)).unwrap();
+            assert_eq!(lower.name, "minecraft:oak_pressure_plate");
+            assert_eq!(
+                lower.properties.get("powered").map(String::as_str),
+                Some("true")
+            );
+        });
+    });
+}
