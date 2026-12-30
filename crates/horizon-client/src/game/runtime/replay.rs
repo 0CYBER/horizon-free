@@ -766,6 +766,8 @@ impl Game<'_> {
                 m.previous_yaw = m.yaw;
                 m.previous_head_yaw = m.head_yaw;
                 m.previous_head_pitch = m.head_pitch;
+                // A mod's head pitch expires here as it does on the live player's tick.
+                m.extra.shown_head_pitch = [None, m.extra.shown_head_pitch[0]];
                 m.previous_body_yaw = m.body_yaw;
                 m.yaw = self.yaw;
                 m.head_yaw = self.yaw;

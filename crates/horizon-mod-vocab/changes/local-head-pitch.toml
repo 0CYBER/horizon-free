@@ -1,0 +1,8 @@
+ids = [
+    "method:prelude::PlayersClientHost::set_local_head_pitch",
+    "method:prelude::PlayersClientHost::set_local_head_pitch_previous",
+    "method:prelude::ClientViewClientHost::local_head_yaw",
+    "method:prelude::ClientViewClientHost::local_head_pitch",
+]
+why = "A client mod can set the pitch the local player model's head is drawn with, apart from the look, and read the head's yaw and pitch."
+migrate = "Additive. No change needed."

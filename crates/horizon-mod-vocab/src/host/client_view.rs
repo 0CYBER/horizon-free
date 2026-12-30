@@ -300,6 +300,22 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn local_body_yaw(&self) -> Option<[f32; 2]>;
     /// Side: client.
+    /// The yaw of the local player model's head as `[current, previous]`
+    /// (`LivingEntity.yHeadRot`, `yHeadRotO`), which
+    /// [`PlayersClientHost::set_local_head_yaw`](super::PlayersClientHost::set_local_head_yaw)
+    /// sets. The look's yaw twice while the local body model has not been built yet. None
+    /// outside a logged-in client world or without a local player. Sends nothing.
+    #[access(ClientSetup)]
+    fn local_head_yaw(&self) -> Option<[f32; 2]>;
+    /// Side: client.
+    /// The pitch the local player model's head is drawn with as `[current, previous]`, degrees,
+    /// positive down: what
+    /// [`PlayersClientHost::set_local_head_pitch`](super::PlayersClientHost::set_local_head_pitch)
+    /// set, else the look's (`Entity.getXRot`, `xRotO`). None outside a logged-in client world
+    /// or without a local player. Sends nothing.
+    #[access(ClientSetup)]
+    fn local_head_pitch(&self) -> Option<[f32; 2]>;
+    /// Side: client.
     /// The entity the view follows (`Minecraft.getCameraEntity`): the entity a server attached
     /// the camera to, else the local player. None outside a client world.
     #[access(ClientSetup)]

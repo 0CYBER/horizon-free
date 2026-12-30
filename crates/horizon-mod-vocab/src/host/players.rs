@@ -531,6 +531,27 @@ pub trait PlayersClientHost {
     #[access(WorldOnly)]
     fn set_local_head_yaw_previous(&mut self, yaw: f32) -> Result<(), LocalRotationError>;
     /// Side: client.
+    /// Sets the head pitch the local player's model is drawn with, in degrees, positive down
+    /// (`Entity.setXRot`, so `% 360` and clamped to -90..90): the head, and the arms that follow
+    /// it (a drawn bow, a spyglass). The player's look is not changed: the camera, the
+    /// first-person hands, the reach and what the server is told stay as they are
+    /// ([`ClientViewClientHost::set_local_rotation`](super::ClientViewClientHost::set_local_rotation)
+    /// is what turns those). The previous shown pitch is left alone. As the head yaw of
+    /// [`Self::set_local_head_yaw`], it lasts until the next client tick, which eases back to
+    /// the look from it: set it every tick, from `client_tick_post`, to hold it. `NotFinite`,
+    /// changing nothing, for a NaN or infinite value; `NoWorld` outside a logged-in client world
+    /// or without a local player. Sends nothing.
+    #[access(WorldOnly)]
+    fn set_local_head_pitch(&mut self, pitch: f32) -> Result<(), LocalRotationError>;
+    /// Side: client.
+    /// Sets the previous-frame pitch the model is drawn from (`Entity.xRotO`), as given, leaving
+    /// the current shown pitch and the look alone. Lasts until the next client tick, as
+    /// [`Self::set_local_head_pitch`] does. `NotFinite`, changing nothing, for a NaN or infinite
+    /// value; `NoWorld` outside a logged-in client world or without a local player. Sends
+    /// nothing.
+    #[access(WorldOnly)]
+    fn set_local_head_pitch_previous(&mut self, pitch: f32) -> Result<(), LocalRotationError>;
+    /// Side: client.
     /// Sets the local player's body yaw (`LivingEntity.setYBodyRot`) without wrapping, leaving
     /// the previous body yaw untouched. The local body model is built first if it has not been.
     /// `NotFinite`, changing nothing, for a NaN or infinite value; `NoWorld` outside a logged-in

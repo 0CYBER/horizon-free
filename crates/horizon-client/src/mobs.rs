@@ -1389,6 +1389,10 @@ pub struct Extra {
     /// The `arm_pose` the items in the main and off hand declare, if any: the pose
     /// a humanoid model's arm takes holding it, in place of vanilla's.
     pub held_arm_pose: [Option<horizon_core::arm_pose::ArmPose>; 2],
+    /// A client mod's head pitch for this window's own player model, this tick's then the last
+    /// tick's, posed in place of [`Mob::head_pitch`]: that one is the player's look, which the
+    /// first-person hands, commands and the server's rotation read, and stays as it is.
+    pub shown_head_pitch: [Option<f32>; 2],
     /// `PiglinRenderer.extractRenderState`: the off hand holds a loved item.
     pub piglin_loved_offhand: bool,
     pub fall_flying: bool,
@@ -4533,6 +4537,16 @@ pub fn living_random() -> (EntityRandom, [i32; 4]) {
     (EntityRandom::own(random), uuid)
 }
 impl Mob {
+    /// The head pitch the model is posed at, this tick's then the last tick's: a mod's
+    /// [`shown_head_pitch`](Extra::shown_head_pitch) where it set one, else the look's.
+    pub fn posed_head_pitch(&self) -> [f32; 2] {
+        let [pitch, previous] = self.extra.shown_head_pitch;
+        [
+            pitch.unwrap_or(self.head_pitch),
+            previous.unwrap_or(self.previous_head_pitch),
+        ]
+    }
+
     /// A mob as its authoritative side builds it — spawned, or loaded from a
     /// chunk (`Mob.finalizeSpawn` runs around it): the species' own goals, then
     /// the goals every mod part attached to its type (arismoko/horizon#1077), vanilla's

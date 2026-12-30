@@ -158,6 +158,7 @@ fn pose(mob: &mut Mob, (body, head, pitch, _): (f32, f32, f32, f32)) {
     mob.previous_head_yaw = head;
     mob.head_pitch = pitch;
     mob.previous_head_pitch = pitch;
+    mob.extra.shown_head_pitch = [None; 2];
     // `extractEntityInInventory` divides the size by the entity's scale.
     mob.extra.model_scale = 0.0;
 }

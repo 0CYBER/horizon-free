@@ -283,7 +283,8 @@ impl PlayerDraw for DrawPlayer<'_, '_> {
         let feet = m.presentation_pose().position(a).components();
         let turn = horizon_client::mobs::living::wrap(m.head_yaw - m.previous_head_yaw);
         let yaw = m.previous_head_yaw + turn * a;
-        let pitch = m.previous_head_pitch + (m.head_pitch - m.previous_head_pitch) * a;
+        let [head, previous] = m.posed_head_pitch();
+        let pitch = previous + (head - previous) * a;
         let asleep = m.extra.avatar_pose == horizon_client::pose::Pose::Sleeping;
         let swimming = m.extra.swim.amount(a) > 0.0;
         Motion::new(feet, yaw, pitch).poses(

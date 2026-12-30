@@ -555,7 +555,10 @@ pub fn state(m: &Mob, alpha: f32) -> State {
         },
         age: m.age as f32 + alpha,
         y_rot: wrap(head - body),
-        x_rot: m.previous_head_pitch + (m.head_pitch - m.previous_head_pitch) * alpha,
+        x_rot: {
+            let [pitch, previous] = m.posed_head_pitch();
+            previous + (pitch - previous) * alpha
+        },
         swing,
         baby: m.is_baby(),
         partial: alpha,
