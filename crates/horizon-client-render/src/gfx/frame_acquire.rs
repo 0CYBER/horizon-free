@@ -105,7 +105,13 @@ impl Renderer {
         let acquired = if fg {
             None
         } else {
-            self.surface.as_ref().map(|s| s.get_current_texture())
+            let asked = Instant::now();
+            let acquired = self.surface.as_ref().map(|s| s.get_current_texture());
+            // With VSync it waits for the display; OpenGL does that in the present instead.
+            if !self.unpaced() && self.info.backend != wgpu::Backend::Gl {
+                self.blocked += asked.elapsed();
+            }
+            acquired
         };
         self.last_wait = landed + queued + acquire.elapsed();
         // Inside the acquire's time already.

@@ -155,6 +155,7 @@ pub enum H {
     SimpleDistantMobs,
     PresentMode,
     Pacing,
+    LowLatency,
     Workers,
     ParallelTick,
     Overlay,
@@ -349,6 +350,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             H::Pacing,
                             None,
                             "Efficient sleeps until the next frame; Precise spins, like vanilla.",
+                        ),
+                        h(
+                            H::LowLatency,
+                            None,
+                            "Less input lag, but slightly less even frames when the GPU is busy.",
                         ),
                         v(
                             Opt::InactivityFps,
@@ -1103,6 +1109,7 @@ impl H {
                     Pacing::Precise => "Precise",
                 },
             ),
+            H::LowLatency => labelled("Low Latency", on_off(g.low_latency)),
             H::Workers => match g.workers {
                 0 => labelled(
                     "Worker Threads",
@@ -1329,6 +1336,7 @@ impl H {
                     back,
                 );
             }
+            H::LowLatency => g.low_latency = !g.low_latency,
             H::Pacing => {
                 g.pacing = match g.pacing {
                     Pacing::Efficient => Pacing::Precise,
@@ -1409,6 +1417,7 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "simpleDistantMobs" => H::SimpleDistantMobs,
         "presentMode" => H::PresentMode,
         "framePacing" => H::Pacing,
+        "lowLatency" => H::LowLatency,
         "workers" => H::Workers,
         "parallelTick" => H::ParallelTick,
         "overlay" => H::Overlay,
@@ -1701,6 +1710,7 @@ impl Item {
             Item::Horizon(H::DynamicResolution) => g.dynamic_resolution,
             Item::Horizon(H::DitherCutoutMips) => g.dither_cutout_mips,
             Item::Horizon(H::BatteryMode) => g.battery,
+            Item::Horizon(H::LowLatency) => g.low_latency,
             Item::Horizon(H::ShadowCache) => g.shadow_cache,
             Item::Vanilla(Opt::Vsync) => s.vsync,
             Item::Extra(e) => return e.switch(&s.extras),
@@ -1779,6 +1789,7 @@ impl Item {
                         | H::Overlay
                         | H::ScreenshotQuality
                         | H::Pacing
+                        | H::LowLatency
                         | H::PresentMode
                         | H::SimpleDistantChunks
                         | H::SimpleDistantLighting

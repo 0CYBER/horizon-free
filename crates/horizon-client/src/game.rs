@@ -12349,6 +12349,9 @@ impl Game<'_> {
         let completed_live_frame = self.take_live_frame_update();
         if advance_frame || completed_live_frame {
             self.reconnect_when_due()?;
+            if let Some(r) = self.renderer.as_mut() {
+                r.input_read = Some(Instant::now());
+            }
             self.apply_mouse_look();
             self.input_look(elapsed.as_secs_f32());
             self.advance_control_camera_path();
@@ -12455,7 +12458,7 @@ impl Game<'_> {
                         ms(presented),
                         ms(cpu),
                         r.gpu_times.last().copied(),
-                        ms(r.last_wait),
+                        ms(r.waited()),
                     );
                 }
                 if !exporting && let Some(presented) = presented_elapsed {
@@ -12503,6 +12506,9 @@ impl Game<'_> {
                 }
             }
             self.frame_stats.record_gpu(&r.gpu_times);
+            if let Some(probe) = &r.latency_probe {
+                self.frame_stats.record_input_age(probe.take());
+            }
             // An export's interval is the video's step, not the time the frame took.
             self.gpu_utilization
                 .frame(&r.gpu_times, presented_elapsed.filter(|_| !exporting));
@@ -12511,6 +12517,7 @@ impl Game<'_> {
         if !exporting {
             self.limit_frame(framerate_limit.value);
         }
+        self.hold_next_frame(rendered && !exporting);
         self.update_pause_state();
         self.service_integrated_lod_eviction();
         if let Some(server) = &self.integrated {

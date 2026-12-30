@@ -205,7 +205,7 @@ impl SlowdownWatch {
             };
         }
         self.set_pacing(limit.value, refresh);
-        let wait_ms = r.last_wait.as_secs_f32() * 1000.0;
+        let wait_ms = r.waited().as_secs_f32() * 1000.0;
         let times = [Some(cpu_ms), r.gpu_times.last().copied(), Some(wait_ms)];
         if let Some(slowdown) = self.observe(times, frame_ms) {
             log::warn!(

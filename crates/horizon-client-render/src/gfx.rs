@@ -2285,6 +2285,19 @@ pub struct Renderer {
     /// (acquiring, presenting, offscreen pacing, the submit thread holding the queue),
     /// excluded from CPU time.
     pub last_wait: std::time::Duration,
+    /// How long the last frame was held back before its input was read (`hold_next_frame`):
+    /// waiting for the GPU or the display too, but before the frame began.
+    pub held: std::time::Duration,
+    pacer: crate::low_latency::Pacer,
+    /// The part of the waits since `hold_next_frame` that starting later shortens: the GPU
+    /// finishing a frame, or the display handing back an image. Not what acquiring and
+    /// presenting themselves cost, which would hold frames back further and further.
+    blocked: std::time::Duration,
+    /// Keep one frame queued on the GPU, not two (`hold_next_frame`).
+    queue_one: bool,
+    /// When the frame being drawn read its input.
+    pub input_read: Option<Instant>,
+    pub latency_probe: Option<crate::low_latency::Probe>,
     /// CPU time of the last `render`, waits excluded.
     pub last_encode: std::time::Duration,
     /// What this renderer's display last reported (`DisplayWatch`), its own: another
@@ -6126,6 +6139,7 @@ impl Renderer {
         let views = world_views::Kept::new(flipped, translucent_flipped, entity_pipeline_with);
         bound.kept = true;
         let submit_thread = submit::wanted_for(info.backend);
+        let latency_probe = crate::low_latency::Probe::from_env(&device);
         on_error.0 = None;
         Ok(Self {
             world_warp: None,
@@ -6153,6 +6167,12 @@ impl Renderer {
             lightmap_pixels: [0; 16 * 16 * 4],
             section_view: None,
             last_wait: std::time::Duration::ZERO,
+            held: std::time::Duration::ZERO,
+            pacer: Default::default(),
+            blocked: std::time::Duration::ZERO,
+            queue_one: false,
+            input_read: None,
+            latency_probe,
             last_encode: std::time::Duration::ZERO,
             window,
             ray_scene: rt::scene::RayScene::forced(&device, settings.ray_tracing),
@@ -14171,6 +14191,11 @@ impl Renderer {
         // next screenshot's frame (#19213).
         if self.screenshot_result.is_none() {
             self.screenshot_result = self.screenshot_readbacks.poll();
+        }
+        if let Some(probe) = &self.latency_probe
+            && let Some(input) = self.input_read.take()
+        {
+            probe.frame(&encoder, input);
         }
         // What an external upscaler runs ahead of the encoder's rest.
         let mut head = self.world_post.take_head();

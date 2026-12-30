@@ -864,6 +864,8 @@ pub struct FrameStats {
     millis: Vec<f32>,
     cpu: Vec<f32>,
     gpu: Vec<f32>,
+    /// How old each frame's input was once drawn (`low_latency::Probe`).
+    input_age: Vec<f32>,
     /// Milliseconds per frame phase (`PHASES`), one entry per rendered frame.
     phases: Vec<[f32; PHASES.len()]>,
     static_snapshot_rebuilds: u64,
@@ -946,6 +948,14 @@ impl FrameStats {
     pub fn record_gpu(&mut self, millis: &[f32]) {
         if self.gpu.len() < Self::LIMIT {
             self.gpu.extend_from_slice(millis);
+        }
+    }
+    pub fn record_input_age(&mut self, millis: impl Iterator<Item = f32>) {
+        // Past the limit they are still taken, or they would turn up in the next measurement.
+        for age in millis {
+            if self.input_age.len() < Self::LIMIT {
+                self.input_age.push(age);
+            }
         }
     }
     /// Block-entity cache counters for the frame just rendered.
@@ -1032,6 +1042,7 @@ impl FrameStats {
         self.millis.clear();
         self.cpu.clear();
         self.gpu.clear();
+        self.input_age.clear();
         self.phases.clear();
         self.static_snapshot_rebuilds = 0;
         self.static_snapshot_bytes_built = 0;
@@ -1084,6 +1095,7 @@ impl FrameStats {
             "max_ms": sorted[n - 1],
             "cpu": percentiles(&self.cpu),
             "gpu": percentiles(&self.gpu),
+            "input_age": percentiles(&self.input_age),
             "phases_avg_ms": self.phase_average(0.0),
             "slow_phases_avg_ms": slow_phases,
             "static_snapshot_rebuilds": self.static_snapshot_rebuilds,
