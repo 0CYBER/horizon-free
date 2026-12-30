@@ -333,10 +333,12 @@ impl Log {
         }
         self.lines.push_back(line);
     }
-    /// The lines after the `since`th, and the number to ask from next.
+    /// The lines after the `since`th, and the number to ask from next. The numbers begin again when
+    /// horizon-server restarts, so one that wasn't given out yet is from before: all are new.
     pub fn since(&self, since: u64) -> (u64, Vec<String>) {
-        let skip = since.saturating_sub(self.first) as usize;
         let next = self.first + self.lines.len() as u64;
+        let since = if since > next { 0 } else { since };
+        let skip = since.saturating_sub(self.first) as usize;
         (next, self.lines.iter().skip(skip).cloned().collect())
     }
 }
@@ -1441,6 +1443,15 @@ impl Client {
 mod tests {
     use super::*;
     use horizon_server_launch::config;
+
+    #[test]
+    fn a_log_number_from_before_a_restart_gets_every_line() {
+        let mut log = Log::default();
+        log.push("Starting".into());
+        log.push("Done".into());
+        assert_eq!(log.since(2), (2, Vec::new()));
+        assert_eq!(log.since(900), (2, vec!["Starting".into(), "Done".into()]));
+    }
 
     #[cfg(unix)]
     #[test]
