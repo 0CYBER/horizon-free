@@ -916,7 +916,7 @@ impl Game<'_> {
             return;
         }
         self.push_from_cart(i, index);
-        if let Some(i) = self.carts.iter().position(|x| x.id == c.id) {
+        if let Some(i) = cart_at(&self.carts, c.id, i) {
             *c = self.carts[i].clone();
         }
         c.loot = loot;
