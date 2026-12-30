@@ -176,32 +176,25 @@ impl Sides {
             | (u8::from(low < self.planes[6] + MARGIN) << 6);
 
         if !self.grouped && (matches!(part, Part::All) || !self.split) {
-            if seen_mask == 0x7f {
-                let total = self.ends[13];
-                if total > 0 {
-                    draw(0, total);
-                }
-                return;
+            let e = &self.ends;
+            let bounds = [0, e[1], e[3], e[5], e[7], e[9], e[11], e[13]];
+            // An empty bucket breaks no run, seen or not.
+            let mut kept = u32::from(seen_mask);
+            for b in 0..7 {
+                kept |= u32::from(bounds[b] == bounds[b + 1]) << b;
             }
-            let mut start = 0u32;
-            let mut run = u32::MAX;
-            for b in 0..7usize {
-                let end = self.ends[b * 2 + 1];
-                if end == start {
-                    continue;
+            // Straight from one run to the next: which buckets are seen changes from section
+            // to section, so a branch for each of the seven is often mispredicted.
+            while kept != 0 {
+                let first = kept.trailing_zeros();
+                let end = first + (kept >> first).trailing_ones();
+                kept &= u32::MAX << end;
+                // `& 7` changes nothing (`end` is at most 7) but spares the bounds checks.
+                let (start, stop) = (bounds[first as usize & 7], bounds[end as usize & 7]);
+                // A run of empty buckets alone holds no quads.
+                if stop > start {
+                    draw(start, stop - start);
                 }
-                if (seen_mask & (1u8 << b)) != 0 {
-                    if run == u32::MAX {
-                        run = start;
-                    }
-                } else if run != u32::MAX {
-                    draw(run, start - run);
-                    run = u32::MAX;
-                }
-                start = end;
-            }
-            if run != u32::MAX {
-                draw(run, start - run);
             }
             return;
         }

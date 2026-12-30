@@ -67,13 +67,18 @@ pub fn shadow_params(entity: &str) -> (f32, f32) {
     (radius, strength)
 }
 
+/// `m`'s shadow radius, from its type's (`scaled_shadow_radius`).
+pub fn mob_shadow_radius(m: &Mob) -> f32 {
+    scaled_shadow_radius(m, mob_shadow_params(m).0)
+}
+
 /// A living entity's shadow radius: `LivingEntityRenderer.getShadowRadius`,
-/// the type's radius times `minecraft:scale` (`LivingEntity.getScale`), and
+/// the type's `radius` times `minecraft:scale` (`LivingEntity.getScale`), and
 /// for a mob (all but players and mannequins, whose `AvatarRenderer` is no
 /// `MobRenderer`) times `LivingEntity.getAgeScale` too. Villagers' and
 /// striders' renderers halve a baby's again and the turtle's takes 0.83 of
 /// it; slimes, magma cubes, sulfur cubes and pufferfish size theirs alone.
-pub fn mob_shadow_radius(m: &Mob) -> f32 {
+fn scaled_shadow_radius(m: &Mob, radius: f32) -> f32 {
     use crate::mobs::Species as S;
     let species = m.species();
     match species {
@@ -83,7 +88,7 @@ pub fn mob_shadow_radius(m: &Mob) -> f32 {
         S::Pufferfish => return 0.1 + 0.1 * m.extra.size as f32,
         _ => {}
     }
-    let radius = mob_shadow_params(m).0 * m.model_scale();
+    let radius = radius * m.model_scale();
     if matches!(
         m.kind.class_id(),
         "minecraft:player" | "minecraft:mannequin"
@@ -141,10 +146,11 @@ pub fn mob_casters<'a>(
         .filter(|m| !m.is_invisible())
         .map(move |m| {
             let frame = m.render_pose(partial);
+            let (radius, strength) = mob_shadow_params(m);
             Caster {
                 position: frame.feet,
-                radius: mob_shadow_radius(m),
-                strength: mob_shadow_params(m).1,
+                radius: scaled_shadow_radius(m, radius),
+                strength,
                 // AvatarRenderState undoes the offset before submitShadow. Only
                 // non-avatar renderers currently supply a nonzero offset here.
                 offset: frame.offset,
@@ -162,8 +168,8 @@ pub fn display_caster(
     shown: &TextDisplayData,
     t: f32,
 ) -> Option<(DVec3, f32, f32)> {
-    let d = shown.blend(from, t);
-    (d.shadow_radius > 0.0).then_some((pos, d.shadow_radius, d.shadow_strength))
+    let (radius, strength) = shown.blend_shadow(from, t);
+    (radius > 0.0).then_some((pos, radius, strength))
 }
 
 /// `EntityRenderer.extractShadow`'s gates: the radius clamped to

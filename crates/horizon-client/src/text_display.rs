@@ -107,10 +107,7 @@ impl TextDisplayData {
         out.right_rotation = glam::Quat::from_array(from.right_rotation)
             .slerp(glam::Quat::from_array(self.right_rotation), t)
             .to_array();
-        // Display$LinearFloatInterpolator: Mth.lerp(t, previous, current).
-        out.shadow_radius = from.shadow_radius + t * (self.shadow_radius - from.shadow_radius);
-        out.shadow_strength =
-            from.shadow_strength + t * (self.shadow_strength - from.shadow_strength);
+        (out.shadow_radius, out.shadow_strength) = self.blend_shadow(from, t);
         let int = |a: i32, b: i32| a + (t * (b as f32 - a as f32)).floor() as i32;
         out.opacity = int(i32::from(from.opacity), i32::from(self.opacity)) as i8;
         out.background = (0..4).fold(0, |color, channel| {
@@ -121,6 +118,16 @@ impl TextDisplayData {
                 ) << (channel * 8))
         });
         out
+    }
+
+    /// The shadow radius and strength of `blend`, without the rest of the pose.
+    pub fn blend_shadow(&self, from: &Self, t: f32) -> (f32, f32) {
+        // Display$LinearFloatInterpolator: Mth.lerp(t, previous, current).
+        let lerp = |previous: f32, current: f32| previous + t * (current - previous);
+        (
+            lerp(from.shadow_radius, self.shadow_radius),
+            lerp(from.shadow_strength, self.shadow_strength),
+        )
     }
 }
 
