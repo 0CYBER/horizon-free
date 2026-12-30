@@ -148,3 +148,13 @@ fn entity_type_tag_checks_read_the_worlds_packs() {
         });
     });
 }
+
+#[test]
+fn work_run_beside_gives_both_answers_with_or_without_a_helper() {
+    let here = std::thread::current().id();
+    for threads in [1, 4] {
+        let (beside, answer) = run_beside(threads, || std::thread::current().id(), || 7);
+        assert_eq!(answer, 7);
+        assert_eq!(beside == here, threads == 1);
+    }
+}

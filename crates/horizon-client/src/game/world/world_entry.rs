@@ -32,6 +32,99 @@ type BoundDefinitions = (
     sulfur_cube::Archetypes,
 );
 
+/// A level or dimension type waiting for its environment: its name, its JSON, its timeline ids,
+/// the environment they are layered over and those timelines.
+type Unlayered<'a> = (
+    &'a str,
+    &'a serde_json::Value,
+    Vec<String>,
+    &'a Environment,
+    Vec<&'a horizon_world::environment_timeline::Timeline>,
+);
+
+/// Each one's environment, built beside the others: every build reads all the biomes again.
+/// The results are in the order given, so the first error is the one a single thread would meet.
+fn layer_environments(waiting: &[Unlayered<'_>]) -> Vec<std::result::Result<Environment, String>> {
+    let lanes = horizon_client::parallel::helper_lanes().min(8);
+    horizon_client::parallel::par_map_on(waiting, 2, lanes, |part, out| {
+        out.extend(part.iter().map(|(_, json, _, base, layers)| {
+            base.with_timelines(json, layers, &[])
+                .map_err(|error| error.to_string())
+        }));
+    })
+}
+
+/// `here` on this thread with `beside` on a helper, or `beside` first on this one when there is
+/// no thread to spare or the helper does not start.
+fn run_beside<A: Send, B>(
+    threads: usize,
+    beside: impl FnOnce() -> A + Send,
+    here: impl FnOnce() -> B,
+) -> (A, B) {
+    if threads <= 1 {
+        return (beside(), here());
+    }
+    // A failed spawn drops its closure, so the work stays here for whichever thread takes it.
+    let beside = std::sync::Mutex::new(Some(beside));
+    let run = || {
+        let work = beside
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .expect("world table work runs once");
+        work()
+    };
+    std::thread::scope(
+        |scope| match horizon_guest_stack::builder().spawn_scoped(scope, run) {
+            Ok(helper) => {
+                let here = here();
+                let beside = helper
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                (beside, here)
+            }
+            Err(_) => (run(), here()),
+        },
+    )
+}
+
+/// The movement and climbing tables of `items`' block tags.
+fn motion_tables(
+    registry: &'static horizon_world::registry::BlockRegistry,
+    blocks: &horizon_world::movement_properties::BoundMovementProperties,
+    trapdoors: &std::collections::BTreeSet<String>,
+    items: &Items,
+) -> std::io::Result<(
+    horizon_world::movement_properties::BoundMovementProperties,
+    horizon_world::climbing::ClimbingRegistry<'static>,
+)> {
+    let block_tag_set = |name: &str| -> std::collections::BTreeSet<String> {
+        items
+            .block_tags
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|block| registry.default_state(block).is_some())
+            .cloned()
+            .collect()
+    };
+    let movement = blocks.rebind(
+        registry,
+        &horizon_world::movement_properties::MovementTags {
+            fences: block_tag_set("minecraft:fences"),
+            walls: block_tag_set("minecraft:walls"),
+            suppresses_bounce: block_tag_set("minecraft:suppresses_bounce"),
+        },
+    )?;
+    let climbing = horizon_world::climbing::ClimbingRegistry::new(
+        registry,
+        trapdoors,
+        &block_tag_set("minecraft:climbable"),
+        &block_tag_set("minecraft:can_glide_through"),
+    )?;
+    Ok((movement, climbing))
+}
+
 impl Game<'_> {
     /// The registries whose definitions name entries of others.
     fn bind_definitions(
@@ -88,17 +181,29 @@ impl Game<'_> {
         };
         let files = Arc::new(files);
         let (spawners, sulfur) = (Arc::new(spawners), Arc::new(sulfur));
+        let dimensions = Definitions::dimensions(root, overlay)?;
+        // Bind in order up to the first refusal, which comes after the errors of the
+        // environments before it.
+        let mut waiting: Vec<Unlayered<'_>> = Vec::with_capacity(dimensions.len());
+        let mut refused = None;
+        for (name, json, _) in &dimensions {
+            let ids = match files.bind_dimension(json) {
+                Ok(ids) => ids,
+                Err(why) => {
+                    refused = Some(format!("dimension_type {name}: {why}"));
+                    break;
+                }
+            };
+            let layers = ids.iter().map(|id| &files.timelines[id]).collect();
+            waiting.push((name, json, ids, self.res.environment_of(name), layers));
+        }
+        let layered = layer_environments(&waiting);
         let mut environments = HashMap::new();
-        for (name, json, _) in Definitions::dimensions(root, overlay)? {
-            let ids = files
-                .bind_dimension(&json)
-                .map_err(|why| format!("dimension_type {name}: {why}"))?;
-            let layers: Vec<_> = ids.iter().map(|id| &files.timelines[id]).collect();
-            let environment = self
-                .res
-                .environment_of(&name)
-                .with_timelines(&json, &layers, &[])?;
-            environments.insert(name, (json, ids, environment));
+        for ((name, json, ids, ..), environment) in waiting.into_iter().zip(layered) {
+            environments.insert(name.to_owned(), (json.clone(), ids, environment?));
+        }
+        if let Some(why) = refused {
+            return Err(why.into());
         }
         let mut inline_environments = HashMap::new();
         for (level, json) in Environment::level_types() {
@@ -598,32 +703,12 @@ impl Game<'_> {
         horizon_world::movement_properties::BoundMovementProperties,
         horizon_world::climbing::ClimbingRegistry<'static>,
     )> {
-        let registry = self.pack.assets.registry;
-        let block_tag_set = |name: &str| -> std::collections::BTreeSet<String> {
-            items
-                .block_tags
-                .get(name)
-                .into_iter()
-                .flatten()
-                .filter(|block| registry.default_state(block).is_some())
-                .cloned()
-                .collect()
-        };
-        let movement = self.motion.blocks.rebind(
-            registry,
-            &horizon_world::movement_properties::MovementTags {
-                fences: block_tag_set("minecraft:fences"),
-                walls: block_tag_set("minecraft:walls"),
-                suppresses_bounce: block_tag_set("minecraft:suppresses_bounce"),
-            },
-        )?;
-        let climbing = horizon_world::climbing::ClimbingRegistry::new(
-            registry,
+        Ok(motion_tables(
+            self.pack.assets.registry,
+            &self.motion.blocks,
             &horizon_client::motion::trapdoor_blocks(self.res.facts()),
-            &block_tag_set("minecraft:climbable"),
-            &block_tag_set("minecraft:can_glide_through"),
-        )?;
-        Ok((movement, climbing))
+            items,
+        )?)
     }
     pub(super) fn set_server_items(&mut self, items: Option<Arc<Items>>) {
         self.server_motion =
@@ -827,16 +912,50 @@ impl Game<'_> {
             }
             Ok((items, names_match && tags_match))
         })?;
-        let bound = match self.world_tables.as_ref().filter(|_| reload) {
-            Some(tables) => tables.bound.clone(),
-            None => Arc::new(horizon_client::spans::startup::time(
-                "wt.bind_registries",
-                || {
-                    let content = stack.content.source();
-                    self.bind_world_registries(root, &overlay, content, &items, &health.damage)
-                },
-            )?),
-        };
+        // The block state tables need only the items' block tags: they are built beside the
+        // registries' binding, and their errors are still reported where they were built before.
+        let registry = self.pack.assets.registry;
+        let blocks = &self.motion.blocks;
+        let trapdoors = horizon_client::motion::trapdoor_blocks(self.res.facts());
+        let collision = self.res.core.collision.clone();
+        let threads = self.res.threads();
+        let ((motion, suffocation), bound) = run_beside(
+            threads,
+            || {
+                startup::time("world.block_state_tables", || {
+                    let motion = motion_tables(registry, blocks, &trapdoors, &items);
+                    let causes_suffocation = items
+                        .block_tags
+                        .get("minecraft:causes_suffocation")
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect();
+                    let suffocation =
+                        horizon_client::mobs::suffocation::bind(collision, &causes_suffocation);
+                    (motion, suffocation)
+                })
+            },
+            || -> Result<_> {
+                Ok(match self.world_tables.as_ref().filter(|_| reload) {
+                    Some(tables) => tables.bound.clone(),
+                    None => Arc::new(horizon_client::spans::startup::time(
+                        "wt.bind_registries",
+                        || {
+                            let content = stack.content.source();
+                            self.bind_world_registries(
+                                root,
+                                &overlay,
+                                content,
+                                &items,
+                                &health.damage,
+                            )
+                        },
+                    )?),
+                })
+            },
+        );
+        let bound = bound?;
         let (recipes, stations, reload_sources) = if let Some(rest) = shared
             && bindings_match
             && !mods_shape_recipes
@@ -921,18 +1040,8 @@ impl Game<'_> {
             root,
             &overlay,
         );
-        let (movement, climbing) = self.build_motion_tables(&items)?;
-        let causes_suffocation = items
-            .block_tags
-            .get("minecraft:causes_suffocation")
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect();
-        let suffocation = horizon_client::mobs::suffocation::bind(
-            self.res.core.collision.clone(),
-            &causes_suffocation,
-        )?;
+        let (movement, climbing) = motion?;
+        let suffocation = suffocation?;
         // A registry whose pack tags don't load keeps the game's own tags
         // (`in_tag` falls back to them), rather than matching no tag at all.
         let pack_tags: HashMap<_, _> = WorldTables::PACK_TAG_REGISTRIES
