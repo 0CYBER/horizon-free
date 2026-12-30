@@ -73,9 +73,20 @@ impl Game<'_> {
         let now = client_millis();
         // LevelLoadingScreen.tick.
         self.tick_load_progress();
+        // While the shader pack builds, the world would show without it through its overlay,
+        // which takes a moment to cover the frame.
+        let pack_building = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.shader_pack_loading())
+            || self
+                .shader_reload_overlay
+                .as_ref()
+                .is_some_and(|overlay| !overlay.is_finished());
         let Some(r) = self.remote.as_mut() else {
             return;
         };
+        r.level_load.hold_screen(pack_building);
         if !r.level_load.poll_client_load(now, section_ready, check) {
             return;
         }

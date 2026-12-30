@@ -62,6 +62,8 @@ pub const CLIENT_WAIT_TIMEOUT_MS: u64 = 30_000;
 /// `LevelLoadTracker.LEVEL_LOAD_CLOSE_DELAY_MS`: how long a new world's loading
 /// screen stays once the level is ready.
 pub const LEVEL_LOAD_CLOSE_DELAY_MS: u64 = 500;
+/// The longest a ready level's loading screen stays for `LevelLoadTracker::hold_screen`.
+pub const SCREEN_HOLD_TIMEOUT_MS: u64 = 10_000;
 
 /// `ClientPacketListener.determineLevelLoadingReason`.
 pub fn reason_for_respawn(player_died: bool, dimension: &str, old_dimension: &str) -> Reason {
@@ -109,6 +111,7 @@ pub struct LevelLoadTracker {
     transition_screen: Option<usize>,
     transition_cause: Option<DimensionTransitionCause>,
     close_delay_ms: u64,
+    screen_held: bool,
     /// A client mod keeps this load's screen from being drawn.
     hidden: bool,
     /// `LevelLoadingScreen.reason`.
@@ -121,6 +124,7 @@ impl LevelLoadTracker {
             transition_screen: None,
             transition_cause: None,
             close_delay_ms,
+            screen_held: false,
             hidden: false,
             reason: Reason::Other,
         }
@@ -232,6 +236,11 @@ impl LevelLoadTracker {
             }
         }
     }
+    /// Whether the world would be drawn unfinished if the screen closed now. A ready level's
+    /// screen then stays, for [`SCREEN_HOLD_TIMEOUT_MS`] at most.
+    pub fn hold_screen(&mut self, held: bool) {
+        self.screen_held = held;
+    }
     /// Poll completion independently of the simulation clock. The player's
     /// compiled section can arrive while the simulation waits for loading.
     pub fn poll_client_load(&mut self, now: u64, section_ready: bool, player: PlayerCheck) -> bool {
@@ -239,7 +248,9 @@ impl LevelLoadTracker {
             self.player_section_ready();
         }
         self.tick_client_load(now, player);
-        if !self.is_level_ready(now) {
+        let held =
+            self.screen_held && !self.is_level_ready(now.saturating_sub(SCREEN_HOLD_TIMEOUT_MS));
+        if held || !self.is_level_ready(now) {
             return false;
         }
         self.finish();
@@ -1893,6 +1904,24 @@ mod tracker_tests {
         tracker.tick_client_load(100, ALIVE);
         assert!(!tracker.is_level_ready(599));
         assert!(tracker.is_level_ready(600));
+    }
+
+    #[test]
+    fn a_held_screen_stays_until_let_go_or_timed_out() {
+        let ready = || {
+            let mut tracker = LevelLoadTracker::new(0);
+            tracker.start_client_load(0, Reason::Other);
+            tracker.loading_packets_received();
+            tracker.hold_screen(true);
+            assert!(!tracker.poll_client_load(100, true, ALIVE));
+            tracker
+        };
+        let mut let_go = ready();
+        let_go.hold_screen(false);
+        assert!(let_go.poll_client_load(101, true, ALIVE));
+        let mut timed_out = ready();
+        assert!(!timed_out.poll_client_load(10_099, true, ALIVE));
+        assert!(timed_out.poll_client_load(10_100, true, ALIVE));
     }
 
     #[test]
