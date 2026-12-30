@@ -29,8 +29,8 @@ struct Quota {
 }
 
 const CONFIG_QUOTA: Quota = Quota {
-    bytes: 32 << 20,
-    entries: 4096,
+    bytes: horizon_mod_package::CONFIG_BYTES_MAX as u128,
+    entries: horizon_mod_package::CONFIG_ENTRIES_MAX,
 };
 const BULK_QUOTA: Quota = Quota {
     bytes: 1 << 30,

@@ -4,8 +4,10 @@
 //! the registry), and optionally `overrides/`: settings and resource packs
 //! copied into the profile's game folder.
 use crate::manifest::STORAGE_DIR;
+use mod_vocab::{CONFIG_FILE_MAX, ConfigPath};
 use serde::Deserialize;
 use std::{
+    collections::{HashMap, HashSet},
     io::Read,
     path::{Path, PathBuf},
 };
@@ -106,6 +108,54 @@ impl Manifest {
     }
 }
 
+struct ConfigEntry {
+    spelling: String,
+    directory: Option<usize>,
+}
+
+#[derive(Default)]
+struct ConfigUsage {
+    bytes: u64,
+    // Parent index and folded name -> original spelling and directory index
+    // (None for files). Store components, not every prefix of a deep path.
+    entries: HashMap<(usize, String), ConfigEntry>,
+}
+
+impl ConfigUsage {
+    fn charge(&mut self, path: &str, size: u64) -> Result<(), String> {
+        self.bytes = self.bytes.saturating_add(size);
+        if size > CONFIG_FILE_MAX || self.bytes > crate::CONFIG_BYTES_MAX {
+            return Err(format!(
+                "{path}: config exceeds 4 MiB per file or 32 MiB per mod"
+            ));
+        }
+        // Count the mod's own directory, but not the shared config/ root.
+        let mut parent = 0;
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let directory = parts.peek().is_some();
+            let next = self.entries.len() + 1;
+            let entry = self
+                .entries
+                .entry((parent, part.to_ascii_lowercase()))
+                .or_insert_with(|| ConfigEntry {
+                    spelling: part.to_owned(),
+                    directory: directory.then_some(next),
+                });
+            if entry.spelling != part || directory != entry.directory.is_some() {
+                return Err(format!("{path}: conflicting config paths"));
+            }
+            if let Some(id) = entry.directory {
+                parent = id;
+            }
+            if self.entries.len() > crate::CONFIG_ENTRIES_MAX {
+                return Err(format!("{path}: too many config entries for one mod"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A `.hpack` as read from disk: its manifest and its override files, by
 /// path under `overrides/`.
 #[derive(Debug)]
@@ -127,10 +177,14 @@ impl Modpack {
             return Err("a modpack holds duplicate entries".to_owned());
         }
         let (mut overrides, mut total) = (Vec::new(), 0u64);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
+        let mut configs = HashMap::<String, ConfigUsage>::new();
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             let name = entry.name().map_err(|e| e.to_string())?.into_owned();
+            if name.starts_with("overrides/config/") && entry.is_symlink() {
+                return Err(format!("{name}: config overrides cannot be links"));
+            }
             if name == MANIFEST || entry.is_dir() {
                 continue;
             }
@@ -142,6 +196,14 @@ impl Modpack {
             check_override(rest, &manifest)?;
             if !seen.insert(rest.to_ascii_lowercase()) {
                 return Err(format!("{OVERRIDES}{rest}: listed twice"));
+            }
+            if let Some(config) = rest.strip_prefix("config/") {
+                // check_override established ownership. None of these delimiters occur in an id.
+                let id = config.split(['/', '.', '-']).next().unwrap();
+                configs
+                    .entry(id.to_owned())
+                    .or_default()
+                    .charge(config, entry.size())?;
             }
             if entry.size() > MAX_OVERRIDE {
                 return Err(format!("{name} is over {} MiB", MAX_OVERRIDE >> 20));
@@ -202,6 +264,71 @@ impl Modpack {
         Ok(written)
     }
 
+    /// Before publishing mods, reject blocked config destinations without
+    /// creating any directories. Check again at extraction time.
+    pub fn check_config_destinations(&self, home: &Path) -> Result<(), String> {
+        for name in &self.overrides {
+            if let Some(relative) = name.strip_prefix("config/") {
+                Self::config_destination(home, relative, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Create config directories one component at a time, refusing links both
+    /// when extracting and when the launcher publishes staged files.
+    pub fn prepare_config_parent(home: &Path, relative: &str) -> Result<(), String> {
+        Self::config_destination(home, relative, true)
+    }
+
+    fn config_destination(home: &Path, relative: &str, create: bool) -> Result<(), String> {
+        let path =
+            ConfigPath::new(relative).map_err(|_| format!("invalid config path: {relative}"))?;
+        if create {
+            std::fs::create_dir_all(home).map_err(|e| format!("{}: {e}", home.display()))?;
+        }
+        let mut dir = home.to_owned();
+        let mut parts = std::iter::once("config")
+            .chain(path.as_str().split('/'))
+            .peekable();
+        while let Some(part) = parts.next() {
+            dir.push(part);
+            let leaf = parts.peek().is_none();
+            if create && !leaf {
+                match std::fs::create_dir(&dir) {
+                    Ok(()) => continue,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(format!("{}: {e}", dir.display())),
+                }
+            }
+            let meta = match std::fs::symlink_metadata(&dir) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && (!create || leaf) => {
+                    return Ok(());
+                }
+                Err(e) => return Err(format!("{}: {e}", dir.display())),
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 0x400 != 0 {
+                    return Err(format!("{}: reparse point", dir.display()));
+                }
+            }
+            if leaf {
+                return if meta.is_file() {
+                    Ok(())
+                } else {
+                    Err(format!("{}: expected a regular config file", dir.display()))
+                };
+            }
+            if !meta.is_dir() {
+                return Err(format!("{}: expected a directory", dir.display()));
+            }
+        }
+        Ok(())
+    }
+
     fn extract_one(
         zip: &mut zip::ZipArchive<std::fs::File>,
         name: &str,
@@ -214,7 +341,9 @@ impl Modpack {
             .by_name(&format!("{OVERRIDES}{name}"))
             .map_err(|e| format!("{name}: {e}"))?;
         let target = home.join(name);
-        if let Some(dir) = target.parent() {
+        if let Some(relative) = name.strip_prefix("config/") {
+            Self::prepare_config_parent(home, relative)?;
+        } else if let Some(dir) = target.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let mut out = std::fs::OpenOptions::new()
@@ -222,7 +351,14 @@ impl Modpack {
             .create_new(true)
             .open(&target)
             .map_err(|e| format!("{}: {e}", target.display()))?;
-        let copied = std::io::copy(&mut (&mut entry).take(max_override + 1), &mut out);
+        // For configs the declared size also contributes to the mod's quota.
+        let declared = entry.size();
+        let limit = if name.starts_with("config/") {
+            max_override.min(declared).min(CONFIG_FILE_MAX)
+        } else {
+            max_override
+        };
+        let copied = std::io::copy(&mut (&mut entry).take(limit + 1), &mut out);
         // Close the file handle before removing it on failure (required on Windows).
         drop(out);
         let copied = match copied {
@@ -232,6 +368,10 @@ impl Modpack {
                 return Err(format!("{}: {e}", target.display()));
             }
         };
+        if name.starts_with("config/") && copied != declared {
+            let _ = std::fs::remove_file(&target);
+            return Err(format!("{name}: config size differs from the archive"));
+        }
         *total = total.saturating_add(copied);
         if copied > max_override || *total > max_overrides {
             let _ = std::fs::remove_file(&target);
@@ -250,7 +390,7 @@ impl Modpack {
 fn check_override(path: &str, manifest: &Manifest) -> Result<(), String> {
     let bad = || {
         format!(
-            "overrides/{path}: only {}, resourcepacks/<name>.zip and horizon-mods/{STORAGE_DIR}/<a listed mod>/ may be overridden",
+            "overrides/{path}: only {}, resourcepacks/<name>.zip, config files of listed mods and horizon-mods/{STORAGE_DIR}/<a listed mod>/ may be overridden",
             SETTINGS.join(", ")
         )
     };
@@ -264,6 +404,19 @@ fn check_override(path: &str, manifest: &Manifest) -> Result<(), String> {
     let ok = match parts.as_slice() {
         [file] => SETTINGS.contains(file),
         ["resourcepacks", name] => plain(name) && name.ends_with(".zip"),
+        ["config", first, rest @ ..] => {
+            // The bare id is a directory, never a file. Keep the pack's
+            // plain-name restriction on top of the game's ownership check.
+            parts[1..].iter().all(|part| {
+                // Windows also treats "NUL .txt" as a device.
+                plain(part) && !part.split('.').next().unwrap_or_default().ends_with(' ')
+            }) && ConfigPath::new(&path["config/".len()..]).is_ok_and(|config| {
+                manifest
+                    .mods
+                    .iter()
+                    .any(|m| (!rest.is_empty() || *first != m.id) && config.owned_by(&m.id))
+            })
+        }
         ["horizon-mods", dir, id, rest @ ..] => {
             *dir == STORAGE_DIR
                 && manifest.mods.iter().any(|m| m.id == *id)
@@ -357,6 +510,178 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         let corner = home.join(format!("horizon-mods/{STORAGE_DIR}/coords_hud/corner.txt"));
         assert!(corner.is_file());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn config_defaults_share_the_override_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: &[(&str, &[u8])] = &[
+            ("overrides/config/coords_hud/quests/start.json", b"quest"),
+            ("overrides/config/coords_hud.json", b"hud"),
+            ("overrides/config/coords_hud-common.toml", b"cfg"),
+        ];
+        let path = write_pack(dir.path(), PACK, files);
+        let home = dir.path().join("home");
+        for (one, total) in [(4, 11), (5, 10)] {
+            assert!(Modpack::extract_overrides_with_limits(&path, &home, one, total).is_err());
+            for (name, _) in files {
+                assert!(!home.join(name.strip_prefix(OVERRIDES).unwrap()).exists());
+            }
+        }
+        Modpack::extract_overrides_with_limits(&path, &home, 5, 11).unwrap();
+        for (name, bytes) in files {
+            assert_eq!(
+                std::fs::read(home.join(name.strip_prefix(OVERRIDES).unwrap())).unwrap(),
+                *bytes
+            );
+        }
+    }
+
+    #[test]
+    fn config_paths_are_portable_and_owned_by_a_listed_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = PACK.replace("coords_hud", "coords");
+        let valid = write_pack(
+            dir.path(),
+            &manifest,
+            &[
+                ("overrides/config/coords/a", b"1"),
+                ("overrides/config/coords.toml", b"2"),
+                ("overrides/config/coords-common.toml", b"3"),
+            ],
+        );
+        Modpack::read(&valid).unwrap();
+        for name in [
+            "coords_hud/a",
+            "coords_hud.toml",
+            "coords_hud-common.toml",
+            "coords.toml/a",
+            "coords-common/a",
+            "coords",
+            "Coords/a",
+            "COORDS.toml",
+            "coords/../a",
+            "coords//a",
+            "coords/.a",
+            "coords/a/.hidden/b",
+            "coords/./a",
+            "/coords/a",
+            "C:/coords/a",
+            r"coords/a\b",
+            "coords/CON.json",
+            "coords/NUL .txt",
+            "coords/lPt1",
+            "coords/a.",
+            "coords/a ",
+            "coords/a:b",
+        ] {
+            let path = write_pack(
+                dir.path(),
+                &manifest,
+                &[(&format!("overrides/config/{name}"), b"x")],
+            );
+            assert!(Modpack::read(&path).is_err(), "{name}");
+        }
+        let path = write_pack(
+            dir.path(),
+            &manifest,
+            &[
+                ("overrides/config/coords/a", b"1"),
+                ("overrides/config/coords/A", b"2"),
+            ],
+        );
+        assert!(Modpack::read(&path).is_err());
+    }
+
+    #[test]
+    fn config_files_cannot_also_be_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = ("overrides/config/coords_hud/quests/start.json", &b"x"[..]);
+        let sibling = ("overrides/config/coords_hud/quests.json", &b"x"[..]);
+        let parent = ("overrides/config/coords_hud/quests", &b"x"[..]);
+        let alias = ("overrides/config/coords_hud/Quests", &b"x"[..]);
+        let mixed = ("overrides/config/coords_hud/Quests/end.json", &b"x"[..]);
+        Modpack::read(&write_pack(dir.path(), PACK, &[child, sibling])).unwrap();
+        for files in [[parent, child], [child, alias], [child, mixed]] {
+            assert!(Modpack::read(&write_pack(dir.path(), PACK, &files)).is_err());
+        }
+    }
+
+    #[test]
+    fn config_quota_counts_shared_directories_and_standalone_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<_> = (0..4094)
+            .map(|i| format!("overrides/config/coords_hud/quests/{i}"))
+            .collect();
+        let mut files: Vec<_> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        Modpack::read(&write_pack(dir.path(), PACK, &files)).unwrap();
+        files.push(("overrides/config/coords_hud.json", b""));
+        assert!(Modpack::read(&write_pack(dir.path(), PACK, &files)).is_err());
+    }
+
+    #[test]
+    fn config_byte_limits_apply_per_file_and_per_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = vec![0; (4 << 20) + 1];
+        let names: Vec<_> = (0..8)
+            .map(|i| format!("overrides/config/coords_hud/{i}"))
+            .collect();
+        let mut files: Vec<_> = names
+            .iter()
+            .map(|n| (n.as_str(), &bytes[..4 << 20]))
+            .collect();
+        Modpack::read(&write_pack(dir.path(), PACK, &files)).unwrap();
+        files.push(("overrides/config/coords_hud.json", b"x"));
+        assert!(Modpack::read(&write_pack(dir.path(), PACK, &files)).is_err());
+        assert!(
+            Modpack::read(&write_pack(
+                dir.path(),
+                PACK,
+                &[("overrides/config/coords_hud.json", &bytes)]
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_config_links_in_the_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let regular = write_pack(
+            dir.path(),
+            PACK,
+            &[("overrides/config/coords_hud.json", b"x")],
+        );
+        Modpack::read(&regular).unwrap();
+        let path = dir.path().join("link.hpack");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(MANIFEST, options).unwrap();
+        zip.write_all(PACK.as_bytes()).unwrap();
+        zip.add_symlink(
+            "overrides/config/coords_hud.json",
+            "../options.txt",
+            options,
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        assert!(Modpack::read(&path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extraction_refuses_linked_config_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_pack(
+            dir.path(),
+            PACK,
+            &[("overrides/config/coords_hud/a/b", b"x")],
+        );
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        Modpack::extract_overrides(&path, &dir.path().join("regular")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), home.join("config/coords_hud")).unwrap();
+        assert!(Modpack::extract_overrides(&path, &home).is_err());
+        assert!(!dir.path().join("a").exists());
     }
 
     /// A file already where an override goes isn't written over, and the

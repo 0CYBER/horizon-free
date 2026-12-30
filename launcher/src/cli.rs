@@ -2430,10 +2430,19 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
             }
             if p.kind == Kind::Modpack && p.source == SourceId::Horizon {
                 let pack = horizon::pack::install(&p.id, &line)?;
+                let notice = pack
+                    .skipped_configs
+                    .then(|| tr("Kept existing mod configs. Only missing configs are installed."));
                 if as_json {
-                    json(
-                        serde_json::json!({"pack": pack.id, "version": pack.version, "mods": pack.mods, "home": horizon::pack::home(&pack.work)}),
-                    );
+                    let mut result = serde_json::json!({
+                        "pack": pack.id, "version": pack.version, "mods": pack.mods,
+                        "home": horizon::pack::home(&pack.work),
+                    });
+                    if let Some(message) = notice {
+                        result["skipped_configs"] = true.into();
+                        result["notice"] = message.into();
+                    }
+                    json(result);
                 } else {
                     println!(
                         "{} {} is installed as its own profile, with {}.",
@@ -2441,6 +2450,9 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                         pack.version,
                         pack.mods.join(", ")
                     );
+                    if let Some(message) = notice {
+                        println!("{message}");
+                    }
                     if !pack.held_off.is_empty() {
                         println!(
                             "{}",
