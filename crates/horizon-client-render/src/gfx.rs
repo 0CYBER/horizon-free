@@ -992,6 +992,7 @@ mod wgsl_prefix;
 mod world_features;
 mod world_handover;
 mod world_oit;
+mod world_passes;
 mod world_post;
 pub mod world_primitives;
 mod world_views;
@@ -11733,11 +11734,6 @@ impl Renderer {
             && !pack_draws_terrain
             && self.world_primitives.pipelines.wants_scene_depth();
         let keep_depth = keep_depth || material.is_some() || msaa_on || scene_depth;
-        let pack_frame = |pass: &mut wgpu::RenderPass<'_>| {
-            if let Some(m) = material {
-                m.bind(pass);
-            }
-        };
         // A pack's solid terrain that calls `set_surface` also writes the surface target, in
         // passes of its own between the sky and everything else.
         let surface = material
@@ -11878,6 +11874,16 @@ impl Renderer {
                 }
             }
             let world_pixels = pixel_count(world_depth);
+            let world_passes = world_passes::Passes {
+                group: &self.group,
+                world_view,
+                world_depth,
+                world_pixels,
+                keep_depth,
+                material,
+                surface,
+                albedo,
+            };
             let first_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Horizon world"),
                 timestamp_writes: self.own_timing.as_mut().and_then(|t| t.writes("World")),
@@ -11909,8 +11915,7 @@ impl Renderer {
                 world_pixels,
                 "before translucent",
             );
-            pass.set_bind_group(0, &self.group, &[]);
-            pack_frame(&mut pass);
+            world_passes.bind(&mut pass);
             if draw_sky {
                 pass.stage(self.own_timing.as_mut(), "sky");
                 let native_sky = !frame.title
@@ -11932,7 +11937,7 @@ impl Renderer {
                 if native_sky {
                     // The sky binds the frame's own group; a material stage that traces draws
                     // with the scene's.
-                    pack_frame(&mut pass);
+                    world_passes.bind_material(&mut pass);
                 }
                 if !frame.title
                     && frame.skybox
@@ -12037,42 +12042,9 @@ impl Renderer {
             if after_sky {
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 0);
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                world_passes.bind(&mut pass);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
-            let terrain_pass = |encoder: &mut wgpu::CommandEncoder,
-                                surface: &wgpu::TextureView,
-                                albedo: Option<&wgpu::TextureView>,
-                                clear_surface: bool,
-                                clear_albedo: bool,
-                                timing: Option<&mut pack_timing::PassTiming>,
-                                name: &'static str| {
-                // Its lifetime forgotten: a closure cannot tie it to `encoder`'s.
-                let writes = timing.and_then(|t| t.writes(name));
-                let mut pass = surface_pass(
-                    encoder,
-                    world_view,
-                    surface,
-                    albedo,
-                    world_depth,
-                    clear_surface,
-                    clear_albedo,
-                    writes,
-                )
-                .forget_lifetime();
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
-                pack_timing::CountedPass::plain(pass)
-            };
-            // The occlusion test's pipeline draws into the world's colour alone.
-            let plain_pass = |encoder: &mut wgpu::CommandEncoder| {
-                let mut pass = after_culling_pass(encoder, world_view, world_depth, true, None)
-                    .forget_lifetime();
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
-                pack_timing::CountedPass::plain(pass)
-            };
             if let Some(msaa) = msaa {
                 drop(pass);
                 // With the sky blocked or absent, a clear may be all the world pass did.
@@ -12084,16 +12056,13 @@ impl Renderer {
                 } else {
                     msaa::Background::Clear(clear)
                 };
-                let mut multisampled = msaa
-                    .begin(
-                        &self.device,
-                        &mut encoder,
-                        background,
-                        self.own_timing.as_mut(),
-                    )
-                    .forget_lifetime();
-                multisampled.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut multisampled);
+                let mut multisampled = msaa.begin(
+                    &self.device,
+                    &mut encoder,
+                    background,
+                    self.own_timing.as_mut(),
+                );
+                world_passes.bind(&mut multisampled);
                 pass = pack_timing::counted(
                     self.own_timing.as_mut(),
                     multisampled,
@@ -12102,7 +12071,7 @@ impl Renderer {
                 );
             } else if let Some(surface) = &surface {
                 drop(pass);
-                pass = terrain_pass(
+                pass = world_passes.terrain_pass(
                     &mut encoder,
                     surface,
                     albedo,
@@ -12165,7 +12134,7 @@ impl Renderer {
                     } else if let Some(cull) = cull {
                         if cull.early() {
                             // The test's pipeline draws into the world's colour.
-                            let mut test = plain_pass(&mut encoder);
+                            let mut test = world_passes.plain_pass(&mut encoder);
                             cull.test(&mut test);
                         }
                         cull.test_pass(&mut encoder, self.own_timing.as_mut());
@@ -12199,17 +12168,11 @@ impl Renderer {
                             self.own_timing.as_mut(),
                         );
                     }
-                    pass = world_pass_after_culling(
+                    pass = world_passes.resume(
                         &mut encoder,
-                        world_view,
-                        world_depth,
-                        keep_depth,
                         self.own_timing.as_mut(),
                         "World after visibility buffer",
-                        world_pixels,
                     );
-                    pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 Some(flat) if mesh_frame => {
@@ -12217,7 +12180,7 @@ impl Renderer {
                     let pack_mesh = material.and_then(|m| m.mesh);
                     pass.stage(self.own_timing.as_mut(), "solid terrain");
                     if let Some(pack_mesh) = pack_mesh {
-                        pack_frame(&mut pass);
+                        world_passes.bind_material(&mut pass);
                         mesh_terrain.draw_pack_solid(&mut pass, flat, pack_mesh);
                     } else {
                         mesh_terrain.draw_solid(&mut pass, flat, hdr);
@@ -12233,28 +12196,7 @@ impl Renderer {
                                 self.own_timing.as_mut(),
                             );
                         }
-                        pass = match &surface {
-                            Some(surface) => terrain_pass(
-                                &mut encoder,
-                                surface,
-                                albedo,
-                                false,
-                                false,
-                                self.own_timing.as_mut(),
-                                "World after culling",
-                            ),
-                            None => world_pass_after_culling(
-                                &mut encoder,
-                                world_view,
-                                world_depth,
-                                keep_depth,
-                                self.own_timing.as_mut(),
-                                "World after culling",
-                                world_pixels,
-                            ),
-                        };
-                        pass.set_bind_group(0, &self.group, &[]);
-                        pack_frame(&mut pass);
+                        pass = world_passes.after_culling(&mut encoder, self.own_timing.as_mut());
                         pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                         if let Some(pack_mesh) = pack_mesh {
                             mesh_terrain.draw_pack_solid(&mut pass, flat, pack_mesh);
@@ -12362,7 +12304,7 @@ impl Renderer {
                             if cull.early() {
                                 if surface.is_some() {
                                     drop(pass);
-                                    pass = plain_pass(&mut encoder);
+                                    pass = world_passes.plain_pass(&mut encoder);
                                 }
                                 pass.split(self.own_timing.as_mut(), "occlusion boxes");
                                 pass.stage(self.own_timing.as_mut(), "occlusion boxes");
@@ -12371,28 +12313,8 @@ impl Renderer {
                             drop(pass);
                             cull.test_pass(&mut encoder, self.own_timing.as_mut());
                             flat.flatten_phase2(&mut encoder, self.own_timing.as_mut());
-                            pass = match &surface {
-                                Some(surface) => terrain_pass(
-                                    &mut encoder,
-                                    surface,
-                                    albedo,
-                                    false,
-                                    false,
-                                    self.own_timing.as_mut(),
-                                    "World after culling",
-                                ),
-                                None => world_pass_after_culling(
-                                    &mut encoder,
-                                    world_view,
-                                    world_depth,
-                                    keep_depth,
-                                    self.own_timing.as_mut(),
-                                    "World after culling",
-                                    world_pixels,
-                                ),
-                            };
-                            pass.set_bind_group(0, &self.group, &[]);
-                            pack_frame(&mut pass);
+                            pass =
+                                world_passes.after_culling(&mut encoder, self.own_timing.as_mut());
                             pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                             for (pipeline, _, calls) in passes {
                                 pass.set_pipeline(pipeline);
@@ -12485,7 +12407,7 @@ impl Renderer {
                             if cull.early() {
                                 if surface.is_some() {
                                     drop(pass);
-                                    pass = plain_pass(&mut encoder);
+                                    pass = world_passes.plain_pass(&mut encoder);
                                 }
                                 pass.split(self.own_timing.as_mut(), "occlusion boxes");
                                 pass.stage(self.own_timing.as_mut(), "occlusion boxes");
@@ -12502,28 +12424,8 @@ impl Renderer {
                                     quads.test(&mut encoder, hiz, self.own_timing.as_mut());
                                 }
                             }
-                            pass = match &surface {
-                                Some(surface) => terrain_pass(
-                                    &mut encoder,
-                                    surface,
-                                    albedo,
-                                    false,
-                                    false,
-                                    self.own_timing.as_mut(),
-                                    "World after culling",
-                                ),
-                                None => world_pass_after_culling(
-                                    &mut encoder,
-                                    world_view,
-                                    world_depth,
-                                    keep_depth,
-                                    self.own_timing.as_mut(),
-                                    "World after culling",
-                                    world_pixels,
-                                ),
-                            };
-                            pass.set_bind_group(0, &self.group, &[]);
-                            pack_frame(&mut pass);
+                            pass =
+                                world_passes.after_culling(&mut encoder, self.own_timing.as_mut());
                             pass.set_index_buffer(
                                 self.indices.slice(..),
                                 wgpu::IndexFormat::Uint32,
@@ -12610,7 +12512,7 @@ impl Renderer {
                                 } else {
                                     if surface.is_some() {
                                         drop(pass);
-                                        pass = plain_pass(&mut encoder);
+                                        pass = world_passes.plain_pass(&mut encoder);
                                     }
                                     pass.split(self.own_timing.as_mut(), "occlusion boxes");
                                     pass.stage(self.own_timing.as_mut(), "occlusion boxes");
@@ -12618,28 +12520,8 @@ impl Renderer {
                                     drop(pass);
                                 }
                                 gpu.compact(&mut encoder, self.own_timing.as_mut());
-                                pass = match &surface {
-                                    Some(surface) => terrain_pass(
-                                        &mut encoder,
-                                        surface,
-                                        albedo,
-                                        false,
-                                        false,
-                                        self.own_timing.as_mut(),
-                                        "World after culling",
-                                    ),
-                                    None => world_pass_after_culling(
-                                        &mut encoder,
-                                        world_view,
-                                        world_depth,
-                                        keep_depth,
-                                        self.own_timing.as_mut(),
-                                        "World after culling",
-                                        world_pixels,
-                                    ),
-                                };
-                                pass.set_bind_group(0, &self.group, &[]);
-                                pack_frame(&mut pass);
+                                pass = world_passes
+                                    .after_culling(&mut encoder, self.own_timing.as_mut());
                                 pass.set_index_buffer(
                                     self.indices.slice(..),
                                     wgpu::IndexFormat::Uint32,
@@ -12690,10 +12572,10 @@ impl Renderer {
                     sky,
                     self.own_timing.as_mut(),
                 );
-                pass = plain_pass(&mut encoder);
+                pass = world_passes.plain_pass(&mut encoder);
             } else if surface.is_some() {
                 drop(pass);
-                pass = plain_pass(&mut encoder);
+                pass = world_passes.plain_pass(&mut encoder);
             }
             if defer_sky {
                 pass.stage(self.own_timing.as_mut(), "sky");
@@ -12760,22 +12642,15 @@ impl Renderer {
                         &mut encoder,
                         world_depth.texture(),
                     );
-                    pass = world_pass_after_culling(
+                    pass = world_passes.resume(
                         &mut encoder,
-                        world_view,
-                        world_depth,
-                        keep_depth,
                         self.own_timing.as_mut(),
                         "World after scene depth",
-                        world_pixels,
                     );
-                    pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
                 }
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 1);
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                world_passes.bind(&mut pass);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // `[entity] surface`: the stage's entities write the surface target too, over the
@@ -12786,7 +12661,7 @@ impl Renderer {
             let prepared = !self.prepared_draws.is_empty();
             if let Some(target) = entity_surface {
                 drop(pass);
-                pass = terrain_pass(
+                pass = world_passes.terrain_pass(
                     &mut encoder,
                     target,
                     entity_albedo,
@@ -12847,7 +12722,7 @@ impl Renderer {
             }
             if entity_surface.is_some() && prepared {
                 drop(pass);
-                pass = plain_pass(&mut encoder);
+                pass = world_passes.plain_pass(&mut encoder);
             }
             let model_stage = entity_stage.filter(|e| !prepared || e.surface.is_none());
             pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -12900,13 +12775,13 @@ impl Renderer {
             }
             if entity_surface.is_some() && !prepared {
                 drop(pass);
-                pass = plain_pass(&mut encoder);
+                pass = world_passes.plain_pass(&mut encoder);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             if entity_stage.is_some() {
                 // The entity stage binds the frame's own group; a material stage that traces
                 // draws translucent terrain with the scene's.
-                pack_frame(&mut pass);
+                world_passes.bind_material(&mut pass);
             }
             // The methods borrow all of `self`, so take timing out for the calls.
             let mut own_timing = self.own_timing.take();
@@ -12921,7 +12796,7 @@ impl Renderer {
                 let target = model_stage.and_then(|e| e.surface);
                 if let Some(target) = target {
                     drop(pass);
-                    pass = terrain_pass(
+                    pass = world_passes.terrain_pass(
                         &mut encoder,
                         target,
                         entity_albedo,
@@ -12945,12 +12820,12 @@ impl Renderer {
                 pass.draw_indexed(0..oit_entity_quads * 6, (base_quads * 4) as i32, 0..1);
                 if target.is_some() {
                     drop(pass);
-                    pass = plain_pass(&mut encoder);
+                    pass = world_passes.plain_pass(&mut encoder);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 } else {
                     pass.set_bind_group(0, &self.group, &[]);
                     if model_stage.is_some() {
-                        pack_frame(&mut pass);
+                        world_passes.bind_material(&mut pass);
                     }
                 }
             }
@@ -12961,7 +12836,7 @@ impl Renderer {
                 &counts,
                 oit_on,
                 entity_stage,
-                &pack_frame,
+                &|pass| world_passes.bind_material(pass),
             );
             self.own_timing = own_timing;
             let additive_targets = entity_batch::AdditiveTargets {
@@ -13031,7 +12906,7 @@ impl Renderer {
                 // anything draws or not: a texel left from an earlier frame could match the
                 // depth.
                 pass = if let Some(target) = translucent_surface {
-                    terrain_pass(
+                    world_passes.terrain_pass(
                         &mut encoder,
                         target,
                         None,
@@ -13041,18 +12916,7 @@ impl Renderer {
                         "World, translucent terrain",
                     )
                 } else {
-                    let mut pass = world_pass_after_culling(
-                        &mut encoder,
-                        world_view,
-                        world_depth,
-                        keep_depth,
-                        self.own_timing.as_mut(),
-                        "World after copy",
-                        world_pixels,
-                    );
-                    pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
-                    pass
+                    world_passes.resume(&mut encoder, self.own_timing.as_mut(), "World after copy")
                 };
             }
             let (water_draws, water_base) = match self.cull.as_ref() {
@@ -13228,17 +13092,11 @@ impl Renderer {
             // What follows draws into the world's colour alone.
             if translucent_surface.is_some() {
                 drop(pass);
-                pass = world_pass_after_culling(
+                pass = world_passes.resume(
                     &mut encoder,
-                    world_view,
-                    world_depth,
-                    keep_depth,
                     self.own_timing.as_mut(),
                     "World after translucent",
-                    world_pixels,
                 );
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // RenderLevelStageEvent.AfterTranslucentBlocks: after translucent terrain, here or
@@ -13246,8 +13104,7 @@ impl Renderer {
             if pass_primitives && !pack_draws_water && !pack_draws_terrain {
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 2);
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                world_passes.bind(&mut pass);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             let mut own_timing = self.own_timing.take();
@@ -13258,7 +13115,7 @@ impl Renderer {
                 &counts,
                 oit_on,
                 entity_stage,
-                &pack_frame,
+                &|pass| world_passes.bind_material(pass),
                 has_additive(true).then_some(&additive_targets),
                 oit_world_text,
                 outline_edges,
@@ -13303,8 +13160,7 @@ impl Renderer {
                         partial_tick: input.partial_tick,
                         color: input.color,
                     });
-                    pass.set_bind_group(0, &self.group, &[]);
-                    pack_frame(&mut pass);
+                    world_passes.bind(&mut pass);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     // A mod can leave its own viewport or scissor set: put the pass's full
                     // ones back for the draws after it.
@@ -13354,8 +13210,7 @@ impl Renderer {
             if pass_primitives && !pack_draws_weather && !oit_on {
                 self.world_primitives
                     .draw_through(&mut pass, &mut primitive_stage, 3);
-                pass.set_bind_group(0, &self.group, &[]);
-                pack_frame(&mut pass);
+                world_passes.bind(&mut pass);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
             // LevelRenderer: the world border after translucent terrain and weather.
