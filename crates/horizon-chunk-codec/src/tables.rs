@@ -129,12 +129,20 @@ impl BlockMap {
             if prop_count > (reader.0.len() / 2).min(MAX_BLOCK_PROPERTIES - properties.len()) {
                 return Err(invalid("block registry map property count out of bounds"));
             }
+            let mut last_key: Option<&str> = None;
             for _ in 0..prop_count {
                 let key = reader.varint()?;
                 let value = reader.varint()?;
                 if key as usize >= strings.len() || value as usize >= strings.len() {
                     return Err(invalid("block registry map property index out of bounds"));
                 }
+                // Saved sorted by key, so a key that doesn't come after the last is repeated
+                // or was never written by Horizon.
+                let name: &str = &strings[key as usize];
+                if last_key.is_some_and(|last| last >= name) {
+                    return Err(invalid("block registry map property keys out of order"));
+                }
+                last_key = Some(name);
                 properties.push((key, value));
             }
         }
@@ -756,6 +764,32 @@ mod tests {
         rows.resize(2 + 2 * count, 0);
         let states = map(BLOCK_MAP_MAGIC, &[count as u32, 1], &rows);
         refused(BlockMap::decode(&states).map(drop), "state count");
+    }
+
+    #[test]
+    fn a_state_with_repeated_or_unsorted_properties_is_refused() {
+        // Two strings, "a" and "b", and one state named "a" with these (key, value) pairs.
+        let map = |pairs: &[(u32, u32)]| {
+            let mut body = Vec::new();
+            put_varint(&mut body, 1);
+            put_varint(&mut body, 2);
+            body.extend_from_slice(b"\x01a\x01b");
+            put_varint(&mut body, 0);
+            put_varint(&mut body, pairs.len() as u32);
+            for &(key, value) in pairs {
+                put_varint(&mut body, key);
+                put_varint(&mut body, value);
+            }
+            BlockMap::decode(&wrap_map(BLOCK_MAP_MAGIC, xxh3_64(&body), &body))
+        };
+        assert_eq!(
+            map(&[(0, 1), (1, 0)]).unwrap().describe_state(0),
+            "a[a=b,b=a]"
+        );
+        for pairs in [&[(0, 0), (0, 1)][..], &[(1, 0), (0, 0)]] {
+            let error = map(pairs).unwrap_err().to_string();
+            assert!(error.contains("out of order"), "{error}");
+        }
     }
 
     #[test]
