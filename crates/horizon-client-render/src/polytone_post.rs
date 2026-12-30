@@ -7,7 +7,7 @@ use crate::post_chain::{Extras, InternalTarget};
 use horizon_polytone::expr::Program;
 use serde_json::Value as Json;
 
-/// A `polytone/post_chains/<path>.json`.
+/// A `polytone/post_chains/<path>.json` or `polytone/post_shaders/<path>.json`.
 struct Chain {
     /// The `post_effect` chain it runs.
     effect: String,
@@ -65,7 +65,27 @@ impl PolyGlobals {
     }
 }
 
-/// Every `.json` under `assets/<namespace>/polytone/<kind>`, by its implicit id.
+fn is_ignored(json: &Json) -> bool {
+    json.get("polytone_ignore").and_then(Json::as_bool) == Some(true)
+}
+
+fn effect_id(json: &Json) -> Option<String> {
+    let raw = ["post_chain", "post_effect", "shader"]
+        .into_iter()
+        .find_map(|key| {
+            json.get(key)
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })?;
+    Some(if raw.contains(':') {
+        raw.to_owned()
+    } else {
+        format!("minecraft:{raw}")
+    })
+}
+
+/// Every non-ignored `.json` under `assets/<namespace>/polytone/<kind>`, by its implicit id.
 fn files(
     root: &horizon_assets::resource_source::ResourceSource,
     kind: &str,
@@ -80,6 +100,7 @@ fn files(
             .ok()
             .and_then(|s| serde_json::from_str::<Json>(&s).ok())
         {
+            Some(json) if is_ignored(&json) => {}
             Some(json) => out.push((id, json)),
             None => log::warn!("{relative}: invalid post configuration"),
         }
@@ -109,15 +130,17 @@ impl PolytonePost {
         root: &horizon_assets::resource_source::ResourceSource,
         configs: horizon_polytone::pack::Configs,
     ) -> Option<Self> {
-        let chains: Vec<Chain> = files(root, "post_chains")
+        let mut chain_files = std::collections::BTreeMap::new();
+        // `post_chains` wins on the same implicit id when a pack ships both paths.
+        for kind in ["post_shaders", "post_chains"] {
+            for (id, json) in files(root, kind) {
+                chain_files.insert(id, json);
+            }
+        }
+        let chains: Vec<Chain> = chain_files
             .into_iter()
             .filter_map(|(id, json)| {
-                let effect = json["post_chain"].as_str()?;
-                let effect = if effect.contains(':') {
-                    effect.to_owned()
-                } else {
-                    format!("minecraft:{effect}")
-                };
+                let effect = effect_id(&json)?;
                 let activation = json
                     .get("activation_condition")
                     .and_then(|c| compile(&id, c));
@@ -251,5 +274,128 @@ mod tests {
         frame.rain = 1.0;
         assert!(post.frame(&frame, &PolyGlobals::default()).0.is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    struct TempPack(std::path::PathBuf);
+
+    impl TempPack {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "horizon-polytone-post-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            Self(root)
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.0.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn read(&self) -> Option<PolytonePost> {
+            PolytonePost::read(
+                &horizon_assets::resource_source::ResourceSource::directory(self.0.clone()),
+                Default::default(),
+            )
+        }
+    }
+
+    impl Drop for TempPack {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn loads_from_post_shaders_without_post_chains() {
+        let pack = TempPack::new("post-shaders-only");
+        pack.write(
+            "assets/p/polytone/post_shaders/sub/glare.json",
+            r#"{"activation_condition": "g.rain() < 0.5", "post_chain": "p:glare",
+                "expression_uniforms": {"Weather": "1 - g.rain()"}}"#,
+        );
+        let post = pack.read().expect("post_shaders chain should load");
+        let mut frame = Frame {
+            rain: 0.25,
+            ..Frame::default()
+        };
+        let (effects, extras) = post.frame(&frame, &PolyGlobals::default());
+        assert_eq!(effects, ["p:glare"]);
+        assert_eq!(
+            f32::from_le_bytes(extras.blocks["Weather"][..4].try_into().unwrap()),
+            0.875
+        );
+        frame.rain = 1.0;
+        assert!(post.frame(&frame, &PolyGlobals::default()).0.is_empty());
+    }
+
+    #[test]
+    fn merges_post_chains_and_post_shaders_with_post_chains_precedence() {
+        let pack = TempPack::new("both-paths");
+        pack.write(
+            "assets/p/polytone/post_chains/shared.json",
+            r#"{"post_chain": "p:from_chains"}"#,
+        );
+        pack.write(
+            "assets/p/polytone/post_shaders/shared.json",
+            r#"{"post_chain": "p:from_shaders"}"#,
+        );
+        pack.write(
+            "assets/p/polytone/post_shaders/extra.json",
+            r#"{"post_effect": "p:extra_effect"}"#,
+        );
+        pack.write(
+            "assets/p/polytone/post_shaders/shader_key.json",
+            r#"{"shader": "invert"}"#,
+        );
+        let post = pack.read().expect("merged chains should load");
+        let (effects, _) = post.frame(&Frame::default(), &PolyGlobals::default());
+        assert_eq!(
+            effects,
+            ["p:extra_effect", "minecraft:invert", "p:from_chains"]
+        );
+    }
+
+    #[test]
+    fn respects_polytone_ignore_and_default_minecraft_namespace() {
+        let ignored_only = TempPack::new("ignored-only");
+        ignored_only.write(
+            "assets/p/polytone/post_chains/a.json",
+            r#"{"polytone_ignore": true, "post_chain": "creeper"}"#,
+        );
+        ignored_only.write(
+            "assets/p/polytone/post_shaders/b.json",
+            r#"{"polytone_ignore": true, "post_chain": "invert"}"#,
+        );
+        assert!(ignored_only.read().is_none());
+
+        let mixed = TempPack::new("ignore-and-ns");
+        mixed.write(
+            "assets/p/polytone/post_shaders/ignored.json",
+            r#"{"polytone_ignore": true, "post_chain": "creeper"}"#,
+        );
+        mixed.write(
+            "assets/p/polytone/post_chains/ignored_chain.json",
+            r#"{"polytone_ignore": true, "post_chain": "spider"}"#,
+        );
+        mixed.write(
+            "assets/p/polytone/post_shaders/active.json",
+            r#"{"polytone_ignore": false, "post_chain": "blur"}"#,
+        );
+        mixed.write(
+            "assets/p/polytone/post_targets/ignored_target.json",
+            r#"{"polytone_ignore": true, "width": 1, "height": 1}"#,
+        );
+        mixed.write(
+            "assets/p/polytone/post_targets/kept_target.json",
+            r#"{"width": 2, "height": 2}"#,
+        );
+        let post = mixed.read().expect("non-ignored chain should load");
+        let (effects, extras) = post.frame(&Frame::default(), &PolyGlobals::default());
+        assert_eq!(effects, ["minecraft:blur"]);
+        assert!(!extras.targets.contains_key("p:ignored_target"));
+        assert!(extras.targets.contains_key("p:kept_target"));
     }
 }

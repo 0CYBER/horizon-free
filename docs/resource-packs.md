@@ -177,7 +177,7 @@ A pack's files live under `assets/<namespace>/polytone/` (one pack may use sever
 | `item_modifiers/**.json` (+ `_bar.png`) | Durability bar colours by damage. |
 | `overlay_modifiers/**.json` | Screen (GUI) sprites moved, resized, recoloured, re-UV'd or replaced, with overlays. |
 | `creative_tab_modifiers/**.json` | A creative tab's icon and name, and the items it drops or gains. |
-| `post_chains/**.json`, `post_targets/**.json` | Vanilla `post_effect` chains run while an `activation_condition` holds, with expression uniforms, `PolyGlobals`, and persistent targets of their own. |
+| `post_chains/**.json`, `post_shaders/**.json`, `post_targets/**.json` | Vanilla `post_effect` chains run while an `activation_condition` holds, with expression uniforms, `PolyGlobals`, and persistent targets of their own. |
 
 Beyond that folder, a pack's `pack.mcmeta` overlay entries and `sounds.json` entries may carry a
 `polytone_condition`, and files may set `polytone_ignore`. Not every file kind honours it: fluid fog,
