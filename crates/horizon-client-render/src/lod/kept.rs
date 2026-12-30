@@ -20,8 +20,8 @@ pub(super) const KEPT_FOR: Duration = Duration::from_secs(600);
 /// is kept; a far tile is some 20 to 60 KB. The most kept at any far distance.
 pub(super) const KEPT_BYTES: usize = 512 << 20;
 
-/// Scales the maximum far-tile retention budget to system RAM so 4–8 GiB
-/// machines avoid OOM/swap pressure while >16 GiB machines keep 512 MiB.
+/// Scales the maximum far-tile retention budget to the RAM the game can use,
+/// including any process or control-group limit. Pressure can shrink it further.
 pub(super) fn kept_bytes_for_ram(ram_bytes: Option<u64>) -> usize {
     match ram_bytes {
         Some(b) if b <= (4u64 << 30) => 64 << 20,

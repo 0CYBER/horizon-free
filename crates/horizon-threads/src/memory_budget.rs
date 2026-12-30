@@ -114,6 +114,33 @@ pub fn tightest(readings: impl IntoIterator<Item = Reading>) -> Option<Reading> 
         .min_by(|a, b| a.free().total_cmp(&b.free()))
 }
 
+/// RAM in bytes for sizing a cache at creation. Even an empty control group can
+/// limit what the game can hold. [`pressure`] separately follows the smallest
+/// fraction free as the cache fills.
+pub fn cache_ram_bytes(installed: Option<u64>) -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    let budget = budget_mb();
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+    let budget = None;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let groups = cgroups();
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let groups = [];
+    cache_capacity(installed, budget, &groups)
+}
+
+fn cache_capacity(
+    installed: Option<u64>,
+    budget_mb: Option<u64>,
+    groups: &[Reading],
+) -> Option<u64> {
+    installed
+        .into_iter()
+        .chain(budget_mb.and_then(|mb| mb.checked_mul(1 << 20)))
+        .chain(groups.iter().map(|group| group.total))
+        .min()
+}
+
 /// `n` scaled by the current pressure, at least `min` (and at most `n`): the size of a cache that
 /// follows the pressure.
 pub fn scaled(n: usize, min: usize) -> usize {
@@ -219,7 +246,7 @@ fn read() -> Option<Reading> {
             available: (budget << 20).saturating_sub(used),
         });
     }
-    readings.extend(cgroup());
+    readings.extend(cgroups());
     tightest(readings)
 }
 
@@ -286,14 +313,15 @@ pub fn own_footprint(status: &str) -> u64 {
     (kib("RssAnon") + kib("RssShmem") + kib("VmSwap")) << 10
 }
 
-/// The control-group limit of this process, if any, and what is left of it: the tightest limit of
-/// the group and its parents.
+/// The memory limit and remaining memory of each bounded group from this process to the root.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn cgroup() -> Option<Reading> {
-    let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    let path = own.lines().find_map(|l| l.strip_prefix("0::"))?.trim();
+fn cgroups() -> Vec<Reading> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let Some(path) = own.lines().find_map(|l| l.strip_prefix("0::")) else {
+        return Vec::new();
+    };
     let mut dir = std::path::PathBuf::from("/sys/fs/cgroup");
-    dir.push(path.trim_start_matches('/'));
+    dir.push(path.trim().trim_start_matches('/'));
     let mut found = Vec::new();
     loop {
         if let Some(limit) = std::fs::read_to_string(dir.join("memory.max"))
@@ -315,7 +343,7 @@ fn cgroup() -> Option<Reading> {
             break;
         }
     }
-    tightest(found)
+    found
 }
 
 /// The anonymous and shared memory of a cgroup's `memory.stat`, in bytes.
@@ -384,6 +412,28 @@ mod tests {
         let group = reading(5);
         assert_eq!(tightest([machine, group]), Some(group));
         assert_eq!(tightest([]), None);
+    }
+
+    #[test]
+    fn cache_size_follows_the_smallest_limit_even_when_a_parent_has_less_headroom() {
+        let child = Reading {
+            total: 4 << 30,
+            available: 3 << 30,
+        };
+        let parent = Reading {
+            total: 16 << 30,
+            available: 1 << 30,
+        };
+        let groups = [child, parent];
+        let machine = Some(64 << 30);
+        assert_eq!(tightest(groups), Some(parent));
+        assert_eq!(cache_capacity(machine, None, &groups), Some(4 << 30));
+        assert_eq!(cache_capacity(machine, Some(2048), &groups), Some(2 << 30));
+        assert_eq!(
+            cache_capacity(Some(1 << 30), Some(2048), &groups),
+            Some(1 << 30)
+        );
+        assert_eq!(cache_capacity(None, None, &[]), None);
     }
 
     #[test]

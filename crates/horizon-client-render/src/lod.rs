@@ -3866,6 +3866,7 @@ impl Lod {
             );
         }
 
+        let ram = horizon_threads::memory_budget::cache_ram_bytes(horizon_system::ram_bytes());
         Self {
             shared,
             source: source_for_status,
@@ -3930,10 +3931,7 @@ impl Lod {
             saved: Saved::default(),
             reduced: Reduced::default(),
             saved_order: VecDeque::new(),
-            kept: kept::KeptTiles::new(
-                kept::KEPT_FOR,
-                kept::kept_bytes_for_ram(horizon_system::ram_bytes()),
-            ),
+            kept: kept::KeptTiles::new(kept::KEPT_FOR, kept::kept_bytes_for_ram(ram)),
             returning: Vec::new(),
             returned_at: std::time::Instant::now(),
             keeps_observed,
