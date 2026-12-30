@@ -1,5 +1,28 @@
 use super::*;
 
+impl GuestPlay {
+    /// These clocks advance together after the guest finishes using items.
+    fn tick_item_cooldowns(&mut self) -> Vec<std::sync::Arc<str>> {
+        self.shield_cooldown = self.shield_cooldown.saturating_sub(1);
+        self.cooldowns.tick()
+    }
+
+    /// `Player.tick` samples the item and its brokenness together for the
+    /// next turn's attack speed. Only a change of item resets the charge.
+    fn tick_attack_hand(&mut self, stack: Option<&ItemStack>, resources: &crate::game::Resources) {
+        let item = stack.map(|s| &s.item);
+        let broken = stack.is_some_and(|s| {
+            let fallback = resources.items().get(&s.item).map_or(0, |i| i.max_damage);
+            crate::game::enchant_effects::stack_is_broken(s, fallback)
+        });
+        if self.attack_item.as_ref() != item {
+            self.attack_ticks = 0;
+            self.attack_item = item.cloned();
+        }
+        self.attack_item_broken = broken;
+    }
+}
+
 impl Game<'_> {
     /// Per tick, for every guest: dig, use items, pick up drops, die.
     pub(in crate::game) fn tick_guests(&mut self) {
@@ -352,10 +375,9 @@ impl Game<'_> {
                 return;
             };
             let play = host.play.entry(conn).or_default();
-            play.shield_cooldown = play.shield_cooldown.saturating_sub(1);
             // ServerItemCooldowns.onCooldownEnded: a finished entry is told to
             // the guest (a duration of 0 removes it).
-            for group in play.cooldowns.tick() {
+            for group in play.tick_item_cooldowns() {
                 host.hub.send_to(
                     conn,
                     &C::Cooldown(play::Cooldown {
@@ -364,37 +386,12 @@ impl Game<'_> {
                     }),
                 );
             }
-            // Player.tick: a different main-hand item resets the attack
-            // strength, and detectEquipmentUpdates gives the guest its modifiers.
             let g = &host.hub.guests[gi];
-            let held = crate::game::held_items::held_attack_item(&g.inventory, g.selected);
-            // The last-tick stack's broken-ness, snapshotted with it: a swap
-            // since this tick must not gate the last-tick item's speed (see
-            // `guest_attack_speed`).
-            let held_broken = g
-                .inventory
-                .get(g.selected)
-                .and_then(Option::as_ref)
-                .is_some_and(|stack| {
-                    let fallback = self
-                        .res
-                        .items()
-                        .get(&stack.item)
-                        .map_or(0, |i| i.max_damage);
-                    crate::game::enchant_effects::stack_is_broken(stack, fallback)
-                });
-            let play = host.play.entry(conn).or_default();
-            if play.attack_item.as_ref() != held {
-                play.attack_ticks = 0;
-                play.attack_item = held.cloned();
-            }
-            play.attack_item_broken = held_broken;
+            let held = g.inventory.get(g.selected).and_then(Option::as_ref);
+            play.tick_attack_hand(held, &self.res);
             // ServerPlayer.doTick's updateScoreForCriteria record, taken before the guest's turns:
             // the tail of the tick below may run in the first of them.
-            let Some(host) = self.lan.as_mut() else {
-                return;
-            };
-            let recorded = std::mem::take(&mut host.play.entry(conn).or_default().score_recorded);
+            let recorded = std::mem::take(&mut play.score_recorded);
             super::guest_body::MERGED_TAIL.set(Some(super::guest_body::MergedTail {
                 recorded,
                 ran: false,

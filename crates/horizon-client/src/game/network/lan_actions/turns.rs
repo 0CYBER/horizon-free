@@ -45,6 +45,32 @@ fn an_unknown_guest_dimension_cannot_redirect_a_write_to_the_overworld() {
     assert_eq!(guest_dimension("test:removed_guest_level".into()), None);
 }
 
+impl GuestPlay {
+    /// Exchange the actions that follow a player through a turn in either direction.
+    /// The window's queued clicks and crosshair stay with the local client.
+    fn exchange_actions(&mut self, game: &mut Game<'_>) {
+        use std::mem::swap;
+
+        swap(&mut self.mining, &mut game.mining);
+        swap(&mut self.destroy_delay, &mut game.destroy_delay);
+        swap(&mut self.using, &mut game.using);
+        swap(&mut self.use_duration, &mut game.use_duration);
+        swap(&mut self.use_start, &mut game.use_start);
+        swap(&mut self.use_delay, &mut game.use_delay);
+        swap(&mut self.shield_cooldown, &mut game.shield_cooldown);
+        swap(&mut self.cooldowns, &mut game.cooldowns);
+        swap(&mut self.xp_delay, &mut game.xp_delay);
+        swap(&mut self.attack_ticks, &mut game.attack_ticks);
+        swap(&mut self.hand_strength, &mut game.hand_strength);
+        swap(&mut self.attack_item, &mut game.attack_item);
+        swap(&mut self.attack_item_broken, &mut game.attack_item_broken);
+        swap(&mut self.swing, &mut game.swing);
+        swap(&mut self.mount, &mut game.mount);
+        // `Entity.portalCooldown` and `portalProcess` are the player's own.
+        swap(&mut self.portal, &mut game.portals.player);
+    }
+}
+
 impl Game<'_> {
     /// Put the guest's level in place *before* borrowing their body. The outer player still
     /// belongs to `back`, including their open ender chest, even in a nested guest turn.
@@ -466,38 +492,36 @@ impl Game<'_> {
         let craft_grid =
             std::mem::replace(&mut self.craft_grid, std::mem::take(&mut play.craft_grid));
         let container = self.container.take();
-        let mining = std::mem::replace(&mut self.mining, play.mining.take());
-        let destroy_delay = std::mem::replace(&mut self.destroy_delay, play.destroy_delay);
-        let using = std::mem::replace(&mut self.using, play.using.take());
-        let use_duration = std::mem::replace(&mut self.use_duration, play.use_duration);
-        let use_start = std::mem::replace(&mut self.use_start, std::mem::take(&mut play.use_start));
-        let use_delay = std::mem::replace(&mut self.use_delay, play.use_delay);
-        let shield_cooldown = std::mem::replace(&mut self.shield_cooldown, play.shield_cooldown);
-        let cooldowns = std::mem::replace(&mut self.cooldowns, std::mem::take(&mut play.cooldowns));
-        let xp_delay = std::mem::replace(&mut self.xp_delay, play.xp_delay);
-        let attack_ticks = std::mem::replace(&mut self.attack_ticks, play.attack_ticks);
-        let hand_strength = std::mem::replace(
-            &mut self.hand_strength,
-            std::mem::take(&mut play.hand_strength),
-        );
-        let attack_item = std::mem::replace(&mut self.attack_item, play.attack_item.take());
+        let vehicle = g.vehicle;
+        play.exchange_actions(self);
+        // Keep the suspended turn in the guard's action fields. The guest's
+        // scalar snapshots stay in `play` until the turn is written back.
+        let mining = play.mining.take();
+        let destroy_delay = std::mem::replace(&mut play.destroy_delay, self.destroy_delay);
+        let using = play.using.take();
+        let use_duration = std::mem::replace(&mut play.use_duration, self.use_duration);
+        let use_start = std::mem::take(&mut play.use_start);
+        let use_delay = std::mem::replace(&mut play.use_delay, self.use_delay);
+        let shield_cooldown = std::mem::replace(&mut play.shield_cooldown, self.shield_cooldown);
+        let cooldowns = std::mem::take(&mut play.cooldowns);
+        let xp_delay = std::mem::replace(&mut play.xp_delay, self.xp_delay);
+        let attack_ticks = std::mem::replace(&mut play.attack_ticks, self.attack_ticks);
+        let hand_strength = std::mem::take(&mut play.hand_strength);
+        let attack_item = play.attack_item.take();
         let attack_item_broken =
-            std::mem::replace(&mut self.attack_item_broken, play.attack_item_broken);
-        let swing = std::mem::replace(&mut self.swing, play.swing);
-        std::mem::swap(&mut self.mount, &mut play.mount);
-        // `Entity.portalCooldown` and `portalProcess` are the player's own.
-        std::mem::swap(&mut self.portals.player, &mut play.portal);
+            std::mem::replace(&mut play.attack_item_broken, self.attack_item_broken);
+        let swing = std::mem::replace(&mut play.swing, self.swing);
         let (left, right) = (self.left, self.right);
         self.left = play.digging.is_some();
-        self.right = play.using.is_some() || self.using.is_some();
+        self.right = self.using.is_some();
         // The guest's vehicle (Entity.vehicle) for its turn.
-        let riding = std::mem::replace(&mut self.riding, g.vehicle);
+        let riding = std::mem::replace(&mut self.riding, vehicle);
         self.lan_outer_ridings.push(riding);
         // `Entity.isPassenger()` for that turn, from the same vehicle: the
         // guest's body keeps no swim (`Entity.updateSwimming` needs it false).
         // Taken from `g.vehicle` each turn, so boarding and getting out land.
         if let Some(p) = self.player.as_mut() {
-            p.is_passenger = g.vehicle.is_some();
+            p.is_passenger = vehicle.is_some();
         }
         // Entity.collide: the guest's body collides with the level's world
         // border too, as it is this turn (it moves with /worldborder).
@@ -685,7 +709,6 @@ impl Game<'_> {
             mining,
             destroy_delay,
             using,
-
             use_duration,
             use_start,
             use_delay,
@@ -847,7 +870,6 @@ impl Game<'_> {
             mining,
             destroy_delay,
             using,
-
             use_duration,
             use_start,
             use_delay,
@@ -1059,23 +1081,24 @@ impl Game<'_> {
         let guest_vehicle = std::mem::replace(&mut self.riding, riding);
         self.left = left;
         self.right = right;
-        play.mining = std::mem::replace(&mut self.mining, mining);
-        play.destroy_delay = std::mem::replace(&mut self.destroy_delay, destroy_delay);
-        play.using = std::mem::replace(&mut self.using, using);
-        play.use_duration = std::mem::replace(&mut self.use_duration, use_duration);
-        play.use_start = std::mem::replace(&mut self.use_start, use_start);
-        play.use_delay = std::mem::replace(&mut self.use_delay, use_delay);
-        play.shield_cooldown = std::mem::replace(&mut self.shield_cooldown, shield_cooldown);
-        play.cooldowns = std::mem::replace(&mut self.cooldowns, cooldowns);
-        play.xp_delay = std::mem::replace(&mut self.xp_delay, xp_delay);
-        play.attack_ticks = std::mem::replace(&mut self.attack_ticks, attack_ticks);
-        play.hand_strength = std::mem::replace(&mut self.hand_strength, hand_strength);
-        play.attack_item = std::mem::replace(&mut self.attack_item, attack_item);
-        play.attack_item_broken =
-            std::mem::replace(&mut self.attack_item_broken, attack_item_broken);
-        play.swing = std::mem::replace(&mut self.swing, swing);
-        std::mem::swap(&mut self.mount, &mut play.mount);
-        std::mem::swap(&mut self.portals.player, &mut play.portal);
+        play = GuestPlay {
+            mining,
+            destroy_delay,
+            using,
+            use_duration,
+            use_start,
+            use_delay,
+            shield_cooldown,
+            cooldowns,
+            xp_delay,
+            attack_ticks,
+            hand_strength,
+            attack_item,
+            attack_item_broken,
+            swing,
+            ..play
+        };
+        play.exchange_actions(self);
         self.container = container;
         self.screen = screen;
         // A sign the guest's placement opened (SignBlock.openTextEdit).
