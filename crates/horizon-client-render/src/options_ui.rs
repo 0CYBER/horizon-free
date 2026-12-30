@@ -11,6 +11,9 @@ use std::time::Instant;
 
 pub use crate::settings::Opt;
 
+/// `CommonLinks.SYMLINK_HELP`, shared by the world and pack symlink warnings.
+pub const SYMLINK_HELP: &str = "https://aka.ms/MinecraftSymLinks";
+
 #[path = "options_ui_widgets.rs"]
 mod widgets;
 use crate::{

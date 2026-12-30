@@ -2326,9 +2326,10 @@ impl Title {
             Ok(links) if links.is_empty() => {}
             Ok(_) => {
                 self.set_mode(Mode::Error {
-                    message: lang::get_or(
+                    message: translate(
                         "symlink_warning.message.world",
-                        "You are trying to open a world whose folder holds links to other files. That can be a risk to the rest of your files, so the world stays closed.",
+                        "You are trying to open a world whose folder holds links to other files. That can be a risk to the rest of your files, so the world stays closed. Learn more at %s.",
+                        &[&crate::options_ui::SYMLINK_HELP],
                     ),
                     return_to: Box::new(return_to.clone()),
                     alert: Some(Alert::Symlink),

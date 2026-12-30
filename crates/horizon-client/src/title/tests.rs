@@ -786,20 +786,22 @@ fn a_world_folder_holding_a_link_is_not_opened() {
         1
     );
     f.select();
-    assert_eq!(
-        f.click("Play Selected World"),
-        Action::None,
-        "the world opened"
+    let language = lang::Language::of(
+        "en_us",
+        [("symlink_warning.message.world".into(), "See %1$s".into())],
     );
+    let (action, _) = lang::scoped(language, || f.click("Play Selected World"));
+    assert_eq!(action, Action::None, "the world opened");
     assert!(
         matches!(
             &f.title.mode,
             Mode::Error {
                 alert: Some(Alert::Symlink),
+                message,
                 ..
-            }
+            } if message == "See https://aka.ms/MinecraftSymLinks"
         ),
-        "{:?} is not the symlink warning",
+        "{:?} is missing the symlink warning or its help address",
         f.title.mode
     );
     assert!(
