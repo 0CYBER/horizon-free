@@ -293,22 +293,35 @@ pub fn discovery_url() -> String {
 /// so requests to other hosts cannot stretch it.
 const POOL_LIFE: Duration = Duration::from_secs(60);
 
-/// The shared agent, so connections (and their TLS handshakes) are reused.
-pub(crate) fn agent() -> ureq::Agent {
-    static AGENT: Mutex<Option<(ureq::Agent, Instant)>> = Mutex::new(None);
-    let mut shared = AGENT.lock().unwrap();
-    if let Some((agent, made)) = shared.as_ref()
-        && made.elapsed() < POOL_LIFE
-    {
-        return agent.clone();
+/// An agent every request of one kind goes through, so connections (and their TLS handshakes)
+/// are reused. A new one takes its place each [`POOL_LIFE`].
+pub(crate) struct SharedAgent(Mutex<Option<(ureq::Agent, Instant)>>);
+impl SharedAgent {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(None))
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(15))
-        .max_idle_connections_per_host(8)
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
-        .build();
-    *shared = Some((agent.clone(), Instant::now()));
-    agent
+    /// The agent, made with `user_agent` and up to `idle` connections kept for each host.
+    pub(crate) fn get(&self, user_agent: &str, idle: usize) -> ureq::Agent {
+        let mut shared = self.0.lock().unwrap();
+        if let Some((agent, made)) = shared.as_ref()
+            && made.elapsed() < POOL_LIFE
+        {
+            return agent.clone();
+        }
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(15))
+            .max_idle_connections_per_host(idle)
+            .user_agent(user_agent)
+            .build();
+        *shared = Some((agent.clone(), Instant::now()));
+        agent
+    }
+}
+
+/// The account and session services' shared agent.
+pub(crate) fn agent() -> ureq::Agent {
+    static AGENT: SharedAgent = SharedAgent::new();
+    AGENT.get(&format!("Horizon/{}", horizon_core::release::VERSION), 8)
 }
 
 /// Held while [`warm_session`] opens the session service's connection, so the

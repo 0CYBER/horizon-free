@@ -2033,15 +2033,14 @@ impl SkinSlots {
 
 /// A GET over HTTP or HTTPS (textures.minecraft.net serves both; vanilla
 /// uses https): the body of a 2xx answer, 16 MiB at most, after redirects.
+/// Unlike vanilla's `downloadSkin`, which disconnects after each texture, this
+/// keeps its connections: a server's hundreds of skins come from one host,
+/// `Bounds::downloads` at a time.
 fn http_get(url: &str) -> Option<Vec<u8>> {
     use std::io::Read;
-    let response = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent("Java")
-        .build()
-        .get(url)
-        .call()
-        .ok()?;
+    static AGENT: crate::auth::SharedAgent = crate::auth::SharedAgent::new();
+    let agent = AGENT.get("Java", BOUNDS.downloads);
+    let response = agent.get(url).call().ok()?;
     let mut body = Vec::new();
     response
         .into_reader()
@@ -2847,6 +2846,34 @@ mod tests {
             Some(b"PNG!".to_vec())
         );
         assert_eq!(http_get(&format!("{base}/texture/missing")), None);
+    }
+
+    /// A connection of its own cost each texture a TCP and a TLS handshake.
+    #[test]
+    #[ignore = "daily"]
+    fn textures_share_a_connection() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            // The first connection alone is answered.
+            let mut stream = listener.accept().unwrap().0;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {}
+                let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{path}",
+                    path.len()
+                )
+                .unwrap();
+            }
+        });
+        for path in ["/texture/a", "/texture/b", "/texture/c"] {
+            assert_eq!(http_get(&format!("{base}{path}")), Some(path.into()));
+        }
     }
 
     use super::*;

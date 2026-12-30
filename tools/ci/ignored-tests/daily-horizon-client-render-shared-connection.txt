@@ -1,0 +1,2 @@
+# Three textures over one connection to a local server.
+horizon-client-render skins::tests::textures_share_a_connection lib daily network
