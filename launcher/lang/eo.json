@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo bezonas unu version de {crate} por ĉi tiuj modifaĵoj, sed neniu el la fiksitaj versioj plenumas ĉiujn postulojn ({requirements}). La aŭtoroj devas interkonsenti pri versio.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ne plenumas la postulojn de la modifaĵoj.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ne deklaras {crate} {version} kiel dependaĵon de {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Neniu instalita modifaĵo provizas la fiksitajn dependaĵojn de {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Neniu instalita modifaĵo provizas la fiksitajn dependaĵojn de {crate} {version}.",
+  "Requires {dep}: {why}": "Postulas {dep}: {why}",
+  "Not in Horizon's registry.": "Ne estas en la registro de Horizon.",
+  "This project isn't a mod.": "Ĉi tiu projekto ne estas modifaĵo.",
+  "No published file matches that requirement.": "Neniu publikigita dosiero plenumas tiun postulon.",
+  "This modpack doesn't include it.": "Ĉi tiu modifaĵaro ne inkluzivas ĝin.",
+  "Version {version} was already selected and doesn't match.": "La jam elektita versio {version} ne taŭgas.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versio {version} ne kongruas kun Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} bezonas {dep} {version}, sed {selected} jam estas elektita.",
+  "Taken down: {reason}": "Retirita: {reason}",
+  "Dependencies": "Dependaĵoj",
+  "Required": "Deviga",
+  "Optional": "Nedeviga",
+  "Required dependencies are installed automatically.": "Devigaj dependaĵoj instaliĝas aŭtomate.",
+  "Incompatible": "Nekongrua",
+  "Works with my build": "Funkcias kun mia versio",
+  "Couldn't load dependencies.": "Ne eblis ŝargi la dependaĵojn."
 }

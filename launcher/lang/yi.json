@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo דאַרף איין ווערסיע פֿון {crate} פֿאַר די דאָזיקע מאָדס, אָבער קיינער פֿון די פֿאַרשלאָסענע ווערסיעס דערפֿילט נישט אַלע פֿאָדערונגען ({requirements}). די מחברים מוזן זיך אײניקן אויף אַ ווערסיע.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} דערפֿילט נישט די פֿאָדערונגען פֿון די מאָדס.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: אין Cargo.lock שטייט נישט אַז {parent} ווענדט זיך אין {crate} {version}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "קיין אינסטאַלירטער מאָד שטעלט נישט צו די פֿאַרשלאָסענע פּאַקאַטן וואָס {crate} {version} ווענדט זיך אין זיי."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "קיין אינסטאַלירטער מאָד שטעלט נישט צו די פֿאַרשלאָסענע פּאַקאַטן וואָס {crate} {version} ווענדט זיך אין זיי.",
+  "Requires {dep}: {why}": "פֿאָדערט {dep}: {why}",
+  "Not in Horizon's registry.": "נישט אין דעם רעגיסטער פֿון Horizon.",
+  "This project isn't a mod.": "דער פּראָיעקט איז נישט קיין מאָד.",
+  "No published file matches that requirement.": "קיין פֿאַרעפֿנטלעכטע טעקע דערפֿילט נישט די פֿאָדערונג.",
+  "This modpack doesn't include it.": "דער מאָד־פּאַק נעמט עס נישט אַרײַן.",
+  "Version {version} was already selected and doesn't match.": "די שוין אויסגעקליבענע ווערסיע {version} פּאַסט נישט.",
+  "Version {version} isn't compatible with Minecraft {game}.": "ווערסיע {version} איז נישט קאָמפּאַטיבל מיט Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} דאַרף {dep} {version}, אָבער {selected} איז שוין אויסגעקליבן.",
+  "Taken down: {reason}": "אַוועקגענומען: {reason}",
+  "Dependencies": "אָפּהענגיקייטן",
+  "Required": "נייטיק",
+  "Optional": "ברירהדיק",
+  "Required dependencies are installed automatically.": "די נייטיקע אָפּהענגיקייטן ווערן אויטאָמאַטיש אינסטאַלירט.",
+  "Incompatible": "נישט קאָמפּאַטיבל",
+  "Works with my build": "אַרבעט מיט מײַן ווערסיע",
+  "Couldn't load dependencies.": "מ׳האָט נישט געקענט אַרײַנלאָדן די אָפּהענגיקייטן."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Šioms modifikacijoms „Cargo“ reikia vienos bendros {crate} versijos, bet nė viena užfiksuota versija neatitinka visų reikalavimų ({requirements}). Autoriai turi susitarti dėl versijos.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} neatitinka modifikacijų reikalavimų.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: faile „Cargo.lock“ paketas {crate} {version} nenurodytas kaip {parent} priklausomybė.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nė viena įdiegta modifikacija nepateikia užfiksuotų {crate} {version} priklausomybių."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nė viena įdiegta modifikacija nepateikia užfiksuotų {crate} {version} priklausomybių.",
+  "Requires {dep}: {why}": "Reikia {dep}: {why}",
+  "Not in Horizon's registry.": "Nėra „Horizon“ registre.",
+  "This project isn't a mod.": "Šis projektas nėra modifikacija.",
+  "No published file matches that requirement.": "Nė vienas paskelbtas failas neatitinka šio reikalavimo.",
+  "This modpack doesn't include it.": "Šiame modifikacijų rinkinyje jos nėra.",
+  "Version {version} was already selected and doesn't match.": "Jau pasirinkta versija {version} netinka.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versija {version} nesuderinama su „Minecraft“ {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Rinkiniui {pack} reikia {dep} {version}, bet jau pasirinkta {selected}.",
+  "Taken down: {reason}": "Pašalinta: {reason}",
+  "Dependencies": "Priklausomybės",
+  "Required": "Privaloma",
+  "Optional": "Neprivaloma",
+  "Required dependencies are installed automatically.": "Privalomos priklausomybės įdiegiamos automatiškai.",
+  "Incompatible": "Nesuderinama",
+  "Works with my build": "Veikia su mano versija",
+  "Couldn't load dependencies.": "Nepavyko įkelti priklausomybių."
 }

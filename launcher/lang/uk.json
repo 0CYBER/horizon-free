@@ -1738,5 +1738,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Для цих модів Cargo потрібна одна версія {crate}, але жодна із зафіксованих версій не відповідає всім вимогам ({requirements}). Авторам потрібно узгодити спільну версію.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не відповідає вимогам модів.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: у Cargo.lock пакет {crate} {version} не зазначено як залежність {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Жоден установлений мод не надає зафіксованих залежностей {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Жоден установлений мод не надає зафіксованих залежностей {crate} {version}.",
+  "Requires {dep}: {why}": "Потрібно {dep}: {why}",
+  "Not in Horizon's registry.": "Немає в реєстрі Horizon.",
+  "This project isn't a mod.": "Цей проєкт не є модом.",
+  "No published file matches that requirement.": "Жоден опублікований файл не відповідає цій вимозі.",
+  "This modpack doesn't include it.": "Цей набір модів його не містить.",
+  "Version {version} was already selected and doesn't match.": "Уже вибрана версія {version} не відповідає вимозі.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Версія {version} несумісна з Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Для {pack} потрібен {dep} {version}, але вже вибрано версію {selected}.",
+  "Taken down: {reason}": "Вилучено: {reason}",
+  "Dependencies": "Залежності",
+  "Required": "Обов’язково",
+  "Optional": "Необов’язково",
+  "Required dependencies are installed automatically.": "Обов’язкові залежності встановлюються автоматично.",
+  "Incompatible": "Несумісно",
+  "Works with my build": "Працює з моєю збіркою",
+  "Couldn't load dependencies.": "Не вдалося завантажити залежності."
 }

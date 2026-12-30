@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Для гэтых модаў Cargo патрэбна адна версія {crate}, але ніводная з замацаваных версій не адпавядае ўсім патрабаванням ({requirements}). Аўтарам трэба ўзгадніць версію.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не адпавядае патрабаванням модаў.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: у Cargo.lock пакет {crate} {version} не пазначаны як залежнасць {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ніводзін з усталяваных модаў не дае замацаваных залежнасцей {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ніводзін з усталяваных модаў не дае замацаваных залежнасцей {crate} {version}.",
+  "Requires {dep}: {why}": "Патрабуецца {dep}: {why}",
+  "Not in Horizon's registry.": "Няма ў рэестры Horizon.",
+  "This project isn't a mod.": "Гэты праект не з’яўляецца модам.",
+  "No published file matches that requirement.": "Ніводзін апублікаваны файл не адпавядае гэтаму патрабаванню.",
+  "This modpack doesn't include it.": "У гэтай зборцы модаў яго няма.",
+  "Version {version} was already selected and doesn't match.": "Раней выбраная версія {version} не падыходзіць.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Версія {version} несумяшчальная з Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Для {pack} патрэбны {dep} {version}, але ўжо выбрана {selected}.",
+  "Taken down: {reason}": "Выдалена: {reason}",
+  "Dependencies": "Залежнасці",
+  "Required": "Абавязкова",
+  "Optional": "Неабавязкова",
+  "Required dependencies are installed automatically.": "Абавязковыя залежнасці ўсталёўваюцца аўтаматычна.",
+  "Incompatible": "Несумяшчальна",
+  "Works with my build": "Працуе з маёй зборкай",
+  "Couldn't load dependencies.": "Не ўдалося загрузіць залежнасці."
 }

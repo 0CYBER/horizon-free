@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "ಈ ಮೋಡ್‌ಗಳಿಗೆ Cargo ಗೆ {crate} ನ ಒಂದೇ ಆವೃತ್ತಿ ಬೇಕು. ಆದರೆ ನಿಗದಿಪಡಿಸಿದ ಯಾವ ಆವೃತ್ತಿಯೂ ಎಲ್ಲ ಅವಶ್ಯಕತೆಗಳನ್ನು ({requirements}) ಪೂರೈಸುವುದಿಲ್ಲ. ಲೇಖಕರು ಒಂದು ಆವೃತ್ತಿಗೆ ಒಪ್ಪಿಕೊಳ್ಳಬೇಕು.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ಮೋಡ್‌ಗಳ ಅವಶ್ಯಕತೆಗಳನ್ನು ಪೂರೈಸುವುದಿಲ್ಲ.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ನಲ್ಲಿ {crate} {version} ಅನ್ನು {parent} ನ ಅವಲಂಬನೆಯಾಗಿ ಘೋಷಿಸಿಲ್ಲ.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "ಸ್ಥಾಪಿಸಿದ ಯಾವುದೇ ಮೋಡ್ {crate} {version} ನ ನಿಗದಿತ ಅವಲಂಬನೆಗಳನ್ನು ಒದಗಿಸುವುದಿಲ್ಲ."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "ಸ್ಥಾಪಿಸಿದ ಯಾವುದೇ ಮೋಡ್ {crate} {version} ನ ನಿಗದಿತ ಅವಲಂಬನೆಗಳನ್ನು ಒದಗಿಸುವುದಿಲ್ಲ.",
+  "Requires {dep}: {why}": "{dep} ಅಗತ್ಯ: {why}",
+  "Not in Horizon's registry.": "Horizon ನೋಂದಣಿಯಲ್ಲಿಲ್ಲ.",
+  "This project isn't a mod.": "ಈ ಯೋಜನೆ ಮಾಡ್ ಅಲ್ಲ.",
+  "No published file matches that requirement.": "ಪ್ರಕಟಿತ ಯಾವುದೇ ಕಡತ ಈ ಅವಶ್ಯಕತೆಯನ್ನು ಪೂರೈಸುವುದಿಲ್ಲ.",
+  "This modpack doesn't include it.": "ಈ ಮಾಡ್ ಪ್ಯಾಕ್‌ನಲ್ಲಿ ಇದು ಇಲ್ಲ.",
+  "Version {version} was already selected and doesn't match.": "ಈಗಾಗಲೇ ಆಯ್ಕೆ ಮಾಡಿದ {version} ಆವೃತ್ತಿ ಹೊಂದಿಕೆಯಾಗುವುದಿಲ್ಲ.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} ಆವೃತ್ತಿ Minecraft {game} ಜೊತೆ ಹೊಂದಿಕೆಯಾಗುವುದಿಲ್ಲ.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} ಗೆ {dep} {version} ಬೇಕು, ಆದರೆ {selected} ಅನ್ನು ಈಗಾಗಲೇ ಆಯ್ಕೆ ಮಾಡಲಾಗಿದೆ.",
+  "Taken down: {reason}": "ತೆಗೆದುಹಾಕಲಾಗಿದೆ: {reason}",
+  "Dependencies": "ಅವಲಂಬನೆಗಳು",
+  "Required": "ಅಗತ್ಯ",
+  "Optional": "ಐಚ್ಛಿಕ",
+  "Required dependencies are installed automatically.": "ಅಗತ್ಯ ಅವಲಂಬನೆಗಳು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಸ್ಥಾಪನೆಯಾಗುತ್ತವೆ.",
+  "Incompatible": "ಹೊಂದಿಕೆಯಾಗುವುದಿಲ್ಲ",
+  "Works with my build": "ನನ್ನ ಬಿಲ್ಡ್‌ನಲ್ಲಿ ಕೆಲಸ ಮಾಡುತ್ತದೆ",
+  "Couldn't load dependencies.": "ಅವಲಂಬನೆಗಳನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ."
 }

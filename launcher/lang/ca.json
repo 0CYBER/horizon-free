@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo necessita una sola versió de {crate} per a aquests mods, però cap de les versions fixades compleix tots els requisits ({requirements}). Els autors s’han de posar d’acord en una versió.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} no compleix els requisits dels mods.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock no declara {crate} {version} com a dependència de {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Cap mod instal·lat no proporciona les dependències fixades de {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Cap mod instal·lat no proporciona les dependències fixades de {crate} {version}.",
+  "Requires {dep}: {why}": "Requereix {dep}: {why}",
+  "Not in Horizon's registry.": "No és al registre de Horizon.",
+  "This project isn't a mod.": "Aquest projecte no és un mod.",
+  "No published file matches that requirement.": "Cap fitxer publicat compleix aquest requisit.",
+  "This modpack doesn't include it.": "Aquest paquet de mods no l’inclou.",
+  "Version {version} was already selected and doesn't match.": "La versió {version} ja seleccionada no compleix el requisit.",
+  "Version {version} isn't compatible with Minecraft {game}.": "La versió {version} no és compatible amb Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} requereix {dep} {version}, però ja s’ha seleccionat {selected}.",
+  "Taken down: {reason}": "Retirat: {reason}",
+  "Dependencies": "Dependències",
+  "Required": "Obligatori",
+  "Optional": "Opcional",
+  "Required dependencies are installed automatically.": "Les dependències obligatòries s’instal·len automàticament.",
+  "Incompatible": "Incompatible",
+  "Works with my build": "Funciona amb la meva versió",
+  "Couldn't load dependencies.": "No s’han pogut carregar les dependències."
 }

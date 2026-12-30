@@ -1395,5 +1395,20 @@
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock dosyasında {crate} {version}, {parent} paketinin bağımlılığı olarak belirtilmemiş.",
   "No installed mod supplies the locked dependencies of {crate} {version}.": "Yüklü modların hiçbiri {crate} {version} için sabitlenen bağımlılıkları sağlamıyor.",
   "Reports are being sent right now, so nothing was deleted. Try again in a moment.": "Raporlar şu anda gönderiliyor, bu yüzden hiçbir şey silinmedi. Biraz sonra tekrar deneyin.",
-  "Nothing was deleted, as the uploads could not be paused: {error}": "Gönderimler duraklatılamadığı için hiçbir şey silinmedi: {error}"
+  "Nothing was deleted, as the uploads could not be paused: {error}": "Gönderimler duraklatılamadığı için hiçbir şey silinmedi: {error}",
+  "Requires {dep}: {why}": "{dep} gerekiyor: {why}",
+  "Not in Horizon's registry.": "Horizon kayıt defterinde yok.",
+  "This project isn't a mod.": "Bu proje bir mod değil.",
+  "No published file matches that requirement.": "Yayımlanmış hiçbir dosya bu gereksinimi karşılamıyor.",
+  "This modpack doesn't include it.": "Bu mod paketine dahil değil.",
+  "Version {version} was already selected and doesn't match.": "Daha önce seçilen {version} sürümü gereksinimi karşılamıyor.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} sürümü Minecraft {game} ile uyumlu değil.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} için {dep} {version} gerekiyor ancak {selected} zaten seçili.",
+  "Taken down: {reason}": "Kaldırıldı: {reason}",
+  "Dependencies": "Bağımlılıklar",
+  "Required": "Zorunlu",
+  "Optional": "İsteğe bağlı",
+  "Required dependencies are installed automatically.": "Zorunlu bağımlılıklar otomatik olarak kurulur.",
+  "Incompatible": "Uyumsuz",
+  "Couldn't load dependencies.": "Bağımlılıklar yüklenemedi."
 }

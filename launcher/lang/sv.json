@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo behöver en gemensam version av {crate} för de här moddarna, men ingen av de låsta versionerna uppfyller alla krav ({requirements}). Skaparna måste komma överens om en version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} uppfyller inte moddarnas krav.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock anger inte {crate} {version} som ett beroende för {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ingen installerad modd tillhandahåller de låsta beroendena för {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ingen installerad modd tillhandahåller de låsta beroendena för {crate} {version}.",
+  "Requires {dep}: {why}": "Kräver {dep}: {why}",
+  "Not in Horizon's registry.": "Finns inte i Horizons register.",
+  "This project isn't a mod.": "Det här projektet är inte en mod.",
+  "No published file matches that requirement.": "Ingen publicerad fil uppfyller kravet.",
+  "This modpack doesn't include it.": "Det här modpaketet innehåller den inte.",
+  "Version {version} was already selected and doesn't match.": "Den redan valda versionen {version} uppfyller inte kravet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Version {version} är inte kompatibel med Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} kräver {dep} {version}, men {selected} är redan vald.",
+  "Taken down: {reason}": "Borttagen: {reason}",
+  "Dependencies": "Beroenden",
+  "Required": "Obligatorisk",
+  "Optional": "Valfri",
+  "Required dependencies are installed automatically.": "Obligatoriska beroenden installeras automatiskt.",
+  "Incompatible": "Inkompatibel",
+  "Works with my build": "Fungerar med min version",
+  "Couldn't load dependencies.": "Det gick inte att läsa in beroenden."
 }

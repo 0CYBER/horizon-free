@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo heeft voor deze mods één versie van {crate} nodig, maar geen van de vastgelegde versies voldoet aan alle eisen ({requirements}). De makers moeten het eens worden over een versie.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} voldoet niet aan de eisen van de mods.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock vermeldt {crate} {version} niet als afhankelijkheid van {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Geen enkele geïnstalleerde mod levert de vastgelegde afhankelijkheden van {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Geen enkele geïnstalleerde mod levert de vastgelegde afhankelijkheden van {crate} {version}.",
+  "Requires {dep}: {why}": "Vereist {dep}: {why}",
+  "Not in Horizon's registry.": "Niet in het register van Horizon.",
+  "This project isn't a mod.": "Dit project is geen mod.",
+  "No published file matches that requirement.": "Geen enkel gepubliceerd bestand voldoet aan deze eis.",
+  "This modpack doesn't include it.": "Dit modpakket bevat deze mod niet.",
+  "Version {version} was already selected and doesn't match.": "De al gekozen versie {version} voldoet niet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versie {version} is niet compatibel met Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} vereist {dep} {version}, maar {selected} is al geselecteerd.",
+  "Taken down: {reason}": "Ingetrokken: {reason}",
+  "Dependencies": "Afhankelijkheden",
+  "Required": "Vereist",
+  "Optional": "Optioneel",
+  "Required dependencies are installed automatically.": "Vereiste afhankelijkheden worden automatisch geïnstalleerd.",
+  "Incompatible": "Incompatibel",
+  "Works with my build": "Werkt met mijn build",
+  "Couldn't load dependencies.": "Kan afhankelijkheden niet laden."
 }

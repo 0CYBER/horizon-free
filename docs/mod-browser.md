@@ -230,6 +230,12 @@ has a key, the file's own manifest against the index). A content mod becomes `ho
 `horizon-native-mods/<id>.hmod`, and the launcher builds it into the game ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md));
 `mods disable` and `mods enable` switch it in `horizon-mods.txt`. When the index takes a file down, the launcher turns
 it off the next time it reads the index or starts the game, says why, and refuses to install it or turn it back on.
+
+The registry project page shows the libraries for the release offered to your build. **Versions** shows each
+release's own requirements. Open a listed library by name to see its project. **Required** libraries install
+automatically within the declared version range; **Optional** libraries don't. A missing, withdrawn or
+incompatible required library blocks that release. Turn off **Works with my build** to inspect the reason.
+
 A Horizon modpack (`.hpack`) installs as its own profile (`browser/horizon/pack.rs`): `horizon-packs/<id>/` holds the
 checked pack, `pack.json` and `home/`, the profile's game folder, where each of the pack's mods is downloaded and checked
 like any registry mod and turned on or off as the pack says; its overrides (settings, resource packs, a mod's saved
@@ -237,8 +243,8 @@ settings) are copied in on the first install only, so the player's changes survi
 down installs nothing. It is listed on the Modpacks tab with **Play** and **Remove**, and plays like an imported pack
 (`modpacks::apply_profile`). A shader pack goes to `shaderpacks/<file>` once `check_file` has run the game's own
 check on it (`horizon_shader_api::check`); a taken-down one is named, for the player to remove.
-A registry `.hmod` with any capability besides `registries` is neither listed nor installed alone. A modpack that
-requires one still installs, and the launcher lists the mod as not running, with that reason, and leaves out its code.
+A modpack can install only if its pinned mods work with this game and include the libraries they require
+at matching versions. A different version available elsewhere in the registry can't replace a pack's pin.
 
 ```sh
 horizon-launcher mods search --source horizon --kind mod <words>   # with whether it is signed and what it may do

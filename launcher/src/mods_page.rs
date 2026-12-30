@@ -525,6 +525,20 @@ impl Mods {
             InstallRequest::Browse(p) if p.kind == self.kind && p.source == self.source() => {
                 Some(p.kind)
             }
+            // A provider opened from a modpack page is still a mod. Only the
+            // currently open project can install across the tab boundary.
+            InstallRequest::Browse(p)
+                if self.source() == SourceId::Horizon
+                    && p.source == SourceId::Horizon
+                    && p.kind == PackKind::Mod
+                    && self
+                        .browse
+                        .open
+                        .as_ref()
+                        .is_some_and(|o| o.project.id == p.id) =>
+            {
+                Some(p.kind)
+            }
             InstallRequest::Palette(p)
                 if p.kind == PackKind::Mod && p.source == SourceId::Horizon =>
             {
@@ -781,7 +795,7 @@ impl Mods {
     }
 
     pub(super) fn fit_label(&self, p: &Project) -> Option<&'static str> {
-        if p.source != SourceId::Horizon || p.kind != PackKind::Mod {
+        if p.source != SourceId::Horizon || p.kind != PackKind::Mod || p.blocked.is_some() {
             return None;
         }
         Some(match self.about.get(&p.id) {
@@ -795,13 +809,17 @@ impl Mods {
     fn can_filter_build(&self) -> bool {
         self.source() == SourceId::Horizon
             && self.java.is_none()
-            && matches!(self.kind, PackKind::Mod | PackKind::Shader)
+            && matches!(
+                self.kind,
+                PackKind::Mod | PackKind::Modpack | PackKind::Shader
+            )
     }
 
     /// Whether a mod's check is still to come before it can be installed.
     pub(super) fn checking(&self, p: &Project) -> bool {
         if p.kind == PackKind::Mod && p.source == SourceId::Horizon {
-            return !self.about.contains_key(&p.id) || self.about(p).is_some_and(|a| a.checking);
+            return p.blocked.is_none()
+                && (!self.about.contains_key(&p.id) || self.about(p).is_some_and(|a| a.checking));
         }
         self.java_for(p.kind).is_none()
             && p.kind == PackKind::Mod
@@ -815,10 +833,8 @@ impl Mods {
 
     /// The results listed, by index into `results` (#18071).
     pub(super) fn shown(&self) -> Vec<usize> {
-        let show_other_apis = self.can_filter_build()
-            && self.kind == PackKind::Shader
-            && !self.browse.filters.works_on;
-        let every = self.everything || show_other_apis || self.named();
+        let show_blocked = self.can_filter_build() && !self.browse.filters.works_on;
+        let every = self.everything || show_blocked || self.named();
         // Registry gaps stay visible while being checked and on failure: the player can
         // inspect the target and the other releases even when Install isn't available.
         // One that turned out not to fit leaves, unless the player lifts the filter.
@@ -3684,6 +3700,26 @@ mod tests {
             built_for: None,
             blocked: None,
         }
+    }
+
+    #[gpui::test]
+    fn unfiltered_registry_keeps_blocked_mods_without_offering_install(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let mut mods = Mods::new(cx);
+            mods.source = SourceId::Horizon;
+            mods.set_kind(PackKind::Mod);
+            let mut app = project(PackKind::Mod, SourceId::Horizon);
+            app.blocked = Some("Requires Core Lib ^2: Taken down: withdrawn".into());
+            mods.results.push(app);
+            assert!(mods.shown().is_empty());
+            mods.browse.filters.works_on = false;
+            assert_eq!(mods.shown(), [0]);
+            let app = &mods.results[0];
+            assert!(!mods.checking(app));
+            assert_eq!(mods.support(app).reason(), app.blocked.as_deref());
+        });
     }
 
     #[gpui::test]

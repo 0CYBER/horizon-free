@@ -70,14 +70,17 @@ impl Report {
             "signed": self.signed,
             "wasm": self.wasm,
         });
-        if !self.facts.dependencies.is_empty() {
-            let dependencies: Vec<Value> = self
-                .facts
-                .dependencies
-                .iter()
-                .map(|r| json!({"id": r.id, "version": r.version}))
-                .collect();
-            report["dependencies"] = json!(dependencies);
+        for (key, list) in [
+            ("dependencies", &self.facts.dependencies),
+            ("optional_dependencies", &self.facts.optional_dependencies),
+        ] {
+            if !list.is_empty() {
+                report[key] = Value::Array(
+                    list.iter()
+                        .map(|r| json!({"id": r.id, "version": r.version}))
+                        .collect(),
+                );
+            }
         }
         // Only a report with warnings grows the key: the shape above is the contract
         // `check <file> --json` has always printed.
@@ -156,6 +159,9 @@ impl Report {
             } else {
                 out += &format!("  depends on {} {}\n", r.id, r.version);
             }
+        }
+        for r in &f.optional_dependencies {
+            out += &format!("  optionally depends on {} {}\n", r.id, r.version);
         }
         for w in &self.warnings {
             out += &format!("  {w}\n");
@@ -550,6 +556,24 @@ mod tests {
         let e = check(&pack, Kind::Shader, None, None).err().unwrap();
         assert!(e.contains("horizon-shaders.toml"), "{e}");
         assert!(check(&pack, Kind::Mod, None, None).is_err());
+    }
+
+    #[test]
+    fn check_reports_optional_libraries_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("overlay.hmod");
+        let text = "id='overlay'\nname='Overlay'\nversion='1'\napi='0.2'\n\
+            capabilities=['registries']\n[dependencies]\nextra={version='^2',optional=true}\n";
+        let bytes = horizon_mod_package::Package::write_files(text, &[]).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let report = check(&path, Kind::Mod, None, None).unwrap();
+        let fields = report.json();
+        assert_eq!(
+            fields["optional_dependencies"],
+            json!([{"id":"extra","version":"^2"}])
+        );
+        assert!(fields.get("dependencies").is_none());
+        assert!(report.text().contains("optionally depends on extra ^2"));
     }
 
     #[test]

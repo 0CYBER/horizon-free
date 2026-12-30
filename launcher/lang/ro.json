@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo are nevoie de o singură versiune a pachetului {crate} pentru aceste moduri, dar nicio versiune fixată nu îndeplinește toate cerințele ({requirements}). Autorii trebuie să convină asupra unei versiuni comune.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} nu îndeplinește cerințele modurilor.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock nu declară {crate} {version} ca dependență a pachetului {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Niciun mod instalat nu furnizează dependențele fixate ale pachetului {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Niciun mod instalat nu furnizează dependențele fixate ale pachetului {crate} {version}.",
+  "Requires {dep}: {why}": "Necesită {dep}: {why}",
+  "Not in Horizon's registry.": "Nu apare în registrul Horizon.",
+  "This project isn't a mod.": "Acest proiect nu este un mod.",
+  "No published file matches that requirement.": "Niciun fișier publicat nu îndeplinește această cerință.",
+  "This modpack doesn't include it.": "Acest pachet de moduri nu îl include.",
+  "Version {version} was already selected and doesn't match.": "Versiunea {version} deja selectată nu corespunde.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versiunea {version} nu este compatibilă cu Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} necesită {dep} {version}, dar este deja selectată versiunea {selected}.",
+  "Taken down: {reason}": "Retras: {reason}",
+  "Dependencies": "Dependențe",
+  "Required": "Obligatoriu",
+  "Optional": "Opțional",
+  "Required dependencies are installed automatically.": "Dependențele obligatorii se instalează automat.",
+  "Incompatible": "Incompatibil",
+  "Works with my build": "Funcționează cu versiunea mea",
+  "Couldn't load dependencies.": "Nu s-au putut încărca dependențele."
 }

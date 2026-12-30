@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Ezhomm en deus Cargo eus ur stumm hepken eus {crate} evit ar modoù-mañ, met hini ebet eus ar stummoù lakaet da vat ne glot gant an holl ezhommoù ({requirements}). Ret eo d’an aozerien en em glevout war ur stumm.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: ne glot ket {crate} {version} gant ezhommoù ar modoù.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: n’eo ket meneget {crate} {version} e Cargo.lock evel un amzalc’h eus {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Mod staliet ebet ne bourchas an amzalc’hioù lakaet da vat evit {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Mod staliet ebet ne bourchas an amzalc’hioù lakaet da vat evit {crate} {version}.",
+  "Requires {dep}: {why}": "Ezhomm zo eus {dep}: {why}",
+  "Not in Horizon's registry.": "N’eo ket e marilh Horizon.",
+  "This project isn't a mod.": "N’eo ket ur mod ar raktres-mañ.",
+  "No published file matches that requirement.": "Restr embannet ebet ne glot gant ar rekis-mañ.",
+  "This modpack doesn't include it.": "N’emañ ket er pakad modoù-mañ.",
+  "Version {version} was already selected and doesn't match.": "Ne glot ket an handelv {version} dibabet dija.",
+  "Version {version} isn't compatible with Minecraft {game}.": "N’eo ket kenglotus an handelv {version} gant Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Ezhomm en deus {pack} eus {dep} {version}, met dibabet eo {selected} dija.",
+  "Taken down: {reason}": "Tennet kuit: {reason}",
+  "Dependencies": "Amzalc’hioù",
+  "Required": "Ret",
+  "Optional": "Diret",
+  "Required dependencies are installed automatically.": "Staliet e vez an amzalc’hioù ret ent emgefreek.",
+  "Incompatible": "Dikenglotus",
+  "Works with my build": "Mont a ra gant ma handelv",
+  "Couldn't load dependencies.": "N’haller ket kargañ an amzalc’hioù."
 }

@@ -63,7 +63,7 @@ pub(super) fn limits(index: &Index) -> Result<(), String> {
             return Err("mod index contains too many versions".into());
         }
         for v in &p.versions {
-            requirements += v.requires.len() + v.dependencies.len();
+            requirements += v.requires.len() + v.dependencies.len() + v.optional_dependencies.len();
             if requirements > 65_536 {
                 return Err("mod index contains too many requirements".into());
             }

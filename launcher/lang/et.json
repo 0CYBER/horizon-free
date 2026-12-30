@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo vajab nende modide jaoks üht paketi {crate} versiooni, kuid ükski lukustatud versioon ei vasta kõigile nõuetele ({requirements}). Autorid peavad versioonis kokku leppima.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ei vasta modide nõuetele.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ei loetle paketti {crate} {version} paketi {parent} sõltuvusena.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ükski paigaldatud mod ei paku paketi {crate} {version} lukustatud sõltuvusi."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ükski paigaldatud mod ei paku paketi {crate} {version} lukustatud sõltuvusi.",
+  "Requires {dep}: {why}": "Vajab {dep}: {why}",
+  "Not in Horizon's registry.": "Puudub Horizoni registrist.",
+  "This project isn't a mod.": "See projekt ei ole modifikatsioon.",
+  "No published file matches that requirement.": "Ükski avaldatud fail ei vasta sellele nõudele.",
+  "This modpack doesn't include it.": "Selles modipakis seda pole.",
+  "Version {version} was already selected and doesn't match.": "Juba valitud versioon {version} ei sobi.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versioon {version} ei ühildu mänguga Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} vajab {dep} {version}, kuid {selected} on juba valitud.",
+  "Taken down: {reason}": "Eemaldatud: {reason}",
+  "Dependencies": "Sõltuvused",
+  "Required": "Kohustuslik",
+  "Optional": "Valikuline",
+  "Required dependencies are installed automatically.": "Kohustuslikud sõltuvused paigaldatakse automaatselt.",
+  "Incompatible": "Ühildumatu",
+  "Works with my build": "Töötab minu versiooniga",
+  "Couldn't load dependencies.": "Sõltuvuste laadimine nurjus."
 }

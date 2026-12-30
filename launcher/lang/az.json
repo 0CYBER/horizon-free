@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo bu modlar üçün {crate} paketinin bir versiyasını tələb edir, lakin sabitlənmiş versiyaların heç biri bütün tələblərə ({requirements}) cavab vermir. Müəlliflər bir versiya üzrə razılığa gəlməlidirlər.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} modların tələblərinə cavab vermir.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock faylında {crate} {version} paketi {parent} paketinin asılılığı kimi göstərilməyib.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Quraşdırılmış modların heç biri {crate} {version} paketinin sabitlənmiş asılılıqlarını təmin etmir."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Quraşdırılmış modların heç biri {crate} {version} paketinin sabitlənmiş asılılıqlarını təmin etmir.",
+  "Requires {dep}: {why}": "{dep} tələb olunur: {why}",
+  "Not in Horizon's registry.": "Horizon reyestrində yoxdur.",
+  "This project isn't a mod.": "Bu layihə mod deyil.",
+  "No published file matches that requirement.": "Heç bir yayımlanmış fayl bu tələbə uyğun gəlmir.",
+  "This modpack doesn't include it.": "Bu mod paketinə daxil deyil.",
+  "Version {version} was already selected and doesn't match.": "Əvvəl seçilmiş {version} versiyası tələbə uyğun gəlmir.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} versiyası Minecraft {game} ilə uyğun deyil.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} üçün {dep} {version} lazımdır, lakin artıq {selected} seçilib.",
+  "Taken down: {reason}": "Silinib: {reason}",
+  "Dependencies": "Asılılıqlar",
+  "Required": "Məcburi",
+  "Optional": "İstəyə bağlı",
+  "Required dependencies are installed automatically.": "Məcburi asılılıqlar avtomatik quraşdırılır.",
+  "Incompatible": "Uyğun deyil",
+  "Works with my build": "Mənim versiyamla işləyir",
+  "Couldn't load dependencies.": "Asılılıqları yükləmək mümkün olmadı."
 }

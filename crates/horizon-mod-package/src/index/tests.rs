@@ -122,7 +122,7 @@ fn companion_packages_group_under_their_primary() {
 }
 
 #[test]
-fn a_capability_this_build_does_not_know_blocks_only_its_version() {
+fn an_unknown_capability_blocks_its_version_and_the_pack_that_pins_it() {
     // LF whatever the checkout made of it (Git for Windows' core.autocrlf), for the edit below.
     let text = std::fs::read_to_string(fixtures().join("index-v1.json"))
         .unwrap()
@@ -142,7 +142,22 @@ fn a_capability_this_build_does_not_know_blocks_only_its_version() {
     assert!(listed.unsupported().unwrap().contains("game-read"));
     assert!(index.installable(hud, "26.4.1").is_none());
     let pack = index.project("cozy").unwrap();
-    assert!(index.installable(pack, &pack.versions[0].game).is_some());
+    let version = &pack.versions[0];
+    assert!(index.installable(pack, &version.game).is_none());
+    let blocked = index
+        .missing_dependency(pack, version, &version.game)
+        .unwrap();
+    assert_eq!(blocked.id, "coords_hud");
+    assert_eq!(
+        blocked.reason,
+        DependencyFailure::Incompatible("0.1.0".into())
+    );
+    let shader = index.project("glow").unwrap();
+    assert!(
+        index
+            .installable(shader, &shader.versions[0].game)
+            .is_some()
+    );
     // Written back, the unknown name stays.
     let again = Index::parse(&serde_json::to_string(&index).unwrap()).unwrap();
     assert_eq!(again, index);
@@ -405,13 +420,38 @@ fn manifest_requirements_keep_the_declared_version_requirement() {
          [dependencies]\nlib='^1.0'\nfoo={version='*',optional=true}",
     )
     .unwrap();
-    let reqs = manifest_requirements(&m);
+    let (reqs, optional) = manifest_requirements(&m);
+    assert_eq!(optional[0].id, "foo");
+    assert_eq!(optional[0].version, "*");
+    assert!(optional[0].sha256.is_empty());
     assert_eq!(reqs.len(), 1, "optional dependencies are not requirements");
     assert_eq!(reqs[0].id, "lib");
     assert!(reqs[0].sha256.is_empty(), "unpinned: no particular file");
     let req = semver::VersionReq::parse(&reqs[0].version).unwrap();
     assert!(req.matches(&semver::Version::parse("1.5.0").unwrap()));
     assert!(!req.matches(&semver::Version::parse("2.0.0").unwrap()));
+}
+
+#[test]
+fn optional_metadata_is_bounded_and_cannot_relabel_a_required_edge() {
+    let mut index = sample();
+    let r = Requirement {
+        id: "glow".into(),
+        version: "^1".into(),
+        sha256: String::new(),
+    };
+    index.projects[0].versions[0].dependencies.push(r.clone());
+    index.projects[0].versions[0]
+        .optional_dependencies
+        .push(r.clone());
+    assert!(
+        index
+            .check()
+            .unwrap_err()
+            .contains("invalid optional dependency")
+    );
+    index.projects[0].versions[0].optional_dependencies = vec![r; 1024];
+    assert!(index.check().unwrap_err().contains("too many requirements"));
 }
 
 #[test]
@@ -462,6 +502,69 @@ fn a_mods_unpinned_requirement_needs_a_satisfying_version_in_the_index() {
         gone.left_out
     );
     gone.check().unwrap();
+}
+
+#[test]
+fn browser_can_explain_missing_providers_but_drops_invalid_edges() {
+    let mut index = sample();
+    index.projects[0].versions[0]
+        .dependencies
+        .push(Requirement {
+            id: "absent".into(),
+            version: "^1".into(),
+            sha256: String::new(),
+        });
+    let text = serde_json::to_string(&index).unwrap();
+    let browser = Index::parse_for_browser(&text, false).unwrap();
+    for id in ["coords_hud", "cozy"] {
+        let p = browser.project(id).unwrap();
+        assert!(browser.installable(p, "26.4.1").is_none());
+        let missing = browser
+            .missing_dependency(p, &p.versions[0], "26.4.1")
+            .unwrap();
+        assert_eq!(missing.id, "absent");
+        assert_eq!(missing.reason, DependencyFailure::Unlisted);
+    }
+    assert!(browser.check().is_err());
+    index.projects[0].versions[0].dependencies[0].version = "?".into();
+    let text = serde_json::to_string(&index).unwrap();
+    let browser = Index::parse_for_browser(&text, false).unwrap();
+    assert!(browser.project("coords_hud").is_none());
+    assert!(
+        browser
+            .installable(browser.project("cozy").unwrap(), "26.4.1")
+            .is_none()
+    );
+}
+
+#[test]
+fn the_browser_names_a_missing_provider_even_at_the_end_of_a_long_chain() {
+    let mut index = sample();
+    let template = index.projects[0].clone();
+    index.projects = (0..33)
+        .map(|i| {
+            let mut p = template.clone();
+            p.id = format!("p{i}");
+            p.versions[0].dependencies = vec![Requirement {
+                id: if i == 32 {
+                    "absent".into()
+                } else {
+                    format!("p{}", i + 1)
+                },
+                version: "*".into(),
+                sha256: String::new(),
+            }];
+            p
+        })
+        .collect();
+    let browser = Index::parse_for_browser(&serde_json::to_string(&index).unwrap(), false).unwrap();
+    let root = browser.project("p0").unwrap();
+    assert!(browser.installable(root, "26.4.1").is_none());
+    let missing = browser
+        .missing_dependency(root, &root.versions[0], "26.4.1")
+        .unwrap();
+    assert_eq!(missing.id, "absent");
+    assert_eq!(missing.reason, DependencyFailure::Unlisted);
 }
 
 #[test]
@@ -1262,6 +1365,7 @@ fn missing_dependency_flags_releases_whose_required_dependency_has_no_installabl
             id: "core_lib".into(),
             name: Some("Core Lib".into()),
             version: "^2.0".into(),
+            reason: DependencyFailure::Incompatible("2.0.0".into()),
         })
     );
     assert!(index.installable(app_ref, "26.4.1").is_none());
@@ -1329,6 +1433,36 @@ fn missing_dependency_checks_cycles_and_shares_completed_answers() {
     a.versions.push(old);
     index.projects = vec![a, release("b", "1.0.0", "26.4.1", &[("a", "^2")])];
     assert!(index.installable(&index.projects[0], "26.4.1").is_none());
+
+    // A failed candidate queued core 2. The older candidate needs core 1
+    // instead: the queued version from the discarded branch must not leak.
+    let mut lib = release("lib", "1.1.0", "26.4.1", &[("core", "^2"), ("gone", "*")]);
+    let older = release("lib", "1.0.0", "26.4.1", &[("core", "^1")]);
+    lib.versions.extend(older.versions);
+    let mut core = release("core", "2.0.0", "26.4.1", &[]);
+    core.versions
+        .extend(release("core", "1.0.0", "26.4.1", &[]).versions);
+    index.projects = vec![release("app", "1", "26.4.1", &[("lib", "^1")]), lib, core];
+    assert!(index.installable(&index.projects[0], "26.4.1").is_some());
+
+    // A requirement in a later sibling narrows App's original choice. Core 1
+    // satisfies both unless another installation already pinned Core 2.
+    let mut core = release("core", "2.0.0", "26.4.1", &[]);
+    core.versions
+        .extend(release("core", "1.0.0", "26.4.1", &[]).versions);
+    index.projects = vec![
+        release("app", "1", "26.4.1", &[("core", "*"), ("lib", "*")]),
+        release("lib", "1.0.0", "26.4.1", &[("core", "^1")]),
+        core,
+    ];
+    let app = &index.projects[0];
+    assert!(index.installable(app, "26.4.1").is_some());
+    let fixed = HashMap::from([("core", &index.projects[2].versions[0])]);
+    let missing = index
+        .missing_dependency_with(app, &app.versions[0], &|_, _| true, Some(&fixed))
+        .unwrap();
+    assert_eq!(missing.id, "core");
+    assert_eq!(missing.reason, DependencyFailure::Conflict("2.0.0".into()));
 
     // Two shared dependencies a level: 2^30 paths, each build checked once.
     index.projects = (0..60)

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Par sti mod a Cargo ghe serve na version sola de {crate}, ma nisuna de łe version blocàe sodisfa tuti i requisiti ({requirements}). I autori ga da métarse d’acordo so na version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} no sodisfa i requisiti dei mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock no dichiara {crate} {version} come dipendensa de {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nisun mod instałà dà łe dipendense blocàe de {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nisun mod instałà dà łe dipendense blocàe de {crate} {version}.",
+  "Requires {dep}: {why}": "Ghe vol {dep}: {why}",
+  "Not in Horizon's registry.": "No el xe nel rejistro de Horizon.",
+  "This project isn't a mod.": "Sto projeto no el xe na mod.",
+  "No published file matches that requirement.": "Nisun file publicà el rispeta sto requisito.",
+  "This modpack doesn't include it.": "Sto pacheto de mod no ła include.",
+  "Version {version} was already selected and doesn't match.": "Ła version {version} za sielta no ła va ben.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Ła version {version} no ła xe conpatibiłe co Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Par {pack} ghe vol {dep} {version}, ma xe za stà sielta ła {selected}.",
+  "Taken down: {reason}": "Cavà via: {reason}",
+  "Dependencies": "Dipendense",
+  "Required": "Obligatoria",
+  "Optional": "Facoltativa",
+  "Required dependencies are installed automatically.": "Łe dipendense obligatorie łe se instała in automàtego.",
+  "Incompatible": "Inconpatibiłe",
+  "Works with my build": "El funsiona co ła me version",
+  "Couldn't load dependencies.": "No se ga podesto cargar łe dipendense."
 }

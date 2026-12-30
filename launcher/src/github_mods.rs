@@ -1223,7 +1223,7 @@ pub fn install_planned(
         selected,
         plan,
         progress,
-        crate::browser::horizon::install_pinned,
+        crate::browser::horizon::install_github_pin,
     )
 }
 

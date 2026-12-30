@@ -187,10 +187,6 @@ fn install_version_in(
                 p.name, m.id, m.version
             ));
         };
-        if let Some(dep) = super::missing_dependency_for(index, mp, mv) {
-            let why = super::missing_dependency_message(&dep);
-            return Err(format!("{}: {why}", mp.name));
-        }
         let was = before
             .iter()
             .any(|s| s.split(' ').next() == Some(m.id.as_str()))
@@ -676,9 +672,7 @@ mod tests {
         });
         assert_eq!(
             result.unwrap_err(),
-            format!(
-                "Coordinates HUD: Requires core ^1, which has no installable build for Minecraft {GAME}."
-            )
+            "Cozy: Requires core ^1: Not in Horizon's registry."
         );
         assert!(!packs.join("cozy").exists());
         fs::remove_dir_all(&dir).unwrap();
@@ -1063,7 +1057,10 @@ mod tests {
         );
         let packs = dir.join("horizon-packs");
         let e = install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap_err();
-        assert!(e.contains("taken down: Test."), "{e}");
+        assert!(
+            e.contains("Coordinates HUD") && e.contains("Taken down: Test."),
+            "{e}"
+        );
         assert!(!packs.join("cozy").exists(), "nothing left behind");
         fs::remove_dir_all(&dir).unwrap();
     }

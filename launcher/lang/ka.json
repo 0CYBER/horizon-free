@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "ამ მოდებისთვის Cargo-ს სჭირდება {crate}-ის ერთი საერთო ვერსია, მაგრამ არც ერთი დაფიქსირებული ვერსია არ აკმაყოფილებს ყველა მოთხოვნას ({requirements}). ავტორები ერთ ვერსიაზე უნდა შეთანხმდნენ.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} არ აკმაყოფილებს მოდების მოთხოვნებს.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock-ში {crate} {version} არ არის მითითებული {parent}-ის დამოკიდებულებად.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "არცერთი დაყენებული მოდი არ უზრუნველყოფს {crate} {version}-ის დაფიქსირებულ დამოკიდებულებებს."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "არცერთი დაყენებული მოდი არ უზრუნველყოფს {crate} {version}-ის დაფიქსირებულ დამოკიდებულებებს.",
+  "Requires {dep}: {why}": "საჭიროა {dep}: {why}",
+  "Not in Horizon's registry.": "Horizon-ის რეესტრში არ არის.",
+  "This project isn't a mod.": "ეს პროექტი მოდი არ არის.",
+  "No published file matches that requirement.": "ამ მოთხოვნას არცერთი გამოქვეყნებული ფაილი არ აკმაყოფილებს.",
+  "This modpack doesn't include it.": "მოდების ეს ნაკრები მას არ შეიცავს.",
+  "Version {version} was already selected and doesn't match.": "უკვე არჩეული ვერსია {version} მოთხოვნას არ შეესაბამება.",
+  "Version {version} isn't compatible with Minecraft {game}.": "ვერსია {version} შეუთავსებელია Minecraft {game}-თან.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} მოითხოვს {dep} {version}-ს, მაგრამ უკვე არჩეულია {selected}.",
+  "Taken down: {reason}": "ამოღებულია: {reason}",
+  "Dependencies": "დამოკიდებულებები",
+  "Required": "სავალდებულო",
+  "Optional": "არასავალდებულო",
+  "Required dependencies are installed automatically.": "სავალდებულო დამოკიდებულებები ავტომატურად დაყენდება.",
+  "Incompatible": "შეუთავსებელი",
+  "Works with my build": "მუშაობს ჩემს ვერსიასთან",
+  "Couldn't load dependencies.": "დამოკიდებულებების ჩატვირთვა ვერ მოხერხდა."
 }

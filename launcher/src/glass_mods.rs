@@ -684,17 +684,20 @@ impl Launcher {
         }
         let details_failed =
             p.source != SourceId::Horizon && self.mods.browse.details_failed(p.source, &p.id);
-        let deps = if p.source == SourceId::Horizon {
-            browser::horizon::project_dependencies(&p.id)
-        } else {
-            self.mods
-                .browse
-                .cached_details(p.source, &p.id)
-                .map(|d| d.dependencies.clone())
-                .unwrap_or_default()
-        };
         let icon = self.mods_icon(&p, 64., 12.);
         let m = &self.mods;
+        let fallback;
+        let deps = if let Some(about) = m.about(&p) {
+            about.dependencies.as_slice()
+        } else if p.source == SourceId::Horizon {
+            fallback = browser::horizon::project_dependencies(&p.id);
+            &fallback[..]
+        } else {
+            m.browse
+                .cached_details(p.source, &p.id)
+                .map(|d| d.dependencies.as_slice())
+                .unwrap_or_default()
+        };
         let support = m.support(&p);
         let entry = m.entry(&p).cloned();
         let busy = m.busy.as_ref().map(|b| b.0.clone());
@@ -737,7 +740,12 @@ impl Launcher {
             })
         });
         let deps_section = if !deps.is_empty() {
-            Some(self.glass_detail_dependencies(p.source, &deps, entry.is_some()))
+            Some(self.glass_detail_dependencies(
+                p.source,
+                deps,
+                entry.is_none() && support.installable(),
+                cx,
+            ))
         } else if details_failed {
             let retry_project = p.clone();
             Some(
@@ -861,6 +869,8 @@ impl Launcher {
                     })
                     .into_any_element();
                     right = right.child(install);
+                } else if let Some(why) = &c.blocked {
+                    right = right.child(ui::text(12., FontWeight::NORMAL, 0.65).child(why.clone()));
                 }
                 components.push(
                     div()
@@ -986,7 +996,8 @@ impl Launcher {
         &self,
         source: SourceId,
         deps: &[browser::Dependency],
-        project_installed: bool,
+        can_install: bool,
+        cx: &mut Context<Self>,
     ) -> Div {
         use browser::DependencyKind;
         let groups = [
@@ -994,7 +1005,7 @@ impl Launcher {
             (DependencyKind::Optional, white(0.6)),
             (DependencyKind::Incompatible, ui::danger()),
         ];
-        let has_uninstalled_required = !project_installed
+        let has_uninstalled_required = can_install
             && deps.iter().any(|d| {
                 d.kind == DependencyKind::Required && !self.dependency_is_installed(source, &d.id)
             });
@@ -1028,12 +1039,32 @@ impl Launcher {
             for dep in deps.iter().filter(|d| d.kind == kind) {
                 let is_installed = self.dependency_is_installed(source, &dep.id);
                 let label = dep.name.as_deref().unwrap_or(&dep.id).to_owned();
+                let provider = if source == SourceId::Horizon && dep.name.is_some() {
+                    let id = dep.id.clone();
+                    ui::link(
+                        SharedString::from(format!("mods-detail-dep-{id}")),
+                        label,
+                        &self.theme,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(provider) = browser::horizon::known_project(&id) {
+                            this.check_opened(&provider);
+                            this.mods_open(provider);
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element()
+                } else {
+                    ui::text(13., FontWeight::NORMAL, 0.85)
+                        .child(label)
+                        .into_any_element()
+                };
                 let mut row = div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.))
-                    .child(ui::text(13., FontWeight::NORMAL, 0.85).child(label))
+                    .child(provider)
                     .children(dep.version_req.as_ref().map(|ver| {
                         ui::text(11., FontWeight::NORMAL, 0.55)
                             .font_family(theme::MONO)

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo는 이 모드에서 사용할 {crate}의 버전을 하나로 통일해야 하지만, 고정된 버전 중 모든 요구 사항({requirements})을 충족하는 버전이 없습니다. 제작자들이 하나의 버전에 합의해야 합니다.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} 버전이 모드의 요구 사항을 충족하지 않습니다.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock에 {crate} {version} 버전이 {parent}의 의존성으로 선언되어 있지 않습니다.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "설치된 모드 중 {crate} {version}의 고정된 의존성을 제공하는 모드가 없습니다."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "설치된 모드 중 {crate} {version}의 고정된 의존성을 제공하는 모드가 없습니다.",
+  "Requires {dep}: {why}": "{dep} 필요: {why}",
+  "Not in Horizon's registry.": "Horizon 레지스트리에 없습니다.",
+  "This project isn't a mod.": "이 프로젝트는 모드가 아닙니다.",
+  "No published file matches that requirement.": "게시된 파일 중 요구 사항을 충족하는 파일이 없습니다.",
+  "This modpack doesn't include it.": "이 모드팩에 포함되지 않았습니다.",
+  "Version {version} was already selected and doesn't match.": "이미 선택한 버전 {version}은(는) 요구 사항에 맞지 않습니다.",
+  "Version {version} isn't compatible with Minecraft {game}.": "버전 {version}은(는) Minecraft {game}와(과) 호환되지 않습니다.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack}에 {dep} {version} 버전이 필요하지만 이미 {selected} 버전을 선택했습니다.",
+  "Taken down: {reason}": "게시 중단: {reason}",
+  "Dependencies": "의존성",
+  "Required": "필수",
+  "Optional": "선택 사항",
+  "Required dependencies are installed automatically.": "필수 의존성은 자동으로 설치됩니다.",
+  "Incompatible": "호환되지 않음",
+  "Works with my build": "내 빌드에서 작동",
+  "Couldn't load dependencies.": "의존성을 불러오지 못했습니다."
 }

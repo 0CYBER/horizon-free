@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Бул моддор үчүн Cargo программасына {crate} топтомунун бир нускасы керек, бирок бекитилген нускалардын бири да бардык талаптарга ({requirements}) жооп бербейт. Авторлор бир нуска боюнча макулдашуусу керек.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} моддордун талаптарына жооп бербейт.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock файлында {crate} {version} топтому {parent} топтомунун көз карандылыгы катары көрсөтүлгөн эмес.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Орнотулган моддордун бири да {crate} {version} топтомунун бекитилген көз карандылыктарын бербейт."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Орнотулган моддордун бири да {crate} {version} топтомунун бекитилген көз карандылыктарын бербейт.",
+  "Requires {dep}: {why}": "{dep} керек: {why}",
+  "Not in Horizon's registry.": "Horizon реестринде жок.",
+  "This project isn't a mod.": "Бул долбоор мод эмес.",
+  "No published file matches that requirement.": "Жарыяланган файлдардын эч бири бул талапка жооп бербейт.",
+  "This modpack doesn't include it.": "Бул моддор топтомуна ал кирбейт.",
+  "Version {version} was already selected and doesn't match.": "Мурда тандалган {version} версиясы туура келбейт.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} версиясы Minecraft {game} менен шайкеш эмес.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} үчүн {dep} {version} керек, бирок {selected} мурунтан тандалган.",
+  "Taken down: {reason}": "Алып салынды: {reason}",
+  "Dependencies": "Көз карандылыктар",
+  "Required": "Милдеттүү",
+  "Optional": "Ыктыярдуу",
+  "Required dependencies are installed automatically.": "Милдеттүү көз карандылыктар автоматтык түрдө орнотулат.",
+  "Incompatible": "Шайкеш эмес",
+  "Works with my build": "Менин версиям менен иштейт",
+  "Couldn't load dependencies.": "Көз карандылыктарды жүктөө мүмкүн болгон жок."
 }

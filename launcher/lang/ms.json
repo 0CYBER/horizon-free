@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo memerlukan satu versi {crate} untuk mod ini, tetapi tiada versi yang dikunci memenuhi semua keperluan ({requirements}). Para pencipta mod perlu bersetuju tentang satu versi.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} tidak memenuhi keperluan mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock tidak menyenaraikan {crate} {version} sebagai kebergantungan {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Tiada mod yang dipasang menyediakan kebergantungan terkunci untuk {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Tiada mod yang dipasang menyediakan kebergantungan terkunci untuk {crate} {version}.",
+  "Requires {dep}: {why}": "Memerlukan {dep}: {why}",
+  "Not in Horizon's registry.": "Tiada dalam daftar Horizon.",
+  "This project isn't a mod.": "Projek ini bukan mod.",
+  "No published file matches that requirement.": "Tiada fail yang diterbitkan memenuhi syarat ini.",
+  "This modpack doesn't include it.": "Pek mod ini tidak menyertakannya.",
+  "Version {version} was already selected and doesn't match.": "Versi {version} yang telah dipilih tidak sepadan.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versi {version} tidak serasi dengan Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} memerlukan {dep} {version}, tetapi {selected} telah dipilih.",
+  "Taken down: {reason}": "Ditarik balik: {reason}",
+  "Dependencies": "Kebergantungan",
+  "Required": "Wajib",
+  "Optional": "Pilihan",
+  "Required dependencies are installed automatically.": "Kebergantungan wajib dipasang secara automatik.",
+  "Incompatible": "Tidak serasi",
+  "Works with my build": "Berfungsi dengan binaan saya",
+  "Couldn't load dependencies.": "Tidak dapat memuatkan kebergantungan."
 }

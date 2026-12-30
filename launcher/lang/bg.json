@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "За тези модове Cargo изисква една версия на {crate}, но никоя от фиксираните версии не отговаря на всички изисквания ({requirements}). Авторите трябва да се споразумеят за обща версия.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не отговаря на изискванията на модовете.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: в Cargo.lock {crate} {version} не е посочен като зависимост на {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Никой от инсталираните модове не предоставя фиксираните зависимости на {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Никой от инсталираните модове не предоставя фиксираните зависимости на {crate} {version}.",
+  "Requires {dep}: {why}": "Изисква {dep}: {why}",
+  "Not in Horizon's registry.": "Липсва в регистъра на Horizon.",
+  "This project isn't a mod.": "Този проект не е мод.",
+  "No published file matches that requirement.": "Никой публикуван файл не отговаря на това изискване.",
+  "This modpack doesn't include it.": "Този пакет с модове не го включва.",
+  "Version {version} was already selected and doesn't match.": "Вече избраната версия {version} не отговаря на изискването.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Версия {version} не е съвместима с Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} изисква {dep} {version}, но вече е избрана {selected}.",
+  "Taken down: {reason}": "Премахнато: {reason}",
+  "Dependencies": "Зависимости",
+  "Required": "Задължително",
+  "Optional": "По избор",
+  "Required dependencies are installed automatically.": "Задължителните зависимости се инсталират автоматично.",
+  "Incompatible": "Несъвместимо",
+  "Works with my build": "Работи с моята версия",
+  "Couldn't load dependencies.": "Зависимостите не можаха да се заредят."
 }

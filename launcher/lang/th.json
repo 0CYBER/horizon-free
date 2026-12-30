@@ -1396,5 +1396,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo ต้องใช้ {crate} เวอร์ชันเดียวกันสำหรับม็อดเหล่านี้ แต่ไม่มีเวอร์ชันที่ล็อกไว้เวอร์ชันใดตรงตามข้อกำหนดทั้งหมด ({requirements}) ผู้สร้างต้องตกลงกันว่าจะใช้เวอร์ชันใด",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ไม่ตรงตามข้อกำหนดของม็อด",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ไม่ได้ระบุว่า {parent} ต้องใช้ {crate} {version}",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "ไม่มีม็อดที่ติดตั้งไว้ที่จัดหาแพ็กเกจเวอร์ชันที่ล็อกไว้สำหรับ {crate} {version}"
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "ไม่มีม็อดที่ติดตั้งไว้ที่จัดหาแพ็กเกจเวอร์ชันที่ล็อกไว้สำหรับ {crate} {version}",
+  "Requires {dep}: {why}": "ต้องใช้ {dep}: {why}",
+  "Not in Horizon's registry.": "ไม่มีในทะเบียนของ Horizon",
+  "This project isn't a mod.": "โปรเจกต์นี้ไม่ใช่ม็อด",
+  "No published file matches that requirement.": "ไม่มีไฟล์ที่เผยแพร่แล้วที่ตรงตามข้อกำหนดนี้",
+  "This modpack doesn't include it.": "ม็อดแพ็กนี้ไม่ได้รวมไว้",
+  "Version {version} was already selected and doesn't match.": "เวอร์ชัน {version} ที่เลือกไว้แล้วไม่ตรงตามข้อกำหนด",
+  "Version {version} isn't compatible with Minecraft {game}.": "เวอร์ชัน {version} ใช้ร่วมกับ Minecraft {game} ไม่ได้",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} ต้องใช้ {dep} {version} แต่เลือก {selected} ไว้แล้ว",
+  "Taken down: {reason}": "ถูกถอดออก: {reason}",
+  "Dependencies": "ส่วนที่ต้องใช้ร่วมกัน",
+  "Required": "จำเป็น",
+  "Optional": "ไม่บังคับ",
+  "Required dependencies are installed automatically.": "ส่วนที่จำเป็นจะติดตั้งโดยอัตโนมัติ",
+  "Incompatible": "ไม่เข้ากัน",
+  "Works with my build": "ใช้ได้กับบิลด์ของฉัน",
+  "Couldn't load dependencies.": "โหลดส่วนที่ต้องใช้ร่วมกันไม่ได้"
 }

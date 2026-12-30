@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo wymaga jednej wersji pakietu {crate} dla tych modów, ale żadna z przypiętych wersji nie spełnia wszystkich wymagań ({requirements}). Autorzy muszą uzgodnić wspólną wersję.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} nie spełnia wymagań modów.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: w pliku Cargo.lock nie podano {crate} {version} jako zależności pakietu {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Żaden zainstalowany mod nie dostarcza przypiętych zależności pakietu {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Żaden zainstalowany mod nie dostarcza przypiętych zależności pakietu {crate} {version}.",
+  "Requires {dep}: {why}": "Wymaga {dep}: {why}",
+  "Not in Horizon's registry.": "Brak w rejestrze Horizon.",
+  "This project isn't a mod.": "Ten projekt nie jest modem.",
+  "No published file matches that requirement.": "Żaden opublikowany plik nie spełnia tego wymagania.",
+  "This modpack doesn't include it.": "Ta paczka modów go nie zawiera.",
+  "Version {version} was already selected and doesn't match.": "Wybrana wcześniej wersja {version} nie spełnia wymagania.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Wersja {version} jest niezgodna z Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} wymaga {dep} {version}, ale wybrano już wersję {selected}.",
+  "Taken down: {reason}": "Wycofano: {reason}",
+  "Dependencies": "Zależności",
+  "Required": "Wymagane",
+  "Optional": "Opcjonalne",
+  "Required dependencies are installed automatically.": "Wymagane zależności są instalowane automatycznie.",
+  "Incompatible": "Niezgodne",
+  "Works with my build": "Działa z moją wersją",
+  "Couldn't load dependencies.": "Nie udało się wczytać zależności."
 }

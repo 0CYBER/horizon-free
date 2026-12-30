@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Kailangan ng Cargo ng iisang bersyon ng {crate} para sa mga mod na ito, pero walang naka-lock na bersyong tumutugon sa lahat ng kinakailangan ({requirements}). Dapat magkasundo ang mga may-akda sa isang bersyon.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: Hindi natutugunan ng {crate} {version} ang mga kinakailangan ng mga mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Hindi nakalista sa Cargo.lock ang {crate} {version} bilang dependency ng {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Walang naka-install na mod na nagbibigay ng mga naka-lock na dependency ng {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Walang naka-install na mod na nagbibigay ng mga naka-lock na dependency ng {crate} {version}.",
+  "Requires {dep}: {why}": "Kailangan ang {dep}: {why}",
+  "Not in Horizon's registry.": "Wala sa rehistro ng Horizon.",
+  "This project isn't a mod.": "Hindi mod ang proyektong ito.",
+  "No published file matches that requirement.": "Walang nailathalang file na tumutugon sa kinakailangang ito.",
+  "This modpack doesn't include it.": "Hindi ito kasama sa modpack na ito.",
+  "Version {version} was already selected and doesn't match.": "Hindi tugma ang napili nang bersyong {version}.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Hindi tugma ang bersyong {version} sa Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Kailangan ng {pack} ang {dep} {version}, pero napili na ang {selected}.",
+  "Taken down: {reason}": "Inalis: {reason}",
+  "Dependencies": "Mga dependency",
+  "Required": "Kailangan",
+  "Optional": "Opsyonal",
+  "Required dependencies are installed automatically.": "Awtomatikong ini-install ang mga kailangang dependency.",
+  "Incompatible": "Hindi tugma",
+  "Works with my build": "Gumagana sa build ko",
+  "Couldn't load dependencies.": "Hindi ma-load ang mga dependency."
 }

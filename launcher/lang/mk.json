@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "За овие модови на Cargo му треба една верзија на {crate}, но ниту една од заклучените верзии не ги исполнува сите барања ({requirements}). Авторите мора да се договорат за заедничка верзија.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не ги исполнува барањата на модовите.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: во Cargo.lock пакетот {crate} {version} не е наведен како зависност на {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ниту еден инсталиран мод не ги обезбедува заклучените зависности на {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ниту еден инсталиран мод не ги обезбедува заклучените зависности на {crate} {version}.",
+  "Requires {dep}: {why}": "Потребно е {dep}: {why}",
+  "Not in Horizon's registry.": "Го нема во регистарот на Horizon.",
+  "This project isn't a mod.": "Овој проект не е мод.",
+  "No published file matches that requirement.": "Ниту една објавена датотека не го исполнува овој услов.",
+  "This modpack doesn't include it.": "Овој пакет модови не го вклучува.",
+  "Version {version} was already selected and doesn't match.": "Веќе избраната верзија {version} не одговара.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Верзијата {version} не е компатибилна со Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "За {pack} е потребно {dep} {version}, но веќе е избрана {selected}.",
+  "Taken down: {reason}": "Отстрането: {reason}",
+  "Dependencies": "Зависности",
+  "Required": "Задолжително",
+  "Optional": "По избор",
+  "Required dependencies are installed automatically.": "Задолжителните зависности се инсталираат автоматски.",
+  "Incompatible": "Некомпатибилно",
+  "Works with my build": "Работи со мојата верзија",
+  "Couldn't load dependencies.": "Не може да се вчитаат зависностите."
 }

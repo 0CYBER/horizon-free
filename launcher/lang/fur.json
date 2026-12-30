@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Par chescj mod Cargo al à bisugne di une sole version di {crate}, ma nissune des versions blocadis e sodisfe ducj i recuisîts ({requirements}). I autôrs si àn di meti dacuardi suntune version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} nol sodisfe i recuisîts dai mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock nol declare {crate} {version} tant che dipendence di {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nissun mod instalât al furnìs lis dipendencis blocadis di {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nissun mod instalât al furnìs lis dipendencis blocadis di {crate} {version}.",
+  "Requires {dep}: {why}": "Al covente {dep}: {why}",
+  "Not in Horizon's registry.": "Nol è tal regjistri di Horizon.",
+  "This project isn't a mod.": "Chest progjet nol è un mod.",
+  "No published file matches that requirement.": "Nissun file publicât al sodisfe chest requisît.",
+  "This modpack doesn't include it.": "Chest pachet di mod no lu inclût.",
+  "Version {version} was already selected and doesn't match.": "La version {version} za sielte no va ben.",
+  "Version {version} isn't compatible with Minecraft {game}.": "La version {version} no je compatibile cun Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "A {pack} al covente {dep} {version}, ma e je za stade sielte {selected}.",
+  "Taken down: {reason}": "Gjavât: {reason}",
+  "Dependencies": "Dipendencis",
+  "Required": "Obligatori",
+  "Optional": "Facoltatîf",
+  "Required dependencies are installed automatically.": "Lis dipendencis obligatoris a vegnin instaladis in automatic.",
+  "Incompatible": "Incompatibil",
+  "Works with my build": "Al funzione cu la mê version",
+  "Couldn't load dependencies.": "Impussibil cjariâ lis dipendencis."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "يحتاج Cargo إلى إصدار واحد من {crate} لهذه التعديلات، لكن لا يلبّي أي من الإصدارات المحددة جميع المتطلبات ({requirements}). على المؤلفين الاتفاق على إصدار واحد.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: لا يلبّي {crate} {version} متطلبات التعديلات.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: لا يدرج Cargo.lock الحزمة {crate} {version} ضمن تبعيات {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "لا يوفّر أي تعديل مثبّت التبعيات المحددة في ملف القفل للحزمة {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "لا يوفّر أي تعديل مثبّت التبعيات المحددة في ملف القفل للحزمة {crate} {version}.",
+  "Requires {dep}: {why}": "يتطلب {dep}: {why}",
+  "Not in Horizon's registry.": "غير موجود في سجل Horizon.",
+  "This project isn't a mod.": "هذا المشروع ليس تعديلًا.",
+  "No published file matches that requirement.": "لا يوجد ملف منشور يفي بهذا المتطلب.",
+  "This modpack doesn't include it.": "حزمة التعديلات هذه لا تتضمنه.",
+  "Version {version} was already selected and doesn't match.": "الإصدار المحدد سابقًا {version} لا يطابق المتطلب.",
+  "Version {version} isn't compatible with Minecraft {game}.": "الإصدار {version} غير متوافق مع Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "تتطلب {pack} {dep} {version}، لكن الإصدار {selected} محدد بالفعل.",
+  "Taken down: {reason}": "تمت الإزالة: {reason}",
+  "Dependencies": "التبعيات",
+  "Required": "مطلوب",
+  "Optional": "اختياري",
+  "Required dependencies are installed automatically.": "تُثبّت التبعيات المطلوبة تلقائيًا.",
+  "Incompatible": "غير متوافق",
+  "Works with my build": "يعمل مع إصداري",
+  "Couldn't load dependencies.": "تعذّر تحميل التبعيات."
 }

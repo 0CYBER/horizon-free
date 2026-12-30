@@ -2514,9 +2514,9 @@ fn a_published_mod_installs_its_required_manifest_dependency_first() {
     overlay.name = "Overlay".into();
     overlay.key = None;
     let v = &mut overlay.versions[0];
-    v.dependencies = index::inspect(&overlay.kind, &archive)
-        .unwrap()
-        .dependencies;
+    let facts = index::inspect(&overlay.kind, &archive).unwrap();
+    v.dependencies = facts.dependencies;
+    v.optional_dependencies = facts.optional_dependencies;
     v.file = index::File {
         name: "overlay.hmod".into(),
         url: format!("file://{}", archive.display()),
@@ -2525,7 +2525,16 @@ fn a_published_mod_installs_its_required_manifest_dependency_first() {
         signature: None,
     };
     index.projects.push(overlay);
-    let project = project_of(&index, index.project("overlay").unwrap()).unwrap();
+    let p = index.project("overlay").unwrap();
+    let project = project_of(&index, p).unwrap();
+    let v = version_of(&index, p, &p.versions[0]);
+    assert_eq!(v.required, ["coords_hud"]);
+    assert_eq!(v.dependencies[0].kind, DependencyKind::Required);
+    assert_eq!(v.dependencies[0].name.as_deref(), Some("Coordinates HUD"));
+    assert_eq!(v.dependencies[1].kind, DependencyKind::Optional);
+    assert_eq!(v.dependencies[1].id, "extra");
+    assert_eq!(v.dependencies[1].version_req.as_deref(), Some("*"));
+    assert_eq!(details_dependencies(&index, p), v.dependencies);
     let done = install_from(&index, &Files::LOCAL, &project, &home, &|_, _| {}).unwrap();
     assert_eq!(done.len(), 2);
     assert_eq!(done[0].project, "coords_hud");
@@ -2671,12 +2680,46 @@ fn plan_install_resolves_transitively_skips_installed_handles_cycles_and_enforce
     let app_conflict = make_mod("app", "App", &["left", "right"]);
     let mut conflict_index = base;
     conflict_index.projects = vec![app_conflict, left, right, core_multi];
+    let row = &versions_of(&conflict_index, "app")[0];
+    let why = row.blocked.as_deref().unwrap();
+    assert!(
+        why.contains("Core Lib 2.0.0") && why.contains("1.0.0"),
+        "{why}"
+    );
+    assert!(!project_of(&conflict_index, &conflict_index.projects[0])
+        .unwrap()
+        .support()
+        .installable());
     let err = {
         let app = conflict_index.project("app").unwrap();
         let mut planner = InstallPlanner::new(&conflict_index, &home, &empty);
         planner.add(app, &app.versions[0], false, 0).unwrap_err()
     };
-    assert!(err.contains("conflicting versions"), "{err}");
+    assert_eq!(err, why);
+    // A compatible older release of Right keeps the queued Core Lib 1.0.0.
+    let mut older_right = conflict_index.projects[2].versions[0].clone();
+    older_right.version = "1.0.0".into();
+    older_right.requires[0].version = "^1".into();
+    conflict_index.projects[2].versions[0].version = "1.1.0".into();
+    conflict_index.projects[2].versions.push(older_right);
+    let app = &conflict_index.projects[0];
+    let mut planner = InstallPlanner::new(&conflict_index, &home, &empty);
+    planner
+        .add(app, newest(&conflict_index, app).unwrap(), false, 0)
+        .unwrap();
+    let planned = planner
+        .steps
+        .iter()
+        .map(|s| (s.project.id.as_str(), s.version.version.as_str()));
+    assert_eq!(
+        planned.collect::<Vec<_>>(),
+        [
+            ("core", "1.0.0"),
+            ("left", "1.0.0"),
+            ("right", "1.0.0"),
+            ("app", "1.0.0"),
+        ]
+    );
 
     // Exact sha256 pin mismatch fails without falling back to a version-only match.
     let mut bad_pin = index.clone();
@@ -2870,6 +2913,26 @@ fn plan_install_honours_a_mods_version_requirement() {
     );
     fs::remove_dir_all(&home).unwrap();
 
+    // The first requirement allows Core 2, but the later dependency needs Core 1.
+    // The planner must select the same compatible graph that the browser offered.
+    let mut siblings = base.clone();
+    siblings.projects = vec![
+        mod_with("app", &["1.0.0"], &[("core", "*"), ("lib", "*")]),
+        mod_with("lib", &["1.0.0"], &[("core", "^1")]),
+        core.clone(),
+    ];
+    let home = scratch("dep-req-siblings");
+    assert!(newest(&siblings, &siblings.projects[0]).is_ok());
+    assert_eq!(
+        planned(&siblings, &empty, &home),
+        [
+            ("core".into(), "1.9.0".into()),
+            ("lib".into(), "1.0.0".into()),
+            ("app".into(), "1.0.0".into()),
+        ]
+    );
+    fs::remove_dir_all(&home).unwrap();
+
     // A requirement nothing satisfies, and one that does not parse, fail before any install.
     for (name, want) in [("dep-req-none", "^3"), ("dep-req-bad", "not a req!!")] {
         let index = {
@@ -2882,7 +2945,12 @@ fn plan_install_honours_a_mods_version_requirement() {
         let mut planner = InstallPlanner::new(&index, &home, &empty);
         let err = planner.add(app, &app.versions[0], false, 0).unwrap_err();
         assert!(
-            err.contains("isn't in Horizon's registry") && err.contains(want),
+            err.contains(want)
+                && err.contains(if want == "^3" {
+                    "No published file"
+                } else {
+                    "isn't in Horizon's registry"
+                }),
             "{err}"
         );
         fs::remove_dir_all(&home).unwrap();
@@ -2925,6 +2993,127 @@ fn details_dependencies_uses_newest_installable_version() {
     assert_eq!(deps.len(), 1);
     assert_eq!(deps[0].id, "core");
     assert_eq!(deps[0].name.as_deref(), Some("Core Lib"));
+}
+
+#[test]
+fn blocked_registry_releases_name_the_provider_and_skip_to_an_older_in_range_build() {
+    let mut index = sample();
+    let mut app = index.projects[0].clone();
+    app.versions[0].dependencies.push(index::Requirement {
+        id: "library".into(),
+        version: "^1".into(),
+        sha256: String::new(),
+    });
+    let mut lib = index.projects[0].clone();
+    lib.name = "Library".into();
+    lib.id = "library".into();
+    let release = |number: &str| {
+        let mut v = lib.versions[0].clone();
+        v.version = number.into();
+        v.file.sha256 = index::sha256(number.as_bytes());
+        v
+    };
+    let (new, withdrawn, older) = (release("2.0.0"), release("1.9.0"), release("1.5.0"));
+    index.projects = vec![app];
+    let blocked = |index: &Index, expected: &str| {
+        let p = &index.projects[0];
+        let row = version_of(index, p, &p.versions[0]);
+        let why = row.blocked.as_deref().unwrap();
+        assert!(why.contains(expected) && why.contains("^1"), "{why}");
+        assert_eq!(project_of(index, p).unwrap().blocked, row.blocked);
+        assert!(newest(index, p).unwrap_err().contains(why));
+        assert!(super::super::pick(Kind::Mod, &[row], true).is_none());
+    };
+    blocked(&index, "Not in Horizon's registry");
+    lib.versions = vec![new];
+    index.projects.push(lib);
+    blocked(&index, "No published file");
+    index.revoked.push(index::Revoked {
+        id: "library".into(),
+        sha256: Some(withdrawn.file.sha256.clone()),
+        reason: "unsafe".into(),
+        date: String::new(),
+    });
+    index.projects[1].versions.push(withdrawn);
+    blocked(&index, "Taken down: unsafe");
+
+    let p = &index.projects[0];
+    let mut available = p.versions[0].clone();
+    available.version = "0.0.9".into();
+    available.dependencies.clear();
+    available.optional_dependencies = p.versions[0].dependencies.clone();
+    index.projects[0].versions.push(available);
+    let p = &index.projects[0];
+    let rows = versions_of(&index, &p.id);
+    assert_eq!(
+        super::super::pick(Kind::Mod, &rows, true).unwrap().id,
+        "0.0.9"
+    );
+    let deps = details_dependencies(&index, p);
+    assert_eq!(deps[0].kind, DependencyKind::Optional);
+    assert_eq!(deps[0].name.as_deref(), Some("Library"));
+    assert_eq!(deps[0].version_req.as_deref(), Some("^1"));
+
+    index.projects[1].versions.push(older);
+    let p = &index.projects[0];
+    let home = tempfile::tempdir().unwrap();
+    let empty = installed::Installed::default();
+    let mut planner = InstallPlanner::new(&index, home.path(), &empty);
+    planner
+        .add(p, newest(&index, p).unwrap(), false, 0)
+        .unwrap();
+    assert_eq!(planner.steps[0].project.id, "library");
+    assert_eq!(planner.steps[0].version.version, "1.5.0");
+}
+
+#[test]
+fn collection_checks_its_own_pins_not_unrelated_versions_of_a_provider() {
+    let mut index = sample();
+    let mut lib = index.projects[0].clone();
+    lib.id = "library".into();
+    lib.name = "Library".into();
+    lib.versions[0].version = "1.0.0".into();
+    let mut other = lib.versions[0].clone();
+    other.version = "2.0.0".into();
+    other.file.sha256 = "b".repeat(64);
+    index.projects[0].versions[0]
+        .dependencies
+        .push(index::Requirement {
+            id: "library".into(),
+            version: "^1".into(),
+            sha256: String::new(),
+        });
+    let wrong = index::Requirement {
+        id: lib.id.clone(),
+        version: other.version.clone(),
+        sha256: other.file.sha256.clone(),
+    };
+    lib.versions.insert(0, other);
+    index.projects.push(lib);
+    let blocked = |index: &Index, expected: &str| {
+        let pack = index.project("cozy").unwrap();
+        let card = project_of(index, pack).unwrap();
+        let why = card.blocked.unwrap();
+        assert!(
+            why.contains("Library ^1") && why.contains(expected),
+            "{why}"
+        );
+        let rows = versions_of(index, "cozy");
+        assert_eq!(rows[0].blocked.as_ref(), Some(&why));
+        assert!(super::super::pick(Kind::Modpack, &rows, true).is_none());
+        assert!(newest(index, pack).unwrap_err().contains(&why));
+    };
+    blocked(&index, "doesn't include");
+    index.projects[1].versions[0].requires.push(wrong);
+    blocked(&index, "2.0.0");
+    let lib = index.project("library").unwrap();
+    let right = index::Requirement {
+        id: lib.id.clone(),
+        version: lib.versions[1].version.clone(),
+        sha256: lib.versions[1].file.sha256.clone(),
+    };
+    index.projects[1].versions[0].requires[1] = right;
+    assert!(newest(&index, index.project("cozy").unwrap()).is_ok());
 }
 
 #[test]
@@ -3287,6 +3476,32 @@ fn staged_install_activates_mod_with_dependency_or_leaves_previous_set_untouched
     app_proj.name = "App Mod".into();
     app_proj.key = None;
     app_proj.versions = vec![make_version("1.0.0", &app_path, &app_bytes, app_dep)];
+
+    // A different release in the registry cannot satisfy an edge between
+    // two staged members. This batch pins Core 1, but App requires Core 2.
+    let mut pinned = sample();
+    pinned.projects = vec![app_proj.clone(), core_proj.clone()];
+    let steps = [(0, 0), (1, 1)].map(|(i, j)| StagedStep {
+        project: &pinned.projects[i],
+        version: &pinned.projects[i].versions[j],
+        as_dependency: None,
+        staged: None,
+    });
+    let why = install_staged(
+        &pinned,
+        &Files::LOCAL,
+        &steps,
+        &home,
+        |_, _| Ok(None),
+        || Ok(()),
+        &|_, _| {},
+    )
+    .unwrap_err();
+    assert!(
+        why.contains("Core Lib ^2") && why.contains("1.0.0"),
+        "{why}"
+    );
+    assert!(!home.join("horizon-mods/app_mod.hmod").exists());
 
     // 1. Fresh install where `app_mod` fails verification after `core_lib` succeeds:
     // neither mod may be written, enabled, or recorded in mod-browser.json.

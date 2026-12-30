@@ -207,7 +207,7 @@ pub(super) fn from_list(
     }
     let loaded = list.and_then(|list| {
         Ok(Loaded {
-            index: Arc::new(Index::parse(&text(&list)?)?),
+            index: Arc::new(Index::parse_for_browser(&text(&list)?, false)?),
             files: Files {
                 local: false,
                 list: Some(list),
@@ -231,10 +231,7 @@ fn fetch_index(at: &str) -> Result<Index, String> {
         let file = fs::File::open(at).map_err(|e| format!("{at}: {e}"))?;
         index::read_index_text(file).map_err(|e| format!("{at}: {e}"))?
     };
-    match local() {
-        true => Index::parse_local(&text),
-        false => Index::parse(&text),
-    }
+    Index::parse_for_browser(&text, local())
 }
 
 /// A project's ratings: 1 to 5 stars, their mean and how many.
@@ -511,19 +508,38 @@ fn fits(index: &Index, p: &index::Project, v: &index::Version) -> bool {
         && !needs_other_shader_api(p, v)
 }
 
-fn missing_dependency_message(dep: &index::MissingDependency) -> String {
+fn missing_dependency_message(index: &Index, dep: &index::MissingDependency) -> String {
+    use index::DependencyFailure as Failure;
     let name = dep.name.as_deref().unwrap_or(&dep.id);
-    if dep.version.is_empty() || dep.version == "*" {
-        trf(
-            "Requires {dep}, which has no installable build for Minecraft {game}.",
-            &[("dep", name), ("game", GAME)],
-        )
-    } else {
-        trf(
-            "Requires {dep} {version}, which has no installable build for Minecraft {game}.",
-            &[("dep", name), ("version", &dep.version), ("game", GAME)],
-        )
-    }
+    let needed = match dep.version.as_str() {
+        "" | "*" => name.to_owned(),
+        range => format!("{name} {range}"),
+    };
+    let why = match &dep.reason {
+        Failure::Unlisted => tr("Not in Horizon's registry.").to_owned(),
+        Failure::NotMod => tr("This project isn't a mod.").to_owned(),
+        Failure::NoMatch => tr("No published file matches that requirement.").to_owned(),
+        Failure::TakenDown(reason) => trf("Taken down: {reason}", &[("reason", reason)]),
+        Failure::NotInPack => tr("This modpack doesn't include it.").to_owned(),
+        Failure::SearchLimit => {
+            return trf("{pack}'s dependencies go too deep.", &[("pack", name)])
+        }
+        Failure::Conflict(version) => trf(
+            "Version {version} was already selected and doesn't match.",
+            &[("version", version)],
+        ),
+        Failure::Incompatible(version) => index
+            .project(&dep.id)
+            .and_then(|p| p.versions.iter().find(|v| v.version == *version))
+            .and_then(|v| unsupported_capabilities(&v.capabilities).or_else(|| wasm::listed(v)))
+            .unwrap_or_else(|| {
+                trf(
+                    "Version {version} isn't compatible with Minecraft {game}.",
+                    &[("version", version), ("game", GAME)],
+                )
+            }),
+    };
+    trf("Requires {dep}: {why}", &[("dep", &needed), ("why", &why)])
 }
 
 /// Whether version `v` of `p` is a shader pack made for a shader API line the installed game
@@ -538,7 +554,7 @@ fn needs_other_shader_api(p: &index::Project, v: &index::Version) -> bool {
 fn installable<'a>(index: &Index, p: &'a index::Project) -> Option<&'a index::Version> {
     match p.kind {
         index::Kind::Shader => index.installable_for(p, GAME, &crate::game_shader_api::served()),
-        index::Kind::Mod | index::Kind::NativeMod => p
+        index::Kind::Mod | index::Kind::NativeMod | index::Kind::Modpack => p
             .versions
             .iter()
             .find(|v| fits(index, p, v) && missing_dependency_for(index, p, v).is_none()),
@@ -665,7 +681,7 @@ fn project_of(index: &Index, p: &index::Project) -> Option<Project> {
         }
         Blocked::OtherShaderApi(api) => made_for_other_shader_api(&api),
         Blocked::IncompatibleWasm(why) => why,
-        Blocked::MissingDependency(dep) => missing_dependency_message(&dep),
+        Blocked::MissingDependency(dep) => missing_dependency_message(index, &dep),
     });
     Some(Project {
         source: SourceId::Horizon,
@@ -708,22 +724,22 @@ pub fn project_dependencies(id: &str) -> Vec<Dependency> {
     let Some(p) = index.project(id) else {
         return Vec::new();
     };
-    let Some(v) = installable(&index, p)
-        .or_else(|| p.versions.iter().find(|v| v.targets(&p.kind, GAME)))
-        .or_else(|| p.versions.first())
-    else {
-        return Vec::new();
-    };
-    dependencies_of(&index, v)
+    details_dependencies(&index, p)
 }
 
 fn dependencies_of(index: &Index, v: &index::Version) -> Vec<Dependency> {
     v.requirements()
         .iter()
-        .map(|r| Dependency {
+        .map(|r| (r, DependencyKind::Required))
+        .chain(
+            v.optional_dependencies
+                .iter()
+                .map(|r| (r, DependencyKind::Optional)),
+        )
+        .map(|(r, kind)| Dependency {
             id: r.id.clone(),
             name: index.project(&r.id).map(|m| m.name.clone()),
-            kind: DependencyKind::Required,
+            kind,
             version_req: (!r.version.is_empty()).then(|| r.version.clone()),
         })
         .collect()
@@ -733,8 +749,7 @@ fn dependencies_of(index: &Index, v: &index::Version) -> Vec<Dependency> {
 /// would install ([`newest`]), falling back to the newest listed version only when none is
 /// installable here.
 fn details_dependencies(index: &Index, p: &index::Project) -> Vec<Dependency> {
-    newest(index, p)
-        .ok()
+    installable(index, p)
         .or_else(|| p.versions.iter().find(|v| v.targets(&p.kind, GAME)))
         .or_else(|| p.versions.first())
         .map(|v| dependencies_of(index, v))
@@ -764,7 +779,7 @@ fn version_of(index: &Index, p: &index::Project, v: &index::Version) -> Version 
         pinned: Vec::new(),
         blocked: index
             .revoked(&p.id, &v.file.sha256)
-            .map(|r| format!("taken down: {}", r.reason))
+            .map(|r| trf("Taken down: {reason}", &[("reason", &r.reason)]))
             .or_else(|| unsupported_capabilities(&v.capabilities))
             .or_else(|| {
                 (index::previous_game(&v.game, GAME)
@@ -778,7 +793,8 @@ fn version_of(index: &Index, p: &index::Project, v: &index::Version) -> Version 
             .or_else(|| needs_other_shader_api(p, v).then(|| other_shader_api(&v.api)))
             .or_else(|| wasm::listed(v))
             .or_else(|| {
-                missing_dependency_for(index, p, v).map(|dep| missing_dependency_message(&dep))
+                missing_dependency_for(index, p, v)
+                    .map(|dep| missing_dependency_message(index, &dep))
             }),
     }
 }
@@ -1008,7 +1024,7 @@ fn gallery_of(p: &index::Project) -> Vec<super::details::Image> {
 /// primary project it belongs to, and a primary lists its components (each
 /// installed on its own, from this page).
 fn details_body(index: &Index, p: &index::Project) -> String {
-    let newest = p.versions.first();
+    let newest = installable(index, p).or_else(|| p.versions.first());
     let mut body = String::new();
     if let Some(primary) = p.companion_of.as_deref().and_then(|id| index.project(id)) {
         body.push_str(&format!(
@@ -1370,7 +1386,8 @@ struct InstallPlanner<'a> {
     index: &'a Index,
     home: &'a Path,
     installed: &'a installed::Installed,
-    selected: HashMap<&'a str, (&'a str, &'a str)>,
+    root: Option<(&'a index::Project, &'a index::Version)>,
+    selected: HashMap<&'a str, &'a index::Version>,
     steps: Vec<InstallStep<'a>>,
     downloads: Option<Downloads<'a>>,
     /// Takes no Wasm build the game can't be compared with ([`wasm::unverified`]), not even the
@@ -1441,6 +1458,7 @@ impl<'a> InstallPlanner<'a> {
             index,
             home,
             installed,
+            root: None,
             selected: HashMap::new(),
             steps: Vec::new(),
             downloads: None,
@@ -1464,6 +1482,7 @@ impl<'a> InstallPlanner<'a> {
     ) -> Result<Option<&'w index::Version>, String> {
         let preferred = keep.then(|| self.installed_satisfying(p, req)).flatten();
         let mut refused = None;
+        let mut missing = None;
         let mut native = Vec::new();
         for v in preferred.into_iter().chain(p.versions.iter().filter(|v| {
             preferred.is_none_or(|old| old.file.sha256 != v.file.sha256)
@@ -1478,10 +1497,18 @@ impl<'a> InstallPlanner<'a> {
                 }
                 continue;
             }
-            // An installed build is kept as it is; any other needs its own dependencies.
-            if preferred.is_none_or(|old| old.file.sha256 != v.file.sha256)
-                && missing_dependency_for(self.index, p, v).is_some()
-            {
+            // Before queuing this candidate, check the rest of the root's
+            // requirements too. A sibling may need an older version of it.
+            let (root, release) = self.root.unwrap_or((p, v));
+            let mut selected = self.selected.clone();
+            selected.insert(p.id.as_str(), v);
+            if let Some(dep) = self.index.missing_dependency_with(
+                root,
+                release,
+                &|p, v| fits(self.index, p, v),
+                Some(&selected),
+            ) {
+                missing.get_or_insert(dep);
                 continue;
             }
             if p.kind == index::Kind::NativeMod {
@@ -1494,9 +1521,12 @@ impl<'a> InstallPlanner<'a> {
                 return Ok(Some(v));
             }
         }
-        match refused {
-            Some(why) => Err(why),
-            None => self.choose_native(p, &native, preferred),
+        match (refused, missing) {
+            (Some(why), _) => Err(why),
+            (None, Some(dep)) if keep && native.is_empty() => {
+                Err(missing_dependency_message(self.index, &dep))
+            }
+            _ => self.choose_native(p, &native, preferred),
         }
     }
 
@@ -1675,15 +1705,15 @@ impl<'a> InstallPlanner<'a> {
         dependency: bool,
         depth: usize,
     ) -> Result<(), String> {
-        if let Some(&(prev_ver, prev_sha)) = self.selected.get(p.id.as_str()) {
-            if prev_ver == v.version && prev_sha == v.file.sha256 {
+        if let Some(previous) = self.selected.get(p.id.as_str()) {
+            if previous.version == v.version && previous.file.sha256 == v.file.sha256 {
                 return Ok(());
             }
             return Err(trf(
                 "{dep} is required at conflicting versions ({first} and {second}).",
                 &[
                     ("dep", &p.name),
-                    ("first", prev_ver),
+                    ("first", &previous.version),
                     ("second", &v.version),
                 ],
             ));
@@ -1694,8 +1724,10 @@ impl<'a> InstallPlanner<'a> {
                 &[("pack", &p.name)],
             ));
         }
-        self.selected
-            .insert(&p.id, (v.version.as_str(), v.file.sha256.as_str()));
+        if depth == 0 {
+            self.root = Some((p, v));
+        }
+        self.selected.insert(&p.id, v);
         if matches!(p.kind, index::Kind::Mod | index::Kind::NativeMod) {
             for req in v.requirements() {
                 let dep = self.index.project(&req.id).ok_or_else(|| {
@@ -1732,17 +1764,26 @@ impl<'a> InstallPlanner<'a> {
                                 .is_ok_and(|ver| r.matches(&ver))
                         })
                     };
-                    let selected = self.selected.get(req.id.as_str()).and_then(|&(sv, ssha)| {
-                        dep.versions
-                            .iter()
-                            .find(|w| w.version == sv && w.file.sha256 == ssha && satisfies(w))
-                    });
-                    match selected {
-                        Some(w) => w,
+                    match self.selected.get(req.id.as_str()) {
+                        Some(&w) if satisfies(w) => w,
+                        Some(w) => {
+                            return Err(trf(
+                                "{pack} needs {dep} {version}, but {selected} is already selected.",
+                                &[
+                                    ("pack", &p.name),
+                                    ("dep", &dep.name),
+                                    ("version", &req.version),
+                                    ("selected", &w.version),
+                                ],
+                            ));
+                        }
                         None => match self.choose(dep, want.as_ref(), true)? {
                             Some(w) => w,
                             None if want.is_none() => newest(self.index, dep)?,
                             None => {
+                                if let Some(missing) = missing_dependency_for(self.index, p, v) {
+                                    return Err(missing_dependency_message(self.index, &missing));
+                                }
                                 return Err(trf(
                                     "{pack} needs {dep} {version}, which isn't in Horizon's registry.",
                                     &[
@@ -1828,7 +1869,8 @@ pub struct Candidate {
 
 /// The installable versions of registry mod `id` for this game, newest first: a version counts
 /// when it isn't taken down, asks for no capability this build doesn't know and (for a shader
-/// pack) is for a shader API line the installed game serves, exactly as [`newest`] picks. None
+/// pack) is for a shader API line the installed game serves. GitHub Mods resolves the verified
+/// archive's dependencies against its selection and the instance as well as the registry. None
 /// when the registry has no project `id`; an empty list when it has one this installer can't
 /// install as a mod (a modpack, a resource pack, or no version for this game).
 pub fn candidates(id: &str) -> Result<Option<Vec<Candidate>>, String> {
@@ -1842,13 +1884,7 @@ pub fn candidates(id: &str) -> Result<Option<Vec<Candidate>>, String> {
     Ok(Some(
         p.versions
             .iter()
-            .filter(|v| {
-                v.targets(&p.kind, GAME)
-                    && index.revoked(&p.id, &v.file.sha256).is_none()
-                    && v.capabilities.unknown().is_empty()
-                    && wasm::listed(v).is_none()
-                    && !needs_other_shader_api(p, v)
-            })
+            .filter(|v| fits(&index, p, v))
             .map(|v| Candidate {
                 version: v.version.clone(),
                 sha256: v.file.sha256.clone(),
@@ -1942,6 +1978,48 @@ pub fn install_pinned(
     home: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<installed::Entry>, String> {
+    install_pin(
+        id,
+        version,
+        sha256,
+        home,
+        progress,
+        DependencySource::Registry,
+    )
+}
+
+/// An approved GitHub Mods plan resolved the verified archive's requirements
+/// against selected and installed packages. Recheck the exact file as usual.
+pub(crate) fn install_github_pin(
+    id: &str,
+    version: &str,
+    sha256: &str,
+    home: &Path,
+    progress: &dyn Fn(&str, f32),
+) -> Result<Vec<installed::Entry>, String> {
+    install_pin(
+        id,
+        version,
+        sha256,
+        home,
+        progress,
+        DependencySource::GithubPlan,
+    )
+}
+
+enum DependencySource {
+    Registry,
+    GithubPlan,
+}
+
+fn install_pin(
+    id: &str,
+    version: &str,
+    sha256: &str,
+    home: &Path,
+    progress: &dyn Fn(&str, f32),
+    dependencies: DependencySource,
+) -> Result<Vec<installed::Entry>, String> {
     let l = loaded()?;
     let (p, v) = pinned_version(&l.index, id, version, sha256)?;
     // A version already installed is reused only when it is the pinned file: an entry that
@@ -1960,6 +2038,7 @@ pub fn install_pinned(
     // could fail after the file and enabled setting were already committed.
     let entry = install_version_with_jars(
         Install {
+            dependencies,
             index: &l.index,
             files: &l.files,
             project: p,
@@ -2310,7 +2389,7 @@ fn newest<'a>(index: &Index, p: &'a index::Project) -> Result<&'a index::Version
             (_, Some(api), _, _, _) => format!("{} {}.", p.name, other_shader_api(api)),
             (_, None, _, Some(why), _) => format!("{}: {}", p.name, why),
             (_, None, _, None, Some(dep)) => {
-                format!("{}: {}", p.name, missing_dependency_message(&dep))
+                format!("{}: {}", p.name, missing_dependency_message(index, &dep))
             }
             (_, None, Some(why), None, None) => format!("{}: {why}.", p.name),
             (Some(r), None, None, None, None) => format!("{} was taken down: {}", p.name, r.reason),
@@ -2509,6 +2588,7 @@ fn install_version_guarded(
 ) -> Result<installed::Entry, String> {
     install_version_with_jars_and_dep(
         Install {
+            dependencies: DependencySource::Registry,
             index,
             files,
             project: p,
@@ -2560,6 +2640,7 @@ fn ensure_mod_jars(
 
 /// What [`install_version_with_jars`] installs.
 struct Install<'a> {
+    dependencies: DependencySource,
     index: &'a Index,
     files: &'a Files,
     project: &'a index::Project,
@@ -2634,6 +2715,7 @@ pub(super) fn install_staged<G>(
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<installed::Entry>, String> {
     install_staged_with_jars(
+        DependencySource::Registry,
         index,
         files,
         steps,
@@ -2661,6 +2743,7 @@ fn install_version_with_jars_and_dep(
 ) -> Result<installed::Entry, String> {
     let mut guard = Some(guard);
     let mut done = install_staged_with_jars(
+        install.dependencies,
         install.index,
         install.files,
         &[StagedStep {
@@ -2689,6 +2772,7 @@ struct PreparedFile<'a> {
 
 #[allow(clippy::too_many_arguments)]
 fn install_staged_with_jars<G>(
+    dependencies: DependencySource,
     index: &Index,
     files: &Files,
     steps: &[StagedStep<'_>],
@@ -2719,6 +2803,12 @@ fn install_staged_with_jars<G>(
     let mut moved_projects = std::collections::HashSet::new();
     let mut released = std::collections::HashSet::new();
 
+    // A pack and a planned install already chose their releases. Keep every
+    // staged version fixed when checking the requirements of any one member.
+    let staged: HashMap<_, _> = steps
+        .iter()
+        .map(|s| (s.project.id.as_str(), s.version))
+        .collect();
     // Phase 1: Validate, download, verify, and run guards for every step before
     // touching any installed file, horizon-mods.txt, or mod-browser.json.
     for (idx, step) in steps.iter().enumerate() {
@@ -2736,8 +2826,21 @@ fn install_staged_with_jars<G>(
         if needs_other_shader_api(p, v) {
             return Err(format!("{} {}.", p.name, other_shader_api(&v.api)));
         }
-        if let Some(why) = wasm::listed(v) {
+        if let Some(why) = unsupported_capabilities(&v.capabilities).or_else(|| wasm::listed(v)) {
             return Err(format!("{}: {}", p.name, why));
+        }
+        // A registry plan must satisfy its own pins. An approved GitHub plan
+        // also includes providers outside the registry, checked under home's lock.
+        if matches!(dependencies, DependencySource::Registry) {
+            if let Some(dep) =
+                index.missing_dependency_with(p, v, &|p, v| fits(index, p, v), Some(&staged))
+            {
+                return Err(format!(
+                    "{}: {}",
+                    p.name,
+                    missing_dependency_message(index, &dep)
+                ));
+            }
         }
         if !v.targets(&p.kind, GAME) {
             return Err(trf(

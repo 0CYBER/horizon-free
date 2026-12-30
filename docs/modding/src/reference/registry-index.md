@@ -69,6 +69,8 @@ entry leaves out.
 | `side`, `capabilities` | A mod's, read from its manifest during validation. |
 | `game` | The Minecraft version it is for. |
 | `requires` | A modpack's mods: `{ id, version, sha256 }`, each a version in this index with that hash. |
+| `dependencies` | A mod's required libraries: `{ id, version, sha256: "" }`. `version` is the manifest's semver range, not a file pin. |
+| `optional_dependencies` | A mod's optional libraries in the same format. They need not be published and never trigger installation. Older launchers ignore this field. |
 | `wasm` | Optional object recorded for WebAssembly mods (`.hmod` with `[wasm]`): `denied_calls` (host `Owner::method` imports refused by this Horizon, omitted when empty), `unused_denied_calls` (those of them the mod's `uses.json` doesn't list, which a game that loads mods by what they use tolerates, omitted when empty), `legacy_transport` (true for pre-named-calls binaries importing `horizon::host` without named `Owner::method#<sig>` calls, omitted when false), and `sdk` (`made_for` build id from `uses.json`, when present). Absent for content mods and older index entries. |
 | `file` | A plain name with the kind's extension (`.hmod`, `.hpack`, `.zip`, `.hshader`), an `https://` URL (the registry's release `https://github.com/horizon-rust/horizon-mods/releases/download/<id>-<version>/<name>`, or an asset of the project's own repository, `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: the launcher accepts exactly these shapes), the size (at most 64 MiB), the lowercase hex SHA-256, and the `.minisig` text when the project has a key. |
 | `revoked` | Files taken down: one file by `sha256`, or every version of `id` without it. The launcher refuses to install them and turns installed copies off with the reason. |
@@ -81,8 +83,13 @@ changing what one means, makes schema 2.
 The registry's CI holds the whole index to these rules. A reader keeps what passes them: a version that breaks one is
 left out with its reason, a project left with no version goes too, a modpack version whose mod was left out goes with
 it, and an id listed twice leaves out every project with that id. The rest of the index still loads. A project
-can have up to 2,048 versions, 64 authors and 64 owners. A version can list up to 1,024 requirements across both
+can have up to 2,048 versions, 64 authors and 64 owners. A version can list up to 1,024 requirements across all three
 lists. Version names and the fields of each requirement are limited to 256 bytes each.
+
+For content, WebAssembly and native mods, publishing reads both library lists from `[dependencies]` in
+`horizon-mod.toml`. Empty lists and fields absent from older releases mean no declarations were recorded.
+The launcher can still display a release whose provider is unavailable, with the reason it can't install.
+A modpack must include the exact files satisfying its mods' required ranges.
 
 Invalid JSON, unsupported schemas and documents over the following limits fail as a whole.
 

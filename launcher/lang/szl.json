@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Do tych modōw Cargo potrzebuje jednyj wersyje paketu {crate}, ale żodno z zablokowanych wersyji niy społnio wszyjskich wymogań ({requirements}). Autory muszōm sie dogodać co do wersyje.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} niy społnio wymogań modōw.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: w Cargo.lock niy ma {crate} {version} na liście zależności paketu {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Żodyn zainstalowany mod niy dostarczo zablokowanych zależności paketu {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Żodyn zainstalowany mod niy dostarczo zablokowanych zależności paketu {crate} {version}.",
+  "Requires {dep}: {why}": "Wymŏgŏ {dep}: {why}",
+  "Not in Horizon's registry.": "Niy ma w regestrze Horizon.",
+  "This project isn't a mod.": "Tyn projekt niy je modym.",
+  "No published file matches that requirement.": "Żŏdyn wydany zbiór niy społniŏ tego wymŏgania.",
+  "This modpack doesn't include it.": "Ta paczka modōw go niy zawierŏ.",
+  "Version {version} was already selected and doesn't match.": "Wybranŏ już wersyjŏ {version} niy pasuje.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Wersyjŏ {version} niy pasuje do Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} potrzebuje {dep} {version}, ale już je wybranŏ wersyjŏ {selected}.",
+  "Taken down: {reason}": "Wycofano: {reason}",
+  "Dependencies": "Zŏleżności",
+  "Required": "Wymŏgane",
+  "Optional": "Do ôbiyru",
+  "Required dependencies are installed automatically.": "Wymŏgane zŏleżności instalujōm sie autōmatycznie.",
+  "Incompatible": "Niyzgodne",
+  "Works with my build": "Funguje z mojōm wersyjōm",
+  "Couldn't load dependencies.": "Niy szło wgrać zŏleżności."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Այս մոդերի համար Cargo-ին անհրաժեշտ է {crate} փաթեթի մեկ ընդհանուր տարբերակ, սակայն ամրագրված տարբերակներից ոչ մեկը չի բավարարում բոլոր պահանջներին ({requirements})։ Հեղինակները պետք է համաձայնության գան մեկ տարբերակի շուրջ։",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock․ {crate} {version}-ը չի բավարարում մոդերի պահանջներին։",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}․ Cargo.lock-ում {crate} {version}-ը նշված չէ որպես {parent}-ի կախվածություն։",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Տեղադրված մոդերից ոչ մեկը չի տրամադրում {crate} {version}-ի ամրագրված կախվածությունները։"
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Տեղադրված մոդերից ոչ մեկը չի տրամադրում {crate} {version}-ի ամրագրված կախվածությունները։",
+  "Requires {dep}: {why}": "Պահանջվում է {dep}․ {why}",
+  "Not in Horizon's registry.": "Horizon-ի գրանցամատյանում չկա։",
+  "This project isn't a mod.": "Այս նախագիծը մոդ չէ։",
+  "No published file matches that requirement.": "Հրապարակված ոչ մի ֆայլ չի բավարարում այս պահանջին։",
+  "This modpack doesn't include it.": "Մոդերի այս փաթեթում այն ներառված չէ։",
+  "Version {version} was already selected and doesn't match.": "Արդեն ընտրված {version} տարբերակը չի համապատասխանում։",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} տարբերակն անհամատեղելի է Minecraft {game}-ի հետ։",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack}-ի համար անհրաժեշտ է {dep} {version}, բայց արդեն ընտրված է {selected} տարբերակը։",
+  "Taken down: {reason}": "Հեռացվել է․ {reason}",
+  "Dependencies": "Կախվածություններ",
+  "Required": "Պարտադիր",
+  "Optional": "Ոչ պարտադիր",
+  "Required dependencies are installed automatically.": "Պարտադիր կախվածությունները տեղադրվում են ինքնաշխատ։",
+  "Incompatible": "Անհամատեղելի",
+  "Works with my build": "Աշխատում է իմ տարբերակով",
+  "Couldn't load dependencies.": "Չհաջողվեց բեռնել կախվածությունները։"
 }

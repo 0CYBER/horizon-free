@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo chọrọ otu ụdị {crate} maka mod ndị a, ma ọ dịghị nke e kpochiri na-emezu ihe niile a chọrọ ({requirements}). Ndị dere ha ga-ekwekọrịta n’otu ụdị.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} anaghị emezu ihe mod ndị ahụ chọrọ.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock edepụtaghị {crate} {version} dị ka ngwugwu {parent} na-adabere na ya.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ọ dịghị mod arụnyere na-enye ngwugwu ndị e kpochiri nke {crate} {version} na-adabere na ha."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ọ dịghị mod arụnyere na-enye ngwugwu ndị e kpochiri nke {crate} {version} na-adabere na ha.",
+  "Requires {dep}: {why}": "A chọrọ {dep}: {why}",
+  "Not in Horizon's registry.": "Ọ dịghị na ndekọ Horizon.",
+  "This project isn't a mod.": "Ọrụ a abụghị mod.",
+  "No published file matches that requirement.": "Ọ dịghị faịlụ e bipụtara nke mezuru ihe a chọrọ.",
+  "This modpack doesn't include it.": "Ngwugwu mod a etinyeghị ya.",
+  "Version {version} was already selected and doesn't match.": "Ụdị {version} a họrọlarị adabaghị.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Ụdị {version} anaghị arụ ọrụ na Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} chọrọ {dep} {version}, mana a họrọlarị {selected}.",
+  "Taken down: {reason}": "E wepụrụ ya: {reason}",
+  "Dependencies": "Ihe ndị ọ dabere na ha",
+  "Required": "A chọrọ ya",
+  "Optional": "Nhọrọ",
+  "Required dependencies are installed automatically.": "A na-etinye ihe ndị dị mkpa na-akpaghị aka.",
+  "Incompatible": "Adabaghị",
+  "Works with my build": "Ọ na-arụ ọrụ na ụdị m",
+  "Couldn't load dependencies.": "Enweghị ike ibubata ihe ndị ọ dabere na ha."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo krevur eina felags útgávu av {crate} til hesi mod, men eingin av teimum læstu útgávunum lýkur øll krøvini ({requirements}). Høvundarnir mugu semjast um eina útgávu.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} lýkur ikki krøvini hjá hesum moddum.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock nevnir ikki {crate} {version} sum ein pakka, ið {parent} er bundin at.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Einki innlagt mod veitir teir læstu pakkarnar, ið {crate} {version} er bundin at."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Einki innlagt mod veitir teir læstu pakkarnar, ið {crate} {version} er bundin at.",
+  "Requires {dep}: {why}": "Krevur {dep}: {why}",
+  "Not in Horizon's registry.": "Er ikki í skránni hjá Horizon.",
+  "This project isn't a mod.": "Henda verkætlan er ikki ein moddur.",
+  "No published file matches that requirement.": "Ongin útgivin fíla lýkur hetta kravið.",
+  "This modpack doesn't include it.": "Hesin moddarpakkin hevur hann ikki við.",
+  "Version {version} was already selected and doesn't match.": "Útgáva {version} er longu vald og hóskar ikki.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Útgáva {version} virkar ikki við Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} krevur {dep} {version}, men {selected} er longu vald.",
+  "Taken down: {reason}": "Tikið burtur: {reason}",
+  "Dependencies": "Bindingar",
+  "Required": "Kravt",
+  "Optional": "Valfrítt",
+  "Required dependencies are installed automatically.": "Kravdar bindingar verða lagdar inn sjálvvirkandi.",
+  "Incompatible": "Ósambærilegt",
+  "Works with my build": "Virkar við mínari útgávu",
+  "Couldn't load dependencies.": "Fekk ikki lisið bindingarnar inn."
 }

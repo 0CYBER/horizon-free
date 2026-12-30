@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo ຕ້ອງໃຊ້ {crate} ພຽງລຸ້ນດຽວສຳລັບມອດເຫຼົ່ານີ້ ແຕ່ບໍ່ມີລຸ້ນທີ່ລັອກໄວ້ລຸ້ນໃດກົງຕາມທຸກຂໍ້ກຳນົດ ({requirements}). ຜູ້ສ້າງຕ້ອງຕົກລົງໃຊ້ລຸ້ນດຽວກັນ.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ບໍ່ກົງຕາມຂໍ້ກຳນົດຂອງມອດ.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ບໍ່ໄດ້ລະບຸ {crate} {version} ເປັນແພັກເກດທີ່ {parent} ຕ້ອງໃຊ້.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "ບໍ່ມີມອດທີ່ຕິດຕັ້ງໄວ້ອັນໃດສະໜອງແພັກເກດທີ່ລັອກໄວ້ສຳລັບ {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "ບໍ່ມີມອດທີ່ຕິດຕັ້ງໄວ້ອັນໃດສະໜອງແພັກເກດທີ່ລັອກໄວ້ສຳລັບ {crate} {version}.",
+  "Requires {dep}: {why}": "ຕ້ອງໃຊ້ {dep}: {why}",
+  "Not in Horizon's registry.": "ບໍ່ມີໃນທະບຽນ Horizon.",
+  "This project isn't a mod.": "ໂຄງການນີ້ບໍ່ແມ່ນມອດ.",
+  "No published file matches that requirement.": "ບໍ່ມີໄຟລ໌ທີ່ເຜີຍແຜ່ແລ້ວທີ່ກົງຕາມຂໍ້ກຳນົດນີ້.",
+  "This modpack doesn't include it.": "ຊຸດມອດນີ້ບໍ່ໄດ້ລວມມັນໄວ້.",
+  "Version {version} was already selected and doesn't match.": "ເວີຊັນ {version} ທີ່ເລືອກແລ້ວບໍ່ກົງກັນ.",
+  "Version {version} isn't compatible with Minecraft {game}.": "ເວີຊັນ {version} ໃຊ້ກັບ Minecraft {game} ບໍ່ໄດ້.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} ຕ້ອງໃຊ້ {dep} {version} ແຕ່ເລືອກ {selected} ໄວ້ແລ້ວ.",
+  "Taken down: {reason}": "ຖືກຖອນອອກ: {reason}",
+  "Dependencies": "ສ່ວນທີ່ເພິ່ງພາ",
+  "Required": "ຈຳເປັນ",
+  "Optional": "ທາງເລືອກ",
+  "Required dependencies are installed automatically.": "ສ່ວນທີ່ຈຳເປັນຈະຖືກຕິດຕັ້ງອັດຕະໂນມັດ.",
+  "Incompatible": "ບໍ່ເຂົ້າກັນ",
+  "Works with my build": "ໃຊ້ກັບເວີຊັນຂອງຂ້ອຍໄດ້",
+  "Couldn't load dependencies.": "ໂຫຼດສ່ວນທີ່ເພິ່ງພາບໍ່ໄດ້."
 }

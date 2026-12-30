@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Per sti mod Cargo el gh’ha de dovrà ona version sola de {crate}, ma nissuna di version blocade la sodisfa tucc i requisit ({requirements}). I autor gh’han de metess d’acordi sora ona version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} el sodisfa minga i requisit di mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock el dichiara minga {crate} {version} come dipendenza de {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nissun mod installaa el forniss i dipendenz blocade de {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nissun mod installaa el forniss i dipendenz blocade de {crate} {version}.",
+  "Requires {dep}: {why}": "Ghe voeur {dep}: {why}",
+  "Not in Horizon's registry.": "L’è minga in del register de Horizon.",
+  "This project isn't a mod.": "Quest proget l’è minga ona mod.",
+  "No published file matches that requirement.": "Nissun file publicaa el rispetta quest requisit.",
+  "This modpack doesn't include it.": "Quest pachet de mod el la conten minga.",
+  "Version {version} was already selected and doesn't match.": "La version {version} già scernuda la va minga ben.",
+  "Version {version} isn't compatible with Minecraft {game}.": "La version {version} l’è minga compatibila con Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Per {pack} ghe voeur {dep} {version}, ma l’è già stada scernuda la {selected}.",
+  "Taken down: {reason}": "Cavada via: {reason}",
+  "Dependencies": "Dipendenz",
+  "Required": "Obligatoria",
+  "Optional": "A scerna",
+  "Required dependencies are installed automatically.": "I dipendenz obligatori se installen in automatic.",
+  "Incompatible": "Minga compatibil",
+  "Works with my build": "El fonziona con la mia version",
+  "Couldn't load dependencies.": "S’è poduu minga caregà i dipendenz."
 }

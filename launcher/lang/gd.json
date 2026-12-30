@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Feumaidh Cargo aon tionndadh de {crate} airson nam mòdan seo ach chan eil gin dhe na tionndaidhean glaiste a’ coileanadh nan riatanasan uile ({requirements}). Feumaidh na h-ùghdaran aontachadh air tionndadh.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: chan eil {crate} {version} a’ coileanadh riatanasan nam mòdan.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: chan eil Cargo.lock a’ liostadh {crate} {version} mar eisimeileachd aig {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Chan eil mòd stàlaichte sam bith a’ solarachadh nan eisimeileachdan glaiste aig {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Chan eil mòd stàlaichte sam bith a’ solarachadh nan eisimeileachdan glaiste aig {crate} {version}.",
+  "Requires {dep}: {why}": "Tha feum air {dep}: {why}",
+  "Not in Horizon's registry.": "Chan eil e ann an clàr Horizon.",
+  "This project isn't a mod.": "Chan e mod a th’ anns a’ phròiseact seo.",
+  "No published file matches that requirement.": "Chan eil faidhle foillsichte a fhreagras ris an riatanas sin.",
+  "This modpack doesn't include it.": "Chan eil e sa phacaid mhod seo.",
+  "Version {version} was already selected and doesn't match.": "Cha fhreagair an tionndadh {version} a thagh thu mu thràth.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Chan eil tionndadh {version} co-chòrdail ri Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Feumaidh {pack} {dep} {version} ach chaidh {selected} a thaghadh mu thràth.",
+  "Taken down: {reason}": "Air a thoirt air falbh: {reason}",
+  "Dependencies": "Eisimeileachdan",
+  "Required": "Riatanach",
+  "Optional": "Roghainneil",
+  "Required dependencies are installed automatically.": "Thèid na h-eisimeileachdan riatanach a stàladh gu fèin-obrachail.",
+  "Incompatible": "Neo-chòrdail",
+  "Works with my build": "Ag obair leis an tionndadh agam",
+  "Couldn't load dependencies.": "Cha b’ urrainn dhuinn na h-eisimeileachdan a luchdadh."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Ку модсем валли Cargo программӑна {crate} пакетӑн пӗр версийӗ кирлӗ, анчах ҫирӗплетнӗ версисенчен пӗри те пур ыйтусене те ({requirements}) тивӗҫтермест. Авторсем пӗр верси ҫинчен килӗшмелле.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} модсен ыйтӑвӗсене тивӗҫтермест.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock файлта {parent} валли {crate} {version} кирлине кӑтартман.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Вырнаҫтарнӑ модсенчен пӗри те {crate} {version} пакет валли ҫирӗплетнӗ кирлӗ пакетсене памасть."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Вырнаҫтарнӑ модсенчен пӗри те {crate} {version} пакет валли ҫирӗплетнӗ кирлӗ пакетсене памасть.",
+  "Requires {dep}: {why}": "{dep} кирлӗ: {why}",
+  "Not in Horizon's registry.": "Horizon реестрӗнче ҫук.",
+  "This project isn't a mod.": "Ку проект мод мар.",
+  "No published file matches that requirement.": "Пичетленнӗ файлсенчен пӗри те ку ыйтӑва тивӗҫтермест.",
+  "This modpack doesn't include it.": "Ку модсен пуххинче вӑл ҫук.",
+  "Version {version} was already selected and doesn't match.": "Унччен суйласа илнӗ {version} верси килӗшмест.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} верси Minecraft {game} вӑйӑпа пӗрле ӗҫлемест.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} валли {dep} {version} кирлӗ, анчах {selected} суйланӑ ӗнтӗ.",
+  "Taken down: {reason}": "Кӑларса пӑрахнӑ: {reason}",
+  "Dependencies": "Пӑхӑнулӑхсем",
+  "Required": "Тивӗҫлӗ",
+  "Optional": "Ирӗклӗ",
+  "Required dependencies are installed automatically.": "Кирлӗ пӑхӑнулӑхсем автоматла вырнаҫаҫҫӗ.",
+  "Incompatible": "Килӗшмест",
+  "Works with my build": "Ман версипе ӗҫлет",
+  "Couldn't load dependencies.": "Пӑхӑнулӑхсене тиесе илеймерӗмӗр."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Το Cargo χρειάζεται μία κοινή έκδοση του {crate} για αυτά τα mod, αλλά καμία από τις κλειδωμένες εκδόσεις δεν καλύπτει όλες τις απαιτήσεις ({requirements}). Οι δημιουργοί πρέπει να συμφωνήσουν σε μία έκδοση.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: το {crate} {version} δεν καλύπτει τις απαιτήσεις των mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: το Cargo.lock δεν δηλώνει το {crate} {version} ως εξάρτηση του {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Κανένα εγκατεστημένο mod δεν παρέχει τις κλειδωμένες εξαρτήσεις του {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Κανένα εγκατεστημένο mod δεν παρέχει τις κλειδωμένες εξαρτήσεις του {crate} {version}.",
+  "Requires {dep}: {why}": "Απαιτείται {dep}: {why}",
+  "Not in Horizon's registry.": "Δεν υπάρχει στο μητρώο του Horizon.",
+  "This project isn't a mod.": "Αυτό το έργο δεν είναι mod.",
+  "No published file matches that requirement.": "Κανένα δημοσιευμένο αρχείο δεν πληροί αυτή την απαίτηση.",
+  "This modpack doesn't include it.": "Αυτό το πακέτο mod δεν το περιλαμβάνει.",
+  "Version {version} was already selected and doesn't match.": "Η ήδη επιλεγμένη έκδοση {version} δεν πληροί την απαίτηση.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Η έκδοση {version} δεν είναι συμβατή με το Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Το {pack} απαιτεί {dep} {version}, αλλά έχει ήδη επιλεγεί η έκδοση {selected}.",
+  "Taken down: {reason}": "Αποσύρθηκε: {reason}",
+  "Dependencies": "Εξαρτήσεις",
+  "Required": "Απαιτείται",
+  "Optional": "Προαιρετικό",
+  "Required dependencies are installed automatically.": "Οι απαραίτητες εξαρτήσεις εγκαθίστανται αυτόματα.",
+  "Incompatible": "Μη συμβατό",
+  "Works with my build": "Λειτουργεί με την έκδοσή μου",
+  "Couldn't load dependencies.": "Δεν ήταν δυνατή η φόρτωση των εξαρτήσεων."
 }

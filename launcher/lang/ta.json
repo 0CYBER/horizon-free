@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "இந்த மோடுகளுக்கு {crate} தொகுப்பின் ஒரே பதிப்பு Cargo-க்குத் தேவை. ஆனால் பூட்டப்பட்ட பதிப்புகளில் எதுவும் எல்லாத் தேவைகளையும் ({requirements}) பூர்த்தி செய்யவில்லை. படைப்பாளர்கள் ஒரு பொதுவான பதிப்பை ஒப்புக்கொள்ள வேண்டும்.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} மோடுகளின் தேவைகளைப் பூர்த்தி செய்யவில்லை.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock கோப்பில் {crate} {version} என்பது {parent} சார்ந்துள்ள தொகுப்பாகக் குறிப்பிடப்படவில்லை.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "நிறுவப்பட்ட எந்த மோடும் {crate} {version} சார்ந்துள்ள தொகுப்புகளின் பூட்டப்பட்ட பதிப்புகளை வழங்கவில்லை."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "நிறுவப்பட்ட எந்த மோடும் {crate} {version} சார்ந்துள்ள தொகுப்புகளின் பூட்டப்பட்ட பதிப்புகளை வழங்கவில்லை.",
+  "Requires {dep}: {why}": "{dep} தேவை: {why}",
+  "Not in Horizon's registry.": "Horizon பதிவேட்டில் இல்லை.",
+  "This project isn't a mod.": "இந்தத் திட்டம் ஒரு மோட் அல்ல.",
+  "No published file matches that requirement.": "வெளியிடப்பட்ட எந்தக் கோப்பும் இந்தத் தேவையை நிறைவு செய்யவில்லை.",
+  "This modpack doesn't include it.": "இந்த மோட் தொகுப்பில் இது இல்லை.",
+  "Version {version} was already selected and doesn't match.": "ஏற்கெனவே தேர்ந்தெடுத்த {version} பதிப்பு பொருந்தவில்லை.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} பதிப்பு Minecraft {game} உடன் பொருந்தாது.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} க்கு {dep} {version} தேவை, ஆனால் {selected} ஏற்கெனவே தேர்ந்தெடுக்கப்பட்டுள்ளது.",
+  "Taken down: {reason}": "நீக்கப்பட்டது: {reason}",
+  "Dependencies": "சார்புகள்",
+  "Required": "கட்டாயம்",
+  "Optional": "விருப்பம்",
+  "Required dependencies are installed automatically.": "தேவையான சார்புகள் தானாக நிறுவப்படும்.",
+  "Incompatible": "பொருந்தாது",
+  "Works with my build": "என் பதிப்பில் இயங்கும்",
+  "Couldn't load dependencies.": "சார்புகளை ஏற்ற முடியவில்லை."
 }

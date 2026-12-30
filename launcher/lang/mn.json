@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Эдгээр модод Cargo нь {crate} багцын нэг хувилбарыг ашиглах шаардлагатай ч түгжсэн хувилбаруудын аль нь ч бүх шаардлагыг ({requirements}) хангахгүй байна. Зохиогчид нэг хувилбар дээр тохиролцох хэрэгтэй.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} нь модуудын шаардлагыг хангахгүй байна.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock файлд {crate} {version} багцыг {parent} багцын хамаарал гэж заагаагүй байна.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Суулгасан модуудын аль нь ч {crate} {version} багцын түгжсэн хамаарлуудыг хангахгүй байна."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Суулгасан модуудын аль нь ч {crate} {version} багцын түгжсэн хамаарлуудыг хангахгүй байна.",
+  "Requires {dep}: {why}": "{dep} хэрэгтэй: {why}",
+  "Not in Horizon's registry.": "Horizon бүртгэлд байхгүй.",
+  "This project isn't a mod.": "Энэ төсөл мод биш.",
+  "No published file matches that requirement.": "Нийтэлсэн файлуудаас энэ шаардлагыг хангах файл алга.",
+  "This modpack doesn't include it.": "Энэ модын багцад ороогүй.",
+  "Version {version} was already selected and doesn't match.": "Өмнө сонгосон {version} хувилбар тохирохгүй.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} хувилбар нь Minecraft {game}-тэй нийцэхгүй.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack}-д {dep} {version} хэрэгтэй боловч {selected}-г аль хэдийн сонгосон байна.",
+  "Taken down: {reason}": "Хассан: {reason}",
+  "Dependencies": "Хамаарлууд",
+  "Required": "Заавал",
+  "Optional": "Сонголтоор",
+  "Required dependencies are installed automatically.": "Шаардлагатай хамаарлууд автоматаар сууна.",
+  "Incompatible": "Нийцэхгүй",
+  "Works with my build": "Миний хувилбарт ажиллана",
+  "Couldn't load dependencies.": "Хамаарлуудыг ачаалж чадсангүй."
 }

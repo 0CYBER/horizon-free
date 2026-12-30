@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo hat foar dizze mods ien ferzje fan {crate} nedich, mar gjin fan de fêstleine ferzjes foldocht oan alle easken ({requirements}). De makkers moatte it iens wurde oer in ferzje.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} foldocht net oan de easken fan de mods.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock neamt {crate} {version} net as ôfhinklikheid fan {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Gjin ynstallearre mod leveret de fêstleine ôfhinklikheden fan {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Gjin ynstallearre mod leveret de fêstleine ôfhinklikheden fan {crate} {version}.",
+  "Requires {dep}: {why}": "Fereasket {dep}: {why}",
+  "Not in Horizon's registry.": "Stiet net yn it register fan Horizon.",
+  "This project isn't a mod.": "Dit projekt is gjin mod.",
+  "No published file matches that requirement.": "Gjin publisearre bestân foldocht oan dy eask.",
+  "This modpack doesn't include it.": "Dit modpakket befettet it net.",
+  "Version {version} was already selected and doesn't match.": "De al keazen ferzje {version} foldocht net.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Ferzje {version} wurket net mei Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} hat {dep} {version} nedich, mar {selected} is al keazen.",
+  "Taken down: {reason}": "Fuorthelle: {reason}",
+  "Dependencies": "Ofhinklikheden",
+  "Required": "Ferplicht",
+  "Optional": "Opsjoneel",
+  "Required dependencies are installed automatically.": "Ferplichte ôfhinklikheden wurde automatysk ynstallearre.",
+  "Incompatible": "Net kompatibel",
+  "Works with my build": "Wurket mei myn ferzje",
+  "Couldn't load dependencies.": "Ofhinklikheden koene net laden wurde."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "これらの Mod で使う {crate} のバージョンを Cargo で 1 つに統一する必要がありますが、固定されたバージョンの中にすべての要件（{requirements}）を満たすものがありません。作者同士で共通のバージョンを決める必要があります。",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} は Mod の要件を満たしていません。",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock に {crate} {version} が {parent} の依存関係として宣言されていません。",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "{crate} {version} の固定された依存関係を提供する Mod がインストールされていません。"
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "{crate} {version} の固定された依存関係を提供する Mod がインストールされていません。",
+  "Requires {dep}: {why}": "{dep} が必要です：{why}",
+  "Not in Horizon's registry.": "Horizon のレジストリにありません。",
+  "This project isn't a mod.": "このプロジェクトは Mod ではありません。",
+  "No published file matches that requirement.": "条件を満たす公開ファイルがありません。",
+  "This modpack doesn't include it.": "この Mod パックには含まれていません。",
+  "Version {version} was already selected and doesn't match.": "選択済みのバージョン {version} は条件を満たしません。",
+  "Version {version} isn't compatible with Minecraft {game}.": "バージョン {version} は Minecraft {game} に対応していません。",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} には {dep} {version} が必要ですが、すでに {selected} が選択されています。",
+  "Taken down: {reason}": "公開停止：{reason}",
+  "Dependencies": "依存関係",
+  "Required": "必須",
+  "Optional": "任意",
+  "Required dependencies are installed automatically.": "必須の依存関係は自動的にインストールされます。",
+  "Incompatible": "非対応",
+  "Works with my build": "現在のビルドで動作",
+  "Couldn't load dependencies.": "依存関係を読み込めませんでした。"
 }

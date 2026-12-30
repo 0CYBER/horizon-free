@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo trenger én felles versjon av {crate} for disse modifikasjonene, men ingen av de låste versjonene oppfyller alle kravene ({requirements}). Utviklerne må bli enige om en versjon.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} oppfyller ikke kravene til modifikasjonene.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock oppgir ikke {crate} {version} som en avhengighet for {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ingen installert modifikasjon leverer de låste avhengighetene til {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ingen installert modifikasjon leverer de låste avhengighetene til {crate} {version}.",
+  "Requires {dep}: {why}": "Krever {dep}: {why}",
+  "Not in Horizon's registry.": "Finnes ikke i Horizons register.",
+  "This project isn't a mod.": "Dette prosjektet er ikke en mod.",
+  "No published file matches that requirement.": "Ingen publiserte filer oppfyller kravet.",
+  "This modpack doesn't include it.": "Denne modpakken inneholder den ikke.",
+  "Version {version} was already selected and doesn't match.": "Versjon {version} er allerede valgt og oppfyller ikke kravet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versjon {version} er ikke kompatibel med Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} krever {dep} {version}, men {selected} er allerede valgt.",
+  "Taken down: {reason}": "Fjernet: {reason}",
+  "Dependencies": "Avhengigheter",
+  "Required": "Påkrevd",
+  "Optional": "Valgfri",
+  "Required dependencies are installed automatically.": "Påkrevde avhengigheter installeres automatisk.",
+  "Incompatible": "Inkompatibel",
+  "Works with my build": "Fungerer med min versjon",
+  "Couldn't load dependencies.": "Kunne ikke laste inn avhengigheter."
 }

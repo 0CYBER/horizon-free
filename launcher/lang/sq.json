@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Për këto mode, Cargo kërkon një version të vetëm të {crate}, por asnjë nga versionet e fiksuara nuk i plotëson të gjitha kërkesat ({requirements}). Autorët duhet të bien dakord për një version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} nuk i plotëson kërkesat e modeve.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock nuk e deklaron {crate} {version} si varësi të {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Asnjë mod i instaluar nuk ofron varësitë e fiksuara të {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Asnjë mod i instaluar nuk ofron varësitë e fiksuara të {crate} {version}.",
+  "Requires {dep}: {why}": "Kërkon {dep}: {why}",
+  "Not in Horizon's registry.": "Nuk është në regjistrin e Horizon.",
+  "This project isn't a mod.": "Ky projekt nuk është mod.",
+  "No published file matches that requirement.": "Asnjë skedar i publikuar nuk e plotëson këtë kërkesë.",
+  "This modpack doesn't include it.": "Kjo paketë modesh nuk e përfshin.",
+  "Version {version} was already selected and doesn't match.": "Versioni {version} i zgjedhur më parë nuk përputhet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versioni {version} nuk është i pajtueshëm me Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} kërkon {dep} {version}, por është zgjedhur tashmë {selected}.",
+  "Taken down: {reason}": "U hoq: {reason}",
+  "Dependencies": "Varësitë",
+  "Required": "E detyrueshme",
+  "Optional": "Me zgjedhje",
+  "Required dependencies are installed automatically.": "Varësitë e detyrueshme instalohen automatikisht.",
+  "Incompatible": "I papajtueshëm",
+  "Works with my build": "Punon me versionin tim",
+  "Couldn't load dependencies.": "Nuk u ngarkuan dot varësitë."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Mod hauetarako, Cargok {crate} paketearen bertsio bakarra behar du, baina finkatutako bertsioetako batek ere ez ditu baldintza guztiak betetzen ({requirements}). Egileek bertsio bat adostu behar dute.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ez dator bat moden eskakizunekin.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock fitxategiak ez du {crate} {version} {parent} paketearen mendekotasun gisa adierazten.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Instalatutako modek ez dituzte {crate} {version} paketearen mendekotasun finkatuak eskaintzen."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Instalatutako modek ez dituzte {crate} {version} paketearen mendekotasun finkatuak eskaintzen.",
+  "Requires {dep}: {why}": "{dep} behar du: {why}",
+  "Not in Horizon's registry.": "Ez dago Horizon-en erregistroan.",
+  "This project isn't a mod.": "Proiektu hau ez da mod bat.",
+  "No published file matches that requirement.": "Argitaratutako fitxategi batek ere ez du baldintza hori betetzen.",
+  "This modpack doesn't include it.": "Mod sorta honek ez dakar.",
+  "Version {version} was already selected and doesn't match.": "Lehendik hautatutako {version} bertsioak ez du baldintza betetzen.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} bertsioa ez da bateragarria Minecraft {game} jokoarekin.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} paketeak {dep} {version} behar du, baina {selected} hautatuta dago jada.",
+  "Taken down: {reason}": "Kenduta: {reason}",
+  "Dependencies": "Mendekotasunak",
+  "Required": "Nahitaezkoa",
+  "Optional": "Aukerakoa",
+  "Required dependencies are installed automatically.": "Nahitaezko mendekotasunak automatikoki instalatzen dira.",
+  "Incompatible": "Bateraezina",
+  "Works with my build": "Nire bertsioarekin dabil",
+  "Couldn't load dependencies.": "Ezin izan dira mendekotasunak kargatu."
 }

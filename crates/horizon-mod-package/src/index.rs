@@ -231,6 +231,10 @@ pub struct Version {
     /// unknown fields do not reject mods whose dependencies are backfilled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<Requirement>,
+    /// Optional manifest ranges are informational. Never put them in `dependencies`:
+    /// launchers predating this field install everything in that list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_dependencies: Vec<Requirement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_binaries: Vec<NativeBinary>,
     /// Wasm compatibility metadata inspected from `mod.wasm` and optional `uses.json`; absent for
@@ -419,19 +423,22 @@ pub enum Trust {
     Unsigned,
 }
 
-/// How long a dependency chain, and how many builds, one [`Index::missing_dependency`] follows.
-const MAX_WALK_DEPTH: usize = 32;
+/// Cap the number of provisional choices, including retries, on conflicting graphs.
 const MAX_WALK_STEPS: usize = 4096;
 
-#[derive(Default)]
 struct Walk<'a> {
-    /// The builds chosen on the current path: project id, version and SHA-256.
-    active: Vec<(&'a str, String, String)>,
-    /// Answers that hold on any path.
-    done: std::collections::HashMap<(&'a str, String), Option<MissingDependency>>,
-    /// Counts the cycles met and the bounds reached.
-    partial: usize,
-    steps: usize,
+    /// Versions chosen by the caller are fixed throughout the search.
+    queued: Option<&'a HashMap<&'a str, &'a Version>>,
+    /// Each reachable project contributes its requirements only once, even in a cycle.
+    selected: HashMap<&'a str, &'a Version>,
+}
+
+/// Where to resume the pending requirements if a later edge rules out this release.
+struct Choice<'a> {
+    project: &'a Project,
+    version: usize,
+    cursor: usize,
+    pending: usize,
 }
 
 /// Why a version's required dependencies cannot all be satisfied for a game/shader-API profile.
@@ -443,6 +450,44 @@ pub struct MissingDependency {
     pub name: Option<String>,
     /// Required version range (or exact version), empty when any version suffices.
     pub version: String,
+    pub reason: DependencyFailure,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DependencyFailure {
+    Unlisted,
+    NotMod,
+    NoMatch,
+    /// The reason for withdrawing a matching file.
+    TakenDown(String),
+    /// Matching release that the caller's compatibility check rejected.
+    Incompatible(String),
+    /// Another requirement or pack pin already chose a different version.
+    Conflict(String),
+    NotInPack,
+    SearchLimit,
+}
+
+impl Requirement {
+    fn missing(&self, provider: Option<&Project>, reason: DependencyFailure) -> MissingDependency {
+        MissingDependency {
+            id: self.id.clone(),
+            name: provider.map(|p| p.name.clone()),
+            version: self.version.clone(),
+            reason,
+        }
+    }
+
+    fn accepts(&self, version: &str, hash: &str) -> bool {
+        if !self.sha256.is_empty() {
+            return self.version == version && self.sha256 == hash;
+        }
+        self.version.is_empty()
+            || semver::VersionReq::parse(&self.version).is_ok_and(|req| {
+                req == semver::VersionReq::STAR
+                    || crate::dependencies::parse_version(version).is_ok_and(|v| req.matches(&v))
+            })
+    }
 }
 
 /// Read a test registry from disk or HTTPS without accepting a truncated prefix.
@@ -461,16 +506,23 @@ impl Index {
     /// is left out with its reason ([`Index::left_out`]). Invalid documents, newer schemas
     /// and indexes over the resource limits fail as a whole.
     pub fn parse(text: &str) -> Result<Index, String> {
-        Self::parse_with(text, false)
+        Self::parse_with(text, false, false)
     }
 
     /// [`Index::parse`] for a local test registry, whose files may be
     /// `file://` paths (trying a registry out before it is published).
     pub fn parse_local(text: &str) -> Result<Index, String> {
-        Self::parse_with(text, true)
+        Self::parse_with(text, true, false)
     }
 
-    fn parse_with(text: &str, local_files: bool) -> Result<Index, String> {
+    /// Keep otherwise valid releases with unavailable providers for display. Unlike
+    /// [`Self::parse`], the caller must check dependencies before offering a release.
+    /// Only a local test registry may allow `file://` URLs.
+    pub fn parse_for_browser(text: &str, local_files: bool) -> Result<Index, String> {
+        Self::parse_with(text, local_files, true)
+    }
+
+    fn parse_with(text: &str, local_files: bool, browse: bool) -> Result<Index, String> {
         validation::document(text)?;
         let decoded = serde_json::from_str::<Index>(text);
         let schema = match &decoded {
@@ -494,7 +546,7 @@ impl Index {
         }
         let mut index = decoded.map_err(|e| format!("mod index: {e}"))?;
         validation::limits(&index)?;
-        index.keep_valid(local_files)?;
+        index.keep_valid(local_files, browse)?;
         Ok(index)
     }
 
@@ -548,7 +600,7 @@ impl Index {
     /// companion link to a project that is gone, is itself a companion, or another
     /// publisher's is dropped instead: grouping is presentation, so the package
     /// stays installable on its own.
-    fn keep_valid(&mut self, local_files: bool) -> Result<(), String> {
+    fn keep_valid(&mut self, local_files: bool, browse: bool) -> Result<(), String> {
         let mut left_out = Vec::new();
         let mut listed = HashMap::<String, usize>::with_capacity(self.projects.len());
         for p in &self.projects {
@@ -581,11 +633,31 @@ impl Index {
         // Remove affected versions together, preserving the order of all survivors.
         let mut gone = validation::dependency_errors(&self.projects)?;
         for (i, p) in self.projects.iter_mut().enumerate() {
+            // The browser can explain an absent provider, unlike a reader that
+            // expects a closed graph. Still enforce the graph's work limits above.
+            let explain = browse && matches!(p.kind, Kind::Mod | Kind::NativeMod | Kind::Modpack);
             let mut j = 0;
             p.versions.retain(|v| {
                 let reason = gone.remove(&(i, j));
                 j += 1;
                 if let Some(reason) = reason {
+                    // Retain unavailable edges, never malformed ranges or pins.
+                    if explain
+                        && (v.requires.is_empty() || v.dependencies.is_empty())
+                        && v.requires.iter().all(|r| {
+                            valid_id(&r.id)
+                                && !r.version.trim().is_empty()
+                                && hex64(&r.sha256).is_ok()
+                        })
+                        && v.dependencies.iter().all(|r| {
+                            valid_id(&r.id)
+                                && r.sha256.is_empty()
+                                && (r.version.is_empty()
+                                    || semver::VersionReq::parse(&r.version).is_ok())
+                        })
+                    {
+                        return true;
+                    }
                     left_out.push(LeftOut::version(&p.id, v, reason));
                     return false;
                 }
@@ -678,103 +750,188 @@ impl Index {
         v: &Version,
         fits: &dyn Fn(&Project, &Version) -> bool,
     ) -> Option<MissingDependency> {
-        let mut walk = Walk::default();
-        self.missing_dependency_inner(project, v, fits, &mut walk)
+        self.missing_dependency_with(project, v, fits, None)
     }
 
-    fn missing_dependency_inner<'a>(
-        &'a self,
-        project: &'a Project,
+    /// Like [`Self::missing_dependency_by`], keeping versions the installer
+    /// already queued. Check these before choosing a dependent's release.
+    pub fn missing_dependency_with(
+        &self,
+        project: &Project,
         v: &Version,
         fits: &dyn Fn(&Project, &Version) -> bool,
-        walk: &mut Walk<'a>,
+        queued: Option<&HashMap<&str, &Version>>,
     ) -> Option<MissingDependency> {
-        if !matches!(project.kind, Kind::Mod | Kind::NativeMod) {
+        if project.kind == Kind::Modpack {
+            return self.missing_pack_dependency(v, fits);
+        }
+        if !matches!(project.kind, Kind::Mod | Kind::NativeMod) || v.requirements().is_empty() {
             return None;
         }
-        let reqs = v.requirements();
-        if reqs.is_empty() {
-            return None;
-        }
-        let key = (project.id.as_str(), v.file.sha256.clone());
-        if let Some(done) = walk.done.get(&key) {
-            return done.clone();
-        }
-        // Past these bounds the check gives up and leaves the answer to the install planner.
-        if walk.active.len() >= MAX_WALK_DEPTH || walk.steps >= MAX_WALK_STEPS {
-            walk.partial += 1;
-            return None;
-        }
-        walk.steps += 1;
-        let partial = walk.partial;
-        walk.active
-            .push((project.id.as_str(), v.version.clone(), key.1.clone()));
-        let mut missing = None;
-        for r in reqs {
-            let Some(dep) = self.project(&r.id) else {
-                missing = Some(MissingDependency {
-                    id: r.id.clone(),
-                    name: None,
-                    version: r.version.clone(),
-                });
-                break;
-            };
-            let selected = walk.active.iter().find(|(id, ..)| *id == dep.id);
-            let satisfied = if let Some((_, version, sha256)) = selected {
-                // A cycle: the build already chosen must be the one asked for.
-                let fits = if r.sha256.is_empty() {
-                    r.version.is_empty()
-                        || semver::VersionReq::parse(&r.version).is_ok_and(|req| {
-                            req == semver::VersionReq::STAR
-                                || crate::dependencies::parse_version(version)
-                                    .is_ok_and(|ver| req.matches(&ver))
-                        })
-                } else {
-                    r.version == *version && r.sha256 == *sha256
-                };
-                walk.partial += 1;
-                fits
-            } else if !r.sha256.is_empty() {
-                dep.versions.iter().any(|w| {
-                    w.version == r.version
-                        && w.file.sha256 == r.sha256
-                        && fits(dep, w)
-                        && self.missing_dependency_inner(dep, w, fits, walk).is_none()
-                })
-            } else {
-                let want = if r.version.is_empty() {
-                    Ok(None)
-                } else {
-                    semver::VersionReq::parse(&r.version)
-                        .map(|req| (req != semver::VersionReq::STAR).then_some(req))
-                };
-                match want {
-                    Err(_) => false,
-                    Ok(want) => dep.versions.iter().any(|w| {
-                        fits(dep, w)
-                            && want.as_ref().is_none_or(|req| {
-                                crate::dependencies::parse_version(&w.version)
-                                    .is_ok_and(|ver| req.matches(&ver))
-                            })
-                            && self.missing_dependency_inner(dep, w, fits, walk).is_none()
-                    }),
+        // Walk the whole selection before accepting a version. A later sibling can
+        // narrow a range that an earlier one left wide open. Keep a trail of choices
+        // and their appended requirements so a retry never changes a caller's pins.
+        let mut walk = Walk {
+            queued,
+            selected: HashMap::from([(project.id.as_str(), v)]),
+        };
+        let mut pending: Vec<_> = v.requirements().iter().collect();
+        let mut choices = Vec::new();
+        let mut first_failure = None;
+        let (mut cursor, mut start, mut steps) = (0, 0, 0);
+        while let Some(&req) = pending.get(cursor) {
+            match self.provider(req, start, &walk, fits) {
+                Ok(None) => {}
+                Ok(Some((dep, version))) => {
+                    if steps == MAX_WALK_STEPS {
+                        return Some(req.missing(Some(dep), DependencyFailure::SearchLimit));
+                    }
+                    steps += 1;
+                    choices.push(Choice {
+                        project: dep,
+                        version,
+                        cursor,
+                        pending: pending.len(),
+                    });
+                    let release = &dep.versions[version];
+                    walk.selected.insert(dep.id.as_str(), release);
+                    pending.extend(release.requirements());
                 }
+                Err(reason) => {
+                    first_failure.get_or_insert(reason);
+                    loop {
+                        let Some(previous) = choices.pop() else {
+                            return first_failure;
+                        };
+                        let id = previous.project.id.as_str();
+                        walk.selected.remove(id);
+                        pending.truncate(previous.pending);
+                        if previous.version + 1 < previous.project.versions.len()
+                            && !queued.is_some_and(|pins| pins.contains_key(id))
+                        {
+                            cursor = previous.cursor;
+                            start = previous.version + 1;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+            cursor += 1;
+            start = 0;
+        }
+        None
+    }
+
+    /// A pack installs exactly its pins. A different published build cannot
+    /// satisfy an edge between two members, nor can a mod the pack omits.
+    fn missing_pack_dependency(
+        &self,
+        pack: &Version,
+        fits: &dyn Fn(&Project, &Version) -> bool,
+    ) -> Option<MissingDependency> {
+        use DependencyFailure as Failure;
+        let pins: HashMap<_, _> = pack.requires.iter().map(|r| (r.id.as_str(), r)).collect();
+        for pin in &pack.requires {
+            let Some(p) = self.project(&pin.id) else {
+                return Some(self.unlisted(pin));
             };
-            if !satisfied {
-                missing = Some(MissingDependency {
-                    id: r.id.clone(),
-                    name: Some(dep.name.clone()),
-                    version: r.version.clone(),
-                });
-                break;
+            if !matches!(p.kind, Kind::Mod | Kind::NativeMod) {
+                return Some(pin.missing(Some(p), Failure::NotMod));
+            }
+            let Some(v) = p
+                .versions
+                .iter()
+                .find(|v| v.version == pin.version && v.file.sha256 == pin.sha256)
+            else {
+                return Some(pin.missing(Some(p), Failure::NoMatch));
+            };
+            if !fits(p, v) {
+                return Some(pin.missing(Some(p), self.refusal(p, v)));
+            }
+            for r in v.requirements() {
+                let Some(selected) = pins.get(r.id.as_str()) else {
+                    return Some(match self.project(&r.id) {
+                        Some(dep) => r.missing(Some(dep), Failure::NotInPack),
+                        None => self.unlisted(r),
+                    });
+                };
+                if !r.accepts(&selected.version, &selected.sha256) {
+                    return Some(r.missing(
+                        self.project(&r.id),
+                        Failure::Conflict(selected.version.clone()),
+                    ));
+                }
             }
         }
-        walk.active.pop();
-        // An answer that leaned on the path above it holds only for that path.
-        if walk.partial == partial {
-            walk.done.insert(key, missing.clone());
+        None
+    }
+
+    fn unlisted(&self, r: &Requirement) -> MissingDependency {
+        let reason = match self.revoked(&r.id, &r.sha256) {
+            Some(taken) => DependencyFailure::TakenDown(taken.reason.clone()),
+            None => DependencyFailure::Unlisted,
+        };
+        r.missing(None, reason)
+    }
+
+    fn refusal(&self, p: &Project, v: &Version) -> DependencyFailure {
+        match self.revoked(&p.id, &v.file.sha256) {
+            Some(r) => DependencyFailure::TakenDown(r.reason.clone()),
+            None => DependencyFailure::Incompatible(v.version.clone()),
         }
-        missing
+    }
+
+    /// The next matching release, or no new choice when this edge is already satisfied.
+    fn provider<'a>(
+        &'a self,
+        r: &Requirement,
+        start: usize,
+        walk: &Walk<'_>,
+        fits: &dyn Fn(&Project, &Version) -> bool,
+    ) -> Result<Option<(&'a Project, usize)>, MissingDependency> {
+        use DependencyFailure as Failure;
+        let Some(dep) = self.project(&r.id) else {
+            return Err(self.unlisted(r));
+        };
+        if !matches!(dep.kind, Kind::Mod | Kind::NativeMod) {
+            return Err(r.missing(Some(dep), Failure::NotMod));
+        }
+        let id = dep.id.as_str();
+        let fixed = walk.queued.and_then(|pins| pins.get(id));
+        if let Some(selected) = walk.selected.get(id).or(fixed) {
+            if !r.accepts(&selected.version, &selected.file.sha256) {
+                return Err(r.missing(Some(dep), Failure::Conflict(selected.version.clone())));
+            }
+            if walk.selected.contains_key(id) {
+                return Ok(None);
+            }
+        }
+        let range = if r.sha256.is_empty() && !r.version.is_empty() {
+            let req = semver::VersionReq::parse(&r.version)
+                .map_err(|_| r.missing(Some(dep), Failure::NoMatch))?;
+            (req != semver::VersionReq::STAR).then_some(req)
+        } else {
+            None
+        };
+        let mut refused = None;
+        for (i, w) in dep.versions.iter().enumerate().skip(start) {
+            if fixed.is_some_and(|pin| pin.version != w.version || pin.file.sha256 != w.file.sha256)
+                || (!r.sha256.is_empty() && !r.accepts(&w.version, &w.file.sha256))
+                || range.as_ref().is_some_and(|req| {
+                    !crate::dependencies::parse_version(&w.version)
+                        .is_ok_and(|ver| req.matches(&ver))
+                })
+            {
+                continue;
+            }
+            if fits(dep, w) {
+                return Ok(Some((dep, i)));
+            }
+            refused.get_or_insert(w);
+        }
+        let reason = refused.map_or(Failure::NoMatch, |v| self.refusal(dep, v));
+        Err(r.missing(Some(dep), reason))
     }
 
     /// A project's newest version for Minecraft `game` that wasn't taken down, asks for no
@@ -928,16 +1085,30 @@ fn check_version(p: &Project, v: &Version, local_files: bool) -> Result<(), Stri
     if v.version.trim().is_empty() {
         return Err(at("empty or repeated version".into()));
     }
-    if v.requires.len() + v.dependencies.len() > 1024 {
+    if v.requires.len() + v.dependencies.len() + v.optional_dependencies.len() > 1024 {
         return Err(at("too many requirements".into()));
     }
     if v.version.len() > 256
         || v.requires
             .iter()
             .chain(&v.dependencies)
+            .chain(&v.optional_dependencies)
             .any(|r| r.id.len() > 256 || r.version.len() > 256 || r.sha256.len() > 256)
     {
         return Err(at("version or requirement field exceeds 256 bytes".into()));
+    }
+    if !v.optional_dependencies.is_empty() {
+        let mut ids: HashSet<_> = v.requirements().iter().map(|r| &r.id).collect();
+        for r in &v.optional_dependencies {
+            if !matches!(p.kind, Kind::Mod | Kind::NativeMod)
+                || !valid_id(&r.id)
+                || !ids.insert(&r.id)
+                || !r.sha256.is_empty()
+                || (!r.version.is_empty() && semver::VersionReq::parse(&r.version).is_err())
+            {
+                return Err(at(format!("invalid optional dependency {}", r.id)));
+            }
+        }
     }
     let mut pairs = std::collections::HashSet::new();
     for b in &v.native_binaries {
@@ -1199,6 +1370,8 @@ pub struct Facts {
     pub requires: Vec<Requirement>,
     /// Required (non-optional) dependencies from a mod's `horizon-mod.toml`.
     pub dependencies: Vec<Requirement>,
+    /// Optional dependencies, in the same format as `dependencies`.
+    pub optional_dependencies: Vec<Requirement>,
     /// The licence the bundle's own manifest declares; empty when it declares none (a
     /// modpack or a zip pack declares none, so there the registry entry's licence is the
     /// declared one: [`license_notice_warning`] takes whichever the caller has).
@@ -1220,18 +1393,17 @@ impl Facts {
         caps.sort();
         listed.sort();
         let deps_differ = if matches!(project.kind, Kind::Mod | Kind::NativeMod) {
-            // Legacy index entries published before `dependencies` existed leave it empty;
-            // tolerate those so already-published mods still pass `check_file`.
-            if version.dependencies.is_empty() {
+            // Older indexes lack one or both lists. A release carrying optional
+            // metadata was inspected with both lists, so verify both in full.
+            if !version.optional_dependencies.is_empty() {
+                self.optional_dependencies != version.optional_dependencies
+                    || self.dependencies != version.dependencies
+            } else if version.dependencies.is_empty() {
                 false
             } else {
-                let mut manifest_ids: Vec<&str> =
-                    self.dependencies.iter().map(|r| r.id.as_str()).collect();
-                let mut index_ids: Vec<&str> =
-                    version.dependencies.iter().map(|r| r.id.as_str()).collect();
-                manifest_ids.sort_unstable();
-                index_ids.sort_unstable();
-                manifest_ids != index_ids
+                let mut ids: Vec<_> = version.dependencies.iter().map(|r| &r.id).collect();
+                ids.sort_unstable();
+                self.dependencies.iter().map(|r| &r.id).ne(ids)
             }
         } else {
             self.requires != version.requires
@@ -1270,19 +1442,29 @@ impl Facts {
     }
 }
 
-/// Required (non-optional) dependencies from a mod's `horizon-mod.toml`, in sorted key order:
-/// each one's declared version requirement, unpinned (no file hash).
-pub(crate) fn manifest_requirements(manifest: &crate::manifest::Manifest) -> Vec<Requirement> {
-    manifest
-        .dependencies
-        .iter()
-        .filter(|(_, dep)| !dep.details().optional)
-        .map(|(id, dep)| Requirement {
+/// Required and optional manifest ranges, each in sorted key order, without file pins.
+fn manifest_requirements(
+    manifest: &crate::manifest::Manifest,
+) -> (Vec<Requirement>, Vec<Requirement>) {
+    use crate::manifest::Dependency;
+    let (mut required, mut optional) = (Vec::new(), Vec::new());
+    for (id, dep) in &manifest.dependencies {
+        let (version, is_optional) = match dep {
+            Dependency::Version(version) => (version, false),
+            Dependency::Detailed(details) => (&details.version, details.optional),
+        };
+        let list = if is_optional {
+            &mut optional
+        } else {
+            &mut required
+        };
+        list.push(Requirement {
             id: id.clone(),
-            version: dep.details().version.to_string(),
+            version: version.to_string(),
             sha256: String::new(),
-        })
-        .collect()
+        });
+    }
+    (required, optional)
 }
 
 /// Reads and checks a file as its kind: a mod's manifest and content, a
@@ -1306,7 +1488,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
             let wasm = wasm::inspect(&package, path)?;
             let m = package.manifest;
             crate::Content::read(path, &m)?;
-            let dependencies = manifest_requirements(&m);
+            let (dependencies, optional_dependencies) = manifest_requirements(&m);
             Ok(Facts {
                 capabilities: m.capabilities,
                 id: Some(m.id),
@@ -1315,6 +1497,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 side: Some(m.side),
                 license: m.license,
                 dependencies,
+                optional_dependencies,
                 jars: m.jar,
                 wasm,
                 ..Facts::default()

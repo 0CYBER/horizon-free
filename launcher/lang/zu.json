@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "I-Cargo idinga inguqulo eyodwa ye-{crate} kulawa mamodi, kodwa ayikho inguqulo ekhiyiwe ehlangabezana nazo zonke izidingo ({requirements}). Ababhali kudingeka bavumelane ngenguqulo eyodwa.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: I-{crate} {version} ayihlangabezani nezidingo zamamodi.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: I-Cargo.lock ayisho ukuthi i-{parent} incike ku-{crate} {version}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ayikho imod efakiwe ehlinzeka ngamaphakheji akhiyiwe i-{crate} {version} encike kuwo."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ayikho imod efakiwe ehlinzeka ngamaphakheji akhiyiwe i-{crate} {version} encike kuwo.",
+  "Requires {dep}: {why}": "Kudingeka i-{dep}: {why}",
+  "Not in Horizon's registry.": "Ayikho ebhukwini le-Horizon.",
+  "This project isn't a mod.": "Le phrojekthi ayiyona i-mod.",
+  "No published file matches that requirement.": "Alikho ifayela elishicilelwe elihlangabezana nale mfuneko.",
+  "This modpack doesn't include it.": "Leli phakethe lama-mod aliyifaki.",
+  "Version {version} was already selected and doesn't match.": "Inguqulo {version} esivele ikhethiwe ayihambisani nalokho okudingekayo.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Inguqulo {version} ayihambisani ne-Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "I-{pack} idinga i-{dep} {version}, kodwa i-{selected} isivele ikhethiwe.",
+  "Taken down: {reason}": "Ikhishiwe: {reason}",
+  "Dependencies": "Okuncike kukho",
+  "Required": "Kuyadingeka",
+  "Optional": "Ngokuzithandela",
+  "Required dependencies are installed automatically.": "Okudingekayo kufakwa ngokuzenzakalela.",
+  "Incompatible": "Akuhambisani",
+  "Works with my build": "Isebenza nenguqulo yami",
+  "Couldn't load dependencies.": "Ayikwazanga ukulayisha okuncike kukho."
 }

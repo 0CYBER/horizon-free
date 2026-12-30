@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Teastaíonn leagan amháin de {crate} ó Cargo do na modhnuithe seo, ach ní shásaíonn aon leagan glasáilte na riachtanais go léir ({requirements}). Caithfidh na húdair teacht ar chomhaontú faoi leagan.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: ní shásaíonn {crate} {version} riachtanais na modhnuithe.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: ní luaitear {crate} {version} in Cargo.lock mar spleáchas de chuid {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ní sholáthraíonn aon mhodhnú suiteáilte na spleáchais ghlasáilte atá ag {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ní sholáthraíonn aon mhodhnú suiteáilte na spleáchais ghlasáilte atá ag {crate} {version}.",
+  "Requires {dep}: {why}": "Teastaíonn {dep}: {why}",
+  "Not in Horizon's registry.": "Níl sé i gclárlann Horizon.",
+  "This project isn't a mod.": "Ní mod é an tionscadal seo.",
+  "No published file matches that requirement.": "Ní shásaíonn aon chomhad foilsithe an riachtanas sin.",
+  "This modpack doesn't include it.": "Níl sé sa phacáiste modanna seo.",
+  "Version {version} was already selected and doesn't match.": "Ní oireann leagan {version} a roghnaíodh cheana.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Níl leagan {version} comhoiriúnach le Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Teastaíonn {dep} {version} ó {pack}, ach roghnaíodh {selected} cheana.",
+  "Taken down: {reason}": "Bainte anuas: {reason}",
+  "Dependencies": "Spleáchais",
+  "Required": "Riachtanach",
+  "Optional": "Roghnach",
+  "Required dependencies are installed automatically.": "Suiteáiltear na spleáchais riachtanacha go huathoibríoch.",
+  "Incompatible": "Neamh-chomhoiriúnach",
+  "Works with my build": "Oibríonn sé le mo leagan",
+  "Couldn't load dependencies.": "Níorbh fhéidir na spleáchais a lódáil."
 }

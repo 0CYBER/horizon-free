@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo a besonh d’una sola version de {crate} per aquestes mods, mas cap de las versions blocadas satisfa pas totas las exigéncias ({requirements}). Los autors se devon metre d’acòrdi sus una version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock : {crate} {version} satisfa pas las exigéncias dels mods.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod} : Cargo.lock declara pas {crate} {version} coma dependéncia de {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Cap de mod installat provesís pas las dependéncias blocadas de {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Cap de mod installat provesís pas las dependéncias blocadas de {crate} {version}.",
+  "Requires {dep}: {why}": "Requerís {dep} : {why}",
+  "Not in Horizon's registry.": "Figura pas dins lo registre d’Horizon.",
+  "This project isn't a mod.": "Aqueste projècte es pas un mod.",
+  "No published file matches that requirement.": "Cap de fichièr publicat complís pas aquela condicion.",
+  "This modpack doesn't include it.": "Aqueste paquet de mods l’inclutz pas.",
+  "Version {version} was already selected and doesn't match.": "La version {version} ja seleccionada conven pas.",
+  "Version {version} isn't compatible with Minecraft {game}.": "La version {version} es pas compatibla amb Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} requerís {dep} {version}, mas {selected} es ja seleccionada.",
+  "Taken down: {reason}": "Retirat : {reason}",
+  "Dependencies": "Dependéncias",
+  "Required": "Obligatòri",
+  "Optional": "Facultatiu",
+  "Required dependencies are installed automatically.": "Las dependéncias obligatòrias s’installan automaticament.",
+  "Incompatible": "Incompatible",
+  "Works with my build": "Fonciona amb ma version",
+  "Couldn't load dependencies.": "Impossible de cargar las dependéncias."
 }

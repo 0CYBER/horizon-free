@@ -548,6 +548,7 @@ fn version_at(
         game: v.game.clone(),
         requires: facts.requires,
         dependencies: facts.dependencies,
+        optional_dependencies: facts.optional_dependencies,
         file: File {
             url,
             name: v.file.clone(),
@@ -782,7 +783,25 @@ pub fn build(src: &Sources) -> Result<Index, Vec<String>> {
     };
     let local = src.release.starts_with("file:///");
     index.check_with(local).map_err(|e| vec![e])?;
+    check_pack_pins(&index).map_err(|e| vec![e])?;
     Ok(index)
+}
+
+/// Publication checks the pack as a closed set. An unrelated version in the
+/// registry can satisfy the index-wide range check without being in the pack.
+/// Compatibility with a particular installed game stays a launcher decision.
+fn check_pack_pins(index: &Index) -> Result<(), String> {
+    for pack in index.projects.iter().filter(|p| p.kind == Kind::Modpack) {
+        for v in &pack.versions {
+            if let Some(missing) = index.missing_pack_dependency(v, &|_, _| true) {
+                return Err(format!(
+                    "{} {}: the modpack's pins do not satisfy {} {}",
+                    pack.id, v.version, missing.id, missing.version
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Format a built index for publication. JSON escapes, indentation and the final

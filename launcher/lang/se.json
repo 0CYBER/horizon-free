@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo dárbbaša ovtta veršuvnna {crate}-páhkas dáid modaid várás, muhto ii oktage lohkaduvvon veršuvdna deavdde buot gáibádusaid ({requirements}). Dahkkit fertejit soahpat ovtta veršuvnnas.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ii deavdde modaid gáibádusaid.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ii namut {crate} {version} páhkan maid {parent} dárbbaša.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ii oktage sajáiduhtton moda fála daid lohkaduvvon páhkaid maid {crate} {version} dárbbaša."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ii oktage sajáiduhtton moda fála daid lohkaduvvon páhkaid maid {crate} {version} dárbbaša.",
+  "Requires {dep}: {why}": "Dárbbaša {dep}: {why}",
+  "Not in Horizon's registry.": "Ii gávdno Horizon-registaris.",
+  "This project isn't a mod.": "Dát prošeakta ii leat modda.",
+  "No published file matches that requirement.": "Ii oktage almmuhuvvon fiila deavdde dan gáibádusa.",
+  "This modpack doesn't include it.": "Dán moddapáhkas dat ii leat.",
+  "Version {version} was already selected and doesn't match.": "Ovdal válljejuvvon veršuvdna {version} ii heive.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Veršuvdna {version} ii doaibma Minecraft {game}:in.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} dárbbaša {dep} {version}, muhto {selected} lea juo válljejuvvon.",
+  "Taken down: {reason}": "Váldon eret: {reason}",
+  "Dependencies": "Sorbenvuođat",
+  "Required": "Bákkolaš",
+  "Optional": "Eaktodáhtolaš",
+  "Required dependencies are installed automatically.": "Bákkolaš sorbenvuođat sajáiduhttojuvvojit automáhtalaččat.",
+  "Incompatible": "Ii heive",
+  "Works with my build": "Doaibmá mu veršuvnnain",
+  "Couldn't load dependencies.": "Sorbenvuođaid ii sáhttán viežžat."
 }

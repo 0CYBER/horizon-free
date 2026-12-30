@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Bu modlar uchun Cargo’ga {crate} paketining bitta versiyasi kerak, ammo belgilangan versiyalarning hech biri barcha talablarga ({requirements}) javob bermaydi. Mualliflar bitta versiya bo‘yicha kelishib olishlari kerak.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} modlar talablariga javob bermaydi.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock faylida {crate} {version} paketi {parent} paketining bog‘liqligi sifatida ko‘rsatilmagan.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "O‘rnatilgan modlarning hech biri {crate} {version} uchun belgilangan bog‘liqliklarni taqdim etmaydi."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "O‘rnatilgan modlarning hech biri {crate} {version} uchun belgilangan bog‘liqliklarni taqdim etmaydi.",
+  "Requires {dep}: {why}": "{dep} kerak: {why}",
+  "Not in Horizon's registry.": "Horizon reyestrida yo‘q.",
+  "This project isn't a mod.": "Bu loyiha mod emas.",
+  "No published file matches that requirement.": "E’lon qilingan fayllarning hech biri bu talabga javob bermaydi.",
+  "This modpack doesn't include it.": "Bu modlar to‘plamiga kiritilmagan.",
+  "Version {version} was already selected and doesn't match.": "Avval tanlangan {version} versiyasi mos kelmaydi.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} versiyasi Minecraft {game} bilan mos kelmaydi.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} uchun {dep} {version} kerak, lekin {selected} allaqachon tanlangan.",
+  "Taken down: {reason}": "Olib tashlangan: {reason}",
+  "Dependencies": "Bog‘liqliklar",
+  "Required": "Majburiy",
+  "Optional": "Ixtiyoriy",
+  "Required dependencies are installed automatically.": "Majburiy bog‘liqliklar avtomatik o‘rnatiladi.",
+  "Incompatible": "Mos emas",
+  "Works with my build": "Mening versiyam bilan ishlaydi",
+  "Couldn't load dependencies.": "Bog‘liqliklarni yuklab bo‘lmadi."
 }

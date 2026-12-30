@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo unam versionem fasciculi {crate} his modificationibus requirit, sed nulla versio praefinita omnibus postulatis ({requirements}) satisfacit. Auctores de una versione consentire debent.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} postulatis modificationum non satisfacit.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: in Cargo.lock non indicatur {parent} a fasciculo {crate} {version} pendere.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nulla modificatio inaugurata fasciculos praefinitos praebet a quibus {crate} {version} pendet."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nulla modificatio inaugurata fasciculos praefinitos praebet a quibus {crate} {version} pendet.",
+  "Requires {dep}: {why}": "Requirit {dep}: {why}",
+  "Not in Horizon's registry.": "In albo Horizon deest.",
+  "This project isn't a mod.": "Hoc opus modificatio non est.",
+  "No published file matches that requirement.": "Nullum documentum editum huic condicioni satisfacit.",
+  "This modpack doesn't include it.": "Haec collectio modificationum id non continet.",
+  "Version {version} was already selected and doesn't match.": "Versio {version} iam electa non convenit.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versio {version} cum Minecraft {game} non congruit.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} requirit {dep} {version}, sed {selected} iam electa est.",
+  "Taken down: {reason}": "Sublatum: {reason}",
+  "Dependencies": "Quibus nititur",
+  "Required": "Necessarium",
+  "Optional": "Ad arbitrium",
+  "Required dependencies are installed automatically.": "Quae necessaria sunt sponte instituuntur.",
+  "Incompatible": "Incongruens",
+  "Works with my build": "Cum mea versione operatur",
+  "Couldn't load dependencies.": "Quibus nititur onerari non potuerunt."
 }

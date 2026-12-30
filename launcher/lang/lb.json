@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo brauch fir dës Mods eng gemeinsam Versioun vu {crate}, mee keng vun de festgeluechte Versiounen erfëllt all d’Ufuerderungen ({requirements}). D’Auteure musse sech op eng Versioun eenegen.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} erfëllt d’Ufuerderunge vun de Mods net.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock féiert {crate} {version} net als Ofhängegkeet vu {parent} op.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Keen installéierte Mod liwwert déi festgeluechten Ofhängegkeete vu {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Keen installéierte Mod liwwert déi festgeluechten Ofhängegkeete vu {crate} {version}.",
+  "Requires {dep}: {why}": "Braucht {dep}: {why}",
+  "Not in Horizon's registry.": "Net am Register vun Horizon.",
+  "This project isn't a mod.": "Dëse Projet ass kee Mod.",
+  "No published file matches that requirement.": "Keng verëffentlecht Datei erfëllt dës Ufro.",
+  "This modpack doesn't include it.": "Dëse Modpack enthält en net.",
+  "Version {version} was already selected and doesn't match.": "Déi scho gewielte Versioun {version} passt net.",
+  "Version {version} isn't compatible with Minecraft {game}.": "D’Versioun {version} ass net kompatibel mat Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} brauch {dep} {version}, mee {selected} ass scho gewielt.",
+  "Taken down: {reason}": "Ewechgeholl: {reason}",
+  "Dependencies": "Ofhängegkeeten",
+  "Required": "Obligatoresch",
+  "Optional": "Fräiwëlleg",
+  "Required dependencies are installed automatically.": "Obligatoresch Ofhängegkeete ginn automatesch installéiert.",
+  "Incompatible": "Net kompatibel",
+  "Works with my build": "Leeft mat menger Versioun",
+  "Couldn't load dependencies.": "D’Ofhängegkeete konnten net geluede ginn."
 }

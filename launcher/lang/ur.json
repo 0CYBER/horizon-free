@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "ان موڈز کے لیے Cargo کو {crate} کا ایک ہی ورژن درکار ہے، لیکن مقررہ ورژنوں میں سے کوئی بھی تمام تقاضے ({requirements}) پورے نہیں کرتا۔ تخلیق کاروں کو ایک ورژن پر متفق ہونا ہوگا۔",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} موڈز کے تقاضے پورے نہیں کرتا۔",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock میں {crate} {version} کو {parent} کے انحصاری پیکیج کے طور پر درج نہیں کیا گیا۔",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "کوئی بھی نصب شدہ موڈ {crate} {version} کے لیے لاک کیے گئے انحصاری پیکیج فراہم نہیں کرتا۔"
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "کوئی بھی نصب شدہ موڈ {crate} {version} کے لیے لاک کیے گئے انحصاری پیکیج فراہم نہیں کرتا۔",
+  "Requires {dep}: {why}": "{dep} درکار ہے: {why}",
+  "Not in Horizon's registry.": "Horizon کی رجسٹری میں نہیں ہے۔",
+  "This project isn't a mod.": "یہ پروجیکٹ موڈ نہیں ہے۔",
+  "No published file matches that requirement.": "کوئی شائع شدہ فائل اس شرط پر پوری نہیں اترتی۔",
+  "This modpack doesn't include it.": "اس موڈ پیک میں یہ شامل نہیں ہے۔",
+  "Version {version} was already selected and doesn't match.": "پہلے سے منتخب ورژن {version} شرط پر پورا نہیں اترتا۔",
+  "Version {version} isn't compatible with Minecraft {game}.": "ورژن {version}، Minecraft {game} کے ساتھ مطابقت نہیں رکھتا۔",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} کو {dep} {version} درکار ہے لیکن {selected} پہلے ہی منتخب ہے۔",
+  "Taken down: {reason}": "ہٹا دیا گیا: {reason}",
+  "Dependencies": "انحصارات",
+  "Required": "لازمی",
+  "Optional": "اختیاری",
+  "Required dependencies are installed automatically.": "لازمی انحصارات خود بخود انسٹال ہو جاتے ہیں۔",
+  "Incompatible": "غیر موافق",
+  "Works with my build": "میری بلڈ کے ساتھ کام کرتا ہے",
+  "Couldn't load dependencies.": "انحصارات لوڈ نہیں ہو سکے۔"
 }

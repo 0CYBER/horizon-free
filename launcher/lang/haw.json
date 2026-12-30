@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Pono ʻo Cargo i hoʻokahi mana o {crate} no kēia mau mod, akā ʻaʻohe mana i hoʻopaʻa ʻia e hoʻokō i nā koina a pau ({requirements}). Pono nā mea kākau e ʻaelike ma kekahi mana.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: ʻAʻole hoʻokō ʻo {crate} {version} i nā koina o nā mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: ʻAʻole helu ʻia ʻo {crate} {version} ma Cargo.lock ma ke ʻano he pūʻolo e pono ai ʻo {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "ʻAʻohe mod i hoʻouka ʻia e hoʻolako i nā pūʻolo i hoʻopaʻa ʻia e pono ai ʻo {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "ʻAʻohe mod i hoʻouka ʻia e hoʻolako i nā pūʻolo i hoʻopaʻa ʻia e pono ai ʻo {crate} {version}.",
+  "Requires {dep}: {why}": "Pono ʻo {dep}: {why}",
+  "Not in Horizon's registry.": "ʻAʻole ma ka papa inoa o Horizon.",
+  "This project isn't a mod.": "ʻAʻole he mod kēia papahana.",
+  "No published file matches that requirement.": "ʻAʻohe waihona i paʻi ʻia e kō ai kēia koi.",
+  "This modpack doesn't include it.": "ʻAʻole ia ma loko o kēia pūʻolo mod.",
+  "Version {version} was already selected and doesn't match.": "ʻAʻole kūlike ka mana {version} i koho mua ʻia.",
+  "Version {version} isn't compatible with Minecraft {game}.": "ʻAʻole holo ka mana {version} me Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Pono ʻo {pack} iā {dep} {version}, akā ua koho ʻē ʻia ʻo {selected}.",
+  "Taken down: {reason}": "Ua kāpae ʻia: {reason}",
+  "Dependencies": "Nā mea e hilinaʻi ʻia ai",
+  "Required": "Koi ʻia",
+  "Optional": "Koho ʻia",
+  "Required dependencies are installed automatically.": "Hoʻokomo ʻakomi ʻia nā mea e pono ai.",
+  "Incompatible": "Kūlike ʻole",
+  "Works with my build": "Holo me koʻu mana",
+  "Couldn't load dependencies.": "ʻAʻole i hiki ke hoʻouka i nā mea e hilinaʻi ʻia ai."
 }

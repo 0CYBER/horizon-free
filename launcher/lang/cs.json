@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo pro tyto mody potřebuje jedinou verzi balíčku {crate}, ale žádná ze zamčených verzí nesplňuje všechny požadavky ({requirements}). Autoři se musí dohodnout na společné verzi.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} nesplňuje požadavky modů.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock neuvádí {crate} {version} jako závislost balíčku {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Žádný nainstalovaný mod neposkytuje zamčené závislosti balíčku {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Žádný nainstalovaný mod neposkytuje zamčené závislosti balíčku {crate} {version}.",
+  "Requires {dep}: {why}": "Vyžaduje {dep}: {why}",
+  "Not in Horizon's registry.": "Není v registru Horizonu.",
+  "This project isn't a mod.": "Tento projekt není mod.",
+  "No published file matches that requirement.": "Žádný vydaný soubor nesplňuje tento požadavek.",
+  "This modpack doesn't include it.": "Tento balíček modů jej neobsahuje.",
+  "Version {version} was already selected and doesn't match.": "Dříve vybraná verze {version} nevyhovuje.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Verze {version} není kompatibilní s Minecraftem {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} vyžaduje {dep} {version}, ale už je vybrána verze {selected}.",
+  "Taken down: {reason}": "Staženo z nabídky: {reason}",
+  "Dependencies": "Závislosti",
+  "Required": "Povinné",
+  "Optional": "Volitelné",
+  "Required dependencies are installed automatically.": "Povinné závislosti se nainstalují automaticky.",
+  "Incompatible": "Nekompatibilní",
+  "Works with my build": "Funguje s mým sestavením",
+  "Couldn't load dependencies.": "Závislosti se nepodařilo načíst."
 }

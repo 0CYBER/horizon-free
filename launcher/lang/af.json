@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo het een weergawe van {crate} vir hierdie mods nodig, maar geen vasgelegde weergawe voldoen aan al die vereistes ({requirements}) nie. Die outeurs moet oor ’n weergawe ooreenkom.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} voldoen nie aan die mods se vereistes nie.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock lys nie {crate} {version} as ’n afhanklikheid van {parent} nie.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Geen geïnstalleerde mod verskaf die vasgelegde afhanklikhede van {crate} {version} nie."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Geen geïnstalleerde mod verskaf die vasgelegde afhanklikhede van {crate} {version} nie.",
+  "Requires {dep}: {why}": "Vereis {dep}: {why}",
+  "Not in Horizon's registry.": "Nie in Horizon se register nie.",
+  "This project isn't a mod.": "Hierdie projek is nie ’n mod nie.",
+  "No published file matches that requirement.": "Geen gepubliseerde lêer voldoen aan dié vereiste nie.",
+  "This modpack doesn't include it.": "Hierdie modpak bevat dit nie.",
+  "Version {version} was already selected and doesn't match.": "Die gekose weergawe {version} pas nie.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Weergawe {version} werk nie met Minecraft {game} nie.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} vereis {dep} {version}, maar {selected} is reeds gekies.",
+  "Taken down: {reason}": "Verwyder: {reason}",
+  "Dependencies": "Afhanklikhede",
+  "Required": "Vereis",
+  "Optional": "Opsioneel",
+  "Required dependencies are installed automatically.": "Vereiste afhanklikhede word outomaties geïnstalleer.",
+  "Incompatible": "Onversoenbaar",
+  "Works with my build": "Werk met my weergawe",
+  "Couldn't load dependencies.": "Kon nie afhanklikhede laai nie."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo nílò ẹ̀yà {crate} kan ṣoṣo fún àwọn módù wọ̀nyí, ṣùgbọ́n kò sí ẹ̀yà tí a ti dì mọ́ tí ó bá gbogbo ohun tí a béèrè mu ({requirements}). Àwọn olùkọ̀wé gbọ́dọ̀ fohùn ṣọ̀kan lórí ẹ̀yà kan.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} kò bá àwọn ohun tí àwọn módù nílò mu.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock kò sọ pé {parent} gbára lé {crate} {version}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Kò sí módù tí a fi sílẹ̀ tí ó pèsè àwọn àkójọpọ̀ tí a ti dì mọ́ tí {crate} {version} gbára lé."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Kò sí módù tí a fi sílẹ̀ tí ó pèsè àwọn àkójọpọ̀ tí a ti dì mọ́ tí {crate} {version} gbára lé.",
+  "Requires {dep}: {why}": "Ó nílò {dep}: {why}",
+  "Not in Horizon's registry.": "Kò sí nínú àkọsílẹ̀ Horizon.",
+  "This project isn't a mod.": "Iṣẹ́ yìí kì í ṣe módù.",
+  "No published file matches that requirement.": "Kò sí fáìlì tí a ti tẹ̀ jáde tó bá ohun tí a béèrè mu.",
+  "This modpack doesn't include it.": "Kò sí nínú àkójọpọ̀ módù yìí.",
+  "Version {version} was already selected and doesn't match.": "Ẹ̀yà {version} tí a ti yàn kò bá a mu.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Ẹ̀yà {version} kò bá Minecraft {game} mu.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} nílò {dep} {version}, ṣùgbọ́n a ti yan {selected} tẹ́lẹ̀.",
+  "Taken down: {reason}": "A ti yọ ọ́ kúrò: {reason}",
+  "Dependencies": "Àwọn ohun tí ó gbára lé",
+  "Required": "Dandan",
+  "Optional": "Àṣàyàn",
+  "Required dependencies are installed automatically.": "A ó fi àwọn ohun dandan tí ó gbára lé sí ẹ̀rọ fúnra rẹ̀.",
+  "Incompatible": "Kò bá a mu",
+  "Works with my build": "Ó ṣiṣẹ́ pẹ̀lú ẹ̀yà mi",
+  "Couldn't load dependencies.": "Kò ṣeé ṣàkójọpọ̀ àwọn ohun tí ó gbára lé."
 }

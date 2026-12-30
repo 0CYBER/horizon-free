@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "למודים האלה דרושה ל־Cargo גרסה אחת של {crate}, אך אף אחת מהגרסאות הנעולות אינה עומדת בכל הדרישות ({requirements}). על היוצרים להסכים על גרסה משותפת.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: הגרסה {crate} {version} אינה עומדת בדרישות המודים.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: הקובץ Cargo.lock אינו מציין את {crate} {version} כתלות של {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "אף מוד מותקן אינו מספק את התלויות הנעולות של {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "אף מוד מותקן אינו מספק את התלויות הנעולות של {crate} {version}.",
+  "Requires {dep}: {why}": "נדרש {dep}: {why}",
+  "Not in Horizon's registry.": "לא נמצא במאגר של Horizon.",
+  "This project isn't a mod.": "המיזם הזה אינו מוד.",
+  "No published file matches that requirement.": "אף קובץ שפורסם לא עונה על הדרישה הזו.",
+  "This modpack doesn't include it.": "חבילת המודים הזאת לא כוללת אותו.",
+  "Version {version} was already selected and doesn't match.": "הגרסה {version} שכבר נבחרה אינה מתאימה.",
+  "Version {version} isn't compatible with Minecraft {game}.": "גרסה {version} אינה תואמת ל־Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "עבור {pack} נדרש {dep} {version}, אבל כבר נבחרה גרסה {selected}.",
+  "Taken down: {reason}": "הוסר: {reason}",
+  "Dependencies": "תלויות",
+  "Required": "חובה",
+  "Optional": "רשות",
+  "Required dependencies are installed automatically.": "תלויות חובה מותקנות אוטומטית.",
+  "Incompatible": "לא תואם",
+  "Works with my build": "עובד עם הגרסה שלי",
+  "Couldn't load dependencies.": "טעינת התלויות נכשלה."
 }

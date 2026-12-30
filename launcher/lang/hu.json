@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "A Cargo ezekhez a modokhoz a(z) {crate} egyetlen közös verzióját igényli, de egyik rögzített verzió sem teljesíti az összes követelményt ({requirements}). A szerzőknek meg kell egyezniük egy verzióban.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: a(z) {crate} {version} nem felel meg a modok követelményeinek.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: a Cargo.lock nem tünteti fel a(z) {crate} {version} csomagot a(z) {parent} függőségeként.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Egyik telepített mod sem biztosítja a(z) {crate} {version} rögzített függőségeit."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Egyik telepített mod sem biztosítja a(z) {crate} {version} rögzített függőségeit.",
+  "Requires {dep}: {why}": "Szükséges: {dep}. {why}",
+  "Not in Horizon's registry.": "Nincs a Horizon nyilvántartásában.",
+  "This project isn't a mod.": "Ez a projekt nem mod.",
+  "No published file matches that requirement.": "Egyik közzétett fájl sem felel meg ennek a követelménynek.",
+  "This modpack doesn't include it.": "Ez a modcsomag nem tartalmazza.",
+  "Version {version} was already selected and doesn't match.": "A már kiválasztott {version} verzió nem megfelelő.",
+  "Version {version} isn't compatible with Minecraft {game}.": "A(z) {version} verzió nem kompatibilis a Minecraft {game} verziójával.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "A(z) {pack} követelménye: {dep} {version}, de már ki van választva a(z) {selected} verzió.",
+  "Taken down: {reason}": "Eltávolítva: {reason}",
+  "Dependencies": "Függőségek",
+  "Required": "Kötelező",
+  "Optional": "Választható",
+  "Required dependencies are installed automatically.": "A kötelező függőségek automatikusan települnek.",
+  "Incompatible": "Nem kompatibilis",
+  "Works with my build": "Működik a saját verziómmal",
+  "Couldn't load dependencies.": "Nem sikerült betölteni a függőségeket."
 }

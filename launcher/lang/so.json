@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo wuxuu u baahan yahay hal nooc oo {crate} ah si loo adeegsado mod-yadan, balse noocyada la xaddiday midkoodna ma buuxiyo dhammaan shuruudaha ({requirements}). Qorayaashu waa inay ku heshiiyaan hal nooc.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ma buuxiyo shuruudaha mod-yada.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock kuma qorna in {parent} uu ku tiirsan yahay {crate} {version}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ma jiro mod rakiban oo bixiya xirmooyinka noocyadooda la xaddiday ee {crate} {version} ku tiirsan yahay."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ma jiro mod rakiban oo bixiya xirmooyinka noocyadooda la xaddiday ee {crate} {version} ku tiirsan yahay.",
+  "Requires {dep}: {why}": "Wuxuu u baahan yahay {dep}: {why}",
+  "Not in Horizon's registry.": "Kuma jiro diiwaanka Horizon.",
+  "This project isn't a mod.": "Mashruucani ma aha mod.",
+  "No published file matches that requirement.": "Ma jiro fayl la daabacay oo buuxinaya shuruuddaas.",
+  "This modpack doesn't include it.": "Xirmadan mod-ka kuma jiro.",
+  "Version {version} was already selected and doesn't match.": "Nooca {version} ee hore loo doortay kuma habboona.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Nooca {version} lama jaanqaadi karo Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} wuxuu u baahan yahay {dep} {version}, laakiin {selected} ayaa hore loo doortay.",
+  "Taken down: {reason}": "Waa laga saaray: {reason}",
+  "Dependencies": "Waxyaabaha uu ku tiirsan yahay",
+  "Required": "Waa qasab",
+  "Optional": "Ikhtiyaari",
+  "Required dependencies are installed automatically.": "Waxyaabaha loo baahan yahay si toos ah ayaa loo rakibaa.",
+  "Incompatible": "Aan iswaafaqin",
+  "Works with my build": "Wuxuu la shaqeeyaa noocayga",
+  "Couldn't load dependencies.": "Waa la soo rari waayay waxyaabaha uu ku tiirsan yahay."
 }

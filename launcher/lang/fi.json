@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo tarvitsee näille modeille yhden yhteisen version paketista {crate}, mutta mikään lukituista versioista ei täytä kaikkia vaatimuksia ({requirements}). Tekijöiden on sovittava yhteisestä versiosta.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ei täytä modien vaatimuksia.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ei määritä pakettia {crate} {version} paketin {parent} riippuvuudeksi.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Mikään asennettu modi ei tarjoa paketin {crate} {version} lukittuja riippuvuuksia."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Mikään asennettu modi ei tarjoa paketin {crate} {version} lukittuja riippuvuuksia.",
+  "Requires {dep}: {why}": "Vaatii kohteen {dep}: {why}",
+  "Not in Horizon's registry.": "Ei Horizonin rekisterissä.",
+  "This project isn't a mod.": "Tämä projekti ei ole modi.",
+  "No published file matches that requirement.": "Yksikään julkaistu tiedosto ei täytä tätä vaatimusta.",
+  "This modpack doesn't include it.": "Tämä modipaketti ei sisällä sitä.",
+  "Version {version} was already selected and doesn't match.": "Jo valittu versio {version} ei kelpaa.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versio {version} ei ole yhteensopiva Minecraft-version {game} kanssa.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} vaatii version {dep} {version}, mutta {selected} on jo valittu.",
+  "Taken down: {reason}": "Poistettu: {reason}",
+  "Dependencies": "Riippuvuudet",
+  "Required": "Pakollinen",
+  "Optional": "Valinnainen",
+  "Required dependencies are installed automatically.": "Pakolliset riippuvuudet asennetaan automaattisesti.",
+  "Incompatible": "Yhteensopimaton",
+  "Works with my build": "Toimii versiollani",
+  "Couldn't load dependencies.": "Riippuvuuksia ei voitu ladata."
 }

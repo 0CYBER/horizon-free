@@ -1109,6 +1109,115 @@ fn plan_with_fetcher_resolves_transitive_requirements_from_fetched_manifests() {
 }
 
 #[test]
+fn github_installs_a_registry_mod_using_an_existing_local_library() {
+    use horizon_platform::mod_package::{index, Package};
+    const CHILD: &str = "HORIZON_TEST_GITHUB_LIBRARY";
+    let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--include-ignored",
+                "--exact",
+                "github_mods::tests::github_installs_a_registry_mod_using_an_existing_local_library",
+            ])
+            .env(CHILD, root)
+            .env("HORIZON_HOME", root.join("game"))
+            .env("HORIZON_LAUNCHER_HOME", root.join("launcher"))
+            .env("HORIZON_LAUNCHER_LOCATION_FILE", root.join("location.json"))
+            .env("HORIZON_MOD_INDEX", root.join("registry.json"))
+            .status()
+            .unwrap()
+            .success());
+        assert!(root
+            .join("game")
+            .join(INSTALLED)
+            .join("zoom.hmod")
+            .is_file());
+        return;
+    };
+
+    // zoom (GitHub) -> overlay (registry) -> coords_hud (already enabled).
+    // The registry has no coords_hud release for this game.
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/horizon-mod-package/tests/index");
+    let home = root.join("game");
+    let mods = home.join(java::MODS_DIR);
+    fs::create_dir_all(&mods).unwrap();
+    fs::copy(
+        fixtures.join("coords_hud-0.1.0.hmod"),
+        mods.join("coords_hud.hmod"),
+    )
+    .unwrap();
+    java::set_enabled(&home, "coords_hud", true).unwrap();
+    let mut registry =
+        index::Index::parse(&fs::read_to_string(fixtures.join("index-v1.json")).unwrap()).unwrap();
+    let mut overlay = registry.project("coords_hud").unwrap().clone();
+    registry.projects.truncate(1);
+    registry.projects[0].versions[0].game = "26.1".into();
+    let bytes = Package::write_files(
+        "id='overlay'\nname='Overlay'\nversion='0.1.0'\napi='0.2'\nside='client'\n\
+         capabilities=['registries']\n[dependencies]\ncoords_hud='^0.1'\n",
+        &[],
+    )
+    .unwrap();
+    let path = root.join("overlay.hmod");
+    fs::write(&path, &bytes).unwrap();
+    overlay.id = "overlay".into();
+    overlay.name = "Overlay".into();
+    overlay.key = None;
+    let v = &mut overlay.versions[0];
+    v.dependencies = index::inspect(&overlay.kind, &path).unwrap().dependencies;
+    v.file = index::File {
+        name: "overlay.hmod".into(),
+        url: format!("file://{}", path.display()),
+        size: bytes.len() as u64,
+        sha256: sha256(&bytes),
+        signature: None,
+    };
+    registry.projects.push(overlay);
+    fs::write(
+        root.join("registry.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+    // A standalone registry pin must still satisfy registry requirements.
+    assert!(crate::browser::horizon::install_pinned(
+        "overlay",
+        "0.1.0",
+        &sha256(&bytes),
+        &home,
+        &|_, _| {}
+    )
+    .is_err());
+
+    let source = root.join("zoom");
+    project(&source, "zoom", SHA);
+    let manifest = source.join("horizon-mod.toml");
+    write(
+        &manifest,
+        &format!(
+            "{}\n[dependencies]\noverlay='^0.1'\n",
+            fs::read_to_string(&manifest).unwrap()
+        ),
+    );
+    let zoom = pack(&find_mods(&source).unwrap()[0]).unwrap();
+    let selected = [checked(&zoom, &root.join("out")).unwrap()];
+    let plan = plan_for(&home, &selected).unwrap();
+    assert_eq!(plan.install[0].id, "overlay");
+    assert_eq!(plan.assumed[0].id, "coords_hud");
+    install_planned(
+        &home,
+        &release_with(&[("zoom.hmod", &zoom)]),
+        &selected,
+        &plan,
+        &|_, _| {},
+    )
+    .unwrap();
+    assert_eq!(fs::read(mods.join("overlay.hmod")).unwrap(), bytes);
+}
+
+#[test]
 fn install_planned_rolls_back_registry_enable_and_first_mod_when_second_fails() {
     let home = tree("planned-rollback");
     let source = tree("planned-rollback-src");

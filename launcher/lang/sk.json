@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo pre tieto mody potrebuje jedinú verziu balíka {crate}, no žiadna zo zamknutých verzií nespĺňa všetky požiadavky ({requirements}). Autori sa musia dohodnúť na spoločnej verzii.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} nespĺňa požiadavky modov.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock neuvádza {crate} {version} ako závislosť balíka {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Žiadny nainštalovaný mod neposkytuje zamknuté závislosti balíka {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Žiadny nainštalovaný mod neposkytuje zamknuté závislosti balíka {crate} {version}.",
+  "Requires {dep}: {why}": "Vyžaduje {dep}: {why}",
+  "Not in Horizon's registry.": "Nie je v registri Horizonu.",
+  "This project isn't a mod.": "Tento projekt nie je mod.",
+  "No published file matches that requirement.": "Žiadny zverejnený súbor nespĺňa túto požiadavku.",
+  "This modpack doesn't include it.": "Tento balík modov ho neobsahuje.",
+  "Version {version} was already selected and doesn't match.": "Už vybraná verzia {version} nevyhovuje.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Verzia {version} nie je kompatibilná s Minecraftom {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} vyžaduje {dep} {version}, ale už je vybraná verzia {selected}.",
+  "Taken down: {reason}": "Stiahnuté z ponuky: {reason}",
+  "Dependencies": "Závislosti",
+  "Required": "Povinné",
+  "Optional": "Voliteľné",
+  "Required dependencies are installed automatically.": "Povinné závislosti sa nainštalujú automaticky.",
+  "Incompatible": "Nekompatibilné",
+  "Works with my build": "Funguje s mojou zostavou",
+  "Couldn't load dependencies.": "Závislosti sa nepodarilo načítať."
 }

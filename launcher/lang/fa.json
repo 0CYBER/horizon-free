@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo برای این مادها به یک نسخهٔ مشترک از {crate} نیاز دارد، اما هیچ‌یک از نسخه‌های تثبیت‌شده همهٔ نیازها را برآورده نمی‌کند ({requirements}). سازندگان باید روی یک نسخه توافق کنند.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: بستهٔ {crate} {version} نیازهای مادها را برآورده نمی‌کند.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: در Cargo.lock بستهٔ {crate} {version} به‌عنوان وابستگی {parent} ثبت نشده است.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "هیچ ماد نصب‌شده‌ای وابستگی‌های تثبیت‌شدهٔ {crate} {version} را فراهم نمی‌کند."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "هیچ ماد نصب‌شده‌ای وابستگی‌های تثبیت‌شدهٔ {crate} {version} را فراهم نمی‌کند.",
+  "Requires {dep}: {why}": "نیازمند {dep} است: {why}",
+  "Not in Horizon's registry.": "در فهرست Horizon نیست.",
+  "This project isn't a mod.": "این پروژه ماد نیست.",
+  "No published file matches that requirement.": "هیچ فایل منتشرشده‌ای این شرط را برآورده نمی‌کند.",
+  "This modpack doesn't include it.": "این بستهٔ ماد آن را ندارد.",
+  "Version {version} was already selected and doesn't match.": "نسخهٔ {version} که از قبل انتخاب شده مطابقت ندارد.",
+  "Version {version} isn't compatible with Minecraft {game}.": "نسخهٔ {version} با Minecraft {game} سازگار نیست.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} به {dep} {version} نیاز دارد، اما {selected} از قبل انتخاب شده است.",
+  "Taken down: {reason}": "حذف شد: {reason}",
+  "Dependencies": "وابستگی‌ها",
+  "Required": "ضروری",
+  "Optional": "اختیاری",
+  "Required dependencies are installed automatically.": "وابستگی‌های ضروری خودکار نصب می‌شوند.",
+  "Incompatible": "ناسازگار",
+  "Works with my build": "با نسخهٔ من کار می‌کند",
+  "Couldn't load dependencies.": "بارگیری وابستگی‌ها ممکن نشد."
 }

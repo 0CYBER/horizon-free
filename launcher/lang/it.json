@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Per queste mod Cargo richiede una sola versione di {crate}, ma nessuna delle versioni bloccate soddisfa tutti i requisiti ({requirements}). Gli autori devono concordare una versione comune.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} non soddisfa i requisiti delle mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock non dichiara {crate} {version} come dipendenza di {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nessuna mod installata fornisce le dipendenze bloccate di {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nessuna mod installata fornisce le dipendenze bloccate di {crate} {version}.",
+  "Requires {dep}: {why}": "Richiede {dep}: {why}",
+  "Not in Horizon's registry.": "Non è nel registro di Horizon.",
+  "This project isn't a mod.": "Questo progetto non è una mod.",
+  "No published file matches that requirement.": "Nessun file pubblicato soddisfa il requisito.",
+  "This modpack doesn't include it.": "Questo pacchetto di mod non la include.",
+  "Version {version} was already selected and doesn't match.": "La versione {version} già selezionata non soddisfa il requisito.",
+  "Version {version} isn't compatible with Minecraft {game}.": "La versione {version} non è compatibile con Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} richiede {dep} {version}, ma è già stata selezionata la versione {selected}.",
+  "Taken down: {reason}": "Ritirata: {reason}",
+  "Dependencies": "Dipendenze",
+  "Required": "Obbligatoria",
+  "Optional": "Facoltativa",
+  "Required dependencies are installed automatically.": "Le dipendenze obbligatorie vengono installate automaticamente.",
+  "Incompatible": "Incompatibile",
+  "Works with my build": "Funziona con la mia build",
+  "Couldn't load dependencies.": "Impossibile caricare le dipendenze."
 }

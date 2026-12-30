@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Mae angen un fersiwn o {crate} ar Cargo ar gyfer y modiau hyn, ond nid oes yr un o’r fersiynau sydd wedi’u cloi yn bodloni’r holl ofynion ({requirements}). Rhaid i’r awduron gytuno ar fersiwn.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: nid yw {crate} {version} yn bodloni gofynion y modiau.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: nid yw Cargo.lock yn rhestru {crate} {version} fel dibyniaeth i {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nid oes mod wedi’i osod sy’n darparu dibyniaethau wedi’u cloi {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nid oes mod wedi’i osod sy’n darparu dibyniaethau wedi’u cloi {crate} {version}.",
+  "Requires {dep}: {why}": "Mae angen {dep}: {why}",
+  "Not in Horizon's registry.": "Nid yw yng nghofrestr Horizon.",
+  "This project isn't a mod.": "Nid mod yw’r prosiect hwn.",
+  "No published file matches that requirement.": "Nid oes ffeil gyhoeddedig sy’n bodloni’r gofyniad hwn.",
+  "This modpack doesn't include it.": "Nid yw’r pecyn modiau hwn yn ei gynnwys.",
+  "Version {version} was already selected and doesn't match.": "Nid yw’r fersiwn {version} a ddewiswyd eisoes yn addas.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Nid yw fersiwn {version} yn gydnaws â Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Mae angen {dep} {version} ar {pack}, ond mae {selected} eisoes wedi’i dewis.",
+  "Taken down: {reason}": "Tynnwyd: {reason}",
+  "Dependencies": "Dibyniaethau",
+  "Required": "Gofynnol",
+  "Optional": "Dewisol",
+  "Required dependencies are installed automatically.": "Gosodir dibyniaethau gofynnol yn awtomatig.",
+  "Incompatible": "Anghydnaws",
+  "Works with my build": "Yn gweithio gyda’m fersiwn i",
+  "Couldn't load dependencies.": "Methu llwytho’r dibyniaethau."
 }

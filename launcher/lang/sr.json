@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "За ове модове Cargo захтева једну верзију пакета {crate}, али ниједна од закључаних верзија не испуњава све захтеве ({requirements}). Аутори морају да се договоре о заједничкој верзији.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} не испуњава захтеве модова.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock не наводи {crate} {version} као зависност пакета {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ниједан инсталирани мод не обезбеђује закључане зависности пакета {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ниједан инсталирани мод не обезбеђује закључане зависности пакета {crate} {version}.",
+  "Requires {dep}: {why}": "Потребан је {dep}: {why}",
+  "Not in Horizon's registry.": "Нема га у регистру Хоризона.",
+  "This project isn't a mod.": "Овај пројекат није мод.",
+  "No published file matches that requirement.": "Ниједна објављена датотека не испуњава овај услов.",
+  "This modpack doesn't include it.": "Овај пакет модова га не садржи.",
+  "Version {version} was already selected and doesn't match.": "Већ изабрана верзија {version} не одговара.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Верзија {version} није компатибилна са игром Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "За {pack} је потребан {dep} {version}, али је већ изабрана верзија {selected}.",
+  "Taken down: {reason}": "Уклоњено: {reason}",
+  "Dependencies": "Зависности",
+  "Required": "Обавезно",
+  "Optional": "Необавезно",
+  "Required dependencies are installed automatically.": "Обавезне зависности се аутоматски инсталирају.",
+  "Incompatible": "Некомпатибилно",
+  "Works with my build": "Ради са мојом верзијом",
+  "Couldn't load dependencies.": "Учитавање зависности није успело."
 }

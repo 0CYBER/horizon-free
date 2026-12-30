@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Бұл модтар үшін Cargo-ға {crate} бумасының бір нұсқасы қажет, бірақ бекітілген нұсқалардың ешқайсысы барлық талапқа ({requirements}) сай келмейді. Авторлар ортақ нұсқаға келісуі керек.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} модтардың талаптарына сай келмейді.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock файлында {crate} {version} бумасы {parent} бумасының тәуелділігі ретінде көрсетілмеген.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Орнатылған модтардың ешқайсысы {crate} {version} бумасының бекітілген тәуелділіктерін ұсынбайды."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Орнатылған модтардың ешқайсысы {crate} {version} бумасының бекітілген тәуелділіктерін ұсынбайды.",
+  "Requires {dep}: {why}": "{dep} қажет: {why}",
+  "Not in Horizon's registry.": "Horizon тізілімінде жоқ.",
+  "This project isn't a mod.": "Бұл жоба мод емес.",
+  "No published file matches that requirement.": "Жарияланған файлдардың ешқайсысы бұл талапқа сай келмейді.",
+  "This modpack doesn't include it.": "Бұл модтар жинағында ол жоқ.",
+  "Version {version} was already selected and doesn't match.": "Бұрын таңдалған {version} нұсқасы сәйкес келмейді.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} нұсқасы Minecraft {game} ойынымен үйлесімді емес.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} үшін {dep} {version} қажет, бірақ {selected} таңдалып қойған.",
+  "Taken down: {reason}": "Алып тасталды: {reason}",
+  "Dependencies": "Тәуелділіктер",
+  "Required": "Міндетті",
+  "Optional": "Қосымша",
+  "Required dependencies are installed automatically.": "Міндетті тәуелділіктер автоматты түрде орнатылады.",
+  "Incompatible": "Үйлесімсіз",
+  "Works with my build": "Менің нұсқаммен жұмыс істейді",
+  "Couldn't load dependencies.": "Тәуелділіктерді жүктеу мүмкін болмады."
 }

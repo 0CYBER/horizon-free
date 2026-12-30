@@ -73,6 +73,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     // 1. Fresh install fetches listed jar before saving the entry.
     let entry = install_version_with_jars(
         Install {
+            dependencies: DependencySource::Registry,
             index: &index,
             files: &Files::LOCAL,
             project: p,
@@ -108,6 +109,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     fs::remove_file(&jar_v1_path).unwrap();
     let err = install_version_with_jars(
         Install {
+            dependencies: DependencySource::Registry,
             index: &index,
             files: &Files::LOCAL,
             project: p,
@@ -134,6 +136,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
 
     install_version_with_jars(
         Install {
+            dependencies: DependencySource::Registry,
             index: &index,
             files: &Files::LOCAL,
             project: p,
@@ -166,6 +169,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     let jar_v2_path = jar_v2.cache_path(&home.join("jars"));
     let err = install_version_with_jars(
         Install {
+            dependencies: DependencySource::Registry,
             index: &index,
             files: &Files::LOCAL,
             project: p,
@@ -205,6 +209,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     let order = std::cell::RefCell::new(Vec::new());
     let err = install_version_with_jars_and_commit(
         Install {
+            dependencies: DependencySource::Registry,
             index: &index,
             files: &Files::LOCAL,
             project: p,

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "इन मॉड के लिए Cargo को {crate} का एक ही संस्करण चाहिए, लेकिन तय किए गए संस्करणों में से कोई भी सभी ज़रूरतें पूरी नहीं करता ({requirements})। लेखकों को एक संस्करण पर सहमत होना होगा।",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} मॉड की ज़रूरतें पूरी नहीं करता।",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock में {crate} {version} को {parent} की निर्भरता के रूप में दर्ज नहीं किया गया है।",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "कोई भी इंस्टॉल किया गया मॉड {crate} {version} की लॉक की गई निर्भरताएँ उपलब्ध नहीं कराता।"
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "कोई भी इंस्टॉल किया गया मॉड {crate} {version} की लॉक की गई निर्भरताएँ उपलब्ध नहीं कराता।",
+  "Requires {dep}: {why}": "{dep} चाहिए: {why}",
+  "Not in Horizon's registry.": "Horizon की रजिस्ट्री में नहीं है।",
+  "This project isn't a mod.": "यह प्रोजेक्ट मॉड नहीं है।",
+  "No published file matches that requirement.": "कोई प्रकाशित फ़ाइल इस शर्त को पूरा नहीं करती।",
+  "This modpack doesn't include it.": "इस मॉडपैक में यह शामिल नहीं है।",
+  "Version {version} was already selected and doesn't match.": "पहले से चुना गया संस्करण {version} मेल नहीं खाता।",
+  "Version {version} isn't compatible with Minecraft {game}.": "संस्करण {version} Minecraft {game} के साथ संगत नहीं है।",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} को {dep} {version} चाहिए, लेकिन {selected} पहले से चुना गया है।",
+  "Taken down: {reason}": "हटाया गया: {reason}",
+  "Dependencies": "निर्भरताएँ",
+  "Required": "ज़रूरी",
+  "Optional": "वैकल्पिक",
+  "Required dependencies are installed automatically.": "ज़रूरी निर्भरताएँ अपने आप इंस्टॉल हो जाती हैं।",
+  "Incompatible": "असंगत",
+  "Works with my build": "मेरे बिल्ड के साथ काम करता है",
+  "Couldn't load dependencies.": "निर्भरताएँ लोड नहीं हो सकीं।"
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Бу модтарга Cargo-ҕа {crate} паакыт биир барыйаана наада, ол эрээри бигэргэтиллибит барыйааннартан биир да бары ирдэбилгэ ({requirements}) сөп түбэспэт. Ааптардар биир барыйаан туһунан сөбүлэһиэхтээхтэр.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} модтар ирдэбиллэригэр сөп түбэспэт.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock билэҕэ {crate} {version} паакыт {parent} паакыкка наадалаах диэн ыйыллыбатах.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Туруоруллубут модтартан биир да {crate} {version} паакыкка наадалаах бигэргэтиллибит паакыттары биэрбэт."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Туруоруллубут модтартан биир да {crate} {version} паакыкка наадалаах бигэргэтиллибит паакыттары биэрбэт.",
+  "Requires {dep}: {why}": "{dep} наада: {why}",
+  "Not in Horizon's registry.": "Horizon испииһэгэр суох.",
+  "This project isn't a mod.": "Бу бырайыак мод буолбатах.",
+  "No published file matches that requirement.": "Бэчээттэммит билэлэртэн биир да бу ирдэбилгэ сөп түбэспэт.",
+  "This modpack doesn't include it.": "Бу модтар хомуурунньуктарыгар киирсибэт.",
+  "Version {version} was already selected and doesn't match.": "Урут талыллыбыт {version} барыл сөп түбэспэт.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} барыл Minecraft {game} кытта үлэлээбэт.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} туһугар {dep} {version} наада, ол эрээри {selected} талыллыбыт.",
+  "Taken down: {reason}": "Уһуллубут: {reason}",
+  "Dependencies": "Тутуллуулар",
+  "Required": "Булгуччулаах",
+  "Optional": "Баҕа өттүнэн",
+  "Required dependencies are installed automatically.": "Булгуччулаах тутуллуулар аптамаатынан туруоруллаллар.",
+  "Incompatible": "Сөп түбэспэт",
+  "Works with my build": "Мин барылбын кытта үлэлиир",
+  "Couldn't load dependencies.": "Тутуллуулары хачайдаан ылар табыллыбата."
 }

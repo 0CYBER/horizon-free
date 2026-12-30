@@ -143,11 +143,20 @@ fn the_newest_release_that_fits_is_offered_and_rows_distinguish_all_three_outcom
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut index = native(root, "2.0.0", "changed");
-    let mut old = native(root, "1.2.0", "right")
-        .projects
-        .remove(0)
-        .versions
-        .remove(0);
+    let mut old = package(
+        root,
+        "1.2.0",
+        uses(LocalFit::TEST_GAME_CODE, "right"),
+        "[[native.mixin]]\nid='m'\ntarget='game::tick'\nkind='HEAD'\nhelper='src/m.rs'\n\
+         [dependencies]\nextra={version='^3',optional=true}\n",
+    )
+    .projects
+    .remove(0)
+    .versions
+    .remove(0);
+    old.optional_dependencies = index::inspect(&index::Kind::NativeMod, &root.join("1.2.0.hmod"))
+        .unwrap()
+        .optional_dependencies;
     let mut revoked = old.clone();
     revoked.version = "3.0.0".into();
     revoked.file.sha256 = "f".repeat(64);
@@ -168,6 +177,9 @@ fn the_newest_release_that_fits_is_offered_and_rows_distinguish_all_three_outcom
     let result = page.about(ID, true).unwrap();
     assert_eq!(result.verdict, Verdict::Fits);
     assert_eq!(result.offer.as_ref().unwrap().0.version, "1.2.0");
+    assert_eq!(result.dependencies[0].kind, DependencyKind::Optional);
+    assert_eq!(result.dependencies[0].id, "extra");
+    assert_eq!(result.dependencies[0].version_req.as_deref(), Some("^3"));
     assert_eq!(page.offer(ID), result.offer);
     let said = "Installs 1.2.0, the newest version that fits this game";
     assert!(result.lines.iter().any(|line| line == said));

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo skal bruge én version af {crate} til disse mods, men ingen af de fastlåste versioner opfylder alle kravene ({requirements}). Forfatterne skal blive enige om en version.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} opfylder ikke de krav, som disse mods stiller.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock angiver ikke {crate} {version} som en afhængighed af {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ingen installerede mods leverer de fastlåste afhængigheder til {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ingen installerede mods leverer de fastlåste afhængigheder til {crate} {version}.",
+  "Requires {dep}: {why}": "Kræver {dep}: {why}",
+  "Not in Horizon's registry.": "Findes ikke i Horizons register.",
+  "This project isn't a mod.": "Dette projekt er ikke et mod.",
+  "No published file matches that requirement.": "Ingen udgivet fil opfylder dette krav.",
+  "This modpack doesn't include it.": "Denne modpakke indeholder det ikke.",
+  "Version {version} was already selected and doesn't match.": "Den allerede valgte version {version} opfylder ikke kravet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Version {version} er ikke kompatibel med Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} kræver {dep} {version}, men {selected} er allerede valgt.",
+  "Taken down: {reason}": "Fjernet: {reason}",
+  "Dependencies": "Afhængigheder",
+  "Required": "Påkrævet",
+  "Optional": "Valgfri",
+  "Required dependencies are installed automatically.": "Påkrævede afhængigheder installeres automatisk.",
+  "Incompatible": "Inkompatibel",
+  "Works with my build": "Virker med min version",
+  "Couldn't load dependencies.": "Kunne ikke indlæse afhængigheder."
 }

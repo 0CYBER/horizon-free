@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo þarf eina útgáfu af {crate} fyrir þessar viðbætur en engin af föstu útgáfunum uppfyllir allar kröfur ({requirements}). Höfundarnir þurfa að koma sér saman um útgáfu.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} uppfyllir ekki kröfur viðbótanna.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock tilgreinir ekki {crate} {version} sem pakka sem {parent} er háð.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Engin uppsett viðbót býður upp á föstu útgáfurnar af pökkunum sem {crate} {version} er háð."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Engin uppsett viðbót býður upp á föstu útgáfurnar af pökkunum sem {crate} {version} er háð.",
+  "Requires {dep}: {why}": "Krefst {dep}: {why}",
+  "Not in Horizon's registry.": "Ekki í skrá Horizon.",
+  "This project isn't a mod.": "Þetta verkefni er ekki viðbót.",
+  "No published file matches that requirement.": "Engin útgefin skrá uppfyllir þessa kröfu.",
+  "This modpack doesn't include it.": "Þessi viðbótarpakki inniheldur hana ekki.",
+  "Version {version} was already selected and doesn't match.": "Útgáfa {version} er þegar valin en uppfyllir ekki kröfuna.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Útgáfa {version} er ekki samhæf við Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} krefst {dep} {version} en {selected} er þegar valin.",
+  "Taken down: {reason}": "Fjarlægt: {reason}",
+  "Dependencies": "Háðir þættir",
+  "Required": "Nauðsynlegt",
+  "Optional": "Valfrjálst",
+  "Required dependencies are installed automatically.": "Nauðsynlegir þættir eru settir upp sjálfkrafa.",
+  "Incompatible": "Ósamhæft",
+  "Works with my build": "Virkar með minni útgáfu",
+  "Couldn't load dependencies.": "Ekki tókst að hlaða háðum þáttum."
 }

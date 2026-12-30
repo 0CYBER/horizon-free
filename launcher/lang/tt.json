@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Бу модлар өчен Cargo программасына {crate} пакетының бер версиясе кирәк, ләкин беркетелгән версияләрнең берсе дә барлык таләпләргә ({requirements}) туры килми. Авторлар бер версия турында килешергә тиеш.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} модларның таләпләренә туры килми.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock файлында {crate} {version} пакеты {parent} пакетының бәйлелеге итеп күрсәтелмәгән.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Урнаштырылган модларның берсе дә {crate} {version} пакетының беркетелгән бәйлелекләрен тәэмин итми."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Урнаштырылган модларның берсе дә {crate} {version} пакетының беркетелгән бәйлелекләрен тәэмин итми.",
+  "Requires {dep}: {why}": "{dep} кирәк: {why}",
+  "Not in Horizon's registry.": "Horizon реестрында юк.",
+  "This project isn't a mod.": "Бу проект мод түгел.",
+  "No published file matches that requirement.": "Бастырылган файлларның берсе дә бу таләпкә туры килми.",
+  "This modpack doesn't include it.": "Бу модлар җыелмасына керми.",
+  "Version {version} was already selected and doesn't match.": "Алдан сайланган {version} версиясе туры килми.",
+  "Version {version} isn't compatible with Minecraft {game}.": "{version} версиясе Minecraft {game} белән ярашмый.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} өчен {dep} {version} кирәк, ләкин {selected} сайланган инде.",
+  "Taken down: {reason}": "Алып ташланган: {reason}",
+  "Dependencies": "Бәйлелекләр",
+  "Required": "Мәҗбүри",
+  "Optional": "Ихтыяри",
+  "Required dependencies are installed automatically.": "Мәҗбүри бәйлелекләр автоматик рәвештә урнаштырыла.",
+  "Incompatible": "Ярашмый",
+  "Works with my build": "Минем версия белән эшли",
+  "Couldn't load dependencies.": "Бәйлелекләрне йөкләп булмады."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo precisa unha única versión de {crate} para estes mods, pero ningunha das versións fixadas cumpre todos os requisitos ({requirements}). Os autores teñen que acordar unha versión común.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} non cumpre os requisitos dos mods.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock non declara {crate} {version} como dependencia de {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ningún mod instalado fornece as dependencias fixadas de {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Ningún mod instalado fornece as dependencias fixadas de {crate} {version}.",
+  "Requires {dep}: {why}": "Require {dep}: {why}",
+  "Not in Horizon's registry.": "Non figura no rexistro de Horizon.",
+  "This project isn't a mod.": "Este proxecto non é un mod.",
+  "No published file matches that requirement.": "Ningún ficheiro publicado cumpre ese requisito.",
+  "This modpack doesn't include it.": "Este paquete de mods non o inclúe.",
+  "Version {version} was already selected and doesn't match.": "A versión {version} xa seleccionada non cumpre o requisito.",
+  "Version {version} isn't compatible with Minecraft {game}.": "A versión {version} non é compatible con Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} precisa {dep} {version}, pero xa se escolleu a versión {selected}.",
+  "Taken down: {reason}": "Retirado: {reason}",
+  "Dependencies": "Dependencias",
+  "Required": "Obrigatorio",
+  "Optional": "Opcional",
+  "Required dependencies are installed automatically.": "As dependencias obrigatorias instálanse automaticamente.",
+  "Incompatible": "Incompatible",
+  "Works with my build": "Funciona coa miña versión",
+  "Couldn't load dependencies.": "Non se puideron cargar as dependencias."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Šīm modifikācijām Cargo vajag vienu kopīgu {crate} versiju, taču neviena fiksētā versija neatbilst visām prasībām ({requirements}). Autoriem jāvienojas par versiju.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} neatbilst modifikāciju prasībām.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: failā Cargo.lock pakotne {crate} {version} nav norādīta kā {parent} atkarība.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Neviena instalētā modifikācija nenodrošina {crate} {version} fiksētās atkarības."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Neviena instalētā modifikācija nenodrošina {crate} {version} fiksētās atkarības.",
+  "Requires {dep}: {why}": "Nepieciešams {dep}: {why}",
+  "Not in Horizon's registry.": "Nav Horizon reģistrā.",
+  "This project isn't a mod.": "Šis projekts nav modifikācija.",
+  "No published file matches that requirement.": "Neviens publicētais fails neatbilst šai prasībai.",
+  "This modpack doesn't include it.": "Šajā modifikāciju komplektā tās nav.",
+  "Version {version} was already selected and doesn't match.": "Jau izvēlētā versija {version} neatbilst prasībai.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versija {version} nav saderīga ar Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "Komplektam {pack} nepieciešams {dep} {version}, bet jau izvēlēta versija {selected}.",
+  "Taken down: {reason}": "Noņemts: {reason}",
+  "Dependencies": "Atkarības",
+  "Required": "Obligāti",
+  "Optional": "Pēc izvēles",
+  "Required dependencies are installed automatically.": "Obligātās atkarības tiek instalētas automātiski.",
+  "Incompatible": "Nesaderīgs",
+  "Works with my build": "Darbojas ar manu versiju",
+  "Couldn't load dependencies.": "Neizdevās ielādēt atkarības."
 }

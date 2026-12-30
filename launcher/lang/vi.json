@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo cần một phiên bản {crate} dùng chung cho các bản mod này, nhưng không phiên bản nào đã khóa đáp ứng mọi yêu cầu ({requirements}). Các tác giả cần thống nhất một phiên bản.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} không đáp ứng yêu cầu của các bản mod.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock không khai báo {crate} {version} là gói phụ thuộc của {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Không có bản mod nào đã cài đặt cung cấp các gói phụ thuộc đã khóa của {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Không có bản mod nào đã cài đặt cung cấp các gói phụ thuộc đã khóa của {crate} {version}.",
+  "Requires {dep}: {why}": "Cần {dep}: {why}",
+  "Not in Horizon's registry.": "Không có trong danh mục của Horizon.",
+  "This project isn't a mod.": "Dự án này không phải là bản mod.",
+  "No published file matches that requirement.": "Không có tệp đã phát hành nào đáp ứng yêu cầu này.",
+  "This modpack doesn't include it.": "Gói mod này không bao gồm bản mod đó.",
+  "Version {version} was already selected and doesn't match.": "Phiên bản {version} đã chọn không đáp ứng yêu cầu.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Phiên bản {version} không tương thích với Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} cần {dep} {version}, nhưng phiên bản {selected} đã được chọn.",
+  "Taken down: {reason}": "Đã gỡ: {reason}",
+  "Dependencies": "Thành phần phụ thuộc",
+  "Required": "Bắt buộc",
+  "Optional": "Tùy chọn",
+  "Required dependencies are installed automatically.": "Các thành phần phụ thuộc bắt buộc sẽ được cài đặt tự động.",
+  "Incompatible": "Không tương thích",
+  "Works with my build": "Hoạt động với bản dựng của tôi",
+  "Couldn't load dependencies.": "Không tải được các thành phần phụ thuộc."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Za ove modove Cargo treba jednu verziju paketa {crate}, ali nijedna od zaključanih verzija ne ispunjava sve zahtjeve ({requirements}). Autori se moraju dogovoriti o verziji.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ne ispunjava zahtjeve modova.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ne navodi {crate} {version} kao zavisnost paketa {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nijedan instalirani mod ne pruža zaključane zavisnosti paketa {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Nijedan instalirani mod ne pruža zaključane zavisnosti paketa {crate} {version}.",
+  "Requires {dep}: {why}": "Potreban je {dep}: {why}",
+  "Not in Horizon's registry.": "Nije u registru Horizona.",
+  "This project isn't a mod.": "Ovaj projekat nije mod.",
+  "No published file matches that requirement.": "Nijedna objavljena datoteka ne ispunjava taj zahtjev.",
+  "This modpack doesn't include it.": "Ovaj paket modova ga ne sadrži.",
+  "Version {version} was already selected and doesn't match.": "Već odabrana verzija {version} ne odgovara.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Verzija {version} nije kompatibilna s igrom Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} zahtijeva {dep} {version}, ali već je odabrana verzija {selected}.",
+  "Taken down: {reason}": "Uklonjeno: {reason}",
+  "Dependencies": "Zavisnosti",
+  "Required": "Obavezno",
+  "Optional": "Neobavezno",
+  "Required dependencies are installed automatically.": "Obavezne zavisnosti instaliraju se automatski.",
+  "Incompatible": "Nekompatibilno",
+  "Works with my build": "Radi s mojom verzijom",
+  "Couldn't load dependencies.": "Učitavanje zavisnosti nije uspjelo."
 }

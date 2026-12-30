@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Za te mode Cargo potrebuje eno različico paketa {crate}, vendar nobena od zaklenjenih različic ne izpolnjuje vseh zahtev ({requirements}). Avtorji se morajo dogovoriti o skupni različici.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} ne izpolnjuje zahtev modov.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock ne navaja {crate} {version} kot odvisnosti paketa {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Noben nameščen mod ne zagotavlja zaklenjenih odvisnosti paketa {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Noben nameščen mod ne zagotavlja zaklenjenih odvisnosti paketa {crate} {version}.",
+  "Requires {dep}: {why}": "Zahteva {dep}: {why}",
+  "Not in Horizon's registry.": "Ni v registru Horizona.",
+  "This project isn't a mod.": "Ta projekt ni mod.",
+  "No published file matches that requirement.": "Nobena objavljena datoteka ne izpolnjuje te zahteve.",
+  "This modpack doesn't include it.": "Ta paket modov ga ne vključuje.",
+  "Version {version} was already selected and doesn't match.": "Že izbrana različica {version} ne ustreza.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Različica {version} ni združljiva z igro Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} zahteva {dep} {version}, vendar je že izbrana različica {selected}.",
+  "Taken down: {reason}": "Umaknjeno: {reason}",
+  "Dependencies": "Odvisnosti",
+  "Required": "Obvezno",
+  "Optional": "Izbirno",
+  "Required dependencies are installed automatically.": "Obvezne odvisnosti se namestijo samodejno.",
+  "Incompatible": "Nezdružljivo",
+  "Works with my build": "Deluje z mojo različico",
+  "Couldn't load dependencies.": "Odvisnosti ni bilo mogoče naložiti."
 }

@@ -1388,5 +1388,21 @@
   "Cargo needs one version of {crate} for these mods, but none of their pinned versions meets all the requirements ({requirements}). The authors need to agree on a version.": "Cargo haet veur dees mods ein versie van {crate} nudig, mer gein van de vasgelagde versies voldoit aan alle eise ({requirements}). De makers mote ’t eins weure euver ein versie.",
   "Cargo.lock: {crate} {version} does not meet the mods' requirements.": "Cargo.lock: {crate} {version} voldoit neet aan de eise van de mods.",
   "{mod}: Cargo.lock does not declare {crate} {version} as a dependency of {parent}.": "{mod}: Cargo.lock nuimp {crate} {version} neet es aafhankelikheid van {parent}.",
-  "No installed mod supplies the locked dependencies of {crate} {version}.": "Geine geïnstalleerde mod levert de vasgelagde aafhankelikhede van {crate} {version}."
+  "No installed mod supplies the locked dependencies of {crate} {version}.": "Geine geïnstalleerde mod levert de vasgelagde aafhankelikhede van {crate} {version}.",
+  "Requires {dep}: {why}": "Haet {dep} nuèdig: {why}",
+  "Not in Horizon's registry.": "Sjtaot neet in ’t register van Horizon.",
+  "This project isn't a mod.": "Dit projèk is geine mod.",
+  "No published file matches that requirement.": "Gein gepubliceerd bestand voldut aan die eis.",
+  "This modpack doesn't include it.": "Dit modpakket bevat ’m neet.",
+  "Version {version} was already selected and doesn't match.": "De al gekoze versie {version} pas neet.",
+  "Version {version} isn't compatible with Minecraft {game}.": "Versie {version} wirk neet mit Minecraft {game}.",
+  "{pack} needs {dep} {version}, but {selected} is already selected.": "{pack} haet {dep} {version} nuèdig, mer {selected} is al gekoze.",
+  "Taken down: {reason}": "Wèggehaold: {reason}",
+  "Dependencies": "Aafhenkelikhede",
+  "Required": "Verplich",
+  "Optional": "Nao keus",
+  "Required dependencies are installed automatically.": "Verplichte aafhenkelikhede waere automatisch geïnstalleerd.",
+  "Incompatible": "Neet compatibel",
+  "Works with my build": "Wirk mit mien versie",
+  "Couldn't load dependencies.": "Kós de aafhenkelikhede neet laje."
 }
