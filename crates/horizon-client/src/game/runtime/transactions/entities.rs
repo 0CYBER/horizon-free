@@ -393,12 +393,7 @@ impl Game<'_> {
                     }
                     // As `remove_mob_now` does outside a transaction: the leave is told at
                     // the removal, here the root commit's.
-                    let reason = if killed {
-                        mod_api::LeaveReason::Killed
-                    } else {
-                        mod_api::LeaveReason::Discarded
-                    };
-                    self.native_entity_left(id, reason);
+                    self.finish_mob_removal(id, killed);
                 }
                 Removal::Other { entity, reason } => {
                     // The commit lists the entity as removed until now, so the handle resolves

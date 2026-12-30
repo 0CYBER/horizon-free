@@ -71,6 +71,9 @@ pub(super) fn mod_entity_row(
             to_raw_value(&multiplier).map_err(fail)?,
         );
     }
+    if let Some(waves) = t.raid_waves {
+        fields.insert("raid_waves".into(), to_raw_value(&waves).map_err(fail)?);
+    }
     if t.sounds != Default::default() {
         fields.insert("sounds".into(), to_raw_value(&t.sounds).map_err(fail)?);
     }

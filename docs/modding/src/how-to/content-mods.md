@@ -1055,6 +1055,32 @@ only for attributes the template has; one it lacks stops the content root's buil
 { "template": "minecraft:zombie", "attributes": { "minecraft:max_health": 40.0, "minecraft:movement_speed": 0.3 } }
 ```
 
+To add a custom raider to particular waves, set `raid_waves` on its entity type.
+This example in `data/guards/horizon/entity_type/sentry.json` adds two sentries to
+the second wave and one to the bonus wave.
+
+```json
+{
+  "template": "minecraft:vindicator",
+  "attributes": { "minecraft:max_health": 40.0 },
+  "raid_waves": { "2": 2, "bonus": 1 }
+}
+```
+
+Only `minecraft:vindicator`, `minecraft:pillager`, `minecraft:evoker`, `minecraft:illusioner`,
+`minecraft:witch` and `minecraft:ravager` templates can declare `raid_waves`. Use one or more
+distinct keys `"1"` through `"7"` or `"bonus"`, each with an integer count from 1 to 16.
+Regular waves stop at 3 on Easy, 5 on Normal and 7 on Hard. Only `"bonus"` applies to the extra
+wave at omen level 2 or higher, even when that wave is number 4 or 6. Omitted waves get no
+additional spawns. Omitting `raid_waves` leaves the type out of wave composition.
+
+After the vanilla group spawns, the server adds these raiders in entity type ID order at
+the wave's spawn point with spawn reason `Event`. They keep their own type, attributes and AI.
+They can lead under their template's rules, count toward the raid bar and victory, and save
+their raid and wave with the mob. Cancelled spawns add no members or health. The existing
+`raid_spawn_wave` listener sees the joined members through `RaidRef`. Use a packer and game
+that support this field, as older API 0.2 readers reject it.
+
 A living type can declare its own box, `width` and `height` in blocks, as NeoForge's
 `EntityType.Builder.sized(width, height)` does. They come together, each finite and above 0, or the content root's
 build stops naming the file and the field. Its eyes are then vanilla's default for that box, `0.85 * height`. Left out,

@@ -372,6 +372,9 @@ fn culls_back_faces(key: &str) -> bool {
 
 pub struct MobTypes {
     pub types: HashMap<String, MobType>,
+    /// Content additions in registry order, one list per regular wave and
+    /// a separate list for bonus waves.
+    pub raid_waves: [Vec<(String, u8)>; 8],
 }
 impl MobTypes {
     /// The types with the attribute catalog of the same resources
@@ -505,6 +508,7 @@ impl MobTypes {
             Arc::new(HashMap::new())
         };
         let mut out = HashMap::new();
+        let mut raid_waves: [Vec<(String, u8)>; 8] = Default::default();
         // A content mod's living type copies its template's mob under its own id.
         let mod_types = types
             .as_object()
@@ -566,6 +570,17 @@ impl MobTypes {
             let passenger_attachments =
                 riders::parse_passenger_attachments(&t["passenger_attachments"]);
             let sound_overrides = entity_sounds::Sounds::load(&id, t)?;
+            if let Some(waves) = t.get("raid_waves") {
+                let counts: [u8; 8] = serde_json::from_value(waves.clone())?;
+                if !raider::is_raider(def.species) || t.get("template").is_none() {
+                    return Err(format!("{id}: raid_waves requires a Raider template").into());
+                }
+                for (entries, count) in raid_waves.iter_mut().zip(counts) {
+                    if count != 0 {
+                        entries.push((id.clone(), count));
+                    }
+                }
+            }
             let ambient_interval = sound_overrides
                 .ambient_interval
                 .unwrap_or_else(|| def.ambient_interval());
@@ -641,7 +656,13 @@ impl MobTypes {
                 },
             );
         }
-        Ok(Self { types: out })
+        for entries in &mut raid_waves {
+            entries.sort_unstable();
+        }
+        Ok(Self {
+            types: out,
+            raid_waves,
+        })
     }
 }
 pub use horizon_client_core::who::{HurtWho, Who};

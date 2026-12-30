@@ -22,6 +22,7 @@ fn a_living_mod_types_row_is_its_templates_with_its_attributes() {
         do_push: None,
         baby: None,
         experience_multiplier: None,
+        raid_waves: None,
     };
     let modded = ghoul(&[("minecraft:max_health", 40.0)], &[[0.0, 0.7, -0.1]]);
     let written: serde_json::Value =
@@ -65,6 +66,7 @@ fn a_living_mod_types_declared_box_replaces_its_templates() {
         do_push: None,
         baby: None,
         experience_multiplier: None,
+        raid_waves: None,
     };
     let text = |t: &EntityType| String::from_utf8(mod_entity_row(&row, t).unwrap()).unwrap();
     let template_row = zombie.replace(

@@ -816,6 +816,7 @@ struct WorldRest {
     recipes: Arc<Recipes>,
     transformers: horizon_client::block_transform::Transformers,
     mob_types: HashMap<String, Arc<MobType>>,
+    raid_waves: [Arc<[(String, u8)]>; 8],
     spawn_mob_types: horizon_client::fast_hash::FxHashMap<
         String,
         horizon_client::mobs::spawn_selection::MobType,

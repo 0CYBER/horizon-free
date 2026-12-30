@@ -70,6 +70,59 @@ pub struct EntityType {
     /// it.
     #[serde(default, deserialize_with = "deserialize_experience_multiplier")]
     pub experience_multiplier: Option<f64>,
+    /// Additional raid spawns for regular waves one through seven, followed
+    /// by the bonus wave (whose number depends on the raid's difficulty).
+    #[serde(default, deserialize_with = "deserialize_raid_waves")]
+    pub raid_waves: Option<[u8; 8]>,
+}
+
+fn deserialize_raid_waves<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<[u8; 8]>, D::Error> {
+    use serde::de::{Error, MapAccess, Visitor};
+
+    struct Waves;
+    impl<'de> Visitor<'de> for Waves {
+        type Value = [u8; 8];
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a raid_waves object with wave numbers 1 through 7 or bonus")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut waves = [0; 8];
+            while let Some(key) = map.next_key::<String>()? {
+                let slot = match key.as_bytes() {
+                    [n @ b'1'..=b'7'] => usize::from(n - b'1'),
+                    b"bonus" => 7,
+                    _ => {
+                        return Err(A::Error::custom(format!(
+                            "raid_waves key {key:?} must be 1 through 7 or bonus"
+                        )));
+                    }
+                };
+                if waves[slot] != 0 {
+                    return Err(A::Error::custom(format!(
+                        "duplicate raid_waves key {key:?}"
+                    )));
+                }
+                let count = map
+                    .next_value::<u8>()
+                    .map_err(|e| A::Error::custom(format!("raid_waves[{key:?}]: {e}")))?;
+                if !(1..=16).contains(&count) {
+                    return Err(A::Error::custom(format!(
+                        "raid_waves[{key:?}] must be 1 through 16"
+                    )));
+                }
+                waves[slot] = count;
+            }
+            if waves == [0; 8] {
+                return Err(A::Error::custom("raid_waves must name at least one wave"));
+            }
+            Ok(waves)
+        }
+    }
+    d.deserialize_map(Waves).map(Some)
 }
 
 fn deserialize_passenger_attachments<'de, D: serde::Deserializer<'de>>(
@@ -119,6 +172,27 @@ impl EntityType {
     /// whether the type copies a living mob ([`LIVING_TEMPLATES`]).
     pub fn is_living(&self) -> bool {
         LIVING_TEMPLATES.contains(&self.template.as_str())
+    }
+
+    /// Only the vanilla subclasses of Raider can join a wave.
+    pub(super) fn validate_raid_waves(&self, name: &str) -> Result<(), String> {
+        if self.raid_waves.is_some()
+            && !matches!(
+                self.template.as_str(),
+                "minecraft:pillager"
+                    | "minecraft:vindicator"
+                    | "minecraft:evoker"
+                    | "minecraft:illusioner"
+                    | "minecraft:witch"
+                    | "minecraft:ravager"
+            )
+        {
+            return Err(format!(
+                "{name}: raid_waves requires a Raider template (got {})",
+                self.template
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -428,6 +502,49 @@ capabilities = ["registries"]
             );
             let content = read(&format!(r#"{{"template": "{template}"}}"#)).unwrap();
             assert!(content.entity_types[0].is_living(), "{template}");
+        }
+    }
+
+    #[test]
+    fn only_raider_templates_accept_named_raid_waves_and_bounded_counts() {
+        for template in [
+            "pillager",
+            "vindicator",
+            "evoker",
+            "illusioner",
+            "witch",
+            "ravager",
+        ] {
+            let file = format!(
+                r#"{{"template":"minecraft:{template}","raid_waves":{{"1":1,"7":16,"bonus":2}}}}"#
+            );
+            assert_eq!(
+                read(&file).unwrap().entity_types[0].raid_waves,
+                Some([1, 0, 0, 0, 0, 0, 16, 2])
+            );
+        }
+        for (template, waves) in [
+            ("zombie", r#"{"1":1}"#),
+            ("snowball", r#"{"1":1}"#),
+            ("witch", "null"),
+            ("witch", "{}"),
+            ("witch", "[1]"),
+            ("witch", r#"{"0":1}"#),
+            ("witch", r#"{"8":1}"#),
+            ("witch", r#"{"01":1}"#),
+            ("witch", r#"{"1":1,"1":2}"#),
+            ("witch", r#"{"bonus":0}"#),
+            ("witch", r#"{"1":-1}"#),
+            ("witch", r#"{"1":17}"#),
+            ("witch", r#"{"1":1.5}"#),
+            ("witch", r#"{"1":"2"}"#),
+        ] {
+            let file = format!(r#"{{"template":"minecraft:{template}","raid_waves":{waves}}}"#);
+            let error = read(&file).unwrap_err();
+            assert!(
+                error.contains("entity_type/mob.json") && error.contains("raid_waves"),
+                "{error}"
+            );
         }
     }
 

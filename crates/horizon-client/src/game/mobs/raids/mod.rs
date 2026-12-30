@@ -12,7 +12,7 @@ use horizon_client::{
         spawn_selection::{Heightmap, NaturalLevel},
     },
     patrol::{GameplayAttributes, Member, PatrolLevel, PatrolSpawner},
-    raid::{self, Action, BarName, RaidLevel, RaidPlayer, RaiderInfo, RaiderType, Raids, Spawn},
+    raid::{self, Action, BarName, RaidLevel, RaidPlayer, RaiderInfo, Raids, Spawn},
     random_source,
 };
 use horizon_core::nbt::Tag;
@@ -104,7 +104,7 @@ impl RaidLevel for Lvl<'_, '_> {
     /// `ServerLevel.isPositionEntityTicking`: a loaded chunk whose entities
     /// tick (`canPositionTick`) in entity ticking range, not merely loaded.
     fn is_position_entity_ticking(&self, p: [i32; 3]) -> bool {
-        self.has_chunk_at(p) && self.game.tickets.levels().entity_ticking_at(p[0], p[2])
+        self.game.raid_spawn_chunk_ticking(p)
     }
     fn ravager_can_spawn(&self, [x, y, z]: [i32; 3]) -> bool {
         let g = self.game;
@@ -861,46 +861,124 @@ impl Game<'_> {
     /// `Raid.spawnGroup`: a wave of raiders at `pos`, the leader wearing the
     /// banner, ravagers carrying their riders.
     fn spawn_wave(&mut self, raid_id: i32, pos: [i32; 3], wave: i32, spawns: &[Spawn]) {
-        let odds = self
-            .raiding
-            .raids
-            .get(raid_id)
-            .map_or(0.0, raid::Raid::enchant_odds);
+        let Some(raid) = self.raiding.raids.get(raid_id) else {
+            return;
+        };
+        let (odds, planned_health) = (raid.enchant_odds(), raid.total_health);
+        let mut spawned = 0;
+        let mut admitted_health = 0.0;
         for sp in spawns {
-            let Some(id) = self.spawn_raider(sp.kind, pos, raid_id, wave, sp.leader, odds) else {
+            let Some((id, health)) =
+                self.spawn_raider(sp.kind.entity(), pos, raid_id, wave, sp.leader, odds)
+            else {
                 continue;
             };
-            if sp.leader
-                && let Some(r) = self.raiding.raids.get_mut(raid_id)
-            {
-                r.set_leader(wave, id);
-            }
+            spawned += 1;
+            admitted_health += health;
             if let Some(kind) = sp.rider
-                && let Some(rider) = self.spawn_raider(kind, pos, raid_id, wave, false, odds)
+                && let Some((rider, health)) =
+                    self.spawn_raider(kind.entity(), pos, raid_id, wave, false, odds)
             {
+                admitted_health += health;
                 self.mount_mob(rider, id);
             }
         }
-        self.native_raid_spawn_wave(raid_id, pos, wave, spawns.len());
+        // The planner counted the vanilla group before spawn hooks could
+        // veto a mob or change its health. Correct just that difference,
+        // preserving any removals the hooks made while the wave joined.
+        // Even when every spawn succeeded, a join hook may have emptied
+        // the bar by discarding earlier members before the last one joined.
+        let living = self.remaining_raider_health(raid_id, None);
+        if let Some(raid) = self.raiding.raids.get_mut(raid_id) {
+            if admitted_health != planned_health {
+                raid.total_health += admitted_health - planned_health;
+            }
+            if raid.total_health > 0.0 {
+                raid.update_bossbar(living);
+            } else {
+                raid.bar.progress = 0.0;
+            }
+            self.raiding.raids.dirty |= admitted_health != planned_health;
+        }
+        let added = self.spawn_content_raiders(raid_id, pos, wave, odds);
+        self.native_raid_spawn_wave(raid_id, pos, wave, spawned + added);
+    }
+    fn raid_spawn_chunk_ticking(&self, [x, _, z]: [i32; 3]) -> bool {
+        self.world.loaded(x, z) && self.tickets.levels().entity_ticking_at(x, z)
+    }
+    /// Append content types after vanilla has composed the wave and drawn its
+    /// riders. Only an admitted, living mob adds its actual health to the bar.
+    fn spawn_content_raiders(
+        &mut self,
+        raid_id: i32,
+        pos: [i32; 3],
+        wave: i32,
+        odds: f32,
+    ) -> usize {
+        let Some(raid) = self.raiding.raids.get(raid_id) else {
+            return 0;
+        };
+        let slot = if wave > raid.num_groups {
+            7
+        } else if (1..=7).contains(&wave) {
+            (wave - 1) as usize
+        } else {
+            return 0;
+        };
+        let entries = &self.res.rest().raid_waves[slot];
+        if entries.is_empty() || !self.raid_spawn_chunk_ticking(pos) {
+            return 0;
+        }
+        let entries = entries.clone();
+        let mut added = 0;
+        for (kind, count) in entries.iter() {
+            let eligible = self
+                .res
+                .mob_types()
+                .get(kind)
+                .is_some_and(|t| raider::can_be_leader(t.species));
+            for _ in 0..*count {
+                let leader = eligible
+                    && self
+                        .raiding
+                        .raids
+                        .get(raid_id)
+                        .is_some_and(|r| r.leader(wave).is_none());
+                let Some((_, health)) = self.spawn_raider(kind, pos, raid_id, wave, leader, odds)
+                else {
+                    continue;
+                };
+                let living = self.remaining_raider_health(raid_id, None);
+                if let Some(raid) = self.raiding.raids.get_mut(raid_id) {
+                    raid.add_wave_mob(health, true, living);
+                    self.raiding.raids.dirty = true;
+                    added += 1;
+                }
+            }
+        }
+        added
     }
     /// `Raid.joinRaid` for a new raider: placed at the block's centre one
     /// above, finalized for an event, its raid buffs applied.
     fn spawn_raider(
         &mut self,
-        kind: RaiderType,
+        kind: &str,
         pos: [i32; 3],
         raid_id: i32,
         wave: i32,
         leader: bool,
         odds: f32,
-    ) -> Option<u32> {
+    ) -> Option<(u32, f32)> {
         let at = [
             f64::from(pos[0]) + 0.5,
             f64::from(pos[1]) + 1.0,
             f64::from(pos[2]) + 0.5,
         ];
-        let id = self.spawn_event_mob(kind.entity(), at, leader, raider::Reason::Event)?;
-        let m = self.mobs.iter_mut().find(|m| m.id == id)?;
+        let id = self.spawn_event_mob(kind, at, leader, raider::Reason::Event)?;
+        let m = self
+            .mobs
+            .iter_mut()
+            .find(|m| m.id == id && m.alive() && !m.removed)?;
         let s = raider::state_mut(m);
         s.raid_id = Some(raid_id);
         s.wave = wave;
@@ -909,8 +987,12 @@ impl Game<'_> {
         s.active_raid = true;
         s.registered = true;
         m.on_ground = true;
-        self.apply_raid_buffs(id, kind, wave, odds);
-        Some(id)
+        let health = m.health;
+        self.apply_raid_buffs(id, wave, odds);
+        if leader && let Some(raid) = self.raiding.raids.get_mut(raid_id) {
+            raid.set_leader(wave, id);
+        }
+        Some((id, health))
     }
     /// `EntityType.create` then `finalizeSpawn` for a patrol or a raid: the
     /// mob keeps the default rotation; a leader is set before finalizing so
@@ -995,7 +1077,7 @@ impl Game<'_> {
         let mut positions: Vec<(u32, Vec3, bool)> = Vec::new();
         for m in &self.mobs {
             let Some(s) = raider::state(m) else { continue };
-            if !m.alive() {
+            if m.removed || !m.alive() {
                 continue;
             }
             if let (Some(id), true) = (s.raid_id, s.patrol_leader) {
@@ -1025,7 +1107,9 @@ impl Game<'_> {
         let homes = self.raid_homes();
         for m in &mut self.mobs {
             let species = m.species();
-            if !raider::is_raider(species) {
+            // Discard leaves health intact until the entity is swept.
+            // Never recruit such a mob back into the raid.
+            if m.removed || !raider::is_raider(species) {
                 continue;
             }
             let alive = m.alive();
@@ -1256,6 +1340,32 @@ impl Game<'_> {
             .iter()
             .map(|(id, (_, v))| (*id, v.clone()))
             .collect()
+    }
+    /// A discarded member no longer reaches the periodic sweep. Subtract
+    /// its remaining health when the removal commits.
+    pub(super) fn raider_removed(&mut self, mob: u32) {
+        let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) else {
+            return;
+        };
+        let Some(state) = m.extra.raider.as_mut() else {
+            return;
+        };
+        let Some(id) = state.raid_id.take() else {
+            return;
+        };
+        state.active_raid = false;
+        let (wave, health) = (state.wave, m.health);
+        let living = self.remaining_raider_health(id, None);
+        if let Some(raid) = self.raiding.raids.get_mut(id) {
+            if raid.leader(wave) == Some(mob) {
+                raid.remove_leader(wave);
+            }
+            raid.remove_from_raid(health, true, living);
+            if raid.total_health == 0.0 {
+                raid.bar.progress = 0.0;
+            }
+            self.raiding.raids.dirty = true;
+        }
     }
     /// `Raider.die`: the wave loses its leader, the killing player becomes
     /// a hero of the village, and the raider leaves the raid (its health
@@ -1835,3 +1945,7 @@ mod entity_ticking_tests {
 #[cfg(test)]
 #[path = "tests/omen.rs"]
 mod omen_tests;
+
+#[cfg(test)]
+#[path = "tests/content.rs"]
+mod content_tests;

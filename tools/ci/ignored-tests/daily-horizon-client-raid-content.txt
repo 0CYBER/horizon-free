@@ -1,0 +1,4 @@
+# Content type registrations and live raid membership, using prepared resources.
+horizon-client game::raids::content_tests::a_content_raider_counts_through_save_removal_and_victory lib daily resources
+horizon-client game::raids::content_tests::bonus_raiders_use_the_bonus_slot_and_only_spawn_in_ticking_chunks lib daily resources
+horizon-client game::raids::content_tests::the_bar_refreshes_when_join_hooks_leave_only_the_last_raider lib daily resources

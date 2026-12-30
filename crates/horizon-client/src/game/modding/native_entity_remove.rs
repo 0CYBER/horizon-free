@@ -157,6 +157,12 @@ impl Game<'_> {
             m.removed = true;
         }
         self.dismount_removed_passengers(id, None);
+        self.finish_mob_removal(id, killed);
+    }
+    /// A committed removal via EntityRef bypasses death. The mob leaves
+    /// its raid with its remaining health before listeners see it leave.
+    pub(in crate::game) fn finish_mob_removal(&mut self, id: u32, killed: bool) {
+        self.raider_removed(id);
         let reason = if killed {
             mod_api::LeaveReason::Killed
         } else {

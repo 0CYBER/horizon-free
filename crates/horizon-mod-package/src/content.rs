@@ -2381,6 +2381,7 @@ impl Content {
                     file.template
                 ));
             }
+            file.validate_raid_waves(&name)?;
             if file.is_living() {
                 // a mob is spawned, not thrown: nothing throws it, and its
                 // attack is its `minecraft:attack_damage`.
