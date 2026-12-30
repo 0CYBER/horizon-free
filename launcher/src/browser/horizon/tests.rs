@@ -78,7 +78,7 @@ fn build_filter_keeps_a_native_mod_made_for_another_build_until_its_check() {
     q.limit = 1;
     // Without an installed build the pin is still useful.
     let found = search(&index, &q);
-    assert_eq!(found[0].built_for.as_deref(), Some("Built for aaaaaaa"));
+    assert_eq!(found[0].built_for().as_deref(), Some("Built for aaaaaaa"));
     q.plays = Some(crate::native_fit::Plays {
         revision: "a".repeat(40),
     });
@@ -102,7 +102,7 @@ fn unfiltered_shaders_show_their_api_without_allowing_an_incompatible_install() 
         glow.versions.insert(0, newer);
         let mut q = Query::new("", Kind::Shader);
         assert_eq!(
-            search(&index, &q)[0].built_for.as_deref(),
+            search(&index, &q)[0].built_for().as_deref(),
             Some("Shader API 0.2")
         );
         index
@@ -115,7 +115,7 @@ fn unfiltered_shaders_show_their_api_without_allowing_an_incompatible_install() 
         assert!(search(&index, &q).is_empty());
         q.filters.works_on = false;
         let found = search(&index, &q);
-        assert_eq!(found[0].built_for.as_deref(), Some("Shader API 0.1"));
+        assert_eq!(found[0].built_for().as_deref(), Some("Shader API 0.1"));
         assert!(!found[0].support().installable());
     });
 }
@@ -145,7 +145,7 @@ fn unfiltered_shaders_skip_revoked_versions_across_api_lines() {
         q.filters.works_on = false;
         let found = search(&index, &q);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].built_for.as_deref(), Some("Shader API 0.3"));
+        assert_eq!(found[0].built_for().as_deref(), Some("Shader API 0.3"));
         assert!(!found[0].support().installable());
         assert!(found[0].blocked.as_deref().unwrap().contains("0.3"));
 

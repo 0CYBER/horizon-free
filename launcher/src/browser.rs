@@ -159,13 +159,17 @@ pub struct Project {
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     /// The build or API targeted by the registry version offered for installation.
-    pub built_for: Option<String>,
+    pub built_for: Option<horizon::BuildTarget>,
     /// Why no version of it can be installed here, when its source says so (a registry project
     /// whose versions for this game were taken down or made for the earlier mod system).
     pub blocked: Option<String>,
 }
 
 impl Project {
+    pub fn built_for(&self) -> Option<String> {
+        self.built_for.as_ref().map(horizon::BuildTarget::label)
+    }
+
     pub fn support(&self) -> Support {
         self.support_for(&self.game_versions)
     }
@@ -375,13 +379,14 @@ fn previous_registry_game(kind: Kind, game: &str) -> bool {
 
 /// How well a project of `kind` made for `game_versions` and `loaders` runs in Horizon.
 pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Support {
+    use crate::i18n::{tr, trf};
+
     if loaders.iter().any(|l| l == horizon::LOADER) {
         if !game_versions.iter().any(|v| v == GAME)
             && game_versions
                 .iter()
                 .any(|v| previous_registry_game(kind, v))
         {
-            use crate::i18n::tr;
             return match kind {
                 Kind::ResourcePack => Support::Partial(tr("Made for an older Minecraft version. Some resources may look wrong.").into()),
                 Kind::DataPack => Support::Partial(tr("Made for an older Minecraft version. Confirm the compatibility warning before enabling it.").into()),
@@ -391,13 +396,12 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
         return match newest_release(game_versions)
             .filter(|_| !game_versions.iter().any(|v| v == GAME))
         {
-            Some(other) => Support::No(format!("Made for Horizon on {other}.")),
+            Some(other) => Support::No(trf("Made for Horizon on {other}.", &[("other", other)])),
             None => Support::Works,
         };
     }
     match kind {
         Kind::ResourcePack => {
-            use crate::i18n::{tr, trf};
             let mut warnings = Vec::new();
             if !game_versions.iter().any(|v| v == GAME) {
                 warnings.push(match newest_release(game_versions) {
@@ -419,30 +423,33 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
             }
         }
         Kind::Modpack => {
-            Support::Partial("Horizon runs the mods it can port, from your own downloads.".into())
+            Support::Partial(tr("Horizon runs the mods it can port, from your own downloads.").into())
         }
         Kind::Shader => Support::Partial(
-            crate::i18n::tr("Horizon's shader loader can open Iris and OptiFine packs. Some effects may differ.").into(),
+            tr("Horizon's shader loader can open Iris and OptiFine packs. Some effects may differ.").into(),
         ),
         Kind::DataPack => {
+            if game_versions.iter().any(|v| v == GAME) {
+                return Support::Partial(datapack_support().into());
+            }
             let made_for = match newest_release(game_versions) {
-                _ if game_versions.iter().any(|v| v == GAME) => String::new(),
-                Some(newest) => format!("Made for {newest}: the game may refuse it. "),
-                None => "Lists no Minecraft version. ".into(),
+                Some(newest) => trf("Made for {newest}: the game may refuse it.", &[("newest", newest)]),
+                None => tr("Lists no Minecraft version.").into(),
             };
-            Support::Partial(format!("{made_for}{}", datapack_support()))
+            Support::Partial(format!("{made_for} {}", datapack_support()))
         }
         Kind::Mod => {
             if !loaders.iter().any(|l| java::LOADERS.contains(&l.as_str())) {
-                Support::No("Not a Fabric, NeoForge or Forge mod.".into())
+                Support::No(tr("Not a Fabric, NeoForge or Forge mod.").into())
             } else if !game_versions.iter().any(|v| portable_version(v)) {
-                let newest = newest_release(game_versions).unwrap_or("an unknown version");
-                Support::No(format!(
-                    "Made for {newest}: Horizon ports mods made for 1.21 and later."
+                let newest = newest_release(game_versions).unwrap_or_else(|| tr("an unknown version"));
+                Support::No(trf(
+                    "Made for {newest}: Horizon ports mods made for 1.21 and later.",
+                    &[("newest", newest)],
                 ))
             } else {
                 Support::Partial(
-                    "Not checked yet: the launcher reads its jar to say what of it ports.".into(),
+                    tr("Not checked yet: the launcher reads its jar to say what of it ports.").into(),
                 )
             }
         }

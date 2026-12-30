@@ -4,7 +4,7 @@
 //! an install gets that one. Every other row is a read of known results.
 use super::*;
 use crate::instances::Instance;
-use crate::native_mods::sdk_cache::{self, LocalFit};
+use crate::native_mods::{fit::NoFit, sdk_cache::LocalFit};
 use horizon_platform::mod_package::manifest;
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, OnceLock};
@@ -42,16 +42,12 @@ fn pin(v: &index::Version) -> Option<&str> {
     (manifest::revision(build) && manifest::revision(mixins)).then_some(build)
 }
 
-fn name(build: &str) -> String {
-    sdk_cache::name_of(build).unwrap_or_else(|| build[..7].to_owned())
-}
-
-fn target(p: &index::Project, v: &index::Version) -> String {
+fn target(p: &index::Project, v: &index::Version) -> BuildTarget {
     match p.kind {
         index::Kind::NativeMod => pin(v)
-            .map(|id| trf("Built for {build}", &[("build", &name(id))]))
-            .unwrap_or_else(|| tr("Unknown build").to_owned()),
-        _ => trf("Built for content API {api}", &[("api", &v.api)]),
+            .map(|id| BuildTarget::Native(Build::read(id)))
+            .unwrap_or(BuildTarget::Unknown),
+        _ => BuildTarget::Content(v.api.clone()),
     }
 }
 
@@ -136,8 +132,7 @@ pub(super) fn ruled_out(
 
 /// Why no release of `p` can be installed on `build`; `newest` is the newest one offered.
 pub(super) fn none_fits(p: &index::Project, newest: &index::Version, build: &LocalFit) -> String {
-    let made_for = pin(newest).unwrap_or_default();
-    crate::native_mods::fit::none_fits(&p.name, made_for, &build.commit, &build.shown())
+    NoFit::read(&p.name, pin(newest).unwrap_or_default(), &build.commit).text()
 }
 
 /// Why nothing is installed when no release of `p` can be compared with the game.
@@ -335,9 +330,20 @@ pub struct About {
     pub offer: Option<Offer>,
     pub checking: bool,
     reports: Vec<Arc<Report>>,
+    labels: Vec<Line>,
 }
 
 impl About {
+    /// Repaint a cached search result without another download, SDK lookup or
+    /// compatibility check. A row can still be held by the previous frame.
+    pub fn refresh_language(&mut self) {
+        self.lines = self.labels.iter().map(Line::text).collect();
+        for report in &mut self.reports {
+            let report = Arc::make_mut(report);
+            report.target = report.label.label();
+        }
+    }
+
     pub fn report(&self, version: &Version) -> Option<&Arc<Report>> {
         let sha = version.file()?.sha256.as_ref()?;
         self.reports
@@ -346,21 +352,44 @@ impl About {
     }
 }
 
+#[derive(Clone)]
 pub struct Report {
     version: String,
     sha256: String,
     pub target: String,
+    label: BuildTarget,
     pub verdict: Verdict,
-    groups: [Vec<String>; 3],
+    groups: [Vec<ReportBuild>; 3],
+}
+
+#[derive(Clone)]
+enum ReportBuild {
+    Other(Build),
+    Selected(Build),
+    Unknown,
+}
+
+impl ReportBuild {
+    fn label(&self) -> String {
+        match self {
+            Self::Other(build) => build.label(),
+            Self::Selected(build) => trf("{build} (selected)", &[("build", &build.label())]),
+            Self::Unknown => tr("Selected build").to_owned(),
+        }
+    }
 }
 
 impl Report {
     pub fn details(&self) -> String {
-        let names = |group: &[String]| {
+        let names = |group: &[ReportBuild]| {
             if group.is_empty() {
                 tr("None").to_owned()
             } else {
-                group.join(", ")
+                group
+                    .iter()
+                    .map(ReportBuild::label)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
         };
         [
@@ -550,14 +579,16 @@ impl Browser {
     pub fn about(&self, id: &str, download: bool) -> Option<About> {
         let index = &self.loaded.index;
         let p = index.project(id)?;
-        let mut lines = trust(index, p);
+        let mut labels = trust(index, p);
         if !matches!(p.kind, index::Kind::NativeMod | index::Kind::Mod) {
+            let lines = labels.iter().map(Line::text).collect();
             return Some(About {
                 lines,
                 verdict: Verdict::Unchecked,
                 offer: None,
                 checking: false,
                 reports: Vec::new(),
+                labels,
             });
         }
         let Candidate {
@@ -566,27 +597,27 @@ impl Browser {
             offer,
             checking,
         } = self.candidate(p, download)?;
-        lines.push(target(p, version));
+        labels.push(Line::Target(target(p, version)));
         if installable(index, p).is_some_and(|newest| newest.version != version.version) {
-            let line = match verdict {
-                Verdict::Untested => {
-                    "Installs {version}, the newest version that may work with this game"
-                }
-                _ => "Installs {version}, the newest version that fits this game",
-            };
-            lines.push(trf(line, &[("version", &version.version)]));
+            labels.push(Line::Fallback(version.version.clone(), verdict));
         }
         if let (index::Kind::NativeMod, Verdict::Incompatible, Some(build)) =
             (&p.kind, verdict, &self.build)
         {
-            lines.push(none_fits(p, version, build));
+            labels.push(Line::Incompatible(Box::new(NoFit::read(
+                &p.name,
+                pin(version).unwrap_or_default(),
+                &build.commit,
+            ))));
         }
         let reports = self.reports(p);
+        let lines = labels.iter().map(Line::text).collect();
         Some(About {
             lines,
             verdict,
             offer,
             reports,
+            labels,
             checking,
         })
     }
@@ -598,16 +629,21 @@ impl Browser {
                 .map(LocalFit::other_builds)
                 .unwrap_or_default()
         });
-        let mut builds: BTreeMap<_, _> = others.keys().map(|id| (id.clone(), name(id))).collect();
+        let mut builds: BTreeMap<_, _> = others
+            .keys()
+            .map(|id| (id.clone(), ReportBuild::Other(Build::read(id))))
+            .collect();
         if p.kind == index::Kind::NativeMod {
             for id in p.versions.iter().filter_map(pin) {
-                builds.entry(id.to_owned()).or_insert_with(|| name(id));
+                builds
+                    .entry(id.to_owned())
+                    .or_insert_with(|| ReportBuild::Other(Build::read(id)));
             }
         }
         if let Some(build) = &self.build {
             builds.insert(
                 build.commit.clone(),
-                trf("{build} (selected)", &[("build", &name(&build.commit))]),
+                ReportBuild::Selected(Build::read(&build.commit)),
             );
         }
         let selected = self.build.as_ref();
@@ -616,10 +652,10 @@ impl Browser {
             .iter()
             .take(VISIBLE_VERSIONS)
             .map(|v| {
-                let mut groups: [Vec<String>; 3] = Default::default();
+                let mut groups: [Vec<ReportBuild>; 3] = Default::default();
                 let mut verdict = Verdict::Unchecked;
                 if selected.is_none() {
-                    groups[2].push(tr("Selected build").to_owned());
+                    groups[2].push(ReportBuild::Unknown);
                 }
                 let blocked = v.game != GAME
                     || !v.capabilities.unknown().is_empty()
@@ -652,10 +688,12 @@ impl Browser {
                     }]
                     .push(label.clone());
                 }
+                let label = target(p, v);
                 Arc::new(Report {
                     version: v.version.clone(),
                     sha256: v.file.sha256.clone(),
-                    target: target(p, v),
+                    target: label.label(),
+                    label,
                     verdict,
                     groups,
                 })

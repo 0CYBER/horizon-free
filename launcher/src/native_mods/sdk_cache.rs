@@ -178,17 +178,19 @@ pub fn shown(commit: &str, nightly: Option<&str>) -> String {
 /// The display label and, only for an unnamed build, its full commit.
 fn build_label<'a>(commit: &'a str, nightly: Option<&str>) -> (String, Option<&'a str>) {
     match nightly.map(str::to_owned).or_else(|| nightly_of(commit)) {
-        Some(nightly) => (
-            crate::nightly::update_name(&nightly).unwrap_or(nightly),
-            None,
-        ),
+        Some(nightly) => (nightly_name(&nightly), None),
         None if super::is_revision(commit) => (tr("your Horizon version").to_owned(), Some(commit)),
         None => (commit.get(..7).unwrap_or(commit).to_owned(), None),
     }
 }
 
+/// Translate a previously resolved build name without reading the SDK cache.
+pub(crate) fn nightly_name(tag: &str) -> String {
+    crate::nightly::update_name(tag).unwrap_or_else(|| tag.to_owned())
+}
+
 /// Build `commit`'s Nightly name, from its kept index or an installed version made from it.
-fn nightly_of(commit: &str) -> Option<String> {
+pub(crate) fn nightly_of(commit: &str) -> Option<String> {
     if !super::is_revision(commit) {
         return None;
     }
@@ -210,7 +212,7 @@ pub(super) fn age(made_for: &str, build: &str) -> super::fit::Age {
     nightly_age(made_for.as_deref(), build.as_deref())
 }
 
-fn nightly_age(made_for: Option<&str>, build: Option<&str>) -> super::fit::Age {
+pub(super) fn nightly_age(made_for: Option<&str>, build: Option<&str>) -> super::fit::Age {
     use super::fit::Age;
     use std::cmp::Ordering;
 

@@ -897,3 +897,65 @@ fn a_build_never_compared_with_fetches_its_sdk_once_asked() {
     page.prepare();
     assert!(page.about(ID, true).unwrap().offer.is_some());
 }
+
+#[test]
+fn cached_registry_labels_follow_the_launchers_language() {
+    use crate::i18n::{set, Language};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // The launcher's language belongs to the whole process.
+    const CHILD: &str = "HORIZON_TEST_REGISTRY_LANGUAGE";
+    if std::env::var_os(CHILD).is_none() {
+        assert!(std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--include-ignored",
+                "--exact",
+                "browser::horizon::fit::tests::cached_registry_labels_follow_the_launchers_language",
+            ])
+            .env(CHILD, "1")
+            .env("HORIZON_HOME", root.join("game"))
+            .env("HORIZON_LAUNCHER_HOME", root.join("launcher"))
+            .env("HORIZON_LAUNCHER_LOCATION_FILE", root.join("location.json"))
+            .status()
+            .unwrap()
+            .success());
+        return;
+    }
+
+    let page = browser(
+        releases(root, &[("2.0.0", "changed"), ("1.1.0", "same")]),
+        LocalFit::for_registry_test(root, PLAYED, "same"),
+    );
+    let index = &page.loaded.index;
+    let p = index.project(ID).unwrap();
+    let project = project_of(index, p).unwrap();
+    let version = version_of(index, p, &p.versions[1]);
+    let mut about = page.about(ID, true).unwrap();
+    let original = about.report(&version).unwrap().clone();
+    let offer = about.offer.clone().unwrap();
+    assert_eq!(offer.0.version, "1.1.0");
+    fs::remove_file(root.join("1.1.0.hmod")).unwrap();
+    fs::remove_file(root.join("2.0.0.hmod")).unwrap();
+
+    for language in [Language::Chinese, Language::French, Language::English] {
+        set(language);
+        about.refresh_language();
+        let target = trf("Built for {build}", &[("build", "aaaaaaa")]);
+        if language != Language::English {
+            assert_ne!(target, original.target);
+        }
+        let report = about.report(&version).unwrap();
+        assert_eq!(project.built_for().unwrap(), target);
+        assert_eq!(report.target, target);
+        assert!(report
+            .details()
+            .contains(&trf("{build} (selected)", &[("build", "1111111")])));
+        assert!(about.lines.iter().any(|line| line == tr("Made by Horizon")));
+        assert!(about.lines.contains(&target));
+        assert!(about.lines.contains(&trf(
+            "Installs {version}, the newest version that fits this game",
+            &[("version", "1.1.0")],
+        )));
+        assert_eq!(about.offer.as_ref(), Some(&offer));
+    }
+}

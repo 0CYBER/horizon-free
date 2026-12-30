@@ -422,7 +422,7 @@ pub fn trust_and_capabilities(
     let Some(p) = index.project(id) else {
         return Vec::new();
     };
-    let mut lines = trust(&index, p);
+    let mut lines: Vec<_> = trust(&index, p).iter().map(Line::text).collect();
     if p.kind == index::Kind::NativeMod {
         if let Some(pin) = installable(&index, p).and_then(native_pin) {
             lines.push(
@@ -440,39 +440,24 @@ pub fn trust_and_capabilities(
     lines
 }
 
-fn trust(index: &Index, p: &index::Project) -> Vec<String> {
-    // Shown to players: in their words, through `tr`; the policy is a link beside them
-    // ([`POLICY`]), not a bare address in the text.
-    let mut lines = vec![if official(p) {
-        tr("Made by Horizon").to_string()
-    } else {
-        trf(
-            "Made by {authors}, not by the Horizon project",
-            &[("authors", &p.authors.join(", "))],
-        )
-    }];
-    lines.push(match &p.key {
-        Some(_) => tr("Signed by its author: Horizon checks it really is theirs").to_string(),
-        None => tr(
-            "Not signed by its author: Horizon checks the download arrives complete and unchanged",
-        )
-        .to_string(),
-    });
+fn trust(index: &Index, p: &index::Project) -> Vec<Line> {
+    let mut lines = vec![
+        Line::Author((!official(p)).then(|| p.authors.join(", "))),
+        Line::Signed(p.key.is_some()),
+    ];
     if p.kind == index::Kind::NativeMod {
-        lines.push(
-            tr("Native code: it is built into the game and runs with full access to your computer. Its source was reviewed before it was listed").to_string(),
-        );
+        lines.push(Line::Native);
     }
     if let Some(v) = installable(index, p).filter(|_| p.kind == index::Kind::Mod) {
         lines.extend(
             v.capabilities
                 .known()
                 .iter()
-                .map(|c| trf("May {what}", &[("what", tr(c.describe()))])),
+                .map(|c| Line::Capability(c.describe())),
         );
-        // Capabilities this Horizon lacks are the project's verdict (`Project::blocked`), said once.
+        // Unknown capabilities are the project's verdict (`Project::blocked`), said once.
         if v.capabilities.is_empty() {
-            lines.push(tr("Asks for nothing beyond its own log").to_string());
+            lines.push(Line::LogOnly);
         }
     }
     lines
@@ -635,23 +620,18 @@ fn native_pin(v: &index::Version) -> Option<&str> {
     (!pin.is_empty()).then_some(pin)
 }
 
-fn built_for(index: &Index, p: &index::Project, blocked: Option<&Blocked>) -> Option<String> {
+fn built_for(index: &Index, p: &index::Project, blocked: Option<&Blocked>) -> Option<BuildTarget> {
     let v =
         installable(index, p).or_else(|| p.versions.iter().find(|v| v.targets(&p.kind, GAME)))?;
     match p.kind {
-        index::Kind::NativeMod => {
-            let pin = native_pin(v)?;
-            let build = crate::native_mods::sdk_cache::name_of(pin)
-                .unwrap_or_else(|| pin.chars().take(7).collect());
-            Some(trf("Built for {build}", &[("build", &build)]))
-        }
-        index::Kind::Mod => Some(trf("Mod API {api}", &[("api", &v.api)])),
+        index::Kind::NativeMod => Some(BuildTarget::Native(Build::read(native_pin(v)?))),
+        index::Kind::Mod => Some(BuildTarget::Mod(v.api.clone())),
         index::Kind::Shader => {
             let api = match blocked {
                 Some(Blocked::OtherShaderApi(api)) => api,
                 _ => &v.api,
             };
-            Some(trf("Shader API {api}", &[("api", api)]))
+            Some(BuildTarget::Shader(api.clone()))
         }
         _ => None,
     }
@@ -3085,6 +3065,9 @@ fn before_play_with(home: &Path, sync: impl FnOnce(&Path) -> Option<String>) {
 
 pub mod auto;
 pub mod fit;
+mod labels;
+pub use labels::Target as BuildTarget;
+use labels::{Build, Line};
 #[cfg(test)]
 mod jar_tests;
 pub(super) mod list;

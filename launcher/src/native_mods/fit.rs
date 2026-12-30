@@ -661,22 +661,41 @@ pub fn headline(name: &str, verdict: &Verdict, build: &str) -> String {
     }
 }
 
-/// Why no version of mod `name` can be installed on build `commit` (`build` as people read it),
-/// when the newest one was made for `made_for`: what to do about it.
-pub(crate) fn none_fits(name: &str, made_for: &str, commit: &str, build: &str) -> String {
-    let headline = trf(
-        "No version of {mod} fits {build}.",
-        &[("mod", name), ("build", build)],
-    );
-    let way_on = match sdk_cache::age(made_for, commit) {
-        Age::Newer => update_direction(made_for),
-        Age::Older => tr("Ask its author for an update made for this game.").to_owned(),
-        Age::Unknown => {
-            tr("Update this instance, or ask its author for an update made for this game.")
-                .to_owned()
+/// Local build names behind a failed registry check. Capturing them also keeps
+/// rendering an incompatibility message from reading the SDK cache again.
+pub(crate) struct NoFit {
+    name: String,
+    made_for: Option<String>,
+    selected: Option<String>,
+}
+
+impl NoFit {
+    pub(crate) fn read(name: &str, made_for: &str, commit: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            made_for: sdk_cache::nightly_of(made_for),
+            selected: sdk_cache::nightly_of(commit),
         }
-    };
-    format!("{headline} {way_on}")
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let selected = self.selected.as_deref();
+        let build = selected
+            .map(sdk_cache::nightly_name)
+            .unwrap_or_else(|| tr("your Horizon version").to_owned());
+        let headline = trf(
+            "No version of {mod} fits {build}.",
+            &[("mod", &self.name), ("build", &build)],
+        );
+        let made_for = self.made_for.as_deref();
+        let way_on = match (sdk_cache::nightly_age(made_for, selected), made_for) {
+            (Age::Newer, Some(tag)) => update_to(&sdk_cache::nightly_name(tag)),
+            (Age::Older, _) => tr("Ask its author for an update made for this game.").to_owned(),
+            _ => tr("Update this instance, or ask its author for an update made for this game.")
+                .to_owned(),
+        };
+        format!("{headline} {way_on}")
+    }
 }
 
 /// The status and guidance for a mod that cannot be built against this game.
@@ -691,9 +710,13 @@ pub fn unfit_route(name: &str, verdict: &Verdict, build: &str) -> Route {
 }
 
 fn update_direction(made_for: &str) -> String {
+    update_to(&sdk_cache::known_name(made_for))
+}
+
+fn update_to(made_for: &str) -> String {
     trf(
         "Update this instance to {made_for} to use it: instance settings, Installation, Game version.",
-        &[("made_for", &sdk_cache::known_name(made_for))],
+        &[("made_for", made_for)],
     )
 }
 
