@@ -22,13 +22,12 @@ NAMES = {'rust': {'fact': 'class', 'BreakDoor': 'BreakDoorGoal'},
 # The vanilla classes Horizon names a fact for; vanilla's other classes have no counterpart here.
 CLASSES = {'Zombie'}
 # Seat points that differ for a reason of their own, left as they are and not compared. The seat on a
-# baby mount (vanilla halves the attachment with the box, Horizon seats by another rule) is compared
-# and reported in baby-mount-seats.txt, not enforced: only a command or a mod seats a rider on a baby.
+# baby mount is compared and reported in baby-mount-seats.txt, not enforced: only a command or a mod
+# seats a rider on a baby.
 KNOWN = {
     ('minecraft:camel', 'vehicle'): 'the camel seats by the passenger, a pig is not one of its two',
     ('minecraft:camel_husk', 'vehicle'): 'the camel seats by the passenger, a pig is not one of its two',
     ('minecraft:cave_spider', 'rider'): 'the cave spider takes its fixed seat by the vehicle width',
-    ('minecraft:happy_ghast', 'rider_baby'): 'the happy ghast seats a baby rider by its own rule',
     ('minecraft:slime', 'vehicle'): 'the seat follows the size, which the exporter does not set',
     ('minecraft:magma_cube', 'vehicle'): 'the seat follows the size, which the exporter does not set',
     ('minecraft:sulfur_cube', 'vehicle'): 'the seat follows the size, which the exporter does not set',

@@ -11,6 +11,7 @@ use crate::join_seq::JoinList;
 use horizon_core::geometry::{Aabb, Vec3, trig};
 use horizon_core::nbt::{Compound, Tag};
 
+pub mod attachment_points;
 pub(super) mod query;
 pub use query::RidingQuery;
 
@@ -43,12 +44,11 @@ pub fn passenger_attachment(v: &Mob) -> [f64; 3] {
 }
 /// Passenger attachment for seat `index`, clamped to the vehicle's last seat.
 pub fn passenger_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
-    let [x, y, z] = base_attachment_at(v, index);
-    let s = scale(v);
+    let [x, y, z] = type_point(v, index);
     // AbstractHorse.getPassengerAttachmentPoint: a rearing horse slides it,
     // after the scaled attachment (`rear_offset` scales with age itself).
     let rear = super::equine::rear_offset(v);
-    [x * s + rear[0], y * s + rear[1], z * s + rear[2]]
+    [x + rear[0], y + rear[1], z + rear[2]]
 }
 pub(crate) fn parse_passenger_attachments(value: &serde_json::Value) -> Vec<[f32; 3]> {
     value.as_array().map_or_else(Vec::new, |a| {
@@ -68,9 +68,14 @@ pub(crate) fn parse_passenger_attachments(value: &serde_json::Value) -> Vec<[f32
 /// The type's attachment alone, in its scale: what a vehicle's own
 /// `getPassengerAttachmentPoint` adds its offset to (a rearing horse's slide).
 pub fn type_attachment(v: &Mob) -> [f64; 3] {
-    let [x, y, z] = base_attachment_at(v, 0);
-    let s = scale(v);
-    [x * s, y * s, z * s]
+    type_point(v, 0)
+}
+/// Passenger point `index` of the type in the size the mob has now: its scale, and what
+/// `getDefaultDimensions` makes of its state (a phantom's size, a goat's leap).
+fn type_point(v: &Mob, index: usize) -> [f64; 3] {
+    let [x, y, z] = base_attachment_at(v, index);
+    let ([across, up], s) = (attachment_points::state_scale(v), scale(v));
+    [x * across * s, y * up * s, z * across * s]
 }
 /// `EntityAttachments.getAverage(PASSENGER)`: the mean of the type's passenger
 /// points in its scale, unturned (where `Mob.shearItem` drops sheared equipment).
@@ -80,23 +85,26 @@ pub fn average_attachment(v: &Mob) -> [f64; 3] {
     if matches!(v.species(), Species::Camel | Species::CamelHusk) {
         return [0.0, f64::from(v.height()), 0.0];
     }
-    let count = if !v.kind.passenger_attachments.is_empty() {
-        v.kind.passenger_attachments.len()
-    } else if v.species() == Species::HappyGhast {
-        4
-    } else {
-        1
-    };
-    let s = scale(v);
+    let count = type_seats(v);
     let mut sum = [0.0; 3];
     for i in 0..count {
-        for (total, c) in sum.iter_mut().zip(base_attachment_at(v, i)) {
-            *total += c * s;
+        for (total, c) in sum.iter_mut().zip(type_point(v, i)) {
+            *total += c;
         }
     }
     // `Vec3.scale(1.0F / points.size())`: the float's widening.
     let share = f64::from(1.0_f32 / count as f32);
     sum.map(|c| c * share)
+}
+/// How many passenger points the type lists.
+fn type_seats(v: &Mob) -> usize {
+    if !v.kind.passenger_attachments.is_empty() {
+        v.kind.passenger_attachments.len()
+    } else if v.species() == Species::HappyGhast {
+        4
+    } else {
+        1
+    }
 }
 /// An `EntityType` attachment point from `passengerAttachments(float... offsetYs)`:
 /// the builder takes floats, so the double the position math sees is the
@@ -127,7 +135,37 @@ pub fn happy_ghast_attachment(index: usize) -> [f64; 3] {
     let [x, y, z] = SEATS[index.min(SEATS.len() - 1)];
     pt(x, y, z)
 }
-/// `Pig.getDefaultDimensions` and other species' age-specific passenger attachments.
+/// The seat of a baby whose class has a `BABY_DIMENSIONS` with a passenger attachment of its own;
+/// the rest sit their rider on the top of the box or scale the adult's point.
+fn baby_attachment_at(species: Species, index: usize) -> Option<[f64; 3]> {
+    // `EntityDimensions.scale`: the points are doubles, the factor a float.
+    let scaled = |[x, y, z]: [f64; 3], by: f32| [x, y, z].map(|c| c * f64::from(by));
+    // `AbstractChestedHorse.babyDimensions`: the adult's height and `0.03125F`, halved.
+    let chested = |height: f32| scaled(pt32(0.0, height + 0.031_25, -0.312_5), 0.5);
+    Some(match species {
+        Species::Axolotl => up(0.1875),
+        Species::Chicken | Species::Fox => up(0.375),
+        Species::Cow | Species::Mooshroom => up(0.75),
+        Species::Sheep => up(0.5625),
+        Species::Goat => up(0.53125),
+        Species::Pig | Species::Nautilus => up(0.5),
+        Species::Cat | Species::Ocelot | Species::Dolphin => up(0.3125),
+        Species::Panda => up(0.5625),
+        Species::PolarBear => up(0.625),
+        Species::Strider => up(0.65625),
+        Species::Hoglin | Species::Zoglin => up(0.875),
+        Species::Wolf => up(0.4375),
+        Species::Horse => scaled(up(1.475), 0.7),
+        Species::SkeletonHorse | Species::ZombieHorse => scaled(up(1.35), 0.7),
+        Species::Donkey => chested(1.5),
+        Species::Mule => chested(1.6),
+        // `(1.87F - 0.25F) * 0.5F` and `-0.3F * 0.5F`.
+        Species::Llama | Species::TraderLlama => pt32(0.0, 0.81, -0.15),
+        Species::Turtle => scaled(pt(0.0, 0.4, -0.25), 0.3),
+        Species::HappyGhast => scaled(happy_ghast_attachment(index), 0.2375),
+        _ => return None,
+    })
+}
 fn base_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
     let baby = v.is_baby();
     // Players and mannequins have no `passengerAttachments`: their box top.
@@ -139,6 +177,9 @@ fn base_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
         let [x, y, z] = v.kind.passenger_attachments[i];
         return pt32(x, y, z);
     }
+    if baby && let Some(point) = baby_attachment_at(v.species(), index) {
+        return point;
+    }
     match v.species() {
         Species::Chicken => pt(0.0, 0.7, -0.1),
         Species::Spider => up(0.765),
@@ -147,10 +188,7 @@ fn base_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
         Species::Donkey => up(1.1125),
         Species::Mule => up(1.2125),
         Species::SkeletonHorse | Species::ZombieHorse => up(1.31875),
-        Species::Pig if baby => up(0.5),
         Species::Pig => up(0.86875),
-        // `Hoglin.BABY_DIMENSIONS` and `EntityType.HOGLIN`.
-        Species::Hoglin if baby => up(0.875),
         Species::Hoglin => up(1.49375),
         Species::Zoglin if !baby => up(1.49375),
         Species::Nautilus | Species::ZombieNautilus => up(1.1375),
@@ -175,14 +213,8 @@ fn base_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
         Species::Sniffer => up(2.09375),
         Species::Fox => pt(0.0, 0.6375, -0.25),
         Species::Frog => pt(0.0, 0.375, -0.25),
-        Species::Llama | Species::TraderLlama if baby => {
-            // `Llama.BABY_DIMENSIONS`: `(1.87F - 0.25F) * 0.5F`, `-0.3F * 0.5F`.
-            pt32(0.0, 0.81, -0.15)
-        }
         Species::Llama | Species::TraderLlama => pt(0.0, 1.37, -0.3),
         Species::Turtle => pt(0.0, 0.55625, -0.25),
-        // `Wolf.BABY_DIMENSIONS`.
-        Species::Wolf if baby => pt32(0.0, 0.4375, 0.0),
         Species::Wolf => pt(0.0, 0.81875, -0.0625),
         Species::Witch => up(2.2625),
         Species::Evoker | Species::Illusioner | Species::Pillager | Species::Vindicator => up(2.0),
@@ -203,7 +235,7 @@ fn base_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
 /// `vehicle_width` is the vehicle's `getBbWidth`, which a spider's own rule
 /// reads.
 pub fn vehicle_attachment(r: &Mob, vehicle_width: f32) -> f64 {
-    unscaled_vehicle_attachment(r, vehicle_width) * scale(r)
+    unscaled_vehicle_attachment(r, vehicle_width) * attachment_points::state_scale(r)[1] * scale(r)
 }
 fn unscaled_vehicle_attachment(r: &Mob, vehicle_width: f32) -> f64 {
     use Species as S;
@@ -243,6 +275,7 @@ fn unscaled_vehicle_attachment(r: &Mob, vehicle_width: f32) -> f64 {
         | S::Parched => f64::from(0.7_f32),
         S::WitherSkeleton => f64::from(0.875_f32),
         // `ridingOffset(0.5F)` and kin: a negative seat offset lifts the rider.
+        S::HappyGhast if r.is_baby() => f64::from(-0.5_f32) * f64::from(0.2375_f32),
         S::Ghast | S::HappyGhast => f64::from(-0.5_f32),
         S::Allay | S::Vex => f64::from(-0.04_f32),
         S::Phantom => f64::from(0.125_f32),

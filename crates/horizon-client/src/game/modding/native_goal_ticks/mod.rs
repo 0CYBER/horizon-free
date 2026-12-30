@@ -14,9 +14,11 @@ use crate::mobs::{
     self, Mob, MobWorld, Seen, TargetInfo, Who,
     part_goals::{BehaviorOp, GoalOp},
 };
+use horizon_client::mobs::riders::attachment_points;
 use horizon_core::geometry::{Axis, Vec3};
 use mod_api::{
-    BehaviorCxBackend, EntityRef, GoalCxBackend, Host, LegacyRandom, LivingRef, MobRef, PlayerRef,
+    BehaviorCxBackend, EntityAttachment, EntityRef, GoalCxBackend, Host, LegacyRandom, LivingRef,
+    MobRef, PlayerRef,
     content::crash::{ModCall, enter_native_mod},
 };
 
@@ -340,6 +342,22 @@ impl GoalCx<'_, '_> {
             Resolved::Dragon(info) => Some(info.eye_y - info.position.y),
             Resolved::Unavailable => None,
         }
+    }
+
+    /// The game host answers for every other entity, this for the mobs lent to the tick.
+    fn r_entity_attachment_point(
+        &self,
+        entity: EntityRef,
+        attachment: EntityAttachment,
+        index: u32,
+    ) -> Option<[f64; 3]> {
+        let mob: &Mob = match self.resolve(entity)? {
+            Resolved::Own => self.m,
+            Resolved::Live(mob) => mob,
+            _ => return None,
+        };
+        let point = attachment_points::mob_point(mob, attachment, index as usize)?;
+        Some(attachment_points::turned(point, mob.yaw))
     }
 
     fn r_entity_eye_position(&self, entity: EntityRef) -> Option<[f64; 3]> {

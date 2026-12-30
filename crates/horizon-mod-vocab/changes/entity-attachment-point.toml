@@ -1,0 +1,3 @@
+ids = ["handle:EntityRef::attachment_point", "type:EntityAttachment"]
+why = "A mod can read an entity's EntityAttachments (#31545): where a rider sits, its own point on a vehicle, where the name tag hangs and a warden's chest. They differ by type, pose and age, so its width and height don't give them. Reads on either side, relative to the entity and turned with it."
+migrate = "Additive."

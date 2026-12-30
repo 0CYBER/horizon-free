@@ -6,9 +6,11 @@
 //! entities the server shows the window, and nothing moves one.
 use super::entity::{Entity as _, EntityHandle, with_entity, with_entity_mut};
 use super::{Game, commands::Target};
+use horizon_client::mobs::riders::attachment_points as points;
 use horizon_core::geometry::{Aabb, Axis, Vec3};
 use horizon_core::position::BlockPos;
-use mod_api::{ClipBlock, ClipFluid, ClipHit, EntityRef};
+use horizon_gameplay::minecarts::PASSENGER_Y;
+use mod_api::{ClipBlock, ClipFluid, ClipHit, EntityAttachment, EntityRef};
 
 /// `Entity.calculateViewVector` for a look turned `pitch_offset` degrees down: the unit
 /// vector along `yaw` and `pitch + pitch_offset`.
@@ -487,6 +489,64 @@ impl Game<'_> {
     pub(super) fn entity_eye_position(&self, entity: EntityRef) -> Option<[f64; 3]> {
         let [x, y, z] = self.entity_position(entity)?;
         Some([x, y + self.entity_eye_height(entity)?, z])
+    }
+    /// `Entity.getAttachments().getNullable(attachment, index, getYRot())`.
+    pub(super) fn entity_attachment_point(
+        &self,
+        entity: EntityRef,
+        attachment: EntityAttachment,
+        index: u32,
+    ) -> Option<[f64; 3]> {
+        let Some(target) = self.native_entity_read_target(entity) else {
+            // A client's copy of a kind this client doesn't simulate (a display, a marker). The
+            // points of such a size are above each other, so its yaw doesn't move them.
+            let (kind, _) = self.native_client_tracked(entity)?;
+            let height = self.attachment_height(entity, kind)?;
+            return (index == 0).then(|| points::fallback(attachment, height));
+        };
+        let point = match target {
+            Target::Mob(id) => {
+                let mob = self.mobs.iter().find(|m| m.id == id && !m.removed)?;
+                points::mob_point(mob, attachment, index as usize)?
+            }
+            _ if index > 0 => return None,
+            Target::Player | Target::Guest(_) => {
+                let (pose, scale) = self.native_player_pose_and_scale(entity)?;
+                let [low, high] = self.entity_bounding_box(entity)?;
+                points::avatar_point(attachment, pose.into(), (high[1] - low[1]) as f32, scale)
+            }
+            // `EntityTypes`: `.passengerAttachments(3.0F)` and every minecart's `0.1875F`.
+            Target::Dragon(_) if attachment == EntityAttachment::Passenger => [0.0, 3.0, 0.0],
+            Target::Cart(_) if attachment == EntityAttachment::Passenger => [0.0, PASSENGER_Y, 0.0],
+            // `EnderDragonPart.getDimensions`: each part has its own size, not its type's.
+            Target::DragonPart(_) => {
+                let [low, high] = self.entity_bounding_box(entity)?;
+                points::fallback(attachment, (high[1] - low[1]) as f32)
+            }
+            _ => {
+                let other = self.others.iter().find(|o| target == Target::Other(o.id));
+                let height = match other.and_then(|o| o.interaction.as_ref()) {
+                    Some(interaction) => interaction.height,
+                    None => self.attachment_height(entity, &self.target_type_cow(target))?,
+                };
+                points::fallback(attachment, height)
+            }
+        };
+        let [yaw, _] = self.entity_rotation(entity)?;
+        Some(points::turned(point, yaw))
+    }
+    /// `EntityDimensions.height` of an entity's current size: its box's, or its type's where the
+    /// box isn't the size (hanging entities) or isn't kept (markers, End crystals, the dragon).
+    fn attachment_height(&self, entity: EntityRef, kind: &str) -> Option<f32> {
+        let hangs = matches!(
+            kind,
+            "minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:painting"
+        );
+        if !hangs && let Some([low, high]) = self.entity_bounding_box(entity) {
+            return Some((high[1] - low[1]) as f32);
+        }
+        self.client_type_vanilla_dims(kind)
+            .map(|[_, height, _]| height)
     }
     /// The unit vector the entity looks along (`Entity.getViewVector`, from
     /// its pitch and yaw). API 379.

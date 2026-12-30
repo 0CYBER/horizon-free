@@ -241,6 +241,26 @@ A client `EntityRef` supports `bounding_box(host)`, `eye_height(host)` and
 for a tracked target they use the client's displayed body. Stale handles and entities the
 client cannot read return `None`.
 
+`attachment_point(host, attachment, index)` reads a named point of the entity's size
+(`Entity.getAttachments`), on either side: `EntityAttachment::Passenger` where a rider sits,
+`Vehicle` the entity's own point that goes there, `NameTag` where its name hangs and `WardenChest`.
+They differ by type, pose and age, so use them for a health bar or a chat bubble instead of the
+height. The point is relative to the entity and turned with it; add `position(host)`. The name is
+drawn half a block above `NameTag`:
+
+```rust
+if let (Some([x, y, z]), Some([px, py, pz])) = (
+    entity.position(host),
+    entity.attachment_point(host, EntityAttachment::NameTag, 0),
+) {
+    let above_the_name = [x + px, y + py + 0.5 + 0.3, z + pz];
+}
+```
+
+`index` picks the seat of a type with several (a happy ghast has four) and is 0 otherwise; past the
+last point the answer is `None`. The points are the size's own: a rearing horse's slide and a
+camel's two places come from their class as it seats a rider, and aren't in them.
+
 The local `PlayerRef` also supports `within_entity_reach(host, target, rule)`: it reads the
 predicted eyes, the target's displayed bounding box, the synchronized interaction-range
 attribute and the main hand's attack-range component. `EntityReach::Interact` and `Container`

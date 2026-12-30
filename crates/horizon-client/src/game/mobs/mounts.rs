@@ -811,7 +811,7 @@ impl Game<'_> {
             let seat = self.remote.as_ref().map_or(0, |r| r.passenger_index);
             at = seat_of(
                 m,
-                horizon_client::mobs::riders::happy_ghast_attachment(seat),
+                horizon_client::mobs::riders::passenger_attachment_at(m, seat),
             );
         }
         // AbstractHorse.getPassengerAttachmentPoint: the rider slides back and

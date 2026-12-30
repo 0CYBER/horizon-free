@@ -311,7 +311,7 @@ impl Game<'_> {
         seat: usize,
         count: usize,
     ) -> Option<horizon_core::geometry::Vec3> {
-        use horizon_client::mobs::{Species, camel, riders};
+        use horizon_client::mobs::{camel, riders};
         use horizon_core::geometry::Vec3;
         if let Some(cart) = self.cart_object(vehicle) {
             return Some(cart.position.add_vector(Vec3::new(
@@ -326,8 +326,6 @@ impl Game<'_> {
         let mob = self.mob_object(vehicle)?;
         let attachment = if camel::is_camel(mob.species()) {
             camel::passenger_attachment_at(mob, seat, count, false)
-        } else if mob.species() == Species::HappyGhast {
-            riders::happy_ghast_attachment(seat)
         } else {
             riders::passenger_attachment_at(mob, seat)
         };

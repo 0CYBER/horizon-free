@@ -32,6 +32,7 @@ fn scoped_host_reads_live_other_mob_before_stale_snapshot() {
         ];
         other.yaw = 37.0;
         other.head_pitch = -12.0;
+        other.extra.model_scale = 2.0;
         other.attrs.max_health = 73.0;
         other.last_hurt_mob = Some((actor.id, 23));
         actor.last_hurt_mob = Some((other.id, 29));
@@ -49,6 +50,11 @@ fn scoped_host_reads_live_other_mob_before_stale_snapshot() {
         };
         assert_eq!(entity.rotation(&context), Some([37.0, -12.0]));
         assert_eq!(LivingRef::new(entity).max_health(&context), Some(73.0));
+        let seat = EntityAttachment::Passenger;
+        for (mob, height) in [(entity, 4.025), (context.mob_handle().entity(), 2.0125)] {
+            let [_, y, _] = mob.attachment_point(&context, seat, 0).unwrap();
+            assert_eq!(y as f32, height);
+        }
         let own = context.mob_handle().entity();
         assert_eq!(
             LivingRef::new(own).last_hurt_mob(&context),

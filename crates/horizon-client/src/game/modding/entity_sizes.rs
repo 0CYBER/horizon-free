@@ -484,7 +484,7 @@ impl Game<'_> {
 
     /// Standing vanilla dimensions `[width, height, eye_height]` of `kind` from
     /// `entity-types.json` (falling back to loaded mob types or avatar dimensions).
-    fn client_type_vanilla_dims(&self, kind: &str) -> Option<[f32; 3]> {
+    pub(super) fn client_type_vanilla_dims(&self, kind: &str) -> Option<[f32; 3]> {
         if let Some(dims) =
             super::entity_type_rows::entity_type_rows(&self.options.resources).dimensions(kind)
         {

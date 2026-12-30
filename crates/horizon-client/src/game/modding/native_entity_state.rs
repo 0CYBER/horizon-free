@@ -93,6 +93,14 @@ impl Game<'_> {
         }
     }
 
+    /// A player's pose and `getScale`, on either side. None for any other entity.
+    pub(super) fn native_player_pose_and_scale(&self, entity: EntityRef) -> Option<(Pose, f32)> {
+        match self.native_own_state_body(entity)? {
+            Body::Player(p) => Some((p.pose, p.scale)),
+            _ => None,
+        }
+    }
+
     fn native_target_body(&self, target: Target) -> Option<Body<'_>> {
         Some(match target {
             Target::Player => Body::Player(self.player.as_ref()?),

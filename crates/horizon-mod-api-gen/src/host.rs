@@ -21,6 +21,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_bounding_box",
     "entity_eye_height",
     "entity_eye_position",
+    "entity_attachment_point",
     "entity_distance_to_sqr",
     "entity_on_ground",
     "entity_creeper_swelling",

@@ -1,0 +1,6 @@
+# An entity's attachment points (#31545): the test games read the prepared data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_entity_attachment_points_tests::both_sides_and_every_kind_answer lib daily resources
+horizon-client game::native_entity_attachment_points_tests::every_mob_answers_its_sizes_own_points lib daily resources
+horizon-client game::native_entity_attachment_points_tests::points_follow_the_pose_and_the_yaw lib daily resources
+horizon-client game::native_entity_attachment_points_tests::riders_sit_on_the_points_a_mod_reads lib daily resources

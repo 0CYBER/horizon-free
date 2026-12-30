@@ -431,8 +431,6 @@ impl Game<'_> {
                 count,
                 horizon_client::mobs::drops::is_animal(rider.species()),
             )
-        } else if vehicle.species() == Species::HappyGhast {
-            riders::happy_ghast_attachment(seat)
         } else {
             riders::passenger_attachment_at(vehicle, seat)
         }

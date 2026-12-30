@@ -25,6 +25,7 @@ pub(crate) mod player_world;
 #[doc(hidden)]
 pub mod behaviors;
 pub(crate) mod effect_category;
+pub(crate) mod entity_attachment;
 pub(crate) mod entity_capability;
 pub(crate) mod equip_read;
 pub(crate) mod goals;
