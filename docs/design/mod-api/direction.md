@@ -47,8 +47,10 @@ These keep the next published mistakes away. The surface gate (`tools/ci/surface
 a pull request adds. It goes by names, so it can miss one; an exception needs a reason under `[allowed_new]` in
 `tools/ci/surface.toml`.
 
-- **Anything new** does what a mod can't already do another way without problems. No mod has to need it yet, but the
-  pull request gives an example of what one could use it for.
+- **Anything new** does what a mod can't already do another way without problems. The pull request names the closest
+  thing we already have, what is missing there, and a concrete example of a mod that would use it.
+- **A callback that runs all the time, a call that changes the world, or a new subsystem** also names a published mod,
+  or a person building one, that will use it, or the design decision that asks for it. What we publish stays.
 - **A new struct** is `#[non_exhaustive]` with a constructor ([struct kinds](struct-kinds.md)).
 - **A new hook** carries `EntityRef`, `LivingRef` or `PlayerRef`, never a raw entity id or UUID.
 - **A new call** refuses with an error type of its own, never with a `String`.
