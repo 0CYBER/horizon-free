@@ -9,6 +9,7 @@ pub use block_layers::BlockLayerTable;
 pub use mod_api::client::mesher::TintSource;
 mod fluid;
 pub mod fluid_records;
+pub mod greedy_policy;
 mod leaf_culling;
 mod lighting;
 pub mod meshlet;
