@@ -122,3 +122,46 @@ fn a_packs_own_item_and_block_tags_admit_and_match_its_functions() {
     assert_eq!(score(&game, "#block"), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `RegistryDataLoader` loads the packs' biome tags before the functions
+/// compile, so a function naming its own pack's biome tag loads on the
+/// world's first open, not only after `/reload`.
+#[test]
+#[ignore = "daily"]
+fn a_packs_own_biome_tag_admits_its_functions_on_first_open() {
+    use crate::game::game_tests::tests::server_game;
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    let dir = tempfile::tempdir().unwrap();
+    let pack = dir.path().join("datapacks/biome_tag_pack");
+    let write = |path: &str, body: &str| {
+        let path = pack.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    let (major, minor) = horizon_core::version::DATA_PACK_FORMAT;
+    write(
+        "pack.mcmeta",
+        &serde_json::json!({"pack": {
+            "description": "Own biome tag", "pack_format": major,
+            "min_format": [major, minor], "max_format": [major, minor],
+        }})
+        .to_string(),
+    );
+    write(
+        "data/p/tags/worldgen/biome/cold.json",
+        r#"{"values":["minecraft:snowy_plains"]}"#,
+    );
+    write(
+        "data/p/function/t.mcfunction",
+        "execute if biome ~ ~ ~ #p:cold run say cold\n",
+    );
+    game.world_root = dir.path().to_path_buf();
+    game.open_world_datapacks(&[]).unwrap();
+    assert!(
+        game.fns.store.errors.is_empty(),
+        "{:?}",
+        game.fns.store.errors
+    );
+    assert!(game.fns.store.functions.contains_key("p:t"));
+}
