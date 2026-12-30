@@ -760,6 +760,34 @@ fn next_revision() -> u64 {
 }
 
 impl ChunkTickets {
+    /// Gives a region its starting ticket levels and pending level callbacks. Live portal tickets
+    /// stay with the game that owns their ground, and pearl tickets come from its projectiles.
+    pub fn copy_region_state_from<'a>(
+        &mut self,
+        from: &Self,
+        projectiles: impl IntoIterator<Item = &'a crate::projectiles::Projectile>,
+    ) {
+        // A newly lent region can receive the same propagation at setup and again before its
+        // first tick. Each propagation gets a unique revision, so keep the mutable fields in place
+        // when they already hold that revision.
+        if self.revision != from.revision {
+            self.sources.clone_from(&from.sources);
+            self.fields.copy_finished_from(&from.fields);
+            self.levels.clone_from(&from.levels);
+            self.stored.clone_from(&from.stored);
+            self.spawn_sources.clone_from(&from.spawn_sources);
+            self.revision = from.revision;
+        }
+        self.travel_only = from.travel_only;
+        self.player_spawn.clone_from(&from.player_spawn);
+        self.recording = from.recording;
+        self.changes.clone_from(&from.changes);
+        self.alias.clone_from(&from.alias);
+        self.paused.clone_from(&from.paused);
+        self.ender_pearl.clear();
+        self.adopt_ender_pearls(projectiles);
+    }
+
     /// Give these tickets their level's chunk alias (`horizon_core::chunk_alias`). A different
     /// alias computes the levels again now, from the sources held (if any).
     pub fn set_alias(&mut self, alias: &LevelAlias) {

@@ -1467,16 +1467,8 @@ impl Game<'_> {
     /// clock, the border, the ticket levels.
     pub(super) fn copy_tick_settings_from(&mut self, from: &Game<'_>) {
         self.copy_clock_from(from);
-        // A portal's ticket is of the game that owns its ground, which alone counts it down: this one keeps its
-        // own and gets no copy of `from`'s (`hand_portal_tickets`).
-        let portal = self.tickets.take_portal_tickets(|_| true);
-        self.tickets = from.tickets.clone();
-        self.tickets.take_portal_tickets(|_| true);
-        self.tickets.give_portal_tickets(portal);
-        // The pearls' tickets are of the game that ticks each pearl: this one's own, not `from`'s.
-        self.tickets.retain_ender_pearls(|_| false);
         self.tickets
-            .adopt_ender_pearls(self.creatures.projectiles.iter());
+            .copy_region_state_from(&from.tickets, self.creatures.projectiles.iter());
     }
 
     /// [`Self::copy_tick_settings_from`] but the ticket levels, which a resident region keeps for its own players.

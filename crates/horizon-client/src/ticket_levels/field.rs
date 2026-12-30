@@ -186,12 +186,27 @@ impl Params {
     }
 }
 
-#[derive(Clone)]
 struct Tile {
     key: (i32, i32),
     cells: Box<[Cell; 256]>,
     /// How many of its cells are live: none, and the tile goes.
     live: u16,
+}
+
+impl Clone for Tile {
+    fn clone(&self) -> Self {
+        Self {
+            key: self.key,
+            cells: self.cells.clone(),
+            live: self.live,
+        }
+    }
+
+    fn clone_from(&mut self, from: &Self) {
+        self.key = from.key;
+        self.cells.clone_from(&from.cells);
+        self.live = from.live;
+    }
 }
 
 /// The chunks' strengths in 16×16 tiles. The last tile found is kept at hand for each parity
@@ -327,6 +342,19 @@ impl Default for Propagated {
 }
 
 impl Propagated {
+    /// Copies the previous propagation into an idle region, reusing its tile allocations. Both
+    /// fields have finished their updates, so their work lists are empty and keep their capacity.
+    pub(super) fn copy_finished_from(&mut self, from: &Self) {
+        self.params = from.params;
+        self.cells.index.clone_from(&from.cells.index);
+        self.cells.tiles.clone_from(&from.cells.tiles);
+        self.cells.last = from.cells.last;
+        for field in 0..FIELDS {
+            self.sources[field].clone_from(&from.sources[field]);
+            self.overflow[field].clone_from(&from.overflow[field]);
+        }
+    }
+
     pub(super) fn new(params: Params) -> Self {
         Self {
             params,
