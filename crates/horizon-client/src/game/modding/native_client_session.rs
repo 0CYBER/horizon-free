@@ -80,6 +80,20 @@ impl Game<'_> {
         ))
     }
 
+    /// The chat's retained messages as mods read them; None outside a logged-in client world.
+    pub(in crate::game) fn native_client_chat_messages(
+        &self,
+    ) -> Option<Vec<mod_api::ClientChatMessage>> {
+        self.native_session()?;
+        Some(
+            self.ui
+                .chat
+                .retained()
+                .map(|(id, added, text)| mod_api::ClientChatMessage::new(id, added, api_text(text)))
+                .collect(),
+        )
+    }
+
     /// The whole player-info table in the overlay's order, listed or not; None outside a
     /// logged-in client world.
     pub(super) fn native_client_player_infos(&self) -> Option<Vec<mod_api::ClientPlayerInfo>> {

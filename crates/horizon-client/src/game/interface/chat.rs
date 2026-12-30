@@ -1455,6 +1455,50 @@ impl Game<'_> {
             .remove_keyed(&self.gui.atlas, owner, tag, focused)
     }
     /// `ChatComponent.clearMessages`, as a mod asks for it.
+    pub(super) fn refresh_chat_display(&mut self) {
+        self.ui.chat.redecide();
+    }
+    /// Asks `client_chat_display` about the messages not asked about yet, and lays the chat
+    /// out as answered. With no listener, everything shows as stored.
+    fn apply_chat_display(&mut self, focused: bool) {
+        use crate::game::api_values::{TryIntoApi, TryIntoEngine};
+        if !mod_api::__private::listened(mod_api::HookId::ClientChatDisplay) {
+            self.ui
+                .chat
+                .forget_displays(&self.gui.atlas.font, focused);
+            return;
+        }
+        let pending = self.ui.chat.undecided();
+        if pending.is_empty() {
+            return;
+        }
+        let decisions = pending
+            .into_iter()
+            .map(|(id, added, text)| {
+                let stored = text
+                    .try_into_api()
+                    .unwrap_or_else(|_| mod_api::Text::literal(text.plain()));
+                let mut display = mod_api::ChatDisplay::new();
+                self.native_client_chat_display(mod_api::__private::ClientChatDisplayCall {
+                    id,
+                    added,
+                    text: &stored,
+                    display: &mut display,
+                });
+                let shown = horizon_client::chat::MessageDisplay {
+                    hidden: display.hidden,
+                    repeats: display.repeats,
+                    // A text the boundary refuses leaves the stored one.
+                    text: display.text.and_then(|text| text.try_into_engine(&()).ok()),
+                    tint: display.tint,
+                };
+                (id, shown)
+            })
+            .collect();
+        self.ui
+            .chat
+            .decide(&self.gui.atlas.font, decisions, focused);
+    }
     pub(super) fn clear_chat(&mut self, clear_sent: bool) {
         if clear_sent {
             self.ui.chat.clear_with_history();
@@ -2056,6 +2100,8 @@ impl Game<'_> {
             .map(|s| s.value());
         self.ui.chat.set_search(&self.gui.atlas, query);
         self.ui.chat.search_prompt = focused && self.pvp.chat_search;
+        // What mods' `client_chat_display` makes of the messages.
+        self.apply_chat_display(focused);
         // `ChatComponent`'s queue row: the messages Chat Delay holds back.
         self.ui.chat.queue = self.chat_queue_len();
         if self.ui.hide_gui && !focused {

@@ -162,6 +162,17 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// The messages the chat retains, oldest first, hidden ones included: each one's id, the
+    /// tick it was added and its stored text. None outside a logged-in client world. Sends
+    /// nothing.
+    fn client_chat_messages(&self) -> Option<Vec<ClientChatMessage>> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_chat_messages",
+            "client_chat_messages",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// Every entry of the player-info table (`ClientPacketListener.getOnlinePlayers`): all the
     /// server has told this client of, listed or not and past the 80 the overlay draws, in the
     /// overlay's order. At any time, whether or not the list is held up. None outside a

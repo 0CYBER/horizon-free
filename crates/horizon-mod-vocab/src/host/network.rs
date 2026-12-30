@@ -95,6 +95,11 @@ pub trait NetworkClientHost {
     #[access(WorldOnly)]
     fn clear_chat(&mut self, clear_sent: bool);
     /// Side: client.
+    /// Asks `client_chat_display` about every retained message again, before the chat is next
+    /// drawn: call it when what the mod hides or restyles changes. Nothing is sent.
+    #[access(WorldOnly)]
+    fn refresh_chat_display(&mut self);
+    /// Side: client.
     /// A mod's chat line or command (`/` first), sent as `send_chat` sends
     /// it (ClientPacketListener.sendChat / sendCommand), to any server: no
     /// chat history, and no client chat event (vanilla's `ClientChatEvent`

@@ -177,6 +177,7 @@ fn add(chat: &mut Chat, font: &Font, content: Text) {
             content,
             tag: None,
             message: "".into(),
+            tint: None,
         });
     }
 }
@@ -194,6 +195,7 @@ fn smooth_chat_slides_a_line_in_and_can_hide_the_indicator() {
             SYSTEM_INDICATOR,
         ))),
         message: "hi".into(),
+        tint: None,
     });
     let text_alpha = |draws: &[GuiDraw]| {
         draws.iter().find_map(|d| match d {
@@ -2270,4 +2272,91 @@ fn a_late_reply_does_not_change_an_accepted_completion() {
     screen.type_text(&m, &c, " ");
     press(&mut screen, &m, &c, K::Backspace);
     assert!(screen.take_request().is_some());
+}
+
+/// Mods' say over how retained messages show (`Chat::decide`): hidden, counted, replaced and
+/// tinted lines, asked once per message, with the stored history untouched.
+#[test]
+fn a_display_decision_leaves_a_scrolled_reader_on_the_same_line() {
+    let font = font();
+    let mut chat = Chat::default();
+    let add = |chat: &mut Chat, i: usize, focused: bool| {
+        let text = Text::literal(i.to_string());
+        chat.add_message(&font, text, None, ChatSource::Server, 0, focused);
+    };
+    for i in 0..40 {
+        add(&mut chat, i, false);
+    }
+    chat.scroll_by(5, true);
+    let line = stored(&chat)[chat.scroll].clone();
+    add(&mut chat, 40, true);
+    let id = chat.undecided().last().unwrap().0;
+    let hidden = MessageDisplay {
+        hidden: true,
+        ..MessageDisplay::default()
+    };
+    chat.decide(&font, vec![(id, hidden)], true);
+    assert_eq!(stored(&chat)[chat.scroll], line);
+    chat.forget_displays(&font, true);
+    assert_eq!(stored(&chat)[chat.scroll], line);
+}
+
+#[test]
+fn a_decided_display_changes_the_lines_and_not_the_history() {
+    let font = font();
+    let mut chat = Chat::default();
+    for text in ["one", "two", "three"] {
+        chat.add_message(
+            &font,
+            Text::literal(text),
+            None,
+            ChatSource::Server,
+            0,
+            false,
+        );
+    }
+    let pending = chat.undecided();
+    assert_eq!(
+        pending.iter().map(|m| m.2.plain()).collect::<Vec<_>>(),
+        ["one", "two", "three"]
+    );
+    let [one, two, three] = [pending[0].0, pending[1].0, pending[2].0];
+    let hidden = MessageDisplay {
+        hidden: true,
+        ..MessageDisplay::default()
+    };
+    let changed = MessageDisplay {
+        repeats: 3,
+        text: Some(Text::literal("TWO")),
+        tint: Some(0x12_34_56),
+        ..MessageDisplay::default()
+    };
+    chat.decide(
+        &font,
+        vec![
+            (one, hidden),
+            (two, changed),
+            (three, MessageDisplay::default()),
+        ],
+        false,
+    );
+    assert!(chat.undecided().is_empty());
+    assert_eq!(stored(&chat), ["three", "TWO (x3)"]);
+    assert_eq!(chat.lines[1].tint, Some(0x12_34_56));
+    assert_eq!(chat.lines[0].tint, None);
+    let kept: Vec<_> = chat.retained().map(|m| (m.0, m.2.plain())).collect();
+    assert_eq!(
+        kept,
+        [
+            (one, "one".to_string()),
+            (two, "two".to_string()),
+            (three, "three".to_string())
+        ]
+    );
+    // Asked again, the lines stay until answered.
+    chat.redecide();
+    assert_eq!(chat.undecided().len(), 3);
+    assert_eq!(stored(&chat), ["three", "TWO (x3)"]);
+    chat.forget_displays(&font, false);
+    assert_eq!(stored(&chat), ["three", "two", "one"]);
 }

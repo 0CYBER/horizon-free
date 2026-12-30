@@ -1,0 +1,3 @@
+mod root {
+    struct ChatDisplay;
+}

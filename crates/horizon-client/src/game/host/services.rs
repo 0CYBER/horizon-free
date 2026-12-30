@@ -105,6 +105,13 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_player_skins()
     }
+    fn client_chat_messages(&self) -> Option<Vec<ClientChatMessage>> {
+        mod_api::__private::check_access(
+            "client_chat_messages",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_chat_messages()
+    }
     fn client_player_infos(&self) -> Option<Vec<ClientPlayerInfo>> {
         mod_api::__private::check_access(
             "client_player_infos",

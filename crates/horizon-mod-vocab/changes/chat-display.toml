@@ -1,0 +1,11 @@
+ids = [
+    "hook:client_chat_display",
+    "method:Hooks::client_chat_display",
+    "type:ClientChatDisplayEvent",
+    "method:ClientSession::client_chat_messages",
+    "method:prelude::NetworkClientHost::refresh_chat_display",
+    "type:ChatDisplay",
+    "type:ClientChatMessage",
+]
+why = "A client mod can read the retained chat messages and decide how each is shown (hidden, repeat count, replaced text, background tint), without changing the history."
+migrate = "Additive. Implement client_chat_display to use it."
