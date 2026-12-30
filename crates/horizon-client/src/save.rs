@@ -7022,22 +7022,24 @@ fn read_level_dat(dir: &Path) -> Option<Tag> {
 }
 /// `restoreLevelDataFromOld`: an unreadable level.dat is kept as
 /// `level.dat_corrupted_<time>` and level.dat_old takes its place, so the next
-/// write does not bury either file.
-fn restore_level_dat(dir: &Path) {
+/// write does not bury either file. An error when a file cannot be moved: the
+/// save stops there, before level.dat_old replaces the only damaged copy.
+fn restore_level_dat(dir: &Path) -> std::io::Result<()> {
     let path = dir.join("level.dat");
     if read_dat(&path).is_some() {
-        return;
+        return Ok(());
     }
     if path.exists() {
-        let _ = fs::rename(
+        fs::rename(
             &path,
             dir.join(format!("level.dat_corrupted_{}", backup_stamp())),
-        );
+        )?;
     }
     let old = dir.join("level.dat_old");
     if read_dat(&old).is_some() {
-        let _ = fs::rename(old, path);
+        fs::rename(old, path)?;
     }
+    Ok(())
 }
 /// PlayerDataStorage.load: only a missing or safely preserved primary may
 /// fall back. An I/O error never means a new player.
@@ -9301,7 +9303,8 @@ impl Level {
     ) -> Result<LevelDat> {
         fs::create_dir_all(dir)?;
         if !native {
-            restore_level_dat(dir);
+            restore_level_dat(dir)
+                .map_err(|e| format!("{}: {e}", dir.join("level.dat").display()))?;
         }
         let path = dir.join(if native { NATIVE_LEVEL } else { "level.dat" });
         let mut root = compound_or_empty(read_dat(&path));

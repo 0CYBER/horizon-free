@@ -1014,6 +1014,31 @@ fn a_saved_stem_wins_over_a_content_mods_file() {
     assert_eq!(range(&pack, "litho:deep"), (0, 256));
 }
 
+/// The folder's path is long enough that `level.dat_corrupted_<time>` passes PATH_MAX while
+/// `level.dat_old` does not, so only the first of the two renames fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_damaged_level_dat_that_cannot_be_set_aside_is_not_overwritten() {
+    let home = tempfile::tempdir().unwrap();
+    let good = home.path().join("good.dat");
+    super::write_dat(&good, super::Tag::Compound(Default::default())).unwrap();
+    let mut world = home.path().to_owned();
+    loop {
+        let left = 4070 - world.as_os_str().len();
+        if left == 0 {
+            break;
+        }
+        world.push("w".repeat(if left > 202 { 200 } else { left - 1 }));
+    }
+    std::fs::create_dir_all(&world).unwrap();
+    std::fs::write(world.join("level.dat"), b"damaged").unwrap();
+    std::fs::copy(&good, world.join("level.dat_old")).unwrap();
+
+    assert!(super::restore_level_dat(&world).is_err());
+    assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), b"damaged");
+    assert!(world.join("level.dat_old").exists());
+}
+
 #[test]
 fn an_ender_chest_saves_none_of_the_players_items() {
     let mut slots = vec![None; 27];

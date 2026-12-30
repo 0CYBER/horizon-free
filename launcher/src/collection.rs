@@ -399,10 +399,13 @@ impl Launcher {
                 format!("{}… {}", tr("Delete my data"), tr("Retry"))
             }
             "" => tr("No install ID: nothing has been collected").to_string(),
-            id => trf(
-                "Install ID {prefix}…{suffix}",
-                &[("prefix", &id[..4]), ("suffix", &id[id.len() - 4..])],
-            ),
+            id => {
+                let (prefix, suffix) = id_ends(id);
+                trf(
+                    "Install ID {prefix}…{suffix}",
+                    &[("prefix", prefix), ("suffix", suffix)],
+                )
+            }
         };
         let server = if !consent.pending_delete.is_empty() {
             format!("{} · {}", tr("Upload"), tr("Stopped"))
@@ -517,9 +520,24 @@ impl Launcher {
     }
 }
 
+/// The first and last four characters of an install ID. The saved file may hold anything, so an
+/// ID that is not one of ours must not stop the page from drawing.
+fn id_ends(id: &str) -> (&str, &str) {
+    let start = id.char_indices().nth(4).map_or(id.len(), |(at, _)| at);
+    let end = id.char_indices().nth_back(3).map_or(0, |(at, _)| at);
+    (&id[..start], &id[end..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_install_id_still_has_ends_to_show() {
+        assert_eq!(id_ends("0123456789abcdef"), ("0123", "cdef"));
+        assert_eq!(id_ends("ab"), ("ab", "ab"));
+        assert_eq!(id_ends("añ€😀xñ€😀z"), ("añ€😀", "ñ€😀z"));
+    }
 
     #[test]
     fn failed_first_answer_dismisses_the_prompt_without_enabling_reports() {
