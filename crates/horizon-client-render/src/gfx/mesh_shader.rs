@@ -705,14 +705,12 @@ struct PageTable {
 
 /// CPU staging table managing rebased [`GpuMeshlet`] descriptors per arena page and section,
 /// emitting resident meshlets in 3D Morton spatial order.
-#[allow(dead_code)]
 #[derive(Default)]
 pub(in crate::gfx) struct MeshletTable {
     pages: std::collections::BTreeMap<u32, PageTable>,
     next_revision: u64,
 }
 
-#[allow(dead_code)]
 impl MeshletTable {
     pub fn new() -> Self {
         Self::default()
@@ -723,6 +721,7 @@ impl MeshletTable {
         self.next_revision
     }
 
+    #[cfg(test)]
     pub fn insert_section(&mut self, page: u32, solid_base: u32, meshlets: &[MeshletDesc]) {
         self.insert_section_at(page, solid_base, [0, 0, 0], meshlets);
     }
@@ -863,12 +862,7 @@ impl MeshletTable {
         (rebuilt, &entry.staging)
     }
 
-    pub fn staged_page(&self, page: u32) -> &[GpuMeshlet] {
-        self.pages
-            .get(&page)
-            .map_or(&[], |entry| entry.staging.as_slice())
-    }
-
+    #[cfg(test)]
     pub fn page_count(&self, page: u32) -> u32 {
         self.pages
             .get(&page)
@@ -910,7 +904,6 @@ pub(in crate::gfx) struct MeshPageDraw<'a> {
 }
 
 /// GPU store managing per-page resident meshlets, direct slice compaction, and two-phase Hi-Z.
-#[allow(dead_code)]
 pub(in crate::gfx) struct MeshSectionStore {
     config: MeshShaderConfig,
     table: MeshletTable,
@@ -937,7 +930,6 @@ pub(in crate::gfx) struct MeshSectionStore {
     scratch_seen_ones: Vec<u32>,
 }
 
-#[allow(dead_code)]
 impl MeshSectionStore {
     /// Each page uses separate opaque and cutout dispatches; conservatively bound either one.
     pub fn pages_fit_dispatch(&self) -> bool {
@@ -954,6 +946,7 @@ impl MeshSectionStore {
         }
     }
 
+    #[cfg(test)]
     pub fn insert_section(&mut self, page: u32, solid_base: u32, meshlets: &[MeshletDesc]) {
         self.table.insert_section(page, solid_base, meshlets);
         self.invalidate_page(page);
@@ -1587,14 +1580,6 @@ impl MeshSectionStore {
             indirect_offset,
         })
     }
-
-    pub fn page_count(&self, page: u32) -> u32 {
-        self.table.page_count(page)
-    }
-
-    pub fn staged_page(&self, page: u32) -> &[GpuMeshlet] {
-        self.table.staged_page(page)
-    }
 }
 
 fn create_page_bind_group(
@@ -2049,30 +2034,6 @@ impl MeshTerrain {
             outcome.config,
         );
         (terrain, Some(outcome.recommended_backend))
-    }
-
-    /// Initializes the mesh section store and builds direct mesh-only pipelines (`task: None`)
-    /// when `device` was opened with `EXPERIMENTAL_MESH_SHADER`.
-    #[allow(dead_code)]
-    pub fn new(
-        device: &wgpu::Device,
-        group0: &wgpu::BindGroupLayout,
-        group1: &wgpu::BindGroupLayout,
-        hiz_read_layout: Option<&wgpu::BindGroupLayout>,
-        color_cfg: (wgpu::TextureFormat, bool),
-        sprite_constants: &[(&str, f64)],
-        has_hdr: bool,
-    ) -> Option<Self> {
-        Self::new_with_config(
-            device,
-            group0,
-            group1,
-            hiz_read_layout,
-            color_cfg,
-            sprite_constants,
-            has_hdr,
-            MeshShaderConfig::from_env(),
-        )
     }
 
     pub(in crate::gfx) fn new_with_config(
@@ -3136,6 +3097,67 @@ mod tests {
         }
     }
 
+    fn white_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        layers: u32,
+    ) -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: layers,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        for z in 0..layers {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &[255, 255, 255, 255],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        tex
+    }
+
+    fn white_view(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        layers: u32,
+    ) -> wgpu::TextureView {
+        white_texture(device, queue, label, layers).create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(if layers > 1 {
+                wgpu::TextureViewDimension::D2Array
+            } else {
+                wgpu::TextureViewDimension::D2
+            }),
+            ..Default::default()
+        })
+    }
+
     fn clear_target(
         view: &wgpu::TextureView,
         color: wgpu::Color,
@@ -3264,56 +3286,10 @@ mod tests {
 
         let camera = downward_camera(&device, &queue, "Mesh test globals");
 
-        let make_white = |label: &str, layers: u32| {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: layers,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            for z in 0..layers {
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &tex,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d { x: 0, y: 0, z },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &[255, 255, 255, 255],
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4),
-                        rows_per_image: Some(1),
-                    },
-                    wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
-            tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(if layers > 1 {
-                    wgpu::TextureViewDimension::D2Array
-                } else {
-                    wgpu::TextureViewDimension::D2
-                }),
-                ..Default::default()
-            })
-        };
-        let sprite_view = make_white("sprites", 2);
+        let sprite_view = white_view(&device, &queue, "sprites", 2);
         let sprite_views: [wgpu::TextureView; 8] = std::array::from_fn(|_| sprite_view.clone());
-        let lightmap_view = make_white("lightmap", 1);
-        let emission_view = make_white("emission", 1);
+        let lightmap_view = white_view(&device, &queue, "lightmap", 1);
+        let emission_view = white_view(&device, &queue, "emission", 1);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let group0 = crate::gfx::terrain_group(
             &device,
@@ -3846,45 +3822,10 @@ mod tests {
         });
         let sprite_views: [wgpu::TextureView; 8] = std::array::from_fn(|_| sprite_view.clone());
 
-        let make_1x1_white = |label: &str| {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &[255, 255, 255, 255],
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4),
-                    rows_per_image: Some(1),
-                },
-                wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-            );
-            tex.create_view(&Default::default())
-        };
-        let lightmap_view = make_1x1_white("Mesh parity lightmap");
-        let emission_view = make_1x1_white("Mesh parity emission");
+        let lightmap_view = white_texture(&device, &queue, "Mesh parity lightmap", 1)
+            .create_view(&Default::default());
+        let emission_view = white_texture(&device, &queue, "Mesh parity emission", 1)
+            .create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let group0 = crate::gfx::terrain_group(
             &device,
@@ -4805,56 +4746,10 @@ mod tests {
 
         let camera = downward_camera(&device, &queue, "Cutout order test globals");
 
-        let make_white = |label: &str, layers: u32| {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: layers,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            for z in 0..layers {
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &tex,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d { x: 0, y: 0, z },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &[255, 255, 255, 255],
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4),
-                        rows_per_image: Some(1),
-                    },
-                    wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                );
-            }
-            tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(if layers > 1 {
-                    wgpu::TextureViewDimension::D2Array
-                } else {
-                    wgpu::TextureViewDimension::D2
-                }),
-                ..Default::default()
-            })
-        };
-        let sprite_view = make_white("sprites", 2);
+        let sprite_view = white_view(&device, &queue, "sprites", 2);
         let sprite_views: [wgpu::TextureView; 8] = std::array::from_fn(|_| sprite_view.clone());
-        let lightmap_view = make_white("lightmap", 1);
-        let emission_view = make_white("emission", 1);
+        let lightmap_view = white_view(&device, &queue, "lightmap", 1);
+        let emission_view = white_view(&device, &queue, "emission", 1);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let group0 = crate::gfx::terrain_group(
             &device,
@@ -5423,45 +5318,10 @@ mod tests {
 
         let camera = downward_camera(&device, &queue, "Pack parity globals");
 
-        let make_1x1_white = |label: &str| {
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &tex,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &[255, 255, 255, 255],
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4),
-                    rows_per_image: Some(1),
-                },
-                wgpu::Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-            );
-            tex.create_view(&Default::default())
-        };
-        let lightmap_view = make_1x1_white("Pack parity lightmap");
-        let emission_view = make_1x1_white("Pack parity emission");
+        let lightmap_view = white_texture(&device, &queue, "Pack parity lightmap", 1)
+            .create_view(&Default::default());
+        let emission_view = white_texture(&device, &queue, "Pack parity emission", 1)
+            .create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let group0 = crate::gfx::terrain_group(
             &device,

@@ -244,24 +244,6 @@ impl MeshTuneConfig {
         let cfg = Self::with_params(sq, wg, cull).with_hiz(use_hiz);
         cfg.is_valid().then_some(cfg)
     }
-
-    /// Reads `HORIZON_MESH_TUNE` (or legacy `HORIZON_MESH_SLICE_QUADS`) for non-benchmarked use.
-    pub fn from_env() -> Self {
-        if let Ok(raw) = std::env::var(TUNE_ENV_VAR)
-            && let Some(cfg) = Self::parse_override(&raw)
-        {
-            return cfg;
-        }
-        match std::env::var(super::mesh_shader::SLICE_QUADS_ENV_VAR)
-            .ok()
-            .as_deref()
-        {
-            Some("8") => Self::new(8),
-            Some("16") => Self::new(16),
-            Some("32") => Self::new(32),
-            _ => Self::default(),
-        }
-    }
 }
 
 /// Resolution mode parsed from `HORIZON_MESH_TUNE`.
