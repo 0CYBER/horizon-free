@@ -3666,7 +3666,7 @@ fn piglin_pose_humanoid(
         } else {
             h.right = ArmPose::Spear;
         }
-        h.spear[side] = Some(kinetic);
+        h.spear[side] = Some((&kinetic).into());
         h.spear_ticks[side] = ticks_using;
     }
     if let Some(m) = selected {

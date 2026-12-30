@@ -624,7 +624,7 @@ impl Game<'_> {
         let ticks_frozen = p.ticks_frozen;
         let (yaw, pitch) = (self.yaw, self.pitch);
         let main = self.inventory[self.selected].clone();
-        let off = self.offhand.as_ref().map(|s| s.item.clone());
+        let off = self.offhand.clone();
         let armor = self.armor.clone();
         let riding = self.riding.is_some();
         let hurt = p.health.hurt_animation_time;
@@ -734,7 +734,8 @@ impl Game<'_> {
         m.anim.attack_anim_o = attack.0;
         m.anim.attack_anim = attack.1;
         m.extra.set_main_hand_stack(main);
-        m.extra.set_slot_id(horizon_items::equipment::OFFHAND, off);
+        m.extra
+            .set_slot_stack(horizon_items::equipment::OFFHAND, off);
         // The worn stacks, for the elytra's glint (`WingsLayer`).
         for (slot, stack) in horizon_items::equipment::ARMOR.into_iter().zip(armor) {
             m.extra.set_slot_stack(slot, stack);
@@ -1826,11 +1827,12 @@ impl Game<'_> {
         // this frame, so the model's equipment mirrors them before
         // `humanoid_arm_poses` reads it, without advancing the model tick.
         let main = self.inventory[self.selected].clone();
-        let off = self.offhand.as_ref().map(|s| s.item.clone());
+        let off = self.offhand.clone();
         {
             let m = self.player_model.as_mut().unwrap();
             m.extra.set_main_hand_stack(main);
-            m.extra.set_slot_id(horizon_items::equipment::OFFHAND, off);
+            m.extra
+                .set_slot_stack(horizon_items::equipment::OFFHAND, off);
         }
         let poses = self.held_arm_poses_with_stacks(
             self.own_entity_id() as u32,

@@ -743,9 +743,9 @@ pub struct Hum {
     pub no_blow: bool,
     /// `mainArm` is the left one (`Mob.isLeftHanded`): a mob's swing uses it.
     pub left_main: bool,
-    /// The spear each arm (right, left) holds, and how long that arm has
-    /// been using it (`ticksUsingItem(arm)`, 0 when it is not).
-    pub spear: [Option<crate::spear::Kinetic>; 2],
+    /// The `kinetic_weapon` timing of what each arm (right, left) holds, and how long that arm
+    /// has been using it (`ticksUsingItem(arm)`, 0 when it is not).
+    pub spear: [Option<crate::spear::UseTiming>; 2],
     pub spear_ticks: [f32; 2],
 }
 impl Hum {
@@ -775,9 +775,10 @@ impl Hum {
 }
 /// Kinetic data belongs to the physical arm holding the item, including a mob's off hand.
 pub(super) fn humanoid_spears(m: &Mob, h: &mut Hum, partial: f32) {
+    use horizon_items::equipment::{MAINHAND, OFFHAND};
     let main_side = usize::from(m.main_arm_left());
-    h.spear[main_side] = m.extra.main_hand_id().and_then(crate::spear::Kinetic::of);
-    h.spear[1 - main_side] = m.extra.off_hand_id().and_then(crate::spear::Kinetic::of);
+    h.spear[main_side] = (m.extra.slot_stack(MAINHAND)).and_then(crate::spear::timing);
+    h.spear[1 - main_side] = (m.extra.slot_stack(OFFHAND)).and_then(crate::spear::timing);
     if m.extra.using_item > 0 {
         let using_side = if m.extra.using_off_hand {
             1 - main_side
@@ -876,11 +877,8 @@ fn pose_arm(p: &mut Poses, pose: ArmPose, right: bool, h: &Hum) {
         // SpearAnimations.thirdPersonHandUse.
         ArmPose::Spear => {
             let side = usize::from(!right);
-            let Some(kinetic) = h.spear[side] else {
-                return;
-            };
             let (x, y, z) = crate::spear::third_person_arm(
-                &kinetic,
+                h.spear[side].as_ref(),
                 h.spear_ticks[side],
                 right,
                 (hx, hy),

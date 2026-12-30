@@ -3,13 +3,14 @@ use crate::items::ItemStack;
 use serde_json::Value;
 use {horizon_core::nbt::Tag, horizon_world::datafix::dynamic::as_number};
 
-/// The fields read by `SpearAnimations.UseParams`, not combat or sound data.
+/// The fields read by `SpearAnimations`, not combat or sound data.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseTiming {
     pub delay_ticks: i32,
     pub dismount_conditions: Option<UseDuration>,
     pub knockback_conditions: Option<UseDuration>,
     pub damage_conditions: Option<UseDuration>,
+    pub forward_movement: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,6 +23,7 @@ trait TimingValue: Sized {
     fn is_object(&self) -> bool;
     fn get(&self, key: &str) -> Option<&Self>;
     fn int(&self) -> Option<i32>;
+    fn float(&self) -> Option<f32>;
 }
 impl TimingValue for Value {
     fn is_object(&self) -> bool {
@@ -41,6 +43,9 @@ impl TimingValue for Value {
             (self.as_f64()?.trunc() % 4_294_967_296.0) as i64 as i32
         })
     }
+    fn float(&self) -> Option<f32> {
+        Some(self.as_f64()? as f32)
+    }
 }
 impl TimingValue for Tag {
     fn is_object(&self) -> bool {
@@ -51,6 +56,9 @@ impl TimingValue for Tag {
     }
     fn int(&self) -> Option<i32> {
         Some(as_number(self)?.int_value())
+    }
+    fn float(&self) -> Option<f32> {
+        Some(as_number(self)?.float_value())
     }
 }
 impl UseTiming {
@@ -70,6 +78,7 @@ impl UseTiming {
             dismount_conditions: duration("dismount_conditions")?,
             knockback_conditions: duration("knockback_conditions")?,
             damage_conditions: duration("damage_conditions")?,
+            forward_movement: value.get("forward_movement").map_or(Some(0.0), V::float)?,
         })
     }
     /// Normalize prototype timing using the vanilla numeric codec and defaults.

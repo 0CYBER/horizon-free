@@ -64,6 +64,7 @@ impl From<&Kinetic> for UseTiming {
             damage_conditions: Some(UseDuration {
                 max_duration_ticks: k.damage.max_duration_ticks,
             }),
+            forward_movement: k.forward_movement,
         }
     }
 }
@@ -158,6 +159,12 @@ impl Kinetic {
             duration: self.attack_ticks,
         }
     }
+}
+
+/// `stack.get(DataComponents.KINETIC_WEAPON)` as `SpearAnimations` reads it: the stack's own
+/// component, none when a server removed it, else its item's.
+pub fn timing(stack: &crate::items::ItemStack) -> Option<UseTiming> {
+    UseTiming::of_stack(stack, Kinetic::of(&stack.item).map(|k| (&k).into()))
 }
 
 /// `KineticWeapon.HIT_FEEDBACK_TICKS`.
@@ -339,7 +346,7 @@ pub fn first_person_use(k: &UseTiming, ticks_since_hit: f32, time_held: f32, rig
 /// the arm's own) of the arm holding a spear. `ticks_using` is the time the
 /// item has been in use by this arm (0 when it is not).
 pub fn third_person_arm(
-    k: &Kinetic,
+    k: Option<&UseTiming>,
     ticks_using: f32,
     right: bool,
     head: (f32, f32),
@@ -355,8 +362,10 @@ pub fn third_person_arm(
     y = degrees * clamp(180.0 / PI * y, -60.0, 60.0);
     x = degrees * clamp(180.0 / PI * x, -120.0, 30.0);
     let mut z = 0.0;
-    if ticks_using > 0.0 {
-        let u = UseParams::of(&UseTiming::from(k), ticks_using);
+    if ticks_using > 0.0
+        && let Some(k) = k
+    {
+        let u = UseParams::of(k, ticks_using);
         y += -invert * u.sway_fast * degrees * u.sway_intensity;
         z = -invert * u.sway_slow * degrees * u.sway_intensity * 0.5;
         x += degrees
@@ -373,7 +382,7 @@ pub fn third_person_arm(
 /// `SpearAnimations.thirdPersonUseItem`: the spear's own pose in the hand
 /// held for `time_held` ticks, `swing` into the current swing.
 pub fn third_person_use_item(
-    k: &Kinetic,
+    k: &UseTiming,
     time_held: f32,
     swing: f32,
     ticks_since_hit: f32,
@@ -384,7 +393,7 @@ pub fn third_person_use_item(
     }
     let attack = in_quad(progress(swing, 0.05, 0.2));
     let retract = in_out_expo(progress(swing, 0.4, 1.0));
-    let u = UseParams::of(&UseTiming::from(k), time_held);
+    let u = UseParams::of(k, time_held);
     let invert = if right { 1.0 } else { -1.0 };
     let raise_modified = 1.0 - out_back(1.0 - u.raise);
     let hit = hit_feedback(ticks_since_hit);
@@ -677,6 +686,45 @@ mod tests {
                 ticks
             );
         }
+    }
+
+    /// `SpearAnimations.thirdPersonHandUse` reads the stack's `kinetic_weapon`: a charge a server
+    /// made shorter lowers the arm sooner, and with none the arm keeps the pose of a held spear.
+    #[test]
+    fn the_third_person_arm_follows_the_stacks_own_charge() {
+        use horizon_core::nbt::Tag;
+        let mut spear = crate::items::ItemStack::new("minecraft:iron_spear", 1);
+        let arm = |stack: &crate::items::ItemStack, ticks| {
+            third_person_arm(timing(stack).as_ref(), ticks, true, (0.0, 0.0), false)
+        };
+        let held = arm(&spear, 0.0);
+        let charging = arm(&spear, 30.0);
+        assert_ne!(charging, held);
+        spear.data_mut().set_other(
+            "minecraft:kinetic_weapon",
+            Some(Tag::compound([("delay_ticks", Tag::Int(0))])),
+        );
+        assert_ne!(arm(&spear, 30.0), charging);
+        let mut plain = crate::items::ItemStack::new("minecraft:iron_spear", 1);
+        plain.data_mut().set_other(
+            "!minecraft:kinetic_weapon",
+            Some(Tag::Compound(Default::default())),
+        );
+        assert_eq!(timing(&plain), None);
+        assert_eq!(arm(&plain, 30.0), held);
+
+        // Any item can carry one, with its own push forward.
+        let mut stick = crate::items::ItemStack::new("minecraft:stick", 1);
+        assert_eq!(timing(&stick), None);
+        stick.data_mut().set_other(
+            "minecraft:kinetic_weapon",
+            Some(Tag::compound([(
+                "forward_movement",
+                Tag::Float(1.5f32.to_bits()),
+            )])),
+        );
+        let forward = |stack| timing(stack).unwrap().forward_movement;
+        assert_eq!((forward(&stick), forward(&spear)), (1.5, 0.0));
     }
 
     #[test]
