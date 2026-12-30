@@ -129,6 +129,7 @@ WeatherEffectRenderer.prepare	port	crates/horizon-client-render/src/weather.rs::
 WeatherEffectRenderer.render	port	crates/horizon-client-render/src/gfx/weather.rs::Weather::draw	draws the rain and snow columns
 WeatherEffectRenderer.createSnowColumnInstance	port	crates/horizon-client-render/src/weather.rs::snow_column	snow drift and brightened light
 WeatherEffectRenderer.prepareInstances	port	crates/horizon-client-render/src/weather.rs::column_quad	gap: minor: one column per call; the loop over columns is in the caller
+WorldBorderRenderer.draw	inline	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	draws six indices per visible side, also in draw_oit_features for Improved Transparency
 WorldBorderRenderer.renderOit	inline	crates/horizon-client-render/src/gfx/world_oit.rs::Renderer::draw_oit_features	border wall draw when frame.border is set; without Improved Transparency draw_frame draws it
 WorldBorderRenderer.prepareRenderPass	inline	crates/horizon-client-render/src/border_render.rs::BorderRenderer::transforms	the uniforms (colour, offset, texture scroll) for the wall
 WorldBorderRenderer.shouldRebuildWorldBorderBuffer	port	crates/horizon-client-render/src/border_render.rs::BorderRenderer::prepare	rebuilds when the border moved or was invalidated
