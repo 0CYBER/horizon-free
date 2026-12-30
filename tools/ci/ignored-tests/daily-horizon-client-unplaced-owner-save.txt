@@ -1,0 +1,2 @@
+# A world closed while its owner waits for land keeps their file; the fixture boots a game with prepared resources.
+horizon-client game::lan::waiting_owner_save_tests::a_world_closed_while_its_owner_waits_for_land_keeps_their_file lib daily resources

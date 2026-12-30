@@ -159,7 +159,12 @@ impl Game<'_> {
         } else {
             self.store_owner()
         };
-        if self.keep_owner_files || owner_saved {
+        // An owner still waiting for the land around them (`lan_guest_joined`) is not saved, like
+        // any player who is not placed: the level has no position or level of theirs, and their
+        // file is as they left it.
+        let owner_waits =
+            stored_owner.is_none() && self.lan.as_ref().is_some_and(|host| host.owner.is_some());
+        if self.keep_owner_files || owner_saved || owner_waits {
             // Crash teardown: `sync_level` filled the player from whatever is in place, not
             // from the owner's last consistent state.
             self.level.write_keeping_player(&self.world_root)?;
