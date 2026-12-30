@@ -301,6 +301,7 @@ impl Game<'_> {
         r.creative_drops = 0;
         self.ambience.moodiness = 0.0;
         r.position_sender = Default::default();
+        r.sent_movement.set(r.sent_movement.get().replaced());
         r.local_position_base = None;
         r.predictions.clear();
         r.cake_prediction = None;

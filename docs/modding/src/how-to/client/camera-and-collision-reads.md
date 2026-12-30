@@ -320,6 +320,13 @@ These read the local player as the client sees it. None of them sends packets.
 - `ClientHost::client_session().client_boss_bars()` is the boss bars the window shows, in the
   order the server added them: `Vec<ClientBossBarEntry>` with each bar's `name` and `progress`
   (0 to 1, as drawn). It is `None` outside a world.
+- `ClientHost::client_session().client_sent_movement()` is what this client last told the server
+  about the local player: `ClientSentMovement { position, yaw, pitch, on_ground, sneak }`. The
+  server works from these, not from the live player, so use them to predict where a teleport or a
+  thrown item will start. A report a mod cancelled isn't counted. A teleport's answer is
+  (keeping the on-ground flag), and so is a packet a mod sends itself. A passenger's moves carry
+  no position, so `position` stays at the last one sent. It is `None` outside a world
+  and until the first position has been sent.
 - `ClientHost::client_session().client_fishing_hook()` is the local player's fishing hook:
   `ClientFishingHook { position, biting, open_water }`. `position` is the bobber's position as
   the client tracks it; `biting` is true while a fish is biting; `open_water` is the

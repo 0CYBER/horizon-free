@@ -2,6 +2,97 @@
 
 use super::*;
 
+/// What the movement and input packets that left last told the server.
+#[derive(Clone, Copy, Default)]
+pub(in crate::game) struct SentPose {
+    position: Option<[f64; 3]>,
+    rotation: Option<(f32, f32)>,
+    on_ground: bool,
+    sneak: bool,
+}
+
+impl SentPose {
+    /// A replaced player: no position or look sent yet, but the server still holds the input
+    /// it was last told of, which isn't sent again.
+    pub(super) fn replaced(self) -> Self {
+        Self {
+            sneak: self.sneak,
+            ..Self::default()
+        }
+    }
+    /// The server's new player holds no sneak key until it is told again.
+    pub(super) fn released(self) -> Self {
+        Self {
+            sneak: false,
+            ..self
+        }
+    }
+    /// The packet a mod's `send_packet` carries, if it speaks of the player's movement.
+    pub(in crate::game) fn of_mod_packet(packet: &mod_api::ServerboundPlayPacket) -> Option<S> {
+        if packet.id.namespace() != "minecraft" {
+            return None;
+        }
+        let id = horizon_protocol::ids::play::serverbound::NAMES
+            .iter()
+            .position(|name| *name == packet.id.path())?;
+        let packet = S::decode(id as i32, &packet.body).ok()?;
+        Self::default().record(&packet, false).then_some(packet)
+    }
+    /// Takes in `packet`; false when it says nothing of the player's movement. `legacy` is a
+    /// 26.2 or older server, whose teleport answer goes with a move off the ground.
+    fn record(&mut self, packet: &S, legacy: bool) -> bool {
+        let flags = match packet {
+            S::MovePlayerPosRot(p) => {
+                self.position = Some([p.x, p.y, p.z]);
+                self.rotation = Some((p.yaw, p.pitch));
+                p.flags
+            }
+            S::MovePlayerPos(p) => {
+                self.position = Some([p.x, p.y, p.z]);
+                p.flags
+            }
+            S::MovePlayerRot(p) => {
+                self.rotation = Some((p.yaw, p.pitch));
+                p.flags
+            }
+            S::MovePlayerStatus(p) => p.flags,
+            // The answer to a teleport says where the player is, but not if it stands.
+            S::AcceptTeleportation(p) => {
+                self.position = Some([p.x, p.y, p.z]);
+                self.rotation = Some((p.yaw, p.pitch));
+                self.on_ground &= !legacy;
+                return true;
+            }
+            // The server takes the look from a use of an item too.
+            S::UseItem(p) => {
+                self.rotation = Some((p.yaw, p.pitch));
+                return true;
+            }
+            S::PlayerInput(p) => {
+                self.sneak = p.flags & SHIFT_INPUT != 0;
+                return true;
+            }
+            _ => return false,
+        };
+        self.on_ground = flags & 1 != 0;
+        true
+    }
+
+    /// `([x, y, z], (yaw, pitch), on_ground, sneak)`; none until both a position and a
+    /// rotation have left.
+    pub(in crate::game) fn read(self) -> Option<([f64; 3], (f32, f32), bool, bool)> {
+        Some((self.position?, self.rotation?, self.on_ground, self.sneak))
+    }
+}
+
+impl Remote {
+    fn legacy_movement(&self) -> bool {
+        self.session
+            .server_version()
+            .at_most(horizon_protocol::adapter::ServerVersion::V26_2)
+    }
+}
+
 impl Game<'_> {
     /// `Hud.onDisconnected`, from `Minecraft.disconnect` and `clearClientLevel`
     /// (a proxy's reconfiguration too), but the chat: joining clears it and a
@@ -32,6 +123,15 @@ impl Game<'_> {
         }
         false
     }
+    /// A packet that left outside `send_play_body`.
+    pub(in crate::game) fn note_sent_movement(&self, packet: &S) {
+        if let Some(remote) = self.remote.as_ref() {
+            let mut sent = remote.sent_movement.get();
+            if sent.record(packet, remote.legacy_movement()) {
+                remote.sent_movement.set(sent);
+            }
+        }
+    }
     /// `Connection.send` for the game's play packets: a mod may cancel one
     /// (`client_packet_send`), and the server never hears of it. True when queued.
     pub(super) fn send_play_body(&self, packet: S) -> bool {
@@ -44,7 +144,13 @@ impl Game<'_> {
         if let S::ContainerClick(click) = &packet {
             self.observe_container_click(click, &remote.builtin);
         }
-        remote.session.try_send(packet)
+        let mut sent = remote.sent_movement.get();
+        let moved = sent.record(&packet, remote.legacy_movement());
+        let queued = remote.session.try_send(packet);
+        if queued && moved {
+            remote.sent_movement.set(sent);
+        }
+        queued
     }
     pub(super) fn send_action_body(&self, action: i32) {
         self.send(S::PlayerAction(play::PlayerAction {
@@ -238,5 +344,52 @@ impl Game<'_> {
             dynamic: &r.registries,
         };
         self.to_network(s).map(|s| Hashed::create(&s, &names))
+    }
+}
+
+#[cfg(test)]
+mod sent_pose_tests {
+    use super::*;
+
+    #[test]
+    fn a_sent_pose_reads_what_each_packet_told_the_server() {
+        let mut sent = SentPose::default();
+        sent.record(
+            &S::MovePlayerPosRot(play::MovePlayerPosRot {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0,
+                yaw: 4.0,
+                pitch: 5.0,
+                flags: 1,
+            }),
+            false,
+        );
+        sent.record(
+            &S::UseItem(play::UseItem {
+                hand: 0,
+                sequence: 1,
+                yaw: 6.0,
+                pitch: 7.0,
+            }),
+            false,
+        );
+        assert_eq!(sent.read(), Some(([1.0, 2.0, 3.0], (6.0, 7.0), true, false)));
+        let answer = S::AcceptTeleportation(play::AcceptTeleportation {
+            id: 1,
+            x: 8.0,
+            y: 9.0,
+            z: 10.0,
+            yaw: 11.0,
+            pitch: 12.0,
+        });
+        let mut current = sent;
+        current.record(&answer, false);
+        assert!(current.read().unwrap().2);
+        sent.record(&answer, true);
+        assert!(!sent.read().unwrap().2);
+        sent.sneak = true;
+        assert!(sent.replaced().sneak);
+        assert_eq!(sent.replaced().read(), None);
     }
 }

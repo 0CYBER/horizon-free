@@ -81,14 +81,13 @@ pub struct PreparedPacket {
     payload: PreparedPayload,
 }
 impl PreparedPacket {
-    pub fn publish(self) {
+    /// False when the packet was dropped: its connection or protocol phase is gone.
+    pub fn publish(self) -> bool {
         let Some(writer) = self.writer.upgrade() else {
-            return;
+            return false;
         };
         let phase = writer.phase.lock().unwrap();
-        if phase.0 == self.generation && phase.1 == Phase::Play {
-            let _ = self.payload.publish();
-        }
+        phase.0 == self.generation && phase.1 == Phase::Play && self.payload.publish().is_ok()
     }
 }
 impl QueuedWriter {

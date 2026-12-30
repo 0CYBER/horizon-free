@@ -1,0 +1,2 @@
+# The client_sent_movement test boots a client Game with prepared resources.
+horizon-client game::remote::movement_input_tests::client_sent_movement_is_what_the_server_was_told lib daily resources

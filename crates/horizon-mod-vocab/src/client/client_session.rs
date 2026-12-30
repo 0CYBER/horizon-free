@@ -406,6 +406,39 @@ impl ClientFishingHook {
     }
 }
 
+/// What this client last told the server about the local player's movement, read with
+/// `ClientSession::client_sent_movement`: vanilla's `LocalPlayer.xLast`, `yLast`,
+/// `zLast`, `yRotLast`, `xRotLast`, `lastOnGround` and the last input's shift key, as the
+/// packets that left said them.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ClientSentMovement {
+    /// The feet position last sent.
+    pub position: Vec3,
+    /// The yaw last sent, in degrees.
+    pub yaw: f32,
+    /// The pitch last sent, in degrees.
+    pub pitch: f32,
+    /// Whether the last movement packet said the player was on the ground.
+    pub on_ground: bool,
+    /// Whether the last input packet said the sneak key was held.
+    pub sneak: bool,
+}
+
+impl ClientSentMovement {
+    /// The sent movement from its parts.
+    pub fn new(position: Vec3, yaw: f32, pitch: f32, on_ground: bool, sneak: bool) -> Self {
+        Self {
+            position,
+            yaw,
+            pitch,
+            on_ground,
+            sneak,
+        }
+    }
+}
+
 /// A lectern block entity this client tracks, read with
 /// `ClientSession::client_lectern`: the book on it and its current page,
 /// without opening the lectern screen.

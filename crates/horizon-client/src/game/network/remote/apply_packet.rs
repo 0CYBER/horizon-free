@@ -342,6 +342,7 @@ impl Game<'_> {
                         r.own_pose = None;
                         r.local_entity_silent = false;
                         r.last_input = 0;
+                        r.sent_movement.set(r.sent_movement.get().released());
                         r.was_sprinting = false;
                     }
                 }

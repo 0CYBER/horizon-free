@@ -82,8 +82,12 @@ impl Game<'_> {
         if !remote.joined || remote.reconfiguring.is_some() {
             return Err(SendPacketError::NotInPlay);
         }
+        let moved = crate::game::remote::SentPose::of_mod_packet(&packet);
         let prepared = remote.session.prepare_mod_packet(packet)?;
-        self.after_commit(super::transactions::After::Packet(prepared));
+        self.after_commit(super::transactions::After::Packet(
+            prepared,
+            moved.map(Box::new),
+        ));
         Ok(())
     }
 

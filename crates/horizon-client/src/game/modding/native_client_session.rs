@@ -149,6 +149,20 @@ impl Game<'_> {
         self.native_session()?;
         Some(waypoints(&self.waypoints))
     }
+    /// What this client last told the server about the local player's movement. None
+    /// outside a logged-in client world, and until the world's first position has left.
+    pub(super) fn native_client_sent_movement(&self) -> Option<mod_api::ClientSentMovement> {
+        let ([x, y, z], (yaw, pitch), on_ground, sneak) =
+            self.native_session()?.sent_movement.get().read()?;
+        Some(mod_api::ClientSentMovement::new(
+            mod_api::Vec3::new(x, y, z),
+            yaw,
+            pitch,
+            on_ground,
+            sneak,
+        ))
+    }
+
     /// The local player's fishing hook: its position, whether a fish is biting, and whether
     /// it floats in open water. None when no hook is out or outside a logged-in client world.
     pub(super) fn native_client_fishing_hook(&self) -> Option<mod_api::ClientFishingHook> {

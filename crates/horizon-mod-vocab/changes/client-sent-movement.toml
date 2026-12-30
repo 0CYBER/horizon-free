@@ -1,0 +1,3 @@
+ids = ["method:ClientSession::client_sent_movement", "type:ClientSentMovement"]
+why = "A client mod reads the position, look, on-ground flag and sneak key it last told the server, to predict what the server will do with them, without decoding its own movement packets."
+migrate = "Additive. Read it on the client; it is None outside a logged-in client world and until the first position has been sent."

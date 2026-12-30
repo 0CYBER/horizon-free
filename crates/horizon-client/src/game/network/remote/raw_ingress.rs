@@ -401,6 +401,7 @@ impl Game<'_> {
                         r.chat_tree_received = false;
                         r.abilities = None;
                         r.last_input = 0;
+                        r.sent_movement.take();
                         r.was_sprinting = false;
                     }
                 }
