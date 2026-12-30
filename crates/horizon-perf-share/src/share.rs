@@ -279,24 +279,27 @@ fn upload_with_receipt(
     Ok(receipt)
 }
 
-/// Uploads and pins the capture at `path`, reusing the upload its receipt names; a capture that changed since, or whose upload the server no longer has, is uploaded again and its receipt replaced.
+/// Uploads and pins the capture at `path`, reusing the upload its receipt names; a capture that changed since, whose upload the server no longer has, or whose receipt can't be read as one, is uploaded again and its receipt replaced.
 pub fn share_saved(endpoint: &str, path: &Path) -> Result<UploadReply, String> {
     let mut endpoint = url(endpoint)?;
     endpoint.set_query(None);
     endpoint.set_fragment(None);
     let bytes = read_capture(path)?;
     let receipt_path = path.with_extension("hzperf.share.json");
-    let (mut receipt, mut reused) = match std::fs::File::open(&receipt_path) {
-        Ok(file) => (
-            serde_json::from_reader::<_, Receipt>(file.take(64 * 1024))
-                .map_err(|e| e.to_string())?,
-            true,
-        ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
-            upload_with_receipt(&endpoint, &bytes, &receipt_path)?,
-            false,
-        ),
+    let saved = match std::fs::File::open(&receipt_path) {
+        Ok(file) => match serde_json::from_reader::<_, Receipt>(file.take(64 * 1024)) {
+            Ok(receipt) => Some(receipt),
+            Err(e) if e.is_io() => return Err(e.to_string()),
+            // Cut short or damaged: it names no upload to reuse.
+            Err(_) => None,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
+    };
+    let mut reused = saved.is_some();
+    let mut receipt = match saved {
+        Some(receipt) => receipt,
+        None => upload_with_receipt(&endpoint, &bytes, &receipt_path)?,
     };
     if receipt.endpoint != endpoint.as_str() {
         return Err("the saved upload belongs to another endpoint".into());

@@ -219,6 +219,40 @@ fn a_receipt_without_a_digest_is_not_trusted_to_be_of_the_capture() {
 }
 
 #[test]
+fn a_receipt_cut_short_does_not_keep_the_capture_from_being_shared() {
+    let dir = std::env::temp_dir().join(format!("horizon-perf-share-cut-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("capture.hzperf");
+    std::fs::write(&path, b"\x1f\x8bcapture").unwrap();
+    let receipt = path.with_extension("hzperf.share.json");
+    std::fs::write(&receipt, r#"{"endpoint":"http"#).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let endpoint = format!("{origin}/api/perf/captures");
+    let link = format!("{origin}/perf/c/newnewnewn");
+    let steps = vec![
+        (
+            "POST /api/perf/captures".to_owned(),
+            201,
+            serde_json::json!({"id":"newnewnewn","url":link,"delete_token":"new-secret","shared":false,"expires_utc":"temporary","bytes":9,"summary":{"kind":"client","seconds":1.0,"version":"test"}}),
+        ),
+        (
+            "POST /api/perf/captures/newnewnewn/share".to_owned(),
+            200,
+            serde_json::json!({"id":"newnewnewn","url":link,"shared":true,"expires_utc":"pinned"}),
+        ),
+    ];
+    // Shared before the server is waited for: one that gets no request never ends.
+    let server = std::thread::spawn(move || serve(listener, steps));
+    assert_eq!(share_saved(&endpoint, &path).unwrap().id, "newnewnewn");
+    server.join().unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+    assert_eq!(saved["upload"]["id"], "newnewnewn");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_capture_changed_since_its_upload_is_uploaded_again() {
     let dir =
         std::env::temp_dir().join(format!("horizon-perf-share-changed-{}", std::process::id()));
