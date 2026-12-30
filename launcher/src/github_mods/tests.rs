@@ -35,6 +35,38 @@ fn links_name_a_repository_release_ref_or_commit() {
     );
 }
 
+/// A release link copied from the browser: GitHub writes a tag's `+` as `%2B`, and an `@` as `%40`.
+#[test]
+fn links_name_a_tag_or_branch_with_escaped_characters() {
+    for (escaped, name) in [
+        ("v1.2.0%2B26.3", "v1.2.0+26.3"),
+        ("v1.2.0%2b26.3", "v1.2.0+26.3"),
+        ("v1.2.0+26.3", "v1.2.0+26.3"),
+        ("zoom%401.2.0", "zoom@1.2.0"),
+        ("zoom@1.2.0", "zoom@1.2.0"),
+    ] {
+        assert_eq!(
+            link(&format!(
+                "https://github.com/acme/zoom/releases/tag/{escaped}"
+            ))
+            .target,
+            Target::Tag(name.into())
+        );
+        assert_eq!(
+            link(&format!("https://github.com/acme/zoom/tree/{escaped}")).target,
+            Target::Ref(name.into())
+        );
+        // The name goes back to GitHub escaped.
+        assert!(encode(name).contains("%2B") || encode(name).contains("%40"));
+    }
+    for bad in [
+        "v1%", "v1%2", "v1%zz", "%ff", "a%2e%2eb", "a%20b", "%40", "a@%7Bb",
+    ] {
+        let url = format!("https://github.com/acme/zoom/releases/tag/{bad}");
+        assert!(parse(&url).is_err(), "{url}");
+    }
+}
+
 #[test]
 fn links_that_are_not_github_repositories_are_refused() {
     for bad in [
