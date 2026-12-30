@@ -771,6 +771,84 @@ fn a_failed_replacement_puts_the_saved_file_back() {
 }
 
 #[test]
+fn a_rejected_replacement_preserves_both_generations() {
+    use super::*;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("data.dat");
+    let old = path.with_extension("dat_old");
+    let staged = path.with_extension("dat_new");
+    fs::write(&path, b"saved").unwrap();
+    fs::write(&old, b"earlier").unwrap();
+    assert!(put_in_place(&path, &staged, || true).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"saved");
+    assert_eq!(fs::read(&old).unwrap(), b"earlier");
+
+    fs::write(&staged, b"next").unwrap();
+    // The writer loses ownership as soon as the backup is staged.
+    let allowed = || fs::read_dir(root.path()).unwrap().count() == 3;
+    assert!(!put_in_place(&path, &staged, allowed).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"saved");
+    assert_eq!(fs::read(&old).unwrap(), b"earlier");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn forced_chunks_stay_readable_during_replacement() {
+    use super::*;
+    let root = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(root.path().to_owned(), LevelShape::OVERWORLD);
+    let save = open();
+    let forced = HashSet::from([(1, 2)]);
+    save.save_chunk_tickets(&forced, &[]).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            for x in 1..=500 {
+                save.save_chunk_tickets(&HashSet::from([(x, 2)]), &[])
+                    .unwrap();
+            }
+        });
+        let reader = open();
+        while !writer.is_finished() {
+            assert_eq!(reader.load_forced_chunks().len(), 1);
+        }
+        writer.join().unwrap();
+    });
+    assert_eq!(open().load_forced_chunks(), HashSet::from([(500, 2)]));
+    let path = saved_data_path(root.path(), "chunk_tickets");
+    fs::rename(path.with_extension("dat_old"), path).unwrap();
+    assert_eq!(open().load_forced_chunks(), HashSet::from([(499, 2)]));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_reader_denying_delete_leaves_the_current_save_in_place() {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("data.dat");
+    let staged = path.with_extension("dat_new");
+    fs::write(&path, b"saved").unwrap();
+    fs::write(&staged, b"next").unwrap();
+    fs::write(path.with_extension("dat_old"), b"earlier").unwrap();
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    assert!(put_in_place(&path, &staged, || true).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"saved");
+    assert_eq!(
+        fs::read(path.with_extension("dat_old")).unwrap(),
+        b"earlier"
+    );
+    drop(reader);
+    assert!(put_in_place(&path, &staged, || true).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), b"next");
+    assert_eq!(fs::read(path.with_extension("dat_old")).unwrap(), b"saved");
+}
+
+#[test]
 fn a_failed_mod_ticket_save_leaves_the_file_and_nothing_else() {
     use super::*;
     let root = tempfile::tempdir().unwrap();
@@ -3440,6 +3518,10 @@ fn planted_links_do_not_redirect_world_writes() {
         std::fs::symlink_metadata(world.join("level.dat"))
             .unwrap()
             .is_file()
+    );
+    assert_eq!(
+        std::fs::read_link(world.join("level.dat_old")).unwrap(),
+        outside.join("level")
     );
     assert_eq!(super::read_dat(&world.join("level.dat")), Some(tag.clone()));
 
@@ -7798,6 +7880,7 @@ fn a_fenced_write_removes_what_an_earlier_start_left_staged() {
         "house.nbt_new",
         "house.nbt_new-1",
         "house.nbt_new-1-x",
+        "player.dat_old_new-1-7",
         "house.nbt_new-x-1",
         "house.png_new-1-7",
         "other.nbt",

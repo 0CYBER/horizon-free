@@ -7730,33 +7730,106 @@ fn replace_unreadable(bad: &Path, why: &str, path: &Path, temporary: &Path) -> R
     Ok(())
 }
 
-/// The staged `temporary` renamed to `path`, the file it replaces kept as `_old`. False, with
-/// nothing renamed, when `allow` says no.
-fn put_in_place(path: &Path, temporary: &Path, allow: impl FnOnce() -> bool) -> Result<bool> {
+/// Keep the current name readable until the final rename. Most saved data readers
+/// only look there, even when a previous save was interrupted.
+fn backup_dat(path: &Path) -> std::io::Result<PathBuf> {
+    let staged = own_staging(path)?;
+    if fs::hard_link(path, &staged).is_err() {
+        let meta = fs::symlink_metadata(path)?;
+        // Preserve the link itself under the backup name, just as a rename
+        // would. Never copy the contents of a file outside the world.
+        #[cfg(any(unix, windows))]
+        if meta.is_symlink() {
+            let target = fs::read_link(path)?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, &staged)?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(target, &staged)?;
+            return Ok(staged);
+        }
+        // Filesystems such as exFAT have no hard links. Copy to a fresh file so
+        // a short write leaves both the current file and the previous backup intact.
+        if !meta.is_file() {
+            return Err(std::io::Error::other("expected a regular save file"));
+        }
+        let mut source = horizon_core::no_follow::open(fs::OpenOptions::new().read(true), path)?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(source.metadata()?.permissions().mode() & 0o777);
+        }
+        let mut copy = options.write(true).create_new(true).open(&staged)?;
+        let result = std::io::copy(&mut source, &mut copy).and_then(|_| copy.sync_all());
+        drop(copy);
+        if let Err(error) = result {
+            let _ = fs::remove_file(staged);
+            return Err(error);
+        }
+    }
+    Ok(staged)
+}
+
+/// Publish the backup before the replacement. Keep any earlier backup until
+/// the last rename succeeds, including when a Windows reader denies deletion.
+fn replace_dat(path: &Path, temporary: &Path, backup: &Path) -> std::io::Result<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push("_old");
+    let old = PathBuf::from(name);
+    let previous = match fs::symlink_metadata(&old) {
+        Ok(meta) if meta.is_dir() => return Err(std::io::ErrorKind::IsADirectory.into()),
+        Ok(_) => {
+            // Stage under the backup name. Startup only cleans .dat_new-*
+            // files, so an interrupted rollback leaves this copy recoverable.
+            let previous = own_staging(&old)?;
+            fs::rename(&old, &previous)?;
+            Some(previous)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let result = fs::rename(backup, &old).and_then(|()| {
+        fs::rename(temporary, path).inspect_err(|_| {
+            let _ = fs::remove_file(&old);
+        })
+    });
+    if let Some(previous) = previous {
+        if result.is_ok() {
+            let _ = fs::remove_file(previous);
+        } else if let Err(error) = fs::rename(&previous, &old) {
+            return Err(std::io::Error::new(
+                error.kind(),
+                format!(
+                    "failed to restore backup kept at {}: {error}",
+                    previous.display()
+                ),
+            ));
+        }
+    }
+    result
+}
+
+/// Install the staged file and keep its predecessor as `_old`. Recheck the
+/// writer's fence under the path lock after any slow backup copy.
+fn put_in_place(path: &Path, temporary: &Path, allow: impl Fn() -> bool) -> Result<bool> {
     let turn = turn_at(path);
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
     if !allow() {
         return Ok(false);
     }
-    if path.exists() {
-        let file = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("data.dat");
-        let old = match file.strip_suffix(".dat") {
-            Some(stem) => path.with_file_name(format!("{stem}.dat_old")),
-            None => path.with_file_name(format!("{file}_old")),
-        };
-        // Util.safeReplaceFile: no backup, no replacement; and the backup comes back when the
-        // replacement fails.
-        fs::rename(path, &old).map_err(|e| format!("{}: {e}", path.display()))?;
-        if let Err(e) = fs::rename(temporary, path) {
-            let _ = fs::rename(&old, path);
-            return Err(e.into());
+    if path.try_exists()? {
+        let backup = backup_dat(path)?;
+        if !allow() {
+            let _ = fs::remove_file(backup);
+            return Ok(false);
         }
-        return Ok(true);
+        if let Err(e) = replace_dat(path, temporary, &backup) {
+            let _ = fs::remove_file(backup);
+            return Err(format!("{}: {e}", path.display()).into());
+        }
+    } else {
+        fs::rename(temporary, path)?;
     }
-    fs::rename(temporary, path)?;
     Ok(true)
 }
 mod saved_data;
