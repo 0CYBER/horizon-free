@@ -389,7 +389,11 @@ mod precheck_envelope_tests {
 
     #[test]
     fn vanilla_models_and_animations_stay_inside_the_precheck_envelope() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.4.1");
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.4.1")
+            });
         if !root.join("entity-models.json").exists() {
             eprintln!("no prepared resources: skipped model coverage");
             return;
@@ -415,8 +419,11 @@ mod precheck_envelope_tests {
         let camera = glam::DVec3::new(3.0, 62.0, -4.0);
         let mut checked = 0;
         for kind in types.types.values() {
-            for sample in 0..12 {
+            // Include the maximum scale. A baby donkey rolling onto its side
+            // and an upside-down dolphin can outgrow fixed pose margins.
+            for (sample, scale) in (0..12).flat_map(|i| [(i, 1.0), (i, 16.0)]) {
                 let mut mob = Mob::new(1, Arc::new(kind.clone()), Vec3::new(1.5, 64.0, 3.25), 37.0);
+                mob.extra.model_scale = scale;
                 mob.previous = Vec3::new(1.25, 64.25, 3.0);
                 mob.age = sample * 37;
                 mob.limb_speed = 0.8;
@@ -464,7 +471,7 @@ mod precheck_envelope_tests {
                             let world = f64::from(vertex.pos[axis]) + camera[axis];
                             assert!(
                                 world >= lo[axis] - 1.0e-4 && world <= hi[axis] + 1.0e-4,
-                                "{} sample {sample} partial {partial}: {world} outside {lo:?}..{hi:?}",
+                                "{} scale {scale} sample {sample} partial {partial}: {world} outside {lo:?}..{hi:?}",
                                 kind.id,
                             );
                         }

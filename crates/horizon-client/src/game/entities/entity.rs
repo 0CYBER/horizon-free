@@ -470,8 +470,11 @@ impl RenderEntityBounds for Mob {
         // their standing width. Keep a bounded fallback radius for ordinary
         // models while still shrinking the common pig/zombie envelope below
         // the old five-block radius.
-        let horizontal = (width * 2.0).max(height * 1.5).max(3.5);
-        let vertical = height * 3.0 + 0.5;
+        // The dimensions already include minecraft:scale. Grow the remaining
+        // allowance for limbs and pose changes with enlarged models too.
+        let scale = f64::from(self.model_scale()).max(1.0);
+        let horizontal = (width * 2.0).max(height * 1.5).max(3.5 * scale);
+        let vertical = height * 3.0 + 0.5 * scale;
         Aabb::new(
             at.subtract(Vec3::new(horizontal, vertical, horizontal)),
             at.add_vector(Vec3::new(horizontal, vertical, horizontal)),
