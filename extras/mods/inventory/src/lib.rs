@@ -34,7 +34,17 @@ pub fn entry() -> ModEntry {
 #[derive(Default)]
 struct State {
     tweaks: TweaksState,
-    pending_sort: bool,
+    pending_sort: Option<mod_api::MenuRef>,
+}
+
+impl State {
+    /// Consume the key press on the next frame, even if its menu has since closed.
+    fn begin_frame(&mut self, current: Option<mod_api::MenuRef>) -> Option<mod_api::MenuRef> {
+        self.tweaks.select(current);
+        self.pending_sort
+            .take()
+            .filter(|menu| Some(*menu) == current)
+    }
 }
 
 #[derive(Default)]
@@ -63,7 +73,11 @@ impl Hooks for HorizonInventory {
         let Some(menu) = host.screen_menu() else {
             return;
         };
-        sorting::draw_sort_buttons(host, menu, event.screen.mouse, event.draw);
+        let buttons = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            sorting::buttons(host, menu, &mut state.tweaks)
+        };
+        sorting::draw_buttons(&buttons, event.screen.mouse, event.draw);
     }
 
     fn container_mouse_input_pre(
@@ -75,6 +89,7 @@ impl Hooks for HorizonInventory {
         let shift = (event.modifiers & 1) != 0;
         let menu = event.menu;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.tweaks.select(Some(menu));
         match event.input {
             ContainerMouseInput::Button { button, pressed } => {
                 if !pressed {
@@ -85,20 +100,23 @@ impl Hooks for HorizonInventory {
                     };
                 }
                 // Check mouse-bound sort key first if configured.
-                if prefs.sort
-                    && host.key_mapping_matches_mouse(
+                if prefs.sort {
+                    let bound = host.key_mapping_matches_mouse(
                         settings::MOD_ID,
                         settings::KEYBIND_SORT,
                         button,
                         event.modifiers,
-                    )
-                    && sorting::sort_hovered_section(host, menu)
-                {
-                    return Flow::Cancel;
-                }
-                let cursor = host.cursor();
-                if prefs.sort && button == 0 && sorting::handle_button_press(host, menu, cursor) {
-                    return Flow::Cancel;
+                    );
+                    if bound || button == 0 {
+                        let buttons = sorting::buttons(host, menu, &mut state.tweaks);
+                        if bound && sorting::sort_hovered(host, menu, &buttons) {
+                            return Flow::Cancel;
+                        }
+                        let cursor = host.cursor();
+                        if button == 0 && sorting::press(host, menu, cursor, &buttons) {
+                            return Flow::Cancel;
+                        }
+                    }
                 }
                 if prefs.mouse_tweaks && (button == 0 || button == 1) {
                     let right = button == 1;
@@ -149,22 +167,21 @@ impl Hooks for HorizonInventory {
             event.modifiers,
         ) {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.pending_sort |= !event.repeat;
+            if !event.repeat {
+                state.pending_sort = host.screen_menu();
+            }
             return Flow::Cancel;
         }
         Flow::Continue
     }
 
     fn render_frame_pre(&self, host: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
-        let should_sort = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if host.screen_menu().is_none() {
-                state.tweaks.reset();
-            }
-            std::mem::take(&mut state.pending_sort)
-        };
-        if should_sort && let Some(menu) = host.screen_menu() {
-            let _ = sorting::sort_hovered_section(host, menu);
+        let current = host.screen_menu();
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(menu) = state.begin_frame(current) {
+            let buttons = sorting::buttons(host, menu, &mut state.tweaks);
+            drop(state);
+            sorting::sort_hovered(host, menu, &buttons);
         }
     }
 }

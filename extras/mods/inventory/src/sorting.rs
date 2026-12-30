@@ -1,6 +1,7 @@
 //! Inventory stack sorting buttons, rendering, and sort execution on the typed mod API.
 
 use crate::plan::{self, Rank};
+use crate::tweaks::TweaksState;
 use mod_api::{ClientHost, DrawContext, ItemStack, MenuClick, MenuRef, MenuSlotKind, MouseButton};
 
 /// Side length of a sort button in GUI pixels.
@@ -28,13 +29,22 @@ pub fn is_sortable_container(menu_id: Option<&str>) -> bool {
 
 /// Compute sort buttons for the open container menu using `MenuRef::slot_kinds` and `slot_boxes`.
 pub fn sort_buttons(host: &dyn ClientHost, menu: MenuRef) -> Vec<SortButton> {
+    buttons(host, menu, &mut TweaksState::default())
+}
+
+pub(crate) fn buttons(
+    host: &dyn ClientHost,
+    menu: MenuRef,
+    state: &mut TweaksState,
+) -> Vec<SortButton> {
+    state.select(Some(menu));
     if !menu
         .inventory_type(host)
         .is_some_and(|id| is_sortable_container(Some(&id)))
     {
         return Vec::new();
     }
-    let Some(kinds) = menu.slot_kinds(host) else {
+    let Some(kinds) = state.roles(host) else {
         return Vec::new();
     };
     let Some(boxes) = menu.slot_boxes(host) else {
@@ -104,7 +114,11 @@ pub fn draw_sort_buttons(
     mouse: [f32; 2],
     draw: &mut dyn DrawContext,
 ) {
-    for button in sort_buttons(host, menu) {
+    draw_buttons(&sort_buttons(host, menu), mouse, draw);
+}
+
+pub(crate) fn draw_buttons(buttons: &[SortButton], mouse: [f32; 2], draw: &mut dyn DrawContext) {
+    for button in buttons {
         let [x, y, w, h] = button.rect;
         let hovered = contains(button.rect, mouse);
         let face = if hovered { FACE_HOVER } else { FACE_NORMAL };
@@ -119,9 +133,17 @@ pub fn draw_sort_buttons(
 
 /// Handle a left mouse press at `cursor`; returns `true` if a sort button was clicked.
 pub fn handle_button_press(host: &mut dyn ClientHost, menu: MenuRef, cursor: [f32; 2]) -> bool {
-    let hit = sort_buttons(host, menu)
-        .into_iter()
-        .find(|b| contains(b.rect, cursor));
+    let buttons = sort_buttons(host, menu);
+    press(host, menu, cursor, &buttons)
+}
+
+pub(crate) fn press(
+    host: &mut dyn ClientHost,
+    menu: MenuRef,
+    cursor: [f32; 2],
+    buttons: &[SortButton],
+) -> bool {
+    let hit = buttons.iter().find(|b| contains(b.rect, cursor));
     let Some(button) = hit else {
         return false;
     };
@@ -132,16 +154,23 @@ pub fn handle_button_press(host: &mut dyn ClientHost, menu: MenuRef, cursor: [f3
 /// Sort the section containing the hovered slot (or the first section if no slot is hovered).
 pub fn sort_hovered_section(host: &mut dyn ClientHost, menu: MenuRef) -> bool {
     let buttons = sort_buttons(host, menu);
+    sort_hovered(host, menu, &buttons)
+}
+
+pub(crate) fn sort_hovered(
+    host: &mut dyn ClientHost,
+    menu: MenuRef,
+    buttons: &[SortButton],
+) -> bool {
     let hovered = menu.hovered_slot(host);
     let target = buttons
         .iter()
         .find(|b| hovered.is_some_and(|h| b.slots.contains(&h)))
-        .or_else(|| buttons.first())
-        .map(|b| b.slots.clone());
-    let Some(slots) = target else {
+        .or_else(|| buttons.first());
+    let Some(button) = target else {
         return false;
     };
-    sort_slots(host, menu, &slots);
+    sort_slots(host, menu, &button.slots);
     true
 }
 
