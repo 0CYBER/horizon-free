@@ -151,8 +151,7 @@ impl ItemCells {
             None => {}
         }
     }
-    /// The items whose cells could hold a box meeting `area`, in index order
-    /// (vanilla lists a section's entities in the order they entered it).
+    /// Gather the items whose cells could hold a box meeting `area`.
     fn near(&self, area: Aabb, out: &mut Vec<u32>) {
         out.clear();
         // The index stores feet, not boxes. Include the largest candidate's reach.
@@ -190,9 +189,15 @@ impl ItemCells {
                 }
             }
         }
-        out.sort_unstable();
     }
 }
+
+fn same_merge_key(this: &ItemEntity, other: &ItemEntity) -> bool {
+    this.stack.item == other.stack.item
+        && this.stack.damage == other.stack.damage
+        && this.target == other.target
+}
+
 /// `ItemEntity.mergeWithNeighbours` for `items[i]`. When `age_is_ticked`, it
 /// has just moved in its tick (its `age` already counts this tick; vanilla's
 /// doesn't yet). Teleport arrivals have not ticked. Each
@@ -239,7 +244,24 @@ pub fn merge_with_neighbours_if<I>(
     let area = items[i].bounds().inflate(Vec3::new(0.5, 0.0, 0.5));
     let mut near = std::mem::take(&mut cells.near_scratch);
     cells.near(area, &mut near);
-    let own = if near.len() > CROWD {
+    // Keep the original spatial count for the component fingerprint cutoff.
+    let count = near.len();
+    // Sample before filtering the whole list. In a mostly compatible pile the
+    // first successful merge can consume this item, so scanning all keys costs more.
+    if count >= 16 {
+        // A stack or pickup target can change after the spatial index is built.
+        let entries = items.as_ref();
+        let compatible = |j: u32| {
+            let j = j as usize;
+            j != i && !removed[j] && same_merge_key(&entries[i], &entries[j])
+        };
+        if near[..4].iter().all(|&j| !compatible(j)) {
+            near.retain(|&j| compatible(j));
+        }
+    }
+    // Vanilla lists a section's entities in the order they entered it.
+    near.sort_unstable();
+    let own = if count > CROWD {
         cells.print(i, &items[i].stack)
     } else {
         None
@@ -249,13 +271,7 @@ pub fn merge_with_neighbours_if<I>(
         if j == i || removed[j] || !items[j].bounds().intersects(area) {
             continue;
         }
-        // ItemEntity.areMergable asks these last; asked first they spare a pile of other
-        // things the hash of their components.
-        let (this, other) = (&items[i].stack, &items[j].stack);
-        if this.item != other.item
-            || this.damage != other.damage
-            || items[i].target != items[j].target
-        {
+        if !same_merge_key(&items[i], &items[j]) {
             continue;
         }
         // Components that hash apart are not equal: nothing else need be asked.
@@ -536,6 +552,36 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_uses_live_stack_and_target_in_candidate_order() {
+        let at = Vec3::new(0.5, 64.0, 0.5);
+        let target = Some([0, 0, 0, 1]);
+        let mut items: [ItemEntity; 16] = std::array::from_fn(|i| {
+            let id = match i {
+                1 => "stone",
+                5 => "minecraft:sand",
+                0..=6 => "minecraft:stone",
+                _ => "minecraft:gravel",
+            };
+            let mut item = make_item(id, 1, at, 0, 0);
+            item.target = target;
+            item
+        });
+        items[2].stack.damage = 1;
+        let mut removed = [false; 16];
+        let mut cells = ItemCells::new(&items);
+
+        items[3].target = None;
+        removed[4] = true;
+        items[5].stack.item = "minecraft:stone".into();
+        merge_with_neighbours(&mut items, &mut removed, &mut cells, 0, false, &|_| 64);
+
+        assert_eq!(removed, std::array::from_fn(|i| matches!(i, 0 | 4)));
+        assert_eq!(
+            items.map(|item| item.stack.count),
+            [0, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        );
+    }
+    #[test]
     fn intrusive_item_cells_matches_reference_across_moves_removals_and_merges() {
         let base = make_clustered_items(200);
         let mut fast_items = base.clone();
@@ -550,6 +596,7 @@ mod tests {
         for item in &fast_items {
             let area = item.bounds().inflate(Vec3::new(0.5, 0.0, 0.5));
             fast_cells.near(area, &mut fast_near);
+            fast_near.sort_unstable();
             ref_cells.near(area, &mut ref_near);
             assert_eq!(fast_near, ref_near);
         }
@@ -566,6 +613,7 @@ mod tests {
         for item in &fast_items {
             let area = item.bounds().inflate(Vec3::new(0.5, 0.0, 0.5));
             fast_cells.near(area, &mut fast_near);
+            fast_near.sort_unstable();
             ref_cells.near(area, &mut ref_near);
             assert_eq!(fast_near, ref_near);
         }
@@ -586,6 +634,7 @@ mod tests {
         for item in &fast_items {
             let area = item.bounds().inflate(Vec3::new(0.5, 0.0, 0.5));
             fast_cells.near(area, &mut fast_near);
+            fast_near.sort_unstable();
             ref_cells.near(area, &mut ref_near);
             assert_eq!(fast_near, ref_near);
         }
