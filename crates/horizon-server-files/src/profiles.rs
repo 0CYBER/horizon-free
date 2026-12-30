@@ -71,11 +71,36 @@ impl fmt::Display for NoAnswer {
 /// find_by_name, telling an account that doesn't exist (`Ok(None)`: the endpoint's 404, or 204)
 /// from services that didn't answer (`Err`).
 pub fn look_up_by_name(discovery: &str, name: &str) -> Result<Option<NameAndId>, NoAnswer> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(15))
-        .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
-        .build();
-    let get = |url: &str| match agent.get(url).call() {
+    NameLookup::discover(discovery)?.find(name)
+}
+
+/// A single batch of names uses one discovered endpoint.
+pub(crate) struct NameLookup {
+    agent: ureq::Agent,
+    uri: String,
+}
+
+impl NameLookup {
+    pub(crate) fn discover(discovery: &str) -> Result<Self, NoAnswer> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(15))
+            .user_agent(&format!("Horizon/{}", horizon_core::release::VERSION))
+            .build();
+        let doc = get(&agent, discovery)?
+            .and_then(|d| json::parse(&d, true).ok())
+            .ok_or(NoAnswer::Unreachable)?;
+        let uri = endpoint(&doc, "profiles", "getByName").ok_or(NoAnswer::Unreachable)?;
+        Ok(Self { agent, uri })
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Result<Option<NameAndId>, NoAnswer> {
+        let url = self.uri.replace("{name}", &name.to_lowercase());
+        Ok(get(&self.agent, &url)?.and_then(|answer| found(&answer, name)))
+    }
+}
+
+fn get(agent: &ureq::Agent, url: &str) -> Result<Option<String>, NoAnswer> {
+    match agent.get(url).call() {
         Ok(answer) if answer.status() == 204 => Ok(None),
         Ok(answer) => answer
             .into_string()
@@ -84,14 +109,7 @@ pub fn look_up_by_name(discovery: &str, name: &str) -> Result<Option<NameAndId>,
         Err(ureq::Error::Status(404, _)) => Ok(None),
         Err(ureq::Error::Status(code, _)) => Err(NoAnswer::Status(code)),
         Err(ureq::Error::Transport(_)) => Err(NoAnswer::Unreachable),
-    };
-    let doc = get(discovery)?
-        .and_then(|d| json::parse(&d, true).ok())
-        .ok_or(NoAnswer::Unreachable)?;
-    let url = endpoint(&doc, "profiles", "getByName")
-        .ok_or(NoAnswer::Unreachable)?
-        .replace("{name}", &name.to_lowercase());
-    Ok(get(&url)?.and_then(|answer| found(&answer, name)))
+    }
 }
 
 /// MinecraftServicesProfileRepository.findProfilesByNames' patience: a lookup the services

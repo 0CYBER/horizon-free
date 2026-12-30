@@ -10,7 +10,7 @@ use super::{
     },
 };
 use horizon_protocol::crypto::uuid_string;
-use std::path::Path;
+use std::{cell::OnceCell, path::Path};
 
 /// `OldUsersConverter.OLD_USERBANLIST`.
 pub const OLD_USER_BAN_LIST: &str = "banned-players.txt";
@@ -50,12 +50,32 @@ fn read_old_lines(text: &str) -> Vec<String> {
     text.split(['\n', '\r']).map(str::to_owned).collect()
 }
 
-/// Where an online conversion asks for profiles: `None` for an offline server.
-type Lookup<'a> = Option<&'a str>;
+/// Discover only at the first valid name. Each conversion attempt owns its
+/// lookup, including the ban list which processes one row at a time.
+struct Lookup {
+    url: String,
+    service: OnceCell<Result<profiles::NameLookup, NoAnswer>>,
+}
 
-/// The discovery document an online server's conversion asks, `None` offline.
-fn lookup(online: bool) -> Option<String> {
-    online.then(profiles::discovery_url)
+impl Lookup {
+    fn new(url: String) -> Self {
+        Self {
+            url,
+            service: OnceCell::new(),
+        }
+    }
+
+    fn find(&self, name: &str) -> Result<Option<NameAndId>, NoAnswer> {
+        self.service
+            .get_or_init(|| profiles::NameLookup::discover(&self.url))
+            .as_ref()
+            .map_err(|e| *e)?
+            .find(name)
+    }
+}
+
+fn lookup(online: bool) -> Option<Lookup> {
+    online.then(|| Lookup::new(profiles::discovery_url()))
 }
 
 /// One answer of [`lookup_players_each`].
@@ -82,7 +102,7 @@ enum Stopped<E> {
 /// its error, or services that did not answer, end the lookups.
 fn lookup_players_each<E>(
     names: impl IntoIterator<Item = String>,
-    discovery: Lookup<'_>,
+    discovery: Option<&Lookup>,
     what: &str,
     mut each: impl FnMut(Looked) -> Result<(), E>,
 ) -> Result<(), Stopped<E>> {
@@ -93,7 +113,7 @@ fn lookup_players_each<E>(
         };
         // The profile repository skips names that are not valid player names.
         let answer = if profiles::valid_player_name(&name) {
-            profiles::look_up_by_name(discovery, &name.to_ascii_lowercase())
+            discovery.find(&name.to_ascii_lowercase())
         } else {
             Ok(None)
         };
@@ -119,7 +139,7 @@ fn lookup_players_each<E>(
 /// is saved. The callback's `nameToIdCache().add` is not done here.
 fn lookup_players(
     names: impl IntoIterator<Item = String>,
-    discovery: Lookup<'_>,
+    discovery: Option<&Lookup>,
     what: &str,
 ) -> Result<Vec<NameAndId>, NoAnswer> {
     let mut found = Vec::new();
@@ -210,7 +230,7 @@ pub fn convert_user_banlist_in(dir: &Path, online: bool) -> bool {
                 let expires = parts.get(3).and_then(|s| parse_date(s));
                 let reason = parts.get(4).cloned();
                 if let Some(user) =
-                    lookup_players([key], discovery.as_deref(), "user banlist entry")?.pop()
+                    lookup_players([key], discovery.as_ref(), "user banlist entry")?.pop()
                 {
                     bans.add(BanEntry::with_created(
                         user, created, source, expires, reason,
@@ -260,12 +280,12 @@ pub fn convert_ops_list(online: bool, level: i32) -> bool {
 /// `server.operatorUserPermissions()` as its level and does not bypass the
 /// player limit, as vanilla's `ServerOpListEntry(profile, permissions, false)`.
 pub fn convert_ops_list_in(dir: &Path, online: bool, level: i32) -> bool {
-    convert_ops_list_with(dir, lookup(online).as_deref(), level)
+    convert_ops_list_with(dir, lookup(online).as_ref(), level)
 }
 
 /// `OldUsersConverter.convertOpsList` with the services' discovery document
 /// (`None` offline).
-fn convert_ops_list_with(dir: &Path, discovery: Lookup<'_>, level: i32) -> bool {
+fn convert_ops_list_with(dir: &Path, discovery: Option<&Lookup>, level: i32) -> bool {
     convert(
         dir,
         OLD_OP_LIST,
@@ -300,11 +320,8 @@ pub fn convert_white_list_in(dir: &Path, online: bool) -> bool {
         WhiteList::new(dir.join("whitelist.json")),
         "whitelist",
         |white, text| {
-            for user in lookup_players(
-                read_old_lines(text),
-                discovery.as_deref(),
-                "whitelist entry",
-            )? {
+            for user in lookup_players(read_old_lines(text), discovery.as_ref(), "whitelist entry")?
+            {
                 white.add(WhiteEntry { user });
             }
             Ok(())
@@ -324,14 +341,14 @@ pub fn convert_white_list_in(dir: &Path, online: bool) -> bool {
 /// failure stay moved; the rest wait for the next try. True when there is no
 /// old player folder.
 pub fn convert_players_in(world: &Path, online: bool, resolved: &mut Vec<NameAndId>) -> bool {
-    convert_players_with(world, lookup(online).as_deref(), resolved)
+    convert_players_with(world, lookup(online).as_ref(), resolved)
 }
 
 /// `OldUsersConverter.convertPlayers` with the services' discovery document
 /// (`None` offline).
 fn convert_players_with(
     world: &Path,
-    discovery: Lookup<'_>,
+    discovery: Option<&Lookup>,
     resolved: &mut Vec<NameAndId>,
 ) -> bool {
     let old_dir = world.join("players");
@@ -545,6 +562,55 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn one_discovery_serves_names_until_the_first_failure() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let doc = format!(
+            r#"{{"discovery":{{"profiles":{{"endpoints":{{"getByName":{{"uri":"{base}/name/{{name}}"}}}}}}}}}}"#
+        );
+        let server = std::thread::spawn(move || {
+            for (path, status, body) in [
+                ("/discovery", 200, doc.as_str()),
+                ("/name/missing", 404, ""),
+                ("/name/alex", 429, ""),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.split_whitespace().nth(1), Some(path));
+                while reader.read_line(&mut String::new()).unwrap() > 2 {}
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let mut unknown = Vec::new();
+        let result = lookup_players_each(
+            ["Missing", "Alex", "Steve"].map(String::from),
+            Some(&Lookup::new(format!("{base}/discovery"))),
+            "user uuid",
+            |answer| {
+                let Looked::NotFound(name) = answer else {
+                    panic!("unexpected profile")
+                };
+                unknown.push(name);
+                Ok::<_, ()>(())
+            },
+        );
+        assert!(
+            matches!(result, Err(Stopped::Services(name, NoAnswer::Status(429))) if name == "Alex")
+        );
+        assert_eq!(unknown, ["Missing"]);
+        server.join().unwrap();
+    }
+
     /// An online conversion whose profile lookup gets no answer writes no json
     /// list and keeps the old file for the next start, as vanilla's
     /// `ConversionError` makes `convertOpsList` return false.
@@ -557,7 +623,7 @@ mod tests {
         // Nothing listens on port 1, so the discovery request fails at once.
         assert!(!convert_ops_list_with(
             &dir,
-            Some("http://127.0.0.1:1/discovery"),
+            Some(&Lookup::new("http://127.0.0.1:1/discovery".into())),
             4
         ));
         assert_eq!(
