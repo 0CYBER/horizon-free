@@ -1,6 +1,32 @@
 use super::*;
 use serde_json::{Value, json};
 
+// Keep the expected DyeColor names independent of the decoder's palette.
+const DYE_NAMES: [&str; 16] = [
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+
+fn set_defaults(items: &mut Items, item: &str, components: Value) {
+    let defaults = crate::json_nbt::json_to_compound(components.as_object().unwrap()).unwrap();
+    items.component_defaults =
+        std::sync::Arc::new(std::collections::HashMap::from([(item.into(), defaults)]));
+}
+
 #[track_caller]
 fn assert_no_match_allocations(
     ingredient: &Ingredient,
@@ -19,13 +45,11 @@ fn assert_no_match_allocations(
 #[test]
 fn components_dyed_color_decodes_rgb_forms_and_matches_borrowed_values() {
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:leather_helmet".into(),
-        crate::json_nbt::json_to_compound(
-            json!({"minecraft:dyed_color":[1,0,0]}).as_object().unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:leather_helmet",
+        json!({"minecraft:dyed_color":[1,0,0]}),
+    );
     let integer = parse(
         r#"{"type":"neoforge:components","items":"minecraft:leather_helmet","components":{"minecraft:dyed_color":-65536}}"#,
         &items,
@@ -165,11 +189,11 @@ fn components_dyed_color_decodes_rgb_forms_and_matches_borrowed_values() {
 #[test]
 fn dye_components_compile_recipes_match_live_values_and_preserve_defaults() {
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:red_dye".into(),
-        crate::json_nbt::json_to_compound(json!({"minecraft:dye":"red"}).as_object().unwrap())
-            .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:red_dye",
+        json!({"minecraft:dye":"red"}),
+    );
     let ingredient = parse(
         r#"{"type":"neoforge:components","items":"minecraft:red_dye","components":{"minecraft:dye":"red"},"strict":true}"#,
         &items,
@@ -462,15 +486,11 @@ fn sheep_color_components_compile_recipes_and_match_live_values() {
     // Items.registerSpawnEgg / Item.Properties.spawnEgg set ENTITY_DATA, not SHEEP_COLOR.
     // This explicit prototype is synthetic, exercising defaults rather than an entity's white color.
     let mut defaults = Items::empty();
-    defaults.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:sheep_spawn_egg".into(),
-        crate::json_nbt::json_to_compound(
-            json!({"minecraft:sheep/color":"light_blue"})
-                .as_object()
-                .unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut defaults,
+        "minecraft:sheep_spawn_egg",
+        json!({"minecraft:sheep/color":"light_blue"}),
+    );
     let default_ingredient = parse(
         r#"{"type":"neoforge:components","items":"minecraft:sheep_spawn_egg","components":{"minecraft:sheep/color":"light_blue"},"strict":true}"#,
         &defaults,
@@ -526,37 +546,15 @@ fn malformed_sheep_color_payloads_reject_whole_recipes_with_component_errors() {
 fn shulker_color_components_compile_match_and_distinguish_absence_from_defaults() {
     // DataComponents.SHULKER_COLOR uses DyeColor.CODEC, not the mob's uncolored sentinel.
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:shulker_spawn_egg".into(),
-        crate::json_nbt::json_to_compound(
-            json!({"minecraft:shulker/color":"purple"})
-                .as_object()
-                .unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:shulker_spawn_egg",
+        json!({"minecraft:shulker/color":"purple"}),
+    );
     let load = load();
     let context = load.loop_context(LoopSide::Server, []);
     let root = tempfile::tempdir().unwrap();
-    // Literal oracle names; do not derive expected acceptance from the decoder palette.
-    for color in [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ] {
+    for color in DYE_NAMES {
         let source = json!({
             "type":"neoforge:components",
             "items":["minecraft:shulker_spawn_egg", "minecraft:stone"],
@@ -714,33 +712,13 @@ fn cat_collar_components_compile_recipes_match_live_values_and_preserve_defaults
     let load = load();
     let context = load.loop_context(LoopSide::Server, []);
     let root = tempfile::tempdir().unwrap();
-    // Independent DyeColor.CODEC names, not values obtained from the decoder's palette.
-    for color in [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ] {
+    for color in DYE_NAMES {
         let mut items = Items::empty();
-        items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-            "minecraft:stick".into(),
-            crate::json_nbt::json_to_compound(
-                json!({"minecraft:cat/collar":color}).as_object().unwrap(),
-            )
-            .unwrap(),
-        )]));
+        set_defaults(
+            &mut items,
+            "minecraft:stick",
+            json!({"minecraft:cat/collar":color}),
+        );
         // Component identifiers normalize; color names themselves must remain exact.
         let source = json!({
             "type":"neoforge:components", "items":["minecraft:stick","minecraft:paper"],
@@ -840,17 +818,13 @@ fn cat_collar_components_compile_recipes_match_live_values_and_preserve_defaults
         assert!(!ingredient.test_in(&context, &ItemStack::new("minecraft:air", 1)));
     }
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:stick".into(),
-        crate::json_nbt::json_to_compound(
-            json!({
-                "minecraft:cat/collar":"red", "minecraft:custom_data":{"extra":1}
-            })
-            .as_object()
-            .unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:stick",
+        json!({
+            "minecraft:cat/collar":"red", "minecraft:custom_data":{"extra":1}
+        }),
+    );
     let strict = parse(
         r#"{"type":"neoforge:components","items":"minecraft:stick","components":{"minecraft:cat/collar":"red"},"strict":true}"#,
         &items,
@@ -899,13 +873,11 @@ fn malformed_cat_collar_payloads_reject_whole_recipes_with_component_errors() {
 #[test]
 fn wolf_collar_components_compile_recipes_match_live_values_and_preserve_defaults() {
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:wolf_spawn_egg".into(),
-        crate::json_nbt::json_to_compound(
-            json!({"minecraft:wolf/collar":"red"}).as_object().unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:wolf_spawn_egg",
+        json!({"minecraft:wolf/collar":"red"}),
+    );
     // DataComponents.WOLF_COLLAR uses DyeColor.CODEC: names remain exact strings.
     let ingredient = parse(
         r#"{"type":"neoforge:components","items":"minecraft:wolf_spawn_egg","components":{"wolf/collar":"red"},"strict":true}"#,
@@ -998,17 +970,13 @@ fn wolf_collar_components_compile_recipes_match_live_values_and_preserve_default
     assert!(missing.test_in(&context, &populated));
     assert!(!absent.test_in(&context, &populated));
     // A removed unrelated inherited component no longer counts against strict matching.
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:wolf_spawn_egg".into(),
-        crate::json_nbt::json_to_compound(
-            json!({
-                "minecraft:wolf/collar":"red", "minecraft:custom_data":{"extra":1}
-            })
-            .as_object()
-            .unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:wolf_spawn_egg",
+        json!({
+            "minecraft:wolf/collar":"red", "minecraft:custom_data":{"extra":1}
+        }),
+    );
     let strict_with_extra = parse(
         r#"{"type":"neoforge:components","items":"minecraft:wolf_spawn_egg","components":{"minecraft:wolf/collar":"red"},"strict":true}"#,
         &items,
@@ -1045,37 +1013,16 @@ fn cushion_color_components_compile_recipes_and_match_live_defaults() {
     let load = load();
     let context = load.loop_context(LoopSide::Server, []);
     let root = tempfile::tempdir().unwrap();
-    for color in [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ] {
+    for color in DYE_NAMES {
         let item = format!("minecraft:{color}_cushion");
         let mut items = Items::empty();
-        items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-            item.clone(),
-            crate::json_nbt::json_to_compound(
-                json!({
-                    "minecraft:cushion/color":color, "minecraft:max_stack_size":16
-                })
-                .as_object()
-                .unwrap(),
-            )
-            .unwrap(),
-        )]));
+        set_defaults(
+            &mut items,
+            &item,
+            json!({
+                "minecraft:cushion/color":color, "minecraft:max_stack_size":16
+            }),
+        );
         let source = json!({
             "type":"neoforge:components", "items":item,
             "components":{"minecraft:cushion/color":color,"minecraft:max_stack_size":16},
@@ -1198,37 +1145,15 @@ fn malformed_cushion_color_payloads_reject_whole_recipes_with_component_errors()
 #[test]
 fn tropical_fish_base_color_recipes_match_independent_colors_and_defaults() {
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:tropical_fish_bucket".into(),
-        crate::json_nbt::json_to_compound(
-            json!({"minecraft:tropical_fish/base_color":"light_blue"})
-                .as_object()
-                .unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:tropical_fish_bucket",
+        json!({"minecraft:tropical_fish/base_color":"light_blue"}),
+    );
     let load = load();
     let context = load.loop_context(LoopSide::Server, []);
     let root = tempfile::tempdir().unwrap();
-    // Literal DyeColor names, independent of the decoder's firework palette.
-    for name in [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ] {
+    for name in DYE_NAMES {
         let source = json!({
             "type":"neoforge:components", "items":"minecraft:tropical_fish_bucket",
             "components":{"minecraft:tropical_fish/base_color":name}, "strict":true
@@ -1362,15 +1287,11 @@ fn malformed_tropical_fish_base_colors_omit_recipes_with_component_errors() {
 #[test]
 fn tropical_fish_pattern_color_recipes_match_defaults_removals_and_distinct_fields() {
     let mut items = Items::empty();
-    items.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(
-        "minecraft:tropical_fish_bucket".into(),
-        crate::json_nbt::json_to_compound(
-            json!({"minecraft:tropical_fish/pattern_color":"light_blue"})
-                .as_object()
-                .unwrap(),
-        )
-        .unwrap(),
-    )]));
+    set_defaults(
+        &mut items,
+        "minecraft:tropical_fish_bucket",
+        json!({"minecraft:tropical_fish/pattern_color":"light_blue"}),
+    );
     let ingredient = parse(
         r#"{"type":"neoforge:components","items":"minecraft:tropical_fish_bucket","components":{"minecraft:tropical_fish/pattern_color":"light_blue"}}"#,
         &items,
@@ -1510,24 +1431,7 @@ fn tropical_fish_pattern_color_accepts_all_canonical_names_without_normalizing_c
     let items = Items::empty();
     let load = load();
     let context = load.loop_context(LoopSide::Server, []);
-    for color in [
-        "white",
-        "orange",
-        "magenta",
-        "light_blue",
-        "yellow",
-        "lime",
-        "pink",
-        "gray",
-        "light_gray",
-        "cyan",
-        "purple",
-        "blue",
-        "brown",
-        "green",
-        "red",
-        "black",
-    ] {
+    for color in DYE_NAMES {
         // Unqualified component keys normalize; DyeColor's exact names do not.
         let source = json!({
             "type":"neoforge:components", "items":"minecraft:tropical_fish_bucket",
