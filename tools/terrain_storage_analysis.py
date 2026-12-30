@@ -219,10 +219,16 @@ if __name__ == '__main__':
     raw = tot['light_raw']
     print('sections with light arrays', tot['sections_lit'], 'both channels vary', tot['both_vary'])
     for k in ('light_raw', 'light_zstd', 'light_zlib', 'light_lz4', 'light_ydz', 'light_row', 'light_rowp2', 'light_layer', 'light_layerdd', 'light_brick', 'light_best_direct'):
-        print(f'{k:20} {tot[k] / MB:9.1f} MiB  {100 * (1 - tot[k] / raw):5.1f}% saved')
-    print('avg distinct rows per light array', tot['light_rowdistinct'] / max(1, tot['light_arrays']))
+        savings = f'{100 * (1 - tot[k] / raw):5.1f}% saved' if raw else 'n/a (no samples)'
+        print(f'{k:20} {tot[k] / MB:9.1f} MiB  {savings}')
+    print('avg distinct rows per light array',
+          tot['light_rowdistinct'] / tot['light_arrays'] if tot['light_arrays'] else 'n/a (no samples)')
     raw = tot['blk_raw']
-    print('decompress us/section (python incl. call overhead): zstd %.2f lz4 %.2f' % (1e6 * tot['t_zstd_d'] / tot['n_d'], 1e6 * tot['t_lz4_d'] / tot['n_d']))
+    if tot['n_d']:
+        print('decompress us/section (python incl. call overhead): zstd %.2f lz4 %.2f' % (1e6 * tot['t_zstd_d'] / tot['n_d'], 1e6 * tot['t_lz4_d'] / tot['n_d']))
+    else:
+        print('decompress us/section (python incl. call overhead): n/a (no samples)')
     for k in ('blk_raw', 'blk_zstd', 'blk_zstd3', 'blk_zlib', 'blk_lz4', 'blk_row', 'blk_minbits'):
-        print(f'{k:20} {tot[k] / MB:9.1f} MiB  {100 * (1 - tot[k] / raw):5.1f}% saved')
+        savings = f'{100 * (1 - tot[k] / raw):5.1f}% saved' if raw else 'n/a (no samples)'
+        print(f'{k:20} {tot[k] / MB:9.1f} MiB  {savings}')
     print('block bits histogram', {i: n for i, n in enumerate(tot['blk_bits']) if n})
