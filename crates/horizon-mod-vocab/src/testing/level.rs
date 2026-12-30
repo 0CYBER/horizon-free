@@ -198,9 +198,7 @@ impl FakeBlockEntity {
     pub fn of_type(&mut self, id: &str) -> &mut Self {
         self.kind = crate::parts::requested_keys()
             .block_entity_types
-            .slots
-            .get(id)
-            .copied()
+            .slot(id)
             .map(BlockEntityTypeKey);
         self
     }

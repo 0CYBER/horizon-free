@@ -236,7 +236,7 @@ fn block_definition_import_preserves_defaults_and_is_immutable_after_load() {
         horizon_world::registry::BlockRegistry::from_facts_json(facts.as_bytes()).unwrap();
     resolve_block_definitions(&registry).unwrap();
     let blocks = mod_api::__private::block_definitions().unwrap();
-    let key = blocks.names.slots["minecraft:stairs"] as usize;
+    let key = blocks.names.slot("minecraft:stairs").unwrap() as usize;
     assert_eq!(blocks.definitions[key].of(&[]), Ok(1));
     assert_eq!(
         blocks.definitions[key].property(0, "facing"),

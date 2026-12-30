@@ -28,11 +28,13 @@ impl FluidKey {
         let known =
             crate::parts::registration_membership(crate::parts::RegistrationKeyKind::Fluid, slot)
                 .unwrap_or_else(|| {
-                    (crate::parts::resolved_fluids()
+                    crate::parts::resolved_fluids()
                         .get()
-                        .unwrap_or(&crate::parts::requested_keys().fluids))
-                    .id(slot)
-                    .is_some()
+                        .map_or(&crate::parts::requested_keys().fluids, |fluids| {
+                            fluids.names()
+                        })
+                        .id(slot)
+                        .is_some()
                 });
         known.then_some(Self(slot)).ok_or("unknown FluidKey slot")
     }
@@ -65,10 +67,8 @@ type Names = horizon_mod_runtime::registry_keys::Names;
 
 /// Ids in `next` that `published` does not cover, in `next` entry order.
 fn uncovered_ids<'a>(published: &Names, next: &'a Names) -> Vec<&'a str> {
-    next.entries
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .filter(|id| !published.slots.contains_key(*id))
+    next.ids()
+        .filter(|id| published.slot(id).is_none())
         .collect()
 }
 
@@ -133,7 +133,7 @@ pub fn resolve_items<'a>(
             let missing: Vec<crate::parts::ItemKeyError> = ids
                 .iter()
                 .copied()
-                .filter(|id| !published.slots.contains_key(*id))
+                .filter(|id| published.slot(id).is_none())
                 .map(|id| crate::parts::ItemKeyError {
                     mod_id: "horizon",
                     id: id.to_owned(),
@@ -220,7 +220,7 @@ pub fn resolve_block_keys<'a>(
 
 /// Find a block in the completed registry without allocating at a hook boundary.
 pub fn block_key(id: &str) -> Option<BlockKey> {
-    Some(BlockKey(*resolved_block_keys().get()?.names.slots.get(id)?))
+    resolved_block_keys().get()?.names.slot(id).map(BlockKey)
 }
 
 /// Retain the immutable definitions published with completed block identities.
@@ -231,12 +231,12 @@ pub fn block_definitions() -> Option<std::sync::Arc<horizon_mod_runtime::block_d
 
 /// Find an item in the completed registry without allocating at a hook boundary.
 pub fn item_key(id: &str) -> Option<ItemKey> {
-    Some(ItemKey(*resolved_items().get()?.slots.get(id)?))
+    resolved_items().get()?.slot(id).map(ItemKey)
 }
 
 /// Resolve a typed identifier at a load boundary without formatting it as a string.
 pub fn item_key_by_identifier(id: &crate::Identifier) -> Option<ItemKey> {
-    Some(ItemKey(*resolved_items().get()?.identifiers.get(id)?))
+    resolved_items().get()?.identifier_slot(id).map(ItemKey)
 }
 
 /// Entity types use the same requested-slot and immutable resolved-table lifecycle as items.
@@ -266,18 +266,9 @@ fn ordered_candidate<'a>(
     ids: impl IntoIterator<Item = &'a str>,
     kind: &str,
 ) -> Result<Names, Vec<String>> {
-    let mut order = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for id in ids {
-        if !seen.insert(id) {
-            continue;
-        }
-        let slot = names
-            .request("horizon", id)
-            .map_err(|error| vec![format!("invalid {kind} registry key {id:?}: {error}")])?;
-        order.push(slot);
-    }
-    names.order = order;
+    names
+        .register_ordered(ids, kind)
+        .map_err(|error| vec![error])?;
     Ok(names)
 }
 
@@ -285,12 +276,14 @@ fn ordered_keys<K>(
     table: &std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>,
     key: impl Fn(u32) -> K,
 ) -> Vec<K> {
-    let order = table
+    table
         .read()
         .ok()
-        .and_then(|names| names.as_ref().map(|names| names.order.clone()))
-        .unwrap_or_default();
-    order.into_iter().map(key).collect()
+        .as_deref()
+        .and_then(Option::as_ref)
+        .map_or_else(Vec::new, |names| {
+            names.order().iter().copied().map(key).collect()
+        })
 }
 
 fn ordered_id(
@@ -350,20 +343,16 @@ pub fn resolve_enchantments<'a>(ids: impl IntoIterator<Item = &'a str>) -> Resul
 
 /// Every block key in vanilla's registry order, mod blocks after vanilla's.
 pub fn block_keys() -> Vec<BlockKey> {
-    let order = resolved_block_keys()
-        .get()
-        .map_or_else(Vec::new, |blocks| blocks.names.order.clone());
-    order.into_iter().map(BlockKey).collect()
+    resolved_block_keys().get().map_or_else(Vec::new, |blocks| {
+        blocks.names.order().iter().copied().map(BlockKey).collect()
+    })
 }
 
 /// Every item key in vanilla's registry order, mod items after vanilla's.
 pub fn item_keys() -> Vec<ItemKey> {
-    resolved_items()
-        .get()
-        .map_or_else(Vec::new, |names| names.order.clone())
-        .into_iter()
-        .map(ItemKey)
-        .collect()
+    resolved_items().get().map_or_else(Vec::new, |names| {
+        names.order().iter().copied().map(ItemKey).collect()
+    })
 }
 
 /// Resolve an entity type without materializing an owned name at a read boundary.
@@ -373,18 +362,14 @@ pub fn resolved_entity_type_key(id: &str) -> Option<EntityTypeKey> {
     }
     let table = resolved_entity_types();
     let names = table.get()?;
-    Some(EntityTypeKey(*names.slots.get(id)?))
+    names.slot(id).map(EntityTypeKey)
 }
 
 /// Resolve a composed engine name (notably boat/raft types) without heap formatting.
 pub fn resolved_entity_type_key_parts(parts: &[&str]) -> Option<EntityTypeKey> {
     let table = resolved_entity_types();
     let names = table.get()?;
-    names.slots.iter().find_map(|(name, slot)| {
-        name.bytes()
-            .eq(parts.iter().flat_map(|part| part.bytes()))
-            .then_some(EntityTypeKey(*slot))
-    })
+    names.slot_parts(parts).map(EntityTypeKey)
 }
 
 /// Every built-in entity-type key in registry order.
@@ -392,11 +377,7 @@ pub fn entity_type_keys() -> Vec<EntityTypeKey> {
     resolved_entity_types()
         .get()
         .map_or_else(Vec::new, |names| {
-            names
-                .order
-                .iter()
-                .map(|slot| EntityTypeKey(*slot))
-                .collect()
+            names.order().iter().copied().map(EntityTypeKey).collect()
         })
 }
 
@@ -569,51 +550,35 @@ pub fn declared_fluid_ids() -> Vec<String> {
 /// Resolve fluid requests against the loaded behavior registry.
 pub fn resolve_fluids(ids: &[&str], world_fluids: &[&str]) -> Result<(), Vec<UnknownFluid>> {
     let requests = crate::parts::requested_keys();
+    requests.fluids.resolve(
+        |id| (ids.contains(&id) || requests.declared_fluids.contains_key(id)).then_some(()),
+        |mod_id, id| UnknownFluid {
+            mod_id,
+            id: id.to_owned(),
+        },
+    )?;
     let mut names = requests.fluids.clone();
-    let mut errors = Vec::new();
-    for entry in &names.entries {
-        if !ids.contains(&entry.id.as_str()) && !requests.declared_fluids.contains_key(&entry.id) {
-            errors.extend(entry.mods.iter().map(|mod_id| UnknownFluid {
-                mod_id,
-                id: entry.id.clone(),
-            }));
-        }
-    }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
     for id in ids {
         names
             .request("horizon", id)
             .expect("registry owns valid ids");
     }
-    for (slot, entry) in names.entries.iter().enumerate() {
-        names
-            .utf16_slots
-            .insert(entry.id.encode_utf16().collect(), slot as u32);
-        if let Some(path) = entry.id.strip_prefix("minecraft:") {
-            names
-                .utf16_slots
-                .insert(path.encode_utf16().collect(), slot as u32);
-        }
-    }
-    names.world_fluids = world_fluids
-        .iter()
-        .map(|name| names.slots.get(*name).copied())
-        .collect();
+    use horizon_mod_runtime::registry_keys::Fluids;
+    let names = Fluids::new(names, world_fluids);
     // A second resolution keeps the first table only when it covers every id
     // and every world-fluid mapping; anything it would drop is named.
-    let check = |published: &Names, next: &Names| -> Vec<UnknownFluid> {
-        let mut missing: Vec<&str> = uncovered_ids(published, next);
-        for (index, slot) in next.world_fluids.iter().enumerate() {
-            let Some(slot) = slot else { continue };
-            let Some(id) = next.id(*slot) else { continue };
+    let check = |published: &Fluids, next: &Fluids| -> Vec<UnknownFluid> {
+        let mut missing: Vec<&str> = uncovered_ids(published.names(), next.names());
+        for index in 0..world_fluids.len() {
+            let Some(slot) = next.world_slot(index) else {
+                continue;
+            };
+            let Some(id) = next.names().id(slot) else {
+                continue;
+            };
             let covered = published
-                .world_fluids
-                .get(index)
-                .copied()
-                .flatten()
-                .is_some_and(|published_slot| published.id(published_slot) == Some(id));
+                .world_slot(index)
+                .is_some_and(|published_slot| published.names().id(published_slot) == Some(id));
             if !covered && !missing.contains(&id) {
                 missing.push(id);
             }
@@ -655,36 +620,35 @@ pub fn resolve_fluids(ids: &[&str], world_fluids: &[&str]) -> Result<(), Vec<Unk
 pub fn world_fluid_key(index: usize) -> Option<FluidKey> {
     crate::parts::resolved_fluids()
         .get()?
-        .world_fluids
-        .get(index)
-        .copied()
-        .flatten()
+        .world_slot(index)
         .map(FluidKey)
 }
 
 /// Find a fluid key at a data-loading boundary; a bare name means `minecraft:`.
 pub fn fluid_key(id: &str) -> Option<FluidKey> {
     let table = crate::parts::resolved_fluids();
-    let names = table.get()?;
+    let names = table.get()?.names();
     let slot = if id.contains(':') {
-        names.slots.get(id)
+        names.slot(id)
     } else {
-        names.slots.get(&format!("minecraft:{id}"))
+        names.slot(&format!("minecraft:{id}"))
     };
-    Some(FluidKey(*slot?))
+    slot.map(FluidKey)
 }
 
 /// Resolve an NBT UTF-16 fluid name without allocating.
 pub fn fluid_key_utf16(id: &[u16]) -> Option<FluidKey> {
-    Some(FluidKey(
-        *crate::parts::resolved_fluids().get()?.utf16_slots.get(id)?,
-    ))
+    crate::parts::resolved_fluids()
+        .get()?
+        .utf16_slot(id)
+        .map(FluidKey)
 }
 
 /// The canonical registry name of a resolved fluid key.
 pub fn fluid_id(key: FluidKey) -> Option<&'static str> {
     crate::parts::resolved_fluids()
         .get()?
+        .names()
         .id(key.0)
         .map(static_name)
 }
@@ -710,12 +674,10 @@ pub fn resolve_block_entity_types<'a, T>(
 
 /// Lookup an engine-owned name after the registry is resolved.
 pub fn block_entity_type_key(id: &str) -> Option<BlockEntityTypeKey> {
-    Some(BlockEntityTypeKey(
-        *crate::parts::resolved_block_entity_types()
-            .get()?
-            .slots
-            .get(id)?,
-    ))
+    crate::parts::resolved_block_entity_types()
+        .get()?
+        .slot(id)
+        .map(BlockEntityTypeKey)
 }
 
 /// Canonical name of a load-owned block entity type slot.
@@ -759,17 +721,16 @@ pub fn resolve_effects<'a>(
             .into_iter()
             .map(|id| already_resolved("effect", id))
             .collect();
-        for entry in &next.names.entries {
-            let Some(&published_slot) = published.names.slots.get(&entry.id) else {
+        for (next_slot, id) in next.names.ids().enumerate() {
+            let Some(published_slot) = published.names.slot(id) else {
                 continue;
             };
-            let next_slot = next.names.slots[&entry.id];
             let old = published.indices.get(published_slot as usize);
-            let new = next.indices.get(next_slot as usize);
+            let new = next.indices.get(next_slot);
             if old != new {
                 errors.push(format!(
                     "effect registry already resolved with {} at index {}, not {}",
-                    entry.id,
+                    id,
                     old.map_or_else(|| "none".to_owned(), usize::to_string),
                     new.map_or_else(|| "none".to_owned(), usize::to_string),
                 ));
@@ -840,13 +801,11 @@ pub fn item_id(key: ItemKey) -> Option<&'static str> {
 
 /// Find an effect by its full registry name in the completed registry, without allocating.
 pub fn effect_key(id: &str) -> Option<EffectKey> {
-    Some(EffectKey(
-        *crate::parts::resolved_effects()
-            .get()?
-            .names
-            .slots
-            .get(id)?,
-    ))
+    crate::parts::resolved_effects()
+        .get()?
+        .names
+        .slot(id)
+        .map(EffectKey)
 }
 
 /// The API key for an engine registry index, also for entries not explicitly requested by mods.
@@ -968,7 +927,7 @@ pub fn resolve_game_events<'a>(ids: impl IntoIterator<Item = &'a str>) -> Result
 pub fn game_event_key(id: &str) -> Option<crate::GameEventKey> {
     let events = resolved_game_events();
     let names = events.get()?;
-    Some(crate::GameEventKey(*names.slots.get(id)?))
+    names.slot(id).map(crate::GameEventKey)
 }
 /// Read an installed slot without trusting a retained mod key.
 pub fn game_event_key_id(key: crate::GameEventKey) -> Option<String> {
@@ -1002,13 +961,7 @@ mod tests {
     }
 
     fn menu_slot(id: &crate::Identifier) -> Option<u32> {
-        resolved_menus()
-            .read()
-            .ok()?
-            .as_ref()?
-            .identifiers
-            .get(id)
-            .copied()
+        resolved_menus().read().ok()?.as_ref()?.identifier_slot(id)
     }
 
     #[test]
@@ -1375,9 +1328,9 @@ mod tests {
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
             let names = table.as_ref().expect("enchantments are resolved");
-            assert!(!names.slots.contains_key("fixture:ench_gamma"));
+            assert!(names.slot("fixture:ench_gamma").is_none());
             let gamma = crate::Identifier::parse("fixture:ench_gamma").unwrap();
-            assert!(!names.identifiers.contains_key(&gamma));
+            assert!(names.identifier_slot(&gamma).is_none());
         }
         for key in enchantment_keys() {
             let id = enchantment_key_id(key).unwrap();

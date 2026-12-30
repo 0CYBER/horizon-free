@@ -4,8 +4,6 @@
 pub fn requested_block_key(id: &str) -> Option<crate::BlockKey> {
     crate::parts::requested_keys()
         .blocks
-        .slots
-        .get(id)
-        .copied()
+        .slot(id)
         .map(crate::BlockKey)
 }

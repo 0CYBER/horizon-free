@@ -127,8 +127,8 @@ fn completed_names_keep_requested_slots_and_sort_unrequested_entries() {
     assert_eq!(names.id(0), Some("test:spark"));
     assert_eq!(names.id(1), Some("minecraft:flame"));
     assert_eq!(names.id(2), Some("minecraft:smoke"));
-    assert_eq!(names.entries.len(), 3);
-    assert_eq!(requests.particles.entries.len(), 1);
+    assert_eq!(names.order(), [2, 0, 1]);
+    assert_eq!(requests.particles.id(1), None);
     let again = requests
         .particles
         .complete(
@@ -136,7 +136,10 @@ fn completed_names_keep_requested_slots_and_sort_unrequested_entries() {
             |owner, id| format!("{owner}: {id}"),
         )
         .unwrap();
-    assert_eq!(names.slots, again.slots);
+    assert_eq!(again.order(), [1, 0, 2]);
+    for id in ["minecraft:flame", "test:spark", "minecraft:smoke"] {
+        assert_eq!(names.slot(id), again.slot(id));
+    }
 }
 
 #[test]
@@ -153,7 +156,6 @@ fn incomplete_names_report_each_owner_without_publishing_a_partial_table() {
             "second: test:absent".into()
         ])
     );
-    assert_eq!(names.entries.len(), 1);
     assert_eq!(names.id(0), Some("test:absent"));
     assert_eq!(names.id(1), None);
 }

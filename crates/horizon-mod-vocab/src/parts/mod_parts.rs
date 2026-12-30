@@ -205,7 +205,7 @@ impl PartScope {
             Self::Menu => {
                 let menus = keys::resolved_menus();
                 let names = menus.read().ok()?;
-                PartHolder::Menu(crate::MenuKey(*names.as_ref()?.slots.get(id)?))
+                PartHolder::Menu(crate::MenuKey(names.as_ref()?.slot(id)?))
             }
         })
     }

@@ -96,11 +96,7 @@ pub trait BlockMetadata {
 
 impl BlockMetadata for horizon_mod_runtime::block_definitions::Blocks {
     fn name(&self, block: BlockKey) -> Result<&str, BlockStateError> {
-        self.names
-            .entries
-            .get(block.0 as usize)
-            .map(|entry| entry.id.as_str())
-            .ok_or(BlockStateError::UnknownBlock)
+        self.names.id(block.0).ok_or(BlockStateError::UnknownBlock)
     }
     fn property(
         &self,

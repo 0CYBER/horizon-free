@@ -28,15 +28,13 @@ pub struct Requests {
 
 #[derive(Clone, Default)]
 pub struct Names {
-    pub entries: Vec<Request>,
-    pub slots: HashMap<String, u32>,
+    entries: Vec<Request>,
+    slots: HashMap<String, u32>,
     /// Typed identifier lookup without formatting a string on metadata reads.
-    pub identifiers: BTreeMap<horizon_core::identifier::Identifier, u32>,
-    pub utf16_slots: HashMap<Vec<u16>, u32>,
-    pub world_fluids: Vec<Option<u32>>,
+    identifiers: BTreeMap<horizon_core::identifier::Identifier, u32>,
     /// Slots in the completed registry's registration order, when a completion
     /// recorded one. Empty while the table holds only mod requests.
-    pub order: Vec<u32>,
+    order: Vec<u32>,
 }
 
 impl Requests {
@@ -72,13 +70,21 @@ impl Names {
     pub fn request(&mut self, mod_id: &'static str, id: &str) -> Result<u32, String> {
         // Match the registry boundary's identifier classification, including the default namespace.
         let id = if id.contains(':') {
-            id.to_owned()
+            std::borrow::Cow::Borrowed(id)
         } else {
-            format!("minecraft:{id}")
+            std::borrow::Cow::Owned(format!("minecraft:{id}"))
         };
+        // Typed identifiers can have an empty component. A string request still
+        // requires a fully qualified nonempty name, even on a typed cache hit.
+        if !id.starts_with(':')
+            && !id.ends_with(':')
+            && let Some(slot) = self.slot(&id)
+        {
+            return Ok(self.add_requester(slot, mod_id));
+        }
         let identifier = horizon_core::identifier::Identifier::parse_namespaced(&id)
             .ok_or_else(|| format!("mod {mod_id}: invalid registry key {id:?}"))?;
-        self.request_parsed(mod_id, id, identifier)
+        self.insert(mod_id, id.into_owned(), identifier)
     }
 
     /// Request a name already validated by the owning identifier boundary.
@@ -87,33 +93,84 @@ impl Names {
         mod_id: &'static str,
         identifier: &horizon_core::identifier::Identifier,
     ) -> Result<u32, String> {
-        self.request_parsed(mod_id, identifier.to_string(), identifier.clone())
+        if let Some(slot) = self.identifier_slot(identifier) {
+            return Ok(self.add_requester(slot, mod_id));
+        }
+        self.insert(mod_id, identifier.to_string(), identifier.clone())
     }
 
-    fn request_parsed(
+    fn insert(
         &mut self,
         mod_id: &'static str,
         id: String,
         identifier: horizon_core::identifier::Identifier,
     ) -> Result<u32, String> {
-        let slot = if let Some(slot) = self.slots.get(&id) {
-            *slot
-        } else {
-            let slot = u32::try_from(self.entries.len())
-                .map_err(|_| "registry key slots exhausted".to_owned())?;
-            self.slots.insert(id.clone(), slot);
-            self.entries.push(Request {
-                id,
-                mods: Vec::new(),
-            });
-            slot
-        };
+        let slot = u32::try_from(self.entries.len())
+            .map_err(|_| "registry key slots exhausted".to_owned())?;
+        self.slots.insert(id.clone(), slot);
         self.identifiers.insert(identifier, slot);
+        self.entries.push(Request {
+            id,
+            mods: vec![mod_id],
+        });
+        Ok(slot)
+    }
+
+    fn add_requester(&mut self, slot: u32, mod_id: &'static str) -> u32 {
         let mods = &mut self.entries[slot as usize].mods;
         if !mods.contains(&mod_id) {
             mods.push(mod_id);
         }
-        Ok(slot)
+        slot
+    }
+
+    pub fn slot(&self, id: &str) -> Option<u32> {
+        self.slots.get(id).copied()
+    }
+
+    pub fn identifier_slot(&self, id: &horizon_core::identifier::Identifier) -> Option<u32> {
+        self.identifiers.get(id).copied()
+    }
+
+    /// Canonical names in slot order, independent of registration order.
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.id.as_str())
+    }
+
+    /// Match a composed engine name without allocating the joined string.
+    pub fn slot_parts(&self, parts: &[&str]) -> Option<u32> {
+        self.ids()
+            .position(|id| id.bytes().eq(parts.iter().flat_map(|part| part.bytes())))
+            .map(|slot| slot as u32)
+    }
+
+    pub fn requesters(&self, slot: usize) -> &[&'static str] {
+        &self.entries[slot].mods
+    }
+
+    pub fn order(&self) -> &[u32] {
+        &self.order
+    }
+
+    /// Reloadable registries number new names in encounter order and retain old slots.
+    pub fn register_ordered<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        kind: &str,
+    ) -> Result<(), String> {
+        let mut order = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            let slot = self
+                .request("horizon", id)
+                .map_err(|error| format!("invalid {kind} registry key {id:?}: {error}"))?;
+            order.push(slot);
+        }
+        self.order = order;
+        Ok(())
     }
 
     pub fn id(&self, slot: u32) -> Option<&str> {
@@ -140,16 +197,11 @@ impl Names {
                 .request("horizon", id)
                 .expect("registry owns valid ids");
         }
-        let mut seen = std::collections::BTreeSet::new();
+        let mut remaining = known;
         names.order = all
             .into_iter()
-            .filter(|id| seen.insert(*id))
-            .map(|id| {
-                *names
-                    .slots
-                    .get(id)
-                    .expect("completed registry owns every id")
-            })
+            .filter(|id| remaining.remove(*id))
+            .map(|id| names.slot(id).expect("completed registry owns every id"))
             .collect();
         Ok(names)
     }
@@ -172,6 +224,43 @@ impl Names {
         } else {
             Err(errors)
         }
+    }
+}
+
+/// Fluid-specific indexes are built only once all requested and registry names are known.
+pub struct Fluids {
+    names: Names,
+    utf16_slots: HashMap<Vec<u16>, u32>,
+    world_fluids: Vec<Option<u32>>,
+}
+
+impl Fluids {
+    pub fn new(names: Names, world_fluids: &[&str]) -> Self {
+        let mut utf16_slots = HashMap::with_capacity(names.entries.len());
+        for (slot, id) in names.ids().enumerate() {
+            utf16_slots.insert(id.encode_utf16().collect(), slot as u32);
+            if let Some(path) = id.strip_prefix("minecraft:") {
+                utf16_slots.insert(path.encode_utf16().collect(), slot as u32);
+            }
+        }
+        let world_fluids = world_fluids.iter().map(|name| names.slot(name)).collect();
+        Self {
+            names,
+            utf16_slots,
+            world_fluids,
+        }
+    }
+
+    pub fn names(&self) -> &Names {
+        &self.names
+    }
+
+    pub fn world_slot(&self, index: usize) -> Option<u32> {
+        self.world_fluids.get(index).copied().flatten()
+    }
+
+    pub fn utf16_slot(&self, id: &[u16]) -> Option<u32> {
+        self.utf16_slots.get(id).copied()
     }
 }
 
@@ -224,8 +313,8 @@ static TAG_NAMES: LazyLock<RwLock<Names>> = LazyLock::new(RwLock::default);
 /// Resolve a validated tag name once. Unknown membership does not prevent naming a tag.
 /// An unavailable table or exhausted index space refuses resolution without panicking.
 pub fn tag_slot(id: &horizon_core::identifier::Identifier) -> Option<u32> {
-    if let Some(slot) = TAG_NAMES.read().ok()?.identifiers.get(id) {
-        return Some(*slot);
+    if let Some(slot) = TAG_NAMES.read().ok()?.identifier_slot(id) {
+        return Some(slot);
     }
     TAG_NAMES
         .write()
@@ -398,11 +487,42 @@ mod item_tag_tests {
         let slot = names.request("first", "stick").unwrap();
         let identifier = Identifier::parse("minecraft:stick").unwrap();
         assert_eq!(names.request_identifier("second", &identifier), Ok(slot));
-        assert_eq!(names.entries.len(), 1);
-        assert_eq!(names.entries[0].mods, ["first", "second"]);
-        assert_eq!(names.identifiers.get(&identifier), Some(&slot));
+        assert_eq!(names.request("first", "minecraft:stick"), Ok(slot));
+        assert_eq!(names.identifier_slot(&identifier), Some(slot));
         assert!(names.request("bad", "Not valid").is_err());
-        assert_eq!(names.entries.len(), 1);
+        assert_eq!(
+            names.resolve(|_| None::<()>, |owner, id| (owner, id.to_owned())),
+            Err(vec![
+                ("first", "minecraft:stick".into()),
+                ("second", "minecraft:stick".into())
+            ])
+        );
+    }
+
+    #[test]
+    fn a_typed_empty_path_does_not_make_an_invalid_string_request_valid() {
+        let mut names = Names::default();
+        let id = Identifier::parse("test:").unwrap();
+        names.request_identifier("typed", &id).unwrap();
+        assert_eq!(
+            names.request("raw", "test:"),
+            Err("mod raw: invalid registry key \"test:\"".into())
+        );
+    }
+
+    #[test]
+    fn fluid_aliases_and_world_indices_use_the_requested_slots() {
+        let mut names = Names::default();
+        names.request("test", "test:water").unwrap();
+        names.request("horizon", "minecraft:water").unwrap();
+        let fluids = Fluids::new(names, &["minecraft:water", "missing:fluid", "test:water"]);
+        let lookup = |id: &str| fluids.utf16_slot(&id.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(lookup("water"), Some(1));
+        assert_eq!(lookup("minecraft:water"), Some(1));
+        assert_eq!(lookup("test:water"), Some(0));
+        assert_eq!(fluids.world_slot(0), Some(1));
+        assert_eq!(fluids.world_slot(1), None);
+        assert_eq!(fluids.world_slot(2), Some(0));
     }
     #[test]
     fn completion_records_the_input_order_once_per_name() {
@@ -413,7 +533,7 @@ mod item_tag_tests {
             )
             .unwrap();
         let order: Vec<_> = names
-            .order
+            .order()
             .iter()
             .map(|&slot| names.id(slot).unwrap())
             .collect();
@@ -421,7 +541,7 @@ mod item_tag_tests {
         // repeated by its states is listed once.
         assert_eq!(order, ["test:zebra", "minecraft:air", "test:apple"]);
         // Completion still numbers slots in its historical sorted order.
-        assert_eq!(names.order, [2, 0, 1]);
+        assert_eq!(names.order(), [2, 0, 1]);
     }
 
     #[test]

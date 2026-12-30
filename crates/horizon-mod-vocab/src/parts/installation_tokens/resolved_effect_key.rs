@@ -5,8 +5,6 @@ pub fn resolved_effect_key(id: &str) -> Option<crate::EffectKey> {
     crate::parts::resolved_effects()
         .get()?
         .names
-        .slots
-        .get(id)
-        .copied()
+        .slot(id)
         .map(crate::EffectKey)
 }

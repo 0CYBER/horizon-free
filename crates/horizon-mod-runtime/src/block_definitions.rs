@@ -167,12 +167,11 @@ impl Blocks {
     /// Resolve every definition against completed names, refusing missing entries atomically.
     pub fn prepare(
         names: crate::registry_keys::Names,
-        mut definition: impl FnMut(&str) -> Result<BlockDefinition, String>,
+        definition: impl FnMut(&str) -> Result<BlockDefinition, String>,
     ) -> Result<Self, Vec<String>> {
         let definitions = names
-            .entries
-            .iter()
-            .map(|entry| definition(&entry.id))
+            .ids()
+            .map(definition)
             .collect::<Result<_, _>>()
             .map_err(|error| vec![error])?;
         Ok(Self { names, definitions })

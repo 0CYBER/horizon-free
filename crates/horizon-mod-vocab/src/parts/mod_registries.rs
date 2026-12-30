@@ -238,9 +238,8 @@ pub fn mod_registry_entries(registry: &str) -> Option<Vec<crate::Identifier>> {
     let table = installed()?;
     let names = table.mod_registries.get(registry)?;
     names
-        .entries
-        .iter()
-        .map(|entry| crate::Identifier::parse_namespaced(&entry.id))
+        .ids()
+        .map(crate::Identifier::parse_namespaced)
         .collect()
 }
 
@@ -250,7 +249,7 @@ pub fn mod_registry_contains(registry: &str, id: &str) -> Option<bool> {
         installed()?
             .mod_registries
             .get(registry)?
-            .slots
-            .contains_key(id),
+            .slot(id)
+            .is_some(),
     )
 }

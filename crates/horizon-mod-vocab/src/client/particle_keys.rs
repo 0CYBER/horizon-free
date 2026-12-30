@@ -61,7 +61,7 @@ pub fn resolve_particles<'a>(
 // hidden: generated metadata forwarders call this lookup at the owning load boundary.
 #[doc(hidden)]
 pub fn particle_key(id: &crate::Identifier) -> Option<ParticleKey> {
-    Some(ParticleKey(*resolved().get()?.names.identifiers.get(id)?))
+    resolved().get()?.names.identifier_slot(id).map(ParticleKey)
 }
 
 /// Map an engine vanilla provider index without a name lookup or allocation.
@@ -74,7 +74,7 @@ pub fn particle_vanilla_key(index: u32) -> Option<ParticleKey> {
 // hidden: the game's capture boundary reads already retained engine provider names.
 #[doc(hidden)]
 pub fn particle_named_key(name: &str) -> Option<ParticleKey> {
-    Some(ParticleKey(*resolved().get()?.names.slots.get(name)?))
+    resolved().get()?.names.slot(name).map(ParticleKey)
 }
 
 /// Read the already-resolved provider identity for a retained key.

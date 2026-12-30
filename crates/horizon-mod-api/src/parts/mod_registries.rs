@@ -230,7 +230,9 @@ impl PendingRegistries {
             if slot != batch.entries.len() {
                 return Err(format!(
                     "code registry {key} entry {} registered twice by {} and {}",
-                    entry.id, batch.names.entries[slot].mods[0], entry.owner
+                    entry.id,
+                    batch.names.requesters(slot)[0],
+                    entry.owner
                 ));
             }
             batch.bytes += entry.id.len() + entry.bytes.len() + 8;

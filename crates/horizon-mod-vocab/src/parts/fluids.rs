@@ -20,8 +20,8 @@ impl dyn Registrar + '_ {
     }
 }
 
-pub(crate) fn resolved_fluids() -> Lookup<OnceLock<horizon_mod_runtime::registry_keys::Names>> {
-    static EMPTY: OnceLock<horizon_mod_runtime::registry_keys::Names> = OnceLock::new();
+pub(crate) fn resolved_fluids() -> Lookup<OnceLock<horizon_mod_runtime::registry_keys::Fluids>> {
+    static EMPTY: OnceLock<horizon_mod_runtime::registry_keys::Fluids> = OnceLock::new();
     installed_field(&EMPTY, |installed| &installed.fluids)
 }
 

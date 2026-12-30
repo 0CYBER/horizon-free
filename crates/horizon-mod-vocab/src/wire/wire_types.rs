@@ -559,34 +559,34 @@ slot_keys!(u32; crate::GameEventKey, BlockEntityTypeKey, BlockKey, BoolGameRuleK
 // table. Tags and unresolved fluids are not registry-entry key families.
 slot_keys!(registries;
     BlockEntityTypeKey => as_block_entity_type_key, "block_entity_type", |id: &crate::Identifier| {
-        crate::parts::resolved_block_entity_types().get()?.identifiers.get(id).copied()
+        crate::parts::resolved_block_entity_types().get()?.identifier_slot(id)
     };
     BlockKey => as_block_key, "block", |id: &crate::Identifier| {
-        crate::content::registry_keys::resolved_block_keys().get()?.names.identifiers.get(id).copied()
+        crate::content::registry_keys::resolved_block_keys().get()?.names.identifier_slot(id)
     };
     BoolGameRuleKey => as_bool_game_rule_key, "game_rule", |id: &crate::Identifier| {
-        let slot = *crate::parts::requested_keys().game_rules.identifiers.get(id)?;
+        let slot = crate::parts::requested_keys().game_rules.identifier_slot(id)?;
         crate::parts::game_rule_bool_slot(BoolGameRuleKey(slot))?;
         Some(slot)
     };
     DimensionKey => as_dimension_key, "dimension", crate::content::registry_keys::existing_dimension_slot;
     EffectKey => as_effect_key, "mob_effect", |id: &crate::Identifier| {
-        crate::parts::resolved_effects().get()?.names.identifiers.get(id).copied()
+        crate::parts::resolved_effects().get()?.names.identifier_slot(id)
     };
     EnchantmentKey => as_enchantment_key, "enchantment", |id: &crate::Identifier| {
-        crate::content::registry_keys::ENCHANTMENTS.read().ok()?.as_ref()?.identifiers.get(id).copied()
+        crate::content::registry_keys::ENCHANTMENTS.read().ok()?.as_ref()?.identifier_slot(id)
     };
     EntityTypeKey => as_entity_type_key, "entity_type", |id: &crate::Identifier| {
-        crate::content::registry_keys::resolved_entity_types().get()?.identifiers.get(id).copied()
+        crate::content::registry_keys::resolved_entity_types().get()?.identifier_slot(id)
     };
     FluidKey => as_fluid_key, "fluid", |id: &crate::Identifier| {
-        crate::parts::resolved_fluids().get()?.identifiers.get(id).copied()
+        crate::parts::resolved_fluids().get()?.names().identifier_slot(id)
     };
     ItemKey => as_item_key, "item", |id: &crate::Identifier| {
-        crate::content::registry_keys::resolved_items().get()?.identifiers.get(id).copied()
+        crate::content::registry_keys::resolved_items().get()?.identifier_slot(id)
     };
     MenuKey => as_menu_key, "menu", |id: &crate::Identifier| {
-        crate::content::registry_keys::resolved_menus().read().ok()?.as_ref()?.identifiers.get(id).copied()
+        crate::content::registry_keys::resolved_menus().read().ok()?.as_ref()?.identifier_slot(id)
     };
     crate::client::particle_keys::ParticleKey => as_particle_key, "particle_type", |id: &crate::Identifier| {
         crate::client::particle_keys::particle_key(id).map(|key| key.0)
