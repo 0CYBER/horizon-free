@@ -102,7 +102,7 @@ void main() {{
 
 #[test]
 fn narrow_corners_match_the_full_records_on_gpu() {
-    use crate::mesher::{narrow, packed};
+    use crate::mesher::{TerrainVertex, narrow, packed};
 
     // Every start, winding, axis and side. Vary the UV selectors, shade
     // and light by corner. Two alpha-coded faces take the indirect path.
@@ -121,17 +121,50 @@ fn narrow_corners_match_the_full_records_on_gpu() {
             ]
         })
         .collect();
-    let vertices: Vec<_> = records
+    let mut vertices: Vec<_> = records
         .iter()
         .flat_map(|w| (0..4).map(move |c| packed::packed_vertex(w, c)))
         .collect();
+    // Boxes sharing materials in both halves of a slot, with different positions and
+    // all four light values. The last two also have per-corner shades.
+    let mut boxes = Vec::new();
+    for i in 0..4 {
+        for (c, [u, v]) in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
+            .into_iter()
+            .enumerate()
+        {
+            let color = if i < 2 {
+                0xFA1E_8073
+            } else {
+                0xFF00_0000 | ([200, 150, 90, 255][c] * 0x01_0101)
+            };
+            boxes.push(TerrainVertex::new(
+                [i as f32 + u, 3.51 + v, 2.0 + u],
+                [u, v],
+                0x8134,
+                color,
+                [0x00F0, 0x40FC, 0xF000, 0xA4A4][c],
+            ));
+        }
+    }
+    records.extend(packed::layout(&boxes, &[packed::WHITE; 4]));
+    vertices.extend(boxes);
     assert!(narrow::narrow(&mut records, vertices.len() / 4, &[]));
     let source = super::super::terrain_shader()
+        + include_str!("../flat/shadow_cull.wgsl")
         + "
 @group(0) @binding(29) var<storage, read_write> decoded: array<u32>;
 @compute @workgroup_size(8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let v = section_corner(NARROW_BASE + id.x).c;
+    let vertex = NARROW_BASE + id.x;
+    let corner = id.x & 3u;
+    let v = section_corner(vertex).c;
+    let q = slot_corner(vertex_record(vertex), corner).c;
+    let shadow = shadow_corner(shadow_record(vertex), corner);
+    // Leave the output zero if the camera, whole-quad and shadow readers disagree.
+    if any(v.p != q.p) || any(v.r != q.r) || any(bitcast<vec3<u32>>(shadow) != v.p) {
+        return;
+    }
     let j = 6u * id.x;
     decoded[j] = v.p.x;
     decoded[j + 1u] = v.p.y;

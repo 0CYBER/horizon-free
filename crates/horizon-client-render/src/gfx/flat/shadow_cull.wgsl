@@ -38,7 +38,7 @@ fn shadow_record(v: u32) -> Record {
     let r = (v - NARROW_BASE) >> 2u;
     let w = arena_three(3u * r);
     if (w.z & 0x80000000u) != 0u {
-        return slot_record((r >> 1u) + w.x);
+        return narrow_indirect(w, r >> 1u);
     }
     return Record(vec3(0u), vec3(0u, 0u, (w.z & 0x3ffffu) << 12u), 0u);
 }

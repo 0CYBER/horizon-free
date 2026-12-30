@@ -751,12 +751,23 @@ fn narrow_palette(w: vec3<u32>, slot: u32) -> vec4<u32> {
     return vec4(material.x, select(grays.x, grays.y, (gray_at & 1u) != 0u),
         material.y, material.z);
 }
+// With FULL in its first word the narrow record holds the box's flags, sides and
+// four lights. Only the material needs fetching, two pairs of words.
+fn narrow_indirect(w: vec3<u32>, slot: u32) -> Record {
+    if (w.x & 0x80000000u) == 0u {
+        return slot_record(slot + w.x);
+    }
+    let at = 3u * slot + ((w.z >> 16u) & 0x7fffu);
+    let a = arena_page[at];
+    let b = arena_page[at + 1u];
+    return Record(vec3(a, b.x), vec3(b.y | (w.z << 16u), w.y, w.x), slot);
+}
 // `narrow::wide_record`: the page's `r`th 12-byte record.
 fn narrow_record(r: u32) -> Record {
     let w = arena_three(3u * r);
     let slot = r >> 1u;
     if (w.z & 0x80000000u) != 0u {
-        return slot_record(slot + w.x);
+        return narrow_indirect(w, slot);
     }
     let palette = narrow_palette(w, slot);
     let hi = vec3(
@@ -852,8 +863,7 @@ fn narrow_corner(w: vec3<u32>, slot: u32, corner: u32) -> ArenaCorner {
         vec3(face_uv(palette.z, corner), palette.w | (face_light(light) << 16u), color),
         false, vec3(0.0));
 }
-fn slot_corner(slot: u32, corner: u32) -> SectionCorner {
-    let q = slot_record(slot);
+fn slot_corner(q: Record, corner: u32) -> SectionCorner {
     // `packed::FULL`: a box quad, or the quad's four vertices.
     if (q.hi.z & 0x80000000u) != 0u {
         return SectionCorner(full_corner(q.slot, q.lo, q.hi, corner), q.slot, true);
@@ -896,11 +906,11 @@ fn section_corner(vertex: u32) -> SectionCorner {
         let w = arena_three(3u * r);
         let slot = r >> 1u;
         if (w.z & 0x80000000u) != 0u {
-            return slot_corner(slot + w.x, corner);
+            return slot_corner(narrow_indirect(w, slot), corner);
         }
         return SectionCorner(narrow_corner(w, slot, corner), slot, true);
     }
-    return slot_corner((vertex - PACKED_BASE) >> 2u, corner);
+    return slot_corner(slot_record((vertex - PACKED_BASE) >> 2u), corner);
 }
 // The colour as the vertex fetch converts a Unorm8x4 attribute, bit for bit (Apple's M1:
 // times 1/255; `unpack4x8unorm` and the correctly rounded c / 255 each differ from it for
