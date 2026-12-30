@@ -148,9 +148,7 @@ impl StartupMenu {
         additional_data: Arc<[Arc<horizon_client::datapack::DataPack>]>,
         splashes: &str,
     ) {
-        horizon_client::ui::load_metadata(
-            &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-        );
+        horizon_client::ui::load_metadata(&source);
         self.source = Some(source);
         horizon_client::lang::set(self.load_language(&settings.language));
         self.root = root;
@@ -2008,6 +2006,76 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Serializes tests that write the process-wide `SCALING` table through
+    /// `set_root` (directly, or via `Loading::set_ui`): holding it across the
+    /// whole test, not just the `set_root` call, keeps a parallel writer from
+    /// replacing the metadata before the assertions run.
+    static METADATA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// `set_root` installs the nine-slice metadata from the resolved source,
+    /// not from the prepared directory alone: a pack's override wins over
+    /// vanilla's (Faithful's tooltip/frame border 12, vanilla's 10) and a
+    /// base-only sprite keeps its own metadata.
+    #[test]
+    fn set_root_loads_nine_slice_metadata_from_the_resolved_source() {
+        let _metadata = METADATA_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!(
+            "horizon-startup-menu-metadata-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let vanilla = root.join("vanilla");
+        let pack = root.join("pack");
+        let write_mcmeta = |dir: &std::path::Path, rel: &str, body: &str| {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        };
+        write_mcmeta(
+            &vanilla,
+            "assets/minecraft/textures/gui/sprites/tooltip/frame.png.mcmeta",
+            r#"{"gui":{"scaling":{"type":"nine_slice","width":100,"height":100,"border":10,"stretch_inner":true}}}"#,
+        );
+        write_mcmeta(
+            &vanilla,
+            "assets/minecraft/textures/gui/sprites/widget/button.png.mcmeta",
+            r#"{"gui":{"scaling":{"type":"nine_slice","width":20,"height":12,"border":3}}}"#,
+        );
+        write_mcmeta(
+            &pack,
+            "assets/minecraft/textures/gui/sprites/tooltip/frame.png.mcmeta",
+            r#"{"gui":{"scaling":{"type":"nine_slice","width":100,"height":100,"border":12,"stretch_inner":true}}}"#,
+        );
+        let pack_obj = horizon_client::packs::Pack::mod_layer(
+            "file/Pack".into(),
+            horizon_client::packs::Source::Dir(pack.clone()),
+        );
+        let source = horizon_client::packs::resources(
+            horizon_assets::resource_source::ResourceSource::directory(vanilla.clone()),
+            &[pack_obj],
+        )
+        .unwrap();
+        let mut menu = StartupMenu::default();
+        menu.set_root(
+            vanilla.clone(),
+            source,
+            &Settings::default(),
+            Arc::from([]),
+            "",
+        );
+        assert_eq!(
+            horizon_client::ui::installed_nine_slice("gui/sprites/tooltip/frame"),
+            Some((100, 100, [12; 4], true)),
+            "the pack's frame metadata wins over vanilla's"
+        );
+        assert_eq!(
+            horizon_client::ui::installed_nine_slice("gui/sprites/widget/button"),
+            Some((20, 12, [3; 4], false)),
+            "a base-only sprite keeps its metadata"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     fn loading(receiver: Receiver<LoaderMsg>) -> Loading {
         Loading {
             window: None,
@@ -2338,6 +2406,9 @@ mod tests {
 
     #[test]
     fn menu_is_usable_while_the_core_worker_is_blocked() {
+        // `set_ui` below installs metadata through `set_root`; keep the
+        // process-wide `SCALING` table stable while this test runs.
+        let _metadata = METADATA_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let root = std::env::temp_dir().join("horizon-startup-menu-no-world-resources");
         let (sender, receiver) = std::sync::mpsc::channel();
         let (release, wait) = std::sync::mpsc::channel();
