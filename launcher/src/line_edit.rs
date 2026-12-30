@@ -460,10 +460,15 @@ impl LineEdit {
     }
 }
 
-/// What a paste puts in a one-line field: the clipboard's first line, spaces at its ends kept
-/// (` --world Test` after an argument is a new argument).
+/// What a paste puts in a one-line field: the clipboard's first line with text on it, spaces at its
+/// ends kept (` --world Test` after an argument is a new argument). Text copied with the line break
+/// in front of it is still pasted.
 fn pasted(clipboard: &str) -> &str {
-    clipboard.lines().next().unwrap_or_default()
+    clipboard
+        .lines()
+        .find(|line| line.chars().any(|c| !c.is_whitespace() && !c.is_control()))
+        .or_else(|| clipboard.lines().next())
+        .unwrap_or_default()
 }
 
 /// Windows reports AltGr as Ctrl plus Alt: the system presses a left Control in front of the
@@ -883,6 +888,22 @@ mod tests {
         assert_eq!(e.text(), "--name Steve");
         e.key("left", None, false, true);
         assert_eq!(e.key("c", None, true, false), Key::Copy("e".into()));
+    }
+
+    /// Text copied with the line break in front of it is pasted, not dropped.
+    #[test]
+    fn a_paste_is_the_first_line_with_text() {
+        assert_eq!(pasted("one\ntwo"), "one");
+        assert_eq!(pasted("\nhttps://example.org\n"), "https://example.org");
+        assert_eq!(pasted("\r\n  \r\n --world Test\r\n"), " --world Test");
+        // A field drops control characters: a line of them alone would paste nothing.
+        assert_eq!(
+            pasted("\n\u{7}\nhttps://example.org"),
+            "https://example.org"
+        );
+        assert_eq!(pasted("  "), "  ");
+        assert_eq!(pasted("\n\n"), "");
+        assert_eq!(pasted(""), "");
     }
 
     #[test]
