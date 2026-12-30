@@ -31,6 +31,7 @@ fn item(id: u32, at: Vec3) -> ItemEntity {
             extra: None,
         },
         health: 5,
+        destroyed: false,
         fire_ticks: 0,
         position: at,
         previous: at,

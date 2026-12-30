@@ -1151,6 +1151,7 @@ mod tests {
                 target: None,
                 stack: horizon_client::items::ItemStack::new("minecraft:diamond", 1),
                 health: 5,
+                destroyed: false,
                 fire_ticks: 0,
                 position: crate::game::Vec3::new(2.0, 64.0, 2.0),
                 previous: crate::game::Vec3::new(2.0, 64.0, 2.0),

@@ -494,6 +494,7 @@ mod tests {
             no_gravity: false,
             id: 1,
             health: 5,
+            destroyed: false,
             fire_ticks: 0,
             stack: crate::items::ItemStack {
                 stack_id: horizon_core::provenance::StackId::NONE,

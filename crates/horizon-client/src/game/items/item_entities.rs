@@ -632,8 +632,8 @@ impl Game<'_> {
             for splash in entered {
                 self.dropped_item_splash(item, splash);
             }
-            if discarded && item.health <= 0 {
-                // Step damage destroyed the moving item before its inside walk.
+            if discarded && item.destroyed {
+                // A mod block destroyed the moving item: its step or its inside walk.
                 may_remove = true;
                 removed[i] = true;
                 if provenance && !fake_item {
@@ -666,7 +666,7 @@ impl Game<'_> {
                 })
             };
             self.post_item_hits(merging, burning.events, start);
-            if item.health <= 0 {
+            if item.destroyed {
                 may_remove = true;
                 removed[i] = true;
                 if provenance && !fake_item {
@@ -2119,5 +2119,32 @@ mod pickup_area_tests {
         assert!(!game.pickup_area(&player).contains(beside));
         game.riding = Some(horse);
         assert!(game.pickup_area(&player).contains(beside));
+    }
+}
+
+#[cfg(test)]
+mod saved_health_tests {
+    use horizon_client::items::ItemStack;
+
+    /// `ItemEntity.tick` discards nothing over a loaded `Health` of 0; a burn does.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dropped_item_saved_without_health_stays_until_burnt() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.world = horizon_client::world::World::new(game.res.facts().air, 1);
+            let column = std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0));
+            game.world.chunks.insert((0, 0), column);
+            let book = ItemStack::new("minecraft:written_book", 1);
+            game.spawn_item(book, [8.5, 64.0, 8.5], [0.0; 3], 10);
+            game.dropped[0].health = 0;
+            game.ticked_entities_through = game.next_entity;
+            for _ in 0..3 {
+                game.tick_items();
+            }
+            assert_eq!(game.dropped.len(), 1);
+            game.dropped[0].fire_ticks = 20;
+            game.tick_items();
+            assert!(game.dropped.is_empty());
+        });
     }
 }

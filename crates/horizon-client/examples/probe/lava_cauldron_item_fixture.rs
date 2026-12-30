@@ -67,6 +67,7 @@ pub fn main() -> horizon_client::Result<()> {
             join: Default::default(),
             section_order: 0,
             health: 5,
+            destroyed: false,
             fire_ticks: 0,
             id: 1,
             stack: horizon_client::item_data::parse_stack(f[1])?.ok_or("empty fixture stack")?,

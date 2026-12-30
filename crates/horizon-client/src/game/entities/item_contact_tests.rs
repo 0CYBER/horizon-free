@@ -129,6 +129,21 @@ fn the_active_stack_survives_a_partial_contact_and_consumption_removes_the_entit
                 game.tick_items();
                 assert!(game.dropped.is_empty(), "consumed stack of {count}");
             }
+            // Consumed by either reply, a bundle loaded with `Health` 0 spills nothing.
+            let bundle = horizon_client::item_data::parse_stack(
+                r#"{id:"minecraft:bundle",count:1,components:{"minecraft:bundle_contents":[
+                    {id:"minecraft:stone",count:3},{id:"minecraft:diamond",count:1}]}}"#,
+            )
+            .unwrap()
+            .unwrap();
+            for count in [1, 2] {
+                spawn(game, count);
+                game.dropped[0].stack = bundle.clone();
+                game.dropped[0].stack.count = count;
+                game.dropped[0].health = 0;
+                game.tick_items();
+                assert!(game.dropped.is_empty(), "consumed bundle, count {count}");
+            }
         });
     });
 }

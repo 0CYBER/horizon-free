@@ -47,6 +47,7 @@ fn make_item(id: u32, kind: &str, count: u32, at: Vec3, age: i32, pickup_delay: 
         target: None,
         stack: ItemStack::new(kind, count),
         health: 5,
+        destroyed: false,
         fire_ticks: 0,
         position: at,
         previous: at,

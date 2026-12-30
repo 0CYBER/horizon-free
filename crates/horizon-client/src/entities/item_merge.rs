@@ -460,6 +460,7 @@ mod tests {
                 extra: None,
             },
             health: 5,
+            destroyed: false,
             fire_ticks: 0,
             position: at,
             previous: at,

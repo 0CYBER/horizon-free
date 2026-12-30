@@ -305,6 +305,9 @@ pub struct ItemEntity {
     /// before joining the level.
     pub section_order: u64,
     pub health: i32,
+    /// A hit emptied the health, so `ItemEntity.hurtServer` discarded the item.
+    /// One loaded with a `Health` of 0 is alive until then.
+    pub destroyed: bool,
     pub fire_ticks: i32,
     pub id: u32,
     pub stack: ItemStack,
@@ -717,6 +720,12 @@ impl ItemEntity {
             Aabb::new_ordered(min, max)
         }
     }
+    /// `ItemEntity.hurtServer`'s subtraction, in float and then truncated. What a
+    /// destroyed item held stays in it until `hurt(0)` takes it out.
+    pub fn take_damage(&mut self, amount: f32) {
+        self.health = (self.health as f32 - amount) as i32;
+        self.destroyed = self.health <= 0;
+    }
     /// `ItemEntity.hurtServer`'s health: `amount` off the health, and an item
     /// whose health reaches 0 is destroyed at once (`ItemStack.onDestroyed`,
     /// then `discard`), so what it held leaves it here. None while the item
@@ -726,6 +735,7 @@ impl ItemEntity {
         if self.health > 0 {
             return None;
         }
+        self.destroyed = true;
         // `ItemStack.onDestroyed` runs the item's own arm, and the component
         // the stack holds is the dispatch: a bundle's (`BundleItem.onDestroyed`)
         // `bundle_contents` and a container item's (`BlockItem.onDestroyed`)
@@ -3742,6 +3752,7 @@ fn dropped_item(at: Vec3, stack: ItemStack) -> ItemEntity {
         target: None,
         stack,
         health: 5,
+        destroyed: false,
         fire_ticks: 0,
         position: at,
         previous: at,
@@ -3764,6 +3775,33 @@ fn dropped_item(at: Vec3, stack: ItemStack) -> ItemEntity {
 #[cfg(test)]
 mod fire_environment_tests {
     use super::*;
+    /// `ItemEntity.tick` never reads `health`: an item saved with `Health` 0 stays until
+    /// `hurtServer` hits it, and that hit discards it.
+    #[test]
+    fn an_item_saved_without_health_lives_until_something_hurts_it() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, render, facts) = (&v.assets, &v.render, &v.facts);
+        let mut world = World::test_scene(assets, render, 3).unwrap();
+        let mut item = dropped_item(
+            Vec3::new(20.5, 4.0, 20.5),
+            ItemStack::new("minecraft:written_book", 1),
+        );
+        item.health = 0;
+        let can_hurt = |_: &ItemStack, _: &str| true;
+        assert!(item.environment_tick(&world, facts, &can_hurt, false).alive);
+        world
+            .set(
+                20,
+                4,
+                20,
+                assets.registry.default_state("minecraft:fire").unwrap(),
+            )
+            .unwrap();
+        assert!(!item.environment_tick(&world, facts, &can_hurt, false).alive);
+    }
+
     #[test]
     #[ignore = "daily"]
     fn ordinary_items_burn_but_native_netherite_resists_lava() {

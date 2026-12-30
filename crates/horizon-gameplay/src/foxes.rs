@@ -66,7 +66,7 @@ pub fn tick_foxes<L: FoxLevel + ?Sized>(l: &mut L) {
         let at = if p.item_areas.may_meet(p.dropped, p.next_entity, area) {
             p.dropped
                 .iter()
-                .find(|e| e.pickup_delay == 0 && e.health > 0 && area.intersects(e.bounds()))
+                .find(|e| e.pickup_delay == 0 && !e.destroyed && area.intersects(e.bounds()))
                 .map(|e| [e.position.x, e.position.y, e.position.z])
         } else {
             None
@@ -124,7 +124,7 @@ pub fn tick_dolphins<L: MobLevel + ?Sized>(l: &mut L) {
                 .iter()
                 .find(|e| {
                     e.pickup_delay == 0
-                        && e.health > 0
+                        && !e.destroyed
                         && area.intersects(e.bounds())
                         && facts
                             .get(world.block(

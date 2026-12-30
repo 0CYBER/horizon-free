@@ -78,6 +78,7 @@ mod tests {
             join: Default::default(),
             section_order: 0,
             health: 5,
+            destroyed: false,
             fire_ticks: 0,
             id: 8,
             stack: horizon_client::items::ItemStack {

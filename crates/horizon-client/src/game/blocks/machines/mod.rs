@@ -3539,6 +3539,7 @@ mod item_column_tests {
             section_order: 0,
             no_gravity: false,
             health: 5,
+            destroyed: false,
             fire_ticks: 0,
             id,
             stack: ItemStack::new("minecraft:stone", 1),

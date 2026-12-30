@@ -965,6 +965,7 @@ fn every_simulated_entity_family_takes_a_listeners_size() {
                 join: Default::default(),
                 section_order: 0,
                 health: 5,
+                destroyed: false,
                 fire_ticks: 0,
                 id: item_id,
                 stack: ItemStack::new("minecraft:stone", 1),

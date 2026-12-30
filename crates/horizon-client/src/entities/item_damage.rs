@@ -18,7 +18,7 @@ impl ItemHits {
     /// `!Entity.isAlive()` and `InsideBlockEffectApplier.applyAndClear` skips
     /// the effects still queued.
     pub fn hit(&mut self, item: &mut ItemEntity, amount: i32) {
-        if item.health <= 0 {
+        if item.destroyed {
             return;
         }
         self.spilled.extend(item.hurt(amount).unwrap_or_default());
