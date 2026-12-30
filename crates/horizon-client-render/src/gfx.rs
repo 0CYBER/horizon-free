@@ -5997,7 +5997,8 @@ impl Renderer {
         crate::mesher::meshlet::pack_meshlets(mesh_terrain.is_some());
         let depth = Self::depth(&device, &config);
         let uploads = upload::Uploads::new(&device);
-        let section_uploads = upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK);
+        let section_uploads =
+            upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK).with_spares();
         drop(pipelines_step);
         reuse.finish(generation);
         if previous.is_some() {

@@ -68,6 +68,9 @@ pub struct Uploads {
     receiver: Mutex<mpsc::Receiver<Chunk>>,
     epoch: u64,
     last_finish_at: Instant,
+    /// Whether busy frames have their next buffers made on a thread (`make_ahead`).
+    ahead: bool,
+    making: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Uploads {
@@ -91,7 +94,51 @@ impl Uploads {
             receiver: Mutex::new(receiver),
             epoch: 0,
             last_finish_at: Instant::now(),
+            ahead: false,
+            making: None,
         }
+    }
+    /// Has a frame that used up half a buffer leave spare ones for the next: the driver can
+    /// take 9 ms for a new one, which the upload that needed it waited for (#31530).
+    pub fn with_spares(mut self) -> Self {
+        self.ahead = super::arena::makes_buffers_ahead(&self.device);
+        self
+    }
+    fn new_chunk(device: &wgpu::Device, size: u64, epoch: u64, at: Instant) -> Chunk {
+        Chunk {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Horizon staging upload buffer"),
+                size,
+                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::MAP_WRITE,
+                mapped_at_creation: true,
+            }),
+            offset: 0,
+            last_used_epoch: epoch,
+            last_used_at: at,
+        }
+    }
+    /// One more regular buffer, made on a thread, while fewer than the kept ones are free.
+    /// It arrives as a buffer the GPU is done with does; one for a closed world is dropped.
+    fn make_ahead(&mut self) {
+        let free = (self.free_chunks.iter()).filter(|c| c.buffer.size() <= self.chunk);
+        if free.count() >= MAX_IDLE_REGULAR_CHUNKS
+            || self.making.as_ref().is_some_and(|t| !t.is_finished())
+        {
+            return;
+        }
+        let (device, sender) = (self.device.clone(), self.sender.clone());
+        let (size, epoch, at) = (self.chunk, self.epoch, self.last_finish_at);
+        self.making = std::thread::Builder::new()
+            .name("staging-buffer".into())
+            .spawn(move || {
+                // Without memory for a spare one, the upload that needs it finds out.
+                let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+                let chunk = Self::new_chunk(&device, size, epoch, at);
+                if pollster::block_on(scope.pop()).is_none() {
+                    let _ = sender.send(chunk);
+                }
+            })
+            .ok();
     }
     /// Power-of-two capacity for an oversized write, or `self.chunk` for regular writes.
     /// Rounding oversized buffers prevents #2826 (one permanent buffer per frame while a
@@ -149,17 +196,7 @@ impl Uploads {
                 self.free_chunks.swap_remove(i)
             } else {
                 let capacity = self.bucket_size(size);
-                Chunk {
-                    buffer: self.device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("Horizon staging upload buffer"),
-                        size: capacity,
-                        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::MAP_WRITE,
-                        mapped_at_creation: true,
-                    }),
-                    offset: 0,
-                    last_used_epoch: self.epoch,
-                    last_used_at: self.last_finish_at,
-                }
+                Self::new_chunk(&self.device, capacity, self.epoch, self.last_finish_at)
             };
             self.active_chunks.push(chunk);
             self.active_chunks.len() - 1
@@ -316,6 +353,7 @@ impl Uploads {
     pub fn finish(&mut self, encoder: &wgpu::CommandEncoder) {
         let now = Instant::now();
         self.last_finish_at = now;
+        let written: u64 = self.active_chunks.iter().map(|c| c.offset).sum();
         for mut chunk in self.active_chunks.drain(..) {
             chunk.last_used_epoch = self.epoch;
             chunk.last_used_at = now;
@@ -333,6 +371,9 @@ impl Uploads {
         self.epoch = self.epoch.saturating_add(1);
         self.receive_chunks();
         self.trim_idle(now);
+        if self.ahead && written >= self.chunk / 2 {
+            self.make_ahead();
+        }
     }
 
     /// A world was closed (`Renderer::release_world_memory`): every staging buffer goes,
@@ -642,6 +683,48 @@ mod tests {
         // Finishing an empty frame takes back every recalled buffer.
         uploads.finish(&device.create_command_encoder(&Default::default()));
         uploads.active_chunks.len() + uploads.free_chunks.len()
+    }
+
+    /// A frame that writes much has a spare buffer made for the next one; a quiet frame, and a
+    /// pool that has its spares, make none.
+    #[test]
+    fn busy_frames_have_a_spare_buffer_made() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let chunk = wgpu::MAP_ALIGNMENT * 64;
+        let mut uploads = Uploads::with_chunk(&device, chunk).with_spares();
+        if !uploads.ahead {
+            eprintln!("no buffers made ahead here: skipped");
+            return;
+        }
+        let target = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: chunk,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut frame = |bytes: u64| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            uploads.buffer(&mut encoder, &target, 0, &vec![1; bytes as usize]);
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let made = uploads.making.take();
+            let asked = made.is_some();
+            if let Some(thread) = made {
+                thread.join().unwrap();
+            }
+            uploads.receive_chunks();
+            (asked, uploads.free_chunks.len())
+        };
+        assert_eq!(frame(chunk / 4), (false, 1));
+        // Its own buffer comes back beside the new one.
+        assert_eq!(frame(chunk / 2), (true, 2));
+        assert_eq!(frame(chunk / 2), (true, 3));
+        assert_eq!(frame(chunk / 2), (false, 3));
     }
 
     #[test]

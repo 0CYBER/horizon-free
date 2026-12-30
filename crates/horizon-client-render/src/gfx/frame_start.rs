@@ -57,6 +57,7 @@ impl Renderer {
         }
         let released = self.arena.trim();
         self.graveyard.add(released);
+        self.grow_arenas_ahead();
         let left = self.compact_arena();
         if let Some(arena) = &mut self.translucent_arena {
             self.graveyard.add(arena.trim());
