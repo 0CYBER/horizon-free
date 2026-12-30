@@ -1,9 +1,15 @@
 # Horizon launcher
 
-A small desktop app that installs Horizon builds, prepares them from your own copy of
-Minecraft, and starts the client or a dedicated server. Built with [GPUI Fast](https://github.com/longbridge/gpui-fast),
-a fork of Zed's UI framework [GPUI](https://www.gpui.rs) that draws unchanged views from the last frame;
-it has its own Cargo workspace and is not part of the game's builds.
+A desktop app and CLI that installs Horizon builds, prepares resources from your own copy of
+Minecraft: Java Edition (currently 26.4.1; older Horizon builds use the version pinned in each
+build's `research-lock.json`), manages instances and mods, and starts the client or a dedicated
+server. Built with [GPUI Fast](https://github.com/longbridge/gpui-fast), a fork of Zed's UI
+framework [GPUI](https://www.gpui.rs) that reuses unchanged views across frames; it lives in its
+own Cargo workspace and is built independently from the game.
+
+For the full CLI and MCP reference, see [docs/launcher-commands.md](../docs/launcher-commands.md).
+For mod discovery and installation, see [docs/mod-browser.md](../docs/mod-browser.md) and
+[docs/mods.md](../docs/mods.md).
 
 ![Play](docs/play.png)
 

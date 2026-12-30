@@ -14,13 +14,14 @@ Its API reference comes from this repository's `docs/api/`.
 - **Bugs** belong in [GitHub issues](https://github.com/horizon-rust/horizon/issues). Include the steps to
   reproduce, what you expected, what happened, your Horizon version and your operating system.
 - **Missing mod API hooks or calls** go in a GitHub issue titled `mod API: ...`. Name the call or hook and
-  explain what your mod does with it.
+  explain what your mod does with it. See the [Modding Roadmap](docs/design/mod-api/roadmap.md) and
+  [where the mod API is going](docs/design/mod-api/direction.md) first.
 - **Other ideas** go in #suggestions on [Discord](https://discord.gg/playhorizon) or in an issue labelled
   `suggestion`.
 
 **Mod-related pull requests are opened here, like every other.** That covers the mod API, native hooks and events
 for mods, native mods, content mods (`.hmod`), mixins, wasm mods, `cargo horizon-mod`, `horizon-mods`, mod builds and
-the registry, and their docs ([mods](docs/mods.md), [native mods](docs/native-mods.md)).
+the registry, and their docs ([mods](docs/mods.md), [Modding Roadmap](docs/design/mod-api/roadmap.md), [native mods](docs/native-mods.md)).
 
 ## Build it
 

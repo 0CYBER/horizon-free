@@ -1,7 +1,7 @@
 # Modding Horizon
 
-<p class="lede">Horizon is Minecraft: Java Edition 26.4.1 written in Rust. This book shows you how to make mods
-for it: new blocks and items from data files, and Rust code that hooks into the game.</p>
+<p class="lede">Horizon is Minecraft: Java Edition 26.4.1 rewritten in Rust. This book shows you how to build mods
+for it — from data-only blocks and items to Rust code that hooks directly into the game.</p>
 
 ![A Horizon mod is one .hmod package. Its horizon-mod.toml manifest, assets/ and data/ are read by every
 game. A content mod stops there; a code mod adds a Rust crate, built either natively by the launcher or to
@@ -9,51 +9,52 @@ mod.wasm for the game's sandbox.](images/mod-kinds.svg)
 
 ## Three kinds of mod, one package
 
-Every Horizon mod ships as one `.hmod` file: a zip holding a `horizon-mod.toml` manifest, the mod's
-`assets/` and `data/` folders, and, for a code mod, its Rust source or compiled `mod.wasm`.
+Every Horizon mod ships as a single `.hmod` archive containing a `horizon-mod.toml` manifest, `assets/` and
+`data/` folders, and, for code mods, either a Rust crate or a compiled `mod.wasm` binary.
 
 | Kind | What it holds | How it runs |
 | --- | --- | --- |
-| **Content mod** | `assets/` and `data/`: blocks, items, recipes, loot, tags, models, textures, world generation | The game reads it at start-up. No code. |
-| **Native mod** | A Rust crate using the mod API, beside its content | The launcher compiles it on the player's machine against the exact game build it runs with. Full speed, full trust. |
-| **WebAssembly mod** | `mod.wasm`, built from the same Rust source | The game runs it in a sandbox with limits on time and memory. No compiler on the player's machine. |
+| **Content mod** | `assets/` and `data/`: blocks, items, recipes, loot, tags, models, textures, world generation | The game reads it at start-up. No code or compiler required. |
+| **Native mod** | A Rust crate using `horizon-mod-api`, beside its content | The launcher compiles it on your machine against the exact game build. Full speed, full trust. |
+| **WebAssembly mod** | `mod.wasm`, compiled from the same Rust source | The game runs it in a sandbox with time and memory limits. No compiler needed on the player's machine. |
 
-Native and WebAssembly mods are written against the same API, `mod_api` (the `horizon-mod-api` crate),
-with the same core hooks, Parts, attachments and `[dependencies]`. A Wasm mod runs in the game's sandbox,
-not in a browser page, and receives only the host capabilities the game grants. Unlike a native mod, it
-does not have [system clipboard access](how-to/client/camera-and-collision-reads.md).
+Native and WebAssembly mods target the same API, `mod_api` (the `horizon-mod-api` crate), sharing core hooks,
+Parts, capabilities, attachments, and `[dependencies]`. A WebAssembly mod runs in the game's sandbox (not a
+browser) and receives only the host capabilities the game grants; unlike a native mod, it does not have
+[system clipboard access](how-to/client/camera-and-collision-reads.md).
 
 ## Where to start
 
 <div class="cards">
 
 [**Install and play with mods**](start/installing.md)
-Where mods go, how to turn them on, and what the Mods screen shows.
+Where mods live, how to enable them, and what the Mods screen shows.
 
 [**Make a content mod**](start/first-content-mod.md)
-A new block with its item, model, recipe and loot, in a few files.
+Add a new block with its item, model, recipe, and loot in a few files.
 
 [**Make a native mod**](start/first-mod.md)
-A Rust mod that answers a hook, built and run by the launcher.
+Write a Rust mod that answers a hook, built and launched by the Horizon launcher.
 
 [**Make a WebAssembly mod**](start/first-wasm-mod.md)
-The same Rust, built to `mod.wasm` and run in the game's sandbox.
+Compile the same Rust source to `mod.wasm` and run it inside the game's sandbox.
 
 [**Follow the guided lessons**](tutorials/index.md)
-Fourteen lessons that take you from nothing to a published mod, one small step at a time.
+Fourteen step-by-step lessons that take you from setup to a published mod.
 
 </div>
 
 ## How this book is organised
 
-- **Getting started** walks you from nothing to a running mod.
-- **Tutorials** expands the walk into fourteen guided lessons, from your first block to publishing.
-- **Concepts** explains how the pieces fit: hooks and the `Host`, Parts, capabilities, attachments,
-  transactions, and the routes a mod has into the game's own code.
-- **How-to** pages each solve one task, grouped by what you are changing.
-- **Reference** lists the manifest, the package and registry formats, and links the
-  [API reference](reference/api.md), which documents every hook, event and `Host` method.
+- **Getting started** takes you from a fresh setup to a working mod.
+- **Tutorials** walks through fourteen guided lessons, from your first block to publishing.
+- **Concepts** explains how the system fits together: hooks and the `Host`, Parts, capabilities, attachments,
+  transactions, and the native routes into engine code.
+- **How-to** guides solve one concrete task each, grouped by the part of the game you are changing.
+- **Reference** documents the manifest, package, and registry formats, and links the
+  [API reference](reference/api.md) covering every hook, event, and `Host` method.
 
-An example mod lives at <https://github.com/arismoko/horizon-machine-sample>.
-A coding agent can start from [`llms.txt`](llms.txt). To port a Java mod, give it the
+Start from the official mod template at <https://github.com/horizon-rust/horizon-mod-template>, or inspect a
+complete machine example at <https://github.com/arismoko/horizon-machine-sample>.
+Coding agents can start from [`llms.txt`](llms.txt); to port a Java mod, use the
 [porting skill](https://github.com/horizon-rust/horizon/tree/main/.claude/skills/port-mod-to-horizon).

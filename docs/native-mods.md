@@ -1,6 +1,6 @@
-# Native mods
+# Native mods (contract & SDK notes)
 
-Native mod docs live in the modding book: [native mods](modding/src/how-to/native-mods.md), [trait mods, Parts and attachments](modding/src/concepts/parts.md) and the [hook notes](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks).
+For mod authors, start with the modding book: [native mods](modding/src/how-to/native-mods.md), [trait mods, Parts and attachments](modding/src/concepts/parts.md), the [Modding Roadmap](design/mod-api/roadmap.md), and [where the mod API is going](design/mod-api/direction.md). This page holds internal runtime contract notes, prebuilt SDK layout details, and catalog conventions ([hook definitions](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks)) for contributors.
 
 ## Living death version 2
 
