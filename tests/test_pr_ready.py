@@ -117,6 +117,24 @@ class GitChangedPathsTests(unittest.TestCase):
             after = pr_ready.revision_state()
         self.assertNotEqual(before, after)
 
+    def test_branch_size_counts_link_text_before_and_after_staging(self):
+        self.git("config", "core.symlinks", "true")
+        self.write("source.rs", "#[cfg(test)]\nmod tests {\n}\n")
+        self.commit()
+        try:
+            (self.root / "alias.rs").symlink_to("source.rs")
+            # A Unicode line separator is part of the name, not an LF in Git's diff.
+            (self.root / "dangling").symlink_to("missing\u2028target")
+        except OSError as error:
+            self.skipTest(f"cannot create symlinks: {error}")
+        changed = {"alias.rs", "dangling"}
+        for staged in (False, True):
+            if staged:
+                self.git("add", "alias.rs", "dangling")
+            with self.subTest(staged=staged):
+                self.assertEqual(pr_ready.line_counts("HEAD", changed), {"alias.rs": (1, 0), "dangling": (1, 0)})
+                self.assertEqual(pr_ready.skipped_in_branch("HEAD", changed), (0, 0))
+
     def test_self_check_header_identifies_commit_and_dirty_state(self):
         self.write("tracked.txt", "base\n")
         self.write(".gitignore", "ignored-output/\n")
