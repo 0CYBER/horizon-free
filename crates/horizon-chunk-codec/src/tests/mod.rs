@@ -64,7 +64,7 @@ fn load_biomes(other: &str) -> Biomes {
     Biomes::load_for_server(&ResourceRoot::directory(dir.path().to_path_buf())).unwrap()
 }
 
-fn context() -> BackendContext<'static> {
+pub(super) fn context() -> BackendContext<'static> {
     static REGISTRY: OnceLock<Assets> = OnceLock::new();
     static BIOMES: OnceLock<Biomes> = OnceLock::new();
     static TABLES: OnceLock<SaveTables> = OnceLock::new();

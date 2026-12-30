@@ -23,7 +23,7 @@ use horizon_world::{
     worldgen::blending::BlendingData,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     sync::{Arc, RwLock},
 };
@@ -530,41 +530,40 @@ fn block_strategy_for(states: usize) -> Strategy {
 }
 
 fn remap_container(
-    container: PalettedContainer,
+    container: &PalettedContainer,
     target: Strategy,
     mut map: impl FnMut(u32) -> io::Result<u32>,
 ) -> io::Result<PalettedContainer> {
     if let Some(palette) = container.palette() {
+        // A four-bit palette is small enough to scan. For larger lists use the set
+        // only for membership: the stored indices still refer to the original order.
+        let mut seen = (palette.len() > 16).then(|| HashSet::with_capacity(palette.len()));
         let mut remapped = Vec::with_capacity(palette.len());
-        let mut fast = true;
         for &old_id in palette {
-            match map(old_id) {
-                Ok(new_id) => {
-                    if remapped.contains(&new_id) {
-                        fast = false;
-                        break;
-                    }
-                    remapped.push(new_id);
-                }
-                Err(_) => {
-                    // An unmapped entry may be a stale unused palette slot left behind by
-                    // `PalettedContainer::set`; remap live cell values before failing.
-                    fast = false;
-                    break;
-                }
+            let Ok(new_id) = map(old_id) else {
+                // A missing ID may be a stale unused slot left by set().
+                break;
+            };
+            let duplicate = match &mut seen {
+                Some(ids) => !ids.insert(new_id),
+                None => remapped.contains(&new_id),
+            };
+            if duplicate {
+                break;
             }
+            remapped.push(new_id);
         }
-        if fast {
-            let (bits, _, words) = container.to_wire();
-            return PalettedContainer::from_wire(target, bits, remapped, words.to_vec())
-                .map_err(|err| invalid(format!("remapped native palette invalid: {err:?}")));
+        if remapped.len() == palette.len() {
+            return PalettedContainer::from_wire(
+                target,
+                container.bits(),
+                remapped,
+                container.words_cow().into_owned(),
+            )
+            .map_err(|err| invalid(format!("remapped native palette invalid: {err:?}")));
         }
-        let values = (0..container.strategy().entries())
-            .map(|index| map(container.get(index)))
-            .collect::<io::Result<Vec<_>>>()?;
-        return Ok(PalettedContainer::from_values(target, &values));
-    }
-    if !container.is_global() {
+        // Rebuild collisions in first live cell order and fail only on live missing IDs.
+    } else if !container.is_global() {
         return Ok(PalettedContainer::new(target, map(container.get(0))?));
     }
     let values = (0..container.strategy().entries())
@@ -610,20 +609,16 @@ fn remap_sections(
     biome_remap: Option<&NameRemap>,
 ) -> io::Result<()> {
     for section in &mut chunk.sections {
-        let mut blocks = section.blocks.clone();
+        let section = Arc::make_mut(section);
         if let Some(remap) = block_remap {
-            blocks = remap_container(blocks, target_blocks, |id| remap.map_state(id))?;
+            section.blocks =
+                remap_container(&section.blocks, target_blocks, |id| remap.map_state(id))?;
         }
-        let mut biomes = section.biomes.clone();
         if let Some(remap) = biome_remap {
-            let target_biomes = biomes.strategy();
-            biomes = remap_container(biomes, target_biomes, |id| remap.map_biome(id))?;
+            section.biomes = remap_container(&section.biomes, section.biomes.strategy(), |id| {
+                remap.map_biome(id)
+            })?;
         }
-        *section = Arc::new(Section {
-            blocks,
-            biomes,
-            light: section.light.clone(),
-        });
     }
     Ok(())
 }
@@ -850,6 +845,75 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod remap_tests {
     use super::*;
+
+    #[test]
+    fn remap_leaves_shared_section_and_unmapped_biomes_intact() {
+        let (source, _) = BlockRegistry::from_facts_json_bytes(
+            br#"{"states":[
+                ["minecraft:air",true,false,"",{"id":"minecraft:air"}],
+                ["minecraft:chest",false,false,"",{"id":"minecraft:chest"}]
+            ],"defaults":{"minecraft:air":0,"minecraft:chest":1}}"#,
+        )
+        .unwrap();
+        let bytes = crate::BlockMap::encode(&source).2;
+        let remap = crate::BlockMap::decode(&bytes)
+            .unwrap()
+            .remap_to(crate::tests::context().registry);
+        let mut chunk = Chunk::empty(0, 0);
+        let section = Arc::make_mut(&mut chunk.sections[0]);
+        section.blocks.set(0, 1);
+        section.biomes.set(1, 7);
+        let shared = Arc::clone(&chunk.sections[0]);
+        chunk.sections[1] = Arc::new((*shared).clone());
+
+        remap_sections(&mut chunk, block_strategy(), Some(&remap), None).unwrap();
+        assert_eq!(shared.blocks.get(0), 1);
+        for section in &chunk.sections[..2] {
+            assert_eq!(section.blocks.get(0), 2);
+            assert!(section.biomes.same_storage(&shared.biomes));
+        }
+    }
+
+    #[test]
+    fn invalid_index_is_rejected_before_remapping_duplicate_ids() {
+        // Two identical biome slots. The first two indices are 2 and 3.
+        let mut bytes = vec![2, 2, 0, 0, 2];
+        bytes.extend_from_slice(&14_u64.to_le_bytes());
+        bytes.extend_from_slice(&0_u64.to_le_bytes());
+        let err = Reader(&bytes).container(BIOME_STRATEGY, 1).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(
+            err.to_string(),
+            "invalid native palette: BadIndex { index: 2, palette: 2 }"
+        );
+    }
+
+    #[test]
+    fn large_remapped_palette_keeps_wire_order_until_ids_collide() {
+        let strategy = Strategy::blocks(16);
+        // The first three cells select slots 16, 1, 0. The rest select slot 0.
+        let mut words = vec![0; 4096_usize.div_ceil(12)];
+        words[0] = 16 | (1 << 5);
+        let source =
+            PalettedContainer::from_wire(strategy, 5, (0..17).collect(), words.clone()).unwrap();
+        let distinct = remap_container(&source, strategy, |id| Ok(100 - id)).unwrap();
+        let (bits, palette, stored) = distinct.to_wire();
+        assert_eq!(bits, 5);
+        assert_eq!(palette, (84..=100).rev().collect::<Vec<_>>());
+        assert_eq!(&*stored, words);
+
+        let merged =
+            remap_container(&source, strategy, |id| Ok(if id == 16 { 1 } else { id })).unwrap();
+        let (bits, palette, stored) = merged.to_wire();
+        assert_eq!(bits, 4);
+        assert_eq!(palette, [1, 0]);
+        assert_eq!(stored[0], 0x1111_1111_1111_1100);
+        assert!(
+            stored[1..]
+                .iter()
+                .all(|&word| word == 0x1111_1111_1111_1111)
+        );
+    }
 
     #[test]
     fn kept_remaps_stay_under_their_budget() {
