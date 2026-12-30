@@ -1,0 +1,7 @@
+# The offers a merchant rolls pass the mods once a level, and a refused restock changes nothing.
+horizon-client game::native_hooks::merchant_offers_tests::a_refused_restock_leaves_the_offers_and_the_count lib daily resources
+horizon-client game::native_hooks::merchant_offers_tests::an_offer_is_refused_when_the_first_roll_left_no_trade lib daily resources
+horizon-client game::native_hooks::merchant_offers_tests::the_first_offers_pass_the_mods_once lib daily resources
+horizon-client game::lan_trading::tests::a_level_ups_offers_are_the_mods_before_one_is_sold lib daily resources
+horizon-client game::native_hooks::merchant_offers_tests::another_profession_drops_the_offers_of_the_old_one lib daily resources
+horizon-client-lib mobs::villager_brain::restock::tests::a_listened_restock_is_left_to_the_level lib daily resources

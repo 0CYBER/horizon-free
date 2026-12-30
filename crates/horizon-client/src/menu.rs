@@ -3133,7 +3133,7 @@ impl Menu {
         );
         let (a, b) = if a.is_none() { (b, None) } else { (a, b) };
         m.active = None;
-        if a.is_none() {
+        if a.is_none() || m.unheard {
             self.state.containers[RESULT][0] = None;
             m.future_xp = 0;
             return;

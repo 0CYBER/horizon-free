@@ -634,3 +634,80 @@ fn a_dead_traders_held_payment_stays_in_custody_while_the_rest_drops() {
         );
     });
 }
+
+/// The level-up's offers, the mod's own in their place: nothing of what was rolled is sold.
+#[test]
+#[ignore = "daily"]
+fn a_level_ups_offers_are_the_mods_before_one_is_sold() {
+    use mod_api::{Hooks, MerchantOffersRolledEvent, TradeWithVillagerEvent};
+    struct Swapper(Arc<std::sync::Mutex<Vec<i32>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Swapper {
+        fn merchant_offers_rolled(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut MerchantOffersRolledEvent<'_>,
+        ) {
+            self.0.lock().unwrap().push(event.level);
+            assert!(!event.offers.is_empty(), "a farmer's level 2 set");
+            let mut mine = offer("minecraft:wheat", "minecraft:diamond");
+            mine.base_cost_a.stack.count = 2;
+            mine.special_price_diff = 0;
+            *event.offers = vec![mine.try_into_api().unwrap()];
+        }
+        fn trade_with_villager(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut TradeWithVillagerEvent<'_>,
+        ) {
+            event.offer.max_uses = 99;
+        }
+    }
+    let levels = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let swapper = Box::new(Swapper(levels.clone()));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("swapper", swapper)].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let (_, _rx, first) = open_trade(game, 1);
+            // A trade of 7 experience more is level 2, and leaves 2 of the wheat.
+            game.mobs[0].extra.trade.as_mut().unwrap().xp = 5;
+            // In the guest's reach, or a click closes the menu.
+            game.mobs[0].position = horizon_core::geometry::Vec3::new(3.0, 64.0, 5.0);
+            let paid = first.cost_a_count(game.items());
+            let gm = merchant_slot(game).as_mut().unwrap();
+            gm.slots[0] = Some(ItemStack::new("minecraft:wheat", paid as _));
+            game.lan_select_trade(12, 0);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.inventory[0] = None;
+            });
+            let gm = merchant_slot(game).as_mut().unwrap();
+            assert_eq!(&*gm.slots[2].as_ref().unwrap().item, "minecraft:emerald");
+            gm.slots[0].as_mut().unwrap().count += 2;
+            assert!(levels.lock().unwrap().is_empty());
+            game.lan_guest_packet(
+                12,
+                play::Serverbound::ContainerClick(play::ContainerClick {
+                    container: 3,
+                    state: 0,
+                    slot: 2,
+                    button: 0,
+                    input: 0,
+                    changed: vec![],
+                    carried: None,
+                }),
+            );
+            assert_eq!(*levels.lock().unwrap(), [2]);
+            let offers = &game.mobs[0].extra.trade.as_ref().unwrap().offers;
+            let results: Vec<&str> = offers.iter().map(|o| &*o.result.item).collect();
+            assert_eq!(results, ["minecraft:emerald", "minecraft:diamond"]);
+            assert_eq!(offers[0].max_uses, 99);
+            let gm = merchant_slot(game).as_ref().unwrap();
+            assert_eq!(gm.merchant.session.offers[0].max_uses, 99, "it stands");
+            assert_eq!(gm.merchant.session.level, 2);
+            assert!(!gm.merchant.session.unheard);
+            assert_eq!(gm.slots[0].as_ref().unwrap().count, 2);
+            assert_eq!(&*gm.slots[2].as_ref().unwrap().item, "minecraft:diamond");
+            assert_eq!(gm.sent.len(), 2, "the guest sees the mod's offer");
+        });
+    });
+}

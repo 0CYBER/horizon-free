@@ -259,8 +259,9 @@ impl Game<'_> {
         self.register_exploration_maps(made);
         offers
     }
-    /// `AbstractVillager.getOffers`: generated on first use.
-    pub(super) fn ensure_offers(&mut self, index: usize) {
+    /// `AbstractVillager.getOffers`: generated on first use, with what the mods made of them
+    /// (`merchant_offers_rolled`). Where the merchant is afterwards, `None` if a mod took it out.
+    pub(super) fn ensure_offers(&mut self, index: usize) -> Option<usize> {
         let species = self.mobs[index].species();
         if species == Species::Villager
             && self
@@ -269,7 +270,7 @@ impl Game<'_> {
                 .state_index(&self.mobs[index].extra.profession)
                 .is_none()
         {
-            return;
+            return Some(index);
         }
         let unset = self.mobs[index]
             .extra
@@ -304,7 +305,52 @@ impl Game<'_> {
             let trade = self.mobs[index].extra.trade.get_or_insert_default();
             trade.offers = offers;
             trade.unset = false;
+            if mod_api::__private::listened(mod_api::HookId::MerchantOffersRolled) {
+                // The offers are made, so a listener that asks for them doesn't roll them again.
+                let rolled = std::mem::take(&mut trade.offers);
+                let id = self.mobs[index].id;
+                let profession = self.mobs[index].extra.profession.clone();
+                let level = match species {
+                    Species::Villager => self.mobs[index].extra.villager_level.max(1),
+                    _ => 1,
+                };
+                let mut offers = self.merchant_offers_heard(id, level, rolled);
+                let index = self.mobs.iter().position(|m| m.id == id)?;
+                let mob = &mut self.mobs[index];
+                let same = mob.extra.profession == profession;
+                let trade = mob.extra.trade.get_or_insert_default();
+                if trade.unset || !same {
+                    // A listener gave it another profession: these are not its offers.
+                    return Some(index);
+                }
+                // What a listener added through the merchant itself follows.
+                offers.append(&mut trade.offers);
+                trade.offers = offers;
+                return Some(index);
+            }
         }
+        Some(index)
+    }
+    /// The offers just rolled for merchant `id` at `level`, as the mods leave them. One without a
+    /// real item is dropped: a client would be sent air for it.
+    fn merchant_offers_heard(
+        &mut self,
+        id: u32,
+        level: i32,
+        mut offers: Vec<MerchantOffer>,
+    ) -> Vec<MerchantOffer> {
+        let Some(merchant) = self.entity(id).and_then(|entity| self.merchant(entity)) else {
+            return offers;
+        };
+        self.native_merchant_offers_rolled(merchant, level, &mut offers);
+        offers.retain(|offer| {
+            let valid = self.merchant_valid_offer(offer);
+            if !valid {
+                log::warn!("merchant_offers_rolled: left out an offer without a real item");
+            }
+            valid
+        });
+        offers
     }
     /// `Villager.mobInteract` / `WanderingTrader.mobInteract`: shake the
     /// head without offers, else open the trading screen.
@@ -348,7 +394,9 @@ impl Game<'_> {
             self.handle_mob_events(events)?;
             return Ok(true);
         }
-        self.ensure_offers(index);
+        let Some(index) = (self.ensure_offers(index)).filter(|i| !self.mobs[*i].removed) else {
+            return Ok(true);
+        };
         let m = &self.mobs[index];
         let trade = m.extra.trade.as_deref().cloned().unwrap_or_default();
         if trade.offers.is_empty() {
@@ -454,13 +502,31 @@ impl Game<'_> {
             }
             return;
         }
-        self.ensure_offers(index);
+        let Some(index) = self.ensure_offers(index) else {
+            return;
+        };
         let Some(t) = self.mobs[index].extra.trade.as_mut().filter(|t| !t.unset) else {
             return;
         };
         let before = t.offers.clone();
         let before_restock = (t.last_restock, t.restocks_today);
         let restock = t.should_restock(game_time, day);
+        let restocks_today = t.restocks_today;
+        let mut canceled = false;
+        if restock
+            && mod_api::__private::listened(mod_api::HookId::VillagerRestock)
+            && let Some(merchant) = self.entity(mob).and_then(|entity| self.merchant(entity))
+        {
+            self.native_villager_restock(merchant, restocks_today, &mut canceled);
+        }
+        let Some(t) = (self.mobs.iter_mut())
+            .find(|m| m.id == mob && !m.removed)
+            .and_then(|m| m.extra.trade.as_mut())
+            .filter(|t| !t.unset)
+        else {
+            return;
+        };
+        let restock = restock && !canceled;
         if restock {
             t.restock(game_time);
         }
@@ -612,6 +678,7 @@ impl Game<'_> {
         {
             if let Some(m) = self.station.as_mut().and_then(|s| s.merchant.as_mut()) {
                 m.session = session;
+                m.session.unheard = false;
             }
             return;
         }
@@ -642,6 +709,21 @@ impl Game<'_> {
         for e in events {
             match e {
                 merchant::Event::OffersRefreshed => {}
+                merchant::Event::OffersRolled { start } => {
+                    session.unheard = false;
+                    if let Some(id) = mob {
+                        let rolled = session.offers.split_off(start.min(session.offers.len()));
+                        // The merchant answers a listener with the trade just made.
+                        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
+                            let trade = m.extra.trade.get_or_insert_default();
+                            trade.offers = session.offers.clone();
+                            trade.xp = session.xp;
+                        }
+                        let offers = self.merchant_offers_heard(id, session.level, rolled);
+                        session.offers.extend(offers);
+                        session.update_special_prices();
+                    }
+                }
                 merchant::Event::Orb(v) => {
                     self.add_orb([origin[0], origin[1] + 0.5, origin[2]], v as u32)
                 }

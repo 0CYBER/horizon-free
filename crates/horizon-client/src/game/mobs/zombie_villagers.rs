@@ -85,9 +85,7 @@ impl Game<'_> {
             return;
         };
         let ensure = self.mobs.iter().position(|m| m.id == victim);
-        if let Some(i) = ensure {
-            self.ensure_offers(i);
-        }
+        let ensure = ensure.and_then(|i| self.ensure_offers(i));
         let old = ensure.map_or(old, |i| self.mobs[i].clone());
         let Some(z) = self.mobs.iter_mut().find(|m| m.id == id) else {
             return;

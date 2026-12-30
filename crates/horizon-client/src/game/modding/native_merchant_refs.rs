@@ -18,7 +18,7 @@ impl Game<'_> {
             && self.items().get(&stack.item).is_some()
     }
 
-    fn merchant_valid_offer(&self, offer: &MerchantOffer) -> bool {
+    pub(super) fn merchant_valid_offer(&self, offer: &MerchantOffer) -> bool {
         self.merchant_real(&offer.base_cost_a.stack)
             && offer
                 .cost_b
@@ -249,20 +249,30 @@ impl Game<'_> {
     /// Appends an offer, as `getOffers().add(offer)` does. Offers not rolled
     /// yet are rolled first, as `getOffers` does for a player's first trade
     /// (this draws the trade set's world random sequence, as that does).
-    /// False for a stale handle or an invalid offer (see `set_offer`).
+    /// False for a stale handle, an invalid offer (see `set_offer`), or when a mod that heard
+    /// the first roll left no trade to add to.
     pub(super) fn merchant_add_offer(
         &mut self,
         merchant: MerchantRef,
         offer: MerchantOffer,
     ) -> bool {
-        let Some(mob) = self.native_merchant_index(merchant) else {
+        let Some(mut mob) = self.native_merchant_index(merchant) else {
             return false;
         };
         if !self.merchant_valid_offer(&offer) {
             return false;
         }
         if self.lan_trade_conn(self.mobs[mob].id).is_none() && !self.mobs[mob].extra.flag2 {
+            // A listener of the first roll may take the merchant out or its trade back.
             self.ensure_offers(mob);
+            let Some(index) = self.native_merchant_index(merchant) else {
+                return false;
+            };
+            let trade = self.mobs[index].extra.trade.as_ref();
+            if trade.is_none_or(|trade| trade.unset) {
+                return false;
+            }
+            mob = index;
         }
         self.merchant_write(mob, |offers, _, _| {
             offers.push(offer);

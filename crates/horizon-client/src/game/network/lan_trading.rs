@@ -371,7 +371,7 @@ impl Game<'_> {
         op(&mut menu, &env);
         let made = maps.made.take();
         self.guest_bundle_sounds(gi, std::mem::take(&mut menu.player_sounds));
-        let session = menu.merchant.take().expect("attached");
+        let mut session = menu.merchant.take().expect("attached");
         let dropped = std::mem::take(&mut menu.dropped);
         let crafted_counts = std::mem::take(&mut menu.crafted_counts);
         gm.slots = [
@@ -404,7 +404,10 @@ impl Game<'_> {
             .events
             .iter()
             .any(|event| matches!(event, merchant::Event::OffersRefreshed));
+        // The offers a level-up rolled are the mods' to change before one is sold.
+        let offers_heard = session.unheard && !opaque;
         let (mut session, traded) = if opaque {
+            session.unheard = false;
             (session, Vec::new())
         } else {
             self.merchant_apply(session, gm.merchant.mob)
@@ -421,18 +424,36 @@ impl Game<'_> {
                 self.native_player_trade(uuid, &name, entity_id);
             }
             let mob = gm.merchant.mob;
+            let before = session.offers.clone();
             self.as_guest(conn, |g| {
                 g.merchant_traded(mob, &mut session.offers, &traded)
             });
+            // What a mod changed in the live offer is the merchant's too: the next click reads
+            // the session's offers back from there.
+            if let Some(trade) = (self.mobs.iter_mut())
+                .find(|m| Some(m.id) == mob)
+                .and_then(|m| m.extra.trade.as_mut())
+            {
+                for ((held, before), offer) in
+                    trade.offers.iter_mut().zip(&before).zip(&session.offers)
+                {
+                    if held == before && offer != before {
+                        held.clone_from(offer);
+                    }
+                }
+            }
         }
         gm.merchant.session = session;
         self.drop_guest_items_thrown(gi, dropped);
-        if refresh_offers || offers_refreshed {
+        if refresh_offers || offers_refreshed || offers_heard {
             self.lan_send_offers(conn, &mut gm, true);
         }
         self.lan_send_merchant_content(conn, &mut gm);
         if let Some(host) = self.lan.as_mut() {
             host.play.entry(conn).or_default().merchant = Some(gm);
+        }
+        if offers_heard {
+            self.lan_result_again(conn);
         }
         true
     }
@@ -906,6 +927,11 @@ impl Game<'_> {
             self.lan_trade_sequences(conn);
         }
         done
+    }
+    /// Works the result slot of a guest's open trading screen out again. Apart from
+    /// `lan_merchant_op`, which calls it and is generic over what it runs.
+    fn lan_result_again(&mut self, conn: u32) {
+        self.lan_trade_edit(conn, |_| {});
     }
     /// Lends the open session the world sequences of the levels above its
     /// level, and gives back the ones it no longer needs, so a level-up after

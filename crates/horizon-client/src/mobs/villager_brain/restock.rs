@@ -33,6 +33,11 @@ pub(in crate::mobs) fn restock_if_due(m: &mut Mob, w: &MobWorld, events: &mut Ve
         }
         return;
     }
+    // The level asks the mods before a restock (`villager_restock`), so it runs this one.
+    if mod_api::__private::listened(mod_api::HookId::VillagerRestock) {
+        events.push(MobEvent::VillagerRestock { mob: m.id });
+        return;
+    }
     if let Some(t) = m.extra.trade.as_mut() {
         let before = t.offers.clone();
         let before_restock = (t.last_restock, t.restocks_today);
@@ -119,6 +124,43 @@ mod tests {
             ran,
             "the prepared resource fixture must execute all three controls"
         );
+    }
+
+    /// While a mod listens to `villager_restock` the level restocks, after asking it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_listened_restock_is_left_to_the_level() {
+        struct Listener;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Listener {
+            fn villager_restock(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::VillagerRestockEvent,
+            ) -> mod_api::Flow {
+                panic!("the work tick has no level to ask with")
+            }
+        }
+        let root = std::path::PathBuf::from(
+            std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources required"),
+        );
+        let mods = vec![mod_api::ModEntry::new("listener", Box::new(Listener))].into();
+        let ran = mod_platform::testing::with_mods(mods, || {
+            let test = |world: &MobWorld, types: &crate::mobs::MobTypes| {
+                let kind = Arc::new(types.types["minecraft:villager"].clone());
+                let mut mob = Mob::new(77, kind, Vec3::ZERO, 0.0);
+                mob.extra.trade = Some(Box::default());
+                let mut events = Vec::new();
+                restock_if_due(&mut mob, world, &mut events);
+                assert!(matches!(
+                    events[..],
+                    [MobEvent::VillagerRestock { mob: 77 }]
+                ));
+                assert_eq!(mob.extra.trade.unwrap().restocks_today, 0);
+            };
+            crate::mobs::world::with_resource_test_world(&root, &[], true, true, |_, _| {}, test)
+        });
+        assert!(ran, "the prepared resources are required");
     }
 
     /// `WorkAtPoi.start` on a villager whose offers were never rolled:

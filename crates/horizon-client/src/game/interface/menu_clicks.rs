@@ -449,6 +449,15 @@ impl Game<'_> {
         menu
     }
 
+    /// Works the open trading screen's result out again. Apart from `menu_session`, which
+    /// calls it and is generic over what it runs.
+    fn merchant_result_again(&mut self) {
+        self.menu_session(|menu, env, _| {
+            menu.merchant_update(env);
+            Some(true)
+        });
+    }
+
     /// The open menu as the verified engine (`horizon_client::menu`): the
     /// game's slots are copied in, `run` acts on it, and the slots, carried
     /// stack, menu data and drops are copied back when it returns Some(true)
@@ -781,7 +790,9 @@ impl Game<'_> {
                 self.award_stat("crafted", &item, count);
             }
         }
+        let mut offers_heard = false;
         if let Some(s) = menu.merchant.take() {
+            offers_heard = s.unheard;
             self.merchant_sync_out(s);
         }
         let after: Vec<Option<ItemStack>> = (0..total).map(|i| menu.slot(i).cloned()).collect();
@@ -816,6 +827,10 @@ impl Game<'_> {
         self.carried = carried;
         if !offhand_mapped {
             self.offhand = menu.player_item(40).cloned();
+        }
+        if offers_heard {
+            // The offers a level-up rolled are the mods' now, so one can be sold.
+            self.merchant_result_again();
         }
         if !predicting {
             // The result slot and the player's inventory are already written.

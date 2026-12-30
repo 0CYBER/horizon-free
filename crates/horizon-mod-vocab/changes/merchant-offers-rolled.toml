@@ -1,0 +1,8 @@
+ids = [
+    "hook:merchant_offers_rolled",
+    "hook:villager_restock",
+    "type:MerchantOffersRolledEvent",
+    "type:VillagerRestockEvent",
+]
+why = "A server mod hears when a villager or wandering trader rolls new offers (#31546) and can change them before a player sees them, and is asked before a villager restocks. Until now it had to look at every trader again and again."
+migrate = "Additive hooks with no effect when no mod listens."
