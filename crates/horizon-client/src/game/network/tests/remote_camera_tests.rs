@@ -608,6 +608,71 @@ fn the_camera_eye_is_the_spectated_entitys_while_spectating() {
     });
 }
 
+/// `LivingEntity.recreateFromPacket` and `Camera.alignWithEntity`: a server's camera on an armor
+/// stand looks along the pitch it spawned with, then the one it is sent, from eyes at its
+/// `minecraft:scale`, and F5 backs off its own `minecraft:camera_distance`.
+#[test]
+#[ignore = "daily"]
+fn a_stand_camera_takes_its_pitch_scale_and_distance() {
+    use crate::game::native_client_session::tests::logged_client;
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+
+    with_client_game(|game| {
+        let _server = logged_client(game);
+        let builtin = &game.remote.as_ref().unwrap().builtin;
+        let id = |registry: &str, name: &str| builtin.get(registry).unwrap().id(name).unwrap();
+        let kind = id("minecraft:entity_type", "minecraft:armor_stand");
+        let values =
+            [("minecraft:scale", 0.5), ("minecraft:camera_distance", 0.0)].map(|(name, base)| {
+                play::AttributeSnapshot {
+                    attribute: id("minecraft:attribute", name),
+                    base,
+                    modifiers: Vec::new(),
+                }
+            });
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 31,
+            uuid: 31,
+            kind,
+            position: [0.0, 64.0, 0.0],
+            velocity: [0.0; 3],
+            pitch: 32,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        game.handle_packet(C::UpdateAttributes(play::UpdateAttributes {
+            id: 31,
+            values: values.into(),
+        }))
+        .unwrap();
+        game.remote_set_camera(31);
+        let view = game.spectated_camera_snapshot().unwrap();
+        assert_eq!((view.x_rot_o, view.x_rot), (45.0, 45.0));
+        assert_eq!(view.eye_height, 1.7775 * 0.5);
+        let living = view.living.unwrap();
+        assert_eq!((living.scale, living.camera_distance), (0.5, 0.0));
+
+        // 135 degrees is past vertical: `Entity.setXRot` stops at 90.
+        for (sent, pitch) in [(-64, -90.0), (96, 90.0)] {
+            game.handle_packet(C::MoveEntityRot(play::MoveEntityRot(play::MoveEntity {
+                id: 31,
+                delta: None,
+                rotation: Some((0, sent)),
+                on_ground: false,
+            })))
+            .unwrap();
+            for _ in 0..10 {
+                game.tick_remote_entities(true);
+            }
+            let view = game.spectated_camera_snapshot().unwrap();
+            assert_eq!((view.x_rot_o, view.x_rot), (pitch, pitch));
+        }
+    });
+}
+
 /// Minecraft.pick and Hud.extractCrosshair with a spear and an attached camera.
 #[test]
 #[ignore = "daily"]

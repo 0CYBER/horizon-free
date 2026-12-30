@@ -456,12 +456,15 @@ fn interpolation_pace(version: horizon_protocol::adapter::ServerVersion) -> Pace
 /// `SteppedInterpolationHandler.doInterpolate`: `setPos` and finite `setRot`.
 fn place_interpolated(m: &mut Mob, at: PosRot) {
     m.position = Vec3::new(at.position[0], at.position[1], at.position[2]);
-    let (y, p) = (
-        m.yaw + wrap_degrees(at.yaw - m.yaw),
-        (at.pitch % 360.0).clamp(-90.0, 90.0),
-    );
+    let y = m.yaw + wrap_degrees(at.yaw - m.yaw);
     m.yaw = if y.is_finite() { y } else { m.yaw };
-    m.head_pitch = if p.is_finite() { p } else { m.head_pitch };
+    m.head_pitch = interpolated_pitch(m.head_pitch, at.pitch);
+}
+
+/// `Entity.setXRot`: a pitch that is not finite leaves `current`.
+fn interpolated_pitch(current: f32, pitch: f32) -> f32 {
+    let pitch = (pitch % 360.0).clamp(-90.0, 90.0);
+    if pitch.is_finite() { pitch } else { current }
 }
 
 /// The packet a living entity's move came in.

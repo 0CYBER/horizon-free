@@ -2330,6 +2330,8 @@ pub struct ArmorStand {
     /// Its `minecraft:scale` attribute (`LivingEntity.getScale`), which sizes its box as any
     /// living entity's: servers build balls, NPC parts and holograms from scaled stands.
     pub scale: f32,
+    /// Its `minecraft:camera_distance` attribute, read while a server's camera is on it.
+    pub camera_distance: f64,
     /// `Entity.isNoGravity` (`NoGravity` in the save). `ArmorStand.hasPhysics`
     /// is false with it, as with `Marker`: `travel` does nothing, so the stand
     /// never moves, and the blocks it stands in do not touch it.
@@ -2854,6 +2856,7 @@ impl ArmorStand {
             invisible: false,
             marker: false,
             scale: 1.0,
+            camera_distance: 4.0,
             no_gravity: false,
             no_physics: None,
             custom_name: None,

@@ -271,7 +271,7 @@ impl Game<'_> {
                 let entity = PosRot {
                     position: [a.position.x, a.position.y, a.position.z],
                     yaw: a.yaw,
-                    pitch: 0.0,
+                    pitch: a.pitch,
                 };
                 let pace = interpolation_pace(r.session.server_version());
                 let handler = r.stepped.entry(id).or_insert_with(|| {
@@ -280,6 +280,7 @@ impl Game<'_> {
                     SteppedInterpolation::paced(interval as i32, pace)
                 });
                 if let Some(at) = stepped_move(handler, packet, entity, position, path, rotation) {
+                    a.pitch = interpolated_pitch(a.pitch, at.pitch);
                     a.snap(
                         Vec3::new(at.position[0], at.position[1], at.position[2]),
                         at.yaw,

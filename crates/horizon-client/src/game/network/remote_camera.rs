@@ -125,24 +125,19 @@ pub(super) fn mob_camera_entity(m: &Mob) -> CameraEntity {
 /// server's cutscene or menu scene. `ArmorStand.setYHeadRot` keeps its head
 /// on `yRot`, so its view turns with its yaw; its eyes are its dimensions'
 /// (`getDimensionsMarker`): none for a marker, `BABY_DIMENSIONS`' 0.9875 for
-/// a small stand, the type's 1.7775 otherwise.
+/// a small stand, the type's 1.7775 otherwise, times its scale.
 pub(super) fn stand_camera_entity(a: &ArmorStand) -> CameraEntity {
-    let eye_height = if a.marker {
-        0.0
-    } else {
-        a.probe_dimensions().2 as f32
-    };
     CameraEntity {
         position: [a.position.x, a.position.y, a.position.z],
         previous: [a.previous.x, a.previous.y, a.previous.z],
         x_rot: a.pitch,
         y_rot: a.yaw,
-        x_rot_o: a.pitch,
+        x_rot_o: a.previous_pitch,
         y_rot_o: a.previous_yaw,
-        eye_height,
+        eye_height: a.eye_height() as f32,
         living: Some(LivingCamera {
-            scale: 1.0,
-            camera_distance: 4.0,
+            scale: a.scale,
+            camera_distance: a.camera_distance,
             sleeping: None,
             dead: None,
         }),

@@ -913,6 +913,9 @@ impl Game<'_> {
                         let p = at.position;
                         (Vec3::new(p[0], p[1], p[2]), at.yaw)
                     }));
+                    if let Some(at) = step {
+                        a.pitch = interpolated_pitch(a.pitch, at.pitch);
+                    }
                 }
             }
             // The yaw of a boat eases toward the server's over the same steps

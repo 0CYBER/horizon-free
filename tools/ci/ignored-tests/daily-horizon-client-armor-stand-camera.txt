@@ -1,0 +1,2 @@
+# The view through an armor stand boots a client Game with prepared resources.
+horizon-client game::remote_camera::camera_tests::a_stand_camera_takes_its_pitch_scale_and_distance lib daily resources
