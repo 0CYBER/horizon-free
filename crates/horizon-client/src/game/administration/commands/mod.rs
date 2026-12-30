@@ -3843,7 +3843,7 @@ impl Game<'_> {
     /// tests (presence, `=` equality, `~` sub-predicates, `!` negation, `|` alternatives).
     #[cfg_attr(
         not(test),
-        expect(
+        allow(
             dead_code,
             reason = "keep the single-stack entry point for compatibility and tests"
         )

@@ -1743,7 +1743,7 @@ impl Game<'_> {
     /// fallible entry point to propagate errors from intervening level events.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "native mods may tick this vehicle type directly")
+        allow(dead_code, reason = "native mods may tick this vehicle type directly")
     )]
     pub(super) fn tick_carts(&mut self) {
         self.tick_ordered_carts().unwrap();
