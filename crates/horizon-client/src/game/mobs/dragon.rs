@@ -3560,7 +3560,7 @@ impl Game<'_> {
             if horizontal > 0.0 {
                 yd = (yd / horizontal).clamp(-max, max);
             }
-            d.velocity.y += yd * 0.01;
+            d.velocity.y += yd * 0.1;
             d.yaw = wrap(d.yaw);
             // Mth.sin / Mth.cos (the table) and Mth.atan2, as vanilla computes them: a hovering
             // dragon's target is a hair away, where the exact functions turn it another way.

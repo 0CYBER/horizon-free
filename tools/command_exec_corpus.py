@@ -3861,8 +3861,8 @@ def summoned_dragon_hovers():
         ops += [{'op': 'tick', 'n': 20},
                 cmd(f'/data get entity {dragon} DragonPhase'),
                 *[cmd(f'/data get entity {dragon} Pos[{i}] 100') for i in range(3)]]
-    # DragonHoverPhase.getFlySpeed is 1: a hovering dragon thrown upwards climbs back to its
-    # target at up to 0.01 a tick (ydd / horizontal distance clamped to the fly speed).
+    # Once the dragon moves horizontally, DragonHoverPhase.getFlySpeed caps the vertical
+    # slope at 1. EnderDragon.aiStep adds a tenth of that slope to the vertical velocity.
     rise = '@e[tag=hover_rise,limit=1]'
     ops += setup('/kill @e[tag=hover_dragon]',
                  '/summon ender_dragon 16.5 160 16.5 {Tags:["hover_rise"],DragonPhase:10,Motion:[0.0d,0.5d,0.0d]}')
