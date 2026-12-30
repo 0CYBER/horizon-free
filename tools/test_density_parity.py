@@ -339,6 +339,18 @@ def corpus():
                 yield f"volume {sampler} " + " ".join(map(str,sizes+minimum+steps)) + f" {2 if scenario % 3 == 1 and scenario % 5 != 0 else 0} {scenario} 2"
                 yield f"counts {counter}"
 
+    # Two whole cells and a clipped third. Successive Y corners differ by
+    # +3, -2, +3 subnormal units. Dividing each difference by eight rounds
+    # it to zero before vanilla multiplies by the local Y offset.
+    yield "context 0"
+    yield "gradient 1 1 -64 -59 00000000 00000005"
+    yield f"interpolate {index} 4 8"
+    yield f"volume {index + 1} 4 22 4 -4 -64 8 1 1 1 0 0 1"
+    # X and Z start inside cells. The last Y row is itself a corner, so
+    # the cropped coarse lattice has no further corner above it.
+    yield f"volume {index + 1} 3 17 5 -3 -64 7 1 1 1 0 0 1"
+    index += 2
+
     for scenario in range(384):
         lower = [-128,-64,-63,0,64][scenario % 5]
         height = [1,2,3,4,8,16,31][scenario % 7]
