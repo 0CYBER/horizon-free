@@ -1,5 +1,10 @@
 use super::*;
 
+mod event;
+mod fire;
+mod listeners;
+mod signature;
+
 pub(super) struct HookSources {
     pub traits: String,
     pub dispatch: String,
@@ -57,773 +62,182 @@ pub(super) fn render(root: &Path, catalog: &Catalog) -> Result<HookSources, Stri
     )
 }
 
+struct NativeTarget {
+    method: syn::ItemFn,
+    native: String,
+    call: String,
+    in_game: bool,
+    fill: bool,
+}
+
+/// The API types in native call order, before separating a listener's output.
+struct HookInputs {
+    carried: Vec<(String, Type)>,
+    carrier: Option<String>,
+    receiver_mut: Option<bool>,
+    host: Option<host_param::HostParam>,
+}
+
+/// Local identifiers reserved in order against the entire argument list, including the output.
+struct Bindings {
+    mod_item: String,
+    part_list: String,
+    part_item: String,
+    part_table: String,
+    replacement: String,
+    receives: String,
+    mod_entry: String,
+    entered: String,
+    batch: String,
+    event: String,
+    item_key: Option<String>,
+}
+
+/// The checked signature shared by the trait, the game-side caller and the dispatcher.
+struct HookPlan<'a> {
+    hook: &'a Hook,
+    inputs: &'a HookInputs,
+    args: Vec<(String, &'a Type)>,
+    output: Option<(String, &'a Type)>,
+    host: Option<(String, &'a host_param::HostParam)>,
+    scoped: Option<(&'static str, String)>,
+    result: String,
+    collect_cancel: bool,
+    event_type: String,
+    names: Bindings,
+}
+
+/// Source fragments for reverting a Part that declined to act.
+#[derive(Default)]
+struct Declined {
+    keep: String,
+    restore: String,
+}
+
+struct EventSource<'a> {
+    declaration: String,
+    surface_calls: std::collections::HashMap<&'a str, String>,
+    trait_params: Vec<String>,
+    dispatch_params: String,
+    invoke: String,
+    build: String,
+    write_back: String,
+    rollback: Vec<(String, bool)>,
+    undo: Declined,
+    stack_after: String,
+}
+
 pub(super) fn emit<'a>(
     root: &Path,
     hooks: impl Iterator<Item = &'a Hook>,
     methods: &[syn::ItemFn],
     contexts: &[DrawContext],
 ) -> Result<HookSources, String> {
-    let mut hook_ids = String::new();
-    let mut hook_constants = String::new();
-    let mut cancel_hooks = String::new();
-    let mut client_hooks = String::new();
-    let mut hook_count = 0;
-    let mut hook_targets = String::new();
-    let mut traits = String::new();
-    let mut dispatch = String::new();
-    let mut render_dispatch = String::new();
-    let mut part_traits: BTreeMap<&str, String> = BTreeMap::new();
-    let mut fills = Vec::new();
-    let mut fire = String::new();
+    let mut sources = HookSources {
+        traits: String::new(),
+        dispatch: String::new(),
+        render_dispatch: String::new(),
+        part_traits: BTreeMap::new(),
+        fills: Vec::new(),
+        fire: String::new(),
+        hook_ids: String::new(),
+        hook_constants: String::new(),
+        cancel_hooks: String::new(),
+        client_hooks: String::new(),
+        hook_count: 0,
+        hook_targets: String::new(),
+    };
     let mut calls = String::new();
     for hook in hooks {
-        let name = hook.name.as_str();
-        let native = format!("native_{name}");
-        let target = hook.target.as_str();
-        let is_render = is_render(hook);
-        let external = free_function_source(target);
-        let in_game = external.is_none();
-        let (method, call) = if let Some((krate, path)) = external {
-            let Some((module, function)) = path.rsplit_once("::") else {
-                return Err(format!("wrong target for {name}"));
-            };
-            if function != if is_render { name } else { &native } {
-                return Err(format!("wrong target for {name}"));
-            }
-            let path = root
-                .join("crates")
-                .join(krate)
-                .join("src")
-                .join(format!("{}.rs", module.replace("::", "/")));
-            let source =
-                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let file = syn::parse_file(&source).map_err(|e| e.to_string())?;
-            let functions: Vec<_> = file
-                .items
-                .into_iter()
-                .filter_map(|item| match item {
-                    Item::Fn(function) => Some(function),
-                    _ => None,
-                })
-                .collect();
-            (
-                one_function(functions.iter(), function)?.clone(),
-                // A hook in the mod API crate, or in a crate above it, calls its dispatch
-                // directly; one below it calls the callback the game installs.
-                if matches!(krate, "horizon-mod-api" | "horizon-client-render")
-                    || super::has_call(
-                        &one_function(functions.iter(), function)?.block,
-                        &format!("dispatch_{name}"),
-                    )
-                {
-                    format!("dispatch_{name}")
-                } else {
-                    name.to_owned()
-                },
-            )
-        } else {
-            if !target.starts_with("horizon_client::game::")
-                || !target.ends_with(&format!("::{native}"))
-            {
-                return Err(format!("wrong target for {name}"));
-            }
-            (
-                if target.starts_with("horizon_client::game::native_hooks::") {
-                    one_function(methods.iter(), &native)?.clone()
-                } else {
-                    super::named_hooks::resolve(root, target, name)?
-                },
-                format!("dispatch_{name}"),
-            )
-        };
-        let fill = !is_render && needs_fill(&method, &call, in_game)?;
-        let sig = &method.sig;
-        let mut native_args = Vec::new();
-        let mut receiver_mut = None;
-        for arg in &sig.inputs {
-            match arg {
-                FnArg::Receiver(r) => {
-                    receiver_mut = Some(r.mutability.is_some());
-                }
-                FnArg::Typed(arg) => {
-                    let Pat::Ident(pat) = &*arg.pat else {
-                        return Err(format!("unsupported argument in {name}"));
-                    };
-                    native_args.push((pat.ident.to_string(), &*arg.ty));
-                }
-            }
-        }
-        // A hook that declares its parameters is called with them as one `<Name>Call`.
-        let carrier = format!("{}Call", hook_id(name));
-        let declared = hook
-            .call
-            .iter()
-            .map(|(arg, ty)| Ok((arg.clone(), syn::parse_str::<Type>(ty)?)))
-            .collect::<Result<Vec<_>, syn::Error>>()
-            .map_err(|e| format!("{name}: {e}"))?;
-        let mut args: Vec<(String, &Type)> = if declared.is_empty() {
-            target_parameters(name, &native, sig.inputs.len(), &carrier)?;
-            native_args
-        } else {
-            let taken_ticks = native_args.iter().position(|(arg, _)| arg == "ticks");
-            let others: Vec<_> = native_args
-                .iter()
-                .filter(|(arg, _)| arg != "ticks")
-                .collect();
-            let [(call_arg, call_ty)] = others[..] else {
-                return Err(format!(
-                    "{name}: {native} takes its declared parameters as one `call: {carrier}`"
-                ));
-            };
-            if call_arg != "call" || !call_ty.to_token_stream().to_string().contains(&carrier) {
-                return Err(format!(
-                    "{name}: {native} takes its declared parameters as one `call: {carrier}`"
-                ));
-            }
-            taken_ticks
-                .map(|index| native_args[index].clone())
-                .into_iter()
-                .chain(declared.iter().map(|(arg, ty)| (arg.clone(), ty)))
-                .collect()
-        };
-        let is_level = host_param::is_level(hook);
-        let ticks = is_level
-            && args.iter().any(|(name, ty)| {
-                name == "ticks" && ty.to_token_stream().to_string() == "& mut Ticks"
-            });
-        host_param::validate(hook, name, is_level, receiver_mut, ticks)?;
-        let context = host_param::context_param(hook, &mut args)?;
-        if ticks {
-            args.retain(|(name, _)| name != "ticks");
-        }
-        // Engine-inferred state types become owned API values at the checked crossing.
-        // Explicit catalog declarations remain authoritative.
-        let inferred_types: Vec<Type> = args
-            .iter()
-            .map(|(_, ty)| {
-                let mut ty = (*ty).clone();
-                if declared.is_empty() {
-                    use syn::visit_mut::VisitMut;
-                    struct ApiState;
-                    impl VisitMut for ApiState {
-                        fn visit_type_path_mut(&mut self, ty: &mut syn::TypePath) {
-                            if ty.path.segments.len() == 1 && ty.path.is_ident("BlockStateId") {
-                                ty.path = syn::parse_quote!(BlockState);
-                            }
-                            syn::visit_mut::visit_type_path_mut(self, ty);
-                        }
-                    }
-                    ApiState.visit_type_mut(&mut ty);
-                }
-                ty
-            })
-            .collect();
-        args = args
-            .into_iter()
-            .zip(&inferred_types)
-            .map(|((name, _), ty)| (name, ty))
-            .collect();
-        let carried = args.clone();
-        let mut used: HashSet<_> = args.iter().map(|(name, _)| name.clone()).collect();
-        let mod_item = fresh_name("mod_hook", &mut used);
-        let part_list = fresh_name("parts", &mut used);
-        let part_item = fresh_name("part", &mut used);
-        let part_table = fresh_name("part_table", &mut used);
-        let replacement = fresh_name("replacement", &mut used);
-        let receives = fresh_name("receives_cancelled", &mut used);
-        let mod_entry = fresh_name("mod_entry", &mut used);
-        let entered = fresh_name("_entered", &mut used);
-        let batch = fresh_name("batch", &mut used);
-        let contract = hook.contract;
-        let out = hook.out.as_deref();
-        let answered = hook.answered_by_mod;
-        let output = if let Some(out) = out {
-            let index = args
-                .iter()
-                .position(|(n, _)| n == out)
-                .ok_or_else(|| format!("missing output {out} in {name}"))?;
-            Some(args.remove(index))
-        } else {
-            None
-        };
-        if hook.stack_count.is_some() {
-            crate::catalog::validate_stack_count_output(name, output.as_ref().map(|(_, ty)| *ty))
-                .map_err(|error| error.to_string())?;
-        }
-        let collect_cancel = contract == Contract::Collect
-            && hook.cancellable == Some(true)
-            && args.iter().any(|(name, ty)| {
-                name == "cancel" && ty.to_token_stream().to_string() == "& mut bool"
-            });
-        let cancel_out = if collect_cancel { Some("cancel") } else { out };
-        let sticky_cancel = name == "registered_player_command";
-        let result = if collect_cancel {
-            " -> Flow".to_owned()
-        } else if let Some((_, ty)) = &output {
-            let Type::Reference(reference) = ty else {
-                return Err(format!("output must be a mutable reference in {name}"));
-            };
-            if reference.mutability.is_none() {
-                return Err(format!("output must be a mutable reference in {name}"));
-            }
-            match contract {
-                Contract::Cancel if reference.elem.to_token_stream().to_string() == "bool" => {
-                    " -> Flow".to_owned()
-                }
-                Contract::Replace if answered => {
-                    let answer = answered_type(&reference.elem)
-                        .ok_or_else(|| format!("{name}: output must be Option<Answered<T>>"))?;
-                    format!(" -> Option<{}>", answer.to_token_stream())
-                }
-                Contract::Replace => format!(" -> {}", reference.elem.to_token_stream()),
-                Contract::Collect if answered && answered_batch(&reference.elem).is_none() => {
-                    return Err(format!("{name}: output must be Vec<Answered<T>>"));
-                }
-                Contract::Collect => String::new(),
-                _ => return Err(format!("unexpected output type for {name}")),
-            }
-        } else {
-            String::new()
-        };
-        let host = context
-            .or_else(|| host_param::host_param(hook, receiver_mut, ticks))
-            .map(|param| {
-                (
-                    fresh_name(
-                        if hook.context.is_some() {
-                            "context"
-                        } else if is_level {
-                            "level"
-                        } else {
-                            "host"
-                        },
-                        &mut used,
-                    ),
-                    param,
-                )
-            });
-        // A scoped hook's parts: the trait its method goes on, and the lookup
-        // of the parts attached to the thing its `key` argument names.
-        let scoped = match &hook.scope {
-            None => None,
-            Some(scope) => {
-                let key = scope.key.as_str();
-                let (part_trait, table) = match scope.kind {
-                    PartKind::Block => ("BlockPart", "block"),
-                    PartKind::BlockEntity => ("BlockEntityPart", "block_entity"),
-                    PartKind::Item => ("ItemPart", "item"),
-                    PartKind::Menu => ("MenuPart", "menu"),
-                    PartKind::Fluid => ("FluidPart", "fluid"),
-                    PartKind::Entity => ("EntityPart", "entity"),
-                };
-                if is_render {
-                    return Err(format!("render hook {name} cannot be scoped"));
-                }
-                let (_, ty) = args
-                    .iter()
-                    .find(|(arg, _)| arg == key)
-                    .ok_or_else(|| format!("key {key} is not an argument of {name}"))?;
-                let key_type = ty.to_token_stream().to_string().replace("mod_api :: ", "");
-                let lookup = match key_type.as_str() {
-                    "BlockState" if table == "block" => format!("block_value({key})"),
-                    "BlockState" => {
-                        format!(
-                            "{table}(|| super::content::registry_keys::block_id({key}.block()))"
-                        )
-                    }
-                    "& ItemStack" => {
-                        format!("{table}(|| super::content::registry_keys::item_id({key}.item()))")
-                    }
-                    "& PlacementContext" if table == "item" => format!(
-                        "item(|| {key}.item.and_then(super::content::registry_keys::item_id))"
-                    ),
-                    "BlockEntityTypeKey" if table == "block_entity" => format!(
-                        "block_entity_kind(|| super::content::registry_keys::block_entity_type_name({key}))"
-                    ),
-                    "& str" => format!("{table}(|| Some({key}))"),
-                    "BlockEntityRef" if table == "block_entity" => {
-                        let host = &host.as_ref().ok_or("block entity handle needs a Host")?.0;
-                        format!(
-                            "block_entity_kind(|| {key}.kind({host}).and_then(super::content::registry_keys::block_entity_type_name))"
-                        )
-                    }
-                    // An entity's type id need not be its block's: its own table.
-                    "& ModBlockEntity" | "& mut ModBlockEntity" => {
-                        format!("block_entity_kind(|| Some({key}.id()))")
-                    }
-                    other => return Err(format!("key {key} of {name} has type {other}")),
-                };
-                Some((part_trait, lookup))
-            }
-        };
-        let event = fresh_name("event", &mut used);
-        let event_type = crate::event_type(name);
-        let hook_id = event_type.strip_suffix("Event").unwrap();
-        if !is_render {
-            hook_ids.push_str(&format!("{hook_id},\n"));
-            hook_constants.push_str(&format!(
-                "pub const {name}: Option<super::HookId> = Some(super::HookId::{hook_id});\n"
-            ));
-            hook_count += 1;
-            hook_targets.push_str(&format!("{:?},\n", hook.target));
-            if hook.side == Side::Client {
-                client_hooks.push_str(&format!("(HookId::{hook_id}, \"{name}\"),\n"));
-            }
-        }
-        // A mod listener may still be told of a cancelled event, and see and clear its cancel; a
-        // part never is.
-        let mod_cancel = (contract == Contract::Cancel || collect_cancel) && scoped.is_none();
-        if mod_cancel && !is_render {
-            cancel_hooks.push_str(&format!("pub const {name}: () = ();\n"));
-        }
-        let mut trait_params = vec!["&self".to_owned()];
-        let mut dispatch_params = Vec::new();
-        let mut call_args = Vec::new();
-        if let Some((name, param)) = &host {
-            trait_params.push(format!("{name}: {}", param.ty));
-            let by_side = param.ty == "HostSide" || param.ty == "LevelSide";
-            dispatch_params.push(format!(
-                "{}{name}: {}",
-                if by_side { "mut " } else { "" },
-                param.ty
-            ));
-            call_args.push(if by_side {
-                format!("{name}.reborrow()")
-            } else if param.ty.starts_with("&mut ") {
-                format!("&mut *{name}")
-            } else {
-                name.clone()
-            });
-        }
-
-        let mut lifetimes = EventLifetimes::default();
-        let mut fields = String::new();
-        let mut inits = Vec::new();
-        let mut write_back = String::new();
-        // The fields an isolated dispatch rolls back to the requested values on a listener's
-        // unwind (arismoko/horizon#2414 ruling), each with whether the event holds it behind a `&mut`.
-        let mut rollback: Vec<(String, bool)> = Vec::new();
-        // What each Part of an `undo_declined` hook starts from, and how that is put back.
-        let mut undo_keep = String::new();
-        let mut undo_restore = String::new();
-        let stack_outputs: Vec<_> = args
-            .iter()
-            .chain(output.as_ref().filter(|_| contract == Contract::Collect))
-            .filter_map(|(name, ty)| match ty {
-                Type::Reference(reference)
-                    if reference.mutability.is_some() && stack_list_output(ty) =>
-                {
-                    Some((name, &reference.elem))
-                }
-                _ => None,
-            })
-            .collect();
-        // Keep the last accepted API value, not a new clone for every untouched listener.
-        let stack_snapshots = stack_outputs
-            .iter()
-            .map(|(name, _)| format!("let mut __previous_{name} = {name}.clone();"))
-            .collect::<String>();
-        let stack_after = stack_outputs.iter().map(|(output, _)| format!(
-            "if *{event}.{output} != __previous_{output} {{ match __validate_{output}({event}.{output}) {{ Ok(()) => __previous_{output} = {event}.{output}.clone(), Err(error) => {{ *{event}.{output} = __previous_{output}.clone(); log::warn!(\"mod {{}} hook {name} output {output} refused: {{error:?}}\", super::content::crash::current_native_mod().unwrap_or(\"unknown\")); }} }} }}"
-        )).collect::<String>();
-        let collected = output.as_ref().filter(|_| contract == Contract::Collect);
-        // A draw surface reaches mods as its context's trait object, which the native call
-        // builds from `Game` and the surface.
-        let mut surface_calls = std::collections::HashMap::new();
-        for (name, ty) in args.iter().chain(collected) {
-            let drawn = DrawContext::of(contexts, ty);
-            if let Some((context, mutable)) = drawn {
-                if !mutable || receiver_mut != Some(false) {
-                    return Err(format!(
-                        "{}: a drawing hook takes &self and its surface as &mut",
-                        hook.name
-                    ));
-                }
-                surface_calls.insert(
-                    name.as_str(),
-                    format!(
-                        "&mut crate::game::host::draw::{}::new(self, {name})",
-                        context.game_struct()
-                    ),
-                );
-            }
-            let drawn: Option<Type> = drawn.map(|(context, _)| {
-                syn::parse_str(&format!("&mut dyn {}", context.trait_name)).expect("a trait name")
-            });
-            let ty = drawn.as_ref().unwrap_or(ty);
-            let mut owned_ty = ty.clone();
-            struct OwnedLootContext;
-            impl syn::visit_mut::VisitMut for OwnedLootContext {
-                fn visit_type_path_mut(&mut self, path: &mut syn::TypePath) {
-                    if path.path.segments.len() == 1 && path.path.segments[0].ident == "LootContext"
-                    {
-                        path.path.segments[0].arguments = syn::PathArguments::None;
-                    } else {
-                        syn::visit_mut::visit_type_path_mut(self, path);
-                    }
-                }
-            }
-            syn::visit_mut::VisitMut::visit_type_mut(&mut OwnedLootContext, &mut owned_ty);
-            let ty = &owned_ty;
-            dispatch_params.push(format!("{name}: {}", ty.to_token_stream()));
-            if collect_cancel && name == "cancel" {
-                continue;
-            }
-            let ty_str = ty.to_token_stream().to_string();
-            let mutable_entity = ty_str == "& mut ModBlockEntity";
-            let optional_mutable_entity = ty_str == "Option < & mut ModBlockEntity >";
-            // An answered collect hook's mods each push plain entries into their own batch;
-            // dispatch, not the mod, names the mod on each.
-            let batch_entry =
-                (answered && contract == Contract::Collect && Some(name.as_str()) == out)
-                    .then(|| match ty {
-                        Type::Reference(reference) => answered_batch(&reference.elem),
-                        _ => None,
-                    })
-                    .flatten();
-            let field_ty = if mutable_entity {
-                syn::parse_quote!(ModBlockEntityView<'_>)
-            } else if optional_mutable_entity {
-                syn::parse_quote!(Option<ModBlockEntityView<'_>>)
-            } else if let Some(entry) = batch_entry {
-                syn::parse_quote!(&mut Vec<#entry>)
-            } else {
-                ty.clone()
-            };
-            let (field, scalar) = lifetimes.field(&field_ty);
-            if hook.undo_declined && matches!(ty, Type::Reference(r) if r.mutability.is_some()) {
-                if scalar {
-                    return Err(format!(
-                        "{}: undo_declined does not support the mutable scalar {name}",
-                        hook.name
-                    ));
-                }
-                if mutable_entity {
-                    undo_keep.push_str(&format!("let __asked_{name} = {name}.snapshot(); "));
-                    undo_restore
-                        .push_str(&format!("{name}.apply_snapshot(__asked_{name}.clone()); "));
-                } else {
-                    undo_keep.push_str(&format!("let __asked_{name} = {name}.clone(); "));
-                    undo_restore.push_str(&format!("{name}.clone_from(&__asked_{name}); "));
-                }
-            }
-            if scalar {
-                rollback.push((name.clone(), false));
-            } else if matches!(&field_ty, Type::Reference(reference) if reference.mutability.is_some())
-            {
-                if hook.isolate && !rollback_pointee_is_copy(&field_ty) {
-                    return Err(format!(
-                        "{}: isolate rolls a listener's writes back to the requested values; \
-                         its mutable argument {name} must be a Copy primitive or a fixed array \
-                         of them",
-                        hook.name
-                    ));
-                }
-                rollback.push((name.clone(), true));
-            }
-            let visibility = if event_type == "ApplyEffectTickEvent" && name == "changes" {
-                "pub(super)"
-            } else {
-                "pub"
-            };
-            fields.push_str(&format!(
-                "{visibility} {name}: {},\n",
-                field.to_token_stream()
-            ));
-            if scalar {
-                inits.push(format!("{name}: *{name}"));
-                write_back.push_str(&format!("*{name} = {event}.{name};"));
-            } else if mutable_entity {
-                inits.push(if hook.undo_declined {
-                    format!("{name}: ModBlockEntityView::new(&mut *{name})")
-                } else {
-                    format!("{name}: ModBlockEntityView::new({name})")
-                });
-            } else if optional_mutable_entity {
-                inits.push(format!("{name}: {name}.map(ModBlockEntityView::new)"));
-            } else if batch_entry.is_some() {
-                inits.push(format!("{name}: &mut {batch}"));
-            } else if hook.undo_declined
-                && matches!(ty, Type::Reference(r) if r.mutability.is_some())
-            {
-                inits.push(format!("{name}: &mut *{name}"));
-            } else {
-                inits.push(name.clone());
-            }
-        }
-        if mod_cancel {
-            if args.iter().any(|(arg, _)| arg == "cancelled") {
-                return Err(format!(
-                    "{name}: a cancel hook's event has its own `cancelled` field"
-                ));
-            }
-            fields.push_str("/// Whether the event is cancelled: by the game or an earlier listener, or by this one\n/// setting it. Only a listener that receives cancelled events (`#[listener(receive_cancelled)]`)\n");
-            fields.push_str(if sticky_cancel {
-                "/// sees `true`. Once handled, the command skips ordinary parsing even if a later listener clears this field.\n"
-            } else {
-                "/// sees `true`, and setting it back to `false` lets the game's behaviour run.\n"
-            });
-            fields.push_str("pub cancelled: bool,\n");
-            inits.push(format!("cancelled: *{}", cancel_out.unwrap()));
-        }
-        if let Some((name, ty)) = output.as_ref().filter(|_| contract != Contract::Collect) {
-            dispatch_params.push(format!("{name}: {}", ty.to_token_stream()));
-        }
-        if !declared.is_empty() {
-            dispatch_params.truncate(usize::from(host.is_some()));
-            let (fields, generics) = carrier_fields(&carried);
-            dispatch_params.push(format!(
-                "call: calls::{carrier}{}",
-                if generics.is_empty() { "" } else { "<'_>" }
-            ));
-            calls.push_str(&format!(
-                "/// What the game passes `dispatch_{name}`: the hook's declared parameters.\n#[doc(hidden)]\n#[allow(missing_docs)]\n// no wire: internal call carrier, not an owned boundary value.\npub struct {carrier}{generics} {{\n{fields}}}\n"
-            ));
-        }
-        for (name, ty) in &stack_outputs {
-            dispatch_params.push(format!(
-                "__validate_{name}: &mut dyn FnMut(&{ty}) -> Result<(), StackWriteError>",
-                ty = ty.to_token_stream()
-            ));
-        }
-        let (generics, elided) = match (lifetimes.a, lifetimes.b) {
-            (_, true) => ("<'a, 'b>", "<'_, '_>"),
-            (true, false) => ("<'a>", "<'_>"),
-            (false, false) => ("", ""),
-        };
-        let wire_form = if generics.is_empty() {
-            "#[derive(horizon_mod_api_macros::Wire)]"
-        } else {
-            "// no wire: borrowed event crosses as call arguments."
-        };
-        // An owned event keeps the layout a published SDK had under its other name.
-        let under_wire_name = |declaration: String| match &hook.wire {
-            Some(wire) => {
-                let name = crate::event_type(wire);
-                let named = format!("::Wire)]\n#[wire(name = {name:?})]\n");
-                declaration.replacen("::Wire)]\n", &named, 1)
-            }
-            None => declaration,
-        };
-        if is_render {
-            render_dispatch.push_str(&format!(
-                "#[allow(missing_docs)]\n{wire_form}\npub struct {event_type}{generics} {{\n{fields}}}\n"
-            ));
+        let target = NativeTarget::resolve(root, hook, methods)?;
+        let inputs = target.inputs(hook)?;
+        let plan = HookPlan::new(hook, &inputs)?;
+        let Some(event) = plan.event(contexts, &mut calls, &mut sources.render_dispatch)? else {
             continue;
+        };
+        plan.register(&mut sources);
+        if target.in_game {
+            target.emit_fire(&plan, &event.surface_calls, &mut sources)?;
         }
-        trait_params.push(format!("{event}: &mut {event_type}{elided}"));
-        call_args.push(format!("&mut {event}"));
+        plan.emit_method(&event.trait_params, &mut sources);
+        sources.dispatch.push_str(&event.declaration);
+        plan.emit_dispatch(&event, &mut sources.dispatch);
+    }
+    if !calls.is_empty() {
+        sources.dispatch.push_str(&format!(
+            "#[doc(hidden)]\n#[allow(missing_docs)]\npub mod calls {{\nuse super::*;\n{calls}}}\n"
+        ));
+    }
+    Ok(sources)
+}
+
+impl HookPlan<'_> {
+    fn hook_id(&self) -> &str {
+        self.event_type.strip_suffix("Event").unwrap()
+    }
+
+    // A mod listener may still be told of a cancelled event, and see and clear its cancel; a
+    // part never is.
+    fn mod_cancel(&self) -> bool {
+        (self.hook.contract == Contract::Cancel || self.collect_cancel) && self.scoped.is_none()
+    }
+
+    fn cancel_out(&self) -> Option<&str> {
+        if self.collect_cancel {
+            Some("cancel")
+        } else {
+            self.hook.out.as_deref()
+        }
+    }
+
+    fn sticky_cancel(&self) -> bool {
+        self.hook.name == "registered_player_command"
+    }
+
+    fn register(&self, sources: &mut HookSources) {
+        let hook = self.hook;
+        let name = &hook.name;
+        let hook_id = self.hook_id();
+        sources.hook_ids.push_str(&format!("{hook_id},\n"));
+        sources.hook_constants.push_str(&format!(
+            "pub const {name}: Option<super::HookId> = Some(super::HookId::{hook_id});\n"
+        ));
+        sources.hook_count += 1;
+        sources
+            .hook_targets
+            .push_str(&format!("{:?},\n", hook.target));
+        if hook.side == Side::Client {
+            sources
+                .client_hooks
+                .push_str(&format!("(HookId::{hook_id}, \"{name}\"),\n"));
+        }
+        if self.mod_cancel() {
+            sources
+                .cancel_hooks
+                .push_str(&format!("pub const {name}: () = ();\n"));
+        }
+    }
+
+    fn emit_method(&self, trait_params: &[String], sources: &mut HookSources) {
+        let hook = self.hook;
+        let name = hook.name.as_str();
+        let contract = hook.contract;
+        let answered = hook.answered_by_mod;
+        let out = hook.out.as_deref();
+        let mod_cancel = self.mod_cancel();
+        let event = &self.names.event;
+        let result = &self.result;
         let unused = trait_params[1..]
             .iter()
             .map(|param| format!("let _ = {};", param.split(':').next().unwrap()))
             .collect::<String>();
         let default = match contract {
-            _ if collect_cancel => "Flow::Continue",
+            _ if self.collect_cancel => "Flow::Continue",
             Contract::Cancel => "Flow::Continue",
             Contract::Replace => "None",
             _ => "",
         };
-        // Reuse the exact host and drawing conversions for generated game-side calls.
-        if in_game {
-            // A scoped read hook can run against either the game or a borrowed
-            // tick view. Its native receiver carries the selected host.
-            let scoped_read_host = target.contains("::NativeHookHost<");
-            if scoped_read_host
-                && (hook.host != Some(HostAccess::Read) || receiver_mut != Some(false))
-            {
-                return Err(format!(
-                    "{name}: NativeHookHost requires a read-only host and receiver"
-                ));
-            }
-            let passed = host
-                .as_ref()
-                .map(|(_, param)| {
-                    if scoped_read_host {
-                        "self.host".to_owned()
-                    } else if param.call == "&*self" && receiver_mut == Some(false) {
-                        "self".to_owned()
-                    } else {
-                        param.call.to_owned()
-                    }
-                })
-                .into_iter()
-                .chain(if declared.is_empty() {
-                    args.iter()
-                        .chain(output.as_ref())
-                        .map(|(n, _)| {
-                            surface_calls
-                                .get(n.as_str())
-                                .cloned()
-                                .unwrap_or_else(|| n.clone())
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    vec!["call".to_owned()]
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let mut signature = sig.clone();
-            signature.ident = syn::Ident::new(&format!("fire_{name}"), signature.ident.span());
-            let target_path: syn::Path = syn::parse_str(target)
-                .map_err(|error| format!("invalid target for {name}: {error}"))?;
-            let receiver = &target_path.segments[target_path.segments.len() - 2].ident;
-            let guarded_carrier = !declared.is_empty()
-                && (hook.stack_count.is_some()
-                    || carried.iter().any(|(_, ty)| {
-                        ty.to_token_stream()
-                            .to_string()
-                            .split(|c: char| !c.is_alphanumeric())
-                            .any(|word| {
-                                matches!(word, "BlockState" | "LandingWrite" | "InsideWrite")
-                            })
-                    }));
-            if guarded_carrier {
-                let engine: Vec<_> = carried
-                    .iter()
-                    .map(|(name, ty)| {
-                        let mut ty = (*ty).clone();
-                        struct EngineTypes;
-                        impl syn::visit_mut::VisitMut for EngineTypes {
-                            fn visit_type_mut(&mut self, ty: &mut Type) {
-                                match ty.to_token_stream().to_string().as_str() {
-                                    "BlockState" => {
-                                        *ty =
-                                            syn::parse_quote!(horizon_world::registry::BlockStateId)
-                                    }
-                                    "LandingWrite" => {
-                                        *ty = syn::parse_quote!(horizon_world::level::LandingWrite)
-                                    }
-                                    "InsideWrite" => {
-                                        *ty = syn::parse_quote!(horizon_world::level::InsideWrite)
-                                    }
-                                    _ => syn::visit_mut::visit_type_mut(self, ty),
-                                }
-                            }
-                        }
-                        syn::visit_mut::VisitMut::visit_type_mut(&mut EngineTypes, &mut ty);
-                        (name.clone(), ty)
-                    })
-                    .collect();
-                let refs: Vec<_> = engine.iter().map(|(name, ty)| (name.clone(), ty)).collect();
-                let (fields, generics) = carrier_fields(&refs);
-                let visibility = method.vis.to_token_stream();
-                fire.push_str(&format!(
-                    "{visibility} struct {carrier}{generics} {{ {fields} }}\n"
-                ));
-                for arg in &mut signature.inputs {
-                    if let FnArg::Typed(arg) = arg
-                        && arg.pat.to_token_stream().to_string() == "call"
-                    {
-                        *arg.ty = syn::parse_str(&format!(
-                            "{carrier}{}",
-                            if generics.is_empty() { "" } else { "<'_>" }
-                        ))
-                        .unwrap();
-                    }
-                }
-            }
-            let crossing = if declared.is_empty() || guarded_carrier {
-                stack_crossing_routed(
-                    &args,
-                    output.as_ref(),
-                    contract == Contract::Collect,
-                    hook_id,
-                    scoped.is_some(),
-                    hook.scope.as_ref().and_then(|scope| match scope.kind {
-                        PartKind::Block => Some(scope.key.as_str()),
-                        _ => None,
-                    }),
-                    &surface_calls,
-                    match hook.stack_count {
-                        Some(crate::catalog::StackCount::Trim) => hook.out.as_deref(),
-                        None => None,
-                    },
-                )
-            } else {
-                None
-            };
-            let body = if let Some(crossing) = crossing {
-                let passed = host
-                    .as_ref()
-                    .map(|(_, param)| {
-                        if scoped_read_host {
-                            "self.host".to_owned()
-                        } else if param.call == "&*self" && receiver_mut == Some(false) {
-                            "self".to_owned()
-                        } else {
-                            param.call.to_owned()
-                        }
-                    })
-                    .into_iter()
-                    .chain(crossing.arguments.iter().cloned().map(|argument| {
-                        surface_calls
-                            .get(argument.as_str())
-                            .cloned()
-                            .unwrap_or(argument)
-                    }))
-                    .chain(crossing.validators.iter().cloned())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if guarded_carrier {
-                    let names = carried
-                        .iter()
-                        .map(|(name, _)| name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let fields = args
-                        .iter()
-                        .chain(output.as_ref())
-                        .zip(&crossing.arguments)
-                        .map(|((name, _), value)| format!("{name}: {value}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let host = host
-                        .as_ref()
-                        .map(|(_, param)| format!("{}, ", param.call))
-                        .unwrap_or_default();
-                    format!(
-                        "let {carrier} {{ {names} }} = call; {} mod_api::{call}({host}mod_api::__private::{carrier} {{ {fields} }}{}); {}",
-                        crossing.before,
-                        crossing
-                            .validators
-                            .iter()
-                            .map(|value| format!(", {value}"))
-                            .collect::<String>(),
-                        crossing.after
-                    )
-                } else {
-                    format!(
-                        "{} mod_api::{call}({passed}); {}",
-                        crossing.before, crossing.after
-                    )
-                }
-            } else {
-                format!("mod_api::{call}({passed});")
-            };
-            fire.push_str(&format!(
-                "impl {receiver}<'_> {{ #[inline] pub(super) {signature} {{ {body} }} }}\n",
-                signature = signature.to_token_stream()
-            ));
-            if fill {
-                let passed = sig
-                    .inputs
-                    .iter()
-                    .filter_map(|arg| match arg {
-                        FnArg::Typed(arg) => Some(arg.pat.to_token_stream().to_string()),
-                        FnArg::Receiver(_) => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                fills.push(Fill {
-                    native: native.clone(),
-                    call: format!("self.fire_{name}({passed});"),
-                });
-            }
-        }
-        let invoke = call_args.join(", ");
         let trait_params = trait_params.join(", ");
-        let dispatch_params = dispatch_params.join(", ");
-        let trait_name = "Hooks";
         let mut method_source = String::new();
         for line in hook.doc.trim().lines() {
             method_source.push_str(&format!(
@@ -837,8 +251,9 @@ pub(super) fn emit<'a>(
             Side::Both => "both",
         };
         method_source.push_str(&format!("/// Side: {side}.\n"));
+        let shared_docs = method_source.len();
         // A scoped hook is its part's method alone: a global moment beside it is its own hook.
-        let callee = if scoped.is_some() { "part" } else { "mod" };
+        let callee = if self.scoped.is_some() { "part" } else { "mod" };
         match (contract, out) {
             (Contract::Cancel, Some(out)) if mod_cancel => method_source.push_str(&format!(
                 "///\n/// Return `Flow::Cancel` to take it: this sets `{out}`, and later mods are skipped unless they\n/// listen with `#[listener(receive_cancelled)]`; those see `{event}.cancelled` and may set it back to\n/// `false`.\n"
@@ -860,365 +275,29 @@ pub(super) fn emit<'a>(
             )),
             _ => {}
         }
-        let mut part_method_source = String::new();
-        if hook.part == Some(PartKind::Item) {
-            for line in hook.doc.trim().lines() {
-                part_method_source.push_str(&format!(
-                    "///{}{line}\n",
-                    if line.is_empty() { "" } else { " " }
-                ));
-            }
-            part_method_source.push_str(&format!("/// Side: {side}.\n"));
-            if let Some(out) = out {
-                part_method_source.push_str(&format!(
-                    "///\n/// Return `Flow::Cancel` to take it: this sets `{out}`, and later parts are skipped.\n"
-                ));
-            }
-            part_method_source.push_str(&format!(
-                "fn {name}({trait_params}){result} {{ {unused} {default} }}\n"
-            ));
-        }
-        method_source.push_str(&format!(
-            "fn {name}({trait_params}){result} {{ {unused} {default} }}\n"
-        ));
-        match &scoped {
-            Some((part_trait, _)) => part_traits
+        let method = format!("fn {name}({trait_params}){result} {{ {unused} {default} }}\n");
+        method_source.push_str(&method);
+        match &self.scoped {
+            Some((part_trait, _)) => sources
+                .part_traits
                 .entry(*part_trait)
                 .or_default()
                 .push_str(&method_source),
             None => {
-                traits.push_str(&method_source);
+                sources.traits.push_str(&method_source);
                 if hook.part == Some(PartKind::Item) {
-                    part_traits
-                        .entry("ItemPart")
-                        .or_default()
-                        .push_str(&part_method_source);
-                }
-            }
-        }
-        let trait_name = scoped
-            .as_ref()
-            .map_or(trait_name, |(part_trait, _)| part_trait);
-        dispatch.push_str(&under_wire_name(format!(
-            "/// What [`{trait_name}::{name}`] is told. Each field is that hook's argument of the same name, described in the hook's doc.\n#[allow(missing_docs)]\n{wire_form}\npub struct {event_type}{generics} {{\n{fields}}}\n"
-        )));
-        let build = format!(
-            "{stack_snapshots}{}let {}{event} = {event_type} {{ {} }};",
-            if answered && contract == Contract::Collect {
-                format!("let mut {batch} = Vec::new(); ")
-            } else {
-                String::new()
-            },
-            if matches!(name, "blocks" | "items") {
-                ""
-            } else {
-                "mut "
-            },
-            inits.join(", "),
-        );
-        let build = if name == "block_entity_tick" {
-            format!("{build} let mut tick_changed = false;")
-        } else {
-            build
-        };
-        // A trait mod's call is marked with the mod for a panic to name.
-        let each = match &hook.owner {
-            // An answered replace hook asks only the mod the `owner` argument names: the other
-            // mods are not called, so they never see the event's arguments.
-            Some(owner) if answered => {
-                format!("super::entered_owned_with_id(HookId::{hook_id}, \"{name}\", {owner})")
-            }
-            _ if answered || hook.collect_validator.is_some() => {
-                format!("super::entered_with_id(HookId::{hook_id}, \"{name}\")")
-            }
-            _ => format!("super::entered(HookId::{hook_id}, \"{name}\")"),
-        };
-        // One callee's call: a mod's, or a scoped hook's part's.
-        let call = |callee: &str, exit: &str| {
-            // Early exits must validate while the listener still owns the scope.
-            let exit = format!("{stack_after} {exit}");
-            let invocation = match contract {
-                _ if name == "block_entity_tick" => format!(
-                    "*{event}.reply = BlockEntityTickReply::Changed; {event}.entity.__begin_tick_listener(); {callee}.{name}({invoke}); let listener_reply = *{event}.reply; {event}.entity.__finish_tick_listener(listener_reply); tick_changed |= listener_reply == BlockEntityTickReply::Changed;"
-                ),
-                Contract::Cancel => format!(
-                    "if matches!({callee}.{name}({invoke}), Flow::Cancel) {{ *{o} = true; {exit}; }}",
-                    o = out.unwrap()
-                ),
-                Contract::Replace if answered => format!(
-                    "if let Some({replacement}) = {callee}.{name}({invoke}) {{ *{o} = Some(Answered {{ answer: {replacement}, mod_id }}); {exit}; }}",
-                    o = out.unwrap()
-                ),
-                Contract::Replace => format!(
-                    "if let Some({replacement}) = {callee}.{name}({invoke}) {{ *{o} = Some({replacement}); {exit}; }}",
-                    o = out.unwrap()
-                ),
-                // Each stepper gets an independent candidate, including the read-only
-                // contact fields. Never expose a previous part's damage to a later one.
-                Contract::Collect if name == "step_on" => format!(
-                    r#"
-                    let mut velocity = *{event}.velocity;
-                    let mut stuck = *{event}.stuck;
-                    let mut candidate = StepOnEvent {{
-                        velocity: &mut velocity, stuck: &mut stuck, damage: 0.0, ..{event}
-                    }};
-                    let answer = super::content::crash::catch_in_recovery_scope(|| {{
-                        super::contain_listener_refusal(|| {{
-                            {callee}.step_on(&mut candidate);
-                            true
-                        }})
-                    }});
-                    let total = {event}.damage + candidate.damage;
-                    if matches!(answer, Ok(true)) && candidate.damage >= 0.0 && total.is_finite()
-                        && candidate.velocity.iter().all(|v| v.is_finite())
-                        && candidate.stuck.iter().all(|v| v.is_finite() && *v >= 0.0)
-                    {{
-                        *{event}.velocity = *candidate.velocity;
-                        *{event}.stuck = *candidate.stuck;
-                        {event}.damage = total;
-                    }} else {{
-                        log::warn!("refused step_on outputs from {{}}", super::content::crash::current_native_mod().unwrap_or("unknown"));
-                    }}
-                    "#
-                ),
-                Contract::Collect if answered => format!(
-                    "{callee}.{name}({invoke}); {o}.extend({event}.{o}.drain(..).map(|answer| Answered {{ answer, mod_id }}));",
-                    o = out.unwrap()
-                ),
-                Contract::Collect if hook.collect_validator.is_some() => {
-                    let validator = hook.collect_validator.as_ref().unwrap();
-                    let output = out.unwrap();
-                    format!(
-                        "let previous = {event}.{output}.clone(); {callee}.{name}({invoke}); {validator}(mod_id, &previous, {event}.{output});"
-                    )
-                }
-                _ => format!("{callee}.{name}({invoke});"),
-            };
-            format!("{invocation} {stack_after}")
-        };
-        let binding = if answered || hook.collect_validator.is_some() {
-            format!("(mod_id, {mod_item})")
-        } else {
-            mod_item.clone()
-        };
-        // The arismoko/horizon#2414 ruling an isolated cancel hook carries: a listener that unwinds keeps the
-        // **requested** outputs — not one an earlier listener had proposed — is skipped by this
-        // hook for the session, and no later listener runs on this invocation.
-        let (isolate_snapshot, isolate_restore) = if hook.isolate {
-            let snapshot = rollback
-                .iter()
-                .map(|(name, by_reference)| {
-                    format!(
-                        "let __requested_{name} = {}{event}.{name}; ",
-                        if *by_reference { "*" } else { "" }
-                    )
-                })
-                .chain(std::iter::once(format!(
-                    "let __requested_cancelled = {event}.cancelled; "
-                )))
-                .collect::<String>();
-            let restore = rollback
-                .iter()
-                .map(|(name, by_reference)| {
-                    format!(
-                        "{}{event}.{name} = __requested_{name}; ",
-                        if *by_reference { "*" } else { "" }
-                    )
-                })
-                .chain(std::iter::once(format!(
-                    "{event}.cancelled = __requested_cancelled; "
-                )))
-                .collect::<String>();
-            (snapshot, restore)
-        } else {
-            (String::new(), String::new())
-        };
-        // A listener's stack-list commit follows the cancel statement, separated by `;` so the
-        // generated `if` is never read as the start of an `else if`.
-        let cancel_step = {
-            let cancel = format!(
-                "if matches!({mod_item}.{name}({invoke}), Flow::Cancel) {{ {event}.cancelled = true; }}"
-            );
-            // A listener can rebind borrowed fields on its event. Never let a prior mod
-            // substitute the destination a later pre-connect listener is deciding on.
-            let cancel = if name == "client_connect_pre" {
-                format!("{event}.address = address; {event}.name = name; {cancel}")
-            } else if sticky_cancel {
-                // The raw player-command hook can already have executed the command.
-                format!(
-                    "let __was_cancelled = {event}.cancelled; {cancel} {event}.cancelled |= __was_cancelled;"
-                )
-            } else {
-                cancel
-            };
-            if stack_after.is_empty() {
-                cancel
-            } else {
-                format!("{cancel}; {stack_after}")
-            }
-        };
-        let (lookup, calls) = match &scoped {
-            None if matches!(name, "blocks" | "items") => (
-                String::new(),
-                format!(
-                    "for (mod_id, {mod_item}) in super::entered_with_id(HookId::{hook_id}, \"{name}\") {{ let mut local = Vec::new(); {{ let mut {event} = {event_type} {{ {name}: &mut local }}; {mod_item}.{name}(context, &mut {event}); }} for declaration in &mut local {{ if let Err(reason) = super::parts::own_declaration(mod_id, declaration) {{ context.refuse_declaration(reason); }} }} {event}.{name}.extend(local); }}"
-                ),
-            ),
-            // The one mod the hook names (its `owner` argument) is the only one told.
-            None if contract == Contract::Listen && hook.owner.is_some() => (
-                String::new(),
-                format!(
-                    "{{ let mut {entered} = super::runtime::ListenerScope::new(); for (_, owner) in super::listening(HookId::{hook_id}) {{ if owner.id != {event}.{field} {{ continue; }} let {mod_item} = {entered}.enter(owner, \"{name}\"); {} }} }}",
-                    call(&mod_item, "break"),
-                    field = hook.owner.as_deref().unwrap(),
-                ),
-            ),
-            None if name == "apply_effect_tick" => (
-                String::new(),
-                format!(
-                    "{{ let __owner = super::effect_owner({event}.effect); let mut {entered} = super::runtime::ListenerScope::new(); for (_, owner) in super::listening(HookId::{hook_id}) {{ if let Some(expected) = __owner && owner.id != expected {{ continue; }} let {mod_item} = {entered}.enter(owner, \"{name}\"); {} }} }}",
-                    call(&mod_item, "break"),
-                ),
-            ),
-            // A vanilla root a mod took over (`replace_vanilla_commands`) runs only in that mod:
-            // the game names it around the dispatch, and every other listener is skipped.
-            None if mod_cancel && name == "run_mod_command" => (
-                String::new(),
-                format!(
-                    "{{ let __owner = super::command_owner(); let mut {entered} = super::runtime::ListenerScope::new(); for ({receives}, {mod_entry}) in super::listening(HookId::{hook_id}) {{ if __owner.is_some_and(|expected| {mod_entry}.id != expected) || ({event}.cancelled && !{receives}) {{ continue; }} let {mod_item} = {entered}.enter({mod_entry}, \"{name}\"); {cancel_step} }} }} *{o} = {event}.cancelled;",
-                    o = cancel_out.unwrap()
-                ),
-            ),
-            None if mod_cancel && hook.isolate => (
-                String::new(),
-                format!(
-                    "{{ {isolate_snapshot} let mut {entered} = super::runtime::ListenerScope::new(); for ({receives}, {mod_entry}) in super::listening(HookId::{hook_id}) {{ if super::runtime::poisoned(HookId::{hook_id}, {mod_entry}.id) || ({event}.cancelled && !{receives}) {{ continue; }} let {mod_item} = {entered}.enter({mod_entry}, \"{name}\"); match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {mod_item}.{name}({invoke}))) {{ Ok(Flow::Cancel) => {{ {event}.cancelled = true; }} Ok(_) => {{}} Err(_unwound) => {{ {isolate_restore} super::runtime::poison(HookId::{hook_id}, {mod_entry}.id); *{o} = {event}.cancelled; return; }} }} }} }} *{o} = {event}.cancelled;",
-                    o = out.unwrap()
-                ),
-            ),
-            None if mod_cancel && name == "serverbound_packet_body" => (
-                String::new(),
-                format!(
-                    "{{ let mut {entered} = super::runtime::ListenerScope::new(); for ({receives}, {mod_entry}) in super::listening(HookId::{hook_id}) {{ if ({event}.cancelled && !{receives}) || !super::packet_filter_matches({mod_entry}, packet) {{ continue; }} let {mod_item} = {entered}.enter({mod_entry}, \"{name}\"); {cancel_step} }} }} *{o} = {event}.cancelled;",
-                    o = cancel_out.unwrap()
-                ),
-            ),
-            None if mod_cancel => (
-                String::new(),
-                format!(
-                    "{{ let mut {entered} = super::runtime::ListenerScope::new(); for ({receives}, {mod_entry}) in super::listening(HookId::{hook_id}) {{ if {event}.cancelled && !{receives} {{ continue; }} let {mod_item} = {entered}.enter({mod_entry}, \"{name}\"); {cancel_step} }} }} *{o} = {event}.cancelled;",
-                    o = cancel_out.unwrap()
-                ),
-            ),
-            None => (
-                String::new(),
-                format!(
-                    "for {binding} in {each} {{ if super::contain_listener_refusal(|| {{ {} false }}) {{ break; }} }}",
-                    call(&mod_item, "return true")
-                ),
-            ),
-            Some((_, lookup)) => (
-                // The parts are looked up first: the key may be moved into the event. A worldgen
-                // Part method runs on the worker threads too: it reads the server's published table.
-                format!(
-                    "\nif !super::has_part_hook(HookId::{hook_id}) {{ return; }} let {part_table} = {}; let {part_list} = {part_table}.for_hook(HookId::{hook_id}).map_or(&[][..], |table| table.{lookup}); if {part_list}.is_empty() {{ return; }}",
-                    if hook.context == Some(PhaseContext::Worldgen) {
-                        "super::worldgen_parts()".to_owned()
-                    } else {
-                        format!("super::parts(HookId::{hook_id}, \"{name}\")")
+                    let part_method_source = sources.part_traits.entry("ItemPart").or_default();
+                    part_method_source.push_str(&method_source[..shared_docs]);
+                    if let Some(out) = out {
+                        part_method_source.push_str(&format!(
+                            "///\n/// Return `Flow::Cancel` to take it: this sets `{out}`, and later parts are skipped.\n"
+                        ));
                     }
-                ),
-                if hook.undo_declined {
-                    // Each Part gets a transaction and an event of its own.
-                    let (host, _) = host.as_ref().expect("a server hook has a host");
-                    format!(
-                        "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ if super::taken_alone(&mut *{host}, |{host}| {{ {build} {part_item}.{name}({invoke}) }}) {{ *{o} = true; break; }} {undo_restore} }}",
-                        o = out.unwrap()
-                    )
-                } else {
-                    format!(
-                        "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ {} }}",
-                        call(&part_item, "break"),
-                    )
-                },
-            ),
-        };
-        let build = if hook.undo_declined { undo_keep } else { build };
-        let write_back = if name == "block_entity_tick" {
-            format!(
-                "*{event}.reply = if tick_changed {{ BlockEntityTickReply::Changed }} else {{ BlockEntityTickReply::Unchanged }}; {write_back}"
-            )
-        } else {
-            write_back
-        };
-        let body = match contract {
-            _ if mod_cancel => format!(
-                "if *{o} && !super::receives_cancelled(HookId::{hook_id}) {{ return; }} {build} {calls} {write_back}",
-                o = cancel_out.unwrap()
-            ),
-            Contract::Cancel => format!(
-                "if *{o} {{ return; }} {lookup} {build} {calls} {write_back}",
-                o = out.unwrap()
-            ),
-            Contract::Replace => format!(
-                "if {o}.is_some() {{ return; }} {lookup} {build} {calls} {write_back}",
-                o = out.unwrap()
-            ),
-            _ => format!("{lookup} {build} {calls} {write_back}"),
-        };
-        let early_return = if scoped.is_some() {
-            String::new()
-        } else {
-            format!("if !super::listened(HookId::{hook_id}) {{ return; }}")
-        };
-        let unpack = if declared.is_empty() {
-            String::new()
-        } else {
-            let names: Vec<_> = carried.iter().map(|(arg, _)| arg.as_str()).collect();
-            format!("let calls::{carrier} {{ {} }} = call;\n", names.join(", "))
-        };
-        dispatch.push_str(&format!(
-            "#[doc(hidden)] pub fn dispatch_{name}({dispatch_params}) {{ {unpack}{early_return}\n{body} }}\n"
-        ));
-        if hook.part == Some(PartKind::Item) {
-            let part_key = fresh_name("item", &mut used);
-            let o = out.unwrap();
-            let part_params = if dispatch_params.is_empty() {
-                format!("{part_key}: &str")
-            } else {
-                format!("{part_key}: &str, {dispatch_params}")
-            };
-            let part_lookup = format!(
-                "if *{o} || !super::has_part_hook(HookId::{hook_id}) {{ return; }} let {part_table} = super::parts(HookId::{hook_id}, \"{name}\"); let {part_list} = {part_table}.for_hook(HookId::{hook_id}).map_or(&[][..], |table| table.item(|| Some({part_key}))); if {part_list}.is_empty() {{ return; }}"
-            );
-            let part_calls = format!(
-                "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ {} }}",
-                call(&part_item, "break"),
-            );
-            dispatch.push_str(&format!(
-                "#[doc(hidden)] pub fn dispatch_{name}_part({part_params}) {{ {unpack}{part_lookup} {build} {part_calls} {write_back} }}\n"
-            ));
+                    part_method_source.push_str(&method);
+                }
+            }
         }
     }
-    if !calls.is_empty() {
-        dispatch.push_str(&format!(
-            "#[doc(hidden)]\n#[allow(missing_docs)]\npub mod calls {{\nuse super::*;\n{calls}}}\n"
-        ));
-    }
-    Ok(HookSources {
-        traits,
-        dispatch,
-        render_dispatch,
-        part_traits,
-        fills,
-        fire,
-        hook_ids,
-        hook_constants,
-        cancel_hooks,
-        client_hooks,
-        hook_count,
-        hook_targets,
-    })
 }
 
 /// A carrier's fields, each type with its elided lifetimes named `'a`, and its generics.
@@ -2133,12 +1212,12 @@ fn main() {
     }
 }
 
-fn carrier_fields(args: &[(String, &Type)]) -> (String, &'static str) {
+fn carrier_fields(args: &[(String, Type)]) -> (String, &'static str) {
     let mut lifetimes = CarrierLifetimes::default();
     let fields = args
         .iter()
         .map(|(arg, ty)| {
-            let mut ty = (*ty).clone();
+            let mut ty = ty.clone();
             lifetimes.visit_type_mut(&mut ty);
             format!("pub {arg}: {},\n", ty.to_token_stream())
         })
