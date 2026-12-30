@@ -497,14 +497,18 @@ impl Loading {
         self.gui = Some(gui);
         self.title_drawn = false;
         horizon_client::ui_theme::reset_atlas();
+        // Release before applying VSync so the boot renderer keeps the requested
+        // mode for its replacement without rebuilding the outgoing swapchain.
+        if self.window.is_some()
+            && let Some(renderer) = &mut self.renderer
+        {
+            renderer.release_surface();
+        }
         self.apply_menu_settings();
         let Some(window) = self.window.clone() else {
             return;
         };
         let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
-        if let Some(renderer) = &mut self.renderer {
-            renderer.release_surface();
-        }
         let bundle = self.gui.as_ref().expect("the menu bundle was just set");
         let _step = startup::step("renderer.title_artwork");
         match loading_renderer(
