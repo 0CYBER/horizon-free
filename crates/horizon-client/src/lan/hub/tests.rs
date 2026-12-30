@@ -3142,6 +3142,60 @@ fn an_effect_synced_after_its_command_is_sent_once_at_its_full_duration() {
     assert_eq!(sent_durations(&rx), vec![599]);
 }
 
+#[test]
+fn an_effect_countdown_leaves_the_guest_unwritten_until_the_refresh() {
+    let (mut hub, rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| {
+        g.effects.add(EffectInstance::new("speed", 602, 0));
+    });
+    hub.sync_all_effects();
+    hub.guests.update(0, |g| g.effects.tick());
+    hub.guests.drain_written(|_, _| {});
+    hub.sync_all_effects();
+    hub.guests
+        .drain_written(|_, _| panic!("countdown rewrote the guest"));
+    hub.guests.update(0, |g| g.effects.tick());
+    hub.sync_all_effects();
+    hub.sync_all_effects();
+    assert_eq!(sent_durations(&rx), [602, 600]);
+}
+
+#[test]
+fn clearing_effects_after_a_refresh_and_quiet_sync_removes_in_active_order() {
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:mob_effect".to_string(),
+        horizon_protocol::registry::Ids::from_names(vec![
+            "minecraft:speed".to_string(),
+            "minecraft:haste".to_string(),
+        ]),
+    );
+    let (mut hub, rx) = hub_with_sync(sync);
+    hub.guests.update(0, |g| {
+        g.effects.add(EffectInstance::new("speed", 601, 0));
+        g.effects.add(EffectInstance::new("haste", -1, 0));
+    });
+    hub.sync_all_effects();
+    hub.guests.update(0, |g| g.effects.tick());
+    hub.sync_all_effects(); // The refresh puts speed after haste.
+    hub.sync_all_effects(); // A quiet sync restores active order.
+    assert_eq!(sent_durations(&rx), [601, -1, 600]);
+    hub.guests.update(0, |g| g.effects.clear());
+    hub.sync_all_effects();
+    hub.sync_all_effects();
+    let removed: Vec<_> = rx
+        .try_iter()
+        .filter_map(|out| {
+            let (id, payload) = packet_parts(&out)?;
+            match C::decode(id, payload).ok()? {
+                C::RemoveMobEffect(p) => Some(p.effect),
+                _ => None,
+            }
+        })
+        .collect();
+    assert_eq!(removed, [0, 1]);
+}
+
 /// A horse's Levitation and Slow Falling reach the player riding it, whose client moves the
 /// horse by them: `ServerPlayer.startRiding` sends each effect unblended, `tickEffects`'
 /// `onEffectUpdated` refreshes one at 600 ticks left and `addEffect` a changed one

@@ -3040,33 +3040,38 @@ impl Hub {
     }
     fn sync_effects(&mut self, i: usize) {
         let g = &self.guests[i];
-        if g.effects.list.is_empty() && g.sent_effects.is_empty() {
+        let now = g.effects.tick_count;
+        let needs_update = |e: &EffectInstance, s: &SentEffect| {
+            let ticked = now.wrapping_sub(s.tick_count);
+            let expected = if s.duration == -1 {
+                -1
+            } else {
+                s.duration - ticked
+            };
+            let refresh = ticked > 0 && e.duration > 0 && e.duration % 600 == 0;
+            s.amplifier != e.amplifier
+                || s.flags != PlayerEffects::flags(e)
+                || e.duration != expected
+                || refresh
+        };
+        // Keep the original send ticks. Order matters too: a later clear removes
+        // effects in sent order, and the diff below appends updates last.
+        if g.effects.list.len() == g.sent_effects.len()
+            && g.effects
+                .list
+                .iter()
+                .zip(&g.sent_effects)
+                .all(|(e, s)| e.id == s.id && !needs_update(e, s))
+        {
             return;
         }
-        let now = g.effects.tick_count;
         let mut sent = Vec::with_capacity(g.effects.list.len());
         let mut changes = Vec::new();
         for e in &g.effects.list {
             match g.sent_effects.iter().find(|s| s.id == e.id) {
                 None => changes.push((e.clone(), true)),
-                Some(s) => {
-                    let ticked = now.wrapping_sub(s.tick_count);
-                    let expected = if s.duration == -1 {
-                        -1
-                    } else {
-                        s.duration - ticked
-                    };
-                    let refresh = ticked > 0 && e.duration > 0 && e.duration % 600 == 0;
-                    if s.amplifier != e.amplifier
-                        || s.flags != PlayerEffects::flags(e)
-                        || e.duration != expected
-                        || refresh
-                    {
-                        changes.push((e.clone(), false));
-                    } else {
-                        sent.push(s.clone());
-                    }
-                }
+                Some(s) if needs_update(e, s) => changes.push((e.clone(), false)),
+                Some(s) => sent.push(s.clone()),
             }
         }
         let removed: Vec<&'static str> = g
