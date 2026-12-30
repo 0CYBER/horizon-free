@@ -551,7 +551,7 @@ impl History {
         ];
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
     fn replay(&self, seen: &mut Seen, peaks: &mut [[f32; 2]; 2], common: Option<PadState>) {
         replay_samples(&self.samples, seen, peaks, common);
     }
@@ -704,14 +704,14 @@ pub(super) fn replay(
     peaks: &mut [[f32; 2]; 2],
     common: Option<PadState>,
 ) {
-    let samples = with_sdl(move |sdl, _| {
-        let sdl = sdl.as_ref()?;
-        let (key, _, _) = sdl.pads.get(&id)?;
-        Some(sdl.histories.get(key)?.samples.clone())
+    with_sdl(|reader, _| {
+        if let Some(sdl) = reader
+            && let Some((key, _, _)) = sdl.pads.get(&id)
+            && let Some(history) = sdl.histories.get(key)
+        {
+            history.replay(seen, peaks, common);
+        }
     });
-    if let Some(samples) = samples {
-        replay_samples(&samples, seen, peaks, common);
-    }
 }
 
 #[cfg(not(target_os = "macos"))]
