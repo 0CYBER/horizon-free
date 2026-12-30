@@ -240,9 +240,11 @@ impl Game<'_> {
             ),
         );
         let mut out = Vec::new();
-        if self
-            .player_view()
-            .is_some_and(|p| p.bounds.intersects(area))
+        if !self.lan_acting_fake
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.bounds().intersects(area))
         {
             out.push(PLAYER);
         }
@@ -338,15 +340,16 @@ impl Game<'_> {
 
     /// `BellBlockEntity.tick` and `makeRaidersGlow`, using live entity/tag state.
     fn tick_bell(&mut self, pos: [i32; 3], raiders: &std::collections::HashSet<String>) {
-        let player = self.player_view().map(|p| BellEntity {
-            position: [p.position.x, p.position.y, p.position.z],
-            alive: p.alive,
-            raider: false,
-        });
         let mobs = &self.mobs;
         let entity = |h: u64| {
             if h == PLAYER {
-                return player;
+                // A full player_view would scan scoreboard allies for every loaded bell.
+                let p = self.player.as_ref().filter(|_| !self.lan_acting_fake)?;
+                return Some(BellEntity {
+                    position: [p.position.x, p.position.y, p.position.z],
+                    alive: !p.health.dead_or_dying(),
+                    raider: false,
+                });
             }
             let m = mobs.iter().find(|m| u64::from(m.id) == h)?;
             Some(BellEntity {
