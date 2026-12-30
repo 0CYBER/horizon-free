@@ -1049,7 +1049,7 @@ pub(super) fn load_resources_with_source(
         core: WorldCore {
             item_data,
             facts,
-            biomes: biomes.clone(),
+            biomes,
             environment,
             collision,
             motion,

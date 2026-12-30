@@ -778,8 +778,7 @@ impl Game<'_> {
             }
             // An existing resource load resets this pack's stamp when it applies. Let it
             // finish before changing what its workers read; the next build rechecks demand.
-            if self.rest_loader.is_none() && self.pack_reload.is_none() && !self.pending_pack_reload
-            {
+            if self.rest_loader.is_none() && !self.pack_reload_busy() {
                 horizon_client::sprites::set_labpbr_maps(material_maps);
                 log::info!("Horizon: reloading resources for native pack material-map demand");
                 self.reload_packs();

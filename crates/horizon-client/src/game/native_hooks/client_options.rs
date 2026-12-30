@@ -647,7 +647,7 @@ mod tests {
                 .contains(&"high_contrast".into())
         );
         assert!(
-            game.pack_reload.is_some() || game.pending_pack_reload,
+            game.pack_reload_busy(),
             "the pack change starts a resource reload"
         );
 

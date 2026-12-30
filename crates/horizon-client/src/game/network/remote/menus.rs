@@ -6,6 +6,32 @@ use crate::game::ReplacedScreen;
 const DROP_COST: u32 = 20;
 const LOCAL_DROP_THRESHOLD: u32 = 1280;
 
+impl Remote {
+    /// Invalidate the cached slot geometry when the server stops supplying it.
+    pub(super) fn clear_extra_inventory(&mut self) {
+        self.inventory_extra_slots.clear();
+        self.inventory_extra_geometry_rev = self.inventory_extra_geometry_rev.wrapping_add(1);
+    }
+
+    fn replace_extra_inventory(
+        &mut self,
+        slots: Vec<crate::game::native_inventory_slots::ClientInventoryExtraSlot>,
+        generation: i64,
+    ) {
+        let geometry_changed = self.inventory_extra_slots.len() != slots.len()
+            || self
+                .inventory_extra_slots
+                .iter()
+                .zip(&slots)
+                .any(|(a, b)| a.id != b.id || a.x != b.x || a.y != b.y);
+        self.inventory_extra_slots = slots;
+        self.inventory_extra_generation = generation;
+        if geometry_changed {
+            self.inventory_extra_geometry_rev = self.inventory_extra_geometry_rev.wrapping_add(1);
+        }
+    }
+}
+
 impl Game<'_> {
     /// `LocalPlayer.canDropItems`: check before each take, not after charging it.
     /// Only creative screen drops cost anything. An ordinary menu still checks
@@ -48,16 +74,7 @@ impl Game<'_> {
         let Some(r) = self.remote.as_mut() else {
             return;
         };
-        let geometry_changed = r.inventory_extra_slots.len() != converted.len()
-            || r.inventory_extra_slots
-                .iter()
-                .zip(&converted)
-                .any(|(a, b)| a.id != b.id || a.x != b.x || a.y != b.y);
-        r.inventory_extra_slots = converted;
-        r.inventory_extra_generation = generation;
-        if geometry_changed {
-            r.inventory_extra_geometry_rev = r.inventory_extra_geometry_rev.wrapping_add(1);
-        }
+        r.replace_extra_inventory(converted, generation);
     }
 
     /// Send a pickup click on a mod inventory slot over `horizon:menu_extra` (never a window-0 index).

@@ -53,6 +53,13 @@ fn release_drops_starts<L: PartialEq>(pregen: Option<L>, here: L) -> bool {
     pregen != Some(here)
 }
 
+/// Start a fresh wait on a distance decrease, or cancel it on release or world close.
+/// A timestamp from the previous view must never count toward the new one.
+pub(super) fn set_release_pending(armed: &mut bool, last: &mut Option<Instant>, pending: bool) {
+    *armed = pending;
+    *last = None;
+}
+
 /// Records an unload timestamp when a settled release is armed and an unload
 /// occurred (far terrain turned off in `prepare_lod`, or far tiles / columns
 /// removed, #19332).
@@ -98,6 +105,14 @@ fn prune_server_lod_decoded_periodically(save: &SaveDir, levels: &levels::Levels
 type Uploads = Vec<((i32, i32, i32), horizon_client::mesher::SectionMesh)>;
 
 impl Game<'_> {
+    /// Local streaming and the server's chunk cache both report departing
+    /// columns. Avoid reading the clock on frames without a pending unload.
+    pub(in crate::game) fn record_column_unload(&mut self, unloaded: bool) {
+        if self.release_when_settled && unloaded {
+            self.release_last_unload = Some(Instant::now());
+        }
+    }
+
     /// Whether a pending release (`release_when_settled`) has seen unloads and then a quiet spell of
     /// [`RELEASE_QUIET`] since the last one.
     fn release_settled_now(&self, now: Instant) -> bool {
@@ -627,9 +642,7 @@ impl Game<'_> {
         // A render distance shrink releases its memory only once the unloads it causes are over:
         // the smaller view is resident already, so the first update after the change has nothing
         // left to wait for, and the unloads come later (remotely, only when the server sends them).
-        if self.release_when_settled && !unloaded.is_empty() {
-            self.release_last_unload = Some(Instant::now());
-        }
+        self.record_column_unload(!unloaded.is_empty());
         (uploads, unloaded)
     }
     /// Synchronously load or generate `key` to `FULL` status (resident and lit) in any open
@@ -1069,8 +1082,11 @@ impl Game<'_> {
                 && !lod_removals_pending
                 && !renderer.lod_batch_pending();
             if release_due && idle {
-                self.release_when_settled = false;
-                self.release_last_unload = None;
+                set_release_pending(
+                    &mut self.release_when_settled,
+                    &mut self.release_last_unload,
+                    false,
+                );
                 renderer.release_settled_memory();
                 self.pending_uploads.shrink_to_fit();
                 settled = true;
@@ -1139,8 +1155,11 @@ impl Game<'_> {
         // after a render-distance drop (`follow_distances`), so shrink its
         // streaming maps and collect its heap, as the window does (#19332).
         if self.renderer.is_none() && self.release_settled_now(now) && !self.streaming.busy() {
-            self.release_when_settled = false;
-            self.release_last_unload = None;
+            set_release_pending(
+                &mut self.release_when_settled,
+                &mut self.release_last_unload,
+                false,
+            );
             if release_drops_starts(self.pregen_level(), self.dim) {
                 self.streaming.forget_kept_starts();
             }

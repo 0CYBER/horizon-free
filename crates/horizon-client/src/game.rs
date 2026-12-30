@@ -7185,8 +7185,11 @@ impl Game<'_> {
     /// state's locator, which is the last live reference to the bundle after the streaming and the
     /// server thread let go. They are dropped here, before the heaps collect (#19332).
     pub(super) fn give_back_memory_after_world_close(&mut self) {
-        self.release_when_settled = false;
-        self.release_last_unload = None;
+        crate::game::world_update::set_release_pending(
+            &mut self.release_when_settled,
+            &mut self.release_last_unload,
+            false,
+        );
         self.release_after_join = None;
         self.applied_far_distance = 0;
         // Dropped before forgetting the cache, or the bundle outlives the world.
@@ -8997,8 +9000,7 @@ impl Game<'_> {
     }
 
     fn loading_overlay_preview_interrupted(&self) -> bool {
-        self.pack_reload.is_some()
-            || self.pending_pack_reload
+        self.pack_reload_busy()
             || self.integrated_starting.is_some()
             || self.pending_entry.is_some()
             || self.remote_screen_up()

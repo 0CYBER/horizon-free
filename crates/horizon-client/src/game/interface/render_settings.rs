@@ -254,9 +254,11 @@ impl Game<'_> {
         // meshes: ask every thread's heap to give the memory back now, and
         // again once the smaller view has settled (`update_world`, #19332).
         if render_distance_changed && self.settings.render_distance < old_radius {
-            self.release_when_settled = true;
-            // Armed afresh: only the unloads this shrink causes count (`update_world`).
-            self.release_last_unload = None;
+            crate::game::world_update::set_release_pending(
+                &mut self.release_when_settled,
+                &mut self.release_last_unload,
+                true,
+            );
             horizon_threads::release_everywhere();
         }
         // A LOD distance that went down frees the peak far view's tiles the
@@ -460,10 +462,11 @@ fn track_far_distance_shrink(
 ) -> bool {
     let shrank = far < *applied_far_distance;
     if shrank {
-        *release_when_settled = true;
-        // Armed afresh, as a render distance shrink is: a timestamp left from an
-        // unfinished cycle would let the release run before the tile removals.
-        *release_last_unload = None;
+        crate::game::world_update::set_release_pending(
+            release_when_settled,
+            release_last_unload,
+            true,
+        );
     }
     *applied_far_distance = far;
     shrank

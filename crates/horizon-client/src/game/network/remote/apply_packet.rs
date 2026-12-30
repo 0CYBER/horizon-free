@@ -196,19 +196,12 @@ impl Game<'_> {
                     r.attachments.clear();
                     r.general_entities.clear();
                     r.viewed.clear();
-                    r.inventory_extra_slots.clear();
-                    r.inventory_extra_geometry_rev = r.inventory_extra_geometry_rev.wrapping_add(1);
+                    r.clear_extra_inventory();
                     // A new ClientPacketListener owns a fresh clock manager.
                     r.clocks.clear();
                     r.clock_game_time = 0;
                     self.world.game_time = 0;
-                    // ...and fresh chat state: its nextChatIndex is 0, so a
-                    // backend switch that logs in again without reconfiguring
-                    // counts its chat from 0 too.
-                    r.next_chat_index = 0;
-                    r.signatures = Default::default();
-                    r.chat_validators.clear();
-                    r.chat_sessions.clear();
+                    r.reset_chat_session();
                 }
                 // handleLogin makes a new MultiPlayerGameMode (carried index 0) and a
                 // new LocalPlayer (slot 0, no effects, riding nothing: the server

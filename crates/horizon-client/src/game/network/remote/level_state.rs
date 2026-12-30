@@ -502,9 +502,7 @@ impl Game<'_> {
         // A window's columns leave only when the server says so (`SetChunkCacheRadius`,
         // `ForgetLevelChunk`): a render distance shrink's release waits for these unloads and a
         // quiet spell after them (`update_world`, #19332).
-        if self.release_when_settled && !freed_at.is_empty() {
-            self.release_last_unload = Some(std::time::Instant::now());
-        }
+        self.record_column_unload(!freed_at.is_empty());
         self.streaming
             .light_backlog_first(&mut self.world, gone.iter().copied());
         let freed =

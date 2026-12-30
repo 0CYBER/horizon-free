@@ -888,8 +888,7 @@ impl Game<'_> {
         if picked.is_empty() {
             if horizon_client::sprites::labpbr_maps()
                 && self.rest_loader.is_none()
-                && self.pack_reload.is_none()
-                && !self.pending_pack_reload
+                && !self.pack_reload_busy()
             {
                 horizon_client::sprites::set_labpbr_maps(false);
                 self.reload_packs();
@@ -1093,8 +1092,7 @@ impl Game<'_> {
         // This also releases maps after synchronous pack-open errors, which never poll.
         if !native
             && self.rest_loader.is_none()
-            && self.pack_reload.is_none()
-            && !self.pending_pack_reload
+            && !self.pack_reload_busy()
             && let Some(renderer) = &mut self.renderer
             && !renderer.shader_pack_loading()
             && renderer.shader_pack_dimension() == Some(dimension)

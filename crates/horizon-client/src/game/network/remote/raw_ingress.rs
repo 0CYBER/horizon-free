@@ -369,9 +369,7 @@ impl Game<'_> {
                     // own features again.
                     if let Some(remote) = &mut self.remote {
                         remote.viewed.clear();
-                        remote.inventory_extra_slots.clear();
-                        remote.inventory_extra_geometry_rev =
-                            remote.inventory_extra_geometry_rev.wrapping_add(1);
+                        remote.clear_extra_inventory();
                         remote.far_terrain = None;
                         remote.initial_data_maps = None;
                         remote.data_map_transfer = Default::default();
@@ -448,10 +446,7 @@ impl Game<'_> {
                         r.skins.clear();
                         r.skins_revision = r.skins_revision.wrapping_add(1);
                         r.listed.clear();
-                        r.signatures = Default::default();
-                        r.next_chat_index = 0;
-                        r.chat_validators.clear();
-                        r.chat_sessions.clear();
+                        r.reset_chat_session();
                         r.custom_completions.clear();
                     }
                     self.ui.registries.custom_completions.clear();

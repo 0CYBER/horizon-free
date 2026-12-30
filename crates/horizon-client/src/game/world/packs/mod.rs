@@ -347,6 +347,20 @@ impl Game<'_> {
         }
         self.ui.options.resource_error = Some(error.to_string());
     }
+    /// A queued selection also reserves the loader. Shader changes and overlay
+    /// previews must wait even before the worker starts.
+    pub(in crate::game) fn pack_reload_busy(&self) -> bool {
+        self.pending_pack_reload || self.pack_reload.is_some()
+    }
+
+    /// Hide policy and replacement vertices belong to one reload. A skipped frame
+    /// may have left the draw batch unconsumed when a recovery reload takes over.
+    fn reset_reload_overlay(&mut self) {
+        self.reload_overlay_hidden = false;
+        self.reload_overlay_v2_policy = None;
+        self.reload_overlay_draw = None;
+    }
+
     /// Stages the selection with the server's active packs on top on a
     /// worker (`createReload`'s background executor); the frame draws its
     /// progress meanwhile, and the overlay takes no input (`LoadingOverlay`),
@@ -354,9 +368,7 @@ impl Game<'_> {
     pub(super) fn spawn_pack_reload(&mut self, kind: ReloadKind) -> std::io::Result<()> {
         // A fresh reload shows its overlay until a frame's `reload_overlay`
         // listener hides it.
-        self.reload_overlay_hidden = false;
-        self.reload_overlay_v2_policy = None;
-        self.reload_overlay_draw = None;
+        self.reset_reload_overlay();
         self.keys.clear();
         self.physical_keys.clear();
         self.left = false;
@@ -510,9 +522,7 @@ impl Game<'_> {
         };
         if complete {
             self.pack_reload = None;
-            self.reload_overlay_hidden = false;
-            self.reload_overlay_v2_policy = None;
-            self.reload_overlay_draw = None;
+            self.reset_reload_overlay();
             return;
         }
         // A headless client has no overlay to wait for; a v2 listener drives its own hold/exit.
@@ -524,9 +534,7 @@ impl Game<'_> {
         let applied = self.pack_reload.take().unwrap();
         let was_hidden = self.reload_overlay_hidden;
         let was_v2 = self.reload_overlay_v2_policy;
-        self.reload_overlay_hidden = false;
-        self.reload_overlay_v2_policy = None;
-        self.reload_overlay_draw = None;
+        self.reset_reload_overlay();
         let result =
             staged.and_then(|staged| self.apply_staged_pack(staged).map_err(|e| e.to_string()));
         match kind {

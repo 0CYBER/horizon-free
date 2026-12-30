@@ -68,7 +68,7 @@ impl Game<'_> {
             // not a holder id or an inline list.
             if !value.is_object() {
                 let error = horizon_client::command::codec::not_map(&tag);
-                errors.push((id.clone(), error.to_string()));
+                errors.push((id.clone(), error));
                 continue;
             }
             if let Err(error) =
@@ -82,7 +82,7 @@ impl Game<'_> {
                         )
                     })
             {
-                errors.push((id.clone(), error.to_string()));
+                errors.push((id.clone(), error));
             }
         }
         (registries, errors)

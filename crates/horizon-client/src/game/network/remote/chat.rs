@@ -2,6 +2,17 @@
 
 use super::*;
 
+impl Remote {
+    /// A new play listener counts from zero, including on a bare proxy login.
+    /// Leave the UI's queued lines and display timing alone.
+    pub(super) fn reset_chat_session(&mut self) {
+        self.next_chat_index = 0;
+        self.signatures = Default::default();
+        self.chat_validators.clear();
+        self.chat_sessions.clear();
+    }
+}
+
 impl Game<'_> {
     /// A line in the connection's chat, with its styles, click and hover
     /// events (ChatComponent.addMessage). The lines the Chat option hides
