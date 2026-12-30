@@ -162,6 +162,7 @@ impl EventLoopCtl for TestLoop {
     fn set_control_flow(&self, _: winit::event_loop::ControlFlow) {}
 }
 
+#[track_caller]
 fn until(timeout: Duration, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + timeout;
     while !ready() {
@@ -182,7 +183,6 @@ fn with_live_export_world(name: &str, test: impl FnOnce(&mut Game<'_>, &std::pat
         std::env::set_current_dir(game_dir.path()).unwrap();
         with_game_role(resources, ExecutionRole::Client, |game| {
             game.options.offscreen = true;
-            game.options.headless = true;
             game.settings.render_distance = 2;
             game.settings.simulation_distance = 2;
             let options = horizon_client::title::WorldOptions {
@@ -332,12 +332,12 @@ fn stalled_export_redraw_keeps_packets_and_disconnect_bounded() {
         "game::export::tests::stalled_export_redraw_keeps_packets_and_disconnect_bounded",
         |game, _| {
             let (reply, _) = std::sync::mpsc::channel();
+            // Export needs an offscreen client. This fixture has no winit window,
+            // so deliver its redraw just after window selection.
             let redraw = |game: &mut Game<'_>| {
-                game.handle_window_event(
+                game.handle_window_event_inner(
                     &TestLoop,
-                    crate::game::WindowId::dummy(),
                     winit::event::WindowEvent::RedrawRequested,
-                    crate::game::input_trace::InputOrigin::Agent,
                 )
             };
             let owner = game
@@ -350,8 +350,11 @@ fn stalled_export_redraw_keeps_packets_and_disconnect_bounded() {
                 })
                 .unwrap();
             game.remote.as_mut().unwrap().level_load.finish();
-            game.control_command("export step 1", &reply, &TestLoop)
+            let queued = game
+                .control_command("export step 1", &reply, &TestLoop)
+                .unwrap()
                 .unwrap();
+            assert_eq!(queued["queued"], 1, "{queued}");
             // The fixture reserves a frame in place of a window/GPU readback.
             let step = ExportClock::new((20, 1))
                 .unwrap()
@@ -397,11 +400,11 @@ fn stalled_export_redraw_keeps_packets_and_disconnect_bounded() {
             for query in ["getblock 0 64 0", "container 0 64 0"] {
                 assert!(game.control_command(query, &reply, &TestLoop).is_err());
             }
-            assert!(
-                game.control_command("export status", &reply, &TestLoop)
-                    .unwrap()
-                    .is_some()
-            );
+            let status = game
+                .control_command("export status", &reply, &TestLoop)
+                .unwrap()
+                .unwrap();
+            assert_eq!(status["state"], "running", "{status}");
             assert!(begin.elapsed() < Duration::from_secs(1));
             owner.disconnect(horizon_protocol::text::translatable(
                 "disconnect.closed",
@@ -418,11 +421,11 @@ fn stalled_export_redraw_keeps_packets_and_disconnect_bounded() {
             let ended = game.mod_export_status().unwrap();
             assert_eq!((ended.state, ended.frame), (ExportState::Failed, 0));
             assert!(game.pending_save.is_some(), "server still owns its save");
-            assert!(
-                game.control_command("export stop", &reply, &TestLoop)
-                    .unwrap()
-                    .is_some()
-            );
+            let stop = game
+                .control_command("export stop", &reply, &TestLoop)
+                .unwrap()
+                .unwrap();
+            assert_eq!(stop["state"], "idle", "{stop}");
             drop(release);
         },
     );
