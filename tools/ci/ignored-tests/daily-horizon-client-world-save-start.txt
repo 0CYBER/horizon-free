@@ -1,2 +1,6 @@
 # The world_save_start hook test boots a dedicated-server Game with prepared resources.
 horizon-client game::autosave::tests::world_save_start_precedes_level_save_and_world_saved lib daily resources
+horizon-client game::autosave::tests::a_failed_new_save_supersedes_a_pending_autosave_announcement lib daily resources
+horizon-client game::autosave::tests::failed_arrivals_cancel_immediate_and_deferred_autosave_notifications lib daily resources
+horizon-client game::autosave::tests::chunk_census_reaches_the_ledger_while_level_dat_is_pending lib daily resources
+horizon-client game::autosave::autosave_retry_tests::repeated_metadata_failures_count_until_a_save_finishes lib daily resources

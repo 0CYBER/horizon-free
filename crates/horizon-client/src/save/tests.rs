@@ -7407,12 +7407,65 @@ fn a_durable_metadata_file_replaces_the_old_one_and_tells_when_it_could_not() {
     let blocker = dir.path().join("arrivals.dat_new");
     std::fs::create_dir(&blocker).unwrap();
     writes.write(dat(3)).unwrap();
-    // The next file's success hides the error from the writer's own report.
+    // Only replacing this file recovers its failure, not another file's success.
     let other = LevelDat::durable(dir.path().join("level.dat"), tag(0));
     writes.write(other).unwrap();
-    writes.flush().unwrap();
+    assert!(
+        writes
+            .flush()
+            .unwrap_err()
+            .to_string()
+            .contains("arrivals.dat")
+    );
     assert!(failed.load(Ordering::Acquire));
     assert_eq!(super::read_dat(&path), Some(tag(2)));
+    std::fs::remove_dir(blocker).unwrap();
+    writes.write(dat(4)).unwrap();
+    writes.flush().unwrap();
+    assert_eq!(super::read_dat(&path), Some(tag(4)));
+}
+
+#[test]
+fn interrupted_metadata_requires_replacement_of_each_unreported_path() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let level = dir.path().join("level.dat");
+    let arrivals = dir.path().join("arrivals.dat");
+    let failed = Arc::new(AtomicBool::new(false));
+    let dat = |path: &Path| LevelDat::durable(path.to_owned(), Tag::compound([("n", Tag::Int(1))]));
+    let (send, receive) = mpsc::channel::<LevelDat>();
+    let (results, done) = mpsc::channel();
+    // Exit without returning the queued results, like a stopped worker.
+    let thread = std::thread::spawn(move || {
+        let _level = receive.recv().unwrap();
+        let _arrivals = receive.recv().unwrap();
+        // A retry after flush wakes must find the worker's input closed too.
+        drop(receive);
+        drop(results);
+    });
+    let mut writes = DatWrites {
+        writer: Some(DatWriter { send, done, thread }),
+        pending: Default::default(),
+        errors: Default::default(),
+    };
+    writes.write(dat(&level)).unwrap();
+    writes
+        .write(dat(&arrivals).set_on_failure(failed.clone()))
+        .unwrap();
+    assert!(writes.flush().is_err());
+    assert!(failed.load(Ordering::Acquire));
+    writes.write(dat(&level)).unwrap();
+    assert!(
+        writes
+            .flush()
+            .unwrap_err()
+            .to_string()
+            .contains("arrivals.dat")
+    );
+    assert!(read_dat(&level).is_some());
+    writes.write(dat(&arrivals)).unwrap();
+    writes.flush().unwrap();
+    assert!(read_dat(&level).is_some() && read_dat(&arrivals).is_some());
 }
 
 #[test]

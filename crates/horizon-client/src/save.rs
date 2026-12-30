@@ -7300,7 +7300,7 @@ impl LevelDat {
         }
     }
 
-    /// Set `flag` when this file could not be written: a later file that is written clears the writer's error.
+    /// Set `flag` when this file could not be written, so its owner can retry it.
     pub fn set_on_failure(mut self, flag: Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.set_on_failure = Some(flag);
         self
@@ -7313,21 +7313,23 @@ impl LevelDat {
     }
 
     fn write(self) -> Result<()> {
+        self.write_with_path().1
+    }
+
+    fn write_with_path(self) -> (PathBuf, Result<()>) {
         let written = if self.atomic {
             write_dat_atomic(&self.path, self.tag)
         } else {
             write_dat(&self.path, self.tag)
         };
-        if let Err(error) = written {
+        if written.is_err() {
             if let Some(flag) = self.set_on_failure {
                 flag.store(true, std::sync::atomic::Ordering::Release);
             }
-            return Err(error);
-        }
-        if let Some(path) = self.remove_after_write {
+        } else if let Some(path) = self.remove_after_write {
             let _ = fs::remove_file(path);
         }
-        Ok(())
+        (self.path, written)
     }
 }
 
@@ -7338,6 +7340,11 @@ struct DatWriter {
 }
 type DatWriteResult = std::result::Result<(), String>;
 
+struct PendingDat {
+    path: PathBuf,
+    set_on_failure: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
 /// One FIFO writer for the world's metadata files, so the autosave does not compress and
 /// write `level.dat` on the tick thread. Each tag is built on the caller's thread from the
 /// state of that tick; the writer thread gzips it and puts it in place in submission order.
@@ -7345,8 +7352,10 @@ type DatWriteResult = std::result::Result<(), String>;
 #[derive(Default)]
 pub struct DatWrites {
     writer: Option<DatWriter>,
-    pending: usize,
-    error: Option<String>,
+    // One result per queued file, in submission order. A disconnect loses
+    // only the unreported suffix. Every path in it needs its own replacement.
+    pending: std::collections::VecDeque<PendingDat>,
+    errors: BTreeMap<PathBuf, String>,
 }
 
 impl DatWrites {
@@ -7377,120 +7386,96 @@ impl DatWrites {
                 }
             }
         }
-        let Some(send) = self.writer.as_ref().map(|writer| writer.send.clone()) else {
-            return match dat.write() {
-                Ok(()) => {
-                    self.error = None;
-                    Ok(())
-                }
-                Err(error) => {
-                    self.error = Some(error.to_string());
-                    Err(error)
-                }
+        let dat = if let Some(writer) = &self.writer {
+            let pending = PendingDat {
+                path: dat.path.clone(),
+                set_on_failure: dat.set_on_failure.clone(),
             };
+            match writer.send.send(dat) {
+                Ok(()) => {
+                    self.pending.push_back(pending);
+                    return Ok(());
+                }
+                Err(mpsc::SendError(dat)) => {
+                    // Collect any results the stopped writer did deliver before falling back.
+                    self.collect(true);
+                    if let Some(writer) = self.writer.take() {
+                        drop(writer.send);
+                        let _ = writer.thread.join();
+                    }
+                    dat
+                }
+            }
+        } else {
+            dat
         };
-        match send.send(dat) {
-            Ok(()) => {
-                self.pending += 1;
-                Ok(())
-            }
-            Err(mpsc::SendError(dat)) => {
-                // The writer stopped: collect what it reported, drop it, and write here.
-                // Whatever it had queued and did not write is gone, so the save reports that
-                // rather than waiting on a count that can no longer reach zero.
-                self.drain();
-                if let Some(writer) = self.writer.take() {
-                    drop(writer.send);
-                    let _ = writer.thread.join();
-                }
-                self.pending = 0;
-                match dat.write() {
-                    Ok(()) => {
-                        self.error = None;
-                        Ok(())
-                    }
-                    Err(error) => {
-                        self.error = Some(error.to_string());
-                        Err(error)
-                    }
-                }
-            }
-        }
+        let (path, result) = dat.write_with_path();
+        self.record(path, result.as_ref().err().map(ToString::to_string));
+        result
     }
 
-    /// Whether every write queued so far is on the disk. Unlike [`Self::flush`] this does not
-    /// wait: a failure stays latched until a later write succeeds (or [`Self::clear_error`] is
-    /// called after a synchronous replacement write or world close).
+    /// Whether every queued write has landed. A pending retry may still repair a previous
+    /// failure; once drained, only a successful replacement of the same file clears it.
     pub fn writes_finished(&mut self) -> Result<bool> {
-        self.drain();
-        if let Some(error) = &self.error {
-            return Err(error.clone().into());
+        self.collect(false);
+        if !self.pending.is_empty() {
+            return Ok(false);
         }
-        Ok(self.pending == 0)
+        self.check_errors()?;
+        Ok(true)
     }
 
     /// Wait for every write queued so far, reporting any unrecovered failure.
     pub fn flush(&mut self) -> Result<()> {
-        self.collect();
-        if let Some(error) = &self.error {
+        self.collect(true);
+        self.check_errors()
+    }
+
+    fn check_errors(&self) -> Result<()> {
+        if let Some((_, error)) = self.errors.first_key_value() {
             return Err(error.clone().into());
         }
         Ok(())
     }
 
-    /// Clear a latched write failure after a synchronous replacement write succeeded or the
-    /// world closed.
+    /// Clear latched failures after synchronous replacement or world close.
     pub fn clear_error(&mut self) {
-        self.error = None;
+        self.errors.clear();
     }
 
-    fn collect(&mut self) {
-        let Some(writer) = &self.writer else {
-            return;
-        };
-        let mut pending = std::mem::take(&mut self.pending);
-        while pending > 0 {
-            match writer.done.recv() {
-                Ok(Ok(())) => {
-                    self.error = None;
-                    pending -= 1;
-                }
-                Ok(Err(error)) => {
-                    log::warn!("Horizon: {error}");
-                    self.error = Some(error);
-                    pending -= 1;
-                }
-                Err(_) => {
-                    self.error = Some("the world metadata writer stopped".into());
-                    self.pending = 0;
-                    return;
-                }
+    fn record(&mut self, path: PathBuf, error: Option<String>) {
+        if let Some(error) = error {
+            let error = format!("{}: {error}", path.display());
+            if self.errors.get(&path) != Some(&error) {
+                log::warn!("Horizon: {error}");
+                self.errors.insert(path, error);
             }
+        } else {
+            self.errors.remove(&path);
         }
-        self.pending = 0;
     }
 
-    /// Collect the results of writes that already finished, without waiting for the rest.
-    fn drain(&mut self) {
-        let Some(writer) = &self.writer else {
-            return;
-        };
-        while self.pending > 0 {
-            match writer.done.try_recv() {
-                Ok(Ok(())) => {
-                    self.error = None;
-                    self.pending -= 1;
+    fn collect(&mut self, wait: bool) {
+        while !self.pending.is_empty() {
+            let done = &self.writer.as_ref().unwrap().done;
+            let result = if wait {
+                done.recv().map_err(|_| mpsc::TryRecvError::Disconnected)
+            } else {
+                done.try_recv()
+            };
+            match result {
+                Ok(result) => {
+                    let dat = self.pending.pop_front().unwrap();
+                    self.record(dat.path, result.err());
                 }
-                Ok(Err(error)) => {
-                    log::warn!("Horizon: {error}");
-                    self.error = Some(error);
-                    self.pending -= 1;
-                }
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.error = Some("the world metadata writer stopped".into());
-                    self.pending = 0;
-                    return;
+                    while let Some(dat) = self.pending.pop_front() {
+                        if let Some(flag) = dat.set_on_failure {
+                            flag.store(true, Ordering::Release);
+                        }
+                        self.record(dat.path, Some("the world metadata writer stopped".into()));
+                    }
                 }
             }
         }

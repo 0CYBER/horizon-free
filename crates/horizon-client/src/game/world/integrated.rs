@@ -1265,7 +1265,7 @@ impl Game<'_> {
                     // everything (saveEverything, without flushing), as an
                     // autosave does.
                     log::info!("Saving and pausing game...");
-                    self.save_game_if_storage_healthy(false)?;
+                    self.save_on_pause();
                 }
                 was_paused = paused;
                 if paused {

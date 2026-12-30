@@ -1933,6 +1933,22 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// Count a failure even when the writer reports it on a later tick. Only a completed
+    /// save breaks the streak, so a persistent failure logs once a minute after the first.
+    fn log_autosave_failure(&mut self, error: impl std::fmt::Display) {
+        self.autosave_failures = self.autosave_failures.saturating_add(1);
+        if self.autosave_failures == 1
+            || self
+                .autosave_failures
+                .is_multiple_of(60 * 20 / AUTOSAVE_RETRY_TICKS)
+        {
+            log::error!(
+                "the autosave failed ({} in a row), tried again in {AUTOSAVE_RETRY_TICKS} ticks: {error}",
+                self.autosave_failures
+            );
+        }
+    }
+
     /// `tick_server` as a server thread runs it, timed whenever spans are on.
     pub(super) fn tick_server_timed(&mut self, paused: bool) -> Result<()> {
         self.tick_server_spans(paused, |_| {})
@@ -2041,7 +2057,9 @@ impl Game<'_> {
         }
         // ClientLevel.tick: the sky flash fades in a frozen level too.
         self.tick_weather_effects();
-        let _ = span("player_autosaves", || self.finish_player_autosaves(false));
+        if let Err(error) = span("player_autosaves", || self.finish_player_autosaves(false)) {
+            self.log_autosave_failure(error);
+        }
         if self.finish_arrivals_save() {
             self.save_portal_arrivals(false);
         }
@@ -2060,21 +2078,9 @@ impl Game<'_> {
             match span("autosave", || self.save_game_if_storage_healthy(false)) {
                 Ok(_) => {
                     self.ticks_until_autosave = self.next_autosave_interval();
-                    self.autosave_failures = 0;
                 }
-                Err(e) => {
-                    self.autosave_failures += 1;
-                    // The first failure and then one a minute: a cause that lasts doesn't fill the log.
-                    if self.autosave_failures == 1
-                        || self
-                            .autosave_failures
-                            .is_multiple_of(60 * 20 / AUTOSAVE_RETRY_TICKS)
-                    {
-                        log::error!(
-                            "the autosave failed ({} in a row), tried again in {AUTOSAVE_RETRY_TICKS} ticks: {e}",
-                            self.autosave_failures
-                        );
-                    }
+                Err(error) => {
+                    self.log_autosave_failure(error);
                     self.ticks_until_autosave = AUTOSAVE_RETRY_TICKS as i64;
                 }
             }

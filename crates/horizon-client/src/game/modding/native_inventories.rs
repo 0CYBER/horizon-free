@@ -389,7 +389,7 @@ impl Game<'_> {
             .iter()
             .any(|&uuid| !host.hub.guests.iter().any(|g| g.uuid == uuid))
         {
-            self.finish_player_autosaves(true)
+            self.drain_player_writes(true)
                 .map_err(|e| Error::File(e.to_string()))?;
         }
         Ok(())

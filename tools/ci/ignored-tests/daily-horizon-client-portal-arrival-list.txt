@@ -1,6 +1,7 @@
 # Portal arrivals between the games of a server with regions (an autosave, a stop, a region the watchdog lets go), and
 # their file. Whole games on the prepared resources.
 horizon-client game::nether_portal::arrival_list_tests::a_falling_stand_leaves_its_region_before_it_moves lib daily resources
+horizon-client game::nether_portal::arrival_list_tests::a_late_arrivals_write_failure_prevents_autosave_success lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::a_raid_still_queued_at_the_stop_goes_back_to_its_own_level lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::a_save_whose_arrivals_file_is_not_written_fails lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::a_stop_keeps_the_arrivals_and_runs_the_tasks_still_queued lib daily resources
@@ -16,3 +17,5 @@ horizon-client game::nether_portal::arrival_list_tests::an_unreadable_entity_rec
 horizon-client game::nether_portal::arrival_list_tests::arrivals_of_a_region_the_watchdog_lets_go_land_once_though_it_wakes_up lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::the_arrivals_file_is_never_replaced_by_one_with_less lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::a_failed_region_flush_keeps_arrivals_and_does_not_announce_success lib daily resources
+horizon-client game::nether_portal::arrival_list_tests::failed_arrivals_quarantine_prevents_autosave_success_until_retry lib daily resources
+horizon-client game::nether_portal::arrival_list_tests::failed_pause_save_retries_once_after_resume lib daily resources
