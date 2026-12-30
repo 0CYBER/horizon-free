@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Admission of predicate holders by the real 26.3 and Horizon servers.
+"""Admission of predicate holders by the real 26.4.1 and Horizon servers.
 
 Cases (each a fresh dedicated server, a fresh flat world and one enabled world pack `prg`):
 - `valid`: `prg:target` is a constant true check; `prg:ref` (`all_of`) references it by id. A control: the server must
@@ -38,8 +38,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import lab  # noqa: E402
 PARITY_MANUAL = "a proof run by hand: --kind java --output DIR, then --kind native --output DIR2 --binary BIN"  # not a harness: tools/parity.py leaves it out
 
-META = '{"pack":{"description":"predicate reference graph","min_format":[121,0],"max_format":[121,0]}}\n'
-# 26.3 dispatches a predicate on `type`; a named reference is a holder: an id where a predicate goes.
+META = '{"pack":{"description":"predicate reference graph","min_format":[129,0],"max_format":[129,0]}}\n'
+# 26.4.1 dispatches a predicate on `type`; a named reference is a holder: an id where a predicate goes.
 TARGET = {'type': 'minecraft:all_of', 'terms': []}
 CASES = {
     'valid': {'target': TARGET, 'ref': {'type': 'minecraft:all_of', 'terms': ['prg:target']}},
@@ -84,6 +84,25 @@ add_case('tag_predicate_cycle', {'tags/predicate/yes': {'values': ['prg:ref']}},
 add_case('invalid_identifier', {}, {'type': 'minecraft:inverted', 'term': 'Not An Id'})
 add_case('legacy_reference', {}, {'condition': 'minecraft:reference', 'name': 'prg:missing'})
 add_case('removed_reference_type', {}, {'type': 'minecraft:reference', 'name': 'prg:missing'})
+# Condition dispatch, required fields and the attribute-dependent value codec.
+UNKNOWN_CONDITION = {'type': 'minecraft:inverted', 'term': {'type': 'minecraft:prg_missing_condition'}}
+ENVIRONMENT = {'type': 'minecraft:environment_attribute_check', 'attribute': 'minecraft:gameplay/fast_lava'}
+ACTIVE = {'type': 'minecraft:enchantment_active_check'}
+add_case('unknown_condition', {}, UNKNOWN_CONDITION)
+add_case('unknown_unqualified', {}, {'type': ':prg_missing_condition'})
+add_case('table_unknown', {'loot_table/unknown': {'pools': [{'rolls': 1, 'entries': [
+    {'type': 'item', 'name': 'stone', 'condition': UNKNOWN_CONDITION}]}]}})
+add_case('missing_attribute', {}, {'type': 'environment_attribute_check', 'value': False})
+add_case('missing_value', {}, ENVIRONMENT)
+add_case('missing_active', {}, ACTIVE)
+add_case('invalid_active', {}, dict(ACTIVE, active=1))
+add_case('environment_unknown', {}, dict(ENVIRONMENT, attribute='minecraft:prg_missing', value=0))
+add_case('environment_kind', {}, dict(ENVIRONMENT, value='true'))
+add_case('environment_range', {}, dict(ENVIRONMENT, attribute='minecraft:gameplay/sky_light_level', value=30))
+add_case('valid_checks', {'predicate/active': dict(ACTIVE, active=False),
+                          'predicate/env': dict(ENVIRONMENT, value=True),
+                          'predicate/light': dict(ENVIRONMENT, attribute='gameplay/sky_light_level', value=15)})
+VALID_CASES.add('valid_checks')
 add_case('legacy_predicate_list', {}, [{'type': 'minecraft:inverted', 'term': 'prg:missing'}])
 add_case('legacy_modifier_list', {'item_modifier/change': [
     {'type': 'minecraft:set_count', 'count': 1, 'condition': 'prg:missing'}]})
@@ -107,7 +126,7 @@ add_case('named_number_condition_missing', {'context_float_provider/chance': {
 add_case('number_cross_cycle', {'context_float_provider/chance': {
     'type': 'minecraft:conditional', 'condition': 'prg:ref', 'on_true': 1.0}},
     {'type': 'minecraft:float_value_check', 'value': 'prg:chance', 'test': 1.0})
-# RandomChance's codec binds chance, but its validate method does not visit it in 26.3.
+# RandomChance's codec binds chance, but its validate method does not visit it in 26.4.1.
 # Keep this unused: evaluating it would recurse even though Vanilla admits the pack.
 add_case('unchecked_chance_cycle', {
     'predicate/unused': {'type': 'minecraft:random_chance', 'chance': 'prg:chance'},
@@ -388,11 +407,21 @@ def run_integrated(case, parent, binary, timeout):
     return facts
 
 
-# The Java 26.3 diagnostics each invalid case must log (as substrings; their order and log prefixes are
+# The Java 26.4.1 diagnostics each invalid case must log (as substrings; their order and log prefixes are
 # not part of the contract).
 REFUSAL = ("Failed to load datapacks, can't proceed with server load. "
            'You can either fix your datapacks or reset to vanilla with --safeMode')
 DIAGNOSTICS = {
+    'unknown_condition': ['minecraft:prg_missing_condition'],
+    'unknown_unqualified': ['minecraft:prg_missing_condition'],
+    'table_unknown': ['minecraft:prg_missing_condition'],
+    'missing_attribute': ['No key attribute'],
+    'missing_value': ['No key value'],
+    'missing_active': ['No key active'],
+    'invalid_active': ['Not a boolean: 1'],
+    'environment_unknown': ['minecraft:prg_missing'],
+    'environment_kind': ['boolean: "true"'],
+    'environment_range': ['not in range'],
     'missing': ['Unbound values in registry ResourceKey[minecraft:root / minecraft:predicate]: [prg:missing]'],
     'cycle': ['Found loot table element validation problem in {prg:loop@minecraft:predicate}.term'
               '->{prg:ref@minecraft:predicate}.terms[0]: prg:loop of type minecraft:predicate is recursively called',

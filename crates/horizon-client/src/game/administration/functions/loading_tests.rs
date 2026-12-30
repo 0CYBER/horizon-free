@@ -374,7 +374,6 @@ mod broken_mod_files {
             &LoadConditions::new([]),
             &mod_data,
             &Default::default(),
-            &mut Default::default(),
         )
         .unwrap();
         assert!(stack.skipped_files.set(skipped).is_ok());
@@ -412,7 +411,6 @@ mod broken_mod_files {
                 &LoadConditions::new([]),
                 &mod_data,
                 &Default::default(),
-                &mut Default::default(),
             )
             .unwrap();
             assert!(stack.skipped_files.set(skipped).is_ok());

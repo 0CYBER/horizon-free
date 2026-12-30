@@ -423,7 +423,7 @@ impl Attribute {
     }
 
     /// `EnvironmentAttribute.valueCodec`: the type's codec, then `AttributeRange.validate`.
-    fn value(&self, json: &Json) -> Result<Value, String> {
+    pub fn value(&self, json: &Json) -> Result<Value, String> {
         let value = match self.kind {
             Kind::Boolean => Value::Bool(boolean(json)?),
             Kind::TriState => Value::TriState(TriState::parse(json)?),

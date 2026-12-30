@@ -3,7 +3,9 @@ use super::{Reference, Registries, Registry, parse_identifier};
 use serde_json::Value;
 
 pub(super) fn kind(name: &str) -> &str {
-    name.strip_prefix("minecraft:").unwrap_or(name)
+    name.strip_prefix("minecraft:")
+        .or_else(|| name.strip_prefix(':'))
+        .unwrap_or(name)
 }
 
 fn loot_extension(registry: &str, id: &str) -> bool {
@@ -36,11 +38,9 @@ pub(super) fn references<'a>(
     value: &Value,
     registry: Registry,
     visitor: &'a mut Fields,
-    warnings: &mut Vec<(String, String)>,
 ) -> Result<std::vec::Drain<'a, Reference>, Vec<String>> {
     visitor.follow = true;
     visitor.value(value, registry, "");
-    warnings.append(&mut visitor.warnings);
     if visitor.errors.is_empty() {
         Ok(visitor.references.drain(..))
     } else {
@@ -56,8 +56,6 @@ pub(super) struct Fields {
     registries: Option<Registries>,
     references: Vec<Reference>,
     errors: Vec<String>,
-    /// What vanilla refuses and Horizon only warns of, as `(path, problem)`.
-    warnings: Vec<(String, String)>,
     follow: bool,
 }
 
@@ -212,7 +210,8 @@ impl Fields {
     }
 
     fn condition(&mut self, value: &Value, path: &str) {
-        let required: &[&str] = match value_kind(value) {
+        let kind = value_kind(value);
+        let required: &[&str] = match kind {
             "all_of" | "any_of" => &["terms"],
             "inverted" => &["term"],
             "random_chance" => &["chance"],
@@ -224,11 +223,35 @@ impl Fields {
             "random_chance_with_enchanted_bonus" => {
                 &["enchantment", "enchanted_chance", "unenchanted_chance"]
             }
-            _ => &[],
+            "environment_attribute_check" => &["attribute", "value"],
+            "enchantment_active_check" => &["active"],
+            "killed_by_player"
+            | "match_block"
+            | "match_tool"
+            | "survives_explosion"
+            | "damage_source_properties"
+            | "location_check"
+            | "weather_check" => &[],
+            // A mod can supply its own type. Without registry data, still enforce
+            // `LootItemConditionTypes` for the default namespace.
+            _ if kind.contains(':') => return,
+            _ => {
+                self.errors.push(format!(
+                    "{path}.type: Unknown minecraft:loot_condition_type minecraft:{kind}"
+                ));
+                return;
+            }
         };
         self.require(value, path, required);
-        self.warn_condition(value, path);
-        match value_kind(value) {
+        match kind {
+            "environment_attribute_check" => self.environment_check(value, path),
+            "enchantment_active_check" => {
+                let active = &value["active"];
+                if !active.is_null() && !active.is_boolean() {
+                    self.errors
+                        .push(format!("{path}.active: Not a boolean: {active}"));
+                }
+            }
             "all_of" | "any_of" => self.set(
                 &value["terms"],
                 Registry::Predicate,
@@ -237,7 +260,7 @@ impl Fields {
             "inverted" => self.field(value, "term", Registry::Predicate, path),
             "random_chance" => self.bind_field(value, "chance", Registry::Float, path),
             "int_value_check" | "float_value_check" => {
-                let registry = if value_kind(value) == "int_value_check" {
+                let registry = if kind == "int_value_check" {
                     Registry::Int
                 } else {
                     Registry::Float
@@ -257,44 +280,26 @@ impl Fields {
         }
     }
 
-    /// The rest of `LootItemConditionTypes`' decoding. It only warns: singleplayer has no
-    /// safe mode to offer a world whose pack this would newly refuse.
-    fn warn_condition(&mut self, value: &Value, path: &str) {
-        let kind = value_kind(value);
-        let required: &[&str] = match kind {
-            "environment_attribute_check" => &["attribute", "value"],
-            "enchantment_active_check" => &["active"],
-            // A mod's own kind, or a missing type, which already refuses.
-            _ if kind.is_empty() || kind.contains(':') => &[],
-            "all_of"
-            | "any_of"
-            | "inverted"
-            | "random_chance"
-            | "random_chance_with_enchanted_bonus"
-            | "entity_properties"
-            | "entity_scores"
-            | "killed_by_player"
-            | "match_block"
-            | "match_tool"
-            | "table_bonus"
-            | "survives_explosion"
-            | "damage_source_properties"
-            | "location_check"
-            | "weather_check"
-            | "time_check"
-            | "int_value_check"
-            | "float_value_check" => &[],
-            _ => {
-                let problem = format!("Unknown loot condition type {kind}");
-                self.warnings.push((path.to_owned(), problem));
-                return;
-            }
+    /// `EnvironmentAttributeCheck.createCodec` decodes the expected value with
+    /// the selected attribute's value codec, without map-entry modifiers.
+    fn environment_check(&mut self, value: &Value, path: &str) {
+        let name = &value["attribute"];
+        if name.is_null() || value["value"].is_null() {
+            return;
+        }
+        let Some(id) = name.as_str().and_then(parse_identifier) else {
+            self.errors
+                .push(format!("{path}.attribute: Invalid identifier {name}"));
+            return;
         };
-        for key in required {
-            if value.get(*key).is_none_or(Value::is_null) {
-                let problem = format!("No key {key} in loot condition {kind}");
-                self.warnings.push((path.to_owned(), problem));
-            }
+        let Some(attribute) = horizon_world::environment_attributes::attribute(&id) else {
+            self.errors.push(format!(
+                "{path}.attribute: Unknown minecraft:environment_attribute {id}"
+            ));
+            return;
+        };
+        if let Err(error) = attribute.value(&value["value"]) {
+            self.errors.push(format!("{path}.value: {error}"));
         }
     }
 

@@ -35,46 +35,70 @@ fn shared_targets_and_unknown_fields_are_not_cycles_or_references() {
 }
 
 #[test]
-fn conditions_vanilla_cannot_decode_are_warned_of_and_not_refused() {
-    let mut fields = fields::Fields::default();
-    for (condition, warned) in [
+fn malformed_conditions_refuse_binding_and_identify_the_pack_and_path() {
+    let mut graph = Graph::default();
+    let key = Key::element(Registry::Predicate, "p:ref".into());
+    graph.from.insert(key.clone(), "file/test".into());
+    let env = "minecraft:environment_attribute_check";
+    for (condition, problem) in [
+        (json!({"type":"minecraft:no_such"}), "minecraft:no_such"),
+        (json!({"type":"no_such"}), "minecraft:no_such"),
+        (json!({"type":":no_such"}), "minecraft:no_such"),
+        (json!({"type":env, "value":false}), "No key attribute"),
         (
-            json!({"type":"inverted", "term":{"type":"no_such"}}),
-            Some((".term", "Unknown loot condition type no_such")),
+            json!({"type":env, "attribute":"gameplay/fast_lava"}),
+            "No key value",
         ),
         (
-            json!({"type":"minecraft:environment_attribute_check", "value":1}),
-            Some((
-                "",
-                "No key attribute in loot condition environment_attribute_check",
-            )),
+            json!({"type":env, "attribute":"missing", "value":1}),
+            "minecraft:missing",
         ),
         (
-            json!({"type":"enchantment_active_check"}),
-            Some((
-                "",
-                "No key active in loot condition enchantment_active_check",
-            )),
+            json!({"type":env, "attribute":"gameplay/fast_lava", "value":"true"}),
+            "boolean",
         ),
-        (json!({"type":"mymod:anything"}), None),
-        (json!({"type":"random_chance", "chance":1}), None),
+        (
+            json!({"type":env, "attribute":"gameplay/sky_light_level", "value":16}),
+            "not in range",
+        ),
+        (json!({"type":"enchantment_active_check"}), "No key active"),
+        (
+            json!({"type":":enchantment_active_check", "active":1}),
+            "Not a boolean",
+        ),
     ] {
-        let mut warnings = Vec::new();
-        let checked =
-            fields::references(&condition, Registry::Predicate, &mut fields, &mut warnings);
-        assert!(checked.is_ok(), "{condition}");
-        let expected = warned.map(|(at, problem)| (at.to_owned(), problem.to_owned()));
-        assert_eq!(warnings, Vec::from_iter(expected), "{condition}");
+        graph
+            .values
+            .insert(key.clone(), json!({"type":"inverted", "term":condition}));
+        let error = graph.validate().err().expect("condition was accepted");
+        assert!(error.binding);
+        assert!(
+            error.lines.iter().any(|line| {
+                line.contains("data/p/predicate/ref.json from pack file/test")
+                    && line.contains("{p:ref@minecraft:predicate}.term")
+                    && line.contains(problem)
+            }),
+            "{condition}: {:?}",
+            error.lines
+        );
     }
 }
 
 #[test]
-fn a_loads_condition_warnings_stop_at_twenty() {
-    let warnings: BTreeSet<String> = (10..35).map(|i| i.to_string()).collect();
-    let lines = warning_lines(&warnings);
-    assert_eq!(lines.len(), 21);
-    assert_eq!(lines[19], "29");
-    assert_eq!(lines[20], "Horizon: and 5 more");
+fn valid_conditions_accept_false_zero_and_extension_types() {
+    let mut graph = Graph::default();
+    predicate(
+        &mut graph,
+        "p:ref",
+        json!({"type":"all_of", "terms":[
+            {"type":"enchantment_active_check", "active":false},
+            {"type":"environment_attribute_check", "attribute":":gameplay/fast_lava", "value":false},
+            {"type":"environment_attribute_check", "attribute":"gameplay/sky_light_level", "value":0},
+            {"type":"mymod:anything"},
+            {"type":"random_chance", "chance":1}
+        ]}),
+    );
+    assert!(graph.validate().is_ok());
 }
 
 #[test]
@@ -425,7 +449,6 @@ fn only_the_highest_resource_and_replaced_tag_entries_are_admitted() {
             &conditions,
             &mod_data,
             &none,
-            &mut Default::default(),
         )
     };
     assert!(check(&[&low, &high]).is_ok());
@@ -462,6 +485,10 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
         ("p/predicate/good", truth),
         ("p/predicate/no_type", r#"{"terms":[]}"#),
         (
+            "p/predicate/no_active",
+            r#"{"type":"enchantment_active_check"}"#,
+        ),
+        (
             "p/predicate/unbound",
             r#"{"type":"inverted","term":"p:no_type"}"#,
         ),
@@ -495,7 +522,6 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
             &LoadConditions::default(),
             &mod_data,
             &BTreeMap::new(),
-            &mut Default::default(),
         )
     };
     let (_, skipped) = check("vanilla").unwrap();
@@ -503,6 +529,7 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
         [
             "p:good",
             "p:no_type",
+            "p:no_active",
             "p:loop",
             "p:unbound",
             "minecraft:replaced",
@@ -581,7 +608,6 @@ fn a_mods_tag_entries_that_name_nothing_leave_the_others() {
             &conditions,
             &mod_data,
             &none,
-            &mut Default::default(),
         )
     };
     let user = || json!({"type":"minecraft:any_of","terms":"#minecraft:t"});
@@ -699,7 +725,6 @@ fn a_skipped_registered_override_respects_the_packs_filter() {
         &LoadConditions::default(),
         &data,
         &BTreeMap::new(),
-        &mut Default::default(),
     )
     .unwrap();
     let mut predicates = BTreeMap::from([("minecraft:x".to_owned(), Value::Null)]);
@@ -733,7 +758,6 @@ fn a_mod_predicate_leading_into_a_cycle_survives_the_override_being_skipped() {
             items: None,
         },
         &BTreeMap::new(),
-        &mut Default::default(),
     )
     .unwrap();
     assert!(skipped.contains("predicate/p:b"));
@@ -767,7 +791,6 @@ fn loot_pack_binds_model_color_providers_alongside_rgb_triples() {
                 items: None,
             },
             &BTreeMap::new(),
-            &mut Default::default(),
         )
     };
     load(json!([
@@ -820,7 +843,6 @@ fn an_advancement_asking_about_items_is_checked_when_they_are_there() {
                 items: Some(&Cords { empty }),
             },
             &BTreeMap::new(),
-            &mut Default::default(),
         )
         .unwrap();
         assert_eq!(skipped.contains("advancement/p:x"), !empty);
@@ -849,7 +871,6 @@ fn files_read_ahead_are_only_used_for_their_own_pack() {
                 items: None,
             },
             &BTreeMap::new(),
-            &mut Default::default(),
         )
         .is_ok()
     };

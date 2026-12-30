@@ -357,6 +357,11 @@ horizon_client::game::mob_gear::MAX_COST_SPAN  #21724
 horizon_client::game::mob_gear::MIN_COST  #21724
 horizon_client::game::mount_menu::body_armor_fits  #23117
 horizon_client::game::functions::datapack_names  kind=fn  #20846
+# Malformed loot conditions now use binding errors and the existing safe-mode recovery path.
+horizon_client::game::functions::registry_graph::Graph::warnings  kind=field  #28085
+horizon_client::game::functions::registry_graph::fields::Fields::warn_condition  kind=method  #28085
+horizon_client::game::functions::registry_graph::fields::Fields::warnings  kind=field  #28085
+horizon_client::game::functions::registry_graph::warning_lines  kind=fn  #28085
 horizon_client_lib::menu::Menu::damageable  kind=method  #21886
 horizon_client::game::pad::hardware::PadRouter::connected  kind=method  cfg=not (feature = "controllers")  #21896
 horizon_client::game::split::Split<'_>::lost  #21896

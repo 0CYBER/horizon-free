@@ -90,7 +90,6 @@ impl PackStack {
         let mut prepared = (self.prepared.lock())
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        let mut warnings = Default::default();
         loop {
             let (registries, mut slot_errors) = game.check_slot_sources(store);
             match registry_graph::check(
@@ -100,7 +99,6 @@ impl PackStack {
                 conditions,
                 &mod_data,
                 &refused,
-                &mut warnings,
             ) {
                 Ok((tags, skipped)) => {
                     // What the mods' files break is gone with them: only the rest is at fault.
@@ -126,10 +124,6 @@ impl PackStack {
                 }
             }
             break;
-        }
-
-        for line in registry_graph::warning_lines(&warnings) {
-            log::warn!("{line}");
         }
 
         // Validate selected recipe files alongside registry binding, without
