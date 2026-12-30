@@ -3237,7 +3237,7 @@ impl Game<'_> {
     }
     /// A line in chat from the client.
     pub(super) fn native_chat(&mut self, text: &str) {
-        let focused = self.screen == Screen::Chat;
+        let focused = self.chat_focused();
         let line = Text::literal(text);
         let ticks = self.visual_ticks();
         let atlas = &self.gui.atlas;

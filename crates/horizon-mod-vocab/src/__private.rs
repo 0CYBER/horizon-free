@@ -90,6 +90,13 @@ pub fn mod_index_on(index: usize) -> bool {
     crate::mod_index_on(index)
 }
 
+/// Whether the installed mod `id` is switched on.
+// hidden: a game-side helper, not part of the mod surface
+#[doc(hidden)]
+pub fn mod_enabled(id: &str) -> bool {
+    crate::runtime::mod_enabled(id)
+}
+
 /// How many times a mod has been switched on or off.
 pub fn mods_switched() -> u64 {
     crate::runtime::mods_switched()

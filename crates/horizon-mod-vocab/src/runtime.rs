@@ -305,6 +305,15 @@ pub(crate) fn enabled_listened(hook: generated::HookId) -> bool {
         })
 }
 
+/// Whether the installed mod `id` is switched on.
+pub(crate) fn mod_enabled(id: &str) -> bool {
+    installed().is_none_or(|installed| {
+        (installed.mods.iter().zip(&*installed.disabled))
+            .filter(|(entry, _)| entry.id == id)
+            .all(|(_, disabled)| !disabled.load(std::sync::atomic::Ordering::Relaxed))
+    })
+}
+
 /// Switch an installed trait mod's subsequent dispatches on or off.
 pub(crate) fn set_mod_enabled(id: &str, on: bool) -> bool {
     let Some(installed) = installed() else {

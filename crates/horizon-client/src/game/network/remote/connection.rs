@@ -931,6 +931,8 @@ impl Game<'_> {
         self.streaming.paused = true;
         self.reset_client_world(0);
         self.remove_local_player_body();
+        // Again after the level-unload hooks: with no player none can turn a peek on now.
+        self.end_chat_peek();
         // The vehicle went with the level: an id kept here would seat the
         // next login on an entity that is not there.
         self.riding = None;

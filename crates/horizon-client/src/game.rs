@@ -7225,6 +7225,8 @@ impl Game<'_> {
         self.world = Game::world_for_mods(self.res.facts().air, 0);
         self.level_shapes = Default::default();
         self.player = None;
+        // A standalone replay leaves this way, past `hud_disconnected`.
+        self.end_chat_peek();
         self.native_camera_frame = None;
         // `LocalPlayer`'s constructor: `KeyMapping.resetToggleKeys`, so a sneak or sprint toggled
         // in this world is not still on in the next one.

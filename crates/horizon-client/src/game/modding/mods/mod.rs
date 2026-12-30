@@ -2208,6 +2208,7 @@ impl Game<'_> {
     /// Apply the player's switches at the canonical native and wasm dispatch boundary.
     pub(super) fn sync_native_switches(&mut self) {
         let disabled = self.settings.mods.effective_disabled(&self.mods.native);
+        let peeked = self.chat_peeked();
         for owner in &disabled {
             self.dynamic_textures.release_owner(owner);
         }
@@ -2224,6 +2225,10 @@ impl Game<'_> {
         self.close_udp_sockets_of_disabled(&disabled);
         self.native_lifecycle.websocket.retire_disabled(&disabled);
         self.mods.apply_code_switches(&disabled);
+        // The last peeking mod was switched off: back to the newest line.
+        if peeked && !self.chat_focused() {
+            self.ui.chat.reset_scroll();
+        }
     }
 }
 

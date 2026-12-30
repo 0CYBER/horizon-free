@@ -1,0 +1,3 @@
+ids = ["method:ClientSession::client_chat_scroll", "method:prelude::NetworkClientHost::set_chat_scroll", "method:prelude::NetworkClientHost::set_chat_peek", "type:ClientChatScroll", "type:ChatViewError"]
+why = "A client mod can read and set how far the chat is scrolled, and peek the chat as the open screen lays it out while the player keeps playing."
+migrate = "Additive. Peek is off until a mod turns it on, and leaving the world turns it off."

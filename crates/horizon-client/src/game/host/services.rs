@@ -91,6 +91,13 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_fishing_hook()
     }
+    fn client_chat_scroll(&self) -> Option<ClientChatScroll> {
+        mod_api::__private::check_access(
+            "client_chat_scroll",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_chat_scroll()
+    }
     fn client_sent_movement(&self) -> Option<ClientSentMovement> {
         mod_api::__private::check_access(
             "client_sent_movement",
