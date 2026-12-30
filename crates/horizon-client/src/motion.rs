@@ -77,6 +77,30 @@ pub(crate) fn fire_living_jump(context: &LoopContext, entity: u32, kind: &str, v
     native_living_jump_velocity(context, entity, kind, [velocity.x, velocity.y, velocity.z]);
 }
 
+/// A ridden mount is about to travel (beyond NeoForge: there is no counterpart). Mods may change
+/// its input and rotation. Fires on the rider's own client too, so a listener must be a pure
+/// function of its inputs.
+#[inline(never)]
+pub fn native_ridden_travel(
+    context: &LoopContext,
+    mount: u32,
+    kind: &str,
+    rider: u32,
+    previous_rotation: [f32; 2],
+    input: &mut [f32; 3],
+    rotation: &mut [f32; 2],
+) {
+    crate::native_client_hooks::ridden_travel(
+        context,
+        mount,
+        kind,
+        rider,
+        previous_rotation,
+        input,
+        rotation,
+    );
+}
+
 /// A living entity's jump power is about to be used (beyond NeoForge: there is no counterpart).
 /// Mods may change it. Fires on replayed ticks too, so a listener must be a pure function of its inputs.
 #[inline(never)]

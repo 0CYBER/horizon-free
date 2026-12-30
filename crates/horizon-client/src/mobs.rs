@@ -1231,6 +1231,8 @@ pub struct Extra {
     pub client_side: bool, // `Level.isClientSide`: a client copy, which `Entity.hurt` leaves alone.
     /// Accepted player-controlled moves waiting for the server's block-effects pass.
     pub client_moves: Option<Box<horizon_world::entity_move::MovementHistory>>,
+    /// The yaw and pitch from before the rider's client moves since the last ridden step.
+    pub turned_from: Option<[f32; 2]>,
     /// Saved fish/axolotl bucket flag; tadpoles save a constant true value.
     pub from_bucket: bool,
     /// Tags a mod gave the mob before it joined a level (`finalize_spawn`'s

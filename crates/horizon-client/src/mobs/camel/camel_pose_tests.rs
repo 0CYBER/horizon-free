@@ -38,6 +38,7 @@ fn forward_rider() -> Rider {
         jumping: false,
         client: false,
         sneak: false,
+        entity: 0,
     }
 }
 

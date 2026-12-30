@@ -881,3 +881,69 @@ fn a_camel_changes_pose_only_when_the_other_pose_fits() {
     );
     assert!(ran, "vanilla data is missing");
 }
+
+/// A mod's `ridden_travel` changes what a ridden mount travels on and the way it faces.
+#[test]
+fn a_ridden_mount_travels_on_what_a_mod_answers() {
+    crate::native_client_hooks::test_hooks::install();
+    let settings = std::env::temp_dir().join(format!("horizon-ridden-{}", std::process::id()));
+    std::fs::create_dir_all(settings.join("rules_mod")).unwrap();
+    std::fs::write(settings.join("rules_mod").join("ridden"), "on").unwrap();
+    let inputs = std::sync::Arc::new(horizon_world::native_load_context::LoadInputs::new(
+        Default::default(),
+        settings,
+    ));
+    let context = horizon_world::native_load_context::LoadContext::new(
+        horizon_world::native_load_context::DataLoadOrigin::ServerDataLoad,
+        inputs,
+        [],
+    )
+    .loop_context(
+        horizon_world::native_load_context::LoopSide::Server,
+        ["rules_mod"],
+    );
+    let mut m = camel();
+    m.age = 100;
+    m.rider = Some(crate::mobs::equine::Rider {
+        forward: 1.0,
+        entity: 7,
+        ..Default::default()
+    });
+    crate::mobs::equine::ridden_step(&mut m, &context, None);
+    assert_eq!((m.ai.xxa, m.ai.zza), (7.0, -1.0));
+    assert_eq!((m.yaw, m.body_yaw, m.head_yaw), (90.0, 90.0, 90.0));
+}
+
+/// Both sides ask a mod with the same input, whatever the rider's client scaled its keys by, and
+/// the turn a client's move made is read once.
+#[test]
+fn a_mod_reads_the_same_ridden_input_on_both_sides() {
+    use crate::mobs::equine::{Rider, full_strength};
+    let at = |key: f32| {
+        let rider = Rider {
+            strafe: key,
+            forward: -key,
+            ..Default::default()
+        };
+        let input = [rider.strafe * 0.5, 0.0, rider.forward * 0.25];
+        full_strength(input, rider, crate::mobs::Species::Camel)
+    };
+    assert_eq!(at(0.98), at(1.0));
+    assert_eq!(at(1.0), [0.5, 0.0, -0.25]);
+    let inputs = std::sync::Arc::new(horizon_world::native_load_context::LoadInputs::new(
+        Default::default(),
+        std::env::temp_dir(),
+    ));
+    let context = horizon_world::native_load_context::LoadContext::new(
+        horizon_world::native_load_context::DataLoadOrigin::ServerDataLoad,
+        inputs,
+        [],
+    )
+    .loop_context(horizon_world::native_load_context::LoopSide::Server, []);
+    let mut m = camel();
+    m.age = 100;
+    m.rider = Some(Rider::default());
+    m.extra.turned_from = Some([45.0, 0.0]);
+    crate::mobs::equine::ridden_step(&mut m, &context, None);
+    assert_eq!(m.extra.turned_from, None);
+}

@@ -1,0 +1,7 @@
+ids = [
+    "hook:ridden_travel",
+    "type:RiddenTravelEvent",
+    "method:Hooks::ridden_travel",
+]
+why = "Mods can change how a ridden mount steers: the input it travels on and the way it faces."
+migrate = "Nothing to change. A new hook."

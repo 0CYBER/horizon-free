@@ -1094,6 +1094,7 @@ impl Game<'_> {
         self.native_client_mob_size_at(i);
         let steer = self.steers_mount(&self.mobs[i]);
         let (yaw, pitch) = (self.yaw, self.pitch);
+        let entity = self.remote.as_ref().map_or(0, |r| r.entity_id as u32);
         // The first ridden tick reads what the player's last walking tick applied.
         let walked = self.player.as_ref().map_or([0.0; 2], |p| p.applied_input);
         let m = &mut self.mobs[i];
@@ -1108,6 +1109,7 @@ impl Game<'_> {
             pitch,
             steer,
             client: false,
+            entity,
             ..last
         });
         let before = self.step_driven_mount(i);
@@ -1161,6 +1163,7 @@ impl Game<'_> {
             jumping: keys.jump,
             sneak: keys.shift,
             client: false,
+            entity,
         });
         // What the mount's tick shows on this client: its particles and its
         // local sounds. Its footsteps, gallops, breaths and splashes are the

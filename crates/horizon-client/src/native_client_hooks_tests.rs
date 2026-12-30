@@ -175,6 +175,13 @@ pub(crate) fn install() {
             living_jump_power: |context, _, _, _, power| {
                 *power += context.setting("rules_mod", "stack").map_or(0.0, |_| 1.0);
             },
+            ridden_travel: |context, _, _, rider, _, input, rotation| {
+                if context.setting("rules_mod", "ridden").is_some() {
+                    input[0] = rider as f32;
+                    input[2] = -input[2];
+                    rotation[0] = 90.0;
+                }
+            },
             living_speed: |context, _, _, _, speed| {
                 *speed += context.setting("rules_mod", "stack").map_or(0.0, |_| 2.0);
             },

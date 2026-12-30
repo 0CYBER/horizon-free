@@ -37,6 +37,7 @@ pub struct NativeClientHooks {
     pub living_fall: fn(&LoopContext, u32, &str, &mut f64, &mut f32, &mut bool),
     pub living_jump: fn(&LoopContext, u32, &str),
     pub living_jump_velocity: fn(&LoopContext, u32, &str, [f64; 3]),
+    pub ridden_travel: RiddenTravel,
     pub living_jump_power: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
     pub living_speed: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
     pub living_flying_speed: fn(&LoopContext, u32, &str, &dyn mod_api::LivingEntityView, &mut f32),
@@ -311,6 +312,32 @@ pub(crate) fn living_jump_velocity(
 ) {
     if let Some(hooks) = HOOKS.get() {
         (hooks.living_jump_velocity)(context, entity, kind, velocity);
+    }
+}
+
+/// `ridden_travel`: the mount, its kind, its rider, its rotation before the step, then the input
+/// and rotation a mod may change.
+pub type RiddenTravel = fn(&LoopContext, u32, &str, u32, [f32; 2], &mut [f32; 3], &mut [f32; 2]);
+
+pub(crate) fn ridden_travel(
+    context: &LoopContext,
+    mount: u32,
+    kind: &str,
+    rider: u32,
+    previous_rotation: [f32; 2],
+    input: &mut [f32; 3],
+    rotation: &mut [f32; 2],
+) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.ridden_travel)(
+            context,
+            mount,
+            kind,
+            rider,
+            previous_rotation,
+            input,
+            rotation,
+        );
     }
 }
 

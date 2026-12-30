@@ -759,6 +759,7 @@ impl Game<'_> {
             // A server's player (a LAN guest, single player's window) drives
             // a horse from its own client (`handleMoveVehicle`).
             client: self.lan_acting.is_some(),
+            entity: self.player.as_ref().map_or(0, |p| p.entity_id as u32),
         });
         true
     }
