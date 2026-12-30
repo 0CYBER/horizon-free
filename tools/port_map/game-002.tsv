@@ -12,11 +12,11 @@ ServerBossEvent.removeAllPlayers	inline	crates/horizon-client/src/game/interface
 ServerBossEvent.setVisible	inline	crates/horizon-client/src/game/interface/bossbars.rs::Game::boss_events_for	a hidden bar is left out of the wanted list, so the diff sends Remove or Add
 ServerChunkCache.<init>	inline	crates/horizon-client-render/src/streaming.rs::Streaming::new	builds the chunk map and workers per level; forced chunks are loaded in world_loading, no ticket storage object
 ServerChunkCache.storeInCache	skip:java		4-entry last-chunk lookup cache
-ServerChunkCache.getChunk	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	chunks load and generate asynchronously around tickets; callers read World::chunks and skip an absent column, nothing waits for a target status
+ServerChunkCache.getChunk	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	chunks load and generate asynchronously around tickets; callers read World::chunks and skip an absent column, nothing waits for a target status
 ServerChunkCache.getChunkNow	port	crates/horizon-client-render/src/world.rs::World::loaded	World::chunks.get is the lookup itself
 ServerChunkCache.clearCache	skip:java		clears the 4-entry lookup cache
-ServerChunkCache.getChunkFuture	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	no futures; the worker pool delivers columns to the game thread
-ServerChunkCache.getChunkFutureMainThread	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	no futures or per-request tickets; streaming loads by distance
+ServerChunkCache.getChunkFuture	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	no futures; the worker pool delivers columns to the game thread
+ServerChunkCache.getChunkFutureMainThread	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	no futures or per-request tickets; streaming loads by distance
 ServerChunkCache.hasChunk	port	crates/horizon-client-render/src/world.rs::World::loaded
 ServerChunkCache.getChunkForLighting	inline	crates/horizon-client-render/src/streaming.rs::Streaming::light_region	the 3x3 region handed to the light workers
 ServerChunkCache.runDistanceManagerUpdates	inline	crates/horizon-client/src/game.rs::Game::update_chunk_tickets	ticket levels are recomputed once a tick from players and forced chunks
@@ -26,8 +26,8 @@ ServerChunkCache.broadcastChangedChunks	port	crates/horizon-client/src/lan/hub/b
 ServerChunkCache.getFullChunk	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawn_natural	the spawn pass reads World::chunks directly
 ServerChunkCache.blockChanged	inline	crates/horizon-client-render/src/world.rs::World::set	World::set pushes the position onto block_log, which the hub drains
 ServerChunkCache.onLightUpdate	port	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_light_changes	light_log read once a tick; sent to players for whom the column is on the tracked border
-ServerChunkCache.addTicketAndLoadWithRadius	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	spawn search and guest placement wait for streaming to produce the columns; no ticket-with-radius future
-ServerChunkCache.MainThreadExecutor.pollTask	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	chunk-system updates run once per tick (streaming and ticket levels); there is no task queue to poll
+ServerChunkCache.addTicketAndLoadWithRadius	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	spawn search and guest placement wait for streaming to produce the columns; no ticket-with-radius future
+ServerChunkCache.MainThreadExecutor.pollTask	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	chunk-system updates run once per tick (streaming and ticket levels); there is no task queue to poll
 ServerEntity.isFullPrecisionEncodingRequired	port	crates/horizon-client/src/lan/entity.rs::full_precision_required	an item's box against a wall after a vertical or horizontal collision decides the full position sync; primed TNT and a happy ghast take the precise branch before it
 ServerEntity.handleMinecartPosRot	skip:other		only for the experimental minecart_improvements movement; Horizon has the old minecart movement only
 ServerEntity.addPairing	inline	crates/horizon-client/src/lan/entity.rs::Entities::tick	a viewer that starts tracking an entity gets ServerEntity::pairing bundled, and the entity is remembered per viewer
@@ -67,7 +67,7 @@ ServerLevel.getEntityInAnyDimension	missing		minor: owner and target references 
 ServerLevel.getEntityOrPart	inline	crates/horizon-client/src/game/network/lan_actions/interaction.rs::Game::look_at_entity	an entity id from a guest finds a mob, an object or a tracked dragon part or end crystal
 ServerLevel.findClosestBiome3d	port	crates/horizon-client/src/vanillagen.rs::VanillaTerrain::find_closest_biome
 ServerLevel.getWorldBorder	inline	crates/horizon-client/src/game/interface/scoreboard/mod.rs::Game::load_scoreboard	the border is unpacked from saved data next to the scoreboard
-ServerLevel.setChunkForced	port	crates/horizon-client-render/src/streaming.rs::Streaming::set_forced_loaded	load newly forced columns before returning; repeated adds and removals do not load
+ServerLevel.setChunkForced	port	crates/horizon-client-render/src/streaming/forced.rs::Streaming::set_forced_loaded	load newly forced columns before returning; repeated adds and removals do not load
 ServerLevel.updatePOIOnBlockStateChange	inline	crates/horizon-client-render/src/poi_sections.rs::PoiSections::get	no incremental records: a section's POI list is rebuilt from its blocks after any edit
 ServerLevel.saveDebugReport	skip:debug
 ServerLevel.dumpEntities	skip:debug

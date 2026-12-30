@@ -48,7 +48,7 @@ Screenshot.takeScreenshot	port	crates/horizon-client/src/lan/playerdata.rs::save
 Screenshot.getFile	port	crates/horizon-client/src/game/interface/chat.rs::screenshot_name	minor: UTC instead of local time in the name
 ScrollWheelHandler.getNextScrollWheelSelection	port	crates/horizon-client-input/src/mouse.rs::ScrollWheelHandler::next_selection
 SectionUpdateTracker.setDirty	port	crates/horizon-client-render/src/world.rs::DirtySections::insert	gap: minor: the from-player flag that orders remeshing is not kept
-SectionUpdateTracker.hasAllNeighbors	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	the meshing loop waits until all eight neighbouring columns are lit and not lighting, and Streaming::region yields None unless all nine chunks are there, as doesChunkExistAt's chunk-at-FULL test
+SectionUpdateTracker.hasAllNeighbors	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	the meshing loop waits until all eight neighbouring columns are lit and not lighting, and Streaming::region yields None unless all nine chunks are there, as doesChunkExistAt's chunk-at-FULL test
 SectionUpdateTracker.doesChunkExistAt	inline	crates/horizon-client-render/src/streaming.rs::Streaming::region	region() looks up each of the 3x3 chunks and gives None if one is absent; the light-on-in-column half is the `lit` set the update loop waits on
 SectionUpdateTracker.SectionDirtyState.setDirty	port	crates/horizon-client-render/src/world.rs::DirtySections::insert	gap: minor: the from-player flag is not kept
 SectionUpdateTracker.SectionDirtyState.setSectionNode	skip:java		section node exists only for the rotating storage; Horizon keys sections by coordinates

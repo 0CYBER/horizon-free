@@ -11,7 +11,7 @@ SectionRenderDispatcher.RenderSection.setSectionNode	port	crates/horizon-client-
 SectionRenderDispatcher.RenderSection.reset	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::release_section	drops the section's mesh and GPU slices
 SectionRenderDispatcher.RenderSection.resortTransparency	port	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	translucent quads re-sorted for the camera; gap: minor: the new order goes to the next draw, not a newly uploaded index buffer
 SectionRenderDispatcher.RenderSection.transparencyResortingScheduled	skip:other		Horizon sorts during the frame, so there is no pending resort task to report
-SectionRenderDispatcher.RenderSection.cancelTasks	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	a finished job whose seq no longer matches is dropped on arrival; queued jobs are not removed
+SectionRenderDispatcher.RenderSection.cancelTasks	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	a finished job whose seq no longer matches is dropped on arrival; queued jobs are not removed
 SectionRenderDispatcher.RenderSection.createCompileTask	port	crates/horizon-client-render/src/streaming.rs::Streaming::submit	the mesh job is queued; the recompile flag is not kept
 SectionRenderDispatcher.RenderSection.compileSync	port	crates/horizon-client-render/src/mesher.rs::Mesher::mesh	meshes on the calling thread with no queue
 SectionRenderDispatcher.RenderSection.setSectionMesh	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::upload	stores the new mesh for the section and hands back the old one
@@ -21,7 +21,7 @@ SectionRenderDispatcher.RenderSection.checkSectionMesh	inline	crates/horizon-cli
 SectionRenderDispatcher.RenderSection.addSectionBuffersToUberBuffer	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::upload_mesh	copies a layer's vertex and index bytes into arena pages
 SectionRenderDispatcher.RenderSection.CompileTask.doTask	port	crates/horizon-client-render/src/mesher.rs::Mesher::mesh	meshes the section; the empty result and upload are handled in streaming and Renderer::upload
 SectionRenderDispatcher.RenderSection.ResortTransparencyTask.doTask	port	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	re-sorts translucent quads when the camera's point of view changes
-SectionTaskDynamicQueue.poll	port	crates/horizon-client-render/src/streaming.rs::Queued::cmp	nearest job first; gap: minor: no recompile quota, new and remesh jobs share one priority
+SectionTaskDynamicQueue.poll	port	crates/horizon-client-render/src/streaming/workers.rs::Queued::cmp	nearest job first; gap: minor: no recompile quota, new and remesh jobs share one priority
 SectionTaskDynamicQueue.clear	skip:other		Horizon has no queue clear; stale results are dropped by seq in Streaming::update
 TranslucencyPointOfView.set	inline	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	the point of view: camera block minus section, clamped to -1..1 per axis
 TranslucencyPointOfView.isAxisAligned	inline	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	the axis-aligned test: a zero component in the point of view

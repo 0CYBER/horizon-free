@@ -207,7 +207,7 @@ LinearPalette	skip:java		palette storage; Horizon's chunk.rs keeps block ids in 
 PalettedContainerFactory	skip:java		factory for palette storage; Horizon's chunk.rs keeps block ids in plain arrays
 SingleValuePalette	skip:java		palette storage; Horizon's chunk.rs keeps block ids in plain arrays
 UpgradeData	port	crates/horizon-world/src/level/upgrade_data.rs::Behaviours::upgrade_chunk	run from game/world/postprocess.rs with the chunk's marks
-ChunkDependencies.getRadiusOf	inline	crates/horizon-client-render/src/streaming.rs::Ranges::margins	fixed margins instead of a per-status radius
+ChunkDependencies.getRadiusOf	inline	crates/horizon-client-render/src/streaming/ranges.rs::Ranges::margins	fixed margins instead of a per-status radius
 ChunkPyramid.Builder	skip:java		builder for the status pyramid; Horizon uses fixed margins
 ChunkStatusTasks.buildTerrain	inline	crates/horizon-world/src/worldgen/generator.rs::Pipeline::generate_with_context	terrain pass
 ChunkStatusTasks.collectPossibleBiomes	inline	crates/horizon-world/src/worldgen/generator.rs::Pipeline::biome_chunk	biome set folded into the biome pass
@@ -219,9 +219,9 @@ ChunkStatusTasks.generateStructureReferences	port	crates/horizon-world/src/world
 ChunkStatusTasks.generateStructureStarts	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::starts_at
 ChunkStatusTasks.initializeLight	port	crates/horizon-client-render/src/light.rs::light_chunk
 ChunkStatusTasks.isLighted	skip:other		status check; streaming tracks which chunks are lit
-ChunkStep.apply	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	stage advance
-ChunkStep.completeChunkGeneration	inline	crates/horizon-client-render/src/streaming.rs::Streaming::update	final stage hand-over
-ChunkStep.getAccumulatedRadiusOf	inline	crates/horizon-client-render/src/streaming.rs::Ranges::margins	fixed margins
+ChunkStep.apply	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	stage advance
+ChunkStep.completeChunkGeneration	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	final stage hand-over
+ChunkStep.getAccumulatedRadiusOf	inline	crates/horizon-client-render/src/streaming/ranges.rs::Ranges::margins	fixed margins
 ChunkStep.Builder	skip:java		builder for chunk steps
 ChunkIOErrorReporter.createMisplacedChunkReport	skip:other		report text for a chunk saved at another position; Horizon logs its own load error
 RecreatingSimpleRegionStorage	skip:java		close: Rust closes the file on drop
