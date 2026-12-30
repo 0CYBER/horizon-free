@@ -97,13 +97,8 @@ OLDEST = ('1.12.2',)
 KNOWN = {
     'lost book': (('1.16.5', '1.17.1'), 'Horizon removes the dropped written book saved with Health 0 at '
                   '(28.5, 100, 25.5) once the world ticks (item_hurt.rs looks like the cause); vanilla keeps it'),
-    'blank skull': (OLDEST, 'Horizon adds a blank skull block entity to piston_head'),
-    'blank piston': (OLDEST, 'Horizon adds a blank piston block entity to moving_piston'),
     'numeric item': (OLDEST, 'Horizon keeps numeric-id item records inside nested shulker boxes unconverted; '
                      'vanilla drops them'),
-    'score value': (OLDEST, "Horizon keeps the empty `value` of a sign's score component"),
-    'spawner': (OLDEST, "Horizon keeps a spawner's minecraft:elderguardian (not an entity type) SpawnData and "
-                'SpawnPotentials; vanilla drops both'),
     'Dimension': (OLDEST, 'Horizon keeps `Dimension: 0` on armor stands, end crystals, items, item frames, '
                   'paintings, minecarts and boats'),
     'Riches, Willing': (OLDEST, "Horizon keeps a villager's Riches and Willing"),
@@ -399,31 +394,11 @@ def excuse_entity(version, kind, vanilla, horizon, original, seen):
     return vanilla, horizon
 
 
-def blank_block_entity(version, data, block, seen):
-    """Whether a block entity only Horizon has (and the original had none there) is one of the KNOWN blank ones."""
-    own = {k: v for k, v in data.items() if k not in ('x', 'y', 'z', 'keepPacked')}
-    if own.pop('components', {}) != {}:
-        return False
-    if block == 'minecraft:piston_head':
-        return excuse(version, seen, 'blank skull', own == {'id': 'minecraft:skull'})
-    piston = {'id': 'minecraft:piston', 'blockState': 'minecraft:air', 'extending': 0, 'facing': 0, 'progress': 0.0,
-              'source': 0}
-    return block == 'minecraft:moving_piston' and excuse(version, seen, 'blank piston', own == piston)
-
-
 def excuse_block_entity(version, vanilla, horizon, original, seen):
     """The two normalised block entities without their KNOWN differences. `original` is the old record."""
     horizon = json.loads(json.dumps(horizon, default=list))
     vanilla = json.loads(json.dumps(vanilla, default=list))
     kind = horizon.get('id')
-    if kind == 'minecraft:sign' and 'front_text' in vanilla and 'front_text' in horizon:
-        pairs = zip(vanilla['front_text']['messages'], horizon['front_text']['messages'])
-        for line, (a, b) in enumerate(pairs, 1):
-            if not (isinstance(a, dict) and isinstance(b, dict) and 'score' in a and 'score' in b):
-                continue
-            if 'value' not in a['score'] and excuse(version, seen, 'score value', b['score'].get('value') == ''
-                                                    and '"value":""' in original.get(f'Text{line}', '')):
-                del b['score']['value']
     if kind == 'minecraft:shulker_box':
         old = {i['Slot']: i.get('tag', {}).get('BlockEntityTag', {}).get('Items', [])
                for i in original.get('Items', [])}
@@ -437,13 +412,6 @@ def excuse_block_entity(version, vanilla, horizon, original, seen):
             inside[:] = [e for e in inside if not (e['slot'] not in taken and excuse(
                 version, seen, 'numeric item', isinstance(e['item'].get('id'), int)
                 and {k: v for k, v in e['item'].items() if k != 'count'} == records.get(e['slot'])))]
-    if kind == 'minecraft:mob_spawner' and 'SpawnData' not in vanilla and vanilla.get('SpawnPotentials') == []:
-        guardian = {'id': 'minecraft:elderguardian'}
-        potentials = [{'Entity': guardian, 'Weight': 1}]
-        if excuse(version, seen, 'spawner', original.get('SpawnData') == guardian == horizon.get('SpawnData')
-                  and original.get('SpawnPotentials') == potentials == horizon.get('SpawnPotentials')):
-            del horizon['SpawnData']
-            horizon['SpawnPotentials'] = []
     return vanilla, horizon
 
 
@@ -492,23 +460,12 @@ def same_state(a, b):
     return {**default, **dict(a[1])} == {**default, **dict(b[1])}
 
 
-def block_at(chunk, position):
-    """The name of the block at a position of a chunk in the current format."""
-    x, y, z = position
-    values = states(chunk).get(y >> 4)
-    return AIR[0] if values is None else values[(y & 15) << 8 | (z & 15) << 4 | x & 15][0]
-
-
 def compare_block_entities(version, failures, key, vanilla, other, original, seen):
     """Compare the block entities of two chunks of the current format; `original` is {position: old record}."""
     left, right = saved_block_entities(vanilla), saved_block_entities(other)
     for position in sorted(left.keys() | right.keys()):
         a, b = left.get(position), right.get(position)
         where = f'chunk {key}, block {position}'
-        if a is None and position not in original:
-            block = block_at(vanilla, position)
-            if block == block_at(other, position) and blank_block_entity(version, b, block, seen):
-                continue
         if a is None or b is None:
             failures['block entities'].append(f'{where}: {(a or b).get("id")} only in {"vanilla" if a else "Horizon"}')
             continue

@@ -255,7 +255,8 @@ fn add_default_block_entities(kinds: &[Option<&str>], out: &mut Chunk, raw: &mut
         }
         section.unpack(&mut states);
         for (i, &v) in states.iter().enumerate() {
-            let Some(id) = kind(v) else {
+            // `MovingPistonBlock.newBlockEntity` is null: only a moving block brings one.
+            let Some(id) = kind(v).filter(|id| *id != "minecraft:piston") else {
                 continue;
             };
             let i = i as i32;
@@ -2012,6 +2013,15 @@ impl ChunkGenerator for VanillaTerrain {
 #[cfg(test)]
 mod default_block_entity_tests {
     use super::*;
+
+    #[test]
+    fn a_moving_piston_block_gets_no_blank_block_entity() {
+        let mut out = Chunk::empty(0, 0);
+        out.set(1, 0, 1, 1);
+        let mut raw = vec![];
+        add_default_block_entities(&[None, Some("minecraft:piston")], &mut out, &mut raw);
+        assert!(out.block_entities.is_empty() && raw.is_empty());
+    }
 
     #[test]
     fn generated_blocks_get_their_block_entities() {

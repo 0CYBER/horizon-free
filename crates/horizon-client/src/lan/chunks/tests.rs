@@ -18,6 +18,12 @@ fn block_entity_blocks_are_recognised() {
         Some("minecraft:shulker_box")
     );
     assert_eq!(block_entity_type("minecraft:stone"), None);
+    // `PistonHeadBlock` is no `EntityBlock`, though its name ends like a mob head's.
+    assert_eq!(block_entity_type("minecraft:piston_head"), None);
+    assert_eq!(
+        block_entity_type("minecraft:dragon_head"),
+        Some("minecraft:skull")
+    );
 }
 
 #[test]

@@ -212,17 +212,40 @@ pub const WAITING_LOOT: &str = "horizon:waiting_loot";
 /// string; anything else is kept as loaded.
 pub fn component(tag: &Tag) -> Option<Tag> {
     match tag {
-        Tag::String(_) | Tag::List(_) => Some(tag.clone()),
+        Tag::String(_) => Some(tag.clone()),
+        Tag::List(_) => Some(without_score_values(tag.clone())),
         Tag::Compound(c) => {
             if c.len() == 1
                 && let Some(t @ Tag::String(_)) = c.get(&"text".into())
             {
                 return Some(t.clone());
             }
-            Some(tag.clone())
+            Some(without_score_values(tag.clone()))
         }
         _ => None,
     }
+}
+
+/// `ScoreContents` has no `value`: the resolved score an older game saved is not written back.
+fn without_score_values(mut tag: Tag) -> Tag {
+    fn strip(tag: &mut Tag) {
+        match tag {
+            Tag::List(list) => list.iter_mut().for_each(strip),
+            Tag::Compound(c) => {
+                if let Some(Tag::Compound(score)) = c.get_mut(&"score".into()) {
+                    score.remove(&"value".into());
+                }
+                for key in ["extra", "with", "separator"] {
+                    if let Some(child) = c.get_mut(&key.into()) {
+                        strip(child);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    strip(&mut tag);
+    tag
 }
 
 /// The persistent `DataComponentMap` in a block entity's NBT. A failed
@@ -650,9 +673,21 @@ pub fn canonical(tag: &Tag) -> Option<Tag> {
             f.short("MaxNearbyEntities", 6);
             f.short("RequiredPlayerRange", 16);
             f.short("SpawnRange", 4);
-            f.keep_compound("SpawnData");
+            // `SpawnData.CODEC` needs `entity`, `Weighted.codec` a `data` of that and a
+            // `weight`: a spawner the upgrade could not convert keeps neither.
+            let spawn_data = |t: &Tag| matches!(t.get("entity"), Some(Tag::Compound(_)));
+            f.keep("SpawnData", spawn_data);
             let potentials = match tag.get("SpawnPotentials") {
-                Some(t @ Tag::List(_)) => t.clone(),
+                Some(Tag::List(entries)) => Tag::List(
+                    entries
+                        .iter()
+                        .filter(|e| {
+                            e.get("data").is_some_and(spawn_data)
+                                && int(e.get("weight")).is_some_and(|w| w >= 0)
+                        })
+                        .cloned()
+                        .collect(),
+                ),
                 _ => match f.out.get(&"SpawnData".into()) {
                     Some(data) => Tag::List(vec![Tag::compound([
                         ("data", data.clone()),
@@ -1045,6 +1080,40 @@ mod tests {
     }
     fn canon(s: &str) -> Tag {
         canonical(&snbt(s)).expect("known type")
+    }
+
+    /// `ScoreContents.INNER_CODEC` is `name` and `objective`: 1.12.2's resolved
+    /// `value` is not saved again.
+    #[test]
+    fn a_score_component_is_saved_without_a_value() {
+        let sign = canon(
+            r#"{id:"minecraft:sign",x:1,y:2,z:3,front_text:{messages:[{score:{name:"a",objective:"b",value:""}},{text:"",extra:[{score:{name:"c",objective:"d",value:"7"}}]},"",""]}}"#,
+        );
+        let messages = sign.get("front_text").unwrap().get("messages").unwrap();
+        let expected = snbt(
+            r#"{m:[{score:{name:"a",objective:"b"}},{text:"",extra:[{score:{name:"c",objective:"d"}}]},"",""]}"#,
+        );
+        assert_eq!(Some(messages), expected.get("m"));
+    }
+
+    /// Vanilla's `SpawnData.CODEC` wants `entity`: the old records the datafixer leaves for an
+    /// unknown entity type read as no `SpawnData` and an empty list.
+    #[test]
+    fn a_spawner_drops_spawn_records_the_upgrade_left_unconverted() {
+        let old = canon(
+            r#"{id:"minecraft:mob_spawner",x:1,y:2,z:3,SpawnData:{id:"minecraft:elderguardian"},SpawnPotentials:[{Entity:{id:"minecraft:elderguardian"},Weight:1}]}"#,
+        );
+        assert_eq!(old.get("SpawnData"), None);
+        assert_eq!(old.get("SpawnPotentials"), Some(&Tag::List(Vec::new())));
+        let current = snbt(
+            r#"{SpawnData:{entity:{id:"minecraft:pig"}},SpawnPotentials:[{data:{entity:{id:"minecraft:cow"}},weight:2}]}"#,
+        );
+        let kept = canon(
+            r#"{id:"minecraft:mob_spawner",x:1,y:2,z:3,SpawnData:{entity:{id:"minecraft:pig"}},SpawnPotentials:[{data:{entity:{id:"minecraft:cow"}},weight:2}]}"#,
+        );
+        for key in ["SpawnData", "SpawnPotentials"] {
+            assert_eq!(kept.get(key), current.get(key), "{key}");
+        }
     }
 
     #[test]
