@@ -2227,6 +2227,7 @@ struct Game<'a> {
     /// The `[[native.loop]]` slots' state, per published loop (`published_loops.rs`).
     loop_states: published_loops::LoopStates,
     creative_screen: resource_loader::GameCreative,
+    creative_narration: creative_screen::CreativeNarration,
     creative_features: Arc<[String]>,
     /// `CreativeModeInventoryScreen.ignoreTextInput`: the chat key opened the
     /// search tab, so the letter it carries is not typed into the box.
@@ -13229,6 +13230,7 @@ impl<'a> Game<'a> {
             trial_spawner_tick_positions: Vec::new(),
             loop_states: Default::default(),
             creative_screen: prepared.creative_screen,
+            creative_narration: Default::default(),
             creative_features: Arc::default(),
             creative_ignore_text: false,
             control: None,

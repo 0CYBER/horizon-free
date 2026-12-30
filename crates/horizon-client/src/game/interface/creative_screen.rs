@@ -9,6 +9,51 @@ use mod_api::{
 };
 use std::{convert::Infallible, result::Result};
 
+/// The narrator records all the tabs and up to 45 cells every frame, even
+/// while speech is off. Their positions depend on the language and tab count,
+/// not on which items the search or the scrollbar brings into view.
+#[derive(Default)]
+pub(super) struct CreativeNarration {
+    language: u64,
+    names: std::sync::Weak<horizon_client::creative::Names>,
+    tabs: Vec<String>,
+    cells: Vec<NarratedCell>,
+}
+
+struct NarratedCell {
+    position: String,
+    plain: Option<(Arc<str>, String)>,
+}
+
+impl CreativeNarration {
+    fn prepare(&mut self, tabs: usize, names: &Arc<horizon_client::creative::Names>) {
+        use horizon_client::screen_narrator::translate;
+
+        let language = horizon_client::lang::generation();
+        let names = Arc::downgrade(names);
+        if self.language == language && self.names.ptr_eq(&names) && self.tabs.len() == tabs {
+            return;
+        }
+        self.language = language;
+        self.names = names;
+        let total = tabs.to_string();
+        self.tabs = (1..=tabs)
+            .map(|i| translate("narrator.position.tab", &[&i.to_string(), &total]))
+            .collect();
+        self.cells = Creative::display_slots()
+            .map(|(slot, _)| {
+                let cell = slot - Creative::DISPLAY;
+                let column = (cell % 9 + 1).to_string();
+                let row = (cell / 9 + 1).to_string();
+                NarratedCell {
+                    position: translate("narration.recipe.grid_position", &[&column, &row]),
+                    plain: None,
+                }
+            })
+            .collect();
+    }
+}
+
 fn api_stacks(items: &[ItemStack]) -> Vec<mod_api::ItemStack> {
     let mut stacks = Vec::with_capacity(items.len());
     stacks.extend(items.iter().filter_map(|stack| stack.try_into_api().ok()));
@@ -342,6 +387,26 @@ impl Game<'_> {
         }
         lines
     }
+    /// Keep at most one ordinary item name per visible cell. Patched stacks
+    /// and an item part's live name still go through the normal lookup.
+    fn creative_cell_name(&mut self, cell: usize, stack: &ItemStack) -> String {
+        if stack.data().is_some()
+            || stack.damage != 0
+            || !stack.item.starts_with("minecraft:")
+            || mod_api::__private::item_listens(mod_api::HookId::ItemName, &stack.item)
+        {
+            return self.stack_hover_name(stack);
+        }
+        if let Some((item, name)) = &self.creative_narration.cells[cell].plain
+            && *item == stack.item
+        {
+            return name.clone();
+        }
+        let name = self.stack_hover_name(stack);
+        self.creative_narration.cells[cell].plain = Some((stack.item.clone(), name.clone()));
+        name
+    }
+
     /// `CreativeModeInventoryScreen.extractRenderState`: item slots share the
     /// container screen's hover target for their highlight and tooltip.
     pub(super) fn draw_creative(&mut self, batch: &mut HudBatch) {
@@ -378,28 +443,25 @@ impl Game<'_> {
                 t.column + 1
             )
         };
-        if horizon_client::widgets::narrating() {
+        let narrating = horizon_client::widgets::narrating();
+        if narrating {
             // The creative tabs, narrated by name and place, as the recipe
             // book's are (26.4).
-            let total = tabs.len().to_string();
+            self.creative_narration
+                .prepare(tabs.len(), &self.pack.names);
             for (i, t) in tabs.iter().enumerate() {
                 if !self.creative_screen.on_page(t) {
                     continue;
                 }
                 let (tx, ty) = Creative::tab_position(t);
                 let title = self.creative_tab_title(t);
-                let index = (i + 1).to_string();
-                let pos = horizon_client::screen_narrator::translate(
-                    "narrator.position.tab",
-                    &[&index, &total],
-                );
                 horizon_client::widgets::narratable(|| {
                     horizon_client::widgets::Narratable::button(
-                        title.clone(),
+                        title,
                         [ox + tx, oy + ty, 26.0, 32.0],
                         true,
                     )
-                    .hint(pos.clone())
+                    .hint(&self.creative_narration.tabs[i])
                 });
             }
         }
@@ -479,7 +541,7 @@ impl Game<'_> {
             search.focused = true;
             search.text_color = u32::MAX;
             search.max_length = clipboard::CREATIVE_SEARCH_CHARS;
-            if horizon_client::widgets::narrating() {
+            if narrating {
                 search.message = screen_info::tr("itemGroup.search", &[]);
             }
             let hovered = search.hovered_at(cursor);
@@ -537,19 +599,13 @@ impl Game<'_> {
                     continue;
                 };
                 self.draw_item(batch, stack, x, y);
-                if horizon_client::widgets::narrating() {
+                if narrating {
                     // The item, with its column and row in the grid (26.4).
-                    let name = self.stack_hover_name(stack);
                     let cell = slot - Creative::DISPLAY;
-                    let column = (cell % 9 + 1).to_string();
-                    let row = (cell / 9 + 1).to_string();
-                    let pos = horizon_client::screen_narrator::translate(
-                        "narration.recipe.grid_position",
-                        &[&column, &row],
-                    );
+                    let name = self.creative_cell_name(cell, stack);
                     horizon_client::widgets::narratable(|| {
-                        horizon_client::widgets::Narratable::text(name.clone(), [x, y, 16.0, 16.0])
-                            .hint(pos.clone())
+                        horizon_client::widgets::Narratable::text(name, [x, y, 16.0, 16.0])
+                            .hint(&self.creative_narration.cells[cell].position)
                     });
                 }
                 if over {
@@ -799,4 +855,84 @@ impl Game<'_> {
         search.click(&self.gui.atlas, mx, shift, false);
         true
     }
+}
+
+#[test]
+#[ignore = "daily"]
+fn creative_narration_follows_the_displayed_stack_and_language() {
+    use horizon_client::lang::{Language, scoped};
+    use horizon_client::widgets::{self, What};
+
+    super::native_entity_refs::tests::with_client_game(|game| {
+        game.screen = Screen::Creative;
+        game.creative_screen = Creative::from_json(&serde_json::json!({
+            "tabs": [{
+                "id": "minecraft:building_blocks",
+                "type": "CATEGORY",
+                "title": "Building Blocks",
+                "row": "TOP",
+                "column": 0,
+                "icon": "{count:1,id:\"minecraft:bricks\"}",
+                "visible": true,
+                "items": ["{count:1,id:\"minecraft:stone\"}"],
+            }],
+        }))
+        .unwrap()
+        .into();
+        widgets::set_narrating(true);
+        let mut frame = 0;
+        let mut check = |game: &mut Game<'_>, name: &str, position: &str, tab: &str| {
+            let mut batch = HudBatch::scratch([640, 480]);
+            game.draw_creative(&mut batch);
+            frame += 1;
+            widgets::end_frame(frame);
+            let spoken = widgets::take_last_narration();
+            assert!(spoken.items.iter().any(|n| {
+                matches!(&n.what, What::Button { .. }) && n.hint.as_deref() == Some(tab)
+            }));
+            assert!(
+                spoken.items.iter().any(|n| {
+                    matches!(&n.what, What::Text { message } if message == name)
+                        && n.hint.as_deref() == Some(position)
+                }),
+                "{:?}",
+                spoken.items
+            );
+        };
+        let language = |stone: &str, position: &str, tab: &str| {
+            Language::of(
+                "en_us",
+                [
+                    ("block.minecraft.stone".into(), stone.into()),
+                    ("block.minecraft.dirt".into(), "Dirt".into()),
+                    ("narration.recipe.grid_position".into(), position.into()),
+                    ("narrator.position.tab".into(), tab.into()),
+                ],
+            )
+        };
+        scoped(
+            language("Stone", "Column %s row %s", "Tab %s of %s"),
+            || {
+                check(game, "Stone", "Column 1 row 1", "Tab 1 of 1");
+                check(game, "Stone", "Column 1 row 1", "Tab 1 of 1");
+                game.creative_screen.tabs[0].items[0].data_mut().custom_name =
+                    Some(horizon_core::nbt::Tag::String("Cut".into()));
+                game.creative_screen.forget_items();
+                check(game, "Cut", "Column 1 row 1", "Tab 1 of 1");
+                game.creative_screen.tabs[0].items[0] = ItemStack::new("minecraft:dirt", 1);
+                game.creative_screen.forget_items();
+                check(game, "Dirt", "Column 1 row 1", "Tab 1 of 1");
+                game.creative_screen.tabs[0].items[0] = ItemStack::new("minecraft:stone", 1);
+                game.creative_screen.forget_items();
+                check(game, "Stone", "Column 1 row 1", "Tab 1 of 1");
+            },
+        );
+        scoped(
+            language("Pierre", "Colonne %s rang %s", "Onglet %s sur %s"),
+            || {
+                check(game, "Pierre", "Colonne 1 rang 1", "Onglet 1 sur 1");
+            },
+        );
+        widgets::set_narrating(false);
+    });
 }
