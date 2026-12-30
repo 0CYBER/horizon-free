@@ -1,0 +1,3 @@
+ids = ["method:Hooks::client_sign_submit"]
+why = "A client mod can see, rewrite or stop the text the sign editor submits, on a remote server and in the window's own world (#31887)."
+migrate = "Additive. Implement Hooks::client_sign_submit and change event.lines, or return Flow::Cancel to submit nothing; without a listener nothing changes."

@@ -31,6 +31,8 @@ pub(super) struct SignEditor {
     /// `AbstractSignEditScreen.messages`: the side's lines as edited, sent
     /// when the editor closes, even if the sign is gone by then.
     lines: [String; 4],
+    /// The side as it was when the editor opened, which a cancelled submit puts back.
+    opened: horizon_client::signs::SignText,
 }
 
 fn sign_box() -> EditBox {
@@ -599,17 +601,19 @@ impl Game<'_> {
         self.open_screen_overlay("sign_editor", |game| {
             // Minecraft.setScreen: the editor already open is removed first.
             game.close_sign_editor();
-            let lines = match game.world.block_entities.get(&pos) {
-                Some(BlockEntity::Sign(sign)) if front => sign.front.lines.clone(),
-                Some(BlockEntity::Sign(sign)) => sign.back.lines.clone(),
+            let opened = match game.world.block_entities.get(&pos) {
+                Some(BlockEntity::Sign(sign)) if front => sign.front.clone(),
+                Some(BlockEntity::Sign(sign)) => sign.back.clone(),
                 _ => Default::default(),
             };
+            let lines = opened.lines.clone();
             game.sign_edit = Some(SignEditor {
                 pos,
                 front,
                 line: 0,
                 edit: sign_box(),
                 lines,
+                opened,
             });
             game.sign_load();
             game.keys.clear();
@@ -668,14 +672,35 @@ impl Game<'_> {
     /// and sends it to its guests (`sendBlockUpdated`).
     pub(in crate::game) fn close_sign_editor(&mut self) {
         if let Some(edit) = self.sign_edit.take() {
-            if self.remote.is_some() {
+            let lines = self.submitted_sign_lines(edit.pos, edit.front, edit.lines.clone());
+            // The editor writes as it types: a mod's lines, or a cancel, write over that.
+            if lines.as_ref() != Some(&edit.lines)
+                && let Some(BlockEntity::Sign(sign)) = self.world.block_entities.get_mut(&edit.pos)
+            {
+                let side = if edit.front {
+                    &mut sign.front
+                } else {
+                    &mut sign.back
+                };
+                match &lines {
+                    Some(lines) => {
+                        side.lines.clone_from(lines);
+                        side.filtered = Default::default();
+                    }
+                    None => {
+                        side.lines = edit.opened.lines;
+                        side.filtered = edit.opened.filtered;
+                    }
+                }
+            }
+            if self.remote.is_none() {
+                self.mark_block_entity_updated(edit.pos);
+            } else if let Some(lines) = lines {
                 self.send(S::SignUpdate(play::SignUpdate {
                     pos: [edit.pos.0, edit.pos.1, edit.pos.2],
-                    lines: edit.lines,
+                    lines,
                     front: edit.front,
                 }));
-            } else {
-                self.mark_block_entity_updated(edit.pos);
             }
             // `SignBlockEntity.updateSignText`'s `setAllowedPlayerEditor(null)`:
             // the editor that closes gives the sign up.

@@ -2721,6 +2721,54 @@ fn client_menu_destroy_carried_only_clears_creative_cursor() {
     });
 }
 
+/// A mod's `client_sign_submit` decides what a server is sent when the sign editor closes.
+#[test]
+#[ignore = "daily"]
+fn a_mod_decides_what_a_server_is_sent_from_the_sign_editor() {
+    use crate::game::native_hooks::with_sign_submit_listener as with_listener;
+    use horizon_client::signs::SignData;
+    use horizon_protocol::packets::play::Serverbound as S;
+
+    with_listener(|heard| {
+        with_game(|game| {
+            let (mut reader, _writer) = connect_menu_test(game);
+            spawn_menu_test(game);
+            reader
+                .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+                .unwrap();
+            let pos = (0, 65, 0);
+            let mut submit = |game: &mut Game<'_>| {
+                game.world
+                    .block_entities
+                    .insert(pos, BlockEntity::Sign(SignData::default()));
+                game.remote_open_sign_editor(play::OpenSignEditor {
+                    pos: [pos.0, pos.1, pos.2],
+                    front: false,
+                });
+                game.sign_input(None, Some("typed"));
+                game.close_sign_editor();
+                let mut sent = Vec::new();
+                while let Ok((id, body)) = reader.recv() {
+                    if let Ok(S::SignUpdate(update)) = S::decode(id, &body) {
+                        sent.push((update.front, update.lines));
+                    }
+                }
+                sent
+            };
+            let lines = |first: &str| [first.into(), String::new(), String::new(), String::new()];
+            assert_eq!(submit(game), [(false, lines("typed"))]);
+            heard.lock().unwrap().rewrite = Some(vec!["mine".into()]);
+            assert_eq!(submit(game), [(false, lines("mine"))]);
+            heard.lock().unwrap().cancel = true;
+            assert_eq!(submit(game), []);
+            let Some(BlockEntity::Sign(sign)) = game.world.block_entities.get(&pos) else {
+                panic!("the sign is gone");
+            };
+            assert_eq!(sign.back.lines, lines(""));
+        });
+    });
+}
+
 /// `LocalPlayer.clientSideCloseContainer`: a server's container close takes down whatever
 /// screen is open (Paper's `closeInventory` sends window 0), each as its `removed` lets it
 /// go, and a dead player keeps the death screen.

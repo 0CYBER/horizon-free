@@ -1,0 +1,3 @@
+# Boot a client Game with prepared resources.
+horizon-client game::native_hooks::client_sign_submit::tests::a_mod_rewrites_or_cancels_a_sign_in_its_own_world lib daily resources
+horizon-client game::remote::tests::a_mod_decides_what_a_server_is_sent_from_the_sign_editor lib daily resources
