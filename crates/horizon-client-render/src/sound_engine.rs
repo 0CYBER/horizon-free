@@ -1745,8 +1745,15 @@ impl SoundEngine {
         }
         self.schedule_tick(backend);
     }
+    // Each handle owns one static or streaming channel until schedule_tick marks it stopped.
+    fn has_stopped_handles(&self) -> bool {
+        self.used[0] + self.used[1] < self.handles.len()
+    }
     fn schedule_tick(&mut self, backend: &mut impl Backend) {
-        if self.handles.is_empty() {
+        // Each mapping names a distinct handle. Replaying an instance can leave its old
+        // handle unmapped, so even a tick with no new completions may need to reclaim it.
+        let has_unmapped = self.handles.len() > self.instance_to_channel.len();
+        if self.used == [0, 0] && !has_unmapped {
             return;
         }
         let mut live = std::mem::take(&mut self.live_scratch);
@@ -1761,8 +1768,7 @@ impl SoundEngine {
         if !live.is_empty() {
             backend.filter_stopped(&live, &mut stopped);
         }
-        let any_stopped = !stopped.is_empty();
-        if any_stopped {
+        if !stopped.is_empty() {
             let mut destroy = std::mem::take(&mut self.destroy_scratch);
             destroy.clear();
             for h in stopped.drain(..) {
@@ -1780,9 +1786,9 @@ impl SoundEngine {
             }
             self.destroy_scratch = destroy;
         }
-        // Released handles nobody maps any more. Skip when every handle still holds a channel.
+        // Released handles nobody maps any more.
         let mut mapped = stopped;
-        if live.len() < self.handles.len() || any_stopped {
+        if has_unmapped && self.has_stopped_handles() {
             mapped.clear();
             mapped.extend(self.instance_to_channel.iter().map(|(_, h)| *h));
             if mapped.len() > 16 {
@@ -1875,7 +1881,7 @@ impl SoundEngine {
         }
         let mut removed = std::mem::take(&mut self.removed_scratch);
         removed.clear();
-        if !self.instance_to_channel.is_empty() {
+        if self.has_stopped_handles() {
             let mut index = 0;
             while index < self.instance_to_channel.len() {
                 let (id, handle) = self.instance_to_channel[index];
@@ -1930,6 +1936,9 @@ impl SoundEngine {
         self.removed_scratch = removed;
     }
     fn tick_music_when_paused(&mut self) {
+        if !self.has_stopped_handles() {
+            return;
+        }
         let mut index = 0;
         while index < self.instance_to_channel.len() {
             let (id, handle) = self.instance_to_channel[index];

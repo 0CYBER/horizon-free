@@ -71,6 +71,55 @@ fn delayed_and_manually_looped_plays_do_not_compound_edits() {
 }
 
 #[test]
+fn replay_reclaims_the_finished_handle_and_restarts_the_deletion_window() {
+    let (mut engine, mut backend) = setup();
+    let ctx = TickContext::default();
+    let (id, _) = engine.play_new(instance(), false, &mut backend);
+    engine.stop(id, &mut backend);
+    engine.tick(false, &ctx, &mut backend);
+    assert_eq!(engine.used_channels(), [0, 0]);
+    engine.tick(false, &ctx, &mut backend);
+    assert!(engine.is_active(id));
+
+    assert_eq!(engine.play(id, &mut backend), PlayResult::Started);
+    let channel = engine.channel(id).unwrap();
+    engine.tick(false, &ctx, &mut backend);
+    assert_eq!(engine.census()["handles"], 1);
+    assert_eq!(engine.channel(id), Some(channel));
+    backend.stopped.insert(channel, true);
+    for _ in 0..18 {
+        engine.tick(false, &ctx, &mut backend);
+    }
+    assert_eq!(engine.used_channels(), [0, 0]);
+    assert!(engine.is_active(id));
+    engine.tick(false, &ctx, &mut backend);
+    assert!(engine.instance(id).is_none());
+}
+
+#[test]
+fn paused_stream_completion_releases_music_on_the_following_tick() {
+    let (mut engine, mut backend) = setup();
+    engine.registry.add_file(
+        "test",
+        br#"{"track":{"sounds":[{"name":"track","stream":true}]}}"#,
+        &|_, _| true,
+    );
+    let ctx = TickContext::default();
+    let music = SoundInstance::for_music("test:track", LegacyRandom::new(1));
+    let (id, _) = engine.play_new(music, false, &mut backend);
+    let channel = engine.channel(id).unwrap();
+    engine.tick(true, &ctx, &mut backend);
+    assert_eq!(engine.used_channels(), [0, 1]);
+    backend.stopped.insert(channel, true);
+    engine.tick(true, &ctx, &mut backend);
+    assert_eq!(engine.used_channels(), [0, 0]);
+    assert!(engine.is_active(id));
+    engine.tick(true, &ctx, &mut backend);
+    assert!(engine.instance(id).is_none());
+    assert_eq!(engine.tick_count(), 0);
+}
+
+#[test]
 fn tickable_and_category_updates_keep_transient_edits_and_can_cancel() {
     let (mut engine, mut backend) = setup();
     engine.set_test_playback_hook(adjust);
