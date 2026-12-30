@@ -2183,12 +2183,12 @@ impl Game<'_> {
         let stand_box = stand.bounds();
         let vehicle = stand.vehicle;
         let mut applied = Vec::new();
-        for (j, cart) in self.carts.iter().enumerate() {
+        for (j, cart, cart_box) in self.carts_meeting(stand_box) {
             let Some(shove) = armor_stand_cart_shove(
                 stand_pos,
                 stand_box,
                 cart.position,
-                cart.bounds(),
+                cart_box,
                 cart.kind,
                 vehicle == Some(cart.id),
             ) else {

@@ -4,12 +4,17 @@
 //! it picks up (the end of `AbstractBoat.tick`), where they sit
 //! (`positionRider`, `clampRotation`) and how they get out.
 //! Saving them under the boat's `Passengers` lives in `persist.rs`.
-use super::{Game, boats::Boat, lan_mobs::guest_bounds};
+use super::{
+    Game,
+    boats::{self, Boat},
+    lan_mobs::guest_bounds,
+    minecarts::{self, CartIndex, Minecart},
+};
 use horizon_client::mobs::riders::RidingQuery;
 use horizon_client::{
     camera::wrap_degrees,
     fast_hash::FxHashMap,
-    join_seq::{JoinSeq, ListStamp},
+    join_seq::{JoinList, JoinSeq, Joined, ListStamp},
     mobs::{BoxReach, Mob, Species, Who, drops::is_animal, riders, seen_grid::SeenGrid},
     scoreboard::pushable_by,
 };
@@ -36,6 +41,27 @@ const PLAYER_RIDING_OFFSET: f64 = 0.6;
 /// that each write a mob (a boat pushing the pig beside it) never pay more for grids than
 /// for their walks.
 const WALKS_BEFORE_GRID: u32 = 8;
+
+/// A list of boats or minecarts this short is walked: asking its grid costs about as much.
+const WALKED_VEHICLES: usize = 32;
+
+/// The slots, ascending, of the vehicles whose box may meet `area`: those the list's cell grid
+/// has near it, or every slot of a short list, of an area too big for the grid, and with native
+/// mods (whose `entity_size` answers can make a box any size). `size` is the `[width, height]`
+/// every box has otherwise.
+fn vehicle_slots<T: Joined>(
+    list: &JoinList<T, false>,
+    area: Aabb,
+    [width, height]: [f64; 2],
+) -> Vec<usize> {
+    let (lo, hi) = (area.min_position(), area.max_position());
+    // The room for rounding is what the queries for items and TNT leave.
+    let reach = (width / 2.0).max(height) + 0.02;
+    Some(list)
+        .filter(|list| list.len() > WALKED_VEHICLES && CartIndex::usable())
+        .and_then(|list| list.grid_indices([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], reach))
+        .unwrap_or_else(|| (0..list.len()).collect())
+}
 
 /// What a stretch of vehicle ticks knows about the mobs, so a boat or a minecart reads the
 /// mobs near it and not every mob of the level ([`Game::mobs_meeting`]).
@@ -413,6 +439,26 @@ impl Game<'_> {
         }
         out
     }
+    /// The boats whose box meets `area`, with their slot and box, in list order.
+    pub(in crate::game) fn boats_meeting(
+        &self,
+        area: Aabb,
+    ) -> impl Iterator<Item = (usize, &Boat, Aabb)> {
+        vehicle_slots(&self.boats, area, [boats::WIDTH, boats::HEIGHT])
+            .into_iter()
+            .map(|k| (k, &self.boats[k], self.boats[k].bounds()))
+            .filter(move |(_, _, bb)| bb.intersects(area))
+    }
+    /// The minecarts whose box meets `area`, with their slot and box, in list order.
+    pub(in crate::game) fn carts_meeting(
+        &self,
+        area: Aabb,
+    ) -> impl Iterator<Item = (usize, &Minecart, Aabb)> {
+        vehicle_slots(&self.carts, area, [minecarts::WIDTH, minecarts::HEIGHT])
+            .into_iter()
+            .map(|k| (k, &self.carts[k], self.carts[k].bounds()))
+            .filter(move |(_, _, bb)| bb.intersects(area))
+    }
     /// `getEntityCollisions` of boat or cart `id` within `area`, with
     /// `AbstractBoat.canVehicleCollide`: the other boats, minecarts,
     /// shulkers and pushable mobs and players, but not its own passengers.
@@ -424,12 +470,19 @@ impl Game<'_> {
             }
         });
         out.extend(
-            self.boats
-                .iter()
-                .filter(|b| b.id != id)
-                .map(Boat::bounds)
-                .chain(self.carts.iter().filter(|c| c.id != id).map(|c| c.bounds()))
-                .chain(self.players_outside(id).into_iter().map(|(bb, _)| bb))
+            self.boats_meeting(area)
+                .filter(|(_, b, _)| b.id != id)
+                .map(|(_, _, bb)| bb),
+        );
+        out.extend(
+            self.carts_meeting(area)
+                .filter(|(_, c, _)| c.id != id)
+                .map(|(_, _, bb)| bb),
+        );
+        out.extend(
+            self.players_outside(id)
+                .into_iter()
+                .map(|(bb, _)| bb)
                 .filter(|bb| bb.intersects(area)),
         );
         out
@@ -520,16 +573,12 @@ impl Game<'_> {
                 (touched || pushes).then_some((m.join, Met::Mob(m.id, touched, pushes)))
             })
             .collect();
-        met.extend(self.boats.iter().enumerate().filter_map(|(k, ob)| {
-            (k != i
-                && ob.bounds().intersects(area)
-                && boat_pushes(bb, ob.bounds(), true)
-                && !carried_by(ob.id))
-            .then_some((ob.join, Met::Boat(ob.id)))
+        met.extend(self.boats_meeting(area).filter_map(|(k, ob, obb)| {
+            (k != i && boat_pushes(bb, obb, true) && !carried_by(ob.id))
+                .then_some((ob.join, Met::Boat(ob.id)))
         }));
-        met.extend(self.carts.iter().filter_map(|c| {
-            (c.bounds().intersects(area) && boat_pushes(bb, c.bounds(), false) && !carried_by(c.id))
-                .then_some((c.join, Met::Cart(c.id)))
+        met.extend(self.carts_meeting(area).filter_map(|(_, c, cb)| {
+            (boat_pushes(bb, cb, false) && !carried_by(c.id)).then_some((c.join, Met::Cart(c.id)))
         }));
         met.sort_by_key(|&(join, _)| join);
         let player_team = teams.of(Who::Player);

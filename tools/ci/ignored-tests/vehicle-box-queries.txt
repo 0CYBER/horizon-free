@@ -1,0 +1,1 @@
+horizon-client game::boat_passengers::tests::a_vehicles_box_query_matches_a_walk_over_every_boat_and_minecart lib daily resources

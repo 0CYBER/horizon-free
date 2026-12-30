@@ -2108,34 +2108,24 @@ impl Game<'_> {
     /// The alive container entities (`EntitySelector.CONTAINER_ENTITY_SELECTOR`: chest and
     /// hopper minecarts, chest boats) whose box meets the 1x1x1 box around `at`.
     fn container_entities_at(&self, at: [f64; 3]) -> Vec<u32> {
-        if self.carts.is_empty() && self.boats.is_empty() {
-            return Vec::new();
-        }
-        let meets = |b: horizon_core::geometry::Aabb| {
-            let (lo, hi) = (b.min_position(), b.max_position());
-            lo.x < at[0] + 0.5
-                && hi.x > at[0] - 0.5
-                && lo.y < at[1] + 0.5
-                && hi.y > at[1] - 0.5
-                && lo.z < at[2] + 0.5
-                && hi.z > at[2] - 0.5
-        };
+        let area = Aabb::new(
+            Vec3::new(at[0] - 0.5, at[1] - 0.5, at[2] - 0.5),
+            Vec3::new(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5),
+        );
         let mut found: Vec<u32> = self
-            .carts
-            .iter()
-            .filter(|c| {
+            .carts_meeting(area)
+            .filter(|(_, c, _)| {
                 matches!(
                     c.kind,
                     super::minecarts::CartKind::Chest | super::minecarts::CartKind::Hopper
-                ) && meets(c.bounds())
+                )
             })
-            .map(|c| c.id)
+            .map(|(_, c, _)| c.id)
             .collect();
         found.extend(
-            self.boats
-                .iter()
-                .filter(|b| b.chest && meets(b.bounds()))
-                .map(|b| b.id),
+            self.boats_meeting(area)
+                .filter(|(_, b, _)| b.chest)
+                .map(|(_, b, _)| b.id),
         );
         found
     }

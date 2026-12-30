@@ -1037,7 +1037,18 @@ pub fn furnace_speed(c: &Minecart, base: f64) -> f64 {
         base
     }
 }
-horizon_client::impl_joined!(Minecart);
+impl horizon_client::join_seq::Joined for Minecart {
+    fn join_seq(&self) -> horizon_client::join_seq::JoinSeq {
+        self.join
+    }
+    fn set_join_seq(&mut self, seq: horizon_client::join_seq::JoinSeq) {
+        self.join = seq;
+    }
+    /// Minecarts are found by box through their list's cell grid (`join_seq/grid.rs`).
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        Some([self.position.x, self.position.y, self.position.z])
+    }
+}
 horizon_mod_runtime::impl_attachment_lifetime!(Minecart);
 impl horizon_client::entity_rules::EntityRules for Minecart {
     fn is_no_gravity(&self) -> bool {

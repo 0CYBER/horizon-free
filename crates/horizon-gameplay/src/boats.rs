@@ -471,7 +471,18 @@ impl EntityRules for Boat {
         0.04
     }
 }
-horizon_client::impl_joined!(Boat);
+impl horizon_client::join_seq::Joined for Boat {
+    fn join_seq(&self) -> horizon_client::join_seq::JoinSeq {
+        self.join
+    }
+    fn set_join_seq(&mut self, seq: horizon_client::join_seq::JoinSeq) {
+        self.join = seq;
+    }
+    /// Boats are found by box through their list's cell grid (`join_seq/grid.rs`).
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        Some([self.position.x, self.position.y, self.position.z])
+    }
+}
 horizon_mod_runtime::impl_attachment_lifetime!(Boat);
 
 /// `AbstractBoat.clampRotation` for a non-mob passenger (the player): wraps

@@ -1133,11 +1133,13 @@ impl<T: horizon_mod_runtime::attachments::HasAttachmentLifetime, const DIRECT: b
 impl<T: horizon_mod_runtime::attachments::HasAttachmentLifetime + Joined> JoinList<T, false> {
     /// Audited state edit; debug assertions detect a changed bound registration.
     pub fn update<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
-        self.written();
         let join = self.0[index].join_seq();
+        self.written_at(join, index);
         self.0[index].touch();
         let result = checked_edit(&mut self.0[index], edit);
         if self.0[index].join_seq() != join {
+            // The note above names a number the entity no longer has.
+            self.written();
             self.6 = false;
         }
         result
@@ -1158,7 +1160,6 @@ impl<T: horizon_mod_runtime::attachments::HasAttachmentLifetime + Joined> JoinLi
     where
         T: Joined,
     {
-        self.written();
         let join = entity.join_seq();
         let Some(index) = Some(index)
             .filter(|&i| self.0.get(i).is_some_and(|old| old.join_seq() == join))
@@ -1166,6 +1167,7 @@ impl<T: horizon_mod_runtime::attachments::HasAttachmentLifetime + Joined> JoinLi
         else {
             return false;
         };
+        self.written_at(join, index);
         store_back(&mut self.0[index], entity);
         self.0[index].touch();
         true
