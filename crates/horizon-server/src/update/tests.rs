@@ -73,6 +73,8 @@ fn junctions_switch_in_a_folder_cmd_would_split() {
     let refused = install.switch("v%3").unwrap_err();
     assert!(refused.contains('%'), "{refused}");
     assert_eq!(std::fs::read_to_string(&running).unwrap(), "v2");
+    // A rollback still goes to the release before the one in use.
+    assert_eq!(install.previous().as_deref(), Some("v1"));
     assert!(root.join("current.switching").symlink_metadata().is_err());
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -215,6 +217,11 @@ fn switching_keeps_the_previous_release() {
             .contains("no horizon-server")
     );
     assert_eq!(install.current().as_deref(), Some("v1"));
+    // A switch that cannot move `current` (a folder is where the new link goes) leaves both.
+    std::fs::create_dir(install.root.join("current.switching")).unwrap();
+    install.switch("v2").unwrap_err();
+    assert_eq!(install.current().as_deref(), Some("v1"));
+    assert_eq!(install.previous().as_deref(), Some("v2"));
     std::fs::remove_dir_all(&install.root).unwrap();
 }
 

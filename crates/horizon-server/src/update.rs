@@ -63,19 +63,44 @@ pub trait UpdateInstall {
     fn prune(&self, keep: u32) -> (Vec<String>, Vec<String>);
 }
 
+/// Writes the release a rollback of `install` goes to; None: there is none.
+fn set_previous(install: &Install, tag: Option<&str>) -> Result<(), String> {
+    let file = install.root.join("previous");
+    match tag {
+        Some(tag) => std::fs::write(&file, format!("{tag}\n")),
+        None => std::fs::remove_file(&file).or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }),
+    }
+    .map_err(|e| format!("{}: {e}", file.display()))
+}
+
 impl UpdateInstall for Install {
-    /// Points `current` at the release `tag`, and remembers the one it pointed at as `previous`.
+    /// Points `current` at the release `tag`, and remembers the one it pointed at as `previous`. When
+    /// `current` cannot be moved, `previous` is put back too.
     fn switch(&self, tag: &str) -> Result<(), String> {
         let target = self.release(tag);
         if !target.join(exe("horizon-server")).is_file() {
             return Err(format!("{} holds no horizon-server", target.display()));
         }
-        if let Some(old) = self.current().filter(|old| old != tag) {
-            std::fs::write(self.root.join("previous"), format!("{old}\n"))
-                .map_err(|e| format!("{}: {e}", self.root.join("previous").display()))?;
+        let before = self.previous();
+        let old = self.current().filter(|old| old != tag);
+        if old.is_some() {
+            set_previous(self, old.as_deref())?;
         }
-        point(&self.root.join("current"), &target)
-            .map_err(|e| format!("switching current to {tag}: {e}"))
+        point(&self.root.join("current"), &target).map_err(|e| {
+            let restored = if old.is_some() {
+                set_previous(self, before.as_deref())
+            } else {
+                Ok(())
+            };
+            let also = restored.err().map_or(String::new(), |e| format!(" ({e})"));
+            format!("switching current to {tag}: {e}{also}")
+        })
     }
 
     /// Undoes a [`UpdateInstall::switch`]: `current` back on `from` and `previous` as it was before, so a later
@@ -83,18 +108,7 @@ impl UpdateInstall for Install {
     fn switch_back(&self, from: &str, previous: Option<&str>) -> Result<(), String> {
         point(&self.root.join("current"), &self.release(from))
             .map_err(|e| format!("switching current back to {from}: {e}"))?;
-        let file = self.root.join("previous");
-        match previous {
-            Some(tag) => std::fs::write(&file, format!("{tag}\n")),
-            None => std::fs::remove_file(&file).or_else(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            }),
-        }
-        .map_err(|e| format!("{}: {e}", file.display()))
+        set_previous(self, previous)
     }
 
     /// Deletes old releases after a successful update: it keeps the one `current` points at, the one
