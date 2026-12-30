@@ -455,6 +455,65 @@ fn round_one_region_load_reports_metadata_fault() {
 }
 
 #[test]
+fn buffered_records_keep_exact_bytes_across_reads_and_replacement() {
+    let vfs = Arc::new(SimVfs::new());
+    let root = Path::new("/w");
+    let store = SectorStore::open(vfs.clone(), root, SectorOptions::default()).unwrap();
+    let base = Key::chunk(-1, 2);
+    let delta = Key::new(KIND_PART, -1, 2);
+    let full = testkit::record(base, 1, 65536);
+    let large = testkit::record(base, 2, 65537);
+    store
+        .write(&[(base, Some(&full)), (delta, Some(b"delta"))])
+        .unwrap();
+    drop(store);
+    let store = SectorStore::open(vfs, root, SectorOptions::default()).unwrap();
+    let first = store.read_buffered(base).unwrap().unwrap();
+    let part = store.read_buffered(delta).unwrap().unwrap();
+    store.write(&[(base, Some(&large)), (delta, None)]).unwrap();
+    assert_eq!(
+        store.read_buffered(base).unwrap().as_deref(),
+        Some(large.as_slice())
+    );
+    assert!(store.read_buffered(delta).unwrap().is_none());
+    assert_eq!(&*first, full.as_slice());
+    assert_eq!(&*part, b"delta");
+    drop(first);
+    store.write(&[(base, Some(b"x"))]).unwrap();
+    assert_eq!(&*store.read_buffered(base).unwrap().unwrap(), b"x");
+}
+
+#[test]
+fn buffered_read_rejects_stale_tail_corruption_and_io_errors() {
+    use crate::sim::{FaultPlan, Op};
+    let vfs = Arc::new(SimVfs::new());
+    let root = Path::new("/w");
+    let store = SectorStore::open(vfs.clone(), root, SectorOptions::default()).unwrap();
+    let key = Key::chunk(0, 0);
+    let data = b"unchanged prefix";
+    store.write(&[(key, Some(data))]).unwrap();
+    store.sync().unwrap();
+    let region = store.region(key.region(), false).unwrap().unwrap();
+    let entry = region.table(key.kind).unwrap().load(key.slot());
+    let at = u64::from(format::unpack(entry.0).0) << region.shift;
+    let file = vfs.open(&root.join("r.0.0.sr"), false).unwrap();
+    let error = || store.read_buffered(key).err().unwrap().kind();
+    vfs.set_faults(FaultPlan {
+        ops: Op::Read.bit(),
+        nth: 1,
+        repeat: 1,
+        ..FaultPlan::NONE
+    });
+    assert_eq!(error(), io::ErrorKind::Other);
+    file.write_at(b"X", at).unwrap();
+    assert_eq!(error(), io::ErrorKind::InvalidData);
+    file.write_at(data, at).unwrap();
+    assert_eq!(&*store.read_buffered(key).unwrap().unwrap(), data);
+    file.set_len(at + data.len() as u64 - 1).unwrap();
+    assert_eq!(error(), io::ErrorKind::InvalidData);
+}
+
+#[test]
 fn round_one_readers_do_not_report_false_corruption() {
     use std::{sync::Barrier, thread};
 
@@ -472,6 +531,8 @@ fn round_one_readers_do_not_report_false_corruption() {
                 for _ in 0..10_000 {
                     let record = store.read(key).unwrap().unwrap();
                     assert!(records.contains(&record));
+                    let buffered = store.read_buffered(key).unwrap().unwrap();
+                    assert!(records.iter().any(|value| value.as_slice() == &*buffered));
                 }
             });
         }
@@ -1435,7 +1496,7 @@ mod faults {
         thread::scope(|scope| {
             let store = &store;
             let reader = scope.spawn(move || {
-                store.read_with_cold_lookup(key, || {
+                store.read_with_cold_lookup(key, Region::read, || {
                     opened.send(()).unwrap();
                     let _ = wait_replaced.recv();
                 })
@@ -1888,7 +1949,7 @@ mod open_limit {
                 let (store, opened) = (&store, &opened);
                 scope.spawn(move || {
                     let value = store
-                        .read_with_cold_lookup(key, || {
+                        .read_with_cold_lookup(key, Region::read, || {
                             opened.wait();
                         })
                         .unwrap();

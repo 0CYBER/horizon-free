@@ -12,7 +12,7 @@ use horizon_chunk_codec::{
 };
 use horizon_chunk_store::{
     KIND_CHUNK, KIND_ENTITIES, KIND_PART, KIND_POI, Key, RecordStore, Write,
-    sector::{SectorOptions, SectorStore},
+    sector::{SectorOptions, SectorStore, region::BufferedRecord},
     vfs::Vfs,
 };
 use horizon_client_lib::entity_nbt::EntityData;
@@ -35,7 +35,7 @@ pub use factory::{STORE_DIR, factory, install};
 
 type Position = (i32, i32);
 type RecordAt<'a> = (Position, BackendRecord<'a>);
-type Pair = (Vec<u8>, Option<Vec<u8>>);
+type Pair = (BufferedRecord, Option<BufferedRecord>);
 const MIN_PARALLEL_RECORDS: usize = 4;
 const MAINTENANCE_BYTES: u64 = 1 << 20;
 
@@ -235,11 +235,11 @@ impl NativeBackend {
     }
 
     fn pair(&self, x: i32, z: i32) -> io::Result<Option<Pair>> {
-        let Some(base) = self.store.read(Key::chunk(x, z))? else {
+        let Some(base) = self.store.read_buffered(Key::chunk(x, z))? else {
             return Ok(None);
         };
         let delta = if is_native_record(&base) {
-            self.store.read(Key::new(KIND_PART, x, z))?
+            self.store.read_buffered(Key::new(KIND_PART, x, z))?
         } else {
             None
         };

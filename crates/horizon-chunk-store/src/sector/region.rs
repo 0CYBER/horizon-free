@@ -216,76 +216,84 @@ fn key_of(kind: u8, slot: usize, rx: i32, rz: i32) -> Key {
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 thread_local! {
-    /// Initialized scratch a filling read copies through, reused across
-    /// reads on this thread so its one-time zero-fill is never paid per
-    /// record. Held only for the duration of one fill; a reentrant fill
-    /// on the same thread finds it taken and allocates its own.
-    static READ_SCRATCH: RefCell<Vec<u8>> = RefCell::new(vec![0u8; READ_CHUNK_BYTES]);
+    // A native load may hold both a base and a delta. Never lend the same
+    // storage twice, or keep oversized records after the load.
+    static READ_SCRATCH: RefCell<[Vec<u8>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
 }
 
-/// Storage for a positional read, filled before any of it is inspected:
-/// not a zero-filled `vec![0u8; len]` memset per read. `bytes` is an
-/// ordinary initialized `Vec<u8>` grown chunk by chunk with
-/// `extend_from_slice` from the scratch above, so no `&mut [u8]` is ever
-/// formed over uninitialized memory. A short or failed read reports how
-/// many bytes arrived; callers must only use the buffer when that is
-/// the whole `len`.
-struct ReadBuffer {
+/// A checked record whose storage can be reused after the reader drops it.
+pub struct BufferedRecord {
     bytes: Vec<u8>,
-    want: usize,
+    len: usize,
 }
 
-impl ReadBuffer {
-    fn new(len: usize) -> Self {
-        Self {
-            bytes: Vec::with_capacity(len),
-            want: len,
+impl BufferedRecord {
+    fn scratch() -> Self {
+        let bytes = READ_SCRATCH
+            .with(|pool| {
+                let mut pool = pool.borrow_mut();
+                pool.iter_mut()
+                    .find(|buf| !buf.is_empty())
+                    .map(std::mem::take)
+            })
+            .unwrap_or_else(|| vec![0; READ_CHUNK_BYTES]);
+        Self { bytes, len: 0 }
+    }
+
+    fn read(file: &dyn VFile, at: u64, len: usize) -> io::Result<Self> {
+        if len > READ_CHUNK_BYTES {
+            let bytes = read_owned(file, at, len)?;
+            return Ok(Self {
+                len: bytes.len(),
+                bytes,
+            });
         }
-    }
-
-    fn len(&self) -> usize {
-        self.want
-    }
-
-    /// Fill the buffer at `at`, returning the bytes read (short only at
-    /// end of file). `read_at` returns at most the remaining length.
-    fn fill(&mut self, file: &dyn VFile, at: u64) -> io::Result<usize> {
-        let want = self.want;
-        let mut scratch = READ_SCRATCH.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if slot.is_empty() {
-                vec![0u8; READ_CHUNK_BYTES]
-            } else {
-                std::mem::take(&mut *slot)
+        let mut record = Self::scratch();
+        while record.len < len {
+            let n = file.read_at(&mut record.bytes[record.len..len], at + record.len as u64)?;
+            if n == 0 {
+                break;
             }
-        });
-        let mut done = 0;
-        let mut result = Ok(());
-        while done < want {
-            let take = (want - done).min(scratch.len());
-            match file.read_at(&mut scratch[..take], at + done as u64) {
-                Ok(0) => break,
-                Ok(n) => {
-                    self.bytes.extend_from_slice(&scratch[..n]);
-                    done += n;
-                }
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-            }
+            record.len += n;
         }
-        if READ_SCRATCH.with(|slot| slot.borrow_mut().is_empty()) {
-            READ_SCRATCH.with(|slot| *slot.borrow_mut() = scratch);
-        }
-        result.map(|()| done)
+        Ok(record)
     }
+}
 
-    /// The filled buffer; sound for any state because `bytes` only ever
-    /// holds initialized bytes copied from completed reads.
-    fn finish(self) -> Vec<u8> {
-        self.bytes
+impl std::ops::Deref for BufferedRecord {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[..self.len]
     }
+}
+
+impl Drop for BufferedRecord {
+    fn drop(&mut self) {
+        if self.bytes.capacity() == READ_CHUNK_BYTES {
+            let _ = READ_SCRATCH.try_with(|pool| {
+                if let Some(slot) = pool.borrow_mut().iter_mut().find(|buf| buf.is_empty()) {
+                    *slot = std::mem::take(&mut self.bytes);
+                }
+            });
+        }
+    }
+}
+
+/// Owned reads and oversized records copy only initialized bytes, avoiding
+/// a zero-fill of the entire result. A short result means end of file.
+fn read_owned(file: &dyn VFile, at: u64, len: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(len);
+    let mut scratch = BufferedRecord::scratch();
+    while bytes.len() < len {
+        let take = (len - bytes.len()).min(scratch.bytes.len());
+        let n = file.read_at(&mut scratch.bytes[..take], at + bytes.len() as u64)?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&scratch.bytes[..n]);
+    }
+    Ok(bytes)
 }
 
 /// The index a root points to; `None` when it is missing, cut short or fails its
@@ -302,15 +310,14 @@ fn read_index(
     if root.index_len as usize > max || root.index_unit == 0 {
         return Ok(None);
     }
-    let mut buffer = ReadBuffer::new(root.index_len as usize);
+    let len = root.index_len as usize;
     let at = (root.index_unit as u64) << root.unit_shift;
-    match buffer.fill(file, at) {
-        Ok(got) if got == buffer.len() => {}
+    let bytes = match read_owned(file, at, len) {
+        Ok(bytes) if bytes.len() == len => bytes,
         Ok(_) => return Ok(None),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
-    }
-    let bytes = buffer.finish();
+    };
     if format::index_hash(&bytes, rx, rz) != root.index_hash {
         return Ok(None);
     }
@@ -760,6 +767,18 @@ impl Region {
 
     /// One positional read, checked against the entry's checksum.
     pub fn read(&self, key: Key) -> io::Result<Option<Vec<u8>>> {
+        self.read_with(key, read_owned)
+    }
+
+    pub(super) fn read_buffered(&self, key: Key) -> io::Result<Option<BufferedRecord>> {
+        self.read_with(key, BufferedRecord::read)
+    }
+
+    fn read_with<T: std::ops::Deref<Target = [u8]>>(
+        &self,
+        key: Key,
+        read: impl Fn(&dyn VFile, u64, usize) -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
         self.check()?;
         let Some(table) = self.table(key.kind) else {
             return Ok(None);
@@ -790,13 +809,13 @@ impl Region {
                 }
                 continue;
             }
-            let mut buffer = ReadBuffer::new(len as usize);
-            let got = buffer.fill(self.file.as_ref(), (unit as u64) << self.shift)?;
-            if got == buffer.len() {
-                let bytes = buffer.finish();
-                if record_hash(key, &bytes) == entry.1 {
-                    return Ok(Some(bytes));
-                }
+            let bytes = read(
+                self.file.as_ref(),
+                (unit as u64) << self.shift,
+                len as usize,
+            )?;
+            if bytes.len() == len as usize && record_hash(key, &bytes) == entry.1 {
+                return Ok(Some(bytes));
             }
             // The writer may have moved the record and reused its extent meanwhile.
             snapshot = table.snapshot(slot);

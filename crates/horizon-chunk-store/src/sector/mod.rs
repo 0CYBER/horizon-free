@@ -842,18 +842,25 @@ impl SectorStore {
         Ok(Some(u64::from(len).div_ceil(unit).max(1) * unit))
     }
 
-    fn read_with_cold_lookup(
+    /// Like [`RecordStore::read`], but reuse storage for short-lived records.
+    /// The returned bytes remain valid across subsequent reads and writes.
+    pub fn read_buffered(&self, key: Key) -> io::Result<Option<region::BufferedRecord>> {
+        self.read_with_cold_lookup(key, Region::read_buffered, || {})
+    }
+
+    fn read_with_cold_lookup<T>(
         &self,
         key: Key,
+        read: impl FnOnce(&Region, Key) -> io::Result<Option<T>>,
         after_lookup: impl FnOnce(),
-    ) -> io::Result<Option<Vec<u8>>> {
+    ) -> io::Result<Option<T>> {
         let rk = key.region();
         {
             // The common case: an open region, read under the shard's shared lock.
             let map = self.shards[shard_of(rk)].read().unwrap();
             if let Some(region) = map.get(&rk) {
                 self.touch(region);
-                return region.read(key);
+                return read(region, key);
             }
         }
         let mut after_lookup = Some(after_lookup);
@@ -867,7 +874,7 @@ impl SectorStore {
             let map = self.shards[shard_of(rk)].read().unwrap();
             if let Some(region) = map.get(&rk) {
                 self.touch(region);
-                let result = region.read(key);
+                let result = read(region, key);
                 drop(map);
                 drop(opened);
                 self.evict_to_cap();
@@ -879,7 +886,7 @@ impl SectorStore {
 
 impl RecordStore for SectorStore {
     fn read(&self, key: Key) -> io::Result<Option<Vec<u8>>> {
-        self.read_with_cold_lookup(key, || {})
+        self.read_with_cold_lookup(key, Region::read, || {})
     }
 
     fn write(&self, batch: &[Write<'_>]) -> io::Result<()> {
