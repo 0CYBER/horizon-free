@@ -734,21 +734,29 @@ fn handle_hurt(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     let Some(st) = m.extra.warden.as_mut() else {
         return;
     };
-    let selected = w.selected_player().map(|p| p.uuid);
-    st.bind_player(selected);
+    st.bind_player(w.selected_player().map(|p| p.uuid));
     let hurt = std::mem::take(&mut st.hurt_by);
     let amount = AngerLevel::Angry.minimum() + ON_HURT_ANGER_BOOST;
     for (who, direct, player) in hurt {
         if let Some(uuid) = player {
-            let st = m.extra.warden.as_mut().unwrap();
-            if selected != Some(uuid) {
-                // A disconnected attacker or a second player's hit cannot
-                // use this tick's single Who::Player handle.
-                let anger = st.anger.unloaded.entry(uuid).or_default();
-                *anger = anger.saturating_add(amount).min(MAX_ANGER);
+            if w.selected_player().map(|p| p.uuid) != Some(uuid)
+                && !turn_on_attacker(m, w, uuid, direct, events)
+            {
+                // A player who left keeps anger under their UUID. A player
+                // still in the level must pass canTargetEntity to gain anger.
+                if as_named_player(m, w, uuid, |m, w| can_target(w, m.id, Who::Player))
+                    != Some(false)
+                {
+                    m.extra
+                        .warden
+                        .as_mut()
+                        .unwrap()
+                        .anger
+                        .increase_unseen(uuid, amount);
+                }
                 continue;
             }
-            st.anger.hurt_player = Some(uuid);
+            m.extra.warden.as_mut().unwrap().anger.hurt_player = Some(uuid);
         }
         increase_anger(m, w, Some(who), amount, false, events);
         if !warden_brain::mem(m).attack_target.present()
@@ -758,6 +766,42 @@ fn handle_hurt(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
             warden_brain::set_attack_target(m, w, who);
         }
     }
+}
+/// `Warden.hurtServer` attacks whoever hits it while it has no target, also when the tick sees
+/// another player (one it was angry at): the tick turns to the attacker. False when it stays.
+fn turn_on_attacker(
+    m: &mut Mob,
+    w: &MobWorld,
+    uuid: [i32; 4],
+    direct: bool,
+    events: &mut Vec<MobEvent>,
+) -> bool {
+    if warden_brain::mem(m).attack_target.present()
+        || as_named_player(m, w, uuid, |m, w| {
+            can_target(w, m.id, Who::Player)
+                && (direct
+                    || w.selected_player()
+                        .is_some_and(|p| m.distance_sqr(p.position) < 25.0))
+        }) != Some(true)
+    {
+        return false;
+    }
+    let Some(selection) = w.player_selection else {
+        return false;
+    };
+    let attacker = selection.by_uuid(uuid).map(|p| p.entity_id);
+    if !attacker.is_some_and(|id| selection.select(id)) {
+        return false;
+    }
+    m.ai.seen_cache.retain(|(who, _)| *who != Who::Player);
+    events.push(MobEvent::SeePlayer {
+        conn: selection.selected().and_then(|p| p.connection),
+    });
+    if let Some(st) = m.extra.warden.as_mut() {
+        st.release_absent_player(Some(uuid));
+        st.anger.seen(uuid);
+    }
+    true
 }
 /// `Warden.doPush`: touching something angers it (once a second).
 pub fn do_push(m: &mut Mob, w: &MobWorld, who: Who, events: &mut Vec<MobEvent>) {

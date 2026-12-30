@@ -40,7 +40,7 @@ def cases(cmd, setup):
     names = {'a': 'Player', 'b': 'Second'}
     # a, b: a step of Player or of Second. A, B: a hit. C, D: that player goes creative; S: both are back in
     # survival.
-    for seed, plan in enumerate(('abbb', 'aaab', 'aaabbbbb', 'ba', 'aabbC', 'bbaDaa', 'aBb', 'aaCbS'), 28901):
+    for seed, plan in enumerate(('abbb', 'aaab', 'aaabbbbb', 'ba', 'aabbC', 'bbaDaa', 'aBb', 'aaCbS', 'bbbA', 'aaaB', 'aabbbA'), 28901):
         ops += begin(seed)
         for at, action in enumerate(plan):
             if action in names:
@@ -61,6 +61,13 @@ def cases(cmd, setup):
     # A player can hit the other one too.
     for name, other in (('Player', 'Second'), ('Second', 'Player')):
         ops += [click(name, other), tick(1), cmd(f'/data get entity {other} Health')]
+    # While it targets Player, a creative Second's hit must leave no anger to carry into survival.
+    ops += begin(28921) + [click('Player', number), tick(25), target(number)]
+    ops += setup('/gamemode creative Second')
+    ops += [cmd(f'/damage {mob_uuid(number)} 1 minecraft:player_attack by Second', expect_result=1), tick(1)]
+    ops += setup('/gamemode survival Second')
+    ops += [tick(25), saved(cmd, number, f'anger.suspects[{{uuid:{uuid_tag(player_uuid("Second"))}}}].anger'),
+            target(number)]
     # The player it is angry at leaves the server, and the other goes on.
     ops += begin(28920) + [step('Second'), tick(45), step('Second'), tick(45), step('Player'), tick(45), *look('stay'),
                            {'op': 'second_leave'}, tick(25), *anger(), target(number),
