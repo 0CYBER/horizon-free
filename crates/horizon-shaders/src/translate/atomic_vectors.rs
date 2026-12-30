@@ -304,10 +304,9 @@ pub(super) fn rewrite(pp: &Preprocessed) -> Option<Preprocessed> {
         let mut offset = Some(0u32);
         let mut from = open + 1;
         for semi in (open + 1..close).filter(|&j| tokens[j] == ";") {
-            let words: Vec<usize> = (from..semi).filter(|&j| significant(tokens[j])).collect();
+            let words = (from..semi).filter(|&j| significant(tokens[j]));
             from = semi + 1;
             let words: Vec<usize> = words
-                .into_iter()
                 .skip_while(|&j| {
                     matches!(
                         tokens[j],
@@ -525,7 +524,7 @@ pub(super) fn rewrite(pp: &Preprocessed) -> Option<Preprocessed> {
             let at = after.and_then(next).unwrap();
             if follows("[") {
                 // `name[c]`: an element already.
-                replacement = base.clone();
+                replacement = base;
             } else if let Some(c) = component(tokens[at]) {
                 replacement = format!("{base}[{c}]");
                 end = at;

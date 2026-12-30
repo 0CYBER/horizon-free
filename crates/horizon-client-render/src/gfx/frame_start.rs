@@ -50,10 +50,7 @@ impl Renderer {
         // through a pack dropped (Shader Options) or not loaded yet (`Renderer::new`),
         // so the next world's sections, which the level loading screen uploads, stay.
         if !frame.title && !frame.gui_only {
-            self.follow_terrain_looks();
-            self.follow_translucent_layout();
-            self.follow_packed_layout();
-            self.follow_water_records();
+            self.follow_terrain_layout();
         }
         let released = self.arena.trim();
         self.graveyard.add(released);

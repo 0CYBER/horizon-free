@@ -77,7 +77,10 @@ impl Renderer {
         if section.is_none() && !facts.empty && !had_upload_time {
             self.section_uploaded.remove(&key);
         }
-        if let Some(s) = section.as_mut().filter(|_| self.ray_looks) {
+        if let Some(s) = section
+            .as_mut()
+            .filter(|_| self.terrain_encoding.looks.rays)
+        {
             s.ray_looks = [&mesh.solid_looks, &mesh.translucent_looks].map(|l| l[..].into());
         }
         if let (Some(mesh_terrain), Some(s)) = (&mut self.mesh_terrain, section.as_ref())
@@ -208,26 +211,15 @@ impl Renderer {
         // One still building draws these sections too: nothing uploads them again for it.
         let pack =
             self.pack_post.as_ref().is_some_and(|p| p.1.is_some()) || self.pack_loading.is_some();
-        let narrow_ok = if mesh.packed_far {
-            self.far_narrow_quads && !self.terrain_looks
-        } else {
-            self.narrow_quads
-                && (!self.terrain_looks || mesh.narrow_looks.len() == mesh.packed.len())
-        };
-        let packed = self.packed_quads
-            && !mesh.packed.is_empty()
-            && solid > 0
-            && (!mesh.narrow || narrow_ok)
-            && (!pack_sources || mesh.narrow_sourced || mesh.packed_far);
+        let [packed, water] = self.terrain_encoding.record_uploads(mesh, pack_sources);
         let solid_slots = if packed {
             mesh.packed.len() as u64
         } else {
             mesh.solid.len() as u64
         };
         // A mesh finished during a pack switch can still lack the new pack's sources.
-        let translucent_packed = self.water_records
-            && !mesh.translucent_packed.is_empty()
-            && (!pack || self.pack_terrain_flat && !mesh.translucent_sources.is_empty());
+        let translucent_packed =
+            water && (!pack || self.pack_terrain_flat && !mesh.translucent_sources.is_empty());
         let translucent_slots = if translucent_packed {
             mesh.translucent_packed.len() as u64
         } else {
@@ -374,7 +366,7 @@ impl Renderer {
                     sources,
                 );
         }
-        if self.terrain_looks {
+        if self.terrain_encoding.looks.terrain {
             let slots = looks::per_slot;
             let uploads = &mut self.section_uploads;
             let looks = if packed && mesh.narrow {
@@ -1198,10 +1190,7 @@ impl Renderer {
     /// tile, as a new renderer has none, and changes the sorted indices' arena with
     /// them (large pages beside the translucent arena, else pages flat draws bind):
     /// the game meshes them again (`take_dropped_sections`).
-    pub(super) fn follow_translucent_layout(&mut self) {
-        if self.world_held {
-            return;
-        }
+    pub(super) fn follow_translucent_layout(&mut self, terrain_looks: bool) {
         let pack = self.pack_post.as_ref().and_then(|p| p.1.as_ref());
         let split = translucent_split(
             self.translucent_batching,
@@ -1222,7 +1211,7 @@ impl Renderer {
             std::mem::size_of::<TerrainVertex>() as u64,
             self.flat.is_some(),
             split,
-            self.terrain_looks,
+            terrain_looks,
         );
         if let Some(arena) = &mut self.translucent_arena {
             arena.set_attributes(self.arena.attributes());
@@ -1234,7 +1223,7 @@ impl Renderer {
     /// GLSL cannot decode repeated UVs. Only opt-in greedy meshes can drop solid
     /// sources, and only if neither camera has a pack program for the solid list.
     /// `gbuffers_water` and `shadow_water` read the separate translucent sources.
-    fn pack_needs_solid_sources(&self) -> bool {
+    pub(super) fn pack_needs_solid_sources(&self) -> bool {
         self.pack_post
             .as_ref()
             .and_then(|(_, post)| post.as_ref())
@@ -1246,125 +1235,16 @@ impl Renderer {
             })
     }
 
-    /// Uploads solid quads in the compact layout (`packed_quads`) unless a pack reads the
-    /// arena's vertices as `TerrainVertex`es: a `shaders/` pack's terrain and shadow
-    /// programs outside flat draws (flat ones unpack the records, narrow ones with their
-    /// quads' sources, via `pack_atlas::PULL_FLAT`).
-    /// Leaving it drops every section and far tile for the game to mesh again.
-    pub(super) fn follow_packed_layout(&mut self) {
-        if self.world_held {
-            return;
-        }
-        let pack = self.pack_needs_solid_sources();
-        // The ray scene stores a quad's corners with UVs in 16 bits: no repeats.
-        // A native material sees sprite-local UVs. Its optional vertex and
-        // displacement stages also need the corners of each block.
-        let material = self.executor.is_some_and(|c| c.material);
-        if packed::set_greedy_decodable(!pack && !material && self.ray_scene.is_none())
-            && crate::mesher::merges_faces()
-        {
-            self.sections_dropped = true;
-            self.clear_sections(self.layout);
-        }
-        let active = self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
-        let want = want_packed_layout(
-            self.flat.is_some(),
-            active,
-            self.pack_terrain_flat,
-            self.packed_on,
-        );
-        narrow::source_quads(active);
-        // Sections uploaded before a pack drew carry no sources for it: the first world
-        // frame with one meshes them all again.
-        if active != self.pack_laid_out {
-            self.pack_laid_out = active;
-            if active && !self.sections.is_empty() {
-                self.sections_dropped = true;
-                self.clear_sections(self.layout);
-            }
-        }
-        self.follow_narrow_layout(want);
-        self.follow_far_narrow_layout(want);
-        if want == self.packed_quads {
-            return;
-        }
-        log::info!(
-            "Horizon: compact solid terrain {}",
-            if want { "on" } else { "off" }
-        );
-        self.packed_quads = want;
-        packed::pack_quads(want);
-        crate::mesher::meshlet::pack_meshlets(self.mesh_terrain.is_some());
-        let laid_out = self.sections.values().any(|s| s.packed)
-            || self.lods.values().any(|t| t.holds_packed());
-        if !want && laid_out {
-            self.sections_dropped = true;
-            self.clear_sections(self.layout);
-        }
-    }
-    /// Meshes compact records in their 12-byte form (`mesher::narrow`) except under the
-    /// visibility buffer, which needs a slot per quad. Leaving it drops narrow sections
-    /// for the game to mesh again.
-    fn follow_narrow_layout(&mut self, compact: bool) {
-        let want = compact && self.visbuf.is_none();
-        if want == self.narrow_quads {
-            return;
-        }
-        self.narrow_quads = want;
-        narrow::narrow_quads(want);
-        if !want && self.sections.values().any(|s| s.narrow) {
-            self.sections_dropped = true;
-            self.clear_sections(self.layout);
-        }
-    }
-    /// Uploads translucent quads as records (`mesher::fluid_records`) while solid ones go
-    /// narrow and neither the ray scene nor a material's pipelines read the vertices.
-    /// Flat shader packs read the records and their sources (`pack_atlas::PULL_FLAT`).
-    /// Leaving this layout drops the sections that hold records.
-    pub(super) fn follow_water_records(&mut self) {
-        if self.world_held {
-            return;
-        }
-        let material = self.external.as_deref().and_then(|e| e.terrain_layers());
-        let want = self.narrow_quads
-            && (!self.pack_laid_out || self.pack_terrain_flat)
-            && self.ray_scene.is_none()
-            && material.is_none()
-            && !self.terrain_looks;
-        if want != self.water_records {
-            self.water_records = want;
-            if !want && self.sections.values().any(|s| s.translucent_packed) {
-                self.sections_dropped = true;
-                self.clear_sections(self.layout);
-            }
-        }
-    }
-    /// Meshes compact far records in their 12-byte form (`lod::packed::narrow`) while no
-    /// looks or visibility buffer read per-slot side data. Flat shader packs stay enabled
-    /// because far tiles carry no `solid_sources` and `PULL_FLAT` decodes `FAR_NARROW_BASE`.
-    fn follow_far_narrow_layout(&mut self, compact: bool) {
-        let want = compact && !self.terrain_looks && self.visbuf.is_none();
-        if want == self.far_narrow_quads {
-            return;
-        }
-        self.far_narrow_quads = want;
-        crate::lod::packed::far_narrow_quads(want);
-        if !want && self.lods.values().any(|t| t.holds_narrow()) {
-            self.sections_dropped = true;
-            self.clear_sections(self.layout);
-        }
-    }
     /// Allows the compact layout of solid quads or not, for A/B checks: every section and far
     /// tile is meshed again in the layout that follows. Replies whether sections now use it.
     pub fn set_packed_layout(&mut self, on: bool) -> bool {
         if on != self.packed_on {
             self.packed_on = on;
-            self.follow_packed_layout();
-            self.follow_water_records();
+            self.follow_packed_layout(self.terrain_encoding.looks);
             self.sections_dropped = true;
             self.clear_sections(self.layout);
         }
-        self.packed_quads
+        self.terrain_encoding.packed()
     }
     /// Whether every section and far tile was dropped since the last call, to be
     /// laid out again (`follow_translucent_layout`): the game meshes them again,

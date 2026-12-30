@@ -1,6 +1,7 @@
 //! A resource pack's `core/text` on world text, as vanilla's `RenderPipelines.text` draws text
 //! displays, name tags and their backgrounds.
 
+use super::core_uniforms::{BLOCK_OFFSETS, BLOCK_SIZES};
 use super::oit::Stage;
 use crate::core_shader::{CoreProgram, Glue};
 use crate::font::{FontPages, PageKind, nearest_repeat};
@@ -225,9 +226,6 @@ fn write_frame(data: &mut [u8], [linear, look, debug]: [f32; 3]) {
             .copy_from_slice(bytemuck::bytes_of(&[linear, look, debug, glow]));
     }
 }
-
-const BLOCK_OFFSETS: [u64; 4] = [0, 256, 512, 768];
-const BLOCK_SIZES: [u64; 4] = [48, 64, 160, 48];
 
 pub(super) struct CoreText {
     normal: [Option<TextPipeline>; 2],

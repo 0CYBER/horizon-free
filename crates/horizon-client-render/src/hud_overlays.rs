@@ -900,7 +900,19 @@ pub fn damage_bar(damage: i32, max_damage: i32) -> Option<(i32, u32)> {
 /// `GuiGraphicsExtractor.itemDecorations` for a non-empty stack at (x, y):
 /// the durability bar, the cooldown shade and the count.
 pub fn item_decorations(x: i32, y: i32, d: &ItemDecorations, font: &Font) -> Vec<GuiDraw> {
-    let mut out = vec![GuiDraw::Push(Vec::new())];
+    let mut out = Vec::new();
+    item_decorations_into(x, y, d.clone(), font, &mut out);
+    out
+}
+
+/// Append stock decorations, handing the count string directly to the text command.
+pub fn item_decorations_into(
+    x: i32,
+    y: i32,
+    d: ItemDecorations,
+    font: &Font,
+    out: &mut Vec<GuiDraw>,
+) {
     if let Some((width, color)) = d.bar {
         let (left, top) = (x + 2, y + 13);
         out.push(fill(left, top, left + 13, top + 2, 0xFF00_0000));
@@ -912,12 +924,13 @@ pub fn item_decorations(x: i32, y: i32, d: &ItemDecorations, font: &Font) -> Vec
         out.push(fill(x, top, x + 16, bottom, 0x7FFF_FFFF));
     }
     if d.count != 1 || d.count_text.is_some() {
-        let amount = d.count_text.clone().unwrap_or_else(|| d.count.to_string());
+        let numeric = d.count_text.is_none();
+        let amount = d.count_text.unwrap_or_else(|| d.count.to_string());
         let w = font.width(&amount) as i32;
         let color = d.count_color.unwrap_or(crate::hud_layout::WHITE);
         // Three digits and more (a Horizon mod menu's shown count) shrink into the slot, towards its
         // corner. Vanilla draws such a count full size, so other servers' counts stay that way.
-        let shrink = d.shrink_wide_count && d.count_text.is_none() && d.count >= 100 && w > 16;
+        let shrink = d.shrink_wide_count && numeric && d.count >= 100 && w > 16;
         let (mut left, mut top) = (x + 19 - 2 - w, y + 6 + 3);
         if shrink {
             let scale = 16.0 / w as f32;
@@ -927,13 +940,40 @@ pub fn item_decorations(x: i32, y: i32, d: &ItemDecorations, font: &Font) -> Vec
             ]));
             (left, top) = (-w, -8);
         }
-        text(&mut out, Text::literal(amount), left, top, color, true);
+        text(out, Text::literal(amount), left, top, color, true);
         if shrink {
             out.push(GuiDraw::Pop);
         }
     }
-    out.push(GuiDraw::Pop);
-    out
+}
+
+/// Stock decoration layout and glyph storage reused across inventory and hotbar slots.
+#[derive(Default)]
+pub struct ItemDecorationScratch {
+    draws: Vec<GuiDraw>,
+    glyphs: crate::hud::HudGlyphScratch,
+}
+
+impl ItemDecorationScratch {
+    /// Lay out at the origin so a fractional slot position is preserved through painting.
+    pub fn paint(
+        &mut self,
+        batch: &mut crate::hud::HudBatch,
+        atlas: &crate::hud::HudAtlas,
+        at: [f32; 2],
+        decorations: ItemDecorations,
+    ) {
+        item_decorations_into(0, 0, decorations, &atlas.font, &mut self.draws);
+        crate::hud_layout::paint_translated_with_scratch(
+            batch,
+            atlas,
+            &self.draws,
+            at,
+            &mut self.glyphs,
+            None,
+        );
+        self.draws.clear();
+    }
 }
 
 /// A full-screen `graphics.blit` of `textures/<texture>.png`.
@@ -1553,6 +1593,92 @@ mod text_position_tests {
                 h: 1,
             },
         )
+    }
+
+    #[test]
+    fn stock_item_decorations_skip_plain_slots_and_paint_count_last() {
+        let f = font();
+        let mut d = ItemDecorations {
+            count: 1,
+            ..Default::default()
+        };
+        assert!(item_decorations(0, 0, &d, &f).is_empty());
+
+        d.bar = Some((7, 0x123456));
+        d.cooldown = 0.25;
+        d.count_text = Some("Max".into());
+        d.count_color = Some(0xFFFF_FF00);
+        assert_eq!(
+            item_decorations(3, 5, &d, &f),
+            [
+                fill(5, 18, 18, 20, 0xFF00_0000),
+                fill(5, 18, 12, 19, 0xFF12_3456),
+                fill(3, 17, 19, 21, 0x7FFF_FFFF),
+                GuiDraw::Text {
+                    text: Text::literal("Max"),
+                    x: 20 - f.width("Max") as i32,
+                    y: 14,
+                    color: 0xFFFF_FF00,
+                    shadow: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn reused_decorations_preserve_fractional_positions_without_replaying_the_last_slot() {
+        let atlas = crate::hud::HudAtlas::fonts(&Default::default()).unwrap();
+        let mut batch = crate::hud::HudBatch::scratch([64, 64]);
+        let mut scratch = ItemDecorationScratch::default();
+        scratch.paint(
+            &mut batch,
+            &atlas,
+            [1.25, 2.5],
+            ItemDecorations {
+                count: 1,
+                cooldown: 0.5,
+                ..Default::default()
+            },
+        );
+        let vertices = &batch.vertices;
+        assert!(vertices.iter().any(|v| v.pos == [1.25, 10.5]));
+        assert!(vertices.iter().any(|v| v.pos == [17.25, 18.5]));
+        let painted = vertices.len();
+        scratch.paint(
+            &mut batch,
+            &atlas,
+            [19.25, 2.5],
+            ItemDecorations {
+                count: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(batch.vertices.len(), painted);
+    }
+
+    #[test]
+    fn only_a_horizon_numeric_count_shrinks_towards_the_slot_corner() {
+        let f = font();
+        let mut d = ItemDecorations {
+            count: 12345,
+            ..Default::default()
+        };
+        let w = f.width("12345") as i32;
+        let stock = item_decorations(0, 0, &d, &f);
+        assert!(matches!(&stock[..], [GuiDraw::Text { x, y: 9, .. }] if *x == 17 - w));
+        d.shrink_wide_count = true;
+        let scaled = item_decorations(0, 0, &d, &f);
+        let scale = 16.0 / w as f32;
+        assert!(matches!(
+            &scaled[..],
+            [GuiDraw::Push(ops), GuiDraw::Text { x, y: -8, .. }, GuiDraw::Pop]
+                if *x == -w && ops[..] == [
+                    PoseOp::Translate(17.0, 17.0),
+                    PoseOp::Scale(scale, scale),
+                ]
+        ));
+        d.count_text = Some("12345".into());
+        assert_eq!(item_decorations(0, 0, &d, &f), stock);
     }
 
     #[test]

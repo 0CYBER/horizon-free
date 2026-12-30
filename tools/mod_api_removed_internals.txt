@@ -151,6 +151,18 @@ horizon_client::game::replay::Replay::identity  kind=field  #19246
 horizon_client::game::studio::archive_unchanged  kind=fn  #19246
 horizon_client::game::studio::note_written  kind=fn  #19246
 horizon_client_render::gfx::Renderer::pack_atlas  #20466
+# The terrain encoding now carries solid, far, water and look formats together.
+horizon_client_render::gfx::Renderer::far_narrow_quads  kind=field  #28822
+horizon_client_render::gfx::Renderer::narrow_quads  kind=field  #28822
+horizon_client_render::gfx::Renderer::packed_quads  kind=field  #28822
+horizon_client_render::gfx::Renderer::ray_looks  kind=field  #28822
+horizon_client_render::gfx::Renderer::terrain_looks  kind=field  #28822
+horizon_client_render::gfx::Renderer::water_records  kind=field  #28822
+horizon_client_render::gfx::Renderer::follow_far_narrow_layout  kind=method  #28822
+horizon_client_render::gfx::Renderer::follow_narrow_layout  kind=method  #28822
+horizon_client_render::gfx::Renderer::follow_water_records  kind=method  #28822
+# The encoded copy and its submission travel separately until the queue accepts the frame.
+horizon_client_render::gfx::frame_export::Copy  kind=struct  #28822
 horizon_client_render::gfx::Renderer::pack_material_atlases  #20466
 horizon_client::game::creatures::mob_group::Group<M>::deferred  kind=field  #18420
 horizon_client::game::creatures::mob_islands::Foreign<'_>::defers  kind=field  #18420

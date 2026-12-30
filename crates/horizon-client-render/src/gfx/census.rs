@@ -60,10 +60,13 @@ impl Renderer {
         levels
     }
     /// Whether solid quads go to the arena in the compact layout
-    /// (`packed_quads`), and whether far tiles' own records are on
+    /// (`terrain_layout`), and whether far tiles' own records are on
     /// (`lod::packed::far_packing`).
     pub fn packed_layout(&self) -> [bool; 2] {
-        [self.packed_quads, crate::lod::packed::far_packing()]
+        [
+            self.terrain_encoding.packed(),
+            crate::lod::packed::far_packing(),
+        ]
     }
     /// Bytes of the arena the resident chunk sections hold, and of the one far
     /// tiles hold: the same split `gpu_census` reports, for `status`, so the

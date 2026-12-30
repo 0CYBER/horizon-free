@@ -26,12 +26,20 @@ pub struct ExportFrame {
     pub rgb: Vec<u8>,
 }
 
-struct Copy {
+enum ChannelOrder {
+    Rgb,
+    Bgr,
+}
+
+/// The slot leaves `armed` only after a validated copy was recorded.
+#[must_use]
+pub(super) struct EncodedReadback {
     index: u32,
     buffer: wgpu::Buffer,
-    submission: Option<wgpu::SubmissionIndex>,
-    bgra: bool,
+    order: ChannelOrder,
 }
+
+type Submitted = (EncodedReadback, Option<wgpu::SubmissionIndex>);
 
 pub(super) struct Readbacks {
     original_size: [u32; 2],
@@ -39,8 +47,7 @@ pub(super) struct Readbacks {
     available: Receiver<wgpu::Buffer>,
     armed: Option<(u32, wgpu::Buffer)>,
     reserved: Option<wgpu::Buffer>,
-    bgra: bool,
-    copies: Option<SyncSender<Copy>>,
+    copies: Option<SyncSender<Submitted>>,
     recycle: SyncSender<Vec<u8>>,
     state: Arc<AtomicU8>,
     worker: Option<JoinHandle<io::Result<()>>>,
@@ -73,7 +80,7 @@ impl Readbacks {
             return Err(format!("could not allocate export readbacks: {error}").into());
         }
 
-        let (copies, ready) = sync_channel::<Copy>(SLOTS);
+        let (copies, ready) = sync_channel::<Submitted>(SLOTS);
         let (recycle, recycled) = sync_channel::<Vec<u8>>(SLOTS);
         let state = Arc::new(AtomicU8::new(CAPTURING));
         let control = Arc::clone(&state);
@@ -81,7 +88,7 @@ impl Readbacks {
         let worker = thread::Builder::new()
             .name("frame-readback".into())
             .spawn(move || {
-                for copy in ready {
+                for (copy, submission) in ready {
                     if control.load(Ordering::Acquire) == ABORTED {
                         break;
                     }
@@ -97,7 +104,7 @@ impl Readbacks {
                         if control.load(Ordering::Acquire) == ABORTED {
                             return Ok(());
                         }
-                        gpu_wait::wait(&device, copy.submission.clone(), Some(slice))
+                        gpu_wait::wait(&device, submission.clone(), Some(slice))
                     })
                     .map_err(|e| io::Error::other(e.to_string()))?;
                     let started = Instant::now();
@@ -120,7 +127,7 @@ impl Readbacks {
                         let mapped = slice
                             .get_mapped_range()
                             .map_err(|e| io::Error::other(e.to_string()))?;
-                        unpack_rgb(&mapped, size, copy.bgra, &mut rgb);
+                        unpack_rgb(&mapped, size, copy.order, &mut rgb);
                     }
                     copy.buffer.unmap();
                     send_frame(
@@ -143,7 +150,6 @@ impl Readbacks {
             available,
             armed: None,
             reserved: None,
-            bgra: false,
             copies: Some(copies),
             recycle,
             state,
@@ -182,7 +188,7 @@ impl Readbacks {
         Ok(true)
     }
 
-    pub(super) fn armed(&self) -> bool {
+    fn armed(&self) -> bool {
         self.armed.is_some()
     }
 
@@ -190,12 +196,12 @@ impl Readbacks {
         export.is_none_or(Self::armed)
     }
 
-    pub(super) fn copy(
+    fn copy(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
-    ) -> Result<()> {
-        self.bgra = rgb_order(texture.format()).ok_or("unsupported SDR capture format")?;
+    ) -> Result<EncodedReadback> {
+        let order = rgb_order(texture.format()).ok_or("unsupported SDR capture format")?;
         let size = texture.size();
         if [size.width, size.height] != self.size {
             return Err("export capture source changed size".into());
@@ -203,19 +209,26 @@ impl Readbacks {
         if !texture.usage().contains(wgpu::TextureUsages::COPY_SRC) {
             return Err("export has no readable SDR capture source".into());
         }
-        let (_, buffer) = self.armed.as_ref().expect("armed export copy");
-        copy_frame_into(encoder, texture, buffer, self.size);
-        Ok(())
-    }
-
-    pub(super) fn submitted(&mut self, submission: Option<wgpu::SubmissionIndex>) -> Result<()> {
-        let (index, buffer) = self.armed.take().expect("submitted export copy");
-        self.copies.as_ref().unwrap().send(Copy {
+        let (index, buffer) = self.armed.take().expect("armed export copy");
+        copy_frame_into(encoder, texture, &buffer, self.size);
+        Ok(EncodedReadback {
             index,
             buffer,
-            submission,
-            bgra: self.bgra,
-        })?;
+            order,
+        })
+    }
+
+    fn discard(&mut self, copy: EncodedReadback) {
+        debug_assert!(self.armed.is_none());
+        self.armed = Some((copy.index, copy.buffer));
+    }
+
+    pub(super) fn submitted(
+        &self,
+        copy: EncodedReadback,
+        submission: Option<wgpu::SubmissionIndex>,
+    ) -> Result<()> {
+        self.copies.as_ref().unwrap().send((copy, submission))?;
         Ok(())
     }
 
@@ -305,18 +318,21 @@ fn send_frame(
     }
 }
 
-fn rgb_order(format: TextureFormat) -> Option<bool> {
+fn rgb_order(format: TextureFormat) -> Option<ChannelOrder> {
     match format.remove_srgb_suffix() {
-        TextureFormat::Bgra8Unorm => Some(true),
-        TextureFormat::Rgba8Unorm => Some(false),
+        TextureFormat::Bgra8Unorm => Some(ChannelOrder::Bgr),
+        TextureFormat::Rgba8Unorm => Some(ChannelOrder::Rgb),
         _ => None,
     }
 }
 
-fn unpack_rgb(mapped: &[u8], [width, height]: [u32; 2], bgra: bool, rgb: &mut Vec<u8>) {
+fn unpack_rgb(mapped: &[u8], [width, height]: [u32; 2], order: ChannelOrder, rgb: &mut Vec<u8>) {
     rgb.clear();
     rgb.reserve(width as usize * height as usize * 3);
-    let (red, blue) = if bgra { (2, 0) } else { (0, 2) };
+    let (red, blue) = match order {
+        ChannelOrder::Rgb => (0, 2),
+        ChannelOrder::Bgr => (2, 0),
+    };
     for row in mapped.chunks_exact(padded_row(width) as usize) {
         for p in row[..width as usize * 4].as_chunks::<4>().0 {
             rgb.extend_from_slice(&[p[red], p[1], p[blue]]);
@@ -325,6 +341,22 @@ fn unpack_rgb(mapped: &[u8], [width, height]: [u32; 2], bgra: bool, rgb: &mut Ve
 }
 
 impl Renderer {
+    pub(super) fn encode_export(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        shown: &wgpu::Texture,
+    ) -> Option<Result<EncodedReadback>> {
+        self.frame_export.as_ref().filter(|r| r.armed())?;
+        let source = self.sdr_capture_source(encoder, shown, false);
+        Some(self.frame_export.as_mut().unwrap().copy(encoder, &source))
+    }
+
+    pub(super) fn discard_export(&mut self, export: Option<Result<EncodedReadback>>) {
+        if let Some(Ok(copy)) = export {
+            self.frame_export.as_mut().unwrap().discard(copy);
+        }
+    }
+
     pub fn export_adapter_name(&self) -> String {
         self.adapter.get_info().name
     }
@@ -488,6 +520,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn invalid_or_discarded_copies_leave_the_same_frame_retryable() {
+        let _gpu = super::super::test_gpu::lock();
+        let Some((_, device, queue)) = super::super::test_gpu::optional_device() else {
+            return;
+        };
+        let (out, frames) = sync_channel(1);
+        let mut readbacks =
+            Readbacks::new(&device, [2, 2], [2, 2], out, FRAME_EXPORT_STALL_TIMEOUT).unwrap();
+        readbacks.arm(7).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let invalid = source(&device, [1, 2], TextureFormat::Rgba8Unorm);
+        assert!(readbacks.copy(&mut encoder, &invalid).is_err());
+        assert!(readbacks.try_arm(8).is_err());
+        let valid = source(&device, [2, 2], TextureFormat::Bgra8Unorm);
+        let copy = readbacks.copy(&mut encoder, &valid).unwrap();
+        drop(encoder.finish());
+        readbacks.discard(copy);
+        assert!(readbacks.try_arm(8).is_err());
+        readbacks.arm(7).unwrap();
+        submit_color(&device, &queue, &mut readbacks, 9);
+        readbacks.finish().unwrap();
+        let frame = frames.recv().unwrap();
+        assert_eq!(frame.index, 7);
+        assert_eq!(frame.rgb, [9, 17, 33].repeat(4));
+    }
+
+    fn source(
+        device: &wgpu::Device,
+        [width, height]: [u32; 2],
+        format: TextureFormat,
+    ) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    fn submit_color(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        readbacks: &mut Readbacks,
+        red: u8,
+    ) {
+        let format = if red.is_multiple_of(2) {
+            TextureFormat::Bgra8Unorm
+        } else {
+            TextureFormat::Rgba8Unorm
+        };
+        let texture = source(device, readbacks.size, format);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let view = texture.create_view(&Default::default());
+        let [r, g, b] = [red, 17, 33].map(|c| f64::from(c) / 255.0);
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        }));
+        let copy = readbacks.copy(&mut encoder, &texture).unwrap();
+        readbacks
+            .submitted(copy, queue.submit([encoder.finish()]))
+            .unwrap();
+    }
+
+    #[test]
     fn abort_detaches_a_worker_that_cannot_check_for_cancellation() {
         let (release, blocked) = sync_channel(0);
         let (done, aborted) = sync_channel(1);
@@ -498,7 +612,6 @@ mod tests {
             available: sync_channel(0).1,
             armed: None,
             reserved: None,
-            bgra: false,
             copies: Some(sync_channel(0).0),
             recycle: sync_channel(0).0,
             state: Arc::clone(&state),
@@ -536,7 +649,7 @@ mod tests {
         .unwrap();
         for index in 0..SLOTS as u32 {
             assert!(readbacks.try_arm(index).unwrap());
-            readbacks.submitted(queue.submit([])).unwrap();
+            submit_color(&device, &queue, &mut readbacks, index as u8);
         }
 
         let now = Instant::now();
@@ -564,7 +677,7 @@ mod tests {
         let mut readbacks =
             Readbacks::new(&device, [16, 16], [16, 16], out, Duration::from_millis(50)).unwrap();
         readbacks.arm(0).unwrap();
-        readbacks.submitted(queue.submit([])).unwrap();
+        submit_color(&device, &queue, &mut readbacks, 1);
 
         let (done, finished) = sync_channel(1);
         let drain = thread::spawn(move || {
@@ -591,10 +704,7 @@ mod tests {
             Readbacks::new(&device, size, size, out, FRAME_EXPORT_STALL_TIMEOUT).unwrap();
         for index in 0..SLOTS as u32 {
             assert!(readbacks.try_arm(index).unwrap());
-            let (_, buffer) = readbacks.armed.as_ref().unwrap();
-            let bytes = vec![index as u8 + 1; (padded_row(size[0]) * size[1]) as usize];
-            queue.write_buffer(buffer, 0, &bytes);
-            readbacks.submitted(queue.submit([])).unwrap();
+            submit_color(&device, &queue, &mut readbacks, index as u8 + 1);
         }
 
         let (start, started) = sync_channel(0);
@@ -621,7 +731,7 @@ mod tests {
             assert_eq!(frame.size, size);
             assert_eq!(
                 frame.rgb,
-                vec![index as u8 + 1; (size[0] * size[1] * 3) as usize]
+                [index as u8 + 1, 17, 33].repeat((size[0] * size[1]) as usize)
             );
         }
     }
@@ -681,21 +791,7 @@ mod tests {
             [255, 255, 255],
         ];
         for format in [TextureFormat::Bgra8Unorm, TextureFormat::Rgba8Unorm] {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
+            let texture = source(&device, [width, height], format);
             let (out, frames) = sync_channel(1);
             let mut readbacks = Readbacks::new(
                 &device,
@@ -742,9 +838,9 @@ mod tests {
                     })],
                     ..Default::default()
                 }));
-                readbacks.copy(&mut encoder, &texture).unwrap();
+                let copy = readbacks.copy(&mut encoder, &texture).unwrap();
                 readbacks
-                    .submitted(queue.submit([encoder.finish()]))
+                    .submitted(copy, queue.submit([encoder.finish()]))
                     .unwrap();
             }
             readbacks.finish().unwrap();

@@ -4,6 +4,7 @@
 //! camera-space corners and the yaw and pitch in its UVs, to draw its own cursor on the screen.
 //! Without a replacement the overlay draws natively (`screen_effects`).
 
+use super::core_uniforms::{BLOCK_OFFSETS, BLOCK_SIZES, UNIFORM_SIZE, uniforms};
 use crate::core_shader::{CoreProgram, FragmentGlue, Glue};
 use crate::hud::{Rect, TextureFlags};
 use crate::screen_effects::ScreenQuad;
@@ -54,26 +55,6 @@ fn vertices(quad: &ScreenQuad) -> [Vertex; 4] {
             .color
             .map(|c| (c.clamp(0.0, 1.0) * 255.0).floor() as u8),
     })
-}
-
-/// Each uniform block's offset in the one buffer (`core_shader::BLOCKS` order).
-const BLOCK_OFFSETS: [u64; 4] = [0, 256, 512, 768];
-const BLOCK_SIZES: [u64; 4] = [48, 64, 160, 48];
-const UNIFORM_SIZE: u64 = 1024;
-
-/// The uniforms of `render3dHud`'s pass: the hand's projection, an identity model view (the
-/// overlay's pose stack is a fresh one), no colour modulation.
-fn uniforms(globals: [u8; 48], projection: Mat4, fog_color: [f32; 4], fog: [f32; 6]) -> Vec<u8> {
-    let mut data = vec![0f32; (UNIFORM_SIZE / 4) as usize];
-    data[64..80].copy_from_slice(&projection.to_cols_array());
-    data[128..144].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
-    data[144..160].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
-    data[160..164].fill(1.0);
-    data[192..196].copy_from_slice(&fog_color);
-    data[196..202].copy_from_slice(&fog);
-    let mut bytes: Vec<u8> = bytemuck::cast_slice(&data).to_vec();
-    bytes[..48].copy_from_slice(&globals);
-    bytes
 }
 
 pub(super) struct CoreWater {
@@ -263,7 +244,8 @@ impl CoreWater {
         projection: Mat4,
         fog: ([f32; 4], [f32; 6]),
     ) {
-        let data = uniforms(globals, projection, fog.0, fog.1);
+        // The overlay starts with a fresh pose stack and no colour modulation.
+        let data = uniforms(globals, projection, Mat4::IDENTITY, [1.0; 4], fog.0, fog.1);
         queue.write_buffer(&self.uniform, 0, &data);
         queue.write_buffer(&self.vertices, 0, bytemuck::cast_slice(&vertices(quad)));
     }

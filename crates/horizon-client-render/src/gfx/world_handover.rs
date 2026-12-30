@@ -56,9 +56,7 @@ impl Renderer {
 
     /// The mesher makes the layouts the sections are uploaded in.
     fn lay_out_meshes(&self) {
-        crate::mesher::packed::pack_quads(self.packed_quads);
-        crate::mesher::narrow::narrow_quads(self.narrow_quads);
-        crate::lod::packed::far_narrow_quads(self.far_narrow_quads);
+        self.terrain_encoding.publish();
         crate::mesher::meshlet::pack_meshlets(self.mesh_terrain.is_some());
     }
 
@@ -105,10 +103,7 @@ impl Renderer {
             indices,
             index_quads,
             packed_on,
-            packed_quads,
-            narrow_quads,
-            water_records,
-            far_narrow_quads,
+            terrain_layout,
             lods,
             lod_cull_free,
             lod_cull_next,
@@ -131,10 +126,7 @@ impl Renderer {
             light_revision,
             ray_scene,
             capture_copies,
-            // The arenas' pages hold their buffers of looks: their state goes with them.
-            terrain_looks,
-            // The sections keep their copies for the scene they go with.
-            ray_looks,
+            terrain_encoding,
             look_groups,
             looks_layout,
         );

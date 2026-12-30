@@ -216,7 +216,7 @@ impl Renderer {
             return;
         };
         rt.nether = frame.nether_lighting;
-        rt.set_looks(&self.device, self.ray_looks);
+        rt.set_looks(&self.device, self.terrain_encoding.looks.rays);
         crate::spans::time("ray scene", || {
             rt.prepare(
                 &self.device,

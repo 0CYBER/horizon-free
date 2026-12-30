@@ -150,7 +150,7 @@ impl Renderer {
         self.external.is_some() && pack_draws_hidden(self.executor)
             || self.mesh_terrain.is_some()
             || self.pack_post.as_ref().is_some_and(|(_, p)| p.is_some())
-            || self.ray_looks
+            || self.ray_looks()
             || self.ray_scene.is_some()
             || (self.world_views.sections.any_view() && !self.cube.drawing())
             || self.capture_copies.is_some()

@@ -135,12 +135,13 @@ impl Renderer {
             !self.sections.is_empty() || !self.lods.is_empty() || self.lod_pending.is_some();
         self.clear_sections(self.layout);
         if attributes {
-            self.packed_quads = false;
-            packed::pack_quads(false);
-            self.narrow_quads = false;
-            narrow::narrow_quads(false);
-            self.far_narrow_quads = false;
-            crate::lod::packed::far_narrow_quads(false);
+            self.terrain_encoding = terrain_layout::TerrainLayout::select(
+                false,
+                self.visbuf.is_some(),
+                self.terrain_encoding.looks,
+                false,
+            );
+            self.terrain_encoding.publish();
         }
         self.arena.set_attributes(attributes);
         if let Some(arena) = &mut self.translucent_arena {
@@ -201,8 +202,8 @@ impl Renderer {
             .and_then(|(_, post)| post.as_ref())
             .map_or(&[], pack_post::PackPost::bound_mod_slots)
     }
-    /// Whether the running Horizon pack's terrain takes the quads' looks (`looks::wanted`).
-    fn native_looks(&self) -> bool {
+    /// Whether the running Horizon pack's terrain takes the quads' looks.
+    pub(super) fn native_looks(&self) -> bool {
         self.executor.is_some_and(|c| c.looks)
     }
     /// Whether sections carry their quads' looks: the game meshes the world again when it
@@ -210,21 +211,17 @@ impl Renderer {
     /// world (`take_world`) takes them with it, and one that doesn't starts without looks, with
     /// every section meshed again.
     pub fn terrain_looks(&self) -> bool {
-        self.terrain_looks
+        self.terrain_encoding.looks.terrain
     }
     /// Before a world frame, the arenas' looks follow the pack that runs: a pack replaced by
     /// another that takes them too (the picker drops one and loads the other in a frame) leaves
     /// them as they are.
-    pub(super) fn follow_terrain_looks(&mut self) {
-        if self.world_held {
-            return;
+    pub(super) fn follow_terrain_looks(&mut self, looks: terrain_layout::Looks) {
+        if looks.terrain != self.terrain_encoding.looks.terrain {
+            self.set_terrain_looks(looks.terrain);
         }
-        let want = self.native_looks();
-        if want != self.terrain_looks {
-            self.set_terrain_looks(want);
-        }
-        let rays = self.ray_scene.is_some() && self.executor.is_some_and(|c| c.ray_looks);
-        if rays != self.ray_looks {
+        let rays = looks.rays;
+        if rays != self.terrain_encoding.looks.rays {
             // Off: the sections' copies go now, not each with its next mesh.
             let mut dropped = 0;
             for (_, s, _) in self.sections.iter_mut().filter(|_| !rays) {
@@ -239,13 +236,12 @@ impl Renderer {
                     format!("off, {dropped} bytes of section copies dropped")
                 }
             );
-            self.ray_looks = rays;
         }
     }
     /// Whether the ray scene keeps the terrain's looks (`ray_looks`): the game meshes the world
     /// again when it changes, as for `terrain_looks`.
     pub fn ray_looks(&self) -> bool {
-        self.ray_looks
+        self.terrain_encoding.looks.rays
     }
     /// Sections uploaded from now on carry their quads' looks (`on`), or none; the arenas'
     /// pages get or lose their buffers of looks. The game meshes the world again. Where an
@@ -259,7 +255,6 @@ impl Renderer {
             "Horizon renderer: terrain quad looks {}",
             if on { "on" } else { "off" }
         );
-        self.terrain_looks = on;
         self.look_groups = (self.looks_layout.clone())
             .filter(|_| on)
             .map(|layout| looks::LookGroups::new(&self.device, layout));

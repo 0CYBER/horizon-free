@@ -18,6 +18,7 @@ horizon_client_render::gfx::Renderer::release_surface
 horizon_client_render::gfx::Renderer::render
 horizon_client_render::gfx::pack_loading::Renderer
 horizon_client_render::gfx::section_store::Renderer
+horizon_client_render::gfx::terrain_layout::Renderer
 horizon_client_render::gfx::stars::Stars::draw
 horizon_client_render::hud::HudBatch::fill
 horizon_client_render::hud::HudBatch::rect_uv

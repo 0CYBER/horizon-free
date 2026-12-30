@@ -1276,6 +1276,45 @@ fn a_traced_post_stage_is_checked_without_the_scene_and_with_it() {
     );
 }
 
+#[test]
+fn post_hit_tint_and_optional_frame_fields_do_not_expand_the_pixel_input() {
+    let report = lit("fn post(input: PostInput) -> vec4<f32> {
+            let hit = trace(view_position(input.uv, input.depth), frame.sun_direction, 16.0);
+            return hit.shaded_tint * (frame.previous_jitter.x + f32(frame.boss_battle));
+        }")
+    .unwrap();
+    let post = &report.stages[0];
+    assert!(!post.traces_lights() && !post.traces_entities() && !post.traces_looks());
+    let has = |module: &naga::Module, ty: &str, field: &str| {
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some(ty))
+            .unwrap();
+        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+            panic!("expected a struct");
+        };
+        members.iter().any(|m| m.name.as_deref() == Some(field))
+    };
+    for module in [&post.module, post.scene.as_ref().unwrap()] {
+        assert!(has(module, "RayHit", "shaded_tint"));
+        assert!(!has(module, "PostInput", "shaded_tint"));
+    }
+    let tonemap = &report.stages[1];
+    assert!(tonemap.scene.is_none());
+    for module in [&post.module, post.scene.as_ref().unwrap(), &tonemap.module] {
+        for field in [
+            "has_ray_tracing",
+            "jitter",
+            "previous_jitter",
+            "boss_battle",
+        ] {
+            assert!(has(module, "Frame", field), "{field}");
+        }
+        assert!(!has(module, "Frame", "moon_phase"));
+    }
+}
+
 /// Spec #16011 item 5: turning its rays off is the pack's choice. A bool option's `override` may
 /// guard `trace`: the stage is taken with the option off and on, without the scene and with it.
 #[test]

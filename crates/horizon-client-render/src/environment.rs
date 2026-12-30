@@ -1100,7 +1100,6 @@ impl Environment {
                 .read(&file)
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| serde_json::from_slice::<Json>(&bytes).map_err(|e| e.to_string()))
-                .map_err(|e| e.to_string())
                 .and_then(|t| Timeline::parse(&t))
             {
                 Ok(timeline) => {

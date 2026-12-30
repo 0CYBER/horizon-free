@@ -2,6 +2,7 @@
 //! and `secondaryBlockOutline` under a high contrast one): an outline its fragment shader colours
 //! or animates. Without one the outline draws natively (`vs_line` in terrain.wgsl).
 
+use super::core_uniforms::{BLOCK_OFFSETS, BLOCK_SIZES, UNIFORM_SIZE, Uniforms};
 use crate::core_shader::{CoreProgram, Glue};
 use glam::Mat4;
 
@@ -26,10 +27,6 @@ pub(crate) const GLUE: Glue = Glue {
     finish: "",
     vertex_id: "int(gl_VertexIndex)",
 };
-
-/// Each uniform block's offset in the one buffer (`core_shader::BLOCKS` order).
-const BLOCK_OFFSETS: [u64; 4] = [0, 256, 512, 768];
-const BLOCK_SIZES: [u64; 4] = [48, 64, 160, 48];
 
 pub(super) struct CoreLines {
     lines: wgpu::RenderPipeline,
@@ -76,7 +73,7 @@ impl CoreLines {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Resource pack lines uniforms"),
-            size: 1024,
+            size: UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -187,20 +184,10 @@ pub(super) fn uniforms(
     layering: f32,
     fog_color: [f32; 4],
     fog: [f32; 6],
-) -> Vec<u8> {
+) -> Uniforms {
     let projection = jitter * view.projection * pose;
     let model_view = view.view * Mat4::from_scale(glam::Vec3::splat(layering));
-    let mut data = vec![0f32; 256];
-    data[64..80].copy_from_slice(&projection.to_cols_array());
-    let transforms = 128;
-    data[transforms..transforms + 16].copy_from_slice(&model_view.to_cols_array());
-    data[transforms + 16..transforms + 32].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
-    data[transforms + 32..transforms + 36].fill(1.0);
-    data[192..196].copy_from_slice(&fog_color);
-    data[196..202].copy_from_slice(&fog);
-    let mut bytes: Vec<u8> = bytemuck::cast_slice(&data).to_vec();
-    bytes[..48].copy_from_slice(&globals);
-    bytes
+    super::core_uniforms::uniforms(globals, projection, model_view, [1.0; 4], fog_color, fog)
 }
 
 #[cfg(test)]

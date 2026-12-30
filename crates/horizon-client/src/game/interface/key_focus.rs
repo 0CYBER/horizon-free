@@ -252,23 +252,26 @@ pub(super) fn tab_step(targets: &[Target], from: Option<Rect>, forward: bool) ->
 /// What the last drawn frame's screen can focus: its enabled buttons and
 /// every target it registered (sliders, fields, rows, slots...).
 pub(super) fn drawn_targets() -> Vec<Target> {
-    let mut targets: Vec<Target> = widgets::last()
-        .iter()
-        .filter(|w| w.enabled)
-        .map(|w| Target {
-            rect: [w.x, w.y, w.w, w.h],
-            kind: Kind::Button,
-        })
-        .collect();
-    for t in widgets::last_targets() {
-        // A button can be both a labelled button and a target.
-        if let Some(same) = targets.iter_mut().find(|o| o.rect == t.rect) {
-            same.kind = t.kind;
-        } else {
-            targets.push(t);
+    widgets::with_last_focus(|labels, registered| {
+        let mut targets = Vec::with_capacity(labels.len() + registered.len());
+        for w in labels {
+            if w.enabled && w.kind == Kind::Button {
+                targets.push(Target {
+                    rect: [w.x, w.y, w.w, w.h],
+                    kind: Kind::Button,
+                });
+            }
         }
-    }
-    targets
+        for &(t, _) in registered {
+            // A registered kind takes precedence without changing the button's tab order.
+            if let Some(same) = targets.iter_mut().find(|o| o.rect == t.rect) {
+                same.kind = t.kind;
+            } else {
+                targets.push(t);
+            }
+        }
+        targets
+    })
 }
 
 /// The targets inside the GUI (`gui`: its size in GUI pixels).
@@ -350,6 +353,48 @@ mod tests {
             kind: Kind::Button,
         }
     }
+    #[test]
+    fn focus_follows_each_seats_published_frame_and_registered_kind() {
+        let previous = widgets::take();
+        let top = button(0.0, 0.0);
+        let below = button(0.0, 22.0);
+        widgets::record("Top", top.rect, true);
+        widgets::record("Below", below.rect, true);
+        widgets::record("Disabled", button(0.0, 44.0).rect, false);
+        widgets::target_as(top.rect, Kind::Row);
+        widgets::target_as(top.rect, Kind::Field);
+        widgets::end_frame(1);
+        let host = drawn_targets();
+        let first = Target {
+            kind: Kind::Field,
+            ..top
+        };
+        assert_eq!(host, [first, below]);
+
+        widgets::record("Pending", below.rect, true);
+        let saved = widgets::take();
+        widgets::record("Guest", top.rect, true);
+        widgets::end_frame(1);
+        assert_eq!(drawn_targets(), [top]);
+        let guest = widgets::take();
+        widgets::put(saved);
+        widgets::end_frame(1);
+        assert_eq!(widgets::generation(), 1);
+        assert_eq!(drawn_targets(), host);
+        widgets::end_frame(2);
+        assert_eq!(drawn_targets(), [below]);
+        widgets::record("Covered", below.rect, true);
+        widgets::cover_frame();
+        widgets::record("Popup", top.rect, true);
+        widgets::end_frame(3);
+        assert_eq!(drawn_targets(), [top]);
+        widgets::end_frame(4);
+        assert!(drawn_targets().is_empty());
+        widgets::put(guest);
+        assert_eq!(drawn_targets(), [top]);
+        widgets::put(previous);
+    }
+
     fn row(y: f32) -> Target {
         Target {
             rect: [100.0, y, 220.0, 36.0],

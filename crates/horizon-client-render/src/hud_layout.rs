@@ -1094,7 +1094,7 @@ fn blit_textured(
 }
 
 /// [`paint_translated`], reusing `scratch` for staged glyphs.
-fn paint_translated_with_scratch(
+pub(crate) fn paint_translated_with_scratch(
     batch: &mut crate::hud::HudBatch,
     atlas: &crate::hud::HudAtlas,
     draws: &[GuiDraw],

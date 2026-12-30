@@ -8,7 +8,9 @@
 //! includes itself. `#version` and `#extension` are taken out of the code and kept apart: the
 //! translation writes its own header.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::Macros;
 use crate::Pack;
@@ -94,7 +96,6 @@ pub fn preprocess(pack: &Pack, path: &str, macros: &Macros) -> Preprocessed {
         out: Preprocessed::default(),
         code: Vec::new(),
         texts: HashMap::new(),
-        file_index: HashMap::new(),
         tokens_left: MAX_TOKENS,
         stopped: false,
     };
@@ -118,16 +119,22 @@ pub fn preprocess(pack: &Pack, path: &str, macros: &Macros) -> Preprocessed {
     run.out
 }
 
+/// Only the lexical work is shared. Each inclusion starts its own comment cursor and
+/// processes directives and macro calls in the including file's current environment.
+struct Source {
+    file: u16,
+    text: String,
+    comments: Vec<(usize, String)>,
+}
+
 struct Run<'p> {
     pack: &'p Pack,
     macros: Macros,
     conditionals: Conditionals,
     out: Preprocessed,
     code: Vec<String>,
-    /// Files already read: a guarded header is included many times.
-    texts: HashMap<String, Option<String>>,
-    /// Where each of `out.files` is, so that a pack with many files isn't searched per include.
-    file_index: HashMap<String, usize>,
+    /// Keep misses too; each inclusion still diagnoses its own source location.
+    texts: HashMap<String, Option<Rc<Source>>>,
     /// What is left of [`MAX_TOKENS`].
     tokens_left: usize,
     /// A limit was passed and diagnosed: nothing more is read, so one is reported once.
@@ -139,66 +146,76 @@ impl Run<'_> {
         if self.stopped {
             return;
         }
-        let cached = self
-            .texts
-            .entry(path.to_owned())
-            .or_insert_with(|| self.pack.read_text(path));
-        let Some(text) = cached.clone() else {
+        let cached = if let Some(source) = self.texts.get(path) {
+            source
+        } else {
+            let source = if let Some(raw) = self.pack.read_text(path) {
+                let Some(file) = file_slot(self.out.files.len()) else {
+                    self.stopped = true;
+                    return self.diagnose(
+                        from,
+                        &format!("more than {} files read", usize::from(u16::MAX) + 1),
+                    );
+                };
+                self.out.files.push(path.to_owned());
+                let (text, comments) = strip_comments(&raw);
+                Some(Rc::new(Source {
+                    file,
+                    text,
+                    comments,
+                }))
+            } else {
+                None
+            };
+            self.texts.entry(path.to_owned()).or_insert(source)
+        };
+        let Some(source) = cached.clone() else {
             return self.diagnose(from, &format!("can't find `{path}`"));
         };
-        let file = match self.file_index.get(path) {
-            Some(&i) => i,
-            None => {
-                self.out.files.push(path.to_owned());
-                self.file_index
-                    .insert(path.to_owned(), self.out.files.len() - 1);
-                self.out.files.len() - 1
-            }
-        };
-        let Some(file) = file_slot(file) else {
-            self.out.files.pop();
-            self.file_index.remove(path);
-            self.stopped = true;
-            return self.diagnose(
-                from,
-                &format!("more than {} files read", usize::from(u16::MAX) + 1),
-            );
-        };
-        let (text, comments) = strip_comments(&text);
-        let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
-        let mut comments = comments.into_iter().peekable();
+        let file = source.file;
+        let mut lines = source
+            .text
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r'))
+            .peekable();
+        let mut comments = source.comments.iter().peekable();
         let mut n = 0;
-        while n < lines.len() && !self.stopped {
+        while !self.stopped
+            && let Some(start) = lines.next()
+        {
             let first = n;
-            let mut line = lines[n].to_owned();
-            while line.ends_with('\\') && n + 1 < lines.len() {
-                line.pop();
-                n += 1;
-                line.push_str(lines[n]);
-            }
+            let mut line = Cow::Borrowed(start);
             n += 1;
+            while line.ends_with('\\')
+                && let Some(next) = lines.next()
+            {
+                line.to_mut().pop();
+                line.to_mut().push_str(next);
+                n += 1;
+            }
             // A macro call's arguments may span lines: they join the line the call starts on.
             if !line.trim_start().starts_with('#') && self.conditionals.active() {
                 let probe_origin = Origin {
                     file,
                     line: first as u32 + 1,
                 };
-                while n < lines.len()
-                    && n - first < MAX_CALL_LINES
-                    && !lines[n].trim_start().starts_with('#')
+                while n - first < MAX_CALL_LINES
+                    && lines
+                        .peek()
+                        .is_some_and(|l| !l.trim_start().starts_with('#'))
                 {
                     // The probe expands the line so far: it spends the stage budget too.
                     let allowed = self.tokens_left.min(MAX_LINE_TOKENS);
                     let budget = Budget::new(allowed);
-                    let unfinished = self.macros.unfinished_call(&line, &lines[n..], &budget);
+                    let unfinished = self.macros.unfinished_call(&line, lines.clone(), &budget);
                     if self.charge(&budget, allowed, probe_origin) {
                         return;
                     }
                     if !unfinished {
                         break;
                     }
-                    line.push(' ');
-                    line.push_str(lines[n]);
+                    line.to_mut().push(' ');
+                    line.to_mut().push_str(lines.next().unwrap());
                     n += 1;
                 }
             }
@@ -218,7 +235,7 @@ impl Run<'_> {
             }
             while let Some((_, comment)) = comments.next_if(|(at, _)| *at < n) {
                 if self.conditionals.active() {
-                    self.out.comments.push((origin, comment));
+                    self.out.comments.push((origin, comment.clone()));
                 }
             }
         }
@@ -474,6 +491,40 @@ mod tests {
             ]
         );
         assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    }
+
+    #[test]
+    fn repeated_header_uses_each_inclusions_macros_and_live_comments() {
+        let p = run(&[
+            (
+                "program/final.fsh",
+                "#define MODE 1\n#include \"/mode\"\n#undef MODE\n#define MODE 2\n#include \"/mode\"",
+            ),
+            (
+                "mode",
+                "#if MODE == 1\n/*first*/\n#else\n/*second*/\n#error second\n#endif\nint x = MODE;",
+            ),
+        ]);
+        assert_eq!(
+            code_lines(&p),
+            [
+                ("int x = 1;", "mode:7".into()),
+                ("int x = 2;", "mode:7".into())
+            ]
+        );
+        let at = |line| Origin { file: 1, line };
+        assert_eq!(
+            p.comments,
+            [(at(2), "first".into()), (at(4), "second".into())]
+        );
+        assert_eq!(
+            p.diagnostics,
+            [Diagnostic {
+                origin: at(5),
+                message: "#error second".into()
+            }]
+        );
+        assert!(p.warnings.is_empty());
     }
 
     /// 8 includes per level for 8 levels would be 8^8 = 16.8 million lines; it stops at the limit.

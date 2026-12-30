@@ -1641,6 +1641,8 @@ struct Game<'a> {
     hud_draws: Vec<hud_layout::GuiDraw>,
     /// Reusable per-frame glyph scratch buffer shared across HUD text draws.
     hud_glyph_scratch: HudGlyphScratch,
+    /// Slot decorations also render outside the main HUD pass and from mod draw callbacks.
+    item_decoration_scratch: RefCell<hud_overlays::ItemDecorationScratch>,
     /// What ends the game with an error; kept as it is, so main can tell a debug crash.
     error: Option<held_error::HeldError>,
     message: Option<(String, Instant)>,
@@ -13104,6 +13106,7 @@ impl<'a> Game<'a> {
             hotbar_items: Default::default(),
             hud_draws: Vec::new(),
             hud_glyph_scratch: HudGlyphScratch::new(),
+            item_decoration_scratch: RefCell::default(),
             started: now,
             spectator_gui: Default::default(),
             previous: now,

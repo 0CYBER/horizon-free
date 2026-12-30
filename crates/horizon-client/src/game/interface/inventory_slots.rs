@@ -180,8 +180,12 @@ impl Game<'_> {
             bar,
             cooldown: self.cooldowns.percent(&cooldown, partial),
         };
-        let draws = hud_overlays::item_decorations(0, 0, &decorations, &self.gui.atlas.font);
-        hud_layout::paint_translated(batch, &self.gui.atlas, &draws, [x, y]);
+        self.item_decoration_scratch.borrow_mut().paint(
+            batch,
+            &self.gui.atlas,
+            [x, y],
+            decorations,
+        );
     }
     /// The open container screen's player-inventory origin (`getXOrigin`/
     /// `getYOrigin`): the build's, or the frame's own arithmetic with no

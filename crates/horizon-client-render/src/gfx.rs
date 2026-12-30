@@ -376,6 +376,7 @@ mod section_fade;
 mod section_store;
 #[cfg(test)]
 mod sprite_arrays_tests;
+mod terrain_layout;
 mod terrain_model;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_gpu;
@@ -862,6 +863,7 @@ pub(crate) mod core_lines;
 pub(crate) mod core_models;
 pub(crate) mod core_sky;
 pub(crate) mod core_text;
+mod core_uniforms;
 pub(crate) mod core_water;
 mod cull;
 mod display_watch;
@@ -2312,27 +2314,10 @@ pub struct Renderer {
     translucent: wgpu::RenderPipeline,
     /// Flat section draws (`flat`), where multi-draw is emulated.
     flat: Option<flat::Flat>,
-    /// Sections upload their solid quads in the compact layout (`mesher::packed`): the solid
-    /// passes read the arena themselves (`flat`) and no shader pack reads it as vertices.
-    packed_quads: bool,
-    /// Their records use the 12-byte form where it fits (`mesher::narrow`), including
-    /// the looks of a Horizon pack that reads them.
-    narrow_quads: bool,
+    /// Record formats and looks shared by resident geometry and the mesher.
+    terrain_encoding: terrain_layout::TerrainLayout,
     /// Whether the last world frame had a pack to lay sections out for.
     pack_laid_out: bool,
-    /// Translucent quads upload as records (`mesher::fluid_records`).
-    water_records: bool,
-    /// Far tiles' records are the 12-byte ones (`lod::packed::narrow`): no looks and no
-    /// visibility buffer (safe with flat shader packs, which decode `FAR_NARROW_BASE` and
-    /// never populate far `solid_sources`).
-    far_narrow_quads: bool,
-    /// The running 0.2 pack's terrain pipelines take the quads' looks (`looks::wanted`):
-    /// sections upload them (`follow_terrain_looks`).
-    terrain_looks: bool,
-    /// The running pack's rays read the terrain's looks (`NativePack::traces_looks`): sections
-    /// uploaded keep a copy of theirs for the ray scene (`SectionGpu::ray_looks`). Follows the
-    /// pack as `terrain_looks` does.
-    ray_looks: bool,
     /// Their groups, while they are on, and the layout the pack's terrain pipelines read them
     /// with (`looks`), made for the first pack that takes them.
     look_groups: Option<looks::LookGroups>,
@@ -6184,13 +6169,12 @@ impl Renderer {
             solid_cutout,
             translucent,
             flat_on: flat.is_some(),
-            packed_quads,
-            narrow_quads,
+            terrain_encoding: terrain_layout::TerrainLayout::initial(
+                packed_quads,
+                narrow_quads,
+                far_narrow_quads,
+            ),
             pack_laid_out: false,
-            water_records: false,
-            far_narrow_quads,
-            terrain_looks: false,
-            ray_looks: false,
             look_groups: None,
             world_held: false,
             packed_on,
@@ -9079,7 +9063,10 @@ impl Renderer {
             && shadow_view.is_none()
             && mirror_plane.is_none()
             && !displaced
-            && !gpu_culling::looks_lose_base_vertex(&self.info, self.terrain_looks);
+            && !gpu_culling::looks_lose_base_vertex(
+                &self.info,
+                self.terrain_encoding.looks.terrain,
+            );
         self.gpu_baseline =
             eligible && self.gpu_culling.is_none() && self.gpu_culling_offer.reason().is_none();
         let mut gpu_frame = eligible && self.gpu_culling.is_some();
@@ -9501,7 +9488,7 @@ impl Renderer {
                 msaa_on,
                 title: frame.title,
                 pack_terrain,
-                terrain_looks: self.terrain_looks,
+                terrain_looks: self.terrain_encoding.looks.terrain,
                 has_external: self.external.is_some(),
                 external_caps: self.executor,
                 has_mirror_plane: mirror_plane.is_some(),
@@ -10206,54 +10193,49 @@ impl Renderer {
                 self.uploads.buffer(&mut encoder, core.uniform(), 0, &data);
             }
         }
-        // A pack's core/sky and core/stars: the disc with the sky colour, the stars with their
-        // brightness, both turned with the camera only (SkyRenderer's model view).
+        let pack_draws_sky = pack_post
+            && self
+                .pack_post
+                .as_ref()
+                .and_then(|p| p.1.as_ref())
+                .is_some_and(|p| p.has_sky());
+        let pack_sky_visibility = self.pack_sky_visibility(pack_post);
+        let visible_stars = frame.stars.filter(|&(_, brightness)| {
+            !frame.title
+                && brightness > 0.0
+                && !pack_draws_sky
+                && !self.executor.is_some_and(|c| c.hides_stars)
+                && pack_sky_visibility.stars
+        });
         if let Some(core) = &self.core_sky
             && !frame.title
+            && sky_visible
+            && (frame.skybox || frame.end_sky)
+            && !pack_draws_sky
         {
-            let (block, fog) = (pack.globals, pack.fog);
             let view = views.primary();
-            // Far enough for the disc's rim, 512 out: the sky draws without a depth test.
-            let fov = (2.0 * view.tan_half_fov.atan()).to_degrees();
-            let projection = jitter * world_projection(fov, view.aspect, 2048.0) * pose;
-            let [r, g, b, ..] = frame.sky.sky_color;
-            let sky =
-                core_sky::uniforms(block, projection, view.view, [r, g, b, 1.0], fog_color, fog);
-            let stars = frame.stars.map(|(rotation, brightness)| {
-                let b = brightness.clamp(0.0, 1.0);
-                core_sky::uniforms(
-                    block,
-                    projection,
-                    view.view * rotation,
-                    [b; 4],
-                    fog_color,
-                    fog,
-                )
-            });
-            let sunrise_color = frame.sky.sunrise_color;
-            let sunrise = (core.draws_sunrise()
-                && sunrise_color[3] > 0.001
-                && !frame.celestial_visibility.hide_sunrise)
-                .then(|| {
-                    core_sky::uniforms(
-                        block,
-                        projection,
-                        core_sky::sunrise_model_view(
-                            view.view,
-                            frame.sky.sun_angle,
-                            sunrise_color[3],
-                        ),
-                        sunrise_color,
-                        fog_color,
-                        fog,
-                    )
-                });
+            let mut projection = None;
             core.prepare(
-                &mut self.uploads,
-                &mut encoder,
-                &sky,
-                stars.as_deref(),
-                sunrise.as_deref(),
+                frame,
+                pack_sky_visibility,
+                visible_stars,
+                view.view,
+                |buffer, model, color| {
+                    // Far enough for the disc's rim, 512 out: the sky draws without a depth test.
+                    let projection = *projection.get_or_insert_with(|| {
+                        let fov = (2.0 * view.tan_half_fov.atan()).to_degrees();
+                        jitter * world_projection(fov, view.aspect, 2048.0) * pose
+                    });
+                    let data = core_uniforms::uniforms(
+                        pack.globals,
+                        projection,
+                        model,
+                        color,
+                        fog_color,
+                        pack.fog,
+                    );
+                    self.uploads.buffer(&mut encoder, buffer, 0, &data);
+                },
             );
         }
         let skin = frame.skin.filter(|skin| match &mut self.entity_skin {
@@ -11517,13 +11499,6 @@ impl Renderer {
         );
         // The shadow camera's lists, drawn by the pack's shadow programs.
         let pack_draws_shadow = shadow_view.is_some() && matching_layout;
-        let pack_draws_sky = pack_post
-            && self
-                .pack_post
-                .as_ref()
-                .and_then(|p| p.1.as_ref())
-                .is_some_and(|p| p.has_sky());
-        let pack_sky_visibility = self.pack_sky_visibility(pack_post);
         let pack_draws_celestial = pack_post
             && self
                 .pack_post
@@ -12071,14 +12046,7 @@ impl Renderer {
                     }
                     pass.set_bind_group(0, &self.group, &[]);
                 }
-                let own_stars = self.executor.is_some_and(|c| c.hides_stars);
-                if !frame.title
-                    && let Some((rotation, brightness)) = frame.stars
-                    && brightness > 0.0
-                    && !pack_draws_sky
-                    && !own_stars
-                    && pack_sky_visibility.stars
-                {
+                if let Some((rotation, brightness)) = visible_stars {
                     let core = self.core_sky.as_ref().filter(|c| c.draws_stars());
                     if self.stars.draw_stage(
                         &self.device,
@@ -14129,19 +14097,7 @@ impl Renderer {
                 .take_if(|request| !frame.gui_only || request.size.is_none())
                 .and_then(|request| self.take_readback(request, &mut encoder, shown_texture))
         });
-        let exporting = self
-            .frame_export
-            .as_ref()
-            .is_some_and(frame_export::Readbacks::armed);
-        let mut export_result = Ok(());
-        if exporting {
-            let source = self.sdr_capture_source(&mut encoder, shown_texture, false);
-            export_result = self
-                .frame_export
-                .as_mut()
-                .unwrap()
-                .copy(&mut encoder, &source);
-        }
+        let export = self.encode_export(&mut encoder, shown_texture);
         if let Some(image) = surface_frame
             .as_ref()
             .map(|f| &f.texture)
@@ -14185,6 +14141,7 @@ impl Renderer {
         if let Some(backstop) = backstop {
             let (memory, validation) = backstop.errors();
             if frame_targets::frame_lost(memory, validation) {
+                self.discard_export(export);
                 return self.abandon_frame(frame_targets::Abandoned {
                     encoder: None,
                     copies,
@@ -14214,7 +14171,7 @@ impl Renderer {
         }
         // What an external upscaler runs ahead of the encoder's rest.
         let mut head = self.world_post.take_head();
-        let (encoder, surface_frame, after) = if !exporting
+        let (encoder, surface_frame, after) = if export.is_none()
             && readback.is_none()
             && !self.cube.has_drawn()
             && frame.pack.frame_timing.is_none()
@@ -14283,6 +14240,7 @@ impl Renderer {
         if let Some(finishing) = finishing {
             let (memory, validation) = finishing.errors();
             if frame_targets::frame_lost(memory, validation) {
+                self.discard_export(export);
                 // The belt's chunks closed on the dropped commands are freed, not recalled.
                 // Readbacks taken for the submit thread start all the same, as there: one
                 // never started would hold its slot for good.
@@ -14307,13 +14265,14 @@ impl Renderer {
             self.queue
                 .submit(copies.into_iter().chain(head).chain([commands]))
         });
-        if exporting && export_result.is_ok() {
-            export_result = self
+        let export_result = export.transpose().and_then(|copy| match copy {
+            Some(copy) => self
                 .frame_export
-                .as_mut()
+                .as_ref()
                 .unwrap()
-                .submitted(submission.clone());
-        }
+                .submitted(copy, submission.clone()),
+            None => Ok(()),
+        });
         if let Some(read) = after.or_else(|| self.after_submit()) {
             read();
         }
@@ -14332,7 +14291,7 @@ impl Renderer {
             if let Some(read) = read {
                 read();
             }
-            if exporting && copied_depth {
+            if self.frame_export.is_some() && copied_depth {
                 post.await_export_center_depth();
             }
         }

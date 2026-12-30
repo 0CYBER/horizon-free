@@ -120,9 +120,7 @@ impl WorldPrimitives {
     ) {
         let data =
             super::core_lines::uniforms(pack.globals, view, pose, jitter, 1.0, fog_color, pack.fog);
-        if let Ok(bytes) = <[u8; 1024]>::try_from(data.as_slice()) {
-            self.pipelines.set_core_uniforms(bytes);
-        }
+        self.pipelines.set_core_uniforms(data);
     }
     /// Pipelines drawing into `color_format` over a reversed Depth32Float depth, decoding their
     /// colours where the frame holds linear light (`linear`).

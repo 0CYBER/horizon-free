@@ -77,7 +77,7 @@ pub(super) fn visible_bodies(
     )
 }
 
-fn sunrise_visible(frame: &Frame<'_>, visibility: SkyVisibility) -> bool {
+pub(super) fn sunrise_visible(frame: &Frame<'_>, visibility: SkyVisibility) -> bool {
     frame.sky.sunrise_color[3] > 0.001 && visibility.sky && !frame.celestial_visibility.hide_sunrise
 }
 

@@ -1,6 +1,7 @@
 //! Resource-pack programs for the overworld's sky disc, stars and sunrise/sunset fan.
 //! Without a replacement, the respective part draws natively.
 
+use super::core_uniforms::{BLOCK_OFFSETS, BLOCK_SIZES, UNIFORM_SIZE};
 use crate::core_shader::{CoreProgram, Glue};
 use glam::Mat4;
 use horizon_core::geometry::trig::Mth;
@@ -57,7 +58,7 @@ fn sunrise_fan() -> ([SunriseVertex; 18], [u16; 48]) {
 }
 
 /// `SkyRenderer.renderSunriseAndSunset`: rotate towards the sun and scale the local Z by alpha.
-pub(super) fn sunrise_model_view(view: Mat4, sun_angle: f32, alpha: f32) -> Mat4 {
+fn sunrise_model_view(view: Mat4, sun_angle: f32, alpha: f32) -> Mat4 {
     let flip = if sun_angle.to_radians().msin() < 0.0 {
         180.0_f32
     } else {
@@ -67,10 +68,6 @@ pub(super) fn sunrise_model_view(view: Mat4, sun_angle: f32, alpha: f32) -> Mat4
         * Mat4::from_rotation_z((flip + 90.0).to_radians())
         * Mat4::from_scale(glam::Vec3::new(1.0, 1.0, alpha))
 }
-
-/// Each uniform block's offset in the one buffer (`core_shader::BLOCKS` order).
-const BLOCK_OFFSETS: [u64; 4] = [0, 256, 512, 768];
-const BLOCK_SIZES: [u64; 4] = [48, 64, 160, 48];
 
 /// `SkyRenderer.buildSkyDisc(16)`: a fan around the point 16 above the camera, out to 512 every
 /// 45 degrees, as a triangle list.
@@ -139,7 +136,7 @@ impl Part {
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(name),
-            size: 1024,
+            size: UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -350,20 +347,33 @@ impl CoreSky {
     /// Upload the active parts' separate `DynamicTransforms` blocks.
     pub(super) fn prepare(
         &self,
-        uploads: &mut super::upload::Uploads,
-        encoder: &mut wgpu::CommandEncoder,
-        sky: &[u8],
-        stars: Option<&[u8]>,
-        sunrise: Option<&[u8]>,
+        frame: &super::Frame<'_>,
+        visibility: horizon_shaders::SkyVisibility,
+        stars: Option<(Mat4, f32)>,
+        view: Mat4,
+        mut upload: impl FnMut(&wgpu::Buffer, Mat4, [f32; 4]),
     ) {
-        if let Some(disc) = &self.disc {
-            uploads.buffer(encoder, &disc.uniform, 0, sky);
+        if let Some(disc) = &self.disc
+            && frame.skybox
+            && visibility.sky
+        {
+            let [r, g, b, ..] = frame.sky.sky_color;
+            upload(&disc.uniform, view, [r, g, b, 1.0]);
         }
-        if let (Some(part), Some(data)) = (&self.stars, stars) {
-            uploads.buffer(encoder, &part.uniform, 0, data);
+        if let (Some(part), Some((rotation, brightness))) = (&self.stars, stars) {
+            upload(
+                &part.uniform,
+                view * rotation,
+                [brightness.clamp(0.0, 1.0); 4],
+            );
         }
-        if let (Some(part), Some(data)) = (&self.sunrise, sunrise) {
-            uploads.buffer(encoder, &part.uniform, 0, data);
+        if let Some(part) = &self.sunrise
+            && frame.skybox
+            && super::pack_visibility::sunrise_visible(frame, visibility)
+        {
+            let color = frame.sky.sunrise_color;
+            let model = sunrise_model_view(view, frame.sky.sun_angle, color[3]);
+            upload(&part.uniform, model, color);
         }
     }
 
@@ -394,34 +404,9 @@ impl CoreSky {
     }
 }
 
-/// The std140 blocks for one sky draw: `Globals`, `Projection` (`projection`, far enough for the
-/// disc's 512-block rim), `DynamicTransforms` (`model_view`: the camera's rotation, times the
-/// stars' rotation for them; `color`: the sky colour, or the star brightness in every channel)
-/// and `Fog` (`fog_color`, `fog`: environmental start and end, render distance start and end,
-/// sky end, clouds end).
-pub(super) fn uniforms(
-    globals: [u8; 48],
-    projection: Mat4,
-    model_view: Mat4,
-    color: [f32; 4],
-    fog_color: [f32; 4],
-    fog: [f32; 6],
-) -> Vec<u8> {
-    let mut data = vec![0f32; 256];
-    data[64..80].copy_from_slice(&projection.to_cols_array());
-    let transforms = 128;
-    data[transforms..transforms + 16].copy_from_slice(&model_view.to_cols_array());
-    data[transforms + 16..transforms + 32].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
-    data[transforms + 32..transforms + 36].copy_from_slice(&color);
-    data[192..196].copy_from_slice(&fog_color);
-    data[196..202].copy_from_slice(&fog);
-    let mut bytes: Vec<u8> = bytemuck::cast_slice(&data).to_vec();
-    bytes[..48].copy_from_slice(&globals);
-    bytes
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::core_uniforms::uniforms;
     use super::*;
 
     /// `buildSkyDisc(16)`: eight triangles from the point above the camera to the rim, which

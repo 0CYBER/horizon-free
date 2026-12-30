@@ -265,7 +265,12 @@ impl Macros {
     /// Whether upcoming source lines continue a call, including one whose expanded name
     /// ends `text` and whose opening parenthesis is on the next nonempty line.
     /// Its expansion is charged to `budget`, which the caller checks (`false` once over).
-    pub(crate) fn unfinished_call(&self, text: &str, upcoming: &[&str], budget: &Budget) -> bool {
+    pub(crate) fn unfinished_call<'a>(
+        &self,
+        text: &str,
+        upcoming: impl Iterator<Item = &'a str>,
+        budget: &Budget,
+    ) -> bool {
         let Some(start) = expansion_tokens_within(text, budget) else {
             return false;
         };
@@ -279,8 +284,7 @@ impl Macros {
                     m.params.is_some() && !t.hidden.contains(&name.as_str())
                 })
             }) && upcoming
-                .iter()
-                .map(|line| line.trim_start())
+                .map(str::trim_start)
                 .find(|line| !line.is_empty())
                 .is_some_and(|line| line.starts_with('(')))
     }
