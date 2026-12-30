@@ -953,17 +953,10 @@ impl Hub {
             g.send(&C::ContainerClose(play::ContainerClose {
                 container: menu.window,
             }));
-            if menu.slots == Slots::Native {
-                g.native_menu.clear();
-                g.native_menu_counts.clear();
-                Some((g.uuid, menu.window))
-            } else {
-                None
-            }
+            (menu.slots == Slots::Native).then(|| NativeMenuEvent::closed(g, menu.window))
         });
-        if let Some((uuid, window)) = closed {
-            self.native_menu_events
-                .push(NativeMenuEvent::Closed { uuid, window });
+        if let Some(event) = closed {
+            self.native_menu_events.push(event);
         }
     }
 
@@ -985,18 +978,11 @@ impl Hub {
                     return None;
                 }
                 let native = g.menu.take().is_some_and(|m| m.slots == Slots::Native);
-                if native {
-                    g.native_menu.clear();
-                    g.native_menu_counts.clear();
-                    Some(g.uuid)
-                } else {
-                    None
-                }
+                native.then(|| NativeMenuEvent::closed(g, window))
             })
             .flatten();
-        if let Some(uuid) = closed {
-            self.native_menu_events
-                .push(NativeMenuEvent::Closed { uuid, window });
+        if let Some(event) = closed {
+            self.native_menu_events.push(event);
         }
     }
 

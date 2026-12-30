@@ -253,6 +253,17 @@ another window, a closed menu or a player who left), and a write to `ItemPlace::
 transaction is sent with the next tick's container sync, one `ContainerSetSlot` per changed slot, as vanilla's
 `broadcastChanges` sends a menu a mod changed. Nothing reopens and the cursor stays where it is.
 
+A trade preview can record its final offer in `menu_closed`, including changes
+made in the same tick as the close. Read `host.closed_menu_contents(event.uuid, event.window)`
+from the callback. The snapshot holds the native menu's own slots in order, including empty
+slots. It excludes the player inventory, cursor and display-only counts. Backed slots show their
+last mirrored stacks. The read transfers nothing. Settle trades separately in a transaction.
+
+The same read outside the callback, or for a different player or window, returns `None`.
+The closed window stays distinct even if the player has left or a new menu has reused
+its number. During the callback, neither menu lookup lends a replacement with the
+same number. `host.menu_set_items` and `host.close_menu` leave that replacement alone.
+
 `host.open_hopper_menu(uuid, title, items, replace)` opens the same kind of menu with a hopper's five slots
 (`minecraft:hopper`), and `host.open_dispenser_menu(uuid, title, items, replace)` one with the nine slots of a
 dispenser or dropper (`minecraft:generic_3x3`). Items are by slot, padded with empty ones and cut at the menu's size;

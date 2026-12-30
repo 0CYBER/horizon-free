@@ -516,12 +516,15 @@ fn a_menu_opened_in_place_sends_no_close_returns_the_cursor_and_ignores_the_old_
             vec![stone]
         );
         assert_eq!(g.menu.as_ref().map(|m| (m.window, m.size)), Some((2, 18)));
-        assert_eq!(
-            game.lan.as_ref().unwrap().hub.native_menu_events,
-            vec![NativeMenuEvent::Closed {
-                uuid: 123,
-                window: 1
-            }],
+        assert!(
+            matches!(
+                game.lan.as_ref().unwrap().hub.native_menu_events.as_slice(),
+                [NativeMenuEvent::Closed {
+                    uuid: 123,
+                    window: 1,
+                    ..
+                }]
+            ),
             "the old menu closed on the server"
         );
 
@@ -992,12 +995,15 @@ fn a_mod_menu_opened_in_place_sends_no_close_and_still_closes_the_old_menu() {
             vec![stone]
         );
         assert_eq!(g.menu.as_ref().map(|m| (m.window, m.size)), Some((2, 9)));
-        assert_eq!(
-            game.lan.as_ref().unwrap().hub.native_menu_events,
-            vec![NativeMenuEvent::Closed {
-                uuid: 123,
-                window: 1
-            }],
+        assert!(
+            matches!(
+                game.lan.as_ref().unwrap().hub.native_menu_events.as_slice(),
+                [NativeMenuEvent::Closed {
+                    uuid: 123,
+                    window: 1,
+                    ..
+                }]
+            ),
             "the old menu closed on the server"
         );
 
@@ -1158,5 +1164,84 @@ fn a_block_menu_opened_in_the_guests_turn_shows_their_own_items() {
             Some(4),
             "the host has theirs back"
         );
+    });
+}
+
+/// A close can arrive after another menu has reused the same window number. The
+/// old contents are observable, but neither old slots nor the number can edit the new menu.
+#[test]
+#[ignore = "daily"]
+fn a_close_reads_its_own_final_slots_after_the_window_number_wraps() {
+    use mod_api::{Hooks, MenuClosedEvent, MenuItemsRefusal, ModEntry};
+    use std::sync::Mutex;
+
+    type Counts = Vec<Option<u32>>;
+    struct Watch(Arc<Mutex<Vec<Counts>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Watch {
+        fn menu_closed(&self, host: &mut dyn ServerHost, event: &mut MenuClosedEvent) {
+            let (uuid, window) = (event.uuid, event.window);
+            assert!(host.closed_menu_contents(uuid + 1, window).is_none());
+            assert!(host.closed_menu_contents(uuid, window + 1).is_none());
+            assert!(host.menu(uuid, window).is_none());
+            let live = host.player(uuid).and_then(|p| p.container_menu(host));
+            assert_ne!(live.and_then(|m| m.container_id(host)), Some(window));
+            host.close_menu(uuid);
+            assert_eq!(
+                host.menu_set_items(uuid, window, Vec::new()),
+                Err(MenuItemsRefusal::NotOpen)
+            );
+            let items = host.closed_menu_contents(uuid, window).unwrap();
+            assert_eq!(host.closed_menu_contents(uuid, window).unwrap(), items);
+            let counts = items
+                .iter()
+                .map(|s| s.as_ref().map(|stack| stack.count()))
+                .collect();
+            self.0.lock().unwrap().push(counts);
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let watch = ModEntry::new("trade", Box::new(Watch(seen.clone())));
+    mod_platform::testing::with_mods(vec![watch].into(), || {
+        with_game(|game| {
+            let _rx = watched_guest(game);
+            let first = open(game, 1, "trade", MenuReplace::CloseFirst);
+            let old = game.menu(123, first).unwrap();
+            let stone = |n| ItemStack::new("minecraft:stone", n);
+            game.menu_set_items(123, first, vec![None, Some(stone(3)), Some(stone(9999))])
+                .unwrap();
+            assert!(game.closed_menu_contents(123, first).is_none());
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.container_closed(1, first);
+            // ServerPlayer.nextContainerCounter wraps after window 100.
+            hub.update_guest(1, |g| g.next_window = 100).unwrap();
+            let next = open(game, 1, "next", MenuReplace::CloseFirst);
+            assert_eq!(next, first);
+            game.menu_set_items(123, next, vec![None, Some(stone(7))])
+                .unwrap();
+
+            let slot = ItemPlace::MenuSlot { menu: old, slot: 1 };
+            let resource = ItemResource::of(&stone(1).try_into_api().unwrap());
+            let host: &mut dyn ServerHost = game;
+            let taken =
+                host.transaction(|host, tx| Ok::<_, ()>(slot.extract(host, tx, &resource, 64)));
+            assert_eq!(taken, Ok(0));
+            game.run_native_menu_events();
+            assert!(game.closed_menu_contents(123, first).is_none());
+            assert_eq!(game.menu_slot(old, 1), None);
+            let current = game.menu(123, next).unwrap();
+            assert_eq!(game.menu_slot(current, 1), Some(Some(stone(7))));
+            game.close_menu(123);
+            game.run_native_menu_events();
+            assert!(game.closed_menu_contents(123, next).is_none());
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [
+                    vec![None, Some(3), Some(64), None, None, None, None, None, None],
+                    vec![None, Some(7), None, None, None, None, None, None, None],
+                ]
+            );
+        });
     });
 }

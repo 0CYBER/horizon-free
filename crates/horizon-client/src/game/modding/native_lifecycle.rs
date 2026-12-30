@@ -99,6 +99,8 @@ pub(super) struct NativeLifecycle {
     pub(in crate::game) canceled_player_ticks: Vec<u32>,
     /// Restrict shared camera and menu passes to the player inside its tick hooks.
     pub(in crate::game) ticking_player: Option<u32>,
+    /// Available only to the current `menu_closed` dispatch.
+    pub(super) closing_menu: Option<super::native_menus::ClosingMenu>,
 }
 
 impl NativeLifecycle {

@@ -1,0 +1,2 @@
+ids = ["method:prelude::MenusServerHost::closed_menu_contents"]
+why = "A trade preview can read the native menu's final contents during menu_closed, including same-tick edits and closures when a player disconnects (#21861)."

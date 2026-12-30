@@ -14,6 +14,13 @@ use horizon_client::{
 use mod_api::__private::game::*;
 use mod_api::{MenuRef, MenuReplace};
 
+/// Final contents of a native menu during its close callback. No live slot handles.
+pub(super) struct ClosingMenu {
+    uuid: u128,
+    window: i32,
+    items: Vec<Option<ItemStack>>,
+}
+
 /// The inventory slot (0..9 the hotbar, 9..36 the rest) a click on `slot`
 /// of a native menu of `size` slots landed on, when it is the player's
 /// inventory below the menu (`ChestMenu`: the menu's slots, then the
@@ -291,6 +298,20 @@ impl Game<'_> {
             window
         }))
     }
+    pub(super) fn closing_slots(&self, uuid: u128, window: i32) -> Option<&[Option<ItemStack>]> {
+        let closed = self.native_lifecycle.closing_menu.as_ref()?;
+        (closed.uuid == uuid && closed.window == window).then_some(&closed.items)
+    }
+
+    /// Read the final contents of this callback's menu, even if the player has left.
+    pub(super) fn closed_menu_contents(
+        &self,
+        uuid: u128,
+        window: i32,
+    ) -> Option<Vec<Option<ItemStack>>> {
+        Some(self.closing_slots(uuid, window)?.to_vec())
+    }
+
     /// The native menu the player has open as window `window`, for its slots;
     /// None for another window, a menu the game opened, or a player not here.
     pub(super) fn menu(&self, uuid: u128, window: i32) -> Option<MenuRef> {
@@ -319,6 +340,9 @@ impl Game<'_> {
         if self.remote.is_some() {
             return Err(MenuItemsRefusal::Client);
         }
+        if self.closing_slots(uuid, window).is_some() {
+            return Err(MenuItemsRefusal::NotOpen);
+        }
         let conn = self.native_conn(uuid).ok_or(MenuItemsRefusal::NoPlayer)?;
         let mut icons = self.menu_icons(items);
         let host = self.lan.as_mut().ok_or(MenuItemsRefusal::NoPlayer)?;
@@ -336,12 +360,12 @@ impl Game<'_> {
     /// Closes the player's native menu (a `native_menu_closed` follows).
     pub(super) fn close_menu(&mut self, uuid: u128) {
         if let Some(conn) = self.native_conn(uuid)
-            && let Some(host) = self.lan.as_mut()
-            && host
-                .hub
-                .guest(conn)
-                .and_then(|g| g.menu.as_ref())
-                .is_some_and(|m| m.slots == horizon_client::lan::menu::Slots::Native)
+            && let Some(menu) = self
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(conn)?.menu.as_ref())
+            && menu.slots == horizon_client::lan::menu::Slots::Native
+            && self.closing_slots(uuid, menu.window).is_none()
         {
             self.guest_close_menus_and_tell(conn);
         }
@@ -513,9 +537,32 @@ impl Game<'_> {
                         self.native_menu_clicked(uuid, window, slot, button, mode);
                     }
                 }
-                NativeMenuEvent::Closed { uuid, window } => {
-                    self.menu_places_closed(uuid, window);
-                    self.native_menu_closed(uuid, window);
+                NativeMenuEvent::Closed {
+                    uuid,
+                    window,
+                    items,
+                } => {
+                    // A new menu with the same number owns its own backing.
+                    let reused = host
+                        .hub
+                        .packet_recipient(uuid)
+                        .and_then(|guest| guest.menu.as_ref())
+                        .is_some_and(|live| live.window == window);
+                    if !reused {
+                        self.menu_places_closed(uuid, window);
+                    }
+                    let previous = self.native_lifecycle.closing_menu.replace(ClosingMenu {
+                        uuid,
+                        window,
+                        items,
+                    });
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        self.native_menu_closed(uuid, window);
+                    }));
+                    self.native_lifecycle.closing_menu = previous;
+                    if let Err(panic) = result {
+                        std::panic::resume_unwind(panic);
+                    }
                 }
                 // A write to a backed menu's storage (arismoko/horizon#3385): its slots looked at again.
                 NativeMenuEvent::PlacesChanged { uuid, window } => {

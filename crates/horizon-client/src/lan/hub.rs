@@ -4086,16 +4086,14 @@ impl Hub {
         self.lan.shared.roster_set_debug_subscriptions(g.conn, &[]);
         self.lan.shared.terrain.remove_player(g.conn);
         super::chunk_watch::unwatch_all(&mut self.chunk_watches, &mut g);
-        if let Some(m) = g
+        if let Some(window) = g
             .menu
             .as_ref()
             .filter(|m| m.slots == super::menu::Slots::Native)
+            .map(|m| m.window)
         {
             self.native_menu_events
-                .push(super::menu::NativeMenuEvent::Closed {
-                    uuid: g.uuid,
-                    window: m.window,
-                });
+                .push(super::menu::NativeMenuEvent::closed(&mut g, window));
         }
         // A held player a proxy dropped keeps, in the log, how its connection really ended
         // (an unreadable packet, a reset): the drop says only that it was dropped.

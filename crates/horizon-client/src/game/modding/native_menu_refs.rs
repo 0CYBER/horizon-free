@@ -395,6 +395,14 @@ impl Game<'_> {
         let host = self.lan.as_ref()?;
         (host.hub.holder_guest(guest.uuid, self.dim.id())?.conn == guest.conn).then_some(())?;
         (guest.menu_generation == menu.fields().generation).then_some(())?;
+        // A queued close can arrive after the same window number was reused.
+        // Do not lend the replacement through either menu lookup in that callback.
+        if self
+            .closing_slots(guest.uuid, menu.fields().window)
+            .is_some()
+        {
+            return None;
+        }
         if let Some(open) = &guest.menu {
             (open.window == menu.fields().window).then_some(guest)
         } else {
