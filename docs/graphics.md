@@ -34,8 +34,9 @@ To compare, turn off shader packs and distant terrain, set **Mipmap Levels** to 
 brick floor from just above it. Keep the camera still and compare **None**, **RGSS** and **Anisotropic**
 at 8×. Look at the mortar lines several blocks ahead. If 8× looks identical to **None**, run
 `horizon-client --gpu-diag` and find the entry matching both the GPU name and backend in the game log.
-Without `ANISOTROPIC_FILTERING` in that entry's `downlevel_flags`, the terrain sampler uses 1× even
-when the slider says 8×. **RGSS** works in the shader and does not require that hardware support.
+Without `ANISOTROPIC_FILTERING` in that entry's `downlevel_flags`, the terrain sampler uses 1×.
+With **Anisotropic** selected, both filtering controls explain this limit and keep your saved choice
+for other devices. **RGSS** works in the shader and does not require that hardware support.
 
 With VSync off, **Present Mode: Mailbox** uses FIFO on surfaces that do not support Mailbox, so
 the explicit tear-free choice never becomes Immediate where FIFO is offered; only a surface

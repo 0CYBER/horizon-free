@@ -900,6 +900,7 @@
   "Runs the mob AABB precheck after this many loaded mobs. Zero disables it.": "Runs the mob AABB precheck after this many loaded mobs. Zero disables it.",
   "%s mobs": "%s mobs",
   "Requires a GPU and graphics API with timing support.": "Requires a GPU and graphics API with timing support.",
+  "This GPU and graphics API limit anisotropy to 1x. Try RGSS.": "This GPU and graphics API limit anisotropy to 1x. Try RGSS.",
   "Disk limit per dimension in your own worlds. Applies on the next world load.": "Disk limit per dimension in your own worlds. Applies on the next world load.",
   "Inactive": "Inactive",
   "Set Resolution Scale below 100%.": "Set Resolution Scale below 100%.",

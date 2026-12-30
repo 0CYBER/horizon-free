@@ -7467,6 +7467,7 @@ impl Renderer {
                 .executor
                 .is_some_and(|c| c.engine_resolve && c.engine_upscale),
             no_gpu_timer: self.gpu_timer.is_none(),
+            no_anisotropy: !self.anisotropic_filtering,
             msaa: self.msaa_offered(),
             api: self.active_backend(),
             ..self.output_with_rays()

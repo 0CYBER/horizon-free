@@ -1505,6 +1505,11 @@ impl Item {
     /// The player can still change this choice even when it has no effect.
     fn inactive(self, s: &Settings, out: &EffectiveOutput) -> Option<&'static str> {
         match self {
+            Item::Vanilla(Opt::TextureFiltering | Opt::MaxAnisotropy)
+                if out.no_anisotropy && s.file.int("textureFiltering") == 2 =>
+            {
+                Some("This GPU and graphics API limit anisotropy to 1x. Try RGSS.")
+            }
             Item::Horizon(H::DynamicResolution | H::TargetFps) if out.no_gpu_timer => {
                 Some("Requires a GPU and graphics API with timing support.")
             }
@@ -2796,21 +2801,48 @@ mod tests {
         assert!(s.horizon.dynamic_resolution);
     }
 
+    fn video_row(s: &Settings, output: EffectiveOutput, item: Item) -> Row<Item> {
+        GraphicsScreen {
+            output,
+            ..Default::default()
+        }
+        .sheets(s)
+        .into_iter()
+        .flat_map(|sheet| sheet.groups)
+        .flat_map(|group| group.rows)
+        .find(|row| row.id == item)
+        .unwrap()
+    }
+
+    #[test]
+    fn unsupported_anisotropy_explains_the_limit_and_allows_switching_to_rgss() {
+        let mut s = Settings::default();
+        s.file
+            .set("textureFiltering", crate::options_file::V::Int(2));
+        let unsupported = EffectiveOutput {
+            no_anisotropy: true,
+            ..NONE
+        };
+        let filtering = Item::Vanilla(Opt::TextureFiltering);
+        let slider = Item::Vanilla(Opt::MaxAnisotropy);
+        for item in [filtering, slider] {
+            let row = video_row(&s, unsupported, item);
+            assert!(row.live);
+            assert!(row.why.unwrap().contains("1x"));
+            assert!(video_row(&s, NONE, item).why.is_none());
+        }
+        filtering.cycle(&mut s, true, FB, &unsupported);
+        assert_eq!(s.file.int("textureFiltering"), 1);
+        assert!(video_row(&s, unsupported, filtering).why.is_none());
+        assert!(!video_row(&s, unsupported, slider).live);
+    }
+
     #[test]
     fn inactive_video_rows_can_be_edited_before_they_take_effect() {
         let mut s = Settings::default();
         s.horizon.dynamic_resolution = true;
         s.horizon.shadow_cache = true;
-        let screen = GraphicsScreen::default();
-        let find = |s: &Settings, item| {
-            screen
-                .sheets(s)
-                .into_iter()
-                .flat_map(|sheet| sheet.groups)
-                .flat_map(|group| group.rows)
-                .find(|row| row.id == item)
-                .unwrap()
-        };
+        let find = |s: &Settings, item| video_row(s, NONE, item);
         let dynamic = Item::Horizon(H::DynamicResolution);
         let target = Item::Horizon(H::TargetFps);
         let sharp = Item::Horizon(H::UpscalingSharpness);

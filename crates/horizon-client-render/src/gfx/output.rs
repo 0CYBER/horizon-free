@@ -234,6 +234,8 @@ pub struct EffectiveOutput {
     pub(crate) cacheable_shadows: bool,
     pub(crate) pack_sharpens: bool,
     pub(crate) no_gpu_timer: bool,
+    /// The active device limits the block texture sampler to 1x anisotropy.
+    pub(crate) no_anisotropy: bool,
     /// The renderer can draw 4x terrain MSAA (`Renderer::output`).
     pub(crate) msaa: bool,
     /// Active graphics API, including when Auto switched after a crash.
@@ -292,6 +294,7 @@ impl EffectiveOutput {
         cacheable_shadows: false,
         pack_sharpens: false,
         no_gpu_timer: false,
+        no_anisotropy: false,
         msaa: false,
         api: None,
         rays: None,
@@ -437,6 +440,7 @@ pub(crate) fn resolve_output(
         cacheable_shadows: false,
         pack_sharpens: false,
         no_gpu_timer: false,
+        no_anisotropy: false,
         msaa: false,
         api: None,
         rays: None,
