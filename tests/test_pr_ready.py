@@ -569,7 +569,9 @@ class PrReadyTests(unittest.TestCase):
                      "examples/probe/main.rs", "tests/lan_bot.rs"]:
             self.assertEqual(pr_ready.touched_crates({f"crates/horizon-client/{path}"}, packages),
                              ["horizon-client-lib"])
-        for path in ["src/lib.rs", "src/main.rs", "src/entry.rs", "src/game.rs", "src/game/items/combat.rs",
+        for path in ["src/lib.rs", "src/main.rs", "src/entry.rs", "src/entry/runtime_environment.rs",
+                     "src/game.rs", "src/game/items/combat.rs", "src/orb_limits.rs", "src/server_impulse.rs",
+                     "examples/mob_tick_bench.rs", "examples/commands_bench.rs", "examples/structures_reach_bench.rs",
                      "tests/it/mod_api_hooks.rs", "Cargo.toml", "build.rs"]:
             self.assertEqual(pr_ready.touched_crates({f"crates/horizon-client/{path}"}, packages),
                              ["horizon-client"])

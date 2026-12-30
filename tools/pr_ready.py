@@ -156,9 +156,14 @@ def touched_crates(paths, packages):
             continue
         if "horizon-client-lib" in packages and path.startswith("crates/horizon-client/"):
             relative = path.removeprefix("crates/horizon-client/")
+            # The modules declared by src/lib.rs and the three examples in the game manifest
+            # belong to horizon-client. The library builds the other modules and examples.
             gameplay = relative in {"Cargo.toml", "build.rs", "windows-segment-heap.manifest",
-                                    "src/lib.rs", "src/main.rs", "src/entry.rs", "src/game.rs"} \
-                or relative.startswith(("src/game/", "tests/it/"))
+                                    "src/lib.rs", "src/main.rs", "examples/mob_tick_bench.rs",
+                                    "examples/commands_bench.rs", "examples/structures_reach_bench.rs"} \
+                or relative.startswith("tests/it/") \
+                or any(relative == f"src/{module}.rs" or relative.startswith(f"src/{module}/")
+                       for module in ("entry", "game", "orb_limits", "server_impulse"))
             crates.add("horizon-client" if gameplay else "horizon-client-lib")
             continue
         owners = [name for name, directory in packages.items() if path.startswith(directory.rstrip("/") + "/")]
