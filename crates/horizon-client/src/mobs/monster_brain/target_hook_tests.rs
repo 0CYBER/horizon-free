@@ -90,6 +90,43 @@ fn start_attacking_brain_honors_cancel_and_redirect() {
     );
 }
 
+#[test]
+#[ignore = "daily"]
+fn living_rescan_preserves_ties_and_forgets_old_visibility_and_departures() {
+    let mut cow = Mob::new(
+        9,
+        crate::mobs::sensor_scan_tests::kind(),
+        Vec3::new(10.5, 64.0, 0.5),
+        0.0,
+    );
+    cow.invisible = true;
+    let others = [cow.seen(None, &crate::items::Items::empty())];
+    assert!(with_test_world(&others, |world, types| {
+        let mut w = world.clone();
+        w.player = Some(test_player(Vec3::new(-9.5, 64.0, 0.5)));
+        let kind = Arc::new(types.types["minecraft:creaking"].clone());
+        let mut m = Mob::new(7, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+        m.attrs.follow_range = 16.0;
+        init(&mut m, 7);
+
+        let other = Who::Mob(9);
+        sense_living(&mut m, &w);
+        assert_eq!(mem_ref(&m).mobs.get().unwrap(), &[other, Who::Player]);
+        assert!(!visible_contains(&mut m, &w, other));
+
+        // The current target ignores invisibility, but only on the next scan.
+        mem(&mut m).attack_target.set(other);
+        sense_living(&mut m, &w);
+        mem(&mut m).mobs.get_mut().unwrap().clear();
+        assert_eq!(find_closest(&mut m, &w, |_, _| true), Some(other));
+
+        m.position = Vec3::new(64.0, 64.0, 0.5);
+        sense_living(&mut m, &w);
+        assert!(!mem_ref(&m).mobs.present());
+        assert!(mem_ref(&m).visible_mobs.get().unwrap().list.is_empty());
+    }));
+}
+
 /// `Sensor.isEntityTargetable` / `isEntityAttackable` scale the follow
 /// range by the target's visibility: a bare invisible zombie at 10 blocks is
 /// beyond a creaking's 2-block floor (16 * 0.07), and the zombie its

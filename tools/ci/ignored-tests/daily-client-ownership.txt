@@ -1,0 +1,2 @@
+horizon-client game::global_scores::a_regions_score_delta_survives_new_snapshots_only_until_acknowledged lib daily resources
+horizon-client-lib mobs::monster_brain::target_hook_tests::living_rescan_preserves_ties_and_forgets_old_visibility_and_departures lib daily resources

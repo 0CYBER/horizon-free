@@ -11,7 +11,7 @@
 //! seeded when the brain is built.
 use super::{
     Mob, MobEvent, MobWorld, Species, Who,
-    brain::{Timed, block_of, dist_sqr, living_near, pos, same_path, tracker, who},
+    brain::{Timed, block_of, dist_sqr, living_near_into, pos, same_path, tracker, who},
     goals::Cx,
     path::Path,
     villager_brain::{NEVER, Slot, Tracker, Visible, WalkTarget, compute_path, reached},
@@ -317,13 +317,21 @@ fn tick_sensors(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
 /// `NearestLivingEntitySensor`: everything alive within the follow range,
 /// nearest first.
 fn sense_living(m: &mut Mob, w: &MobWorld) {
-    let list = living_near(m, w);
+    // Borrow the buffers back from the two independent memories. Only
+    // visibility decisions expire on every scan, not their storage.
+    let mut visible = mem(m)
+        .visible_mobs
+        .get_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    visible.cache.clear();
+    living_near_into(m, w, &mut visible.list);
     let mm = mem(m);
-    mm.mobs.set_list(list.clone());
-    mm.visible_mobs.set(Visible {
-        list,
-        cache: Vec::new(),
-    });
+    let mut mobs = mm.mobs.get_mut().map(std::mem::take).unwrap_or_default();
+    mobs.clear();
+    mobs.extend_from_slice(&visible.list);
+    mm.mobs.set_list(mobs);
+    mm.visible_mobs.set(visible);
 }
 /// `HurtBySensor`: the last damage (forgotten 40 ticks after) and who did it.
 fn sense_hurt(m: &mut Mob, w: &MobWorld) {
