@@ -9,8 +9,13 @@
 //! the mob's own random drives positions, sounds and jumps. `RunOne` and the
 //! other `GateBehavior`s shuffle with a random of their own, seeded with
 //! `Brain::shuffle_seed` when the brain is built.
+mod danger;
+mod movement;
 mod reputation;
+mod rest;
 mod restock;
+mod sites;
+mod social;
 pub use reputation::murder_witnesses;
 use reputation::targetable;
 
@@ -1283,6 +1288,16 @@ fn mem_erase(m: &mut Mob, which: Mem) {
     }
 }
 
+fn shuffle_kids(random: &mut LegacyRandom, kids: &mut [(B, i32, f64)]) {
+    // ShufflingList.shuffle: a fresh weight for each entry in the
+    // current order, then a stable sort.
+    for k in kids.iter_mut() {
+        let r = random.next_float();
+        k.2 = -horizon_core::jmath::pow(f64::from(r), f64::from(1.0_f32 / k.1 as f32));
+    }
+    kids.sort_by(|a, b| a.2.total_cmp(&b.2));
+}
+
 /// `GateBehavior`: `RunOne` (shuffled, run one) and the ordered gates.
 #[derive(Clone, Debug)]
 struct Gate {
@@ -1322,13 +1337,7 @@ impl Gate {
         }
         self.running = true;
         if self.shuffled {
-            // ShufflingList.shuffle: a fresh weight for each entry in the
-            // current order, then a stable sort.
-            for k in &mut self.kids {
-                let r = self.random.next_float();
-                k.2 = -horizon_core::jmath::pow(f64::from(r), f64::from(1.0_f32 / k.1 as f32));
-            }
-            self.kids.sort_by(|a, b| a.2.total_cmp(&b.2));
+            shuffle_kids(&mut self.random, &mut self.kids);
         }
         for k in &mut self.kids {
             if !k.0.running() && k.0.try_start(m, cx) {
@@ -1692,6 +1701,13 @@ impl B {
         }
     }
 
+    /// A trigger gate or raid sequence tries a child and immediately stops a OneShot.
+    fn trigger(&mut self, m: &mut Mob, cx: &mut Bx) -> bool {
+        let fired = self.try_start(m, cx);
+        self.one_shot_stop();
+        fired
+    }
+
     fn try_start(&mut self, m: &mut Mob, cx: &mut Bx) -> bool {
         let now = cx.now;
         match self {
@@ -1712,22 +1728,7 @@ impl B {
                 t.begin(cx.level.random(), cx.now);
                 true
             }
-            B::PanicTrigger(t) => {
-                t.begin(cx.level.random(), cx.now);
-                // VillagerPanicTrigger.start
-                if panic_condition(m) {
-                    if !brain_mut(m).is_active(Act::Panic) {
-                        let mm = mem(m);
-                        mm.path.clear();
-                        mm.walk_target.clear();
-                        mm.look_target.clear();
-                        mm.breed_target.clear();
-                        mm.interaction_target.clear();
-                    }
-                    brain_mut(m).set_active_if_possible(Act::Panic);
-                }
-                true
-            }
+            B::PanicTrigger(t) => danger::panic_trigger(m, cx, t),
             B::MoveToTargetSink {
                 t,
                 cooldown,
@@ -1735,73 +1736,26 @@ impl B {
                 last_target,
                 speed,
             } => {
-                let mm = mem(m);
-                if mm.path.present() || !mm.walk_target.present() {
+                let Some(walk) = movement::path_to_target(m, cx.w, now, cooldown, path, speed)
+                else {
                     return false;
-                }
-                // checkExtraStartConditions
-                if *cooldown > 0 {
-                    *cooldown -= 1;
-                    return false;
-                }
-                let walk = mm.walk_target.value().unwrap();
-                let reached = reached(m, cx.w, &walk);
-                if !reached && compute_path(m, cx.w, cx.now, &walk, path, speed, cant_reach) {
-                    *last_target = walk.target.block(cx.w);
-                    t.begin(cx.level.random(), cx.now);
-                    // start
-                    mem(m).path.set_opt(path.clone());
-                    m.nav_move_to_path(cx.w, path.clone(), f64::from(*speed));
-                    return true;
-                }
-                let mm = mem(m);
-                mm.walk_target.clear();
-                if reached {
-                    mm.cant_reach_walk_target_since.clear();
-                }
-                false
-            }
-            B::FollowTradingPlayer(t) => {
-                if !follow_trading_condition(m, cx.w) {
-                    return false;
-                }
+                };
+                *last_target = walk.target.block(cx.w);
                 t.begin(cx.level.random(), cx.now);
-                follow_trading_player(m);
+                // start
+                mem(m).path.set_opt(path.clone());
+                m.nav_move_to_path(cx.w, path.clone(), f64::from(*speed));
                 true
             }
-            B::GoToPotentialJobSite(t) => {
-                if !mem(m).potential_job_site.present() {
-                    return false;
-                }
-                let a = brain_mut(m).activity;
-                if !matches!(a, Act::Idle | Act::Work | Act::Play) {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                true
-            }
+            B::FollowTradingPlayer(t) => social::follow_player(m, cx, t),
+            B::GoToPotentialJobSite(t) => sites::go_to_potential_job_site(m, cx, t),
             B::JumpOnBed {
                 t,
                 bed,
                 time_left,
                 jumps,
                 cooldown,
-            } => {
-                let mm = mem(m);
-                let Some(nearest) = mm.nearest_bed.value() else {
-                    return false;
-                };
-                if mm.walk_target.present() || !m.is_baby() {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                *bed = Some(nearest);
-                *time_left = 100;
-                *jumps = 3 + cx.level.random().next_int_bound(4).unwrap_or(0);
-                *cooldown = 0;
-                mem(m).walk_target.set(WalkTarget::block(nearest, 0.5, 0));
-                true
-            }
+            } => rest::jump_on_bed(m, cx, t, bed, time_left, jumps, cooldown),
             B::DoNothing(t) => {
                 t.begin(cx.level.random(), cx.now);
                 true
@@ -1811,280 +1765,54 @@ impl B {
                 until_next,
                 given,
                 started,
-            } => {
-                if !mem(m).nearest_visible_player.present() {
-                    return false;
-                }
-                if !hero_visible(m, cx.w) {
-                    return false;
-                }
-                if *until_next > 0 {
-                    *until_next -= 1;
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                *given = false;
-                *started = now;
-                let mm = mem(m);
-                mm.interaction_target.set(Who::Player);
-                mm.look_target.set(Tracker::Entity(Who::Player, true));
-                true
-            }
+            } => social::give_gift_to_hero(m, cx, t, until_next, given, started),
             B::ShowTrades {
                 t,
                 look_time,
                 cycle,
                 index,
                 ..
-            } => {
-                if !mem(m).interaction_target.present() || !show_trades_condition(m, cx.w) {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                // start
-                if let Some(target) = mem(m).interaction_target.value() {
-                    mem(m).look_target.set(Tracker::Entity(target, true));
-                }
-                *cycle = 0;
-                *index = 0;
-                *look_time = 40;
-                true
-            }
-            B::TradeWithVillager(t) => {
-                let mm = mem(m);
-                if !mm.interaction_target.present() || !mm.visible_mobs.present() {
-                    return false;
-                }
-                if !villager_target_valid(m, cx.w, Mem::InteractionTarget) {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                let target = mem(m).interaction_target.value().unwrap();
-                lock_gaze(m, target, cx);
-                true
-            }
-            B::MakeLove { t, birth } => {
-                let mm = mem(m);
-                if !mm.breed_target.present() || !mm.visible_mobs.present() {
-                    return false;
-                }
-                if !breeding_possible(m, cx.w) {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                let target = mem(m).breed_target.value().unwrap();
-                lock_gaze(m, target, cx);
-                *birth = now + 275 + i64::from(m.random.next_int_bound(50).unwrap_or(0));
-                true
-            }
+            } => social::show_trades(m, cx, t, look_time, cycle, index),
+            B::TradeWithVillager(t) => social::trade_with_villager(m, cx, t),
+            B::MakeLove { t, birth } => social::make_love(m, cx, t, birth),
             B::WorkAtPoi {
                 t,
                 last_check,
                 composter,
-            } => {
-                let mm = mem(m);
-                let Some(site) = mm.job_site.value() else {
-                    return false;
-                };
-                if now - *last_check < 300 {
-                    return false;
-                }
-                if cx.level.random().next_int_bound(2).unwrap_or(0) != 0 {
-                    return false;
-                }
-                *last_check = now;
-                if !closer_to_center(site, m.position, 1.73) {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                // start
-                let mm = mem(m);
-                mm.last_worked_at_poi.set(now);
-                mm.look_target.set(Tracker::Block(site));
-                play_work_sound(m, cx);
-                // WorkAtComposter.useWorkstation, before the restock.
-                if *composter {
-                    cx.events.push(MobEvent::WorkAtComposter {
-                        mob: m.id,
-                        pos: site,
-                    });
-                }
-                restock_if_due(m, cx.w, cx.events);
-                true
-            }
+            } => sites::work_at_poi(m, cx, t, last_check, *composter),
             B::HarvestFarmland {
                 t,
                 next_ok,
                 target,
                 valid,
                 ..
-            } => {
-                let mm = mem(m);
-                if mm.look_target.present()
-                    || mm.walk_target.present()
-                    || !mm.secondary_job_site.present()
-                {
-                    return false;
-                }
-                if !cx.w.can_grief(m.id) || !super::villager::is_farmer(m) {
-                    return false;
-                }
-                *valid = farmland_around(m, cx.w);
-                *target = pick_farmland(valid, cx);
-                let Some(p) = *target else { return false };
-                t.begin(cx.level.random(), cx.now);
-                if now > *next_ok {
-                    let mm = mem(m);
-                    mm.look_target.set(Tracker::Block(p));
-                    mm.walk_target.set(WalkTarget::block(p, 0.5, 1));
-                }
-                true
-            }
+            } => sites::harvest_farmland(m, cx, t, *next_ok, target, valid),
             B::UseBonemeal {
                 t,
                 next_work,
                 last_session,
                 worked,
                 crop,
-            } => {
-                let mm = mem(m);
-                if mm.look_target.present() || mm.walk_target.present() {
-                    return false;
-                }
-                // Checked every 10 ticks, and not within 160 ticks of the last session.
-                // Checking whether `(age - delta, age]` crossed a 10-tick boundary
-                // matches `age % 10 == 0` when `delta == 1` and avoids phase-lock/stretch under DAB.
-                let age = i64::from(m.age);
-                if !crossed_period(age, cx.delta, 10)
-                    || (*last_session != 0 && *last_session + 160 > age)
-                {
-                    return false;
-                }
-                if super::villager::ext(m).is_none_or(|e| e.count_item("minecraft:bone_meal") == 0)
-                {
-                    return false;
-                }
-                *crop = pick_bonemeal_crop(m, cx);
-                if crop.is_none() {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                bonemeal_target(m, *crop);
-                m.extra.set_main_hand(Some("minecraft:bone_meal".into()));
-                *next_work = cx.now;
-                *worked = 0;
-                true
-            }
+            } => sites::use_bonemeal(m, cx, t, next_work, *last_session, worked, crop),
             // -- OneShots.
             B::InteractWithDoor {
                 running,
                 last_node,
                 cooldown,
-            } => {
-                if !mem(m).path.present() {
-                    return false;
-                }
-                let (from, next) = {
-                    let Some(path) = m.ai.nav.path.as_ref() else {
-                        return false;
-                    };
-                    if path.next == 0 || path.is_done() {
-                        return false;
-                    }
-                    let next = path.next_node();
-                    if *last_node == Some(next) {
-                        *cooldown = 20;
-                    } else {
-                        *cooldown -= 1;
-                        if *cooldown > 0 {
-                            return false;
-                        }
-                    }
-                    *last_node = Some(next);
-                    (path.nodes[path.next - 1], next)
-                };
-                interact_with_doors(m, cx, from, next);
-                *running = true;
-                true
-            }
-            B::WakeUp(r) => one(
-                || {
-                    if !brain_mut(m).is_active(Act::Rest) && super::villager::sleeping(m) {
-                        super::villager::stop_sleeping(m, cx.w, cx.events);
-                        mem(m).last_woken.set(now);
-                        true
-                    } else {
-                        false
-                    }
-                },
-                r,
+            } => one(
+                || movement::interact_with_door(m, cx, last_node, cooldown),
+                running,
             ),
-            B::ReactToBell(r) => one(
-                || {
-                    if !mem(m).heard_bell_time.present() {
-                        return false;
-                    }
-                    if !super::villager::raid_nearby(m) {
-                        brain_mut(m).set_active_if_possible(Act::Hide);
-                    }
-                    true
-                },
-                r,
-            ),
-            B::SetRaidStatus(r) => one(
-                || {
-                    if cx.level.random().next_int_bound(20).unwrap_or(0) != 0 {
-                        return false;
-                    }
-                    match super::villager::raid_state(m) {
-                        Some(true) => {
-                            let b = brain_mut(m);
-                            b.default_activity = Act::Raid;
-                            b.set_active_if_possible(Act::Raid);
-                        }
-                        Some(false) => {
-                            let b = brain_mut(m);
-                            b.default_activity = Act::PreRaid;
-                            b.set_active_if_possible(Act::PreRaid);
-                        }
-                        None => {}
-                    }
-                    true
-                },
-                r,
-            ),
+            B::WakeUp(r) => one(|| rest::wake_up(m, cx), r),
+            B::ReactToBell(r) => one(|| danger::react_to_bell(m), r),
+            B::SetRaidStatus(r) => one(|| danger::set_raid_status(m, cx), r),
             B::ValidatePoi {
                 running,
                 filter,
                 which,
             } => validate_poi(m, cx, *filter, which, running),
             B::PoiCompetitorScan(r) => one(|| scan_job_competitors(m, cx), r),
-            B::GoToWantedItem(r) => one(
-                || {
-                    // `GoToWantedItem.create`: `body.canPickUpLoot()` and
-                    // `item.closerThan(body, 4)`.
-                    let Some(at) = wanted_item_target(m) else {
-                        return false;
-                    };
-                    let mm = mem(m);
-                    if mm.walk_target.present() {
-                        return false;
-                    }
-                    // The item's eye height is 0.2125.
-                    mm.look_target.set(Tracker::Point([
-                        at[0],
-                        at[1] + ItemEntity::EYE_HEIGHT,
-                        at[2],
-                    ]));
-                    mm.walk_target.set(WalkTarget {
-                        target: Tracker::Point(at),
-                        speed: 0.5,
-                        close: 0,
-                    });
-                    true
-                },
-                r,
-            ),
+            B::GoToWantedItem(r) => one(|| movement::go_to_wanted_item(m), r),
             B::AcquirePoi {
                 running,
                 filter,
@@ -2094,263 +1822,27 @@ impl B {
                 next,
                 retries,
             } => {
-                let mm = mem(m);
-                let (target_present, validate_present) = match poi {
-                    PoiFilter::Acquirable => {
-                        (mm.potential_job_site.present(), mm.job_site.present())
-                    }
-                    PoiFilter::Home => (mm.home.present(), false),
-                    PoiFilter::Meeting => (mm.meeting_point.present(), false),
-                    PoiFilter::Held => unreachable!(),
-                };
-                if target_present || validate_present {
+                if !sites::acquisition_due(m, cx, *poi, *only_adult, next) {
                     return false;
                 }
-                if *only_adult && m.is_baby() {
-                    return false;
-                }
-                if *next == 0 {
-                    *next = cx.w.game_time
-                        + i64::from(cx.level.random().next_int_bound(20).unwrap_or(0));
-                    return false;
-                }
-                if cx.w.game_time < *next {
-                    return false;
-                }
-                *next = now + 20 + i64::from(cx.level.random().next_int_bound(20).unwrap_or(0));
-                retries.retain(|(_, r)| now - r.previous < 400);
-                let w = cx.w;
-                let mut found = pois_in_range(m, w, *filter, 48, |_| true);
-                // The cache test runs on every candidate, in scan order.
-                let mut keep = Vec::new();
-                {
-                    let order = pois_scan_order(m, &found);
-                    for idx in order {
-                        let p = found[idx].1;
-                        let ok = match retries.iter_mut().find(|(q, _)| *q == p) {
-                            None => true,
-                            Some((_, r)) => {
-                                if now >= r.next {
-                                    r.mark(cx, now);
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                        };
-                        if ok {
-                            keep.push(idx);
-                        }
-                    }
-                }
-                found = found
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(i, _)| keep.contains(i))
-                    .map(|(_, f)| f)
-                    .collect();
-                found.truncate(5);
-                if *poi == PoiFilter::Home {
-                    found.retain(|(_, p)| w.prop(p[0], p[1], p[2], "occupied") != Some("true"));
-                }
-                let path = if found.is_empty() {
-                    None
-                } else {
-                    let range = found
-                        .iter()
-                        .map(|(t, _)| t.valid_range())
-                        .max()
-                        .unwrap_or(1)
-                        .max(1);
-                    let targets: Vec<[i32; 3]> = found.iter().map(|(_, p)| *p).collect();
-                    m.create_path_to_any(w, &targets, range)
-                };
-                if let Some(path) = path.filter(|p| p.reached) {
-                    let target = path.target;
-                    if poi_at(w, target[0], target[1], target[2]).is_some() {
-                        let key = match poi {
-                            PoiFilter::Acquirable => "minecraft:potential_job_site",
-                            PoiFilter::Home => "minecraft:home",
-                            PoiFilter::Meeting => "minecraft:meeting_point",
-                            PoiFilter::Held => unreachable!(),
-                        };
-                        let mm = mem(m);
-                        match poi {
-                            PoiFilter::Acquirable => mm.potential_job_site.set(target),
-                            PoiFilter::Home => mm.home.set(target),
-                            PoiFilter::Meeting => mm.meeting_point.set(target),
-                            PoiFilter::Held => unreachable!(),
-                        }
-                        super::villager::ext_mut(m)
-                            .released_pois
-                            .retain(|p| *p != target);
-                        super::villager::clear_memory_dimension(m, key);
-                        if *event {
-                            happy_particles(m, cx);
-                        }
-                        retries.clear();
-                    }
-                } else {
-                    for (_, p) in &found {
-                        if !retries.iter().any(|(q, _)| q == p) {
-                            let r = Retry::new(cx, now);
-                            retries.push((*p, r));
-                        }
-                    }
-                }
-                *running = true;
-                true
+                sites::acquire_poi(m, cx, *filter, *poi, *event, retries, running)
             }
             B::YieldJobSite(r) => one(|| yield_job_site(m, cx), r),
             B::AssignProfession(r) => assign_profession(m, cx, r),
             B::ResetProfession(r) => one(|| reset_profession(m, cx), r),
             B::InteractWith { running, kind } => {
-                let mm = mem(m);
-                if mm.walk_target.present() || !mm.visible_mobs.present() {
-                    return false;
-                }
-                let kind = *kind;
-                if kind == Interact::BreedVillager && !super::villager::can_breed_in(m, cx.w) {
-                    return false;
-                }
-                let w = cx.w;
-                let valid = move |who: Who| -> bool {
-                    let Who::Mob(id) = who else { return false };
-                    let Some(s) = w.seen(id) else { return false };
-                    match kind {
-                        Interact::Villager => s.species == Species::Villager,
-                        Interact::BreedVillager => s.species == Species::Villager && s.in_love,
-                        Interact::Cat => s.species == Species::Cat,
-                    }
-                };
-                if find_closest(m, w, |_, who| valid(who)).is_none() {
-                    return false;
-                }
-                if let Some(t) = find_closest(m, w, |m, who| {
-                    valid(who)
-                        && w.target_info(who)
-                            .is_some_and(|t| t.position.distance_squared(m.position) <= 64.0)
-                }) {
-                    let mm = mem(m);
-                    if kind == Interact::BreedVillager {
-                        mm.breed_target.set(t);
-                    } else {
-                        mm.interaction_target.set(t);
-                    }
-                    mm.look_target.set(Tracker::Entity(t, true));
-                    mm.walk_target.set(WalkTarget {
-                        target: Tracker::Entity(t, false),
-                        speed: 0.5,
-                        close: 2,
-                    });
-                }
-                *running = true;
-                true
+                one(|| social::interact_with(m, cx.w, *kind), running)
             }
             B::VillageBoundStroll {
                 running,
                 speed,
                 xz,
                 y,
-            } => {
-                if mem(m).walk_target.present() {
-                    return false;
-                }
-                let w = cx.w;
-                let here = block_of(m.position);
-                let section = [here[0] >> 4, here[1] >> 4, here[2] >> 4];
-                let villages = village_sections(m, w);
-                let pos = if sections_to_village(&villages, section) <= 1 {
-                    m.land_random_pos(w, *xz, *y)
-                } else {
-                    let best = closest_section(&villages, section, 2);
-                    if best != section {
-                        let to = [
-                            f64::from(best[0] * 16 + 8) + 0.5,
-                            f64::from(best[1] * 16 + 8),
-                            f64::from(best[2] * 16 + 8) + 0.5,
-                        ];
-                        m.default_random_pos_towards(
-                            w,
-                            *xz,
-                            *y,
-                            to,
-                            f64::from(std::f32::consts::FRAC_PI_2),
-                        )
-                    } else {
-                        m.land_random_pos(w, *xz, *y)
-                    }
-                };
-                mem(m)
-                    .walk_target
-                    .set_opt(pos.map(|p| WalkTarget::point(p, *speed, 0)));
-                *running = true;
-                true
-            }
-            B::WalkToLookTarget(r) => one(
-                || {
-                    let mm = mem(m);
-                    if mm.walk_target.present() {
-                        return false;
-                    }
-                    let Some(look) = mm.look_target.value() else {
-                        return false;
-                    };
-                    mm.walk_target.set(WalkTarget {
-                        target: look,
-                        speed: 0.5,
-                        close: 2,
-                    });
-                    true
-                },
-                r,
-            ),
-            B::SetLookAndInteract(r) => one(
-                || {
-                    let mm = mem(m);
-                    if mm.interaction_target.present() || !mm.visible_mobs.present() {
-                        return false;
-                    }
-                    let w = cx.w;
-                    let found = find_closest(m, w, |m, who| {
-                        who == Who::Player
-                            && w.target_info(who)
-                                .is_some_and(|t| t.position.distance_squared(m.position) <= 16.0)
-                    });
-                    let Some(t) = found else { return false };
-                    let mm = mem(m);
-                    mm.interaction_target.set(t);
-                    mm.look_target.set(Tracker::Entity(t, true));
-                    true
-                },
-                r,
-            ),
+            } => movement::village_bound_stroll(m, cx.w, *speed, *xz, *y, running),
+            B::WalkToLookTarget(r) => one(|| movement::walk_to_look_target(m), r),
+            B::SetLookAndInteract(r) => one(|| social::set_look_and_interact(m, cx.w), r),
             B::LookAtEntity { running, what } => {
-                let mm = mem(m);
-                if mm.look_target.present() || !mm.visible_mobs.present() {
-                    return false;
-                }
-                let what = *what;
-                let w = cx.w;
-                let found = find_closest(m, w, |m, who| {
-                    let ok = match (what, who) {
-                        (LookAt::Player, Who::Player) => true,
-                        (LookAt::Species(sp), Who::Mob(id)) => {
-                            w.seen(id).is_some_and(|s| s.species == sp)
-                        }
-                        (LookAt::Category(c), Who::Mob(id)) => {
-                            w.seen(id).is_some_and(|s| s.category == c)
-                        }
-                        _ => false,
-                    };
-                    ok && w
-                        .target_info(who)
-                        .is_some_and(|t| t.position.distance_squared(m.position) <= 64.0)
-                });
-                let Some(t) = found else { return false };
-                mem(m).look_target.set(Tracker::Entity(t, true));
-                *running = true;
-                true
+                one(|| social::look_at_entity(m, cx.w, *what), running)
             }
             B::UpdateActivity(r) => {
                 brain_mut(m).update_from_schedule(cx.w.game_time, cx.w.day_time);
@@ -2362,64 +1854,15 @@ impl B {
                 next_ok,
                 max_dist,
                 which,
-            } => {
-                let Some(site) = which.get(m) else {
-                    return false;
-                };
-                if !closer_to_center(site, m.position, f64::from(*max_dist)) {
-                    return false;
-                }
-                if now <= *next_ok {
-                    *running = true;
-                    return true;
-                }
-                let pos = m.land_random_pos(cx.w, 8, 6);
-                mem(m)
-                    .walk_target
-                    .set_opt(pos.map(|p| WalkTarget::point(p, 0.4, 1)));
-                *next_ok = now + 180;
-                *running = true;
-                true
-            }
+            } => one(
+                || movement::stroll_around_poi(m, cx.w, now, *which, *max_dist, next_ok),
+                running,
+            ),
             B::StrollToPoi { running, next_ok } => {
-                let Some(site) = mem(m).job_site.value() else {
-                    return false;
-                };
-                if !closer_to_center(site, m.position, 10.0) {
-                    return false;
-                }
-                if now <= *next_ok {
-                    *running = true;
-                    return true;
-                }
-                mem(m).walk_target.set(WalkTarget::block(site, 0.4, 1));
-                *next_ok = now + 80;
-                *running = true;
-                true
+                one(|| movement::stroll_to_poi(m, now, next_ok), running)
             }
             B::StrollToPoiList { running, next_ok } => {
-                let mm = mem(m);
-                let (Some(list), Some(site)) = (mm.secondary_job_site.value(), mm.job_site.value())
-                else {
-                    return false;
-                };
-                if list.is_empty() {
-                    return false;
-                }
-                let target = list[cx
-                    .level
-                    .random()
-                    .next_int_bound(list.len() as i32)
-                    .unwrap_or(0) as usize];
-                if !closer_to_center(site, m.position, 6.0) {
-                    return false;
-                }
-                if now > *next_ok {
-                    mem(m).walk_target.set(WalkTarget::block(target, 0.5, 1));
-                    *next_ok = now + 100;
-                }
-                *running = true;
-                true
+                movement::stroll_to_poi_list(m, cx, next_ok, running)
             }
             B::WalkToBlockMemory {
                 running,
@@ -2433,478 +1876,60 @@ impl B {
                 *running = r;
                 r
             }
-            B::SleepInBed { t, next_ok } => {
-                if m.extra.mount.is_some() {
-                    return false;
-                }
-                let mm = mem(m);
-                let Some(home) = mm.home.value() else {
-                    return false;
-                };
-                if let Some(woken) = mm.last_woken.value() {
-                    let since = cx.w.game_time - woken;
-                    if since > 0 && since < 100 {
-                        return false;
-                    }
-                }
-                let w = cx.w;
-                if !(closer_to_center(home, m.position, 2.0)
-                    && w.block_name(home[0], home[1], home[2]).ends_with("_bed")
-                    && w.prop(home[0], home[1], home[2], "occupied") != Some("true"))
-                {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                if now > *next_ok {
-                    close_doors(m, cx, None, None);
-                    if super::villager::start_sleeping(m, home, w, cx.events) {
-                        mem(m).last_slept.set(now);
-                    }
-                    let mm = mem(m);
-                    mm.walk_target.clear();
-                    mm.cant_reach_walk_target_since.clear();
-                }
-                true
-            }
+            B::SleepInBed { t, next_ok } => rest::sleep_in_bed(m, cx, t, *next_ok),
             B::ClosestHomeAsWalkTarget {
                 running,
                 last_update,
                 cache,
-            } => {
-                let mm = mem(m);
-                if mm.walk_target.present() || mm.home.present() {
-                    return false;
-                }
-                if cx.w.game_time - *last_update < 20 {
-                    return false;
-                }
-                let w = cx.w;
-                let here = block_of(m.position);
-                let homes = homes_in_range(m, w, 48);
-                let Some(closest) = homes.iter().min_by_key(|p| dist_sqr(**p, here)).copied()
-                else {
-                    return false;
-                };
-                if dist_sqr(closest, here) <= 4 {
-                    return false;
-                }
-                let mut tried = 0;
-                *last_update =
-                    cx.w.game_time + i64::from(cx.level.random().next_int_bound(20).unwrap_or(0));
-                let mut targets = Vec::new();
-                for p in homes {
-                    if cache.iter().any(|(q, _)| *q == p) {
-                        continue;
-                    }
-                    tried += 1;
-                    if tried >= 5 {
-                        continue;
-                    }
-                    cache.push((p, *last_update + 40));
-                    targets.push(p);
-                }
-                let path = if targets.is_empty() {
-                    None
-                } else {
-                    m.create_path_to_any(w, &targets, 1)
-                };
-                if let Some(path) = path.filter(|p| p.reached) {
-                    mem(m)
-                        .walk_target
-                        .set(WalkTarget::block(path.target, 0.5, 1));
-                } else if tried < 5 {
-                    let limit = *last_update;
-                    cache.retain(|(_, until)| *until >= limit);
-                }
-                *running = true;
-                true
-            }
+            } => rest::closest_home_as_walk_target(m, cx, last_update, cache, running),
             B::InsideBrownianWalk { running, random } => {
-                if mem(m).walk_target.present() {
-                    return false;
-                }
-                let w = cx.w;
-                let here = block_of(m.position);
-                if w.can_see_sky(here[0], here[1], here[2]) {
-                    return false;
-                }
-                let mut poses = Vec::new();
-                for z in -1..=1 {
-                    for y in -1..=1 {
-                        for x in -1..=1 {
-                            poses.push([here[0] + x, here[1] + y, here[2] + z]);
-                        }
-                    }
-                }
-                // Collections.shuffle (its own random).
-                for i in (1..poses.len()).rev() {
-                    let j = random.next_int_bound(i as i32 + 1).unwrap_or(0) as usize;
-                    poses.swap(i, j);
-                }
-                if let Some(p) = poses
-                    .into_iter()
-                    .find(|p| !w.can_see_sky(p[0], p[1], p[2]) && w.solid(p[0], p[1], p[2]))
-                {
-                    mem(m).walk_target.set(WalkTarget::block(p, 0.5, 0));
-                }
-                *running = true;
-                true
+                one(|| movement::inside_brownian_walk(m, cx.w, random), running)
             }
-            B::GoToClosestVillage(r) => {
-                if mem(m).walk_target.present() {
-                    return false;
-                }
-                let w = cx.w;
-                let villages = village_sections(m, w);
-                let section_of = |p: [i32; 3]| [p[0] >> 4, p[1] >> 4, p[2] >> 4];
-                let here = sections_to_village(&villages, section_of(block_of(m.position)));
-                if here <= 1 {
-                    return false;
-                }
-                let mut target = None;
-                for _ in 0..5 {
-                    let pos = m.land_random_pos_scored(w, 15, 7, |p| {
-                        -f64::from(sections_to_village(&villages, section_of(p)))
-                    });
-                    if let Some(p) = pos {
-                        let b = [
-                            p[0].floor() as i32,
-                            p[1].floor() as i32,
-                            p[2].floor() as i32,
-                        ];
-                        let d = sections_to_village(&villages, section_of(b));
-                        if d < here {
-                            target = Some(p);
-                            break;
-                        }
-                        if d == here {
-                            target = Some(p);
-                        }
-                    }
-                }
-                if let Some(p) = target {
-                    mem(m).walk_target.set(WalkTarget::point(p, 0.5, 4));
-                }
-                *r = true;
-                true
-            }
+            B::GoToClosestVillage(r) => movement::go_to_closest_village(m, cx.w, r),
             B::TriggerGate {
                 running,
                 random,
                 kids,
             } => {
-                for k in kids.iter_mut() {
-                    let r = random.next_float();
-                    k.2 = -horizon_core::jmath::pow(f64::from(r), f64::from(1.0_f32 / k.1 as f32));
-                }
-                kids.sort_by(|a, b| a.2.total_cmp(&b.2));
-                for k in kids.iter_mut() {
-                    let fired = k.0.try_start(m, cx);
-                    k.0.one_shot_stop();
-                    if fired {
+                shuffle_kids(random, kids);
+                for k in kids {
+                    if k.0.trigger(m, cx) {
                         break;
                     }
                 }
                 *running = true;
                 true
             }
-            B::SocializeAtBell(r) => one(
-                || {
-                    let mm = mem(m);
-                    let Some(bell) = mm.meeting_point.value() else {
-                        return false;
-                    };
-                    if !mm.visible_mobs.present() || mm.interaction_target.present() {
-                        return false;
-                    }
-                    let w = cx.w;
-                    let is_villager = |who: Who| matches!(who, Who::Mob(id) if w.seen(id).is_some_and(|s| s.species == Species::Villager));
-                    if cx.level.random().next_int_bound(100).unwrap_or(1) != 0
-                        || !closer_to_center(bell, m.position, 4.0)
-                        || find_closest(m, w, |_, who| is_villager(who)).is_none()
-                    {
-                        return false;
-                    }
-                    if let Some(t) = find_closest(m, w, |m, who| {
-                        is_villager(who)
-                            && w.target_info(who)
-                                .is_some_and(|i| i.position.distance_squared(m.position) <= 32.0)
-                    }) {
-                        let mm = mem(m);
-                        mm.interaction_target.set(t);
-                        mm.look_target.set(Tracker::Entity(t, true));
-                        mm.walk_target.set(WalkTarget {
-                            target: Tracker::Entity(t, false),
-                            speed: 0.3,
-                            close: 1,
-                        });
-                    }
-                    true
-                },
-                r,
-            ),
-            B::CalmDown(r) => {
-                let w = cx.w;
-                let mm = mem(m);
-                let scared = mm.hurt_by.present()
-                    || mm.nearest_hostile.present()
-                    || mm.hurt_by_entity.value().is_some_and(|e| {
-                        w.target_info(e)
-                            .is_some_and(|t| t.position.distance_squared(m.position) <= 36.0)
-                    });
-                if !scared {
-                    let mm = mem(m);
-                    mm.hurt_by.clear();
-                    mm.hurt_by_entity.clear();
-                    brain_mut(m).update_from_schedule(w.game_time, w.day_time);
-                }
-                *r = true;
-                true
-            }
+            B::SocializeAtBell(r) => one(|| social::socialize_at_bell(m, cx), r),
+            B::CalmDown(r) => danger::calm_down(m, cx.w, r),
             B::WalkAwayFrom { running, hostile } => {
-                let w = cx.w;
-                let mm = mem(m);
-                let from = if *hostile {
-                    mm.nearest_hostile.value()
-                } else {
-                    mm.hurt_by_entity.value()
-                };
-                let Some(from) = from else { return false };
-                if mm.walk_target.present() {
-                    return false;
-                }
-                let Some(avoid) = w.target_info(from).map(|t| t.position) else {
-                    return false;
-                };
-                if m.position.distance_squared(avoid) >= 36.0 {
-                    return false;
-                }
-                for _ in 0..10 {
-                    if let Some(p) = m.land_random_pos_away(w, 16, 7, [avoid.x, avoid.y, avoid.z]) {
-                        mem(m).walk_target.set(WalkTarget::point(p, 0.75, 0));
-                        break;
-                    }
-                }
-                *running = true;
-                true
+                one(|| danger::walk_away_from(m, cx.w, *hostile), running)
             }
-            B::RingBell(r) => one(
-                || {
-                    let Some(bell) = mem(m).meeting_point.value() else {
-                        return false;
-                    };
-                    if cx.level.random().next_float() <= 0.95 {
-                        return false;
-                    }
-                    if dist_sqr(bell, block_of(m.position)) < 9
-                        && cx.w.block_name(bell[0], bell[1], bell[2]) == "minecraft:bell"
-                    {
-                        cx.events.push(MobEvent::RingBell { bell });
-                    }
-                    true
-                },
-                r,
-            ),
-            B::ResetRaidStatus(r) => one(
-                || {
-                    if cx.level.random().next_int_bound(20).unwrap_or(0) != 0 {
-                        return false;
-                    }
-                    if super::villager::raid_over_or_lost(m) {
-                        let b = brain_mut(m);
-                        b.default_activity = Act::Idle;
-                        b.update_from_schedule(cx.w.game_time, cx.w.day_time);
-                    }
-                    true
-                },
-                r,
-            ),
+            B::RingBell(r) => one(|| danger::ring_bell(m, cx), r),
+            B::ResetRaidStatus(r) => one(|| danger::reset_raid_status(m, cx), r),
             B::RaidSequence {
                 running,
                 victory,
                 then,
-            } => {
-                let state = super::villager::raid_status(m);
-                let ok = if *victory {
-                    state == super::villager::RAID_VICTORY
-                } else {
-                    state == super::villager::RAID || state == super::villager::PRE_RAID
-                };
-                if !ok {
-                    return false;
-                }
-                let fired = then.try_start(m, cx);
-                then.one_shot_stop();
-                *running = fired;
-                fired
-            }
-            B::MoveToSkySeeingSpot { running, speed } => {
-                if mem(m).walk_target.present() {
-                    return false;
-                }
-                let w = cx.w;
-                let here = block_of(m.position);
-                if w.can_see_sky(here[0], here[1], here[2]) {
-                    return false;
-                }
-                for _ in 0..10 {
-                    let p = [
-                        here[0] + m.random.next_int_bound(20).unwrap_or(0) - 10,
-                        here[1] + m.random.next_int_bound(6).unwrap_or(0) - 3,
-                        here[2] + m.random.next_int_bound(20).unwrap_or(0) - 10,
-                    ];
-                    if no_blocks_above(m, w, p) {
-                        mem(m).walk_target.set(WalkTarget::block(p, *speed, 0));
-                        break;
-                    }
-                }
-                *running = true;
-                true
-            }
-            B::Celebrate(t) => {
-                let here = block_of(m.position);
-                if super::villager::raid_status(m) != super::villager::RAID_VICTORY
-                    || !no_blocks_above(m, cx.w, here)
-                {
-                    return false;
-                }
-                t.begin(cx.level.random(), cx.now);
-                true
-            }
+            } => danger::raid_sequence(m, cx, *victory, then, running),
+            B::MoveToSkySeeingSpot { running, speed } => one(
+                || movement::move_to_sky_seeing_spot(m, cx.w, *speed),
+                running,
+            ),
+            B::Celebrate(t) => danger::celebrate(m, cx, t),
             B::LocateHidingPlace {
                 running,
                 radius,
                 speed,
                 close,
-            } => {
-                if mem(m).walk_target.present() {
-                    return false;
-                }
-                let w = cx.w;
-                let near = homes_in_range(m, w, *close + 1)
-                    .into_iter()
-                    .next()
-                    .filter(|p| closer_to_center(*p, m.position, f64::from(*close)));
-                let place = near
-                    .or_else(|| {
-                        let mut all = homes_in_range(m, w, *radius);
-                        // Util.toShuffledList with the mob's random.
-                        for i in (2..=all.len()).rev() {
-                            let j = m.random.next_int_bound(i as i32).unwrap_or(0) as usize;
-                            all.swap(i - 1, j);
-                        }
-                        all.into_iter().next()
-                    })
-                    .or_else(|| mem(m).home.value());
-                if let Some(p) = place {
-                    let far = !closer_to_center(p, m.position, f64::from(*close));
-                    let mm = mem(m);
-                    mm.path.clear();
-                    mm.look_target.clear();
-                    mm.breed_target.clear();
-                    mm.interaction_target.clear();
-                    mm.hiding_place.set(p);
-                    if far {
-                        mm.walk_target.set(WalkTarget::block(p, *speed, *close));
-                    }
-                }
-                *running = true;
-                true
-            }
-            B::SetHiddenState { running, hidden } => {
-                let mm = mem(m);
-                let (Some(place), Some(heard)) =
-                    (mm.hiding_place.value(), mm.heard_bell_time.value())
-                else {
-                    return false;
-                };
-                let timed_out = heard + 300 <= now;
-                if *hidden <= 300 && !timed_out {
-                    if dist_sqr(place, block_of(m.position)) < 9 {
-                        *hidden += 1;
-                    }
-                } else {
-                    let mm = mem(m);
-                    mm.heard_bell_time.clear();
-                    mm.hiding_place.clear();
-                    brain_mut(m).update_from_schedule(cx.w.game_time, cx.w.day_time);
-                    *hidden = 0;
-                }
-                *running = true;
-                true
-            }
-            B::PlayTag(r) => one(
-                || {
-                    let mm = mem(m);
-                    let Some(friends) = mm.visible_villager_babies.value() else {
-                        return false;
-                    };
-                    if mm.walk_target.present() {
-                        return false;
-                    }
-                    if cx.level.random().next_int_bound(10).unwrap_or(0) != 0 {
-                        return false;
-                    }
-                    // What a friend chases is its INTERACTION_TARGET.
-                    let chasing = |who: Who| match who {
-                        Who::Mob(id) => {
-                            cx.w.seen(id)
-                                .and_then(|s| s.villager.as_ref())
-                                .and_then(|v| v.interaction_target)
-                        }
-                        Who::Player => None,
-                    };
-                    let me = Who::Mob(m.id);
-                    if !friends.iter().any(|&f| chasing(f) == Some(me)) {
-                        // The kid chased by the fewest (one to five) chasers, else any friend.
-                        let mut chased: Vec<(Who, i32)> = Vec::new();
-                        for &f in &friends {
-                            if let Some(c) = chasing(f) {
-                                match chased.iter_mut().find(|(k, _)| *k == c) {
-                                    Some(e) => e.1 += 1,
-                                    None => chased.push((c, 1)),
-                                }
-                            }
-                        }
-                        let target = chased
-                            .iter()
-                            .filter(|(_, n)| *n > 0 && *n <= 5)
-                            .min_by_key(|(_, n)| *n)
-                            .map(|&(k, _)| k)
-                            .or_else(|| friends.first().copied());
-                        if let Some(kid) = target {
-                            let mm = mem(m);
-                            mm.interaction_target.set(kid);
-                            mm.look_target.set(Tracker::Entity(kid, true));
-                            mm.walk_target.set(WalkTarget {
-                                target: Tracker::Entity(kid, false),
-                                speed: 0.6,
-                                close: 1,
-                            });
-                        }
-                    } else {
-                        // Chased: run to a spot inside the village.
-                        let villages = village_sections(m, cx.w);
-                        for _ in 0..10 {
-                            let Some(p) = m.land_random_pos(cx.w, 20, 8) else {
-                                continue;
-                            };
-                            let at = [
-                                p[0].floor() as i32,
-                                p[1].floor() as i32,
-                                p[2].floor() as i32,
-                            ];
-                            let section = [at[0] >> 4, at[1] >> 4, at[2] >> 4];
-                            if sections_to_village(&villages, section) <= 1 {
-                                mem(m).walk_target.set(WalkTarget::point(p, 0.6, 0));
-                                break;
-                            }
-                        }
-                    }
-                    true
-                },
-                r,
+            } => one(
+                || danger::locate_hiding_place(m, cx.w, *radius, *speed, *close),
+                running,
             ),
+            B::SetHiddenState { running, hidden } => {
+                one(|| danger::set_hidden_state(m, cx, hidden), running)
+            }
+            B::PlayTag(r) => one(|| social::play_tag(m, cx), r),
         }
     }
 
