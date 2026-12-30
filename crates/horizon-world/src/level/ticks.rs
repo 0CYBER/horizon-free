@@ -429,6 +429,17 @@ impl Ticks {
         fluid: FluidKind,
         delay: i32,
     ) -> ScheduleResult {
+        self.schedule_fluid_priority(game_time, pos, fluid, delay, TickPriority::Normal)
+    }
+    /// [`Self::schedule_fluid`] at a saved tick's own priority.
+    pub fn schedule_fluid_priority(
+        &mut self,
+        game_time: i64,
+        pos: BlockPos,
+        fluid: FluidKind,
+        delay: i32,
+        priority: TickPriority,
+    ) -> ScheduleResult {
         let pos = self.stored(pos);
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
@@ -443,7 +454,7 @@ impl Ticks {
             kind: TickTypeId(fluid.tick_type_id()),
             pos,
             trigger_tick: game_time.wrapping_add(i64::from(delay)),
-            priority: TickPriority::Normal,
+            priority,
             sub_tick_order: self.next_sub_tick(),
         };
         self.fluids.schedule(tick)

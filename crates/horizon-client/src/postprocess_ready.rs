@@ -11,9 +11,15 @@ use crate::{chunk::Chunk, chunk_map::ChunkMap, fast_hash::FxHashSet};
 
 type Key = (i32, i32);
 
-/// Whether `chunk` waits for its marks to run: lit, with marks left.
+/// Whether `chunk` waits for `LevelChunk.postProcessGeneration`: lit, with
+/// marks left or an old world's `UpgradeData` not yet applied.
 fn marked(chunk: &Chunk) -> bool {
-    chunk.lit && !chunk.postprocess.is_empty()
+    chunk.lit
+        && (!chunk.postprocess.is_empty()
+            || chunk
+                .saved
+                .as_ref()
+                .is_some_and(|saved| saved.root.contains_key(&"UpgradeData".into())))
 }
 
 /// The scan's own test of `key`: a marked chunk whose 3×3 columns are all in `chunks`.

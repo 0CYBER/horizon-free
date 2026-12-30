@@ -27,7 +27,7 @@ CampfireBlockEntity.collectImplicitComponents	port	crates/horizon-client/src/blo
 ChestBlockEntity.loadAdditional	port	crates/horizon-client/src/save.rs::decode_block_entity	Items (or loot table, via the chunk)
 ChestBlockEntity.saveAdditional	port	crates/horizon-client/src/save/block_entity_encode.rs::encode	Items
 ChestBlockEntity.stopOpen	port	crates/horizon-client/src/game/blocks/block_entity_anims.rs::Game::container_opener_event	opener count down (close side), spectators excluded
-ChestBlockEntity.swapContents	missing		only `UpgradeData.BlockFixers` (the old-world upgrade of a double chest) asks for it, and the chunk upgrade does not swap chest halves
+ChestBlockEntity.swapContents	port	crates/horizon-client/src/game/world/postprocess.rs::Game::swap_chest_contents	the old-world upgrade of a double chest
 ChestBlockEntity.recheckOpen	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	the chest's scheduled tick (ContainerOpenersCounter.scheduleRecheck, every five ticks while someone has it open) recounts its openers through `recheck_container_openers`, broadcasts the lid block event and updates a trapped chest's neighbours when the count changes
 ChestLidController.tickLid	port	crates/horizon-client-render/src/block_entity_anim.rs::ChestLid::tick	lid openness step of 0.1 per tick
 ChiseledBookShelfBlockEntity.removeItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::take_one	removes one item from the slot

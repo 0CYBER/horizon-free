@@ -1,0 +1,4 @@
+horizon-client game::postprocess::tests::upgrade_data_runs_once_and_swaps_a_north_chests_contents lib daily resources
+horizon-world level::upgrade_data::tests::indices_pair_chests_and_pop_the_unsupported lib daily resources
+horizon-world level::upgrade_data::tests::sides_connect_only_the_named_border lib daily resources
+horizon-world level::upgrade_data::tests::neighbor_ticks_reach_the_neighbour_chunk lib daily resources

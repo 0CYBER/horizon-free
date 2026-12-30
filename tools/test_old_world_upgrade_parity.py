@@ -21,7 +21,10 @@ force-loaded ones and those beside them that both servers saved as full:
 7. in the force-loaded chunks, the entities that don't despawn (KEPT) and the original's dropped items: the
    same UUIDs and data (MOVING is left out), and for STILL ones the position;
 8. the new chunks beside the old ones that both servers finished: every biome cell the same;
-9. block entities, entities and such new chunks were compared at all.
+9. block entities, entities and such new chunks were compared at all;
+10. a world from before 1.13 (OLDEST), finished chunks: at most CONNECTED_LIMIT blocks at Y>=0 are vanilla's block
+   with other properties. That version did not save how fences and panes connect, for one, so vanilla
+   works it out from the neighbours when the chunk is first live (`UpgradeData`).
 
 Worlds from 1.18 on (NEW_LAND) are opened the same way, with a rectangle that is mostly new land, and only these
 are checked: every old chunk is still saved, every chunk of the rectangle that vanilla finished is `full`, every
@@ -91,6 +94,8 @@ BELOW_TOTAL_LIMIT = 1200
 SHAPE_CHUNK_LIMIT = 60
 SHAPE_TOTAL_LIMIT = 100
 BEDROCK_TOP = 4  # the old floor is Y 0..4
+# No such block differed between four vanilla runs of 1.12.2 on 2026-12-29. Without `UpgradeData`, 254 did.
+CONNECTED_LIMIT = 10
 # Old chunks not finished on both sides. Against vanilla by block (worst 6 in a chunk and in all), and against the
 # original by air or not (worst 35 in a chunk, 50 in all).
 SAVED_CHUNK_LIMIT = 40
@@ -512,8 +517,9 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
     other = wc.read_chunks(wc.region_folder(str(other_world), 'overworld'))
     if version in NEW_LAND:
         return compare_new_land(version, vanilla, other, original, old)
-    names = ('chunks', 'blocks', 'underground', 'bedrock', 'old terrain', 'block entities', 'entities', 'biomes',
-             'new land', 'coverage')
+    names = ('chunks', 'blocks', 'connections', 'underground', 'bedrock', 'old terrain', 'block entities', 'entities',
+             'biomes', 'new land', 'coverage')
+    connected = []
     failures = {name: [] for name in names}
     for key in sorted(old):
         if key not in other:
@@ -542,6 +548,7 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
         area = 'in' if key in loaded else 'out'
         every = block_differences(vanilla[key], other[key])
         different = [d for d in every if d[0] >= 0]
+        connected += [d for d in different if d[1][0] == d[2][0] and not same_state(d[1], d[2])]
         below = [d for d in every if d[0] < 0]
         reshaped = [d for d in below if shape(d[1]) != shape(d[2])]
         for name, found in (('blocks', different), ('below', below), ('shape', reshaped)):
@@ -604,6 +611,10 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
             for position in sorted(p for p in expected.keys() | found.keys() if expected.get(p) != found.get(p)):
                 failures['block entities'].append(f'chunk {key}, block {position}: originally '
                                                   f'{expected.get(position)}, Horizon {found.get(position)}')
+
+    if version in OLDEST and len(connected) > CONNECTED_LIMIT:
+        failures['connections'].append(f'{len(connected)} blocks have other properties than in vanilla (limit '
+                                       f'{CONNECTED_LIMIT}), mostly (vanilla, Horizon) {common(connected)}')
 
     for area, name, limit, what in (
             ('in', 'blocks', TOTAL_LIMIT, 'blocks differ at Y>=0'),
