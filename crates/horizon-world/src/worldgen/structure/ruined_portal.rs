@@ -104,7 +104,7 @@ fn within(random: &mut impl RandomSource, min: i32, max: i32) -> i32 {
 pub fn start(
     context: &mut impl StartContext,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     random: &mut impl RandomSource,
     chunk: ChunkPos,
     setups: &[Setup],
@@ -227,7 +227,7 @@ pub fn start(
 /// `RuinedPortalPiece.makeSettings`: rebuild the same processor chain on load and generation.
 pub(super) fn processors(
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     props: PortalProps,
 ) -> Option<Arc<ProcessorList>> {
     let rule = |source: &str, probability: Option<f32>, target: &str| {

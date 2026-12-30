@@ -37,7 +37,7 @@ impl<E: std::fmt::Display> std::fmt::Display for BlueIceError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BlueIceError<E> {}
 impl BlueIceFeature {
-    pub fn new(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn new(bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let water = bindings.predicate_block_set(r#""minecraft:water""#)?;
         let packed = bindings.predicate_block_set(r#""minecraft:packed_ice""#)?;
         let blue = bindings.predicate_block_set(r#""minecraft:blue_ice""#)?;

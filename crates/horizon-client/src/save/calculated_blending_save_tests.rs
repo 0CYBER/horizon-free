@@ -108,7 +108,7 @@ fn a_queued_record_keeps_its_snapshot_after_the_owner_is_dropped() {
     hook(&save, (12, 0), &owner);
     let encoding = Arc::new(Encoding {
         provenance: false,
-        registry: assets.registry,
+        registry: assets.registry.clone(),
         biomes: biomes.clone(),
         tables: save.tables.get().cloned(),
         shape: save.shape,

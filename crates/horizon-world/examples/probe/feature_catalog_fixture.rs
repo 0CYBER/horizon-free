@@ -96,7 +96,7 @@ impl<W: Write> FeatureWorld for World<'_, W> {
 fn fixture(
     f: &Value,
     catalog: &FeatureCatalog,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     mut random: impl RandomSource,
     blocks: [BlockStateId; 5],
     out: &mut impl Write,

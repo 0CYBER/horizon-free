@@ -61,7 +61,7 @@ pub struct ChunkEncoder {
     /// The block registry id of each state's block, for BlockEvent.
     pub block_ids: Arc<[i32]>,
     /// State definitions for checking debug stick selections on inventory stacks.
-    pub blocks: Option<&'static horizon_world::registry::BlockRegistry>,
+    pub blocks: Option<horizon_world::registry::BlockRegistry>,
     /// The save's tables, for the heightmaps.
     pub tables: Option<Arc<crate::save::SaveTables>>,
     /// Sections already looked at, by address (see `Encoded`).
@@ -2087,7 +2087,7 @@ impl ChunkEncoder {
             mod_level: self.mod_level,
             trial_active: self.trial_active.clone(),
             block_ids: self.block_ids.clone(),
-            blocks: self.blocks,
+            blocks: self.blocks.clone(),
             tables: self.tables.clone(),
             cache: Default::default(),
             heights: Default::default(),

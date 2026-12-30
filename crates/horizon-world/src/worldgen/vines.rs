@@ -20,7 +20,7 @@ pub struct VinesFeature {
     states: [BlockStateId; 5],
 }
 impl VinesFeature {
-    pub fn new(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn new(bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let registry = bindings.registry();
         let default = registry
             .default_state("minecraft:vine")

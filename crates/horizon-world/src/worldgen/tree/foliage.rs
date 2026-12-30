@@ -77,7 +77,7 @@ fn abs(v: i32) -> i32 {
 impl FoliagePlacer {
     pub(super) fn decode(
         raw: &RawValue,
-        decoder: &mut TreeDecoder<'_, '_>,
+        decoder: &mut TreeDecoder<'_>,
     ) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(raw.get())?;
         let radius = decoder.int_provider(required(&object, "radius")?, 0, 16)?;

@@ -117,8 +117,8 @@ pub(crate) fn share_shapes(mut shapes: Vec<VoxelShape>) -> Arc<[VoxelShape]> {
     shapes
 }
 
-pub struct CachedCollisionRegistry<'r> {
-    pub(crate) registry: &'r BlockRegistry,
+pub struct CachedCollisionRegistry {
+    pub(crate) registry: BlockRegistry,
     pub(crate) shapes: Arc<[VoxelShape]>,
     pub(crate) state_shapes: Vec<i32>,
     pub(crate) grid_count: usize,
@@ -130,14 +130,14 @@ pub struct CachedCollisionRegistry<'r> {
     /// (`shapes_from_block_entity`).
     pub(crate) block_entity_shapes: std::collections::HashSet<BlockStateId>,
 }
-impl<'r> CachedCollisionRegistry<'r> {
-    pub fn registry(&self) -> &'r BlockRegistry {
-        self.registry
+impl CachedCollisionRegistry {
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
     }
-    pub fn from_nbt(tag: &Tag, registry: &'r BlockRegistry) -> io::Result<Self> {
+    pub fn from_nbt(tag: &Tag, registry: &BlockRegistry) -> io::Result<Self> {
         Self::from_table(BlockTable::check(tag, registry, "collision")?)
     }
-    pub fn from_table(table: BlockTable<'_, 'r>) -> io::Result<Self> {
+    pub fn from_table(table: BlockTable<'_, '_>) -> io::Result<Self> {
         let (tag, registry) = (table.tag(), table.registry());
         if tag.get("DataVersion") != Some(&Tag::Int(DATA_VERSION)) {
             return Err(invalid("collision DataVersion mismatch"));
@@ -371,7 +371,7 @@ impl<'r> CachedCollisionRegistry<'r> {
             }
         }
         Ok(Self {
-            registry,
+            registry: registry.clone(),
             shapes: share_shapes(shapes),
             state_shapes: state_shapes.clone(),
             grid_count: grids.len(),
@@ -469,10 +469,10 @@ impl<'r> CachedCollisionRegistry<'r> {
     }
     pub fn section_shape(
         &self,
-        section: &BlockSection<'_>,
+        section: &BlockSection,
         index: usize,
     ) -> io::Result<Option<&VoxelShape>> {
-        if !std::ptr::eq(section.registry(), self.registry) {
+        if !section.registry().same_installation(&self.registry) {
             return Err(invalid("section uses a different collision registry"));
         }
         self.cached_shape(section.get(index)?)

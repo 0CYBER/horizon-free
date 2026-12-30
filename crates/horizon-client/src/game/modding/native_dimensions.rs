@@ -594,7 +594,7 @@ mod tests {
             registry: &'static horizon_world::registry::BlockRegistry,
         }
         impl EngineChunk for Written {
-            fn registry(&self) -> &'static horizon_world::registry::BlockRegistry {
+            fn registry(&self) -> &horizon_world::registry::BlockRegistry {
                 self.registry
             }
             fn pos(&self) -> ChunkPos {

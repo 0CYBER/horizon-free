@@ -1035,7 +1035,7 @@ struct TrackingEmitter {
 pub struct ParticleLevel<'a> {
     pub world: &'a World,
     pub facts: &'a BlockFacts,
-    pub collision: &'a BlockCollisionRegistry<'a>,
+    pub collision: &'a BlockCollisionRegistry,
     /// Local player feet position and vertical velocity (`PlayerCloudParticle`).
     pub player: Option<([f64; 3], f64)>,
     pub cached_chunk: std::cell::Cell<Option<((i32, i32), Option<&'a crate::chunk::Chunk>)>>,

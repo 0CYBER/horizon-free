@@ -161,7 +161,7 @@ impl LightTables {
     /// ([`crate::models::load_occlusion`]): the face visibility loaded beside
     /// these tables reads the same `occlusion.nbt`.
     pub fn load_with_occlusion(
-        occlusion: &horizon_world::collision::CachedCollisionRegistry<'_>,
+        occlusion: &horizon_world::collision::CachedCollisionRegistry,
         facts: &BlockFacts,
     ) -> crate::Result<Self> {
         let mut tables = Self::new(facts);

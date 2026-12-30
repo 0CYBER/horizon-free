@@ -4094,9 +4094,9 @@ pub struct MobWorld<'a> {
     pub attributes: &'a Arc<horizon_world::attributes::entity::Catalog>,
     pub movement: &'a horizon_world::movement_properties::BoundMovementProperties,
     /// `LivingEntity.onClimbable` tags plus open trapdoors and ladders, O(1) by `BlockStateId`.
-    pub climbing: &'a horizon_world::climbing::ClimbingRegistry<'a>,
-    pub collision: &'a BlockCollisionRegistry<'a>,
-    pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry<'a>,
+    pub climbing: &'a horizon_world::climbing::ClimbingRegistry,
+    pub collision: &'a BlockCollisionRegistry,
+    pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry,
     pub data: &'a MobData,
     pub player: Option<PlayerView>,
     /// Switchable per-tick player views, present only when target listeners

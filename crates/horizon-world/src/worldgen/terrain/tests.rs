@@ -342,7 +342,7 @@ fn prime_heightmaps_copies_wg_twins_before_terrain() {
             .unwrap()
             .raw_data()
     );
-    let first = |chunk: &TerrainChunk<'_, Properties>, kind: HeightmapType, x: i32, z: i32| {
+    let first = |chunk: &TerrainChunk<Properties>, kind: HeightmapType, x: i32, z: i32| {
         chunk
             .heightmap(kind)
             .unwrap()

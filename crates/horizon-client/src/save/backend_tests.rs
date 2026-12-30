@@ -1808,7 +1808,7 @@ fn a_records_bytes_are_its_tag() {
         extras.root.insert("block_ticks".into(), Tag::Int(1));
         chunk.saved = Some(Arc::new(extras));
         let encoding = Encoding {
-            registry: registry(),
+            registry: registry().clone(),
             biomes: biomes().clone(),
             tables: Some(Arc::new(tables())),
             shape: LevelShape::OVERWORLD,

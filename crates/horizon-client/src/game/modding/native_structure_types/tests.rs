@@ -69,7 +69,7 @@ fn the_same_context_gives_the_same_pieces() {
         let (position, pieces) = adapter
             .find_generation_point(
                 &mut StubContext,
-                test_resources(),
+                &test_resources(),
                 ChunkPos::new(3, 7),
                 &Arc::new(Tag::Compound(Compound::new())),
                 &mut random,
@@ -84,7 +84,7 @@ fn the_same_context_gives_the_same_pieces() {
 /// saved tower comes back the same tower, not a rebuilt one.
 #[test]
 fn a_saved_piece_loads_back_the_same() {
-    let resources = test_resources();
+    let resources = &test_resources();
     let adapter = Adapter::new("testmod:boxes", Arc::new(Boxes));
     let mut random = WorldgenRandom::new(LegacyRandom::new(0));
     random.set_large_feature_seed(1, 0, 0);
@@ -103,7 +103,7 @@ fn a_saved_piece_loads_back_the_same() {
         Some(Tag::String(s)) if s.to_string_lossy() == "testmod:boxes"
     ));
     assert_eq!(tag.get(&"Min".into()), Some(&Tag::IntArray(vec![0, 64, 0])));
-    let loaded = adapter.load_piece(resources.registry, &tag).unwrap();
+    let loaded = adapter.load_piece(&resources.registry, &tag).unwrap();
     assert_eq!(loaded.bounding_box(), pieces[0].bounding_box());
     assert_eq!(loaded.type_name(), "testmod:boxes");
     // And what came back is the saved one, not a fresh generation.
@@ -171,14 +171,14 @@ fn the_engines_after_place_call_reaches_the_type() {
     let (_, pieces) = adapter
         .find_generation_point(
             &mut StubContext,
-            test_resources(),
+            &test_resources(),
             ChunkPos::new(1, 1),
             &Arc::new(Tag::Compound(Compound::new())),
             &mut random,
         )
         .unwrap();
     let boxes: Vec<BoundingBox> = pieces.iter().map(|p| p.bounding_box()).collect();
-    let resources = test_resources();
+    let resources = &test_resources();
     struct NoSolid;
     impl SolidRender for NoSolid {
         fn solid_render(&self, _: horizon_world::registry::BlockStateId) -> bool {
@@ -407,9 +407,8 @@ impl horizon_world::worldgen::structure::legacy::PieceWorld for RecordingWorld {
 }
 
 /// The engine's own placement tests build their registry this way
-/// (`legacy::tests::registry`): two facts rows, held once for the
-/// `&'static` the engine's resources take — no game resources needed.
-fn test_resources() -> &'static horizon_world::worldgen::structure::StructureResources {
+/// (`legacy::tests::registry`): two facts rows, no game resources needed.
+fn test_resources() -> horizon_world::worldgen::structure::StructureResources {
     mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
     let facts = serde_json::json!({
         "states": [
@@ -427,16 +426,14 @@ fn test_resources() -> &'static horizon_world::worldgen::structure::StructureRes
 
 fn resources_for_registry(
     registry: horizon_world::registry::BlockRegistry,
-) -> &'static horizon_world::worldgen::structure::StructureResources {
-    Box::leak(Box::new(
-        horizon_world::worldgen::structure::StructureResources::new(
-            Box::leak(Box::new(registry)),
-            horizon_world::worldgen::structure::StateTransforms::default(),
-            std::path::Path::new("/nonexistent"),
-            std::collections::BTreeMap::new(),
-            &std::collections::BTreeMap::new(),
-        ),
-    ))
+) -> horizon_world::worldgen::structure::StructureResources {
+    horizon_world::worldgen::structure::StructureResources::new(
+        &registry,
+        horizon_world::worldgen::structure::StateTransforms::default(),
+        std::path::Path::new("/nonexistent"),
+        std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
+    )
 }
 
 /// `placeBlock`'s clipping: a write outside `chunk_box` answers `false`
@@ -445,7 +442,7 @@ fn resources_for_registry(
 #[test]
 fn a_write_outside_the_chunk_box_is_dropped_silently() {
     use horizon_world::worldgen::structure::legacy::{PieceContext as EngineContext, SolidRender};
-    let resources = test_resources();
+    let resources = &test_resources();
     struct Air;
     impl SolidRender for Air {
         fn solid_render(&self, _: horizon_world::registry::BlockStateId) -> bool {
@@ -597,7 +594,7 @@ fn structure_config_is_converted_at_load_and_shared_by_starts() {
     );
     // Discard the source text: starts must use the retained prepared value, not a config map.
     definitions.clear();
-    let resources = test_resources();
+    let resources = &test_resources();
     let mut random = WorldgenRandom::new(LegacyRandom::new(0));
     for _ in 0..2 {
         assert!(
@@ -679,8 +676,9 @@ fn compiled_book_piece_resolves_on_worker_load_and_refuses_bad_saved_values() {
         .next()
         .unwrap();
     std::thread::spawn(move || {
+        let resources = &resources;
         assert!(crate::game::api_values::block_state::current().is_err());
-        let metadata = WorkerResources::definitions(resources.registry).unwrap();
+        let metadata = WorkerResources::definitions(&resources.registry).unwrap();
         let adapter = Adapter::new("mymod:tower", implementation.clone());
         let tag = Compound::from([
             ("block".into(), Tag::String("minecraft:oak_log".into())),
@@ -696,9 +694,9 @@ fn compiled_book_piece_resolves_on_worker_load_and_refuses_bad_saved_values() {
             let mut invalid = tag.clone();
             invalid.insert(key.into(), value);
             assert!(implementation.load_piece(metadata, &invalid).is_err());
-            assert!(adapter.load_piece(resources.registry, &invalid).is_none());
+            assert!(adapter.load_piece(&resources.registry, &invalid).is_none());
         }
-        let piece = adapter.load_piece(resources.registry, &tag).unwrap();
+        let piece = adapter.load_piece(&resources.registry, &tag).unwrap();
         assert_eq!(
             piece.bounding_box(),
             BoundingBox::new([1, 64, 2], [1, 66, 2])
@@ -811,7 +809,7 @@ fn piece_beardifier_shapes_terrain_and_is_resolved_once() {
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let adapter = Adapter::new("probe:terrain", Arc::new(TerrainType(calls.clone())));
-    let resources = test_resources();
+    let resources = &test_resources();
     let (_, generated) = adapter
         .find_generation_point(
             &mut StubContext,
@@ -826,7 +824,7 @@ fn piece_beardifier_shapes_terrain_and_is_resolved_once() {
         .iter()
         .map(|piece| {
             adapter
-                .load_piece(resources.registry, &piece.save().unwrap())
+                .load_piece(&resources.registry, &piece.save().unwrap())
                 .unwrap()
         })
         .collect();

@@ -184,10 +184,10 @@ fn rule_or_skip(
         Err(e) => Err(e),
     }
 }
-pub struct BlockSurvivalRegistry<'r> {
-    registry: &'r BlockRegistry,
-    support: Arc<BlockSupportRegistry<'r>>,
-    collision: Arc<BlockCollisionRegistry<'r>>,
+pub struct BlockSurvivalRegistry {
+    registry: BlockRegistry,
+    support: Arc<BlockSupportRegistry>,
+    collision: Arc<BlockCollisionRegistry>,
     solid: BoundBlockProperty,
     liquid: BoundBlockProperty,
     flammable: StateSet,
@@ -224,20 +224,20 @@ pub struct BlockSurvivalRegistry<'r> {
     bubble_up: StateSet,
     bubble_down: StateSet,
 }
-impl<'r> BlockSurvivalRegistry<'r> {
+impl BlockSurvivalRegistry {
     pub fn new(
-        registry: &'r BlockRegistry,
-        properties: &BlockPropertiesRegistry<'r>,
-        support: Arc<BlockSupportRegistry<'r>>,
-        collision: Arc<BlockCollisionRegistry<'r>>,
+        registry: &BlockRegistry,
+        properties: &BlockPropertiesRegistry,
+        support: Arc<BlockSupportRegistry>,
+        collision: Arc<BlockCollisionRegistry>,
         definitions: &SurvivalDefinitions,
         tags: &BTreeMap<String, Vec<String>>,
         fluid_tags: &BTreeMap<String, Vec<String>>,
         asks_their_ground: StateSet,
     ) -> io::Result<Self> {
-        if !std::ptr::eq(registry, properties.registry())
-            || !std::ptr::eq(registry, support.registry())
-            || !std::ptr::eq(registry, collision.registry())
+        if !registry.same_installation(properties.registry())
+            || !registry.same_installation(support.registry())
+            || !registry.same_installation(collision.registry())
         {
             return Err(invalid("survival inputs use different registries"));
         }
@@ -506,7 +506,7 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 })
         };
         Ok(Self {
-            registry,
+            registry: registry.clone(),
             support,
             collision,
             solid: properties.bind(BlockProperty::Solid),

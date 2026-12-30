@@ -90,13 +90,13 @@ fn run_beside<A: Send, B>(
 
 /// The movement and climbing tables of `items`' block tags.
 fn motion_tables(
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &horizon_world::registry::BlockRegistry,
     blocks: &horizon_world::movement_properties::BoundMovementProperties,
     trapdoors: &std::collections::BTreeSet<String>,
     items: &Items,
 ) -> std::io::Result<(
     horizon_world::movement_properties::BoundMovementProperties,
-    horizon_world::climbing::ClimbingRegistry<'static>,
+    horizon_world::climbing::ClimbingRegistry,
 )> {
     let block_tag_set = |name: &str| -> std::collections::BTreeSet<String> {
         items
@@ -693,7 +693,7 @@ impl Game<'_> {
     ) -> &horizon_world::movement_properties::BoundMovementProperties {
         world_movement!(self)
     }
-    pub(super) fn world_climbing(&self) -> &horizon_world::climbing::ClimbingRegistry<'static> {
+    pub(super) fn world_climbing(&self) -> &horizon_world::climbing::ClimbingRegistry {
         world_climbing!(self)
     }
     pub(super) fn build_motion_tables(
@@ -701,7 +701,7 @@ impl Game<'_> {
         items: &Items,
     ) -> Result<(
         horizon_world::movement_properties::BoundMovementProperties,
-        horizon_world::climbing::ClimbingRegistry<'static>,
+        horizon_world::climbing::ClimbingRegistry,
     )> {
         Ok(motion_tables(
             self.pack.assets.registry,
@@ -723,9 +723,7 @@ impl Game<'_> {
                 });
         self.server_items = items;
     }
-    pub(super) fn mob_suffocation(
-        &self,
-    ) -> &horizon_world::suffocation::SuffocationRegistry<'static> {
+    pub(super) fn mob_suffocation(&self) -> &horizon_world::suffocation::SuffocationRegistry {
         self.world_tables
             .as_ref()
             .map_or_else(|| self.res.suffocation(), |t| &t.suffocation)
@@ -874,7 +872,7 @@ impl Game<'_> {
                 && inputs.root == root
                 && inputs.content.same_generation(stack.content.source())
                 && inputs.conditions == conditions
-                && std::ptr::eq(inputs.registry, self.pack.assets.registry)
+                && inputs.registry.same_installation(self.pack.assets.registry)
         });
         // Reading items calls no mod code, so a code mod's server shares them
         // too. The tables built from recipes are read again when a mod decodes

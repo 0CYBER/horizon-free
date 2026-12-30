@@ -24,7 +24,7 @@ use std::{borrow::Cow, collections::HashMap, sync::Arc};
 pub struct ModTerrain {
     generator_type: Identifier,
     generator: Arc<dyn ModChunkGenerator>,
-    registry: &'static BlockRegistry,
+    registry: BlockRegistry,
     shape: LevelShape,
     biomes: Biomes,
     biome_ids: HashMap<String, u16>,
@@ -86,7 +86,7 @@ impl ModTerrain {
         stem: &serde_json::Value,
         generators: &ModChunkGenerators,
         sources: &ModBiomeSources,
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biome_ids: HashMap<String, u16>,
         shape: LevelShape,
         seed: i64,
@@ -106,7 +106,7 @@ impl ModTerrain {
         level: &str,
         generator: LevelGenerator,
         sources: &ModBiomeSources,
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biome_ids: HashMap<String, u16>,
         shape: LevelShape,
         seed: i64,
@@ -130,7 +130,7 @@ impl ModTerrain {
         Ok(Self {
             generator_type: generator.id,
             generator: generator.generator,
-            registry,
+            registry: registry.clone(),
             shape,
             biomes,
             biome_ids,
@@ -217,8 +217,8 @@ struct Filling<'a> {
 }
 
 impl ChunkAccess for Filling<'_> {
-    fn registry(&self) -> &'static BlockRegistry {
-        self.terrain.registry
+    fn registry(&self) -> &BlockRegistry {
+        &self.terrain.registry
     }
     fn pos(&self) -> ChunkPos {
         self.pos
@@ -236,10 +236,10 @@ impl ChunkAccess for Filling<'_> {
         self.terrain.shape.height
     }
     fn state(&self, name: &str) -> BlockStateId {
-        block_state(self.terrain.registry, name, &[])
+        block_state(&self.terrain.registry, name, &[])
     }
     fn state_with(&self, name: &str, properties: &[(&str, &str)]) -> BlockStateId {
-        block_state(self.terrain.registry, name, properties)
+        block_state(&self.terrain.registry, name, properties)
     }
     fn set_block(&mut self, [x, y, z]: [i32; 3], state: BlockStateId) -> bool {
         let inside = x >> 4 == self.pos.x

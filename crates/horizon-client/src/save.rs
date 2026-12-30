@@ -3319,7 +3319,7 @@ fn write_region_batch(
                     BackendRecord::Chunk(
                         chunk,
                         BackendContext {
-                            registry: encoding.registry,
+                            registry: &encoding.registry,
                             biomes: &encoding.biomes,
                             tables: encoding.tables.as_deref(),
                             shape: encoding.shape,
@@ -3634,7 +3634,7 @@ enum Record {
 }
 /// What encoding a chunk needs, captured when it is queued.
 struct Encoding {
-    registry: &'static BlockRegistry,
+    registry: BlockRegistry,
     biomes: Arc<Biomes>,
     tables: Option<Arc<SaveTables>>,
     shape: LevelShape,
@@ -3675,7 +3675,7 @@ impl Record {
             Record::Limbo(t, ..) => t.clone(),
             Record::Chunk(c, e, blending) => Some(Arc::new(encode_saved(
                 c,
-                e.registry,
+                &e.registry,
                 &e.biomes,
                 e.tables.as_deref(),
                 e.shape,
@@ -3689,7 +3689,7 @@ impl Record {
             ))),
             Record::Proto(p, e) => Some(Arc::new(encode_proto(
                 p,
-                e.registry,
+                &e.registry,
                 &e.biomes,
                 e.tables.as_deref(),
                 e.shape,
@@ -3903,7 +3903,7 @@ impl WorldConvertTotals {
 pub struct WorldConvertRequest<'a> {
     pub world: &'a Path,
     pub into: WorldStorageFormat,
-    pub registry: &'static BlockRegistry,
+    pub registry: &'a BlockRegistry,
     pub biomes: &'a crate::biome::Biomes,
     pub tables: &'a SaveTables,
     pub shapes: &'a crate::chunk::LevelShapes,
@@ -5783,12 +5783,12 @@ impl SaveDir {
     pub fn save_protos(
         &self,
         protos: Vec<SavedProto>,
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
     ) -> Result<()> {
         biomes.ensure_saveable()?;
         let encoding = Arc::new(Encoding {
-            registry,
+            registry: registry.clone(),
             biomes: biomes.clone(),
             tables: self.tables.get().cloned(),
             shape: self.shape,
@@ -6058,7 +6058,7 @@ impl SaveDir {
     pub fn save_later(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
     ) -> Result<usize> {
         self.save_later_with_poi_claims(chunks, registry, biomes, None, None)
@@ -6068,7 +6068,7 @@ impl SaveDir {
     pub fn save_later_fenced(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<usize> {
@@ -6079,7 +6079,7 @@ impl SaveDir {
     pub fn save_later_with_poi_claims(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
         poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
@@ -6094,7 +6094,7 @@ impl SaveDir {
     pub fn save_later_with_poi_claims_on_persisted(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
         poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,

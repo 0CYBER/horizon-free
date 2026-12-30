@@ -61,10 +61,7 @@ pub struct EndSpikeFeature {
     blocks: Arc<TreeBlocks>,
 }
 impl EndSpikeFeature {
-    pub(crate) fn decode(
-        json: &str,
-        bindings: &FeatureBlockBindings<'_>,
-    ) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         if kind(&object)? != "minecraft:end_spike" {
             return Err(DecodeError::Field("end spike type"));

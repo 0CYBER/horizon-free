@@ -17,10 +17,10 @@ use std::{
 
 /// The predicates installed by Blocks' registrations. Predicate evaluation,
 /// including full-shape tests and block entities, stays in SuffocationRegistry.
-pub fn bind<'r>(
-    collision: Arc<BlockCollisionRegistry<'r>>,
+pub fn bind(
+    collision: Arc<BlockCollisionRegistry>,
     causes_suffocation: &BTreeSet<String>,
-) -> io::Result<SuffocationRegistry<'r>> {
+) -> io::Result<SuffocationRegistry> {
     use SuffocationDefinition::*;
     let registry = collision.registry();
     let mut definitions = BTreeMap::new();
@@ -90,7 +90,7 @@ pub fn in_wall(
 /// entity published its collision (`BlockEntityShapes`) answers with that shape.
 pub fn suffocating_shape_intersects(
     world: &World,
-    suffocation: &SuffocationRegistry<'_>,
+    suffocation: &SuffocationRegistry,
     [x, y, z]: [i32; 3],
     bounds: &Aabb,
 ) -> bool {

@@ -11,11 +11,11 @@ use {
 };
 /// The pinned implementation audit establishes that every interaction shape is
 /// static per state. The import retains native alias/canonical shape identity.
-pub struct InteractionShapes<'r> {
-    shapes: CachedCollisionRegistry<'r>,
+pub struct InteractionShapes {
+    shapes: CachedCollisionRegistry,
 }
-impl<'r> InteractionShapes<'r> {
-    pub fn from_nbt(tag: &Tag, registry: &'r BlockRegistry) -> io::Result<Self> {
+impl InteractionShapes {
+    pub fn from_nbt(tag: &Tag, registry: &BlockRegistry) -> io::Result<Self> {
         if tag.get("kind") != Some(&Tag::String("interaction".into())) {
             return Err(invalid("not an interaction shape table"));
         }
@@ -27,7 +27,7 @@ impl<'r> InteractionShapes<'r> {
         }
         Ok(Self { shapes })
     }
-    pub fn registry(&self) -> &'r BlockRegistry {
+    pub fn registry(&self) -> &BlockRegistry {
         self.shapes.registry()
     }
     pub fn shape(&self, state: BlockStateId) -> io::Result<&VoxelShape> {

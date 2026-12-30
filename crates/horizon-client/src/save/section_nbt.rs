@@ -355,7 +355,7 @@ pub(super) mod tests {
              palette_cache: Option<Arc<SavedPaletteBudget>>| {
                 let encoding = Arc::new(Encoding {
                     provenance: false,
-                    registry,
+                    registry: registry.clone(),
                     biomes: Arc::clone(&biomes),
                     tables: None,
                     shape: LevelShape::OVERWORLD,

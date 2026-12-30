@@ -22,8 +22,8 @@ use {
     },
 };
 struct World<'a, W> {
-    collisions: &'a CachedCollisionRegistry<'a>,
-    pistons: &'a PistonBlockBindings<'a>,
+    collisions: &'a CachedCollisionRegistry,
+    pistons: &'a PistonBlockBindings,
     dynamic: &'a [Option<DynamicSupport>],
     active: Option<MovingPistonState>,
     noclip: Option<Direction>,

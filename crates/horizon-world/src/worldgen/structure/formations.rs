@@ -91,7 +91,7 @@ pub fn generate(
     context: &mut impl StartContext,
     pools: &Pools,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     random: &mut impl RandomSource,
     chunk: ChunkPos,
 ) -> Option<([i32; 3], Vec<PoolPiece>)> {

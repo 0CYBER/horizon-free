@@ -75,7 +75,7 @@ impl CarvingBlocks {
 /// dirt below subsequent carved cells is restored through `top_material`.
 /// Earlier writes, aquifer state and fluid postprocessing survive later errors.
 pub fn apply_carving_mask<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStates>(
-    chunk: &mut TerrainChunk<'_, B>,
+    chunk: &mut TerrainChunk<B>,
     mask: &CarvingMask,
     rule: MaterialRule,
     inputs: TopMaterialInputs<'_, R, S>,
@@ -97,7 +97,7 @@ pub fn apply_carving_mask_shared<
     S: MaterialSurfaceQueries,
     B: TerrainBlockStates,
 >(
-    chunk: &mut TerrainChunk<'_, B>,
+    chunk: &mut TerrainChunk<B>,
     mask: &CarvingMask,
     rule: &MaterialRule,
     shared: &mut Option<CompiledSurfaceRule<R>>,
@@ -207,7 +207,7 @@ where
 /// Evaluate the pending dirt repair, creating the top-material worker on
 /// first use.
 fn evaluate_repairs<R, S, B>(
-    chunk: &mut TerrainChunk<'_, B>,
+    chunk: &mut TerrainChunk<B>,
     blocks: &CarvingBlocks,
     x: i32,
     z: i32,
@@ -378,8 +378,8 @@ mod tests {
     }
 
     fn assert_chunks_equal(
-        a: &TerrainChunk<'_, SimpleStates>,
-        b: &TerrainChunk<'_, SimpleStates>,
+        a: &TerrainChunk<SimpleStates>,
+        b: &TerrainChunk<SimpleStates>,
         min_y: i32,
         max_y_excl: i32,
         label: &str,

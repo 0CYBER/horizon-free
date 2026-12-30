@@ -217,7 +217,7 @@ pub(super) struct CoreTables {
     pub(super) gameplay: GameplayTables,
     pub(super) biomes: Arc<Biomes>,
     pub(super) environment: Environment,
-    pub(super) collision: Arc<BlockCollisionRegistry<'static>>,
+    pub(super) collision: Arc<BlockCollisionRegistry>,
 }
 pub(super) type BehaviourSources = (
     serde_json::Value,
@@ -243,14 +243,14 @@ pub(super) struct GameplayTables {
 /// `occlusion.nbt`, read once: the face visibility and the light tables both
 /// resolve it, and each used to decode it on its own thread.
 type SharedOcclusion = std::sync::OnceLock<
-    std::result::Result<horizon_world::collision::CachedCollisionRegistry<'static>, String>,
+    std::result::Result<horizon_world::collision::CachedCollisionRegistry, String>,
 >;
 
 fn shared_occlusion<'a>(
     root: &std::path::Path,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &horizon_world::registry::BlockRegistry,
     shared: &'a SharedOcclusion,
-) -> std::result::Result<&'a horizon_world::collision::CachedCollisionRegistry<'static>, String> {
+) -> std::result::Result<&'a horizon_world::collision::CachedCollisionRegistry, String> {
     shared
         .get_or_init(|| {
             startup::time("core.occlusion", || models::load_occlusion(root, registry))

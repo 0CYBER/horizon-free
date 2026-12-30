@@ -123,7 +123,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             .is_climbable_tag(BlockStateId(u32::MAX))
             .is_err()
     );
-    assert!(std::ptr::eq(bindings[0].registry(), &registry));
+    assert!(bindings[0].registry().same_installation(&registry));
     let mut out = io::BufWriter::new(fs::File::create(dir.join("rust.txt"))?);
     for line in fs::read_to_string(dir.join("inputs.txt"))?.lines() {
         let f: Value = serde_json::from_str(line)?;

@@ -776,7 +776,7 @@ fn out_of_bounds() -> io::Error {
 }
 #[allow(clippy::box_collection)] // `free`: boxing keeps an empty list one pointer inline
 #[derive(Clone)]
-pub struct BlockSection<'r> {
+pub struct BlockSection {
     palette: Vec<BlockStateId>,
     // Cached palette slot for `id_in` (`u32::MAX` for none).
     last: u32,
@@ -787,12 +787,12 @@ pub struct BlockSection<'r> {
     // Boxed for the same reason: a uniform section (the common case) would
     // otherwise carry the whole `PackedStorage` header inline.
     storage: Option<Box<PackedStorage>>,
-    registry: &'r BlockRegistry,
+    registry: BlockRegistry,
     // Boxed: sections loaded from NBT usually carry no keys beyond
     // `palette`/`data`, so the empty map costs one pointer inline.
     extra: Option<Box<Compound>>,
 }
-impl<'r> BlockSection<'r> {
+impl BlockSection {
     /// The section's heap bytes: its packed storage, and its palette, counts
     /// and free list (`horizon-ctl memory`; extra NBT not counted).
     pub fn heap_bytes(&self) -> [usize; 2] {
@@ -814,10 +814,10 @@ impl<'r> BlockSection<'r> {
     pub fn storage_bits(&self) -> u8 {
         self.storage.as_ref().map_or(0, |s| s.bits())
     }
-    pub fn registry(&self) -> &'r BlockRegistry {
-        self.registry
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
     }
-    pub fn uniform(state: BlockStateId, registry: &'r BlockRegistry) -> io::Result<Self> {
+    pub fn uniform(state: BlockStateId, registry: &BlockRegistry) -> io::Result<Self> {
         if registry.state(state).is_none() {
             return Err(invalid("state ID outside registry"));
         }
@@ -827,7 +827,7 @@ impl<'r> BlockSection<'r> {
             counts: vec![4096],
             free: None,
             storage: None,
-            registry,
+            registry: registry.clone(),
             extra: None,
         })
     }
@@ -836,7 +836,7 @@ impl<'r> BlockSection<'r> {
     pub(crate) fn from_states(
         states: &[u32; 4096],
         base: BlockStateId,
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
     ) -> Option<Self> {
         if states.iter().any(|&state| state as usize >= registry.len()) {
             return None;
@@ -886,11 +886,11 @@ impl<'r> BlockSection<'r> {
             counts,
             free,
             storage: Some(Box::new(storage)),
-            registry,
+            registry: registry.clone(),
             extra: None,
         })
     }
-    pub fn from_nbt(tag: &Tag, registry: &'r BlockRegistry) -> io::Result<Self> {
+    pub fn from_nbt(tag: &Tag, registry: &BlockRegistry) -> io::Result<Self> {
         let Tag::Compound(map) = tag else {
             return Err(invalid("palette container is not a compound"));
         };
@@ -1001,7 +1001,7 @@ impl<'r> BlockSection<'r> {
                 counts,
                 free,
                 storage: Some(Box::new(storage)),
-                registry,
+                registry: registry.clone(),
                 extra,
             });
         }
@@ -1041,7 +1041,7 @@ impl<'r> BlockSection<'r> {
             counts: dedup_counts,
             free: None,
             storage: Some(Box::new(dedup_storage)),
-            registry,
+            registry: registry.clone(),
             extra,
         })
     }

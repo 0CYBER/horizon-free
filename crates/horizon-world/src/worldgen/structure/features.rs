@@ -20,7 +20,7 @@ use {
     horizon_core::bounding_box::BoundingBox,
 };
 
-fn resources(bindings: &FeatureBlockBindings<'_>) -> Result<Arc<StructureResources>, DecodeError> {
+fn resources(bindings: &FeatureBlockBindings) -> Result<Arc<StructureResources>, DecodeError> {
     bindings
         .structures
         .clone()
@@ -42,7 +42,7 @@ pub struct TemplateFeature {
     resources: Arc<StructureResources>,
 }
 impl TemplateFeature {
-    pub fn decode(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn decode(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let resources = resources(bindings)?;
         let value: Value = serde_json::from_str(json)?;
         let raw: Box<RawValue> = serde_json::from_str(&value["templates"].to_string())?;
@@ -121,7 +121,7 @@ pub struct FossilFeature {
     resources: Arc<StructureResources>,
 }
 impl FossilFeature {
-    pub fn decode(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn decode(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let resources = resources(bindings)?;
         let value: Value = serde_json::from_str(json)?;
         let list = |key: &'static str| -> Result<Vec<Arc<StructureTemplate>>, DecodeError> {

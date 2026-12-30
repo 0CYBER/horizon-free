@@ -22,15 +22,15 @@ fn bounds(v: &Value) -> Aabb {
         Vec3::new(number(&v[3]), number(&v[4]), number(&v[5])),
     )
 }
-struct World<'a, 'r> {
+struct World<'a> {
     out: &'a mut dyn Write,
     calls: i64,
     fail: i64,
     min: i32,
     height: i32,
-    sections: Vec<BlockSection<'r>>,
+    sections: Vec<BlockSection>,
 }
-impl World<'_, '_> {
+impl World<'_> {
     fn query(&mut self, s: impl AsRef<str>) -> io::Result<()> {
         writeln!(self.out, "{}", s.as_ref())?;
         let n = self.calls;
@@ -42,7 +42,7 @@ impl World<'_, '_> {
         }
     }
 }
-impl FluidOccupancyWorld for World<'_, '_> {
+impl FluidOccupancyWorld for World<'_> {
     type Error = io::Error;
     type Chunk = ();
     fn minimum_section_y(&mut self) -> io::Result<i32> {
@@ -56,7 +56,7 @@ impl FluidOccupancyWorld for World<'_, '_> {
     fn chunk(&mut self, x: i32, z: i32) -> io::Result<()> {
         self.query(format!("chunk {x} {z}"))
     }
-    fn section(&mut self, _: (), y: i32) -> io::Result<&BlockSection<'_>> {
+    fn section(&mut self, _: (), y: i32) -> io::Result<&BlockSection> {
         self.query(format!("section {y}"))?;
         Ok(&self.sections[(y - (self.min >> 4)) as usize])
     }
@@ -82,7 +82,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let fluid = FluidPresence::new(&registry)?;
     assert!(fluid.has_fluid(BlockStateId(u32::MAX)).is_err());
-    assert!(std::ptr::eq(fluid.registry(), &registry));
+    assert!(fluid.registry().same_installation(&registry));
     {
         let air = registry.default_state("minecraft:air").unwrap();
         let mut sink = io::sink();

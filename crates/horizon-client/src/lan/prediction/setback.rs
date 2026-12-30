@@ -70,7 +70,7 @@ fn within_border(border: Option<&BorderGeometry>, bounds: Aabb) -> bool {
 
 fn is_clear(
     world: &World,
-    collision: &BlockCollisionRegistry<'_>,
+    collision: &BlockCollisionRegistry,
     border: Option<&BorderGeometry>,
     dimensions: Dimensions,
     exclusions: &CollisionExclusions,
@@ -105,7 +105,7 @@ fn is_clear(
 /// tightly outside the colliding block shapes intersecting `agreed`, or `agreed` if entombed.
 pub fn safe_setback_position(
     world: &World,
-    collision: &BlockCollisionRegistry<'_>,
+    collision: &BlockCollisionRegistry,
     border: Option<&BorderGeometry>,
     dimensions: Dimensions,
     exclusions: &CollisionExclusions,

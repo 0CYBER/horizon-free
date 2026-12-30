@@ -284,7 +284,7 @@ pub fn state(
     name: &str,
     properties: &[(&str, &str)],
 ) -> BlockStateId {
-    block_state(resources.registry, name, properties)
+    block_state(&resources.registry, name, properties)
 }
 
 /// A block state of `registry` by block name, a bare name being vanilla's:
@@ -1037,7 +1037,7 @@ impl TemplatePiece {
             }
         }
         for (pos, final_state) in jigsaws {
-            let state = super::template::parse_state_string(resources.registry, &final_state)
+            let state = super::template::parse_state_string(&resources.registry, &final_state)
                 .unwrap_or_else(|| c.state("air"));
             c.world.set(pos, state, 3)?;
         }

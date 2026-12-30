@@ -677,7 +677,7 @@ impl TerrainAquifer for TracedAquifer<'_> {
     }
 }
 fn dump<B: TerrainBlockStates>(
-    chunk: &mut TerrainChunk<'_, B>,
+    chunk: &mut TerrainChunk<B>,
     height: i32,
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {

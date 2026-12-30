@@ -217,7 +217,7 @@ pub fn assemble(
     context: &mut impl StartContext,
     pools: &Pools,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     chunk: ChunkPos,
     start: [i32; 3],
 ) -> Option<([i32; 3], Vec<PoolPiece>)> {
@@ -679,7 +679,7 @@ struct Assembler<'a> {
     counted: &'a Counts,
     pools: &'a Pools,
     resources: &'a StructureResources,
-    bindings: &'a FeatureBlockBindings<'a>,
+    bindings: &'a FeatureBlockBindings,
     pieces: Vec<PoolPiece>,
     /// Per piece: the free space it was placed in, and its depth.
     states: Vec<(Rc<RefCell<Free>>, i32)>,

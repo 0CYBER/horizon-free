@@ -1449,11 +1449,7 @@ pub const HELP: &[&str] = &[
 /// (setting a mode does nothing when it is already theirs). A world open to
 /// LAN is an integrated server, which leaves out the players who have game
 /// master permission; a dedicated server does not.
-fn enforce_guest_game_mode(
-    host: &mut LanHost,
-    world: &World,
-    collision: &BlockCollisionRegistry<'_>,
-) {
+fn enforce_guest_game_mode(host: &mut LanHost, world: &World, collision: &BlockCollisionRegistry) {
     if !host.hub.config.force_game_mode {
         return;
     }
@@ -1656,7 +1652,7 @@ impl Game<'_> {
             &biome_names,
             &registry,
         );
-        encoder.blocks = Some(self.pack.assets.registry);
+        encoder.blocks = Some(self.pack.assets.registry.clone());
         encoder.tables = Some(
             self.save
                 .tables

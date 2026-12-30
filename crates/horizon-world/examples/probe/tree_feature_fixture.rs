@@ -117,7 +117,7 @@ impl Terrain {
     }
 }
 
-struct World<'a, 'r, W> {
+struct World<'a, W> {
     out: &'a mut W,
     terrain: Terrain,
     overlay: BTreeMap<[i32; 3], BlockStateId>,
@@ -125,9 +125,9 @@ struct World<'a, 'r, W> {
     height: i32,
     fluids: &'a FluidStateTable,
     tags: &'a BTreeMap<String, StateSet>,
-    support: &'a BlockSupportRegistry<'r>,
-    survival: &'a BlockSurvivalRegistry<'r>,
-    collision: &'a BlockCollisionRegistry<'r>,
+    support: &'a BlockSupportRegistry,
+    survival: &'a BlockSurvivalRegistry,
+    collision: &'a BlockCollisionRegistry,
     seed: i64,
     chest: BlockStateId,
     world_random: LegacyRandom,
@@ -139,7 +139,7 @@ struct World<'a, 'r, W> {
     vegetation: StateSet,
     air: BlockStateId,
 }
-impl<W: Write> World<'_, '_, W> {
+impl<W: Write> World<'_, W> {
     fn get(&self, p: [i32; 3]) -> BlockStateId {
         if p[1] < MIN_Y || p[1] >= MIN_Y + HEIGHT {
             return self.void_air;
@@ -153,7 +153,7 @@ impl<W: Write> World<'_, '_, W> {
 fn query(error: impl std::fmt::Display) -> PlacementQueryError {
     PlacementQueryError::Failed(error.to_string())
 }
-impl<W: Write> FeatureWorld for World<'_, '_, W> {
+impl<W: Write> FeatureWorld for World<'_, W> {
     type Error = io::Error;
     fn block(&mut self, p: [i32; 3]) -> io::Result<BlockStateId> {
         Ok(self.get(p))
@@ -171,7 +171,7 @@ impl<W: Write> FeatureWorld for World<'_, '_, W> {
         Ok(true)
     }
 }
-impl<W: Write> DynamicSupportWorld for World<'_, '_, W> {
+impl<W: Write> DynamicSupportWorld for World<'_, W> {
     type Error = io::Error;
     fn shulker_is_closed(&mut self, _: [i32; 3]) -> io::Result<Option<bool>> {
         Ok(None)
@@ -180,7 +180,7 @@ impl<W: Write> DynamicSupportWorld for World<'_, '_, W> {
         Ok(None)
     }
 }
-impl<W: Write> DynamicCollisionWorld for World<'_, '_, W> {
+impl<W: Write> DynamicCollisionWorld for World<'_, W> {
     fn shulker_collision_state(
         &mut self,
         _: [i32; 3],
@@ -188,7 +188,7 @@ impl<W: Write> DynamicCollisionWorld for World<'_, '_, W> {
         Ok(None)
     }
 }
-impl<W: Write> SurvivalWorld for World<'_, '_, W> {
+impl<W: Write> SurvivalWorld for World<'_, W> {
     fn block_state(&mut self, p: [i32; 3]) -> io::Result<BlockStateId> {
         Ok(self.get(p))
     }
@@ -201,7 +201,7 @@ impl<W: Write> SurvivalWorld for World<'_, '_, W> {
         Ok(15)
     }
 }
-impl<W: Write> PlacementContext for World<'_, '_, W> {
+impl<W: Write> PlacementContext for World<'_, W> {
     /// StructureTemplate.updateShapeAtEdge: the state, then its neighbour.
     /// VineBlock.updateShape drops a vine left without faces on any update
     /// but from below; the other fixture states keep their shape.
@@ -413,9 +413,9 @@ fn fixture<R: RandomSource>(
     mut random: R,
     catalog: &FeatureCatalog,
     features: &BTreeMap<String, String>,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     blocks: FeatureBlocks,
-    world: &mut World<'_, '_, impl Write>,
+    world: &mut World<'_, impl Write>,
 ) -> io::Result<()> {
     let name = f["feature"].as_str().unwrap();
     writeln!(world.out, "fixture {name}")?;

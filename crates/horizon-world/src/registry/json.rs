@@ -7,21 +7,16 @@ use std::{collections::BTreeSet, io, sync::OnceLock};
 
 /// Property kinds accompany the imported state registry. Integer properties
 /// parse Java decimal strings; enum and boolean properties use exact names.
-pub struct BlockStateJsonCodec<'a> {
-    registry: &'a BlockRegistry,
+pub struct BlockStateJsonCodec {
+    registry: BlockRegistry,
     integers: BTreeSet<(String, String)>,
     /// Names occurring on more than one state, built on the first `encode`
     /// that needs the distinction: the creation paths only decode, so they
-    /// never pay for this index. Owned strings keep this field free of
-    /// `'a`, so the codec stays covariant like the plain registry
-    /// reference alone did.
+    /// never pay for this index.
     multi_state: OnceLock<FxHashSet<String>>,
 }
-impl<'a> BlockStateJsonCodec<'a> {
-    pub fn new(
-        registry: &'a BlockRegistry,
-        integers: BTreeSet<(String, String)>,
-    ) -> io::Result<Self> {
+impl BlockStateJsonCodec {
+    pub fn new(registry: &BlockRegistry, integers: BTreeSet<(String, String)>) -> io::Result<Self> {
         for (block, property) in &integers {
             let state = registry
                 .default_state(block)
@@ -31,7 +26,7 @@ impl<'a> BlockStateJsonCodec<'a> {
             }
         }
         Ok(Self {
-            registry,
+            registry: registry.clone(),
             integers,
             multi_state: OnceLock::new(),
         })

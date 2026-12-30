@@ -50,7 +50,7 @@ enum Phase {
     LiquidRailOrChain,
 }
 impl MatterPhase {
-    fn decode(object: &Object, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    fn decode(object: &Object, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let name: String = serde_json::from_str(required(object, "phase_to_test_for")?.get())?;
         let phase = match name.as_str() {
             "SOLID" => Phase::Solid,
@@ -106,12 +106,12 @@ impl MatterPhase {
     }
 }
 impl RuleTest {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         Self::decode(json, bindings, 0, &mut 65536)
     }
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {

@@ -30,8 +30,8 @@ use {
     },
 };
 struct World<'a, W> {
-    support: &'a BlockSupportRegistry<'a>,
-    survival: &'a BlockSurvivalRegistry<'a>,
+    support: &'a BlockSupportRegistry,
+    survival: &'a BlockSurvivalRegistry,
     out: &'a mut W,
     fallback: BlockStateId,
     biome: BiomeId,
@@ -213,10 +213,10 @@ impl<W: Write> PlacementContext for World<'_, W> {
 }
 fn fixture(
     f: &Value,
-    bindings: &StateProviderBindings<'_>,
+    bindings: &StateProviderBindings,
     catalog: &StateProviderCatalog,
     tags: &BTreeMap<String, StateSet>,
-    support: (&BlockSupportRegistry<'_>, &BlockSurvivalRegistry<'_>),
+    support: (&BlockSupportRegistry, &BlockSurvivalRegistry),
     mut random: impl RandomSource,
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {

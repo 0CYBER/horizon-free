@@ -36,7 +36,7 @@ pub struct Registry {
     /// The frame's global, player and camera context (what the game last set).
     pub frame: Arc<RwLock<Frame>>,
     configs: horizon_polytone::pack::Configs,
-    blocks: &'static BlockRegistry,
+    blocks: BlockRegistry,
     /// Each custom particle type's colormap (`colormap`), by type id.
     tints: HashMap<String, Arc<Tint>>,
     /// The tags modifiers' `targets` and emitters' `biomes` name.
@@ -170,7 +170,7 @@ impl Registry {
     pub fn read(
         pack_root: &horizon_assets::resource_source::ResourceSource,
         configs: horizon_polytone::pack::Configs,
-        blocks: &'static BlockRegistry,
+        blocks: &BlockRegistry,
     ) -> Self {
         let mut types = HashMap::new();
         let mut modifiers = Vec::new();
@@ -305,7 +305,7 @@ impl Registry {
             biomes: RwLock::default(),
             frame: Arc::new(RwLock::new(Frame::default())),
             configs,
-            blocks,
+            blocks: blocks.clone(),
             tints,
             models,
             tags,

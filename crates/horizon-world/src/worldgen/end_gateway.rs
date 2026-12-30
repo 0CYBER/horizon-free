@@ -35,7 +35,7 @@ impl<E: std::fmt::Display> std::fmt::Display for EndGatewayError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for EndGatewayError<E> {}
 impl EndGatewayFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         let exact = serde_json::from_str(required(&object, "exact")?.get())?;
         let exit = optional(&object, "exit")

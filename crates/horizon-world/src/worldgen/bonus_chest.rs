@@ -30,7 +30,7 @@ impl<E: std::fmt::Display> std::fmt::Display for BonusChestError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BonusChestError<E> {}
 impl BonusChestFeature {
-    pub fn new(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn new(bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let get = |name| {
             bindings
                 .registry()

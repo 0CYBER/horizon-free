@@ -91,11 +91,12 @@ pub struct Far {
 
 impl Far {
     /// A far ring out to `max`, its readers decoding with the game's blocks and biomes.
-    pub fn new(max: i32, registry: &'static BlockRegistry, biomes: Arc<Biomes>) -> Self {
+    pub fn new(max: i32, registry: &BlockRegistry, biomes: Arc<Biomes>) -> Self {
+        let registry = registry.clone();
         Self::start(
             max,
             Arc::new(move |source: &Source, x, z, view| {
-                let chunk = source.save.load_far(x, z, registry, &biomes)?;
+                let chunk = source.save.load_far(x, z, &registry, &biomes)?;
                 Some(match view {
                     Some(view) => {
                         let (body, faces) = source.encoder.terrain_body_alone(

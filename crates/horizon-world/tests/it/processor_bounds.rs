@@ -71,7 +71,7 @@ fn resources() -> StructureResources {
 
 fn list(json: Value) -> Result<ProcessorList, horizon_world::worldgen::DecodeError> {
     let resources = resources();
-    let bindings = FeatureBlockBindings::new(resources.registry, BTreeSet::new()).unwrap();
+    let bindings = FeatureBlockBindings::new(&resources.registry, BTreeSet::new()).unwrap();
     ProcessorList::decode(&json.to_string(), &resources, &bindings)
 }
 

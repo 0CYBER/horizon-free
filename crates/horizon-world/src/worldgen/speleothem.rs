@@ -44,7 +44,7 @@ impl<E: std::fmt::Display> std::fmt::Display for SpeleothemError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for SpeleothemError<E> {}
 impl SpeleothemFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         let registry = bindings.registry();
         let block = |field| -> Result<BlockStateId, DecodeError> {

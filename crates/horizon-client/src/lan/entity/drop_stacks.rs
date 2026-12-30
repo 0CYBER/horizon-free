@@ -40,7 +40,7 @@ impl Source {
 #[derive(Default)]
 pub(super) struct Sources {
     sync: Weak<SyncData>,
-    blocks: Option<&'static horizon_world::registry::BlockRegistry>,
+    blocks: Option<usize>,
     first: usize,
     limit: usize,
     seen: usize,
@@ -90,13 +90,13 @@ impl States {
         // shifted section, an interleaved non-item, or a different registry.
         if drops.first + drops.seen != self.len
             || drops.sync.as_ptr() != Arc::as_ptr(&hub.sync)
-            || drops.blocks.map(std::ptr::from_ref) != hub.encoder.blocks.map(std::ptr::from_ref)
+            || drops.blocks != hub.encoder.blocks.as_ref().map(|r| r.installation_id())
         {
             drops.keys.clear();
             drops.first = self.len;
             drops.seen = 0;
             drops.sync = Arc::downgrade(&hub.sync);
-            drops.blocks = hub.encoder.blocks;
+            drops.blocks = hub.encoder.blocks.as_ref().map(|r| r.installation_id());
         }
         let index = drops.seen;
         drops.seen += 1;

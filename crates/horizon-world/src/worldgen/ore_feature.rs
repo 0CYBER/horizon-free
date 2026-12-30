@@ -25,12 +25,12 @@ pub struct ScatteredOreFeature {
     air: [BlockStateId; 3],
 }
 impl ScatteredOreFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         Self::decode(json, bindings, 0, &mut 65536)
     }
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -129,12 +129,12 @@ pub struct OreFeature {
     by_state: bool,
 }
 impl OreFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         Self::decode(json, bindings, 0, &mut 65536)
     }
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -886,15 +886,15 @@ mod section_column_tests {
 
     /// Two by two chunks of two sections, whose columns `section_column` reads
     /// or leaves to `section_block`.
-    struct World<'r> {
-        region: TerrainRegion<'r, States>,
+    struct World {
+        region: TerrainRegion<States>,
         reads_columns: bool,
         columns: [usize; 2],
         /// Runs written, those of several blocks, and those over a section border.
         runs: [usize; 3],
     }
-    impl<'r> World<'r> {
-        fn new(registry: &'r BlockRegistry, seed: i64, reads_columns: bool) -> Self {
+    impl World {
+        fn new(registry: &BlockRegistry, seed: i64, reads_columns: bool) -> Self {
             let mut random = LegacyRandom::new(seed);
             let mut chunks = Vec::new();
             for (cx, cz) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
@@ -936,7 +936,7 @@ mod section_column_tests {
             }
         }
     }
-    impl FeatureWorld for World<'_> {
+    impl FeatureWorld for World {
         type Error = RegionError;
         fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, RegionError> {
             self.region.block(position)
@@ -945,7 +945,7 @@ mod section_column_tests {
             unreachable!("ores write sections")
         }
     }
-    impl PlacementContext for World<'_> {
+    impl PlacementContext for World {
         fn generation(&self) -> WorldGenerationContext {
             WorldGenerationContext::new(0, 32, 0)
         }

@@ -34,7 +34,7 @@ pub const LEVEL_NATIVE_BACKUP: &str = "level.horizon.dat.backup";
 const LEGACY_ENTRIES: [&str; 6] = ["region", "entities", "poi", "DIM-1", "DIM1", STORE_DIR];
 
 pub struct WorldContext<'a> {
-    pub registry: &'static BlockRegistry,
+    pub registry: &'a BlockRegistry,
     pub biomes: &'a Biomes,
     pub tables: &'a SaveTables,
     pub shapes: &'a LevelShapes,

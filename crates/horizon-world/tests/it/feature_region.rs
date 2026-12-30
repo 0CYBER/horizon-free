@@ -189,7 +189,7 @@ fn write_callback_controls_mutation_and_receives_all_flags() {
     {
         let mut world = TerrainFeatureAccess::new(
             &mut region,
-            |region: &mut TerrainRegion<'_, Properties>, p, state, flag| {
+            |region: &mut TerrainRegion<Properties>, p, state, flag| {
                 flags.push(flag);
                 if flag == 2 {
                     return Ok(false);
@@ -215,7 +215,7 @@ fn postprocessing_routes_to_resident_chunks_and_preserves_partial_marks() {
     {
         let mut world = TerrainFeatureAccess::new(
             &mut region,
-            |_: &mut TerrainRegion<'_, Properties>, _: [i32; 3], _: BlockStateId, _: i32| {
+            |_: &mut TerrainRegion<Properties>, _: [i32; 3], _: BlockStateId, _: i32| {
                 Ok::<_, RegionError>(false)
             },
         );
@@ -304,7 +304,7 @@ fn upgrade_height_rejects_mutations_before_callbacks_but_preserves_reads_and_tic
         TerrainRegion::new(vec![chunk], WorldGenerationContext::new(-64, 128, 0)).unwrap();
     let calls = Cell::new(0);
     {
-        let write = |region: &mut TerrainRegion<'_, Properties>, p, state, _| {
+        let write = |region: &mut TerrainRegion<Properties>, p, state, _| {
             calls.set(calls.get() + 1);
             region.set_block_worldgen(p, state)?;
             Ok(true)
@@ -329,7 +329,7 @@ fn upgrade_height_rejects_mutations_before_callbacks_but_preserves_reads_and_tic
     }
     assert_eq!(region.block([0, 0, 0]).unwrap(), stone);
     assert_eq!(region.chunk(0, 0).unwrap().block_ticks().count(), 1);
-    let write = |_: &mut TerrainRegion<'_, Properties>, _, _, _| {
+    let write = |_: &mut TerrainRegion<Properties>, _, _, _| {
         calls.set(calls.get() + 1);
         Ok(true)
     };
@@ -354,7 +354,7 @@ fn live_center_upgrade_policy_observes_callback_transitions() {
     let mut region = TerrainRegion::new(chunks, WorldGenerationContext::new(-64, 128, 0)).unwrap();
     let mut calls = Vec::new();
     {
-        let write = |region: &mut TerrainRegion<'_, Properties>, p, _, flags| {
+        let write = |region: &mut TerrainRegion<Properties>, p, _, flags| {
             calls.push((p, flags));
             let center = region.chunk_mut(0, 0)?;
             match flags {

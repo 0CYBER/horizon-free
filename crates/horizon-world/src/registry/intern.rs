@@ -23,7 +23,7 @@ impl BlockRegistry {
     /// a future metadata owner is unknown, so only imported data may be shared.
     /// Worker resources and saved-state caches remain attached to each registry wrapper.
     #[doc(hidden)]
-    pub fn intern(self, (mods, parts): (usize, Option<usize>)) -> &'static Self {
+    pub fn intern(mut self, (mods, parts): (usize, Option<usize>)) -> &'static Self {
         let mut snapshots = SNAPSHOTS.lock().unwrap_or_else(|error| error.into_inner());
         let snapshots = snapshots.entry(mods).or_default();
         let snapshot = if let Some(index) = snapshots
@@ -45,8 +45,15 @@ impl BlockRegistry {
         {
             return registry;
         }
-        let mut registry = self;
-        registry.data = snapshot.data.clone();
+        // Reuse a fresh import without changing the identity of an existing
+        // binding if a caller supplies a clone.
+        let registry = match Arc::get_mut(&mut self.0) {
+            Some(owner) => {
+                owner.data = snapshot.data.clone();
+                self
+            }
+            None => Self::from_data(snapshot.data.clone()),
+        };
         let registry = Box::leak(Box::new(registry));
         if let Some(parts) = parts {
             snapshot.installations.insert(parts, registry);

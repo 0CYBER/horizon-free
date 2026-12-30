@@ -24,7 +24,7 @@ pub struct SpringFeature {
     air: [BlockStateId; 3],
 }
 impl SpringFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         let fluid = FluidState::from_json(required(&object, "state")?.get())
             .map_err(|e| DecodeError::Registry(e.to_string()))?;

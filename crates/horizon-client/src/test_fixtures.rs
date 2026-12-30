@@ -21,11 +21,11 @@ pub(crate) struct Vanilla {
     pub assets: Assets,
     pub render: RenderAssets,
     pub facts: BlockFacts,
-    pub collision: Arc<BlockCollisionRegistry<'static>>,
+    pub collision: Arc<BlockCollisionRegistry>,
     pub motion: MotionResources,
     /// The blocks' suffocation predicates over `collision` and the vanilla
     /// `#minecraft:causes_suffocation`.
-    pub suffocation: SuffocationRegistry<'static>,
+    pub suffocation: SuffocationRegistry,
 }
 
 /// The prepared vanilla data at `HORIZON_TEST_RESOURCES`, or the checkout's

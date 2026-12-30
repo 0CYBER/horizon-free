@@ -48,7 +48,7 @@ impl Draws {
 fn processors(
     value: &Value,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
 ) -> Result<ProcessorList, DecodeError> {
     let one = value.get("processor_type").is_some();
     let holder = if one {
@@ -63,7 +63,7 @@ fn processors(
 pub(super) fn reference(
     value: &Value,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
 ) -> Result<Vec<ProcessorList>, DecodeError> {
     let names = match &value["processor_lists"] {
         Value::Array(a) => a.clone(),
@@ -89,7 +89,7 @@ impl ApplyRandom {
     pub(super) fn decode(
         value: &Value,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
         let entries = value["processor_lists"]
             .as_array()
@@ -159,7 +159,7 @@ impl Condition {
     /// One condition, or a list of them that must all pass (`if_true`).
     pub(super) fn decode(
         value: &Value,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
         let list = |v: &Value| -> Result<Vec<Self>, DecodeError> {
             (v.as_array().ok_or(DecodeError::Field("conditions"))?.iter())
@@ -239,10 +239,7 @@ impl Condition {
 }
 /// A block set (an id, a list, `#tag`) by block name. Blocks the game does
 /// not have are left out: no template block can be one.
-fn blocks(
-    value: &Value,
-    bindings: &FeatureBlockBindings<'_>,
-) -> Result<BTreeSet<String>, DecodeError> {
+fn blocks(value: &Value, bindings: &FeatureBlockBindings) -> Result<BTreeSet<String>, DecodeError> {
     let names: Vec<&str> = match value {
         Value::String(s) => vec![s.as_str()],
         Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
@@ -278,7 +275,7 @@ impl Conditional {
     pub(super) fn decode(
         value: &Value,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
         let branch = |key| match value.get(key) {
             Some(v) => processors(v, resources, bindings),

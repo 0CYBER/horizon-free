@@ -65,7 +65,7 @@ fn registry() -> BlockRegistry {
 }
 /// A chunk whose columns are stone up to `top` and air above it, written
 /// without a stage, so neither heightmap exists yet.
-fn chunk(registry: &BlockRegistry, top: i32) -> TerrainChunk<'_, Properties> {
+fn chunk(registry: &BlockRegistry, top: i32) -> TerrainChunk<Properties> {
     let mut chunk = TerrainChunk::new(ChunkPos::new(0, 0), -64, 128, registry, Properties).unwrap();
     chunk.set_generation_stage(PreLightChunkStage::Biomes);
     for y in -64..=top {
@@ -79,7 +79,7 @@ fn chunk(registry: &BlockRegistry, top: i32) -> TerrainChunk<'_, Properties> {
 }
 /// The path `fill_opaque` replaces: one `set_block` per y, top down.
 fn write_per_block(
-    chunk: &mut TerrainChunk<'_, Properties>,
+    chunk: &mut TerrainChunk<Properties>,
     x: i32,
     z: i32,
     low: i32,
@@ -95,9 +95,9 @@ fn write_per_block(
         }
     }
 }
-fn assert_same(a: &TerrainChunk<'_, Properties>, b: &TerrainChunk<'_, Properties>) {
+fn assert_same(a: &TerrainChunk<Properties>, b: &TerrainChunk<Properties>) {
     // Packed as saves are, which drops the order the blocks joined the palette in.
-    let saved = |chunk: &TerrainChunk<'_, Properties>, section| {
+    let saved = |chunk: &TerrainChunk<Properties>, section| {
         let tag = chunk.section(section).unwrap().to_nbt().unwrap();
         PalettedContainer::from_nbt(&tag, 4096, 4).unwrap().to_nbt()
     };
@@ -253,13 +253,13 @@ fn test_extensions(root: SurfaceSeed) -> MaterialExtensions<SurfaceSeed> {
     )
 }
 
-fn compare_surface_hint<'a, S: MaterialSurfaceQueries>(
-    registry: &'a BlockRegistry,
+fn compare_surface_hint<S: MaterialSurfaceQueries>(
+    registry: &BlockRegistry,
     root: SurfaceSeed,
     extensions: &MaterialExtensions<SurfaceSeed>,
     hinted: S,
     full: S,
-) -> TerrainChunk<'a, Properties> {
+) -> TerrainChunk<Properties> {
     use horizon_core::random::LegacyRandom;
 
     let generation = WorldGenerationContext::new(-64, 128, 0);

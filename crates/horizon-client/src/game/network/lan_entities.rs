@@ -678,7 +678,7 @@ impl Game<'_> {
         }
         // Block states are read through the pack's registry: a kept build is
         // only the same for the same one.
-        let registry = std::ptr::from_ref(self.pack.assets.registry) as usize;
+        let registry = self.pack.assets.registry.installation_id();
         KEPT_DISPLAYS.with(|kept| {
             let mut kept = kept.borrow_mut();
             let kept = kept.entry(self.dim).or_default();

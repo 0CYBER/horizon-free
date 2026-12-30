@@ -26,7 +26,7 @@ const MIN_ITEMS: usize = 256;
 pub(in crate::game) struct ItemTables<'a> {
     world: &'a World,
     facts: &'a BlockFacts,
-    collision: &'a BlockCollisionRegistry<'a>,
+    collision: &'a BlockCollisionRegistry,
     motion: &'a MotionResources,
     blocks: &'a horizon_world::movement_properties::BoundMovementProperties,
     registry: &'a BlockRegistry,

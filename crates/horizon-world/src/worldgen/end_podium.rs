@@ -35,7 +35,7 @@ impl<E: std::fmt::Display> std::fmt::Display for EndPodiumError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for EndPodiumError<E> {}
 impl EndPodiumFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         let active = optional(&object, "active")
             .map(|v| serde_json::from_str(v.get()))

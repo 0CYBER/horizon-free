@@ -52,7 +52,7 @@ struct Speleothem {
 }
 impl Speleothem {
     fn new(
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         base: BlockStateId,
         pointed: BlockStateId,
         replaceable: Arc<StateSet>,
@@ -230,7 +230,7 @@ fn float_range(
     Ok(value)
 }
 fn block_state(
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     raw: &serde_json::value::RawValue,
 ) -> Result<BlockStateId, DecodeError> {
     bindings
@@ -286,7 +286,7 @@ pub struct SpeleothemClusterFeature {
 impl SpeleothemClusterFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -704,7 +704,7 @@ impl LargeSpeleothem {
 impl LargeSpeleothemFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {

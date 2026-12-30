@@ -69,7 +69,7 @@ const PLANT: [i32; 3] = [7, 70, 7];
 const GROUND: [i32; 3] = [7, 69, 7];
 
 /// The blocks, defaulted and stateless, as the game's registry describes them.
-fn registry() -> &'static BlockRegistry {
+fn registry() -> BlockRegistry {
     let states = NAMES
         .iter()
         .map(|name| Tag::String((*name).into()))
@@ -78,14 +78,12 @@ fn registry() -> &'static BlockRegistry {
         .iter()
         .enumerate()
         .map(|(id, name)| (*name, Tag::Int(id as i32)));
-    Box::leak(Box::new(
-        BlockRegistry::from_nbt(&Tag::compound([
-            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
-            ("states", Tag::List(states)),
-            ("defaults", Tag::compound(defaults)),
-        ]))
-        .unwrap(),
-    ))
+    BlockRegistry::from_nbt(&Tag::compound([
+        ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+        ("states", Tag::List(states)),
+        ("defaults", Tag::compound(defaults)),
+    ]))
+    .unwrap()
 }
 
 /// A collision table of one empty shape for every state, and — with `kind` — the
@@ -204,12 +202,12 @@ fn asks_their_ground() -> StateSet {
 /// The survival table of `registry` over the empty tables these rules never read
 /// further.
 fn table(
-    registry: &'static BlockRegistry,
+    registry: &BlockRegistry,
     names: &[&str],
     definitions: &SurvivalDefinitions,
     tags: &BTreeMap<String, Vec<String>>,
     asks_their_ground: StateSet,
-) -> BlockSurvivalRegistry<'static> {
+) -> BlockSurvivalRegistry {
     let collisions = CachedCollisionRegistry::from_nbt(&shapes_tag(registry, None), registry)
         .expect("collision table");
     let properties = BlockPropertiesRegistry::from_nbt(
@@ -217,13 +215,12 @@ fn table(
         &collisions,
     )
     .expect("property table");
-    let properties: &'static BlockPropertiesRegistry<'static> = Box::leak(Box::new(properties));
     let support =
         BlockSupportRegistry::from_nbt(&shapes_tag(registry, Some("block_support")), registry)
             .expect("support table");
     BlockSurvivalRegistry::new(
         registry,
-        properties,
+        &properties,
         std::sync::Arc::new(support),
         std::sync::Arc::new(
             BlockCollisionRegistry::new(std::sync::Arc::new(collisions))
@@ -238,9 +235,9 @@ fn table(
 }
 
 /// The table under test over [`NAMES`].
-fn survival(tags: &BTreeMap<String, Vec<String>>) -> BlockSurvivalRegistry<'static> {
+fn survival(tags: &BTreeMap<String, Vec<String>>) -> BlockSurvivalRegistry {
     table(
-        registry(),
+        &registry(),
         &NAMES,
         &definitions(),
         tags,
@@ -273,7 +270,7 @@ const TALL_LOWER: BlockStateId = BlockStateId(5);
 const TALL_UPPER: BlockStateId = BlockStateId(6);
 
 /// The registry of [`HALVES`], each state carrying the `half` its template reads.
-fn halves_registry() -> &'static BlockRegistry {
+fn halves_registry() -> BlockRegistry {
     let states = HALVES
         .iter()
         .map(|(name, half)| {
@@ -294,20 +291,18 @@ fn halves_registry() -> &'static BlockRegistry {
         .iter()
         .enumerate()
         .map(|(id, (name, _))| (*name, Tag::Int(id as i32)));
-    Box::leak(Box::new(
-        BlockRegistry::from_nbt(&Tag::compound([
-            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
-            ("states", Tag::List(states)),
-            ("defaults", Tag::compound(defaults)),
-        ]))
-        .expect("half plant registry"),
-    ))
+    BlockRegistry::from_nbt(&Tag::compound([
+        ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+        ("states", Tag::List(states)),
+        ("defaults", Tag::compound(defaults)),
+    ]))
+    .expect("half plant registry")
 }
 
 /// The table under test for the two half plants: both tags hold grass, and no state of
 /// this registry asks its ground through the behaviour tables, which these two rules do
 /// not read.
-fn halves() -> BlockSurvivalRegistry<'static> {
+fn halves() -> BlockSurvivalRegistry {
     let definitions = SurvivalDefinitions {
         rules: BTreeMap::from([
             (
@@ -329,7 +324,7 @@ fn halves() -> BlockSurvivalRegistry<'static> {
         ),
     ]);
     table(
-        halves_registry(),
+        &halves_registry(),
         &HALF_NAMES,
         &definitions,
         &tags,
@@ -391,11 +386,7 @@ impl SurvivalWorld for TestWorld {
 }
 
 /// The table's own answer for the plant at [`PLANT`].
-fn survives(
-    survival: &BlockSurvivalRegistry<'_>,
-    world: &mut TestWorld,
-    plant: BlockStateId,
-) -> bool {
+fn survives(survival: &BlockSurvivalRegistry, world: &mut TestWorld, plant: BlockStateId) -> bool {
     survival
         .can_survive(world, plant, PLANT)
         .expect("the table answers for this plant")

@@ -73,7 +73,7 @@ fn fixture(
     f: &Value,
     registry: &BlockRegistry,
     states: &[State],
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     tags: &[String],
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -158,7 +158,7 @@ fn upgrade_lifecycle(
                 if pass != 0 {
                     break;
                 }
-                let write = |region: &mut TerrainRegion<'_, Properties<'_>>,
+                let write = |region: &mut TerrainRegion<Properties<'_>>,
                              _: [i32; 3],
                              _: BlockStateId,
                              flags: i32|
@@ -206,7 +206,7 @@ fn run(
     f: &Value,
     registry: &BlockRegistry,
     states: &[State],
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     tags: &[String],
     out: &mut impl Write,
     mut random: impl RandomSource,
@@ -273,7 +273,7 @@ fn run(
         for feature in &features {
             let mut calls = 0;
             let result = {
-                let write = |region: &mut TerrainRegion<'_, Properties<'_>>,
+                let write = |region: &mut TerrainRegion<Properties<'_>>,
                              p: [i32; 3],
                              state: BlockStateId,
                              flags: i32|
@@ -332,7 +332,7 @@ fn run(
     for y in [i32::MIN, -65, -64, -63, -1, 0, 1, 319, 320, i32::MAX] {
         for x in [0, 16] {
             let result = {
-                let write = |region: &mut TerrainRegion<'_, Properties<'_>>,
+                let write = |region: &mut TerrainRegion<Properties<'_>>,
                              p: [i32; 3],
                              state: BlockStateId,
                              flags: i32|
@@ -392,10 +392,9 @@ fn run(
             region.set_block_worldgen(p, state)?;
             let mut world = TerrainFeatureAccess::new(
                 &mut region,
-                |_: &mut TerrainRegion<'_, Properties<'_>>,
-                 _: [i32; 3],
-                 _: BlockStateId,
-                 _: i32| Ok::<_, RegionError>(false),
+                |_: &mut TerrainRegion<Properties<'_>>, _: [i32; 3], _: BlockStateId, _: i32| {
+                    Ok::<_, RegionError>(false)
+                },
             );
             query_state(&mut world, p, tags, out)?;
         }

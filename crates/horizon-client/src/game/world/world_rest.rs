@@ -429,7 +429,7 @@ pub(super) fn load_world_rest(
             root: root.to_owned(),
             content: resource_root.data_changes().clone(),
             conditions: conditions.recipes,
-            registry,
+            registry: registry.clone(),
             recipes_use_class_tags,
             mods_shape_recipes: shaped_before || super::world_entry::mods_shape_recipe_tables(),
         },

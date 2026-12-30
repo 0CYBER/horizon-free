@@ -477,7 +477,7 @@ pub struct AnimateContext<'a> {
     pub enchant_power: &'a EnchantPower,
     pub world: &'a World,
     pub facts: &'a BlockFacts,
-    pub collision: &'a BlockCollisionRegistry<'a>,
+    pub collision: &'a BlockCollisionRegistry,
     pub biomes: &'a Biomes,
     pub registry: &'a BlockRegistry,
     /// `Level.isRainingAt`.
@@ -2324,7 +2324,7 @@ mod tests {
     fn test_context<'a>(
         world: &'a World,
         facts: &'a BlockFacts,
-        collision: &'a BlockCollisionRegistry<'a>,
+        collision: &'a BlockCollisionRegistry,
         biomes: &'a Biomes,
         registry: &'a BlockRegistry,
         enchant_power: &'a EnchantPower,

@@ -44,7 +44,7 @@ pub struct HugeFungusFeature {
 impl HugeFungusFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {

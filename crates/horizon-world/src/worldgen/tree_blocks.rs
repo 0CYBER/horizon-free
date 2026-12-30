@@ -90,7 +90,7 @@ const DEFAULTS: [&str; 21] = [
 ];
 const DISTANCE_TEXT: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"];
 impl TreeBlocks {
-    pub(crate) fn build(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub(crate) fn build(bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let registry: &BlockRegistry = bindings.registry();
         let (providers, _, _) = bindings
             .simple_blocks

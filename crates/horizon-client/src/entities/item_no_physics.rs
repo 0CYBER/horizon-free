@@ -13,7 +13,7 @@ impl ItemEntity {
     pub fn inside_block(
         &self,
         world: &World,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         entity_boxes: &[Aabb],
         border: Option<&BorderGeometry>,
     ) -> bool {

@@ -112,7 +112,7 @@ pub(crate) type NestedDecoder<'a> =
 impl TreeDecorator {
     pub(crate) fn decode_list(
         raw: &RawValue,
-        decoder: &mut TreeDecoder<'_, '_>,
+        decoder: &mut TreeDecoder<'_>,
         ground: Option<&RawValue>,
         nested: &NestedDecoder<'_>,
     ) -> Result<Vec<Self>, DecodeError> {
@@ -127,7 +127,7 @@ impl TreeDecorator {
     }
     fn decode(
         raw: &RawValue,
-        decoder: &mut TreeDecoder<'_, '_>,
+        decoder: &mut TreeDecoder<'_>,
         ground: Option<&RawValue>,
         nested: &NestedDecoder<'_>,
     ) -> Result<Self, DecodeError> {
@@ -876,7 +876,7 @@ mod tests {
         }
     }
 
-    fn bindings() -> StateProviderBindings<'static> {
+    fn bindings() -> StateProviderBindings {
         StateProviderBindings::new(registry(), Default::default(), &BTreeMap::new()).unwrap()
     }
 

@@ -333,7 +333,7 @@ mod tests {
     /// read neither.
     fn world() -> (
         super::super::StructureResources,
-        crate::worldgen::block_feature::FeatureBlockBindings<'static>,
+        crate::worldgen::block_feature::FeatureBlockBindings,
     ) {
         let (mut tag, _) = horizon_core::nbt::parse_snbt(
             r#"{DataVersion:0,states:[

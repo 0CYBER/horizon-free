@@ -27,28 +27,28 @@ use std::{
 const DIRECTIONS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 type Rotations = Arc<Vec<[BlockStateId; 6]>>;
 
-pub struct StateProviderBindings<'r> {
+pub struct StateProviderBindings {
     physical_properties: Option<[BoundBlockProperty; 4]>,
     biomes: Option<Arc<super::biome_predicate::BiomePredicateBindings>>,
     fluids: super::fluid_predicate::FluidPredicateBindings,
-    codec: BlockStateJsonCodec<'r>,
+    codec: BlockStateJsonCodec,
     blocks: BTreeMap<String, BlockStateId>,
     tags: BTreeMap<String, Arc<Vec<BlockStateId>>>,
-    registry: &'r BlockRegistry,
+    registry: BlockRegistry,
     rotations: OnceLock<Result<Rotations, String>>,
     integers: BTreeSet<(String, String)>,
     properties: OnceLock<Result<Arc<StateProperties>, String>>,
     predicate_states: OnceLock<BTreeMap<BlockStateId, Arc<StateSet>>>,
 }
-impl<'r> StateProviderBindings<'r> {
-    pub fn registry(&self) -> &'r BlockRegistry {
-        self.registry
+impl StateProviderBindings {
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
     }
     pub fn with_block_properties(
         mut self,
-        properties: &BlockPropertiesRegistry<'r>,
+        properties: &BlockPropertiesRegistry,
     ) -> Result<Self, DecodeError> {
-        if !std::ptr::eq(self.registry, properties.registry()) {
+        if !self.registry.same_installation(properties.registry()) {
             return Err(DecodeError::Field(
                 "block properties use a different registry",
             ));
@@ -78,7 +78,7 @@ impl<'r> StateProviderBindings<'r> {
     }
     /// Resolved tag lists preserve holder order, including an empty named set.
     pub fn new(
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
         integers: BTreeSet<(String, String)>,
         tags: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DecodeError> {
@@ -119,7 +119,7 @@ impl<'r> StateProviderBindings<'r> {
             fluids: super::fluid_predicate::FluidPredicateBindings::new(registry)?,
             blocks,
             tags: bound_tags,
-            registry,
+            registry: registry.clone(),
             rotations: OnceLock::new(),
             integers,
             properties: OnceLock::new(),
@@ -133,13 +133,13 @@ impl<'r> StateProviderBindings<'r> {
     }
     fn rotations(&self) -> Result<Rotations, DecodeError> {
         self.rotations
-            .get_or_init(|| rotation_table(self.registry))
+            .get_or_init(|| rotation_table(&self.registry))
             .clone()
             .map_err(DecodeError::Registry)
     }
     pub(crate) fn properties(&self) -> Result<Arc<StateProperties>, DecodeError> {
         self.properties
-            .get_or_init(|| StateProperties::build(self.registry, &self.integers).map(Arc::new))
+            .get_or_init(|| StateProperties::build(&self.registry, &self.integers).map(Arc::new))
             .clone()
             .map_err(DecodeError::Registry)
     }
@@ -178,7 +178,7 @@ impl<'r> StateProviderBindings<'r> {
         ))
     }
 }
-impl PredicateBlockResolver for StateProviderBindings<'_> {
+impl PredicateBlockResolver for StateProviderBindings {
     fn predicate_state(&self, json: &str) -> Result<BlockStateId, DecodeError> {
         self.state(json, false)
     }
@@ -283,15 +283,12 @@ impl BlockStateProvider {
     /// Native DIRECT_CODEC is an exclusive choice: exactly one of a full state
     /// object and a typed provider must decode. Compact state strings are not
     /// direct providers; named provider holders are a separate registry layer.
-    pub fn from_json(
-        json: &str,
-        bindings: &StateProviderBindings<'_>,
-    ) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &StateProviderBindings) -> Result<Self, DecodeError> {
         Self::decode(json, bindings, 0, &mut 65536, None)
     }
     fn decode_holder(
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
         depth: usize,
         remaining: &mut usize,
         catalog: Option<&StateProviderCatalog>,
@@ -314,7 +311,7 @@ impl BlockStateProvider {
     }
     fn decode(
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
         depth: usize,
         remaining: &mut usize,
         catalog: Option<&StateProviderCatalog>,
@@ -333,7 +330,7 @@ impl BlockStateProvider {
     }
     fn decode_typed(
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
         depth: usize,
         remaining: &mut usize,
         catalog: Option<&StateProviderCatalog>,

@@ -215,7 +215,7 @@ fn compressed(tag: Tag) -> Arc<[u8]> {
     .unwrap();
     Compression::Gzip.encode(&raw).unwrap().into()
 }
-fn resources(registry: &'static BlockRegistry, root: &Path) -> StructureResources {
+fn resources(registry: &BlockRegistry, root: &Path) -> StructureResources {
     let transforms = StateTransforms::from_json(
         &std::fs::read_to_string(root.join("worldgen/blocks/structure-blocks.json")).unwrap(),
         registry.len(),
@@ -419,7 +419,7 @@ fn position_sensitive_part_connects_at_built_height_in_both_assemblers() {
             publish(game);
             let resources = resources(game.pack.assets.registry, &game.options.resources);
             let bindings =
-                FeatureBlockBindings::new(resources.registry, Default::default()).unwrap();
+                FeatureBlockBindings::new(&resources.registry, Default::default()).unwrap();
             let aliases = BTreeMap::new();
             let config = config(&aliases, 1);
             let pools = pools();
@@ -587,7 +587,7 @@ fn no_part_fixed_seed_layout_bytes_and_draws_stay_unchanged() {
                 publish(game);
                 let resources = resources(game.pack.assets.registry, &game.options.resources);
                 let bindings =
-                    FeatureBlockBindings::new(resources.registry, Default::default()).unwrap();
+                    FeatureBlockBindings::new(&resources.registry, Default::default()).unwrap();
                 let pools = pools();
                 let aliases = BTreeMap::new();
                 let config = config(&aliases, 1);
@@ -691,7 +691,7 @@ fn placed_palette_keeps_connector_identity_and_named_start_requirement() {
             publish(game);
             let resources = resources(game.pack.assets.registry, &game.options.resources);
             let bindings =
-                FeatureBlockBindings::new(resources.registry, Default::default()).unwrap();
+                FeatureBlockBindings::new(&resources.registry, Default::default()).unwrap();
             let pools = pools();
             let aliases = BTreeMap::new();
             let config = config(&aliases, 1);

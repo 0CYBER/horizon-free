@@ -48,7 +48,7 @@ fn pack(files: &[(&str, serde_json::Value)]) -> std::path::PathBuf {
 struct Scene {
     world: World,
     facts: crate::blocks::BlockFacts,
-    collision: BlockCollisionRegistry<'static>,
+    collision: BlockCollisionRegistry,
 }
 
 fn scene(blocks: &'static BlockRegistry) -> Scene {

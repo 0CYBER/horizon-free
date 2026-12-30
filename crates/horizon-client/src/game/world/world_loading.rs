@@ -736,7 +736,7 @@ pub(super) fn preload_world_data(
     on_world_screens: bool,
     resources: &std::path::Path,
     data_source: &horizon_assets::resource_source::ResourceSource,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &horizon_world::registry::BlockRegistry,
     item_data: &Arc<ItemData>,
 ) {
     let mut preload = PRELOAD.lock().unwrap_or_else(|e| e.into_inner());
@@ -746,6 +746,7 @@ pub(super) fn preload_world_data(
             let resources = resources.to_owned();
             let data_source = data_source.clone();
             let item_data = Arc::clone(item_data);
+            let registry = registry.clone();
             let spawned = horizon_guest_stack::builder()
                 .name("World data preload".into())
                 .spawn(move || {
@@ -754,7 +755,7 @@ pub(super) fn preload_world_data(
                     if let Ok(data) = horizon_client::vanillagen::shared_data_from(
                         &resources.join("worldgen"),
                         &Default::default(),
-                        registry,
+                        &registry,
                         &data_source,
                     ) {
                         // The Overworld's feature decoration, which every
@@ -806,7 +807,7 @@ pub(super) fn preload_launch_world(
     folder: &str,
     resources: &std::path::Path,
     data_source: &horizon_assets::resource_source::ResourceSource,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &horizon_world::registry::BlockRegistry,
     biomes: Arc<horizon_client::biome::Biomes>,
     item_data: Arc<ItemData>,
     additional: &[Arc<horizon_client::datapack::DataPack>],
@@ -836,6 +837,7 @@ pub(super) fn preload_launch_world(
                     .is_ok_and(|mods| mods.is_empty())
         })
         .map(horizon_client::vanillagen::ahead::announce);
+    let registry = registry.clone();
     let spawned = horizon_guest_stack::builder()
         .name("World data preload".into())
         .spawn(move || {
@@ -864,7 +866,7 @@ pub(super) fn preload_launch_world(
             if let Ok(data) = horizon_client::vanillagen::shared_data_from(
                 &resources.join("worldgen"),
                 &overrides,
-                registry,
+                &registry,
                 &data_source,
             ) {
                 std::thread::scope(|scope| {
@@ -874,7 +876,7 @@ pub(super) fn preload_launch_world(
                             let _step = startup::step("world.live_features");
                             growth::preload_live_features(
                                 &resources,
-                                registry,
+                                &registry,
                                 &data_source,
                                 &overrides,
                             );

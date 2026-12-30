@@ -30,7 +30,7 @@ use horizon_world::{
 };
 use std::{io, path::Path, sync::Arc};
 
-pub fn load<'r>(root: &Path, registry: &'r BlockRegistry) -> Result<BlockCollisionRegistry<'r>> {
+pub fn load(root: &Path, registry: &BlockRegistry) -> Result<BlockCollisionRegistry> {
     let file = BlockTableFile::open(&root.join("cached-collision.nbt"), registry)?;
     let cached = CachedCollisionRegistry::from_table(file.table("collision")?)?;
     if !cached.has_canonical_identities() {
@@ -124,7 +124,7 @@ pub fn with_piston_noclip<T>(
 
 pub struct SceneCollisions<'w, 'r> {
     pub world: &'w World,
-    pub binding: &'w BlockCollisionRegistry<'r>,
+    pub binding: &'r BlockCollisionRegistry,
     /// The entity colliding, for powder snow; None: no fall, no boots.
     pub subject: Option<PowderSnowSubject<'w>>,
 }
@@ -430,7 +430,7 @@ where
 /// reads as air.
 pub fn projectile_can_stand_on(
     world: &World,
-    binding: &BlockCollisionRegistry<'_>,
+    binding: &BlockCollisionRegistry,
     pos: BlockPos,
     entity_y: f64,
 ) -> bool {
@@ -863,7 +863,7 @@ impl EntityMovementWorld for EmptyCollisions {
 /// every chunk is present, nothing is suffocating, no entities collide.
 pub struct LookupCollisions<'w, 'r> {
     pub block: &'w dyn Fn(i32, i32, i32) -> horizon_world::registry::BlockStateId,
-    pub binding: &'w BlockCollisionRegistry<'r>,
+    pub binding: &'r BlockCollisionRegistry,
 }
 impl BlockCollisionWorld for LookupCollisions<'_, '_> {
     type Error = io::Error;

@@ -6932,7 +6932,7 @@ impl Game<'_> {
     pub(super) fn arrow_scene<'s>(
         &'s self,
         rain: &'s dyn Fn(BlockPos) -> bool,
-    ) -> horizon_client::arrows::ArrowScene<'s, 's> {
+    ) -> horizon_client::arrows::ArrowScene<'s> {
         horizon_client::arrows::ArrowScene {
             world: &self.world,
             registry: self.pack.assets.registry,

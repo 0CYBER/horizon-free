@@ -581,7 +581,7 @@ impl ItemEntity {
         world: &World,
         registry: &horizon_world::registry::BlockRegistry,
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         no_physics: bool,
         fluids: &crate::motion::FluidResources,
         entity_boxes: &[Aabb],
@@ -1382,7 +1382,7 @@ impl ExperienceOrb {
         &mut self,
         world: &World,
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         player: Option<[f64; 3]>,
         server: bool,
         next_float: &mut dyn FnMut() -> f32,
@@ -1413,7 +1413,7 @@ impl ExperienceOrb {
         &mut self,
         world: &World,
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         player: Option<[f64; 3]>,
         server: bool,
         next_float: &mut dyn FnMut() -> f32,
@@ -1447,7 +1447,7 @@ impl ExperienceOrb {
         &mut self,
         mut world: &mut World,
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         player: Option<[f64; 3]>,
         server: bool,
         next_float: &mut dyn FnMut() -> f32,
@@ -1480,7 +1480,7 @@ impl ExperienceOrb {
         &mut self,
         world: &mut W,
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         player: Option<[f64; 3]>,
         server: bool,
         next_float: &mut dyn FnMut() -> f32,
@@ -2510,7 +2510,7 @@ impl ArmorStand {
         &mut self,
         scene: &mut crate::collisions::SceneCollisions,
         facts: &BlockFacts,
-        climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
+        climbing: &horizon_world::climbing::ClimbingRegistry,
         in_water: bool,
         border: Option<&BorderGeometry>,
     ) {
@@ -3225,7 +3225,7 @@ impl ArmorStand {
     fn shape_move(
         &self,
         world: &World,
-        climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
+        climbing: &horizon_world::climbing::ClimbingRegistry,
         medium: StandMedium,
     ) -> StandMove {
         let v = self.velocity;
@@ -3281,7 +3281,7 @@ impl ArmorStand {
     pub fn planned_move_velocity(
         &self,
         world: &World,
-        climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
+        climbing: &horizon_world::climbing::ClimbingRegistry,
         medium: StandMedium,
     ) -> Vec3 {
         if self.marker || self.is_no_gravity() {
@@ -3314,7 +3314,7 @@ impl ArmorStand {
         &mut self,
         scene: &mut crate::collisions::SceneCollisions,
         facts: &BlockFacts,
-        climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
+        climbing: &horizon_world::climbing::ClimbingRegistry,
         medium: StandMedium,
         border: Option<&BorderGeometry>,
         entities: &[Aabb],
@@ -3341,7 +3341,7 @@ impl ArmorStand {
         scene: &mut crate::collisions::SceneCollisions,
         facts: &BlockFacts,
         blocks: Option<&horizon_world::movement_properties::BoundMovementProperties>,
-        climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
+        climbing: &horizon_world::climbing::ClimbingRegistry,
         medium: StandMedium,
         border: Option<&BorderGeometry>,
         entities: &[Aabb],
@@ -5614,7 +5614,7 @@ mod armor_stand_motion_tests {
         stand: &mut ArmorStand,
         world: &World,
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
     ) {
         let mut scene = SceneCollisions {
             world,
@@ -6832,7 +6832,7 @@ mod orb_lava_tests {
         mut f: impl FnMut(
             &mut World,
             &BlockFacts,
-            &BlockCollisionRegistry<'_>,
+            &BlockCollisionRegistry,
             &crate::motion::FluidResources,
             &crate::assets::Assets,
         ),

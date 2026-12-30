@@ -24,7 +24,7 @@ fn query<E>(error: PlacementQueryError) -> FeatureExecutionError<E> {
 fn predicate(
     object: &Object,
     name: &'static str,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     depth: usize,
     remaining: &mut usize,
 ) -> Result<BlockPredicate, DecodeError> {
@@ -46,7 +46,7 @@ pub struct ProjectedPatchySquareFeature {
 impl ProjectedPatchySquareFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -123,7 +123,7 @@ pub struct SteppedColumnClusterFeature {
 impl SteppedColumnClusterFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {

@@ -20,15 +20,15 @@ struct State {
     nether_portal: bool,
     fluid: FluidState,
 }
-pub struct FallRayRegistry<'s, 'r> {
-    entity_inside: &'s InteractionShapes<'r>,
+pub struct FallRayRegistry<'s> {
+    entity_inside: &'s InteractionShapes,
     states: Vec<State>,
     water_mask: u8,
 }
-impl<'s, 'r> FallRayRegistry<'s, 'r> {
+impl<'s> FallRayRegistry<'s> {
     /// Tags are resolved snapshots; build a new binding after a tag reload.
     pub fn new(
-        entity_inside: &'s InteractionShapes<'r>,
+        entity_inside: &'s InteractionShapes,
         reset_blocks: &BTreeSet<String>,
         water_fluids: &BTreeSet<String>,
     ) -> io::Result<Self> {
@@ -74,7 +74,7 @@ impl<'s, 'r> FallRayRegistry<'s, 'r> {
     pub fn water_mask(&self) -> u8 {
         self.water_mask
     }
-    pub fn registry(&self) -> &'r BlockRegistry {
+    pub fn registry(&self) -> &BlockRegistry {
         self.entity_inside.registry()
     }
 }
@@ -99,11 +99,11 @@ impl<E: fmt::Display> fmt::Display for FallRayError<E> {
     }
 }
 impl<E: std::error::Error + 'static> std::error::Error for FallRayError<E> {}
-struct Bound<'a, 's, 'r, W> {
-    registry: &'a FallRayRegistry<'s, 'r>,
+struct Bound<'a, 's, W> {
+    registry: &'a FallRayRegistry<'s>,
     world: &'a mut W,
 }
-impl<W: FallRayWorld> FallResetHackWorld for Bound<'_, '_, '_, W> {
+impl<W: FallRayWorld> FallResetHackWorld for Bound<'_, '_, W> {
     type Error = FallRayError<W::Error>;
     type Block = BlockStateId;
     type Fluid = FluidState;
@@ -201,7 +201,7 @@ impl<W: FallRayWorld> FluidHeightWorld for Height<'_, W> {
 /// `ServerPlayer.fallDamageResettingHack(to)` from a player at `from`.
 pub fn fall_reset_hack<W: FallRayWorld>(
     world: &mut W,
-    registry: &FallRayRegistry<'_, '_>,
+    registry: &FallRayRegistry<'_>,
     from: Vec3,
     to: Vec3,
     max_work: usize,

@@ -39,10 +39,10 @@ fn shape(v: &Value) -> Result<VoxelShape, Box<dyn std::error::Error>> {
     }
     Ok(result)
 }
-struct World<'a, 'r> {
-    shapes: &'a InteractionShapes<'r>,
+struct World<'a> {
+    shapes: &'a InteractionShapes,
 }
-impl RayWorld for World<'_, '_> {
+impl RayWorld for World<'_> {
     type Error = io::Error;
     type Block = BlockStateId;
     type Fluid = ();

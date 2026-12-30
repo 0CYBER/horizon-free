@@ -11,7 +11,7 @@ impl SaveDir {
     pub(super) fn encoding_for_save_later(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
     ) -> Result<Arc<Encoding>> {
         biomes.ensure_saveable()?;
@@ -19,7 +19,7 @@ impl SaveDir {
             self.wait_for_chunk_writes_below(MAX_ASYNC_CHUNK_WRITES, MAX_QUEUED_CHUNK_WRITES)?;
         }
         Ok(Arc::new(Encoding {
-            registry,
+            registry: registry.clone(),
             biomes: biomes.clone(),
             tables: self.tables.get().cloned(),
             shape: self.shape,

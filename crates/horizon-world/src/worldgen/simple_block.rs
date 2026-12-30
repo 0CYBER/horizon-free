@@ -39,21 +39,21 @@ impl SimpleBlockFeature {
     /// Decode the feature's map codec, including optional named providers.
     pub fn from_json(
         json: &str,
-        providers: &StateProviderBindings<'_>,
+        providers: &StateProviderBindings,
         catalog: &StateProviderCatalog,
-        placement: &BlockPlacementBindings<'_>,
+        placement: &BlockPlacementBindings,
     ) -> Result<Self, DecodeError> {
         Self::decode(json, providers, catalog, placement, 0, &mut 65536)
     }
     pub(crate) fn decode(
         json: &str,
-        providers: &StateProviderBindings<'_>,
+        providers: &StateProviderBindings,
         catalog: &StateProviderCatalog,
-        placement: &BlockPlacementBindings<'_>,
+        placement: &BlockPlacementBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
-        if !std::ptr::eq(providers.registry(), placement.registry()) {
+        if !providers.registry().same_installation(placement.registry()) {
             return Err(DecodeError::Field("simple block registry identity"));
         }
         let object: Object = serde_json::from_str(json)?;

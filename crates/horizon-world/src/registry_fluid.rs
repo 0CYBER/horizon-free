@@ -87,16 +87,16 @@ impl<E: fmt::Display> fmt::Display for FluidQueryError<E> {
 impl<E: std::error::Error + 'static> std::error::Error for FluidQueryError<E> {}
 pub struct RegistryFluidWorld<'a, 'r, W> {
     registry: &'a FluidRegistry<'r>,
-    support: &'a BlockSupportRegistry<'r>,
+    support: &'a BlockSupportRegistry,
     world: &'a mut W,
 }
 impl<'a, 'r, W> RegistryFluidWorld<'a, 'r, W> {
     pub fn new(
         registry: &'a FluidRegistry<'r>,
-        support: &'a BlockSupportRegistry<'r>,
+        support: &'a BlockSupportRegistry,
         world: &'a mut W,
     ) -> io::Result<Self> {
-        if !std::ptr::eq(registry.registry(), support.registry()) {
+        if !registry.registry().same_installation(support.registry()) {
             return Err(invalid("fluid and support registry identities differ"));
         }
         Ok(Self {

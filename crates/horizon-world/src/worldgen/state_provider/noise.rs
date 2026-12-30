@@ -34,7 +34,7 @@ enum Choice {
 impl NoiseProvider {
     pub fn decode(
         object: &Object,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
         kind: &str,
     ) -> Result<Self, DecodeError> {
         let seed = long(required(object, "seed")?)?;
@@ -139,7 +139,7 @@ fn index(noise: f32, count: usize) -> usize {
 }
 fn states(
     raw: &RawValue,
-    bindings: &StateProviderBindings<'_>,
+    bindings: &StateProviderBindings,
 ) -> Result<Vec<BlockStateId>, DecodeError> {
     let values: Vec<Box<RawValue>> = serde_json::from_str(raw.get())?;
     if values.is_empty() || values.len() > 8192 {

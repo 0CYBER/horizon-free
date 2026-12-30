@@ -18,7 +18,7 @@ pub(super) fn encode(
         },
         |registry, name| hub.sync.id(registry, name),
         &options.item_stack,
-        hub.encoder.blocks,
+        hub.encoder.blocks.as_ref(),
     )?;
     Some(Particle {
         id,

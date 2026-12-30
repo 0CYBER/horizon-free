@@ -38,7 +38,7 @@ impl<E: std::fmt::Display> std::fmt::Display for ChorusPlantError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for ChorusPlantError<E> {}
 impl ChorusPlantFeature {
-    pub fn new(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn new(bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let registry = bindings.registry();
         let get = |name| {
             registry

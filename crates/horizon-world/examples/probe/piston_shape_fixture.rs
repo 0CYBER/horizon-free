@@ -18,14 +18,14 @@ use {
         registry::{BlockRegistry, BlockStateId},
     },
 };
-struct World<'a, 'r, W> {
-    collisions: &'a CachedCollisionRegistry<'r>,
+struct World<'a, W> {
+    collisions: &'a CachedCollisionRegistry,
     dynamic: &'a [Option<DynamicSupport>],
     out: &'a mut W,
     fail: i32,
     calls: i32,
 }
-impl<W: Write> World<'_, '_, W> {
+impl<W: Write> World<'_, W> {
     fn query(&mut self, p: [i32; 3]) -> io::Result<()> {
         writeln!(self.out, "entity {} {} {}", p[0], p[1], p[2])?;
         let count = self.calls;
@@ -37,7 +37,7 @@ impl<W: Write> World<'_, '_, W> {
         }
     }
 }
-impl<W: Write> DynamicSupportWorld for World<'_, '_, W> {
+impl<W: Write> DynamicSupportWorld for World<'_, W> {
     type Error = io::Error;
     fn shulker_is_closed(&mut self, p: [i32; 3]) -> io::Result<Option<bool>> {
         self.query(p)?;
@@ -48,7 +48,7 @@ impl<W: Write> DynamicSupportWorld for World<'_, '_, W> {
         Ok(None)
     }
 }
-impl<W: Write> PistonCollisionWorld for World<'_, '_, W> {
+impl<W: Write> PistonCollisionWorld for World<'_, W> {
     type Error = io::Error;
     fn collision_shape(&mut self, state: BlockStateId, p: [i32; 3]) -> io::Result<VoxelShape> {
         if let Some(shape) = self.collisions.cached_shape(state)? {

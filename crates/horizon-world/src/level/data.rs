@@ -787,7 +787,7 @@ pub(super) fn load_with_gameplay<G: GameplayStateSource>(
 pub(super) fn load_with_shapes(
     registry: &BlockRegistry,
     root: &Path,
-    shapes: &CachedCollisionRegistry<'_>,
+    shapes: &CachedCollisionRegistry,
     read: Option<&cache::shared::SourceStamps>,
 ) -> io::Result<Behaviours> {
     cached(registry, root, read, || {
@@ -803,7 +803,7 @@ pub(super) fn load_with_gameplay_and_shapes<G: GameplayStateSource>(
     root: &Path,
     behaviour: &Value,
     gameplay_states: &[G],
-    shapes: &CachedCollisionRegistry<'_>,
+    shapes: &CachedCollisionRegistry,
     read: Option<&cache::shared::SourceStamps>,
 ) -> io::Result<Behaviours> {
     cached(registry, root, read, || {
@@ -854,7 +854,7 @@ fn build_with_behaviour_json_and_shapes(
     registry: &BlockRegistry,
     root: &Path,
     behaviour: &Value,
-    shapes: Option<&CachedCollisionRegistry<'_>>,
+    shapes: Option<&CachedCollisionRegistry>,
 ) -> io::Result<Behaviours> {
     crate::gameplay_facts::with_states(root, false, |states| {
         build_with_gameplay(registry, root, behaviour, states, shapes)
@@ -894,7 +894,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
     root: &Path,
     behaviour: &Value,
     gameplay_states: &[G],
-    shared_shapes: Option<&CachedCollisionRegistry<'_>>,
+    shared_shapes: Option<&CachedCollisionRegistry>,
 ) -> io::Result<Behaviours> {
     let mut table = StateTable::new(registry)?;
     let props = Props::resolve(&mut table);

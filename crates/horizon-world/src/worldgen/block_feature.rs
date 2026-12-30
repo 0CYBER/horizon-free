@@ -133,19 +133,19 @@ impl MultifaceClasses {
     }
 }
 
-pub struct FeatureBlockBindings<'r> {
-    registry: &'r BlockRegistry,
+pub struct FeatureBlockBindings {
+    registry: BlockRegistry,
     pub(crate) simple_blocks: Option<(
-        super::state_provider::StateProviderBindings<'r>,
+        super::state_provider::StateProviderBindings,
         super::state_provider::StateProviderCatalog,
-        crate::block_placement::BlockPlacementBindings<'r>,
+        crate::block_placement::BlockPlacementBindings,
     )>,
     physical_properties: Option<[BoundBlockProperty; 4]>,
     pub(crate) occlusion_faces: Option<crate::block_properties::BoundOcclusionFaces>,
     pub(crate) can_occlude: Option<BoundBlockProperty>,
     biomes: Option<Arc<super::biome_predicate::BiomePredicateBindings>>,
     pub(crate) fluids: super::fluid_predicate::FluidPredicateBindings,
-    pub(crate) codec: BlockStateJsonCodec<'r>,
+    pub(crate) codec: BlockStateJsonCodec,
     pub(crate) blocks: Arc<BTreeMap<String, Arc<StateSet>>>,
     pub(crate) tags: Arc<BoundTags>,
     pub(crate) air: [BlockStateId; 3],
@@ -154,7 +154,7 @@ pub struct FeatureBlockBindings<'r> {
     /// Block classes for the `minecraft:multiface_growth` codec ([`MultifaceClasses`]).
     pub(crate) multiface_classes: Option<MultifaceClasses>,
 }
-impl<'r> FeatureBlockBindings<'r> {
+impl FeatureBlockBindings {
     /// Shared tree/vegetation classifications, built on first use. Requires
     /// state-provider and block-property bindings.
     /// Bind structure templates and processor lists for template features.
@@ -177,8 +177,8 @@ impl<'r> FeatureBlockBindings<'r> {
         let blocks = Arc::new(super::tree_blocks::TreeBlocks::build(self)?);
         Ok(self.tree_blocks.get_or_init(|| blocks).clone())
     }
-    pub fn registry(&self) -> &'r BlockRegistry {
-        self.registry
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
     }
     /// BlockState.isSolid (legacy solidity), when block properties are bound.
     pub(crate) fn solid(&self) -> Result<BoundBlockProperty, DecodeError> {
@@ -191,12 +191,12 @@ impl<'r> FeatureBlockBindings<'r> {
     /// Bind provider resources and precompiled placement operations to this registry.
     pub fn with_state_providers(
         mut self,
-        providers: super::state_provider::StateProviderBindings<'r>,
+        providers: super::state_provider::StateProviderBindings,
         catalog: super::state_provider::StateProviderCatalog,
-        placement: crate::block_placement::BlockPlacementBindings<'r>,
+        placement: crate::block_placement::BlockPlacementBindings,
     ) -> Result<Self, DecodeError> {
-        if !std::ptr::eq(self.registry, providers.registry())
-            || !std::ptr::eq(self.registry, placement.registry())
+        if !self.registry.same_installation(providers.registry())
+            || !self.registry.same_installation(placement.registry())
         {
             return Err(DecodeError::Field(
                 "feature provider/placement registry identity",
@@ -208,9 +208,9 @@ impl<'r> FeatureBlockBindings<'r> {
 
     pub fn with_block_properties(
         mut self,
-        properties: &BlockPropertiesRegistry<'r>,
+        properties: &BlockPropertiesRegistry,
     ) -> Result<Self, DecodeError> {
-        if !std::ptr::eq(self.registry, properties.registry()) {
+        if !self.registry.same_installation(properties.registry()) {
             return Err(DecodeError::Field(
                 "block properties use a different registry",
             ));
@@ -241,14 +241,14 @@ impl<'r> FeatureBlockBindings<'r> {
         Ok(self)
     }
     pub fn new(
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
         integers: BTreeSet<(String, String)>,
     ) -> Result<Self, DecodeError> {
         Self::with_tags(registry, integers, &BTreeMap::new())
     }
     /// Bind an immutable snapshot of already-resolved block tags.
     pub fn with_tags(
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
         integers: BTreeSet<(String, String)>,
         tags: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DecodeError> {
@@ -306,7 +306,7 @@ impl<'r> FeatureBlockBindings<'r> {
     /// [`FeatureBlockBindings::with_tags`] over tags already bound by
     /// [`FeatureBlockBindings::bind_tags`].
     pub fn with_bound_tags(
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
         integers: BTreeSet<(String, String)>,
         (blocks, tags): BoundBlockTags,
     ) -> Result<Self, DecodeError> {
@@ -318,7 +318,7 @@ impl<'r> FeatureBlockBindings<'r> {
                 .ok_or_else(|| DecodeError::Registry(format!("unknown air block {name}")))
         };
         Ok(Self {
-            registry,
+            registry: registry.clone(),
             simple_blocks: None,
             codec,
             biomes: None,
@@ -339,7 +339,7 @@ impl<'r> FeatureBlockBindings<'r> {
         })
     }
 }
-impl super::block_predicate::PredicateBlockResolver for FeatureBlockBindings<'_> {
+impl super::block_predicate::PredicateBlockResolver for FeatureBlockBindings {
     fn predicate_state(&self, json: &str) -> Result<BlockStateId, DecodeError> {
         self.codec
             .decode(json, false)
@@ -397,12 +397,12 @@ impl super::block_predicate::PredicateBlockResolver for FeatureBlockBindings<'_>
 }
 
 /// Feature blocks as a holder-set registry: a block stands for all its states.
-pub(crate) struct BlockSetLookup<'a, 'r> {
-    pub(crate) bindings: &'a FeatureBlockBindings<'r>,
+pub(crate) struct BlockSetLookup<'a> {
+    pub(crate) bindings: &'a FeatureBlockBindings,
     /// Structure processors read a tag no pack defines as empty.
     pub(crate) unknown_tags_empty: bool,
 }
-impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
+impl crate::holder_set::HolderLookup for BlockSetLookup<'_> {
     type Id = BlockStateId;
     fn what(&self) -> &str {
         "block"
@@ -469,7 +469,7 @@ impl<E: std::fmt::Display> std::fmt::Display for BlockFeatureError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BlockFeatureError<E> {}
 impl FillLayerFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         let kind = identifier(&serde_json::from_str::<String>(
             required(&object, "type")?.get(),
@@ -516,12 +516,12 @@ pub struct ReplaceBlockFeature {
     targets: Vec<(super::rule_test::RuleTest, BlockStateId)>,
 }
 impl ReplaceBlockFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         Self::decode(json, bindings, 0, &mut 65536)
     }
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -557,7 +557,7 @@ impl ReplaceBlockFeature {
 pub(crate) type BlockReplacements = Vec<(super::rule_test::RuleTest, BlockStateId)>;
 pub(crate) fn decode_targets(
     object: &Object,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     depth: usize,
     remaining: &mut usize,
 ) -> Result<BlockReplacements, DecodeError> {

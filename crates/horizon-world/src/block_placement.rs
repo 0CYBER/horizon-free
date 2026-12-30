@@ -65,8 +65,8 @@ impl<E: std::fmt::Display> std::fmt::Display for BlockPlacementError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BlockPlacementError<E> {}
 
-pub struct BlockPlacementBindings<'r> {
-    registry: &'r BlockRegistry,
+pub struct BlockPlacementBindings {
+    registry: BlockRegistry,
     operations: Arc<BlockPlacement>,
 }
 /// Precompiled transitions shared by decoded features in one registry snapshot.
@@ -82,14 +82,14 @@ pub struct BlockPlacement {
     moss_ids: [BlockStateId; 162],
     moss_default: BlockStateId,
 }
-impl<'r> BlockPlacementBindings<'r> {
+impl BlockPlacementBindings {
     pub fn new(
-        registry: &'r BlockRegistry,
-        properties: &BlockPropertiesRegistry<'r>,
+        registry: &BlockRegistry,
+        properties: &BlockPropertiesRegistry,
         double_plants: &BTreeSet<String>,
         mossy_carpets: &BTreeSet<String>,
     ) -> io::Result<Self> {
-        if !std::ptr::eq(registry, properties.registry()) {
+        if !registry.same_installation(properties.registry()) {
             return Err(invalid("placement properties use another registry"));
         }
         for name in double_plants.iter().chain(mossy_carpets) {
@@ -176,7 +176,7 @@ impl<'r> BlockPlacementBindings<'r> {
             .try_into()
             .map_err(|_| invalid("invalid moss state count"))?;
         Ok(Self {
-            registry,
+            registry: registry.clone(),
             operations: Arc::new(BlockPlacement {
                 kinds,
                 doubles,
@@ -194,8 +194,8 @@ impl<'r> BlockPlacementBindings<'r> {
             }),
         })
     }
-    pub fn registry(&self) -> &'r BlockRegistry {
-        self.registry
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
     }
     pub fn operations(&self) -> Arc<BlockPlacement> {
         self.operations.clone()

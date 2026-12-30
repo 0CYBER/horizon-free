@@ -680,7 +680,7 @@ impl SpawnerMobs {
 /// defines holds no blocks.
 fn holder_set(
     value: &Value,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
 ) -> Result<Arc<StateSet>, DecodeError> {
     let lookup = super::super::block_feature::BlockSetLookup {
         bindings,
@@ -737,7 +737,7 @@ impl Processor {
     fn decode(
         value: &Value,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
         let kind = value["processor_type"]
             .as_str()
@@ -862,7 +862,7 @@ impl Processor {
                 value, resources, bindings,
             )?)),
             "horizon:flood_air" => {
-                Self::FloodAir(Box::new(sea_level::FloodAir::decode(resources.registry)?))
+                Self::FloodAir(Box::new(sea_level::FloodAir::decode(&resources.registry)?))
             }
             "horizon:waterlog" => Self::Waterlog,
             "horizon:waterlog_in_world_water" => Self::WaterlogInWorldWater,
@@ -885,7 +885,7 @@ impl ProcessorList {
     pub fn decode(
         json: &str,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
         // Lists name lists (a pillar's, Lithostitched's): a cycle of names
         // is refused rather than followed.
@@ -902,7 +902,7 @@ impl ProcessorList {
     fn decode_at(
         json: &str,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
         let value: Value = serde_json::from_str(json)?;
         let value = match &value {
@@ -1060,7 +1060,7 @@ fn process_block<W: PlacementContext>(
     info: BlockInfo,
     settings: &mut PlaceSettings<'_>,
 ) -> ProcessResult {
-    let registry = resources.registry;
+    let registry = &resources.registry;
     let name = |id: BlockStateId| registry.state(id).map(|s| s.name.as_str()).unwrap_or("");
     Ok(match processor {
         Processor::Nop => Some(info),
@@ -1248,21 +1248,21 @@ fn process_block<W: PlacementContext>(
         Processor::StairPillar(p) => return p.process(world, resources, info, settings),
         Processor::FloodAir(p) => return p.process(world, info),
         Processor::Waterlog => {
-            return sea_level::Waterlog::process(world, resources.registry, info, settings);
+            return sea_level::Waterlog::process(world, &resources.registry, info, settings);
         }
         Processor::KeepWorldBlock(p) => {
-            return p.process(world, resources.registry, info, settings);
+            return p.process(world, &resources.registry, info, settings);
         }
         Processor::WaterlogInWorldWater => {
             return sea_level::WaterlogInWorldWater::process(
                 world,
-                resources.registry,
+                &resources.registry,
                 info,
                 settings,
             );
         }
         Processor::MineshaftSkyView => {
-            return sea_level::MineshaftSkyView::process(world, resources.registry, info);
+            return sea_level::MineshaftSkyView::process(world, &resources.registry, info);
         }
         Processor::Pick(pick) => match name(info.state) == pick.block {
             true => {
@@ -1304,7 +1304,7 @@ fn block_age(
     settings: &mut PlaceSettings<'_>,
     resources: &StructureResources,
 ) -> Option<BlockInfo> {
-    let registry = resources.registry;
+    let registry = &resources.registry;
     let state = registry.state(info.state)?.clone();
     let default = |n: &str| registry.default_state(n).unwrap();
     let with_props = |n: &str| {

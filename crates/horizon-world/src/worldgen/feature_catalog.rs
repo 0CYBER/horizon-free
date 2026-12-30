@@ -155,14 +155,14 @@ impl FeatureCatalog {
     pub fn feature_with_blocks(
         &self,
         json: &str,
-        blocks: &FeatureBlockBindings<'_>,
+        blocks: &FeatureBlockBindings,
     ) -> Result<FeatureDefinition, DecodeError> {
         self.feature_with_optional_blocks(json, Some(blocks))
     }
     fn feature_with_optional_blocks(
         &self,
         json: &str,
-        blocks: Option<&FeatureBlockBindings<'_>>,
+        blocks: Option<&FeatureBlockBindings>,
     ) -> Result<FeatureDefinition, DecodeError> {
         let value: Box<RawValue> = serde_json::from_str(json)?;
         let expanded = self.expand_feature(
@@ -182,14 +182,14 @@ impl FeatureCatalog {
     pub fn placed_feature_with_blocks(
         &self,
         json: &str,
-        blocks: &FeatureBlockBindings<'_>,
+        blocks: &FeatureBlockBindings,
     ) -> Result<PlacedFeatureDefinition, DecodeError> {
         self.placed_with_optional_blocks(json, Some(blocks))
     }
     fn placed_with_optional_blocks(
         &self,
         json: &str,
-        blocks: Option<&FeatureBlockBindings<'_>>,
+        blocks: Option<&FeatureBlockBindings>,
     ) -> Result<PlacedFeatureDefinition, DecodeError> {
         let value: Box<RawValue> = serde_json::from_str(json)?;
         let expanded = self.expand_placed(

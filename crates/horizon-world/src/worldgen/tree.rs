@@ -79,12 +79,12 @@ pub(crate) fn sample_optional<W: FeatureWorld + PlacementContext>(
 }
 
 /// Decoding context shared by every tree component.
-pub(crate) struct TreeDecoder<'a, 'r> {
-    pub bindings: &'a FeatureBlockBindings<'r>,
+pub(crate) struct TreeDecoder<'a> {
+    pub bindings: &'a FeatureBlockBindings,
     pub depth: usize,
     pub remaining: &'a mut usize,
 }
-impl TreeDecoder<'_, '_> {
+impl TreeDecoder<'_> {
     pub fn provider(&mut self, raw: &RawValue) -> Result<BlockStateProvider, DecodeError> {
         let (providers, catalog, _) = self
             .bindings
@@ -227,7 +227,7 @@ struct RootPlacer {
     mangrove: MangroveRoots,
 }
 impl RootPlacer {
-    fn decode(raw: &RawValue, decoder: &mut TreeDecoder<'_, '_>) -> Result<Self, DecodeError> {
+    fn decode(raw: &RawValue, decoder: &mut TreeDecoder<'_>) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(raw.get())?;
         if kind(&object)? != "minecraft:mangrove_root_placer" {
             return Err(DecodeError::Field("root placer type"));
@@ -484,7 +484,7 @@ impl<W: FeatureWorld, R> Run<'_, W, R> {
 impl TreeFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
         nested: &decorator::NestedDecoder<'_>,

@@ -85,17 +85,17 @@ fn horizontal_facing(value: Option<&str>) -> Option<u8> {
         _ => None,
     }
 }
-pub struct ClimbingRegistry<'r> {
-    registry: &'r BlockRegistry,
+pub struct ClimbingRegistry {
+    registry: BlockRegistry,
     states: Vec<ClimbingState>,
 }
-impl<'r> ClimbingRegistry<'r> {
+impl ClimbingRegistry {
     /// `trapdoors` holds `TrapDoorBlock` block names (or tag entries standing in for them); any
     /// entry without a valid `facing` and `open` property is skipped rather than treated as an
     /// error. Rebuild this immutable snapshot when `#minecraft:climbable` or
     /// `#minecraft:can_glide_through` reloads.
     pub fn new(
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
         trapdoors: &BTreeSet<String>,
         climbable: &BTreeSet<String>,
         glide_through: &BTreeSet<String>,
@@ -131,10 +131,13 @@ impl<'r> ClimbingRegistry<'r> {
                 ladder,
             ));
         }
-        Ok(Self { registry, states })
+        Ok(Self {
+            registry: registry.clone(),
+            states,
+        })
     }
-    pub fn registry(&self) -> &'r BlockRegistry {
-        self.registry
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.registry
     }
     #[inline]
     pub fn get(&self, id: BlockStateId) -> Option<ClimbingState> {
@@ -194,7 +197,7 @@ impl<E: std::error::Error + 'static> std::error::Error for ClimbingError<E> {}
 /// positive result overwrites it, using the position captured before state reads.
 pub fn on_climbable<W: ClimbingWorld>(
     world: &mut W,
-    registry: &ClimbingRegistry<'_>,
+    registry: &ClimbingRegistry,
 ) -> Result<bool, ClimbingError<W::Error>> {
     use ClimbingError::{Data, World};
     if world.is_spectator().map_err(World)? {
@@ -310,12 +313,12 @@ mod tests {
         }
     }
 
-    fn climbs(registry: &ClimbingRegistry<'_>, inside: BlockStateId, below: BlockStateId) -> bool {
+    fn climbs(registry: &ClimbingRegistry, inside: BlockStateId, below: BlockStateId) -> bool {
         climbs_with(registry, inside, below, None)
     }
 
     fn climbs_with(
-        registry: &ClimbingRegistry<'_>,
+        registry: &ClimbingRegistry,
         inside: BlockStateId,
         below: BlockStateId,
         ladder: Option<(BlockStateId, bool)>,

@@ -238,7 +238,7 @@ pub fn find_spawn_near(
 /// `WanderingTraderSpawner.hasEnoughSpace`: every block of the 2 by 3 by 2 box from `pos` has an
 /// empty collision shape (`BlockState.getCollisionShape(level, pos)`, the empty context), so a
 /// slab, fence, carpet or bed in it refuses the spot as a full block does.
-pub fn has_space(world: &World, collision: &BlockCollisionRegistry<'_>, pos: [i32; 3]) -> bool {
+pub fn has_space(world: &World, collision: &BlockCollisionRegistry, pos: [i32; 3]) -> bool {
     let mut scene = SceneCollisions {
         world,
         binding: collision,
@@ -345,7 +345,7 @@ mod tests {
     }
 
     /// A table of three states: air (no shape), stone (a full block) and a bottom slab.
-    fn collision_fixture() -> BlockCollisionRegistry<'static> {
+    fn collision_fixture() -> BlockCollisionRegistry {
         use horizon_core::geometry::{Aabb, Axis, VoxelShape};
         use horizon_world::{collision::CachedCollisionRegistry, registry::BlockRegistry};
         fn shape_tag(shape: &VoxelShape) -> Tag {

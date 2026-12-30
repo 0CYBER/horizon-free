@@ -19,7 +19,7 @@ use {
 };
 fn fixture(
     f: &Value,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     mut random: impl RandomSource,
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {

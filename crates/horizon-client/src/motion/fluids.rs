@@ -171,7 +171,7 @@ pub fn bubble_column_push(
     world: &World,
     registry: &horizon_world::registry::BlockRegistry,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     bounds: Aabb,
     velocity: &mut Vec3,
 ) -> bool {
@@ -184,7 +184,7 @@ pub fn bubble_column_push_over(
     world: &World,
     registry: &horizon_world::registry::BlockRegistry,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     bounds: Aabb,
     velocity: &mut Vec3,
     mut surface: impl FnMut(BlockPos),
@@ -205,7 +205,7 @@ pub fn bubble_column_surfaces(
     world: &World,
     registry: &horizon_world::registry::BlockRegistry,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     bounds: Aabb,
 ) -> Vec<BlockPos> {
     let drag = |state| column_drags(registry, state);
@@ -222,7 +222,7 @@ fn bubble_columns_touching(
     world: &World,
     drag: &dyn Fn(BlockStateId) -> bool,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     bounds: Aabb,
     mut each: impl FnMut(BlockPos, BubbleColumn),
 ) {
@@ -292,7 +292,7 @@ pub fn bubble_column_at(
     world: &World,
     registry: &horizon_world::registry::BlockRegistry,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     pos: BlockPos,
 ) -> Option<BubbleColumn> {
     column_at(
@@ -309,7 +309,7 @@ pub fn bubble_column_at_fluids(
     world: &World,
     fluids: &FluidResources,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     pos: BlockPos,
 ) -> Option<BubbleColumn> {
     column_at(
@@ -331,7 +331,7 @@ fn column_at(
     world: &World,
     drag: &dyn Fn(BlockStateId) -> bool,
     facts: &crate::blocks::BlockFacts,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     pos: BlockPos,
 ) -> Option<BubbleColumn> {
     let state = world.block(pos.x, pos.y, pos.z);

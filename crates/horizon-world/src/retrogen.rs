@@ -137,7 +137,7 @@ impl BelowZeroRetrogen {
     /// Replace the legacy five-layer bedrock band in a resident proto-chunk.
     /// Local X/Z positions and native X-fastest traversal preserve write order.
     pub fn replace_old_bedrock<B: crate::worldgen::terrain::TerrainBlockStates>(
-        chunk: &mut crate::worldgen::terrain::TerrainChunk<'_, B>,
+        chunk: &mut crate::worldgen::terrain::TerrainChunk<B>,
     ) -> Result<(), crate::worldgen::terrain::TerrainError> {
         use crate::worldgen::terrain::TerrainError;
         let bedrock = chunk
@@ -163,7 +163,7 @@ impl BelowZeroRetrogen {
     /// height. The installed upgrade and this mask need not be the same object.
     pub fn apply_bedrock_mask<B: crate::worldgen::terrain::TerrainBlockStates>(
         &self,
-        chunk: &mut crate::worldgen::terrain::TerrainChunk<'_, B>,
+        chunk: &mut crate::worldgen::terrain::TerrainChunk<B>,
     ) -> Result<(), crate::worldgen::terrain::TerrainError> {
         use crate::worldgen::terrain::TerrainError;
         let air = chunk

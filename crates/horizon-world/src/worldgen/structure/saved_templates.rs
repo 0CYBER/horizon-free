@@ -55,7 +55,7 @@ pub(crate) fn read(
     id: &str,
     tag: &Tag,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
 ) -> Option<Box<dyn LegacyPiece>> {
     let type_name = match id {
         "shipwreck" => "minecraft:shipwreck",

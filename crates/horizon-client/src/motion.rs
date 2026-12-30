@@ -268,7 +268,7 @@ pub struct MotionResources {
     /// `BlockTags.SOUL_SPEED_BLOCKS`: what Soul Speed's effects look for.
     pub soul_speed_blocks: BTreeSet<String>,
     /// `LivingEntity.onClimbable` tags plus open trapdoors above a ladder.
-    pub climbing: ClimbingRegistry<'static>,
+    pub climbing: ClimbingRegistry,
     pub fall_reset: BTreeSet<String>,
     /// `BlockTags.INSIDE_STEP_SOUND_BLOCKS`.
     pub inside_step_sound: BTreeSet<String>,
@@ -1242,7 +1242,7 @@ pub struct MotionWorld<'p, 'w, 'r> {
     pub player: &'p mut PlayerMotion,
     pub scene: &'w mut World,
     pub assets: &'r Assets,
-    pub collision_binding: &'w BlockCollisionRegistry<'r>,
+    pub collision_binding: &'w BlockCollisionRegistry,
     pub resources: &'w MotionResources,
     /// The owning world's frozen damage registry and reloadable tags.
     pub health: &'w crate::health::HealthResources,
@@ -2325,11 +2325,11 @@ impl MotionWorld<'_, '_, '_> {
         Ok(())
     }
     /// The parts of a standstill's quiet box that do not move with the body: the block
-    /// table's identity (the registry is leaked once per process, so its address names it) and the position's bits.
+    /// table's installation id and the position's bits.
     fn inside_quiet_key(&self, at: Vec3) -> ([u64; 3], (usize, usize)) {
         (
             [at.x, at.y, at.z].map(f64::to_bits),
-            (std::ptr::from_ref(self.assets.registry) as usize, 0),
+            (self.assets.registry.installation_id(), 0),
         )
     }
     /// Whether the quiet box kept for this body holds for a standstill at `at`.
@@ -4151,7 +4151,7 @@ impl crate::block_contact::InsideWalk for PlayerInside<'_, '_, '_, '_> {
     /// are the same while both are.
     fn world_stamp(&self) -> Option<(usize, (u64, u64))> {
         Some((
-            std::ptr::from_ref(self.m.assets.registry) as usize,
+            self.m.assets.registry.installation_id(),
             self.m.scene.chunks.touch_cursor(),
         ))
     }

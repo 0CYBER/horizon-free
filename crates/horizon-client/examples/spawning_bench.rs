@@ -159,7 +159,7 @@ struct Shared<'a> {
     arcs: HashMap<String, Arc<MobType>>,
     biomes: &'a Biomes,
     structures: &'a StructureSpawns,
-    collision: &'a BlockCollisionRegistry<'a>,
+    collision: &'a BlockCollisionRegistry,
     air: BlockStateId,
     registries: &'a SpawnRegistries,
     enchantments: &'a Enchantments,

@@ -185,7 +185,7 @@ impl OverworldGenerator {
         sea_level: Option<i32>,
         dimension: &str,
     ) -> Result<Pipeline<XoroshiroRandom>, GeneratorError> {
-        let registry = data.registry;
+        let registry = data.registry();
         let height = super::checked_height(&data.dimension_types, level_type)?;
         let (level_min_y, level_height) = (height.min_y, height.height);
         // The overworld's own noise settings give the level its sea level and the rest of

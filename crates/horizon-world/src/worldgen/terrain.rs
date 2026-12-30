@@ -162,11 +162,11 @@ impl From<AquiferError> for TerrainError {
 
 /// Resident registry-backed sections, optional heightmaps and ordered per-section
 /// fluid postprocessing offsets for the noise and surface generation stages.
-pub struct TerrainChunk<'r, B: TerrainBlockStates> {
+pub struct TerrainChunk<B: TerrainBlockStates> {
     stage: PreLightChunkStage,
     below_zero_retrogen: Option<crate::retrogen::BelowZeroRetrogen>,
     position: ChunkPos,
-    blocks: TerrainBlocks<'r, B>,
+    blocks: TerrainBlocks<B>,
     heightmaps: [Option<Heightmap>; 6],
     postprocessing: Vec<Vec<u16>>,
     block_ticks: ProtoChunkTicks,
@@ -215,12 +215,12 @@ impl PreLightChunkStage {
         self.status().heightmaps()
     }
 }
-struct TerrainBlocks<'r, B: TerrainBlockStates> {
+struct TerrainBlocks<B: TerrainBlockStates> {
     min_y: i32,
     height: i32,
-    sections: Vec<BlockSection<'r>>,
+    sections: Vec<BlockSection>,
     non_air: Vec<u16>,
-    registry: &'r BlockRegistry,
+    registry: BlockRegistry,
     properties: B,
     air: BlockStateId,
     void_air: BlockStateId,
@@ -231,7 +231,7 @@ struct TerrainBlocks<'r, B: TerrainBlockStates> {
     /// `OldWorld`, and a raced store writes the same deterministic value.
     opaque_cache: AtomicU64,
 }
-impl<B: TerrainBlockStates> HeightmapChunk for TerrainBlocks<'_, B> {
+impl<B: TerrainBlockStates> HeightmapChunk for TerrainBlocks<B> {
     type State = B::State;
     fn min_y(&self) -> i32 {
         self.min_y
@@ -279,7 +279,7 @@ impl<B: TerrainBlockStates> HeightmapChunk for TerrainBlocks<'_, B> {
         Some(SectionIds::Packed { bits, words })
     }
 }
-impl<B: TerrainBlockStates> TerrainBlocks<'_, B> {
+impl<B: TerrainBlockStates> TerrainBlocks<B> {
     #[inline]
     fn section_index(&self, y: i32) -> Option<usize> {
         // `min_y` and `height` are validated by `Heightmap::new` (-2032..=2031,
@@ -335,7 +335,7 @@ pub enum PackedSection<'a> {
         states: &'a [BlockStateId],
     },
 }
-impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
+impl<B: TerrainBlockStates> TerrainChunk<B> {
     /// Its heap bytes by part (`horizon-ctl memory`; scheduled ticks not
     /// counted): packed block storage, the sections' palettes and lists,
     /// heightmaps, and the rest (post-processing marks, non-air counts).
@@ -343,7 +343,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         let blocks = &self.blocks;
         let [mut storage, mut lists] = [
             0,
-            blocks.sections.capacity() * std::mem::size_of::<BlockSection<'_>>(),
+            blocks.sections.capacity() * std::mem::size_of::<BlockSection>(),
         ];
         for section in &blocks.sections {
             let [s, l] = section.heap_bytes();
@@ -380,7 +380,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         position: ChunkPos,
         min_y: i32,
         height: i32,
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
         properties: B,
     ) -> Result<Self, TerrainError> {
         // Share the heightmap's supported range and fail before allocating sections.
@@ -404,7 +404,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
                 height,
                 sections,
                 non_air: vec![0; section_count],
-                registry,
+                registry: registry.clone(),
                 properties,
                 air,
                 void_air,
@@ -431,7 +431,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
                 height: blocks.height,
                 sections: blocks.sections.clone(),
                 non_air: blocks.non_air.clone(),
-                registry: blocks.registry,
+                registry: blocks.registry.clone(),
                 properties: blocks.properties.clone(),
                 air: blocks.air,
                 void_air: blocks.void_air,
@@ -444,7 +444,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         }
     }
     pub(crate) fn registry(&self) -> &BlockRegistry {
-        self.blocks.registry
+        &self.blocks.registry
     }
     /// The indexes of the sections holding a block other than air
     /// (`LevelChunkSection.hasOnlyAir`, negated).
@@ -824,7 +824,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         }
         true
     }
-    pub fn section(&self, index: usize) -> Option<&BlockSection<'r>> {
+    pub fn section(&self, index: usize) -> Option<&BlockSection> {
         self.blocks.sections.get(index)
     }
     pub fn heightmap(&self, kind: HeightmapType) -> Option<&Heightmap> {
@@ -896,7 +896,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         if self.blocks.sections[index].uniform_state() != Some(air) {
             return false;
         }
-        let Some(section) = BlockSection::from_states(states, air, self.blocks.registry) else {
+        let Some(section) = BlockSection::from_states(states, air, &self.blocks.registry) else {
             return false;
         };
         let non_air = match section.packed_palette() {
@@ -1008,7 +1008,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         let blocks = &mut self.blocks;
         let index = (blocks.section_index(y)).ok_or(TerrainError::OutsideBuildHeight)?;
         if blocks.sections[index].uniform_state() == Some(blocks.air) {
-            let section = BlockSection::from_rows(blocks.air, rows, blocks.registry)?;
+            let section = BlockSection::from_rows(blocks.air, rows, &blocks.registry)?;
             let is_air = |state| blocks.properties.heightmap_state(state).is_air();
             let solid = section.state_counts().filter(|&(state, _)| !is_air(state));
             blocks.non_air[index] = solid.map(|(_, count)| count).sum();
@@ -1193,7 +1193,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
 /// Failures retain earlier writes and aquifer/cache state; there is no rollback.
 /// Regular gameplay only: developer preliminary-surface markers are not applied.
 pub fn fill_noise<B: TerrainBlockStates>(
-    chunk: &mut TerrainChunk<'_, B>,
+    chunk: &mut TerrainChunk<B>,
     volume: DensityVolume,
     final_density: &dyn DensitySampler,
     context: &mut SamplerContext,
@@ -1231,7 +1231,7 @@ pub fn fill_noise<B: TerrainBlockStates>(
 
 #[allow(clippy::too_many_arguments)]
 fn fill_noise_inner<B: TerrainBlockStates>(
-    chunk: &mut TerrainChunk<'_, B>,
+    chunk: &mut TerrainChunk<B>,
     volume: DensityVolume,
     final_density: &dyn DensitySampler,
     context: &mut SamplerContext,

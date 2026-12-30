@@ -12,8 +12,8 @@ pub(in crate::mobs) struct TestResources {
     pub(in crate::mobs) types: MobTypes,
     biomes: crate::biome::Biomes,
     items: crate::items::Items,
-    collision: std::sync::Arc<BlockCollisionRegistry<'static>>,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    collision: std::sync::Arc<BlockCollisionRegistry>,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
 }
 impl TestResources {
     /// `None` when `root` has no prepared vanilla data.

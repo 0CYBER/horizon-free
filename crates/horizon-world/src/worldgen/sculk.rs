@@ -96,10 +96,7 @@ pub struct SculkPatchFeature {
     vein_faces: (u32, Arc<[u8]>),
 }
 impl SculkPatchFeature {
-    pub(crate) fn decode(
-        json: &str,
-        bindings: &FeatureBlockBindings<'_>,
-    ) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         if kind(&object)? != "minecraft:sculk_patch" {
             return Err(DecodeError::Field("sculk patch type"));

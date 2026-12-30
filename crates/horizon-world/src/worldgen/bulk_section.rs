@@ -7,8 +7,8 @@ use super::{
 use crate::{heightmap::HeightmapType, registry::BlockStateId};
 use horizon_core::position::SectionPos;
 
-pub struct TerrainBulkAccess<'a, 'r, B: TerrainBlockStates> {
-    region: &'a mut TerrainRegion<'r, B>,
+pub struct TerrainBulkAccess<'a, B: TerrainBlockStates> {
+    region: &'a mut TerrainRegion<B>,
     min_section: i32,
     section_count: i32,
     air: BlockStateId,
@@ -23,8 +23,8 @@ fn slot(key: i64, mask: usize) -> usize {
     ((key as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & mask
 }
 
-impl<'a, 'r, B: TerrainBlockStates> TerrainBulkAccess<'a, 'r, B> {
-    pub fn new(region: &'a mut TerrainRegion<'r, B>) -> Result<Self, RegionError> {
+impl<'a, B: TerrainBlockStates> TerrainBulkAccess<'a, B> {
+    pub fn new(region: &'a mut TerrainRegion<B>) -> Result<Self, RegionError> {
         let first = region.chunks().next().ok_or(RegionError::InvalidChunks)?;
         let min_section = first.min_y() >> 4;
         let section_count = first.height() / 16;

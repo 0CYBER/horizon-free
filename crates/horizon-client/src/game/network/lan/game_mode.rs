@@ -29,7 +29,7 @@ pub(super) fn enforce_guest_game_modes(
     mode: i32,
     acting: Option<(u32, i32)>,
     world: &World,
-    collision: &BlockCollisionRegistry<'_>,
+    collision: &BlockCollisionRegistry,
 ) -> (bool, i32) {
     if !host.hub.config.force_game_mode {
         return (false, 0);

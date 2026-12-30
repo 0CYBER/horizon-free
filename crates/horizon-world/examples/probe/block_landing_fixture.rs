@@ -43,16 +43,16 @@ fn bbox(v: &Value) -> Aabb {
         Vec3::new(number(&v[3]), number(&v[4]), number(&v[5])),
     )
 }
-struct World<'a, 'r> {
+struct World<'a> {
     f: &'a Value,
     out: &'a mut dyn Write,
     calls: i64,
     state: BlockStateId,
     air: BlockStateId,
-    collision: &'a CachedCollisionRegistry<'r>,
+    collision: &'a CachedCollisionRegistry,
     entities: Vec<Aabb>,
 }
-impl World<'_, '_> {
+impl World<'_> {
     fn flag(&self, k: &str) -> bool {
         self.f[k].as_bool().unwrap()
     }
@@ -67,7 +67,7 @@ impl World<'_, '_> {
         }
     }
 }
-impl BlockPushWorld for World<'_, '_> {
+impl BlockPushWorld for World<'_> {
     type Error = io::Error;
     fn collision_shape(&mut self, s: BlockStateId, _: BlockPos) -> io::Result<VoxelShape> {
         Ok(self
@@ -101,7 +101,7 @@ impl BlockPushWorld for World<'_, '_> {
         Ok(())
     }
 }
-impl BlockLandingWorld for World<'_, '_> {
+impl BlockLandingWorld for World<'_> {
     type DamageSource = &'static str;
     type Sound = &'static str;
     fn is_server_level(&self) -> bool {

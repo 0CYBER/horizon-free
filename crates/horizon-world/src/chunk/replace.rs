@@ -27,12 +27,12 @@ fn spread(row: u16) -> u64 {
     (bits | bits << 3) & EACH
 }
 
-impl<'r> BlockSection<'r> {
+impl BlockSection {
     /// A section of `rest` but for the blocks each of `rows` marks, none of them twice.
     pub(crate) fn from_rows(
         rest: BlockStateId,
         rows: &[(BlockStateId, SectionRows)],
-        registry: &'r BlockRegistry,
+        registry: &BlockRegistry,
     ) -> io::Result<Self> {
         let count = |rows: &SectionRows| {
             let ones = rows.as_flattened().iter().map(|row| row.count_ones());

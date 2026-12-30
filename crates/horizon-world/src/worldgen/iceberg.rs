@@ -32,10 +32,7 @@ fn pow2(v: i32) -> f64 {
     horizon_core::jmath::pow(f64::from(v), 2.0)
 }
 impl IcebergFeature {
-    pub(crate) fn decode(
-        json: &str,
-        bindings: &FeatureBlockBindings<'_>,
-    ) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         if kind(&object)? != "minecraft:iceberg" {
             return Err(DecodeError::Field("iceberg type"));

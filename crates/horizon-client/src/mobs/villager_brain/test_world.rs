@@ -91,8 +91,8 @@ fn state_facts(name: &str, solid: bool, classes: &[&str]) -> crate::blocks::Stat
 struct Shared {
     registry: &'static BlockRegistry,
     facts: crate::blocks::BlockFacts,
-    collision: Arc<BlockCollisionRegistry<'static>>,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    collision: Arc<BlockCollisionRegistry>,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
     fluids: crate::motion::FluidResources,
     attributes: Arc<horizon_world::attributes::entity::Catalog>,
     movement: horizon_world::movement_properties::BoundMovementProperties,
@@ -100,7 +100,7 @@ struct Shared {
     data: crate::mobs::MobData,
     biomes: crate::biome::Biomes,
     block_tags: HashMap<String, HashSet<String>>,
-    climbing: horizon_world::climbing::ClimbingRegistry<'static>,
+    climbing: horizon_world::climbing::ClimbingRegistry,
     lid_openers: HashMap<(i32, i32, i32), i32>,
     items: crate::items::Items,
 }

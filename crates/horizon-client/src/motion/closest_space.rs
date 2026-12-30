@@ -13,7 +13,7 @@ mod columns;
 pub fn closest_space_nudge(
     p: &PlayerMotion,
     world: &World,
-    suffocation: &SuffocationRegistry<'_>,
+    suffocation: &SuffocationRegistry,
     mod_boxes: &[Aabb],
 ) -> [Option<f64>; 2] {
     columns::nudge(

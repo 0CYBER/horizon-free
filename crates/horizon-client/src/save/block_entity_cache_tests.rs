@@ -443,7 +443,7 @@ fn cached_saves_write_byte_identical_region_files() {
         |path: &std::path::Path, chunks: &[Arc<Chunk>], cache: Option<Arc<BlockEntityCache>>| {
             let encoding = Arc::new(Encoding {
                 provenance: false,
-                registry: w.registry,
+                registry: w.registry.clone(),
                 biomes: Arc::clone(&w.biomes),
                 tables: None,
                 shape: LevelShape::OVERWORLD,
@@ -589,7 +589,7 @@ fn bench_repeated_block_entity_saves() {
     let full = |chunks: &[Arc<Chunk>], cache: Option<Arc<BlockEntityCache>>| -> Vec<Vec<u8>> {
         let encoding = Arc::new(Encoding {
             provenance: false,
-            registry,
+            registry: registry.clone(),
             biomes: Arc::clone(&biomes),
             tables: None,
             shape: LevelShape::OVERWORLD,

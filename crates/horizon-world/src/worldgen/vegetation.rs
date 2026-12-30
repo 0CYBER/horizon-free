@@ -52,7 +52,7 @@ pub struct VegetationPatchFeature {
 impl VegetationPatchFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
         nested: &PlacedDecoder<'_>,
@@ -407,7 +407,7 @@ pub struct HugeMushroomFeature {
 impl HugeMushroomFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -615,10 +615,7 @@ enum Spread {
     WrapAround,
 }
 impl MultifaceGrowthFeature {
-    pub(crate) fn decode(
-        json: &str,
-        bindings: &FeatureBlockBindings<'_>,
-    ) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
         if kind(&object)? != "minecraft:multiface_growth" {
             return Err(DecodeError::Field("multiface growth type"));
@@ -935,7 +932,7 @@ mod tests {
 
     /// Bindings over a registry that also registers a mod's multiface block.
     #[cfg(test)]
-    fn modded_multiface_bindings() -> FeatureBlockBindings<'static> {
+    fn modded_multiface_bindings() -> FeatureBlockBindings {
         let names = [
             "minecraft:air",
             "minecraft:cave_air",

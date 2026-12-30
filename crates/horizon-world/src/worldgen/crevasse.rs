@@ -110,7 +110,7 @@ fn block_defaults(registry: &BlockRegistry) -> Arc<Vec<BlockStateId>> {
 impl CrevasseFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {

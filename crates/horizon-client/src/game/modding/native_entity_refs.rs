@@ -6718,7 +6718,7 @@ mod sculk_teleport_tests;
 pub(in crate::game) fn face_sturdy_in(
     world: &horizon_client::world::World,
     behaviours: &horizon_world::level::Behaviours,
-    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry,
     state: BlockStateId,
     pos: [i32; 3],
     face: BlockFace,

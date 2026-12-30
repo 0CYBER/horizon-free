@@ -72,7 +72,7 @@ pub struct LakeFeature {
 impl LakeFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -269,7 +269,7 @@ pub struct MonsterRoomFeature {
     blocks: Arc<TreeBlocks>,
 }
 impl MonsterRoomFeature {
-    pub(crate) fn new(bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub(crate) fn new(bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         Ok(Self {
             blocks: bindings.tree_blocks()?,
         })
@@ -475,7 +475,7 @@ fn chance(object: &Object, name: &'static str, default: f64) -> Result<f64, Deco
 impl GeodeFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {

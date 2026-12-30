@@ -450,7 +450,7 @@ impl Game<'_> {
 /// walks the level the flag's entity stands in, at its feet.
 struct FlagClimbing<'a> {
     world: &'a horizon_client::world::World,
-    cached_shapes: &'a horizon_world::collision::CachedCollisionRegistry<'a>,
+    cached_shapes: &'a horizon_world::collision::CachedCollisionRegistry,
     context: &'a horizon_world::native_load_context::LoopContext,
     entity: u32,
     position: BlockPos,

@@ -96,7 +96,7 @@ fn fixture(
     f: &Value,
     mut random: impl RandomSource,
     blocks: &[BlockStateId],
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     out: &mut impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let decoded = FillLayerFeature::from_json(f["definition"].as_str().unwrap(), bindings);

@@ -37,7 +37,7 @@ impl AirMove {
 /// The parts of the game an in-air tick reads, none of them changed by one.
 struct AirScene<'a> {
     world: &'a World,
-    collision: &'a horizon_world::block_collision::BlockCollisionRegistry<'a>,
+    collision: &'a horizon_world::block_collision::BlockCollisionRegistry,
     border: &'a horizon_core::geometry::border::BorderGeometry,
     facts: &'a horizon_items::blocks::BlockFacts,
     entities: &'a [Aabb],

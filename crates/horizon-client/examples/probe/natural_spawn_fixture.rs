@@ -97,7 +97,7 @@ struct Shared<'a> {
     types: &'a MobTypes,
     biomes: &'a Biomes,
     structures: &'a StructureSpawns,
-    collision: &'a BlockCollisionRegistry<'a>,
+    collision: &'a BlockCollisionRegistry,
     air: BlockStateId,
     /// Registered dimensions, including types outside the mob table.
     entity_types: &'a HashMap<String, [f32; 2]>,

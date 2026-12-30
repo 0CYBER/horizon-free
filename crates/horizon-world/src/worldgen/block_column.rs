@@ -48,12 +48,12 @@ impl<E: std::fmt::Display> std::fmt::Display for BlockColumnError<E> {
 }
 impl<E: std::error::Error + 'static> std::error::Error for BlockColumnError<E> {}
 impl BlockColumnFeature {
-    pub fn from_json(json: &str, bindings: &FeatureBlockBindings<'_>) -> Result<Self, DecodeError> {
+    pub fn from_json(json: &str, bindings: &FeatureBlockBindings) -> Result<Self, DecodeError> {
         Self::decode(json, bindings, 0, &mut 65536)
     }
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
@@ -231,7 +231,7 @@ mod ceiling_tests {
     use horizon_core::{nbt::Tag, random::LegacyRandom};
     use std::collections::{BTreeMap, BTreeSet};
 
-    fn with_bindings<R>(f: impl FnOnce(&FeatureBlockBindings<'_>, &BlockRegistry) -> R) -> R {
+    fn with_bindings<R>(f: impl FnOnce(&FeatureBlockBindings, &BlockRegistry) -> R) -> R {
         let names = [
             "minecraft:air",
             "minecraft:cave_air",
@@ -396,7 +396,7 @@ mod ceiling_tests {
     const AIR_TAG_PREDICATE: &str =
         "{\"type\":\"minecraft:matching_block_tag\",\"tag\":\"minecraft:air\"}";
     fn column_feature(
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         layers: &str,
         direction: &str,
         allowed: &str,

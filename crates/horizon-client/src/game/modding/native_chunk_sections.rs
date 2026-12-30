@@ -158,7 +158,7 @@ fn live_read(
 struct Job {
     id: u64,
     save: Arc<SaveDir>,
-    registry: &'static BlockRegistry,
+    registry: BlockRegistry,
     biomes: Arc<horizon_client::biome::Biomes>,
     pos: (i32, i32),
 }
@@ -192,7 +192,7 @@ fn reads() -> &'static Reads {
                         };
                         let chunk = job
                             .save
-                            .load_far(job.pos.0, job.pos.1, job.registry, &job.biomes)
+                            .load_far(job.pos.0, job.pos.1, &job.registry, &job.biomes)
                             .map(Box::new);
                         if let Ok(mut entries) = entries.lock()
                             && let Some(entry) = entries.get_mut(&job.id)
@@ -271,7 +271,7 @@ impl Game<'_> {
         let job = Job {
             id,
             save: self.save.clone(),
-            registry: self.pack.assets.registry,
+            registry: self.pack.assets.registry.clone(),
             biomes: world_biomes_arc(self),
             pos: (pos[0], pos[1]),
         };

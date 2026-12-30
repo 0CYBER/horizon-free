@@ -455,7 +455,7 @@ struct GameLevel<'w> {
     redstone_experiments: bool,
     exploits: horizon_server_files::exploits::Exploits,
     facts: &'w BlockFacts,
-    collision: &'w BlockCollisionRegistry<'w>,
+    collision: &'w BlockCollisionRegistry,
     events: &'w mut Vec<LevelEvent>,
     queued_explosions: &'w mut VecDeque<QueuedExplosion>,
     dimension: LevelDimension,
@@ -507,7 +507,7 @@ struct GameLevel<'w> {
     recipes: &'w horizon_client::crafting::Recipes,
     /// Container loot tables (`unpackLootTable`).
     loot: Option<std::sync::Arc<horizon_world::loot::LootData>>,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &'w horizon_world::registry::BlockRegistry,
     block_registries: &'w horizon_client::command::args::Registries,
     block_tables: native_block_states::BlockTables<'w>,
     rules: horizon_world::level::GameRules,
@@ -803,9 +803,9 @@ struct WorldCore {
     facts: BlockFacts,
     biomes: Arc<Biomes>,
     environment: Environment,
-    collision: Arc<BlockCollisionRegistry<'static>>,
+    collision: Arc<BlockCollisionRegistry>,
     motion: MotionResources,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
     spawn_registries: horizon_client::mobs::finalize::SpawnRegistries,
     threads: usize,
 }
@@ -844,7 +844,7 @@ struct WorldTableInputs {
     root: PathBuf,
     content: horizon_assets::resource_source::ResourceSource,
     conditions: horizon_world::conditions::LoadConditions,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: horizon_world::registry::BlockRegistry,
     recipes_use_class_tags: bool,
     /// The tables hold what a mod enabled at this load put there; one disabled since would
     /// leave it in them.
@@ -855,7 +855,7 @@ struct WorldTableInputs {
 /// `ClientboundUpdateTagsPacket` overrides, matching `world_items!`).
 struct ServerMotionTables {
     movement: horizon_world::movement_properties::BoundMovementProperties,
-    climbing: horizon_world::climbing::ClimbingRegistry<'static>,
+    climbing: horizon_world::climbing::ClimbingRegistry,
 }
 
 /// The content tables a world's data packs change, loaded when the world
@@ -867,8 +867,8 @@ struct WorldTables {
     bound: Arc<world_entry::BoundWorld>,
     conditions: horizon_world::conditions::LoadConditions,
     movement: horizon_world::movement_properties::BoundMovementProperties,
-    climbing: horizon_world::climbing::ClimbingRegistry<'static>,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    climbing: horizon_world::climbing::ClimbingRegistry,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
     /// The pack files the tables were built from (a native mod's among
     /// them), for the advancement tree reload and the loot data.
     files: Vec<(String, Vec<Vec<u8>>)>,
@@ -1271,7 +1271,7 @@ struct Game<'a> {
     /// socket's `open`; the title may show it later, or not at all, if a mod answers so.
     world_refused: Option<String>,
     world_renderer_ready: bool,
-    collision: &'a BlockCollisionRegistry<'a>,
+    collision: &'a BlockCollisionRegistry,
     motion: &'a MotionResources,
     /// This world's frozen damage definitions and reloadable tag snapshot.
     pub(super) health_resources: horizon_client::health::HealthResources,

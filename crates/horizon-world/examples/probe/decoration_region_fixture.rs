@@ -35,7 +35,7 @@ fn n(v: &Value) -> i32 {
 struct World<'a, W> {
     out: &'a mut W,
     f: &'a Value,
-    region: TerrainRegion<'a, Properties<'a>>,
+    region: TerrainRegion<Properties<'a>>,
     biomes: BiomeRegion<DecorationBiome>,
     settings: Vec<Vec<Vec<FeatureIdentity>>>,
     writes: i32,

@@ -292,7 +292,7 @@ pub(super) trait Entity: EntityRules {
         world: &horizon_client::world::World,
         registry: &horizon_world::registry::BlockRegistry,
         facts: &horizon_client::blocks::BlockFacts,
-        collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+        collision: &horizon_world::block_collision::BlockCollisionRegistry,
     ) -> bool {
         self.push_by_bubble_column_over(world, registry, facts, collision, |_| {})
     }
@@ -303,7 +303,7 @@ pub(super) trait Entity: EntityRules {
         world: &horizon_client::world::World,
         registry: &horizon_world::registry::BlockRegistry,
         facts: &horizon_client::blocks::BlockFacts,
-        collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+        collision: &horizon_world::block_collision::BlockCollisionRegistry,
         surface: impl FnMut(BlockPos),
     ) -> bool {
         let bounds = self.bounds();

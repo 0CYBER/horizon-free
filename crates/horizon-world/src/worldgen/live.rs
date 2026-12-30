@@ -39,7 +39,7 @@ pub enum PlacedFeatureOutcome {
 pub struct LiveFeatures {
     data: Arc<GeneratorData>,
     catalog: FeatureCatalog,
-    bindings: FeatureBlockBindings<'static>,
+    bindings: FeatureBlockBindings,
     blocks: FeatureBlocks,
     configured: Cache<FeatureDefinition>,
     placed: Cache<PlacedFeatureDefinition>,

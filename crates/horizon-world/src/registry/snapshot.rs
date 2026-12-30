@@ -213,19 +213,13 @@ pub(crate) fn restore(snapshot: Snapshot) -> io::Result<(BlockRegistry, Vec<(boo
         .collect::<io::Result<_>>()?;
     let flags = flags.iter().map(|f| (f & 1 != 0, f & 2 != 0)).collect();
     Ok((
-        BlockRegistry {
-            mod_worker_resource: std::sync::OnceLock::new(),
-            code_block_owners: std::sync::OnceLock::new(),
-            structure_block_entity_transform: std::sync::OnceLock::new(),
-            data: std::sync::Arc::new(super::data::Data {
-                states,
-                ids: id_map,
-                collided: collided_map,
-                defaults: default_map,
-                templates,
-            }),
-            saved_states: Default::default(),
-        },
+        BlockRegistry::from_data(std::sync::Arc::new(super::data::Data {
+            states,
+            ids: id_map,
+            collided: collided_map,
+            defaults: default_map,
+            templates,
+        })),
         flags,
     ))
 }

@@ -970,7 +970,7 @@ mod tests {
         };
 
         fn no_write(
-            _: &mut TerrainRegion<'_, SimpleStates>,
+            _: &mut TerrainRegion<SimpleStates>,
             _: [i32; 3],
             _: BlockStateId,
             _: i32,

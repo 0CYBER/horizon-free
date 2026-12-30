@@ -134,13 +134,13 @@ fn a_sitting_cat_leaves_no_container_for_the_golem() {
 
 struct TransportResources {
     facts: crate::blocks::BlockFacts,
-    collision: Arc<horizon_world::block_collision::BlockCollisionRegistry<'static>>,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    collision: Arc<horizon_world::block_collision::BlockCollisionRegistry>,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
     fluids: crate::motion::FluidResources,
     attributes: Arc<horizon_world::attributes::entity::Catalog>,
     movement: horizon_world::movement_properties::BoundMovementProperties,
     landing: horizon_world::block_landing::BlockLandingRegistry,
-    climbing: horizon_world::climbing::ClimbingRegistry<'static>,
+    climbing: horizon_world::climbing::ClimbingRegistry,
     data: crate::mobs::MobData,
     biomes: crate::biome::Biomes,
     block_tags: std::collections::HashMap<String, std::collections::HashSet<String>>,

@@ -58,7 +58,7 @@ impl BlockStates {
     /// resources at `split` layers to an array (`Renderer::sprite_split`).
     pub fn new(
         facts: &BlockFacts,
-        collision: &BlockCollisionRegistry<'_>,
+        collision: &BlockCollisionRegistry,
         context: Arc<WorkerContext>,
         split: u32,
     ) -> Self {

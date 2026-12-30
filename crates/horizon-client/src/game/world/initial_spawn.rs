@@ -102,7 +102,7 @@ pub(super) fn spawn_area(feet: [f64; 3]) -> impl Iterator<Item = (i32, i32)> + C
 struct Columns<'a, 'r> {
     world: &'a World,
     properties: &'a Properties,
-    binding: &'a BlockCollisionRegistry<'r>,
+    binding: &'r BlockCollisionRegistry,
     has_ceiling: bool,
     /// `ChunkGenerator.getSpawnHeight` (64 for the vanilla generators).
     spawn_height: i32,

@@ -137,7 +137,7 @@ impl<'a> Placing<'a> {
     fn new<'b>(
         inner: &'a mut horizon_world::worldgen::structure::legacy::PieceContext<'b>,
     ) -> Result<Self, PlacementQueryError> {
-        let worker = WorkerResources::get(inner.resources.registry)?;
+        let worker = WorkerResources::get(&inner.resources.registry)?;
         Ok(Self {
             world: inner.world,
             worker,
@@ -168,7 +168,7 @@ impl PieceContext for Placing<'_> {
     }
     fn state_with(&self, block: BlockKey, properties: &[(&str, &str)]) -> BlockState {
         self.worker
-            .state_with(self.resources.registry, block, properties)
+            .state_with(&self.resources.registry, block, properties)
     }
     fn is_air(&self, state: BlockState) -> bool {
         self.worker.is_air(state)
@@ -250,7 +250,7 @@ impl ModStructureType for Adapter {
         [i32; 3],
         Vec<Box<dyn horizon_world::worldgen::structure::legacy::LegacyPiece>>,
     )> {
-        let worker = WorkerResources::get(resources.registry).ok()?;
+        let worker = WorkerResources::get(&resources.registry).ok()?;
         let mut context = Start {
             worker,
             inner: context,

@@ -101,7 +101,7 @@ fn random_horizontal(
 impl TrunkPlacer {
     pub(super) fn decode(
         raw: &RawValue,
-        decoder: &mut TreeDecoder<'_, '_>,
+        decoder: &mut TreeDecoder<'_>,
     ) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(raw.get())?;
         let base_height = int_range(required(&object, "base_height")?, "base_height", 0, 32)?;

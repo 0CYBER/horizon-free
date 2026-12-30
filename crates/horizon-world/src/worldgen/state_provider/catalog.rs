@@ -35,14 +35,14 @@ impl StateProviderCatalog {
     pub fn provider(
         &self,
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
     ) -> Result<BlockStateProvider, DecodeError> {
         BlockStateProvider::decode_holder(json, bindings, 0, &mut 65536, Some(self))
     }
     pub(crate) fn provider_with_budget(
         &self,
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
         depth: usize,
         remaining: &mut usize,
     ) -> Result<BlockStateProvider, DecodeError> {
@@ -52,7 +52,7 @@ impl StateProviderCatalog {
     pub fn direct_provider(
         &self,
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
     ) -> Result<BlockStateProvider, DecodeError> {
         BlockStateProvider::decode(json, bindings, 0, &mut 65536, Some(self))
     }
@@ -60,7 +60,7 @@ impl StateProviderCatalog {
     pub fn typed_provider(
         &self,
         json: &str,
-        bindings: &StateProviderBindings<'_>,
+        bindings: &StateProviderBindings,
     ) -> Result<BlockStateProvider, DecodeError> {
         BlockStateProvider::decode_typed(json, bindings, 0, &mut 65536, Some(self))
     }

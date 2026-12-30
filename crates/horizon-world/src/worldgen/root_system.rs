@@ -44,7 +44,7 @@ pub struct RootSystemFeature {
 impl RootSystemFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
         nested: &PlacedDecoder<'_>,

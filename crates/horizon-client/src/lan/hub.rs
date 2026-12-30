@@ -238,7 +238,7 @@ pub struct TickCtx<'a> {
     pub tick_steps: crate::clock::StepState,
     /// Block collisions, for ServerGamePacketListenerImpl's moved-wrongly
     /// check (none: moves are not checked against blocks).
-    pub collision: Option<&'a BlockCollisionRegistry<'a>>,
+    pub collision: Option<&'a BlockCollisionRegistry>,
     /// The level's world border (PlayerList.sendLevelInfo sends it).
     pub border: &'a crate::worldborder::WorldBorder,
     /// The level's columns still being generated: a column is sent once
@@ -1620,7 +1620,7 @@ impl Hub {
             item_id,
             |registry, name| sync.id(registry, name),
             s,
-            self.encoder.blocks,
+            self.encoder.blocks.as_ref(),
         )?;
         // `ResolvableProfile` resolution: a head of a player who is on shows their skin.
         super::guest::resolve_profile(&mut stack, |id, name| {
@@ -7568,7 +7568,7 @@ impl Hub {
         conn: u32,
         mode: i32,
         world: &World,
-        collision: Option<&BlockCollisionRegistry<'_>>,
+        collision: Option<&BlockCollisionRegistry>,
     ) {
         let Some(uuid) = self
             .update_guest(conn, |g| {
@@ -8346,7 +8346,7 @@ impl Hub {
             s,
             &self.sync.builtin,
             &self.sync.dynamic,
-            self.encoder.blocks,
+            self.encoder.blocks.as_ref(),
         );
         // Vanilla fails in validatedStreamCodec before the handler. Our
         // decoder can reject more, so undo the client's prediction without

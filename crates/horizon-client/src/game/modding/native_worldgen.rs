@@ -188,13 +188,13 @@ mod tests {
             let stone = registry.default_state("minecraft:stone").unwrap();
             let state = index.to_api(stone).unwrap();
             let data = horizon_client::vanillagen::shared_data(&root, registry).unwrap();
-            assert!(std::ptr::eq(data.registry(), registry));
+            assert!(data.registry().same_installation(registry));
             first = Some((registry, index, metadata, stone, state, data));
         });
         let (old_registry, old_index, old_metadata, stone, state, old_data) = first.unwrap();
         with_game(|game| {
             let registry = game.pack.assets.registry;
-            assert!(!std::ptr::eq(old_registry, registry));
+            assert!(!old_registry.same_installation(registry));
             assert_eq!(
                 prepare(old_registry).err().unwrap(),
                 "worker block registry belongs to a different metadata snapshot"
@@ -207,12 +207,12 @@ mod tests {
             assert!(Arc::ptr_eq(&index, &prepare(registry).unwrap()));
             let data = horizon_client::vanillagen::shared_data(&root, registry).unwrap();
             assert!(!Arc::ptr_eq(&old_data, &data));
-            assert!(std::ptr::eq(data.registry(), registry));
+            assert!(data.registry().same_installation(registry));
             assert!(Arc::ptr_eq(
                 &data,
                 &horizon_client::vanillagen::shared_data(&root, registry).unwrap()
             ));
-            assert!(std::ptr::eq(old_data.registry(), old_registry));
+            assert!(old_data.registry().same_installation(old_registry));
             // A worker with no owning-thread TLS still reads the original immutable snapshot.
             std::thread::spawn(move || {
                 let worker = WorkerResources::get(old_registry).unwrap();

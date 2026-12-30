@@ -46,7 +46,7 @@ pub type SavedReferences = std::sync::Arc<dyn Fn(&str, i32, i32) -> i32 + Send +
 pub struct TerrainResources<'a> {
     pub data: Option<&'a horizon_assets::resource_source::ResourceSource>,
     pub dir: &'a Path,
-    pub registry: &'static BlockRegistry,
+    pub registry: &'a BlockRegistry,
     pub biomes: &'a Biomes,
     pub item_data: &'a Arc<ItemData>,
 }
@@ -1231,7 +1231,7 @@ fn shared_resource_data(
 pub fn shared_data_from(
     dir: &Path,
     overrides: &WorldgenOverrides,
-    registry: &'static BlockRegistry,
+    registry: &BlockRegistry,
     source: &horizon_assets::resource_source::ResourceSource,
 ) -> crate::Result<Arc<GeneratorData>> {
     let mut resolved = overrides.clone();
@@ -1254,10 +1254,7 @@ pub fn shared_data_from(
 }
 /// The worldgen bundle at `dir`, loaded once and shared by every generator
 /// and by live feature placement (sapling growth, bone meal).
-pub fn shared_data(
-    dir: &Path,
-    registry: &'static BlockRegistry,
-) -> crate::Result<Arc<GeneratorData>> {
+pub fn shared_data(dir: &Path, registry: &BlockRegistry) -> crate::Result<Arc<GeneratorData>> {
     shared_data_with(dir, &WorldgenOverrides::default(), registry)
 }
 /// `shared_data` with a world's data packs over the bundle: loaded once for
@@ -1266,14 +1263,17 @@ pub fn shared_data(
 pub fn shared_data_with(
     dir: &Path,
     overrides: &WorldgenOverrides,
-    registry: &'static BlockRegistry,
+    registry: &BlockRegistry,
 ) -> crate::Result<Arc<GeneratorData>> {
     let mut cache = SHARED_DATA.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, data)) = cache.iter().find(|(path, o, data)| {
-        path == dir && o == overrides && std::ptr::eq(data.registry(), registry)
+        path == dir && o == overrides && data.registry().same_installation(registry)
     }) {
         return Ok(data.clone());
     }
+    // A preload must live until its world opens. Retire an older game's
+    // preloads on the next installation. Its active generators own their Arcs.
+    cache.retain(|(_, _, data)| data.registry().same_installation(registry));
     let _step = crate::spans::startup::step("worldgen.data");
     let started = std::time::Instant::now();
     let modified = biome_modifiers_over_packs(dir, overrides);

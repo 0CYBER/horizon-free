@@ -69,14 +69,14 @@ struct Base {
     facing: Direction,
     sticky: bool,
 }
-pub struct PistonBlockBindings<'r> {
-    registry: &'r BlockRegistry,
+pub struct PistonBlockBindings {
+    registry: BlockRegistry,
     bases: BTreeMap<BlockStateId, Base>,
     heads: [[[BlockStateId; 2]; 6]; 2],
 }
 const DIRECTION_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
-impl<'r> PistonBlockBindings<'r> {
-    pub fn new(registry: &'r BlockRegistry) -> io::Result<Self> {
+impl PistonBlockBindings {
+    pub fn new(registry: &BlockRegistry) -> io::Result<Self> {
         let mut bases = BTreeMap::new();
         for id in 0..registry.len() {
             let id = BlockStateId(id as u32);
@@ -131,7 +131,7 @@ impl<'r> PistonBlockBindings<'r> {
             }
         }
         Ok(Self {
-            registry,
+            registry: registry.clone(),
             bases,
             heads,
         })

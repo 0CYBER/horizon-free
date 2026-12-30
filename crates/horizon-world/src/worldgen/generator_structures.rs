@@ -41,7 +41,7 @@ impl StructureState {
 pub(super) struct StructureShared {
     pub(super) registry: StructureRegistry,
     pub(super) resources: Arc<StructureResources>,
-    pub(super) bindings: FeatureBlockBindings<'static>,
+    pub(super) bindings: FeatureBlockBindings,
     possible_sets: Vec<usize>,
     /// Structure indices of each decoration step, in registry order.
     pub(super) by_step: Vec<Vec<usize>>,
@@ -540,7 +540,7 @@ impl GeneratorData {
     }
     pub(in crate::worldgen) fn structure_block_bindings(
         &self,
-    ) -> Result<FeatureBlockBindings<'static>, super::DecodeError> {
+    ) -> Result<FeatureBlockBindings, super::DecodeError> {
         let mut bindings = self.feature_block_bindings()?;
         // Processors that test what a block is made of read canOcclude.
         if let Some(blocks) = self
@@ -962,7 +962,7 @@ impl StructureState {
     fn saved_pool_piece(
         piece: &horizon_core::nbt::Tag,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Option<Piece> {
         saved_piece_id(piece)?;
         PoolPiece::from_saved(&tag_json(piece), resources, bindings)
@@ -979,7 +979,7 @@ impl StructureState {
         piece: &horizon_core::nbt::Tag,
         def: &StructureDef,
         resources: &StructureResources,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
     ) -> Option<Piece> {
         if let Some(pool) = Self::saved_pool_piece(piece, resources, bindings) {
             return Some(pool);
@@ -1003,7 +1003,7 @@ impl StructureState {
         let types = super::structure::mod_types::mod_structure_types();
         types
             .get(&*id)?
-            .load_piece(resources.registry, map)
+            .load_piece(&resources.registry, map)
             .map(Piece::Legacy)
     }
     pub(super) fn set_saved_starts(&self, source: Arc<super::generator::SavedStructureStarts>) {
@@ -1739,7 +1739,7 @@ pub(super) fn read_saved_start(
     tag: &horizon_core::nbt::Tag,
     seed: i64,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
 ) -> Option<StructureStart> {
     read_saved_start_with_monument_offset(index, def, chunk, tag, seed, resources, bindings, None)
 }
@@ -1751,7 +1751,7 @@ fn read_saved_start_with_monument_offset(
     tag: &horizon_core::nbt::Tag,
     seed: i64,
     resources: &StructureResources,
-    bindings: &FeatureBlockBindings<'_>,
+    bindings: &FeatureBlockBindings,
     monument_offset: Option<i32>,
 ) -> Option<StructureStart> {
     use horizon_core::nbt::Tag;

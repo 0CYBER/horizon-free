@@ -95,17 +95,17 @@ impl Resources {
     pub(super) fn behaviours(&self) -> &Behaviours {
         &self.rest().behaviours
     }
-    pub(super) fn collision(&self) -> &BlockCollisionRegistry<'static> {
+    pub(super) fn collision(&self) -> &BlockCollisionRegistry {
         &self.core.collision
     }
     /// The shared collision registry, for a test that binds its own suffocation rules over it.
     #[cfg(test)]
     pub(in crate::game) fn collision_shared(
         &self,
-    ) -> std::sync::Arc<horizon_world::block_collision::BlockCollisionRegistry<'static>> {
+    ) -> std::sync::Arc<horizon_world::block_collision::BlockCollisionRegistry> {
         self.core.collision.clone()
     }
-    pub(super) fn suffocation(&self) -> &horizon_world::suffocation::SuffocationRegistry<'static> {
+    pub(super) fn suffocation(&self) -> &horizon_world::suffocation::SuffocationRegistry {
         &self.core.suffocation
     }
     pub(super) fn motion(&self) -> &MotionResources {
@@ -409,7 +409,7 @@ fn pack_environments(
 /// no pack has any.
 fn pack_particles(
     root: &horizon_assets::resource_source::ResourceRoot,
-    blocks: &'static horizon_world::registry::BlockRegistry,
+    blocks: &horizon_world::registry::BlockRegistry,
 ) -> Option<Arc<horizon_client::particles::polytone::Registry>> {
     let configs = horizon_client::packs::polytone_configs(&horizon_client::packs::Source::Opened(
         root.source().clone(),

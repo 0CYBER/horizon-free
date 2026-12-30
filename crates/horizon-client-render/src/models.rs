@@ -269,10 +269,10 @@ pub fn instance(face: &catalog::BakedFace, position: BlockPos) -> ModelInstance 
 /// The occlusion shapes `occlusion.nbt` holds, which both the face
 /// visibility and the light tables resolve: read once and share it between
 /// them instead of decoding the table twice.
-pub fn load_occlusion<'r>(
+pub fn load_occlusion(
     root: &Path,
-    registry: &'r BlockRegistry,
-) -> Result<horizon_world::collision::CachedCollisionRegistry<'r>> {
+    registry: &BlockRegistry,
+) -> Result<horizon_world::collision::CachedCollisionRegistry> {
     use horizon_world::{collision::CachedCollisionRegistry, registry::BlockTableFile};
     let file = BlockTableFile::open(&root.join("occlusion.nbt"), registry)?;
     CachedCollisionRegistry::from_table(file.table("occlusion")?).map_err(Into::into)
@@ -289,7 +289,7 @@ pub fn load_visibility(
 /// [`load_visibility`] with `occlusion` already read ([`load_occlusion`]).
 pub fn load_visibility_with_occlusion(
     root: &Path,
-    occlusion: &horizon_world::collision::CachedCollisionRegistry<'_>,
+    occlusion: &horizon_world::collision::CachedCollisionRegistry,
 ) -> Result<horizon_world::block_render::FaceVisibility> {
     use horizon_world::block_render::{FaceVisibility, RenderDefinition, SkipRendering};
     use std::collections::BTreeMap;

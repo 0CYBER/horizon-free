@@ -31,12 +31,12 @@ pub trait CollisionChunks: DynamicCollisionWorld {
     fn chunk_world(&mut self, chunk: Self::Chunk) -> &mut Self::ChunkWorld;
 }
 
-pub struct RegistryCollisionWorld<'a, 'r, W> {
-    binding: &'a SuffocationRegistry<'r>,
+pub struct RegistryCollisionWorld<'a, W> {
+    binding: &'a SuffocationRegistry,
     world: &'a mut W,
 }
-impl<'a, 'r, W> RegistryCollisionWorld<'a, 'r, W> {
-    pub fn new(binding: &'a SuffocationRegistry<'r>, world: &'a mut W) -> std::io::Result<Self> {
+impl<'a, W> RegistryCollisionWorld<'a, W> {
+    pub fn new(binding: &'a SuffocationRegistry, world: &'a mut W) -> std::io::Result<Self> {
         if !binding
             .collisions()
             .cached_shapes()
@@ -49,7 +49,7 @@ impl<'a, 'r, W> RegistryCollisionWorld<'a, 'r, W> {
         Ok(Self { binding, world })
     }
 }
-impl<W, E> BlockCollisionWorld for RegistryCollisionWorld<'_, '_, W>
+impl<W, E> BlockCollisionWorld for RegistryCollisionWorld<'_, W>
 where
     W: CollisionChunks<Error = E> + LiquidCollisionWorld<Error = E> + PowderSnowWorld<Error = E>,
 {
@@ -117,7 +117,7 @@ where
 }
 
 impl<W: crate::world_movement::EntityMovementWorld> crate::world_movement::EntityMovementWorld
-    for RegistryCollisionWorld<'_, '_, W>
+    for RegistryCollisionWorld<'_, W>
 {
     type Error = CollisionQueryError<W::Error>;
     fn entity_collisions(
@@ -141,7 +141,7 @@ impl<W: crate::world_movement::EntityMovementWorld> crate::world_movement::Entit
 }
 
 impl<W: crate::fluid_occupancy::FluidOccupancyWorld> crate::fluid_occupancy::FluidOccupancyWorld
-    for RegistryCollisionWorld<'_, '_, W>
+    for RegistryCollisionWorld<'_, W>
 {
     type Error = CollisionQueryError<W::Error>;
     type Chunk = W::Chunk;
@@ -162,7 +162,7 @@ impl<W: crate::fluid_occupancy::FluidOccupancyWorld> crate::fluid_occupancy::Flu
         &mut self,
         chunk: Self::Chunk,
         y: i32,
-    ) -> Result<&crate::chunk::BlockSection<'_>, Self::Error> {
+    ) -> Result<&crate::chunk::BlockSection, Self::Error> {
         self.world
             .section(chunk, y)
             .map_err(CollisionQueryError::Context)

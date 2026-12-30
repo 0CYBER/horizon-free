@@ -84,7 +84,7 @@ impl Marks {
     pub(super) fn check<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStates>(
         &self,
         worker: &MaterialConditions<R, S>,
-        chunk: &TerrainChunk<'_, B>,
+        chunk: &TerrainChunk<B>,
     ) -> Result<(), SurfaceError>
     where
         R::Positional: Clone,
@@ -104,7 +104,7 @@ impl Marks {
     pub(super) fn write<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStates>(
         &self,
         worker: &MaterialConditions<R, S>,
-        chunk: &mut TerrainChunk<'_, B>,
+        chunk: &mut TerrainChunk<B>,
     ) -> Result<(), SurfaceError>
     where
         R::Positional: Clone,

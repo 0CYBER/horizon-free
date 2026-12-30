@@ -70,7 +70,7 @@ impl GeneratorData {
         coordinate_map: Option<std::sync::Arc<dyn horizon_core::density::CoordinateMap>>,
     ) -> Result<DecodedNoiseSettings, GeneratorError> {
         let data = self;
-        let registry = data.registry;
+        let registry = data.registry();
         let heights = heights(settings_json, level)?;
         let codec = crate::registry::BlockStateJsonCodec::new(registry, data.integers.clone())
             .map_err(|e| resource(e.to_string()))?;

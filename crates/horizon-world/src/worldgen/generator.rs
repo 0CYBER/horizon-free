@@ -276,7 +276,7 @@ fn joined<T>(thread: std::thread::JoinHandle<T>) -> T {
 /// heightmaps primed. Fluid positions scheduled for postprocessing are kept in
 /// `terrain.postprocessing()`.
 pub struct ProtoChunk {
-    pub terrain: TerrainChunk<'static, GenBlockStates>,
+    pub terrain: TerrainChunk<GenBlockStates>,
     biomes: Arc<BiomeChunk<BiomeId>>,
     baked_biomes: Arc<BlockBiomeChunk<BiomeId>>,
     /// Whether `biomes` changed after `baked_biomes` was worked out from them.
@@ -926,7 +926,7 @@ fn upgrading_biomes(
 /// `NoiseGeneratorSettings`' `default_block` and `default_fluid`: a block state
 /// in 26.3's form, the id alone or `{"id", "properties"}`.
 fn state(
-    codec: &crate::registry::BlockStateJsonCodec<'_>,
+    codec: &crate::registry::BlockStateJsonCodec,
     raw: &Value,
 ) -> Result<BlockStateId, GeneratorError> {
     codec
@@ -972,7 +972,7 @@ where
         regions: Option<&RegionLayout>,
         coordinate_map: Option<std::sync::Arc<dyn horizon_core::density::CoordinateMap>>,
     ) -> Result<Self, GeneratorError> {
-        let registry = data.registry;
+        let registry = data.registry();
         let root = random.fork_positional();
         let DecodedNoiseSettings {
             settings,
@@ -1567,7 +1567,7 @@ where
             pos,
             self.settings.level_min_y,
             self.settings.level_height,
-            data.registry,
+            data.registry(),
             data.states.clone(),
         )
         .map_err(stage("noise"))?;
@@ -1717,7 +1717,7 @@ where
                     self.root
                         .from_hash_of("minecraft:aquifer")
                         .fork_positional(),
-                    RegistryAquiferBlockStates::new(data.registry).map_err(stage("aquifer"))?,
+                    RegistryAquiferBlockStates::new(data.registry()).map_err(stage("aquifer"))?,
                     volume,
                     context,
                     shares_surfaces.then(|| self.surface_levels.clone()),
@@ -2054,7 +2054,7 @@ where
         use super::structure::start::NoiseBlock;
         let (min, height) = self.column_range();
         column.resize(min, height as usize);
-        let registry = self.data.registry;
+        let registry = self.data.registry();
         self.noise_column(worker, x, z, &mut |y, state| {
             let props = self.data.states.get(state);
             let block = if props.is_air() {
@@ -2105,7 +2105,7 @@ where
         let context = &mut worker.column_context;
         context.reset();
         let mut aquifer: Box<dyn TerrainAquifer> = match &self.aquifer {
-            Some(samplers) => match RegistryAquiferBlockStates::new(self.data.registry)
+            Some(samplers) => match RegistryAquiferBlockStates::new(self.data.registry())
                 .ok()
                 .and_then(|blocks| {
                     NoiseBasedAquifer::new(
@@ -2704,7 +2704,7 @@ pub(super) struct WorkerState {
     uniform_biomes: UniformSurfaceBiomes,
     /// Empty stand-in chunks recycled across decorated chunks so decoration
     /// does not allocate 9 throwaway `TerrainChunk`s per chunk.
-    pub(super) decor_standins: Vec<TerrainChunk<'static, GenBlockStates>>,
+    pub(super) decor_standins: Vec<TerrainChunk<GenBlockStates>>,
 }
 /// `Mob.finalizeSpawn(level, difficulty, STRUCTURE, null)` of the entities a
 /// structure places with finalizeEntities, run by the game, which owns mobs.
@@ -5173,7 +5173,7 @@ mod tests {
         .unwrap()
         .worker();
         // Packed as saves are, which drops the order the blocks joined the palette in.
-        let saved = |terrain: &TerrainChunk<'_, _>, section| {
+        let saved = |terrain: &TerrainChunk<_>, section| {
             let tag = terrain.section(section).unwrap().to_nbt().unwrap();
             crate::chunk::PalettedContainer::from_nbt(&tag, 4096, 4)
                 .unwrap()
@@ -6557,7 +6557,7 @@ mod tests {
             chunk_shaper: Some(Arc::new(Columns)),
         };
         let mut worker = generator.worker();
-        let registry = generator.data().registry;
+        let registry = generator.data().registry();
         let state = |name| registry.default_state(name).unwrap();
         let shaped = |worker: &mut GeneratorWorker, x| {
             let sample = worker.surface_sample(x, 0).expect("generated surface");

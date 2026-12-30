@@ -345,7 +345,7 @@ impl BlockFacts {
     pub fn store_snapshot(
         &self,
         root: &Path,
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         stamps_before: &horizon_world::level::data::snapshots::SourceStamps,
     ) {
         if let Some(dir) = horizon_world::level::data::snapshots::dir()

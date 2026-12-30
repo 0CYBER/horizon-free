@@ -101,9 +101,8 @@ impl ModTerrain {
     /// `min_y` and `height` as the noise fill writes.
     pub(super) fn fill(
         &self,
-        chunk: &mut TerrainChunk<'_, GenBlockStates>,
+        chunk: &mut TerrainChunk<GenBlockStates>,
         block_entities: &mut Vec<([i32; 3], horizon_core::nbt::Compound)>,
-        registry: &'static BlockRegistry,
         [min_y, height]: [i32; 2],
         biomes: &BiomeChunk<BiomeId>,
         data: &GeneratorData,
@@ -113,7 +112,6 @@ impl ModTerrain {
             block_entities,
             biomes,
             data,
-            registry,
             level: &self.level,
             seed: self.seed,
             min_y,
@@ -167,22 +165,21 @@ impl ChunkBiomes for FillingBiomes<'_> {
 }
 
 /// The proto chunk as a mod's generator writes it: its noise range only.
-struct Filling<'a, 'r> {
-    chunk: &'a mut TerrainChunk<'r, GenBlockStates>,
+struct Filling<'a> {
+    chunk: &'a mut TerrainChunk<GenBlockStates>,
     block_entities: &'a mut Vec<([i32; 3], horizon_core::nbt::Compound)>,
     /// The chunk's biome cells, filled before the terrain.
     biomes: &'a BiomeChunk<BiomeId>,
     data: &'a GeneratorData,
-    registry: &'static BlockRegistry,
     level: &'a str,
     seed: i64,
     min_y: i32,
     height: i32,
 }
 
-impl ChunkAccess for Filling<'_, '_> {
-    fn registry(&self) -> &'static BlockRegistry {
-        self.registry
+impl ChunkAccess for Filling<'_> {
+    fn registry(&self) -> &BlockRegistry {
+        self.data.registry()
     }
     fn pos(&self) -> ChunkPos {
         self.chunk.position()
@@ -200,10 +197,10 @@ impl ChunkAccess for Filling<'_, '_> {
         self.height
     }
     fn state(&self, name: &str) -> BlockStateId {
-        super::super::structure::legacy::block_state(self.registry, name, &[])
+        super::super::structure::legacy::block_state(self.data.registry(), name, &[])
     }
     fn state_with(&self, name: &str, properties: &[(&str, &str)]) -> BlockStateId {
-        super::super::structure::legacy::block_state(self.registry, name, properties)
+        super::super::structure::legacy::block_state(self.data.registry(), name, properties)
     }
     fn set_block(&mut self, [x, y, z]: [i32; 3], state: BlockStateId) -> bool {
         let pos = self.chunk.position();
@@ -254,20 +251,13 @@ where
     pub(super) fn try_fill_mod_terrain(
         &self,
         pos: ChunkPos,
-        chunk: &mut TerrainChunk<'_, GenBlockStates>,
+        chunk: &mut TerrainChunk<GenBlockStates>,
         block_entities: &mut Vec<([i32; 3], horizon_core::nbt::Compound)>,
         range: [i32; 2],
         biomes: &BiomeChunk<BiomeId>,
     ) -> Option<Result<(), TerrainError>> {
         let terrain = self.mod_terrain.as_ref().filter(|t| t.owns(pos))?;
-        Some(terrain.fill(
-            chunk,
-            block_entities,
-            self.data.registry,
-            range,
-            biomes,
-            &self.data,
-        ))
+        Some(terrain.fill(chunk, block_entities, range, biomes, &self.data))
     }
     /// Keeps the inputs the level was built from, when it has no mod terrain.
     pub(super) fn with_recipe(self, recipe: Option<Arc<Recipe>>) -> Self {

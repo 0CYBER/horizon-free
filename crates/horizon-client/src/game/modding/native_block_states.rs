@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 /// (`Host::block_states`) and level views (`LevelHost::block_states`).
 #[derive(Clone, Copy)]
 pub(in crate::game) struct BlockTables<'a> {
-    pub registry: &'static BlockRegistry,
+    pub registry: &'a BlockRegistry,
     pub block_registries: &'a Registries,
     pub facts: &'a BlockFacts,
     pub behaviours: &'a Behaviours,
@@ -35,8 +35,8 @@ pub(in crate::game) struct BlockTables<'a> {
     /// The published tag service for parts called through this lightweight host.
     pub tag_items: Option<&'a Items>,
     pub motion: &'a horizon_client::motion::MotionResources,
-    pub collision: &'a BlockCollisionRegistry<'a>,
-    pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry<'static>,
+    pub collision: &'a BlockCollisionRegistry,
+    pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry,
     pub mob_data: Option<&'a horizon_client::mobs::MobData>,
     pub mob_types: Option<&'a HashMap<String, Arc<horizon_client::mobs::MobType>>>,
     pub stations: &'a horizon_client::stations::StationData,
@@ -1203,13 +1203,15 @@ pub(super) fn match_state_properties(
 
 /// The command registries' block table of `registry` alone, built once: what
 /// the parser checks properties against, whether a world is open or not.
-pub(super) fn block_registries(registry: &'static BlockRegistry) -> Arc<Registries> {
-    static CACHE: Mutex<Vec<(usize, Arc<Registries>)>> = Mutex::new(Vec::new());
-    let key = std::ptr::from_ref(registry) as usize;
+pub(super) fn block_registries(registry: &BlockRegistry) -> Arc<Registries> {
+    static CACHE: Mutex<Vec<(std::sync::Weak<dyn Send + Sync>, Arc<Registries>)>> =
+        Mutex::new(Vec::new());
+    let key = registry.state_table_identity();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, reg)) = cache.iter().find(|(cached, _)| *cached == key) {
+    if let Some((_, reg)) = cache.iter().find(|(cached, _)| cached.ptr_eq(&key)) {
         return reg.clone();
     }
+    cache.retain(|(table, _)| table.strong_count() != 0);
     let reg = Arc::new(Registries {
         blocks: super::chat::block_properties(registry).into(),
         ..Registries::default()

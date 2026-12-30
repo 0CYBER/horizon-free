@@ -1758,7 +1758,7 @@ impl Behaviours {
     pub fn load_with_shapes(
         registry: &BlockRegistry,
         resources_dir: &Path,
-        shapes: &crate::collision::CachedCollisionRegistry<'_>,
+        shapes: &crate::collision::CachedCollisionRegistry,
         read: Option<&data::snapshots::SourceStamps>,
     ) -> io::Result<Self> {
         data::load_with_shapes(registry, resources_dir, shapes, read)
@@ -1771,7 +1771,7 @@ impl Behaviours {
         resources_dir: &Path,
         behaviour: &serde_json::Value,
         gameplay: &[G],
-        shapes: &crate::collision::CachedCollisionRegistry<'_>,
+        shapes: &crate::collision::CachedCollisionRegistry,
         read: Option<&data::snapshots::SourceStamps>,
     ) -> io::Result<Self> {
         data::load_with_gameplay_and_shapes(

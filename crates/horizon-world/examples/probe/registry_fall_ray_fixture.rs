@@ -27,15 +27,15 @@ fn vector(v: &Value) -> Vec3 {
 fn pos(p: BlockPos) -> String {
     format!("{} {} {}", p.x, p.y, p.z)
 }
-struct World<'a, 's, 'r> {
+struct World<'a, 's> {
     f: &'a Value,
     op: &'a Value,
     out: &'a mut dyn Write,
     calls: i64,
     p: BlockPos,
-    registry: &'a FallRayRegistry<'s, 'r>,
+    registry: &'a FallRayRegistry<'s>,
 }
-impl World<'_, '_, '_> {
+impl World<'_, '_> {
     fn query(&mut self, s: String) -> io::Result<()> {
         writeln!(self.out, "{s}")?;
         let call = self.calls;
@@ -56,7 +56,7 @@ impl World<'_, '_, '_> {
         })
     }
 }
-impl FallRayWorld for World<'_, '_, '_> {
+impl FallRayWorld for World<'_, '_> {
     type Error = io::Error;
     fn block_state(&mut self, p: BlockPos) -> io::Result<BlockStateId> {
         self.query(format!("block {}", pos(p)))?;

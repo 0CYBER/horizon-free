@@ -122,7 +122,7 @@ impl FaceVisibility {
         self.states.is_empty()
     }
     pub fn new(
-        occlusion: &CachedCollisionRegistry<'_>,
+        occlusion: &CachedCollisionRegistry,
         definitions: &BTreeMap<String, RenderDefinition>,
     ) -> io::Result<Self> {
         let registry = occlusion.registry();

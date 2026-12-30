@@ -28,7 +28,7 @@ pub struct FallenTreeFeature {
 impl FallenTreeFeature {
     pub(crate) fn decode(
         json: &str,
-        bindings: &FeatureBlockBindings<'_>,
+        bindings: &FeatureBlockBindings,
         depth: usize,
         remaining: &mut usize,
         nested: &NestedDecoder<'_>,

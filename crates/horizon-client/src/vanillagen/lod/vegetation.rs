@@ -36,7 +36,7 @@ pub(super) struct Vegetation {
     trees: FxHashMap<u16, Vec<Tree>>,
     chorus: FxHashMap<u16, Chorus>,
     seed: u64,
-    registry: &'static BlockRegistry,
+    registry: BlockRegistry,
 }
 fn mean(v: &Value) -> f64 {
     if let Some(n) = v.as_f64() {
@@ -297,7 +297,7 @@ impl Vegetation {
             trees,
             chorus,
             seed: seed as u64,
-            registry: data.registry(),
+            registry: data.registry().clone(),
         }
     }
     pub(super) fn apply(&self, column: &mut Column, x: i32, z: i32, width: i32, light: u16) {
