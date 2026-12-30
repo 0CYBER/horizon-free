@@ -1003,6 +1003,21 @@ fn installation_edit_refuses_a_deleted_build_unless_a_download_is_ready() {
 }
 
 #[test]
+fn a_saved_last_run_that_cannot_be_a_time_is_left_out() {
+    let root = scratch("last-run");
+    let (home, data) = (root.join("home"), root.join("data"));
+    fs::create_dir_all(home.join(OWN).join("skyblock")).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    for secs in [u64::MAX, i64::MAX as u64, 253_402_300_800] {
+        let text = format!(r#"{{"instances":{{"skyblock":{{"last_played":{secs}}}}}}}"#);
+        fs::write(data.join(FILE), text).unwrap();
+        let all = list_in(&home, &data);
+        assert_eq!(find_in(&all, "skyblock").unwrap().last_played, None);
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn play_time_adds_up_per_instance_and_survives_a_rename() {
     let root = scratch("play-time");
     let (home, data) = (root.join("home"), root.join("data"));

@@ -1147,7 +1147,10 @@ fn instance_at(
         held,
         native_profile: native_profile.unwrap_or(crate::native_mods::Profile::Optimized),
         played: Duration::from_secs(played_secs),
-        last_played: last_played.map(|d| UNIX_EPOCH + Duration::from_secs(d)),
+        // An edited or corrupt store can hold any number: none that can't be a time.
+        last_played: last_played
+            .and_then(|secs| i64::try_from(secs).ok()?.checked_mul(1000))
+            .and_then(crate::worlds::played_at),
         launch,
         java,
         id,

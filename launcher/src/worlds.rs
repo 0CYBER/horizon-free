@@ -497,7 +497,7 @@ fn scan_level(bytes: &[u8], want_data: bool, skip_mods: &[String]) -> Option<Lev
 /// The time a `LastPlayed` of `millis` after the epoch names, or None for one that can't be a
 /// time: zero or less, or past the year 9999. An edited or corrupt level.dat can hold any number,
 /// and a huge one overflows `SystemTime` on Windows and the date shown everywhere.
-fn played_at(millis: i64) -> Option<SystemTime> {
+pub(crate) fn played_at(millis: i64) -> Option<SystemTime> {
     /// 9999-12-31T23:59:59.999Z.
     const LAST: i64 = 253_402_300_799_999;
     (1..=LAST)
