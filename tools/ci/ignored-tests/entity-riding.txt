@@ -1,2 +1,4 @@
 horizon-client game::native_entity_riding::tests::a_player_gets_off_where_the_query_says lib daily resources
 horizon-client game::native_entity_riding::tests::a_mob_gets_off_where_the_query_says lib daily resources
+horizon-client game::native_entity_riding::tests::a_mod_changes_when_a_mob_and_a_boat_pull_and_snap lib daily resources
+horizon-client game::region_entities::short_and_long_leashes_follow_a_remote_holder_by_box_center lib daily resources

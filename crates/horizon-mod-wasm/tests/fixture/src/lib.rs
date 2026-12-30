@@ -177,6 +177,7 @@ impl Hooks for Mod {
         event.commands.extend([
             mod_api::Command::new("wasmheal <targets:players>"),
             mod_api::Command::new("wasmentity <target:entity>"),
+            mod_api::Command::new("wasmlead <target:entity> <extend:boolean>"),
             mod_api::Command::new("wasmentities <targets:entities>"),
             mod_api::Command::new("wasmplayer <target:player>"),
             mod_api::Command::new("wasmcauldron"),
@@ -191,6 +192,25 @@ impl Hooks for Mod {
         event: &mut mod_api::RunModCommandEvent<'_>,
     ) -> mod_api::Flow {
         match event.command.literals.first().map(String::as_str) {
+            Some("wasmlead") => {
+                use mod_api::{CommandArgumentValue, LeashDistanceError};
+                let Some(CommandArgumentValue::Entity(target)) = event.command.argument("target")
+                else {
+                    panic!("expected a resolved entity");
+                };
+                let Some(CommandArgumentValue::Boolean(extend)) = event.command.argument("extend")
+                else {
+                    panic!("expected the lead mode");
+                };
+                target
+                    .set_leash_distance(host, extend.then_some((14.0, 16.0)))
+                    .unwrap();
+                assert_eq!(
+                    target.set_leash_distance(host, Some((16.0, 14.0))),
+                    Err(LeashDistanceError::SnapBeforeElastic)
+                );
+                return mod_api::Flow::Cancel;
+            }
             Some("wasmbulkfiles") => {
                 bulk_files::check(host);
                 return mod_api::Flow::Cancel;

@@ -9,7 +9,7 @@ use horizon_client::{
     lan::playerdata::ints_uuid,
     mobs::{Mob, Species, equine, happy_ghast, leash::Holder, nautilus},
 };
-use mod_api::{EntityRef, LeashHolder, LivingRef};
+use mod_api::{EntityRef, LeashDistanceError, LeashHolder, LivingRef};
 
 impl Game<'_> {
     /// The dismount search with a vehicle or passenger lent out of `self.mobs`.
@@ -485,6 +485,53 @@ impl Game<'_> {
         };
         self.native_set_leash(entity, target, holder, player)
     }
+
+    /// Set the distances on the entity so a change of holder leaves them alone.
+    pub(super) fn entity_set_leash_distance(
+        &mut self,
+        entity: EntityRef,
+        distances: Option<(f64, f64)>,
+    ) -> Result<(), LeashDistanceError> {
+        use LeashDistanceError::{InvalidDistance, SnapBeforeElastic, Stale, UnsupportedEntity};
+        use horizon_client::mobs::{behaviour_flags::range_accepted, leash::Distances};
+
+        let target = self.native_entity_target(entity).ok_or(Stale)?;
+        let distances = match distances {
+            Some((elastic, snap)) => {
+                if !range_accepted(elastic) || !range_accepted(snap) {
+                    return Err(InvalidDistance);
+                }
+                if snap < elastic {
+                    return Err(SnapBeforeElastic);
+                }
+                Some(Distances { elastic, snap })
+            }
+            None => None,
+        };
+        match target {
+            Target::Mob(id) => {
+                let mob = self
+                    .mobs
+                    .iter_mut()
+                    .find(|m| m.id == id && !m.removed)
+                    .ok_or(Stale)?;
+                mob.extra.leash_distances = distances.map(std::sync::Arc::new);
+            }
+            Target::Boat(id) => {
+                let i = self
+                    .boats
+                    .iter()
+                    .position(|boat| boat.id == id)
+                    .ok_or(Stale)?;
+                self.boats.update(i, |b| {
+                    b.leash_distances = distances.unwrap_or(Distances::DEFAULT)
+                });
+            }
+            _ => return Err(UnsupportedEntity),
+        }
+        Ok(())
+    }
+
     /// Ties the mob's or boat's lead to the fence at `pos`, as `entity_leash_to` does to
     /// an entity; the knot is there while a lead hangs on it. False for a stale handle, an
     /// entity that takes no lead, or no fence at `pos`.

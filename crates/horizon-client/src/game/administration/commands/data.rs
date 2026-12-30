@@ -731,6 +731,7 @@ impl Game<'_> {
                     // Mob.readAdditionalSaveData updates persistent home fields,
                     // while retaining the rest of the live AI/runtime state.
                     entity_nbt::read_mob_home(slot, &tag);
+                    slot.extra.leash_distances = old.extra.leash_distances;
                     slot.extra.armor_attributes = old.extra.armor_attributes;
                     horizon_client::mobs::armor::load_live(slot, &self.motion.attributes, &mut tag);
                     // LivingEntity.lastEquipmentItems is runtime state Entity.load

@@ -1424,6 +1424,18 @@ pub trait EntitiesBackendMut {
     #[access(WorldOnly)]
     fn entity_leash_to(&mut self, entity: EntityRef, holder: EntityRef) -> bool;
     /// Side: server.
+    /// Sets a mob's or boat's lead distances in blocks as `Some((elastic, snap))`, or restores
+    /// its vanilla distances with `None`. The spring pulls beyond `elastic` between attachment
+    /// points. Player attachment and the next lead tick check `snap` between box centres.
+    /// Both must be finite, with `0 <= elastic <= snap`. Refusal leaves both unchanged.
+    /// Applies to present and future leads on this entity until it unloads. Never saved.
+    #[access(WorldOnly)]
+    fn entity_set_leash_distance(
+        &mut self,
+        entity: EntityRef,
+        distances: Option<(f64, f64)>,
+    ) -> Result<(), LeashDistanceError>;
+    /// Side: server.
     /// Ties the mob's or boat's lead to the fence at `pos`, as `entity_leash_to` does to
     /// an entity; the knot is there while a lead hangs on it. False for a stale handle, an
     /// entity that takes no lead, or no fence at `pos`.

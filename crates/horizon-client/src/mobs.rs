@@ -1520,6 +1520,8 @@ pub struct Extra {
     /// The UUID of the player behind `Holder::Player` (host or guest).
     pub leash_player: Option<[i32; 4]>,
     pub leash_spin: f64,
+    /// Server mod override for this mob, independent of the current holder. Never saved.
+    pub leash_distances: Option<Arc<leash::Distances>>,
     /// More species scratch values.
     pub scratch: [i32; 4],
     /// Block positions a species remembers (a bat's `targetPosition`).

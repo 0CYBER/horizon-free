@@ -61,6 +61,19 @@ fn wasm_selectors_resolve_in_game_and_refuse_before_guest_dispatch_on_guest_stac
                         "{line}: guest must complete its handle/order assertions and return handled"
                     );
                 }
+                // Use the resolved handle through the generated Wasm import. The guest
+                // checks the typed refusal, the game checks the previous reach survived it.
+                let cow = game.mobs.iter().position(|m| m.id == 103).unwrap();
+                let holder = glam::DVec3::new(17.0, 64.7, 5.0);
+                assert!(!game.can_attach_lead(cow, holder));
+                for extend in [true, false] {
+                    let line =
+                        format!("wasmlead @e[type=minecraft:cow,limit=1,sort=nearest] {extend}");
+                    game.chat_capture = Some(Vec::new());
+                    assert!(game.perform_native_command(12, 4, &line), "{line}");
+                    assert!(game.chat_capture.take().unwrap().is_empty(), "{line}");
+                    assert_eq!(game.can_attach_lead(cow, holder), extend);
+                }
                 for (line, key) in [
                     (
                         "wasmheal @a[name=missing]",

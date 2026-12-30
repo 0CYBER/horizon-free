@@ -189,6 +189,39 @@ impl EntityRef {
     }
 }
 
+/// Why `EntityRef::set_leash_distance` left the previous distances in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum LeashDistanceError {
+    /// The handle is stale or unavailable in this level.
+    Stale,
+    /// Only mobs and boats have lead distances.
+    UnsupportedEntity,
+    /// Either distance is negative or not finite.
+    InvalidDistance,
+    /// The lead would snap before it starts pulling.
+    SnapBeforeElastic,
+}
+
+impl std::fmt::Display for LeashDistanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Stale => "the handle names no entity in this server level",
+            Self::UnsupportedEntity => "only mobs and boats accept lead distances",
+            Self::InvalidDistance => "lead distances must be finite and nonnegative",
+            Self::SnapBeforeElastic => "the snap distance must be at least the elastic distance",
+        })
+    }
+}
+
+impl std::error::Error for LeashDistanceError {}
+
+impl NoBackend for LeashDistanceError {
+    fn no_backend() -> Self {
+        Self::Stale
+    }
+}
+
 /// The resolved holder of a mob's or a boat's leash, or its absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

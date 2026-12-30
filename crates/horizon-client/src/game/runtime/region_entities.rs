@@ -10,14 +10,14 @@
 //! for it. The server thread's game does the same for the levels with resident regions, for the entities it holds
 //! in ground a region owns.
 //!
-//! What travels together: a vehicle with its passengers, and a leashed mob with whoever holds its lead, both go
+//! What travels together: a vehicle with its passengers, and a leashed mob or boat with its holder, both go
 //! where the root (the bottom vehicle, the lead's holder, a fence knot) stands. A tree with a player in it is
 //! left alone: players move between regions by their own hand-off (region_handoff.rs).
 //!
 //! References to entities that stay behind become UUIDs ([`Far`]): an attack target, a lead's holder, a
 //! projectile's owner. The new region resolves each against its own entities, or asks the entity's queue
 //! where it is (`region_tasks.rs`): a target out of the mob's follow range or in another level is dropped (vanilla's
-//! `TargetGoal.canContinueToUse`), a holder within the lead's reach takes the mob to its own region, one beyond it
+//! `TargetGoal.canContinueToUse`), a holder within the lead's reach takes the leashed entity to its region, one beyond it
 //! or in another level breaks the lead (`Leashable.tickLeash`).
 use super::region_map::RegionId;
 use super::regions::Route;
@@ -25,7 +25,7 @@ use super::{Dim, Game, Mob};
 use horizon_client::fast_hash::{FxHashMap, FxHashSet};
 use horizon_client::join_seq::{JoinList, Joined, ResidentList};
 use horizon_client::mobs::Who;
-use horizon_client::mobs::leash::{Holder, Pending};
+use horizon_client::mobs::leash::{Distances, Holder, Pending};
 use horizon_core::geometry::Vec3;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -56,9 +56,9 @@ pub(super) struct Crossing {
     /// A server game shares this crossing across level passes, but only the
     /// current level's pets can consume or invalidate their landing checks.
     pets: FxHashMap<Dim, PetReplies>,
-    /// Mobs whose lead's holder is in another region: the question asked about the holder.
+    /// Mobs and boats whose lead's holder is in another region: the question asked about the holder.
     leashes: FxHashMap<u32, FarRef>,
-    /// Mobs that go where another entity stands at the next hand-off (a lead's holder in another region): the
+    /// Entities that go where another entity stands at the next hand-off (a lead's holder in another region): the
     /// place to route them by.
     follow: FxHashMap<u32, (f64, f64)>,
     /// Players whose portal trip into another level began this tick: handed to the server thread at its end
@@ -74,7 +74,7 @@ pub(super) struct Crossing {
 /// A reference to an entity in another region, by UUID, and what was asked about it.
 struct FarRef {
     uuid: u128,
-    /// The level of the mob that holds the reference: the server thread's game keeps them for every level.
+    /// The level of the entity that holds the reference: the server thread's game keeps them for every level.
     dim: Dim,
     asked: Option<(std::sync::mpsc::Receiver<Option<FarPlace>>, u64)>,
     /// The server tick after which it is asked again (a target still in range).
@@ -86,6 +86,8 @@ struct FarRef {
 pub(super) struct FarPlace {
     pub dim: Dim,
     pub position: [f64; 3],
+    /// Leads measure between the two boxes' centres. Routing and attack range use position.
+    center: Vec3,
 }
 
 /// What a parcel's entities pointed at that did not travel with them.
@@ -93,7 +95,7 @@ pub(super) struct FarPlace {
 enum Far {
     /// A mob's attack target.
     Target { mob: u32, uuid: u128 },
-    /// A mob's lead holder (now its `leash_pending`).
+    /// A mob's or boat's lead holder (now its `leash_pending`).
     Leash { mob: u32, uuid: u128 },
 }
 
@@ -613,10 +615,8 @@ fn a3(p: &[f64; 3]) -> Option<(f64, f64)> {
 }
 
 impl Game<'_> {
-    /// Where each mob goes when it leaves its region's ground: where its root stands (the bottom vehicle it
-    /// rides, the holder of its lead, the fence knot it is tied to), and nowhere (it stays) when a player is in its
-    /// tree. Only mobs that ride, are leashed or follow another entity are in the map; the others go by their own
-    /// place.
+    /// Route a mob or boat by its root (bottom vehicle, lead holder or fence knot).
+    /// A tree with a player stays here. Unlinked entities go by their own place.
     fn mob_anchors(&self, pinned_gateway: &FxHashSet<u32>) -> FxHashMap<u32, Option<(f64, f64)>> {
         let mut out = FxHashMap::default();
         let mut ridden: FxHashSet<u32> = self
@@ -627,19 +627,24 @@ impl Game<'_> {
         // Entities waiting on a locally-owned End gateway arrival stay pinned here until their
         // exit chunk loads and resolves, rather than bouncing back to their source region.
         ridden.extend(pinned_gateway.iter().copied());
-        let index: FxHashMap<u32, usize> = self
+        let linked: Vec<_> = self
             .mobs
             .iter()
-            .enumerate()
-            .filter(|(_, m)| {
+            .filter(|m| {
                 m.extra.mount.is_some()
                     || m.extra.leash.is_some()
                     || m.extra.rider.is_some()
                     || ridden.contains(&m.id)
             })
-            .map(|(i, m)| (m.id, i))
+            .map(|m| m.id)
+            .chain(
+                self.boats
+                    .iter()
+                    .filter(|b| b.leash.is_some())
+                    .map(|b| b.id),
+            )
             .collect();
-        if index.is_empty() && self.regions.crossing.follow.is_empty() {
+        if linked.is_empty() && self.regions.crossing.follow.is_empty() {
             return out;
         }
         let all: FxHashMap<u32, usize> = self
@@ -648,17 +653,15 @@ impl Game<'_> {
             .enumerate()
             .map(|(i, m)| (m.id, i))
             .collect();
+        let boats: FxHashMap<_, _> = self.boats.iter().map(|b| (b.id, b)).collect();
         let vehicle_at = |id: u32| -> Option<(f64, f64)> {
-            if let Some(b) = self.boats.iter().find(|b| b.id == id) {
-                return Some((b.position.x, b.position.z));
-            }
             self.carts
                 .iter()
                 .find(|c| c.id == id)
                 .map(|c| (c.position.x, c.position.z))
                 .or_else(|| self.general_row(id).and_then(|row| v3(&row.position)))
         };
-        for &id in index.keys() {
+        for id in linked {
             let mut at = None;
             let mut pinned = false;
             let mut cur = id;
@@ -671,33 +674,34 @@ impl Game<'_> {
                     pinned = true;
                     break;
                 }
-                let Some(&i) = all.get(&cur) else {
-                    // A boat, cart or mod entity at the bottom of the tree, or a mob this game does not hold.
-                    if ridden.contains(&cur) {
-                        pinned = true;
-                    }
-                    at = vehicle_at(cur).or(at);
-                    break;
-                };
-                let m = &self.mobs[i];
-                at = Some((m.position.x, m.position.z));
                 if let Some(&p) = self.regions.crossing.follow.get(&cur) {
                     at = Some(p);
                     break;
                 }
-                if let Some(v) = m.extra.mount {
-                    cur = v;
-                    continue;
-                }
-                match m.extra.leash {
+                let (holder, player) = if let Some(&i) = all.get(&cur) {
+                    let m = &self.mobs[i];
+                    at = v3(&m.position);
+                    if let Some(v) = m.extra.mount {
+                        cur = v;
+                        continue;
+                    }
+                    (m.extra.leash, m.extra.leash_player)
+                } else if let Some(b) = boats.get(&cur) {
+                    at = v3(&b.position);
+                    (b.leash, b.leash_player)
+                } else {
+                    at = vehicle_at(cur).or(at);
+                    break;
+                };
+                match holder {
                     Some(Holder::Mob(h)) | Some(Holder::Boat(h)) => cur = h,
                     Some(Holder::Knot(p)) => {
                         at = Some((f64::from(p[0]) + 0.5, f64::from(p[2]) + 0.5));
                         break;
                     }
                     Some(Holder::Player) => {
-                        // The holder is a player of this game: the mob stays with them.
-                        let held_here = m.extra.leash_player.is_some_and(|u| {
+                        // The holder is a player of this game: the entity stays with them.
+                        let held_here = player.is_some_and(|u| {
                             self.lan.as_ref().is_some_and(|h| {
                                 h.hub.guests.iter().any(|g| {
                                     horizon_client::lan::playerdata::uuid_ints(g.uuid) == u
@@ -1225,8 +1229,7 @@ impl Game<'_> {
             owner,
             dests: RefCell::new(Vec::new()),
         };
-        // Mobs by their root's place; a boat or cart another mob rides goes with that tree's root, which is the
-        // vehicle itself (its passengers are routed to it above).
+        // Mobs, boats and their passengers go by the root's place.
         let mobs = take_from(&mut self.mobs, &route, |m| {
             if gateway_waiting.contains(&m.id) {
                 return None;
@@ -1256,9 +1259,13 @@ impl Game<'_> {
                 .and_then(|()| v3(&g.position))
         });
         let boats = take_from(&mut self.boats, &route, |b| {
-            (!pinned_vehicles.contains(&b.id) && !gateway_waiting.contains(&b.id))
-                .then_some(())
-                .and_then(|()| v3(&b.position))
+            if pinned_vehicles.contains(&b.id) || gateway_waiting.contains(&b.id) {
+                return None;
+            }
+            anchors
+                .get(&b.id)
+                .copied()
+                .unwrap_or_else(|| v3(&b.position))
         });
         let carts = take_from(&mut self.carts, &route, |c| {
             (!pinned_vehicles.contains(&c.id) && !gateway_waiting.contains(&c.id))
@@ -1400,42 +1407,58 @@ impl Game<'_> {
         }
         let going: FxHashSet<u32> = ids.iter().copied().collect();
         // References out of the parcel: by UUID from here on.
-        for i in 0..parcel.mobs.len() {
-            let mob = parcel.mobs[i].id;
-            if let Some(Who::Mob(t)) = parcel.mobs[i].ai.target
+        for m in &mut parcel.mobs {
+            if let Some(Who::Mob(t)) = m.ai.target
                 && !going.contains(&t)
             {
                 let uuid = self.uuid_for(t);
-                parcel.mobs[i].ai.target = None;
+                m.ai.target = None;
                 parcel.far.push(Far::Target {
-                    mob,
-                    uuid: horizon_client::lan::playerdata::ints_uuid(uuid),
-                });
-            }
-            // A lead held by a player who stays (in this region's hub) or by an entity that stays.
-            let far_holder = match parcel.mobs[i].extra.leash {
-                Some(Holder::Mob(h) | Holder::Boat(h)) if !going.contains(&h) => {
-                    Some(self.uuid_for(h))
-                }
-                Some(Holder::Player) => parcel.mobs[i].extra.leash_player,
-                _ => None,
-            };
-            if let Some(uuid) = far_holder {
-                let m = &mut parcel.mobs[i];
-                m.extra.leash = None;
-                m.extra.leash_player = None;
-                m.extra.leash_pending = Some(Pending::Uuid(uuid));
-                parcel.far.push(Far::Leash {
-                    mob,
+                    mob: m.id,
                     uuid: horizon_client::lan::playerdata::ints_uuid(uuid),
                 });
             }
             if let Some(replies) = self.regions.crossing.pets.get_mut(&self.dim) {
-                replies.remove(&mob);
+                replies.remove(&m.id);
             }
-            self.regions.crossing.follow.remove(&mob);
-            self.regions.crossing.targets.remove(&mob);
-            self.regions.crossing.leashes.remove(&mob);
+            self.regions.crossing.targets.remove(&m.id);
+        }
+        let mobs = parcel.mobs.iter_mut().map(|m| {
+            let e = &mut m.extra;
+            (
+                m.id,
+                &mut e.leash,
+                &mut e.leash_player,
+                &mut e.leash_pending,
+            )
+        });
+        let boats = parcel.boats.iter_mut().map(|b| {
+            (
+                b.id,
+                &mut b.leash,
+                &mut b.leash_player,
+                &mut b.leash_pending,
+            )
+        });
+        for (entity, holder, player, pending) in mobs.chain(boats) {
+            let far_holder = match *holder {
+                Some(Holder::Mob(h) | Holder::Boat(h)) if !going.contains(&h) => {
+                    Some(self.uuid_for(h))
+                }
+                Some(Holder::Player) => *player,
+                _ => None,
+            };
+            if let Some(uuid) = far_holder {
+                *holder = None;
+                *player = None;
+                *pending = Some(Pending::Uuid(uuid));
+                parcel.far.push(Far::Leash {
+                    mob: entity,
+                    uuid: horizon_client::lan::playerdata::ints_uuid(uuid),
+                });
+            }
+            self.regions.crossing.follow.remove(&entity);
+            self.regions.crossing.leashes.remove(&entity);
         }
         for i in 0..parcel.projectiles.len() {
             if parcel.projectiles[i].owner_uuid.is_none()
@@ -1677,9 +1700,9 @@ impl Game<'_> {
                         },
                     );
                 }
-                Far::Leash { mob, uuid } => {
+                Far::Leash { mob: entity, uuid } => {
                     self.regions.crossing.leashes.insert(
-                        mob,
+                        entity,
                         FarRef {
                             uuid,
                             dim: self.dim,
@@ -1844,9 +1867,14 @@ impl Game<'_> {
     pub(super) fn place_of_entity(&self, uuid: u128) -> Option<FarPlace> {
         let t = self.target_by_uuid(uuid)?;
         let position = self.target_position(t)?;
+        let center = self.selector_target_bounds(t).map_or_else(
+            || Vec3::new(position[0], position[1], position[2]),
+            |bounds| bounds.center(),
+        );
         Some(FarPlace {
             dim: self.dim,
             position,
+            center,
         })
     }
 
@@ -1904,7 +1932,7 @@ impl Game<'_> {
         }
     }
 
-    /// The references this game's mobs hold to entities in other regions, resolved as far as they can be this
+    /// The references this game's mobs and boats hold to entities in other regions, resolved as far as they can be this
     /// tick ([`Far`]).
     pub(super) fn resolve_far_refs(&mut self) {
         if self.regions.crossing.targets.is_empty() && self.regions.crossing.leashes.is_empty() {
@@ -1943,41 +1971,72 @@ impl Game<'_> {
         });
         self.regions.crossing.targets.extend(targets);
         let mut leashes = std::mem::take(&mut self.regions.crossing.leashes);
-        leashes.retain(|&mob, r| {
+        leashes.retain(|&id, r| {
             if r.dim != dim {
                 return true;
             }
-            let Some(i) = self.mobs.iter().position(|m| m.id == mob && !m.removed) else {
+            enum Slot {
+                Mob(usize),
+                Boat(usize),
+            }
+            let pending = Some(Pending::Uuid(horizon_client::lan::playerdata::uuid_ints(
+                r.uuid,
+            )));
+            let (slot, at, center, snap) = if let Some((i, m)) = self
+                .mobs
+                .iter()
+                .enumerate()
+                .find(|(_, m)| m.id == id && !m.removed && m.extra.leash_pending == pending)
+            {
+                (
+                    Slot::Mob(i),
+                    m.position,
+                    m.bounds().center(),
+                    Distances::for_mob(m).snap,
+                )
+            } else if let Some((i, b)) = self
+                .boats
+                .iter()
+                .enumerate()
+                .find(|(_, b)| b.id == id && b.leash_pending == pending)
+            {
+                (
+                    Slot::Boat(i),
+                    b.position,
+                    b.bounds().center(),
+                    b.leash_distances.snap,
+                )
+            } else {
+                // The lead was restored, replaced or dropped while waiting.
+                self.regions.crossing.follow.remove(&id);
                 return false;
             };
-            if self.mobs[i].extra.leash_pending.is_none() {
-                // Resolved by the lead's own tick (`tick_leads`), or dropped.
-                return false;
-            }
             match self.poll_far(r, now) {
-                // `tick_leads` ties it next tick.
-                FarPoll::Here(_) => false,
+                // The lead's own tick restores a local holder, or expires a missing one.
+                FarPoll::Here(_) | FarPoll::Gone => {
+                    self.regions.crossing.follow.remove(&id);
+                    false
+                }
                 FarPoll::Waiting => true,
                 FarPoll::There(place) => {
-                    let m = &self.mobs[i];
-                    let d = distance_sq(m.position, place.position);
-                    let snap = horizon_client::mobs::leash::SNAP;
-                    if place.dim == self.dim && d <= snap * snap {
-                        // Within the lead's reach: the mob goes to its holder's region, where the lead ties again.
+                    if place.dim == self.dim && center.distance(place.center) <= snap {
+                        // Within reach: route to the holder's region, where the lead ties again.
                         self.regions
                             .crossing
                             .follow
-                            .insert(mob, (place.position[0], place.position[2]));
+                            .insert(id, (place.position[0], place.position[2]));
                         true
                     } else {
-                        // `Leashable.tickLeash`: a holder beyond the lead's reach, or in another level, breaks it.
-                        let at = [m.position.x, m.position.y, m.position.z];
-                        self.mobs.update(i, |m| m.extra.leash_pending = None);
-                        self.drop_lead_item(at);
+                        // `Leashable.tickLeash`: a holder beyond reach or in another level breaks it.
+                        self.regions.crossing.follow.remove(&id);
+                        match slot {
+                            Slot::Mob(i) => self.mobs.update(i, |m| m.extra.leash_pending = None),
+                            Slot::Boat(i) => self.boats.update(i, |b| b.leash_pending = None),
+                        }
+                        self.drop_lead_item([at.x, at.y, at.z]);
                         false
                     }
                 }
-                FarPoll::Gone => false,
             }
         });
         self.regions.crossing.leashes.extend(leashes);
@@ -2146,7 +2205,7 @@ impl Game<'_> {
         );
     }
 
-    /// Whether the lead of mob `id` waits for its holder's region to answer: its pending lead is not dropped yet.
+    /// Whether the lead of mob or boat `id` waits for its holder's region to answer: its pending lead is not dropped yet.
     pub(super) fn far_leash_waits(&self, id: u32) -> bool {
         self.regions.crossing.leashes.contains_key(&id)
             || self.regions.crossing.follow.contains_key(&id)
@@ -2552,6 +2611,87 @@ fn a_guest_keeps_the_whole_mod_vehicle_in_its_region() {
             g.mobs[0].extra.mount,
             Some(g.resident_entities.general.rows[0].id)
         );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn short_and_long_leashes_follow_a_remote_holder_by_box_center() {
+    use crate::game::{boats::Boat, regions::tests::region_of_two_far_players};
+    use horizon_client::lan::playerdata::uuid_ints;
+
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            let mut b = a.region_topology().born.into_iter().next().unwrap().game;
+            a.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |p| {
+                    p.position = [0.5, 64.0, 5.0];
+                })
+                .unwrap();
+            // A forced handoff separated the leads from their player. The pig's feet
+            // are 0.45 blocks above the player's, their centres only 0.1 apart.
+            let pig = a.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mut pig = Mob::new(701, pig, Vec3::new(0.6, 64.45, 5.0), 0.0);
+            pig.extra.leash = Some(Holder::Player);
+            pig.extra.leash_player = Some(uuid_ints(12));
+            pig.extra.leash_distances = Some(Arc::new(Distances {
+                elastic: 0.2,
+                snap: 0.2,
+            }));
+            // A happy ghast's unmodified lead reaches 16 blocks, enough for this 13-block gap.
+            let ghast = a
+                .res
+                .mob_types()
+                .get("minecraft:happy_ghast")
+                .unwrap()
+                .clone();
+            let mut ghast = Mob::new(702, ghast, Vec3::new(13.5, 64.0, 5.0), 0.0);
+            ghast.extra.leash = Some(Holder::Player);
+            ghast.extra.leash_player = Some(uuid_ints(12));
+            // The boat is still in B's ground. Its long tow line reaches the player in A.
+            let mut boat = Boat::new(710, "oak".into(), Vec3::new(4800.5, 64.0, 5.0), 0.0);
+            boat.leash = Some(Holder::Player);
+            boat.leash_player = Some(uuid_ints(12));
+            boat.leash_distances = Distances {
+                elastic: 5000.0,
+                snap: 5000.0,
+            };
+            boat.age = 200;
+            let mut parcel = Parcel {
+                dim: Some(a.dim),
+                mobs: vec![pig, ghast],
+                boats: vec![boat],
+                ..Parcel::default()
+            };
+            a.pack_memory(&mut parcel);
+            b.adopt_parcel(parcel);
+            // An old boat must wait for the reply even past the saved-leash timeout.
+            let mut boat = b.boats.remove(0);
+            b.tick_boat_leash(&mut boat);
+            b.boats.push(boat);
+            a.run_region_tasks();
+            b.resolve_far_refs();
+            assert!(!b.dropped.iter().any(|d| &*d.stack.item == "minecraft:lead"));
+
+            b.hand_off_strays(None);
+            a.run_region_tasks();
+            a.tick_leads();
+            for id in [701, 702] {
+                let m = a.mobs.iter().find(|m| m.id == id).unwrap();
+                assert_eq!(m.extra.leash, Some(Holder::Player));
+            }
+            let mut boat = a.boats.remove(0);
+            a.tick_boat_leash(&mut boat);
+            assert_eq!(boat.leash, Some(Holder::Player));
+            a.boats.push(boat);
+            // Once restored, its holder anchors it in A even though the boat stands in B.
+            a.hand_off_strays(None);
+            assert_eq!(a.boats[0].id, 710);
+        });
     });
 }
 

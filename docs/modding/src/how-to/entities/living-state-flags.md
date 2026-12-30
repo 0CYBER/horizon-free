@@ -66,6 +66,15 @@ fence as `Leashable.setLeashedTo` does: the entity lets go of any other holder a
 `canBeLeashed` nor the distance is asked, so a holder too far away snaps the lead on the next tick. `detach_leash`
 drops the lead as an item or removes it; a mob's removal fires `entity_unleash`.
 
+For a tow line that starts pulling at 10 blocks and breaks past 20, call
+`boat.set_leash_distance(host, Some((10.0, 20.0)))?` on the server. Set the distances on the mob or boat being
+towed. The spring measures between the rope's attachment points. Attaching a player's lead and checking for a
+break both measure between the entities' box centres. Changing the distances also affects a lead already attached.
+The setting lasts until the entity unloads, even if the holder changes. Use `None` to restore vanilla's distances
+(6 and 12 blocks, or 10 and 16 for ghasts and happy ghasts). Both values must be finite and satisfy
+`0 <= elastic <= snap`. A `LeashDistanceError` leaves both unchanged. For very long leads, the mob's AI home
+radius stops growing at 46,340 blocks so its square fits in a signed integer. The rope still uses the full distances.
+
 ## Physics
 
 `EntityRef::no_physics` takes `&dyn Host` and reads `Entity.noPhysics`: whether the entity's moves pass

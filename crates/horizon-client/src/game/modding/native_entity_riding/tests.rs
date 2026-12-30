@@ -1163,6 +1163,105 @@ fn dismount_location_answers_without_a_ride_or_a_live_handle() {
 
 #[test]
 #[ignore = "daily"]
+fn a_mod_changes_when_a_mob_and_a_boat_pull_and_snap() {
+    use super::super::boats::Boat;
+    use horizon_core::nbt::{Compound, Tag};
+    use mod_api::{LeashDistanceError as Error, LeashHolder};
+
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        lay_floor(game);
+        let fence = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:oak_fence")
+            .unwrap();
+        let cow = add_mob(game, 110, "minecraft:cow", Vec3::new(0.5, 64.0, 0.5));
+        game.mobs[0].no_ai = true;
+        game.mobs[0].no_gravity = true;
+        game.boats
+            .push(Boat::new(111, "oak".into(), Vec3::new(0.5, 64.0, 3.5), 0.0));
+        let boat = game.entity(111).unwrap();
+        let ends = [(cow, [13, 64, 0]), (boat, [13, 64, 3])];
+        let tick = |game: &mut Game<'_>| {
+            game.tick_leads();
+            game.tick_creature_entities().unwrap();
+            game.tick_boats();
+        };
+
+        // Thirteen blocks to a fence. Both ropes would normally break on the first tick.
+        let holder = glam::DVec3::new(13.5, 64.625, 0.5);
+        assert!(!game.can_attach_lead(0, holder));
+        for (entity, pos) in ends {
+            game.world.set(pos[0], pos[1], pos[2], fence).unwrap();
+            entity.set_leash_distance(game, Some((14.0, 16.0))).unwrap();
+            assert!(entity.leash_to_knot(game, pos));
+        }
+        // A live /data merge rebuilds the cow. It keeps the override, though it isn't in saved NBT.
+        assert!(cow.merge_nbt(game, Compound::from([("Silent".into(), Tag::Byte(1))])));
+        assert!(game.can_attach_lead(0, holder));
+        // Refusal leaves the previous pair in force.
+        for (pair, why) in [
+            ((f64::NAN, 20.0), Error::InvalidDistance),
+            ((1.0, f64::INFINITY), Error::InvalidDistance),
+            ((-1.0, 20.0), Error::InvalidDistance),
+            ((10.0, 9.0), Error::SnapBeforeElastic),
+        ] {
+            assert_eq!(cow.set_leash_distance(game, Some(pair)), Err(why));
+        }
+        assert_eq!(
+            stale(boat).set_leash_distance(game, None),
+            Err(Error::Stale)
+        );
+        tick(game);
+        assert_eq!(game.mobs[0].velocity.x, 0.0);
+        assert_eq!(game.boats[0].velocity.x, 0.0);
+
+        // An unusually long lead allows targets outside the ordinary home radius.
+        assert!(!game.mobs[0].ai.is_within_home([100, 64, 0]));
+        cow.set_leash_distance(game, Some((50_000.0, 50_000.0)))
+            .unwrap();
+        tick(game);
+        assert!(game.mobs[0].ai.is_within_home([100, 64, 0]));
+        for (entity, pos) in ends {
+            assert_eq!(entity.leash_holder(game), Some(LeashHolder::Knot(pos)));
+            entity.set_leash_distance(game, Some((12.0, 16.0))).unwrap();
+        }
+
+        tick(game);
+        assert!(game.mobs[0].velocity.x > 0.0);
+        assert!(game.boats[0].velocity.x > 0.0);
+        for (entity, _) in ends {
+            entity.set_leash_distance(game, None).unwrap();
+        }
+        tick(game);
+        for (entity, _) in ends {
+            assert_eq!(entity.leash_holder(game), Some(LeashHolder::Unleashed));
+        }
+
+        // Reset returns the species' own reach, including the longer ghast lead.
+        let ghast = add_mob(
+            game,
+            112,
+            "minecraft:happy_ghast",
+            Vec3::new(0.5, 64.0, 0.5),
+        );
+        ghast.set_leash_distance(game, Some((6.0, 12.0))).unwrap();
+        assert!(!game.can_attach_lead(1, holder));
+        ghast.set_leash_distance(game, None).unwrap();
+        assert!(game.can_attach_lead(1, holder));
+
+        let player = add_guest(game).entity();
+        assert_eq!(
+            player.set_leash_distance(game, None),
+            Err(Error::UnsupportedEntity)
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn leash_writes_change_the_holder_and_tell_the_mods() {
     use super::super::boats::Boat;
     use horizon_client::{mobs::leash::Pending, motion::PlayerMotion};
