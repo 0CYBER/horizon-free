@@ -1,0 +1,2 @@
+ids = ["hook:item_despawn_pre", "type:ItemDespawnPreEvent"]
+why = "A claim mod can keep drops inside a protected region for another five minutes. item_expire lacks the position of the ticking item, and item_despawn cannot cancel its removal."

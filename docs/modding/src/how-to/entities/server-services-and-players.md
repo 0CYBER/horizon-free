@@ -812,6 +812,15 @@ the list does not change while the process runs, and a mod the player switched o
 place and on a client. An item held out while it ticks is left out. Use `level_entities_in` with a box when only
 the items near one place are needed.
 
+A claim mod can keep drops inside a protected region with `item_despawn_pre`.
+Check `event.level`, `event.pos` and `event.stack` and return `Flow::Cancel` to give
+the drop another 6000 ticks. The `event.item` handle identifies the drop, but
+the item is out of the level during its tick. Read its position from the event.
+
+A positive `item_expire` extension runs first and skips this check. Only a drop
+that still expires reaches the server's `item_despawn` notice. Pickup, merging,
+damage and falling into the void never ask for a lifetime extension.
+
 ## Entity broadcast range
 
 `ConfigServerHost::entity_range_percent()` (server side) returns the entity broadcast range the server hosts with,

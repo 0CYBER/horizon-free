@@ -849,6 +849,18 @@ impl Game<'_> {
             if merging && !removed[i] && item.age >= 6000 && item.position.y >= void {
                 let mut extra_life = 0;
                 self.native_item_expire(item.id, &item.stack, &mut extra_life);
+                let pos = [item.position.x, item.position.y, item.position.z];
+                if extra_life <= 0
+                    && mod_api::__private::listened(mod_api::HookId::ItemDespawnPre)
+                    && let Some(handle) = self.native_item_handle(item.id)
+                    && let Some(level) = self.level(self.dim.id())
+                {
+                    let mut canceled = false;
+                    self.native_item_despawn_pre(handle, level, pos, &item.stack, &mut canceled);
+                    if canceled {
+                        extra_life = 6000;
+                    }
+                }
                 if extra_life > 0 {
                     item.age = 6000 - extra_life.min(32766);
                     alive = true;
@@ -857,7 +869,7 @@ impl Game<'_> {
                         item.id,
                         &item.stack.item,
                         item.stack.count as i32,
-                        [item.position.x, item.position.y, item.position.z],
+                        pos,
                     );
                 }
             }
@@ -1966,6 +1978,9 @@ mod give_fake_item_tests;
 #[cfg(test)]
 #[path = "tests/item_cactus_damage_tests.rs"]
 mod item_cactus_damage_tests;
+#[cfg(test)]
+#[path = "tests/item_despawn_tests.rs"]
+mod item_despawn_tests;
 #[cfg(test)]
 #[path = "tests/item_rain_fire_tests.rs"]
 mod item_rain_fire_tests;
