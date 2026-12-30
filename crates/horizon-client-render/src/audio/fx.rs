@@ -8,7 +8,7 @@
 //! initial effects so a sound started silent or occluded is silent or filtered
 //! from frame 0.
 use mod_api::SoundEffects;
-use std::f32::consts::{PI, SQRT_2, TAU};
+use std::f32::consts::{SQRT_2, TAU};
 
 /// States below -300 dB are flushed to zero once per buffer to prevent subnormals.
 const SUBNORMAL_FLOOR: f32 = 1e-15;
@@ -55,7 +55,10 @@ impl SvfCoeffs {
     #[inline]
     fn g_for_cutoff(cutoff_hz: f32, rate: f32) -> f32 {
         let capped = cutoff_hz.min(0.49 * rate).max(0.0);
-        (PI * capped / rate).tan()
+        // Original: `(PI * capped / rate).tan()`.
+        // Pole-factored rational approximation on y = 2 * capped / rate in [0, 0.98]
+        // (max relative error < 1.7e-5 up to 0.49 * rate, avoiding out-of-line `tanf`).
+        crate::fast_math::tan_unit_half_pi_f32(2.0 * capped / rate)
     }
 }
 
@@ -279,7 +282,8 @@ impl VoiceFx {
             from.reverb_lowpass >= OPEN_LOWPASS && target.reverb_lowpass >= OPEN_LOWPASS;
         let one_pole_a = |hz: f32| {
             let capped = hz.min(0.49 * rate_f).max(1.0);
-            1.0 - (-TAU * capped / rate_f).exp()
+            // Original: `1.0 - (-TAU * capped / rate_f).exp()`.
+            1.0 - crate::fast_math::exp_f32(-TAU * capped / rate_f)
         };
         let send_a0 = if send_lp_bypass {
             1.0
@@ -708,6 +712,8 @@ impl Muffle {
     pub(super) fn apply(&mut self, bus: &[f32], data: &mut [f32], channels: usize, rate: u32) {
         let rate = rate as f32;
         let glide = 1.0 - (-1.0 / (MUFFLE_GLIDE * rate)).exp();
+        let pos_ln_muffle_ratio = (OPEN_CUTOFF / MUFFLED_CUTOFF).ln();
+        let tau_open_over_rate = TAU * OPEN_CUTOFF / rate;
         let mut last_lowpass = f32::NAN;
         let mut a = 0.0f32;
         for (frame, muffled) in data.chunks_mut(channels).zip(bus.chunks(channels)) {
@@ -717,8 +723,13 @@ impl Muffle {
             let [amount, lowpass] = self.current;
             let gain = 1.0 - amount;
             if lowpass != last_lowpass {
-                let cutoff = OPEN_CUTOFF * (MUFFLED_CUTOFF / OPEN_CUTOFF).powf(lowpass);
-                a = 1.0 - (-TAU * cutoff / rate).exp();
+                // Original:
+                //   let cutoff = OPEN_CUTOFF * (MUFFLED_CUTOFF / OPEN_CUTOFF).powf(lowpass);
+                //   a = 1.0 - (-TAU * cutoff / rate).exp();
+                // Rewritten as two branchless quarter-scaled Padé [3/3]^4 decays to avoid
+                // out-of-line `powf`/`expf` calls and range-reduction branches in the 48 kHz loop.
+                let ratio = crate::fast_math::exp_neg_pade33_q4(pos_ln_muffle_ratio * lowpass);
+                a = 1.0 - crate::fast_math::exp_neg_pade33_q4(tau_open_over_rate * ratio);
                 last_lowpass = lowpass;
             }
             for ((out, s), stage) in frame.iter_mut().zip(muffled).zip(&mut self.stages) {

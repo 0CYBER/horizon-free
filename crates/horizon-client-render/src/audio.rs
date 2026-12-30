@@ -1243,21 +1243,48 @@ fn stereo_gains(right: f32, up: f32, forward: f32) -> [f32; 2] {
     stereo_gains_with_length(right, up, forward, length)
 }
 #[inline]
-fn stereo_gains_with_length(right: f32, up: f32, forward: f32, length: f32) -> [f32; 2] {
+fn stereo_gains_with_length(right: f32, _up: f32, forward: f32, length: f32) -> [f32; 2] {
     if length <= f32::EPSILON {
         return stereo_gains_with_length(0.0, 0.0, 1.0, 1.0);
     }
-    let u = (up / length).clamp(-1.0, 1.0);
-    let cos_elev = (1.0 - u * u).max(0.0).sqrt();
-    let mut azimuth = right.atan2(forward);
-    if azimuth.abs() < std::f32::consts::FRAC_PI_2 {
-        azimuth = (azimuth.abs() * 1.5)
-            .min(std::f32::consts::FRAC_PI_2)
-            .copysign(azimuth);
-    }
-    let (sin_az, cos_az) = azimuth.sin_cos();
-    let side = sin_az * cos_elev;
-    let front = cos_az * cos_elev * 0.095_660_8;
+    // Original formula:
+    //   let u = (up / length).clamp(-1.0, 1.0);
+    //   let cos_elev = (1.0 - u * u).max(0.0).sqrt();
+    //   let mut azimuth = right.atan2(forward);
+    //   if azimuth.abs() < FRAC_PI_2 {
+    //       azimuth = (azimuth.abs() * 1.5).min(FRAC_PI_2).copysign(azimuth);
+    //   }
+    //   let (sin_az, cos_az) = azimuth.sin_cos();
+    //   let side = sin_az * cos_elev;
+    //   let front = cos_az * cos_elev * 0.095_660_8;
+    //
+    // Using cos_elev = hypot(right, forward) / length and exact half-/triple-angle
+    // identities for 1.5 * theta = 3 * (theta / 2) eliminates both `atan2f` and `sincosf`:
+    //   cos(3*phi) = cos(phi) * (2 * cos(theta) - 1)
+    //   sin(3*phi) = sin(phi) * (2 * cos(theta) + 1)
+    // where phi = theta / 2 and cos(theta) = forward / hypot(right, forward).
+    let inv_len = 1.0 / length;
+    let (side, front) = if forward <= 0.0 {
+        // Back hemisphere (|azimuth| >= pi/2): no 1.5x azimuth scaling, so
+        // sin(az) * cos_elev = right / length and cos(az) * cos_elev = forward / length.
+        (right * inv_len, forward * inv_len * 0.095_660_8)
+    } else {
+        let horiz = (right * right + forward * forward).sqrt();
+        let cos_elev = horiz * inv_len;
+        // Front flanks (|azimuth| >= pi/3 <=> |right| >= sqrt(3) * forward):
+        // 1.5 * |azimuth| clamps to pi/2, so sin(az) = sign(right) and cos(az) = 0.
+        if right * right >= 3.0 * forward * forward {
+            (cos_elev.copysign(right), 0.0)
+        } else {
+            // Front cone (|azimuth| < pi/3, horiz >= forward > 0).
+            let c = forward / horiz;
+            let cos_half = (0.5 * (1.0 + c)).sqrt();
+            let sin_half = (right.abs() / horiz) / (2.0 * cos_half);
+            let sin_az = (sin_half * (2.0 * c + 1.0)).copysign(right);
+            let cos_az = cos_half * (2.0 * c - 1.0);
+            (sin_az * cos_elev, cos_az * cos_elev * 0.095_660_8)
+        }
+    };
     [0.5 - 0.5 * side + front, 0.5 + 0.5 * side + front]
 }
 /// The gain OpenAL applies for distance (`AL_LINEAR_DISTANCE` with reference

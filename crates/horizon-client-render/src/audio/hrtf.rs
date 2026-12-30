@@ -113,10 +113,17 @@ impl Bank {
     /// azimuth spacing. Blend delays separately to avoid smearing the onset.
     fn filter(&self, [right, up, forward]: [f32; 3]) -> Filter {
         use std::f32::consts::{PI, TAU};
-        let elevation = up.atan2(right.hypot(forward)) / PI + 0.5;
+        // Original:
+        //   let elevation = up.atan2(right.hypot(forward)) / PI + 0.5;
+        //   let azimuth = right.atan2(forward) / TAU;
+        // Direction is unit-scale, so `(right * right + forward * forward).sqrt()`
+        // avoids `hypotf`'s overflow-scaling slow path, and Padé [5/4] `atan2_f32`
+        // stays within 6e-8 rad of `f32::atan2`.
+        let horiz = (right * right + forward * forward).sqrt();
+        let elevation = crate::fast_math::atan2_f32(up, horiz) / PI + 0.5;
         let row = elevation * (ELEVATIONS - 1) as f32;
         let lo = (row as usize).min(ELEVATIONS - 2);
-        let azimuth = right.atan2(forward) / TAU;
+        let azimuth = crate::fast_math::atan2_f32(right, forward) / TAU;
         let mut filter = Filter::default();
         for (ear, angle) in filter.ears.iter_mut().zip([azimuth, -azimuth]) {
             let mut delay = 0.0;
