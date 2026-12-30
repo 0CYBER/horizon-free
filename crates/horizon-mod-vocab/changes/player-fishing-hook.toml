@@ -1,0 +1,2 @@
+ids = ["handle:PlayerRef::fishing_hook"]
+why = "A claim mod can inspect what the angler would pull in during player_fish before deciding whether to cancel the retrieval (#21861)."

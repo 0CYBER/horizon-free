@@ -336,6 +336,14 @@ entries of the spawn spec. With these a crowd of NPCs needs no server entity at 
 (a rotation and a head packet to that client; nothing is stored, so everyone else sees its real
 rotation). An NPC that looks at each player on its own sends one per player and tick.
 
+A claim mod can stop an angler pulling a protected animal out of an area.
+During `player_fish` state 4, get the angler with `host.player(event.player)`.
+Use `angler.fishing_hook(host)` and then `hook.hooked_in(host)` to identify
+the entity before deciding whether to return `Flow::Cancel`. Cancellation leaves
+the bobber attached. The hook lookup returns `None` before a cast, after
+retrieval, or while the hook is unavailable. The catch lookup returns `None`
+when the hook holds nothing or the entity has gone away.
+
 `entity.launch_fishing_hook(host, velocity)` casts a fishing bobber for a living entity that is not a
 player (a mannequin holding a rod): it starts at the entity's eye, flies, floats and rests on blocks,
 and the clients draw its line to the entity. It catches nothing, is not saved and is not an

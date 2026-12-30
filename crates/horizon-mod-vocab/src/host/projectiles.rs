@@ -77,6 +77,13 @@ pub trait ProjectilesBackend {
     #[access(WorldOnly)]
     fn projectile_critical(&self, projectile: ProjectileRef) -> Option<bool>;
     /// Side: server.
+    /// The player's cast fishing hook in this level. During `player_fish` state 4,
+    /// [`FishingHookRef::hooked_in`] identifies what the player would pull in.
+    /// None before casting, after retrieval, while the hook is taken out for its
+    /// tick or when the player or hook is unavailable.
+    #[access(WorldOnly)]
+    fn player_fishing_hook(&self, player: PlayerRef) -> Option<FishingHookRef>;
+    /// Side: server.
     /// `FishingHook.getPlayerOwner`: the player who cast it. None for a stale
     /// handle.
     #[access(WorldOnly)]
