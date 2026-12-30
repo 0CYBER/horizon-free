@@ -44,6 +44,9 @@ def cases(cmd, setup):
                     (component('fireworks', '.flight_duration'), 3))
     ops += modified('written_book', 'type:"minecraft:set_book_cover",author:"Ada",title:"Notes",generation:1',
                     (component('written_book_content', '.generation'), 1))
+    # A cover on a stack with no book content fills the rest from the empty content, which is resolved.
+    ops += modified('paper', 'type:"minecraft:set_book_cover",author:"Ada"',
+                    (component('written_book_content', '.resolved'), 1))
     ops += modified('written_book', 'type:"minecraft:set_written_book_pages",pages:["one","two"],mode:"append"',
                     (component('written_book_content', '.pages'), 2))
     ops += modified('writable_book', 'type:"minecraft:set_writable_book_pages",pages:["one"],mode:"append"',

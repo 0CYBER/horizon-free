@@ -3478,10 +3478,18 @@ impl<'a, R: RandomSource> Context<'a, '_, R> {
             // earlier function's) with its pages and resolved flag. The title is
             // a `Filterable` (raw text, filtered when a server filtered it), so
             // it is kept as it came; a non-book item takes the component too, as
-            // any component may sit on any stack.
+            // any component may sit on any stack. A stack without the component
+            // starts from `WrittenBookContent.EMPTY`: a blank title and author,
+            // already resolved.
             "minecraft:set_book_cover" => {
                 let id = "minecraft:written_book_content";
                 let mut content = data.compound(&stack, id);
+                if data.component(&stack, id).is_none() {
+                    let blank = Tag::String("".into());
+                    content.insert("title".into(), Tag::compound([("raw", blank.clone())]));
+                    content.insert("author".into(), blank);
+                    content.insert("resolved".into(), Tag::Byte(1));
+                }
                 {
                     let map = &mut content;
                     for field in ["title", "author"] {
@@ -5090,6 +5098,53 @@ mod namespace_tests {
         assert_eq!(content["generation"], 2);
         // The pages an earlier function wrote are still the book's.
         assert_eq!(content["pages"][0]["raw"], "page one");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `SetBookCoverFunction` starts from `WrittenBookContent.EMPTY` when the
+    /// stack has no content: blank title and author, and resolved. Content that
+    /// is there and unresolved stays so.
+    #[test]
+    fn set_book_cover_starts_from_resolved_empty_content() {
+        let root = std::env::temp_dir().join(format!("horizon-loot-cover-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let table = r#"{"pools": [
+            {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:written_book",
+                "modifier": [{"type": "minecraft:set_book_cover", "author": "Ada"}]}]},
+            {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:paper",
+                "modifier": [
+                    {"type": "minecraft:set_written_book_pages", "mode": "append", "pages": [{"raw": "page one"}]},
+                    {"type": "minecraft:set_book_cover", "title": {"raw": "Notes"}}
+                ]}]}
+        ]}"#;
+        let files = [
+            (
+                "items.json",
+                r#"{"minecraft:written_book": {}, "minecraft:paper": {}}"#,
+            ),
+            ("data/minecraft/loot_table/chests/cover.json", table),
+        ];
+        write_test_pack(&root, &files);
+        let data = load_test_loot(&root);
+        let filled = data.fill("minecraft:chests/cover", 7, 27, None);
+        let content = |item: &str| {
+            let stack = filled.iter().flatten().find(|s| s.item() == item);
+            let tag = stack
+                .expect("the item")
+                .components
+                .iter()
+                .find(|(k, _)| k == "minecraft:written_book_content")
+                .and_then(|(_, v)| v.clone())
+                .expect("written book content");
+            horizon_core::json_nbt::tag_to_json(&tag).unwrap()
+        };
+        let fresh = content("minecraft:written_book");
+        assert_eq!(fresh["resolved"], 1, "{fresh}");
+        assert_eq!(fresh["title"]["raw"], "", "{fresh}");
+        assert_eq!(fresh["author"], "Ada", "{fresh}");
+        let paged = content("minecraft:paper");
+        assert!(paged.get("resolved").is_none(), "{paged}");
+        assert_eq!(paged["title"]["raw"], "Notes", "{paged}");
         let _ = fs::remove_dir_all(&root);
     }
 
