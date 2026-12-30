@@ -13,14 +13,13 @@ pub(super) mod mesh_shader;
 use std::sync::Arc;
 use winit::window::Window;
 
-/// Video memory the allocator shares out in blocks of 4-16 MiB (Vulkan and DirectX 12); a
-/// buffer or texture larger than a block gets a block of exactly its size, which is freed
-/// with it. With blocks of 8-64 MiB (`MemoryHints::MemoryUsage`) the size grew with each
-/// block opened, and the few small buffers that live all session (section tests, clouds,
-/// the staging belt) each kept a 32 or 64 MiB block from being freed: some 140 of 540 MB
-/// reserved were empty in a loaded world at render distance 12 (#15723).
+/// Vulkan and DirectX 12 share small allocations in 4 MiB blocks. A larger buffer
+/// or texture gets its own block, freed with it. When shared blocks could grow to
+/// 16 MiB, a few small allocations (clouds, HUD, section tests) kept whole blocks
+/// alive after a shader pack's targets were freed (#15723, #29413).
+/// wgpu reads the two endpoints as the initial and maximum block sizes.
 pub(super) const MEMORY_HINTS: wgpu::MemoryHints = wgpu::MemoryHints::Manual {
-    suballocated_device_memory_block_size: 4 << 20..16 << 20,
+    suballocated_device_memory_block_size: 4 << 20..4 << 20,
 };
 
 /// Sets the window surface up on `device`: the swapchain format (`surface_format`), the
