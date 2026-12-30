@@ -5860,6 +5860,7 @@ impl Hub {
                         g.send(&raw(ids::UPDATE_ADVANCEMENTS, first.update_advancements));
                         g.advancements_visible = first.visible;
                         g.advancements_changed.clear();
+                        g.quiet_advancements.clear();
                     }
                 });
             } else {
@@ -6093,7 +6094,10 @@ impl Hub {
             if !self.guests[i].advancements_loaded {
                 continue;
             }
-            self.guests.update(i, |g| g.advancements_visible.clear());
+            self.guests.update(i, |g| {
+                g.advancements_visible.clear();
+                g.quiet_advancements.clear();
+            });
             let Some(state) = owners.state(&mut self.guests, i) else {
                 continue;
             };
@@ -6243,6 +6247,7 @@ impl Hub {
             }
             guest.send(&raw(ids::UPDATE_ADVANCEMENTS, update));
             guest.advancements_visible = visible;
+            guest.quiet_advancements.clear();
         });
     }
 
@@ -6269,7 +6274,25 @@ impl Hub {
             if let Some(add) = sync.advancements.recipes_added(&unlocked, &sync) {
                 g.send(&raw(ids::RECIPE_BOOK_ADD, add));
             }
-            let changed = std::mem::take(&mut g.advancements_changed);
+            let mut changed = std::mem::take(&mut g.advancements_changed);
+            // ClientAdvancements.update has one show flag per packet. Keep
+            // other completions in the same tick eligible for their toasts.
+            // The initial snapshot already suppresses every toast.
+            if !g.quiet_advancements.is_empty() {
+                let mut quiet = std::mem::take(&mut g.quiet_advancements);
+                if show && !g.advancements_visible.is_empty() {
+                    quiet.retain(|index| changed.remove(index));
+                    if let Some(update) = sync.advancements.update(
+                        &sync,
+                        &g.advancements,
+                        &mut g.advancements_visible,
+                        &quiet,
+                        false,
+                    ) {
+                        g.send(&raw(ids::UPDATE_ADVANCEMENTS, update));
+                    }
+                }
+            }
             if let Some(update) = sync.advancements.update(
                 &sync,
                 &g.advancements,

@@ -1,0 +1,2 @@
+ids = ["hook:player_advancement_effects", "type:PlayerAdvancementEffectsEvent"]
+why = "A challenge mod can record a completion while replacing the default rewards and celebratory messages. player_advancement_done only reports the completion, and revoking it loses progress."

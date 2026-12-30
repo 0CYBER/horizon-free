@@ -2,6 +2,9 @@
 //! events (`CriteriaTriggers`), awarding with rewards, the toast and the
 //! chat announcement, and `players/advancements/<uuid>.json`.
 use super::{Dim, Game};
+mod effects;
+#[cfg(test)]
+mod effects_tests;
 mod icons;
 
 #[cfg(test)]
@@ -1780,9 +1783,9 @@ impl Game<'_> {
         {
             outer.superseded = true;
         }
-        // `player` is the acting player the caller captured; snapshot its count
-        // before notifying, then compare against that same player afterwards.
-        let replaced = self.replacements();
+        // A first-tick or reload grant can belong to a guest outside their
+        // turn. Compare that same player's import count before and after.
+        let replaced = self.replacements_of(player);
         self.adv.pending_completions.push(PendingCompletion {
             player,
             advancement: a.id.clone(),
@@ -1808,8 +1811,8 @@ impl Game<'_> {
     /// A mod replaced the acting player's whole progress.
     pub(in crate::game) fn note_replacement(&mut self) {
         let player = self.lan_acting_uuid.unwrap_or(0);
-        let count = self.adv.replaced.entry(player).or_insert(0);
-        *count = count.wrapping_add(1);
+        let count = self.replacements().wrapping_add(1);
+        self.adv.replaced.insert(player, count);
     }
     /// `PlayerAdvancements.award` / `revoke` after a criterion's progress changed.
     fn advancement_progress(
@@ -1913,7 +1916,9 @@ impl Game<'_> {
                 if !eligible {
                     continue;
                 }
-                if self.lan_acting == Some(task.conn) {
+                let acting = self.lan_acting == Some(task.conn);
+                if acting || mod_api::__private::listened(mod_api::HookId::PlayerAdvancementEffects)
+                {
                     let done = self
                         .with_advancement_hub(|hub, owners| {
                             hub.advancement_task_progress(&task, owners, |progress| {
@@ -1922,10 +1927,13 @@ impl Game<'_> {
                         })
                         .flatten()
                         .unwrap_or(false);
-                    if done {
-                        self.award_definition(definition);
+                    if !done {
+                        continue;
                     }
-                } else {
+                }
+                if acting {
+                    self.award_definition(definition);
+                } else if self.allow_advancement_effects(task.player, definition) {
                     self.with_advancement_hub(|hub, owners| {
                         hub.reward_native_tick(&task, grant, owners);
                     });
@@ -2087,6 +2095,9 @@ impl Game<'_> {
         }
         if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone()) {
             self.native_player_advancement_done(player, &name, &a.id);
+            if !self.allow_advancement_effects(player, a) {
+                return;
+            }
         }
         let rewards = self.grant_rewards(a);
         if let Some(d) = &a.display {

@@ -909,6 +909,8 @@ pub struct Guest {
     pub advancements_read_failed: bool,
     pub advancements_visible: Vec<bool>,
     pub advancements_changed: std::collections::BTreeSet<usize>,
+    /// Completions whose progress must reach this client without a toast.
+    pub quiet_advancements: std::collections::BTreeSet<usize>,
     /// The server's scoreboard as this player's client has it (lan/scoreboard.rs).
     pub scoreboard: super::scoreboard::View,
     /// Whether this guest has received its initial `updateEntireScoreboard` sync.
@@ -1395,6 +1397,7 @@ impl Guest {
             advancements_read_failed: false,
             advancements_visible: Vec::new(),
             advancements_changed: Default::default(),
+            quiet_advancements: Default::default(),
             scoreboard: Default::default(),
             scoreboard_synced: false,
             recipes_unlocked: Vec::new(),

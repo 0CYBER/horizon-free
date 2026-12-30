@@ -11,6 +11,16 @@ Keep `event.progress.clone()` if it is needed later: the owned `AdvancementProgr
 cannot change the player's progress and is not updated by subsequent events. No-op grants and
 revokes do not fire. The snapshot uses the same plain-data bindings in native and wasm mods.
 
+## Keeping progress without the default rewards
+
+A challenge mod can handle `player_advancement_effects` and return `Flow::Cancel`
+for a particular `event.player` and `event.advancement`. The player keeps the completed
+advancement. This skips its reward function, experience, loot, recipes, announcement
+and toast. Other advancements completed in the same tick keep their own effects.
+
+The progress event and `player_advancement_done` notice still report the grant.
+A later attempt to grant the completed advancement does not pay withheld rewards.
+
 ## Reporting a vanilla event
 
 When a mod performs an action itself, call the matching method on the recipient's

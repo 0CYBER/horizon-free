@@ -1,0 +1,4 @@
+# Prepared-resource advancement completion effects and progress.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::advancements::effects_tests::a_held_completion_keeps_progress_and_leaves_other_toasts_and_rewards_alone lib daily resources
+horizon-client game::advancements::effects_tests::a_tick_grant_withholds_the_recipe_only_for_the_selected_player lib daily resources
