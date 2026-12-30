@@ -1,4 +1,4 @@
-//! `SocialInteractionsScreen`: the players of the server in three tabs (All, Hidden, Blocked),
+//! `SocialInteractionsScreen`: the players of the server in three tabs (All, Muted, Blocked),
 //! a search box, and a row for each with the button that hides or shows its chat. The
 //! Blocked tab lists the players the account has blocked outside the game (`UserApiService`
 //! 's block list). Each row's report button is the disabled button vanilla shows when
@@ -11,7 +11,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
-pub const TITLE: &str = "gui.socialInteractions.title";
+pub const TITLE: &str = "gui.player_interactions.title";
 /// `SocialInteractionsScreen`'s page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -38,10 +38,51 @@ pub struct SocialView {
     pub search: String,
     /// The rows of the page, sorted and filtered as `SocialInteractionsPlayerList` does.
     pub entries: Vec<Entry>,
-    /// `serverLabel`: the server's name and the players online.
-    pub server_label: Text,
+    /// `SocialInteractionsScreen.initializeTitleWidget`.
+    pub server_name: String,
+    /// The All tab counts other players before the page and search filters.
+    pub other_players: usize,
     pub scroll: f32,
 }
+
+impl SocialView {
+    pub fn title(&self) -> Text {
+        if self.server_name.is_empty() {
+            Text::tr(TITLE, &[])
+        } else {
+            Text::tr("gui.player_interactions.title.full", &[&self.server_name])
+        }
+    }
+
+    fn tab_label(&self, page: Page) -> Text {
+        let label = match page {
+            Page::All => Text::tr("gui.player_interactions.tab_all", &[&self.other_players]),
+            Page::Hidden => Text::tr("gui.player_interactions.tab_muted", &[]),
+            Page::Blocked => Text::tr("gui.player_interactions.tab_blocked", &[]),
+        };
+        if self.page == page {
+            label.underlined()
+        } else {
+            label
+        }
+    }
+
+    /// `PlayerInteractionsTab` shows a search miss before the empty-tab message.
+    fn empty_note(&self) -> Text {
+        if !self.search.is_empty() {
+            return Text::tr("gui.player_interactions.search.no_results", &[]);
+        }
+        match self.page {
+            Page::All => Text::tr("gui.player_interactions.empty", &[]),
+            Page::Hidden => Text::tr("gui.player_interactions.empty_muted", &[]),
+            Page::Blocked => Text::translate(
+                "gui.player_interactions.empty_blocked",
+                &[Text::tr("gui.player_interactions.empty_blocked.link", &[])],
+            ),
+        }
+    }
+}
+
 /// What a click does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -105,15 +146,6 @@ fn tabs(w: f32) -> [(f32, Page); 3] {
         (right - width + 1.0, Page::Blocked),
     ]
 }
-fn tab_label(page: Page, selected: bool) -> Text {
-    let key = match page {
-        Page::All => "gui.socialInteractions.tab_all",
-        Page::Hidden => "gui.socialInteractions.tab_hidden",
-        Page::Blocked => "gui.socialInteractions.tab_blocked",
-    };
-    let label = Text::translate(key, &[]);
-    if selected { label.underlined() } else { label }
-}
 /// A row's content rectangle (`Entry.getContentX/Y/Width/Height`: 2px in from the row), `y` the
 /// row's top.
 fn row_rect(w: f32, y: f32) -> [f32; 4] {
@@ -134,14 +166,36 @@ fn row_buttons(w: f32, y: f32) -> ([f32; 2], [f32; 2]) {
     let report = [x + (width - 20.0 - 4.0), y + (height - 20.0) / 2.0];
     (hide, report)
 }
-fn status(e: &Entry) -> Option<Text> {
-    let key = match (e.hidden, e.removed) {
-        (true, true) => "gui.socialInteractions.status_hidden_offline",
-        (true, false) => "gui.socialInteractions.status_hidden",
-        (false, true) => "gui.socialInteractions.status_offline",
-        (false, false) => return None,
+/// `PresenceStatusWidget.statusComponent` decorates presence with chat visibility.
+fn status(e: &Entry, page: Page) -> Option<Text> {
+    if !e.removed && !e.hidden && page != Page::Blocked {
+        return None;
+    }
+    let presence = if e.removed {
+        Text::tr("gui.friends.presence.status.offline", &[])
+    } else {
+        Text::tr("gui.friends.presence.status.online", &[])
     };
-    Some(Text::translate(key, &[]).italic())
+    let status = if page == Page::Blocked {
+        Text::translate("gui.player_options.status.blocked", &[presence])
+    } else if e.hidden {
+        Text::translate("gui.player_options.status.muted", &[presence])
+    } else {
+        presence
+    };
+    Some(status.italic())
+}
+
+fn toggle_label(e: &Entry) -> Text {
+    let action = if e.hidden {
+        "gui.player_options.unmute"
+    } else {
+        "gui.player_options.mute"
+    };
+    Text::option_name_value(
+        Text::tr(action, &[]),
+        Text::tr("gui.player_interactions.narration.entry", &[&e.name]),
+    )
 }
 /// The rows that show: the first one at `getY() + 2 - scroll` (`getFirstEntryY`).
 fn visible(view: &SocialView, h: f32) -> impl Iterator<Item = (usize, f32)> + '_ {
@@ -226,14 +280,12 @@ pub enum Tip {
 impl Tip {
     fn text(self) -> Text {
         match self {
-            Tip::Report(_) => {
-                Text::translate("gui.socialInteractions.tooltip.report.disabled", &[])
-            }
+            Tip::Report(_) => Text::translate("gui.player_options.report.tooltip.disabled", &[]),
             Tip::Toggle { hidden: true, .. } => {
-                Text::translate("gui.socialInteractions.tooltip.show", &[])
+                Text::translate("gui.player_options.unmute.tooltip", &[])
             }
             Tip::Toggle { hidden: false, .. } => {
-                Text::translate("gui.socialInteractions.tooltip.hide", &[])
+                Text::translate("gui.player_options.mute.tooltip", &[])
             }
         }
     }
@@ -325,17 +377,7 @@ pub fn draw_contents(
     tooltip: &mut TooltipDelay,
 ) -> Option<Text> {
     let (w, h) = (batch.width, batch.height);
-    let title = Text::translate(TITLE, &[]);
-    let tw = atlas.font.width_text(&title);
-    batch.text_styled(atlas, &title, ((w - tw) / 2.0).floor(), 15.0, WHITE, true);
-    batch.text_styled(
-        atlas,
-        &view.server_label,
-        margin_x(w) + 8.0,
-        35.0,
-        WHITE,
-        true,
-    );
+    ui::centered_text(batch, atlas, &view.title(), 0.0, 15.0, w, WHITE);
     for (x, page) in tabs(w) {
         ui::button(
             batch,
@@ -344,7 +386,7 @@ pub fn draw_contents(
             45.0,
             (ROW_WIDTH / 3.0).floor(),
             20.0,
-            &tab_label(page, view.page == page),
+            &view.tab_label(page),
             true,
             ui::hovered(cursor, x, 45.0, (ROW_WIDTH / 3.0).floor(), 20.0),
         );
@@ -376,7 +418,8 @@ pub fn draw_contents(
     for (i, y) in visible(view, h) {
         let e = &view.entries[i];
         let [x, _, width, height] = row_rect(w, y);
-        let (fill, text_y) = match status(e) {
+        let status = status(e, view.page);
+        let (fill, text_y) = match &status {
             None => (BG_FILL, y + (height - 9.0) / 2.0),
             Some(_) => (BG_FILL_REMOVED, y + (height - 18.0) / 2.0),
         };
@@ -403,7 +446,7 @@ pub fn draw_contents(
         }
         let text_x = skin_x + 24.0 + 4.0;
         batch.text(atlas, &e.name, text_x, text_y.floor(), WHITE, false);
-        if let Some(s) = status(e) {
+        if let Some(s) = status {
             batch.text_styled(
                 atlas,
                 &s,
@@ -427,14 +470,8 @@ pub fn draw_contents(
             } else {
                 "mute_button"
             };
-            // The button's narration (`PlayerEntry`: `narration.hide` / `narration.show`).
-            let key = if e.hidden {
-                "gui.socialInteractions.narration.show"
-            } else {
-                "gui.socialInteractions.narration.hide"
-            };
             crate::widgets::record(
-                &Text::translate(key, &[Text::literal(e.name.clone())]).plain(),
+                &toggle_label(e).plain(),
                 [hide[0], hide[1], 20.0, 20.0],
                 true,
             );
@@ -491,24 +528,16 @@ pub fn draw_contents(
     );
     // The empty page's note, in place of the list.
     if view.entries.is_empty() {
-        let key = if !view.search.is_empty() {
-            Some("gui.socialInteractions.search_empty")
-        } else {
-            match view.page {
-                Page::Hidden => Some("gui.socialInteractions.empty_hidden"),
-                Page::Blocked => Some("gui.socialInteractions.empty_blocked"),
-                Page::All => None,
-            }
-        };
-        if let Some(key) = key {
-            let note = Text::translate(key, &[]);
-            let nw = atlas.font.width_text(&note);
-            let y = ((72.0 + list_end(h)) / 2.0).floor();
+        // The Blocked message includes a second paragraph about the Microsoft account.
+        let lines = atlas.font.split_lines(&view.empty_note(), ROW_WIDTH);
+        let y = ((LIST_START + list_end(h) - 9.0 * lines.len() as f32) / 2.0).floor();
+        for (i, (line, _)) in lines.iter().enumerate() {
+            let x = ((w - atlas.font.width_text(line)) / 2.0).floor();
             batch.text_styled(
                 atlas,
-                &note,
-                ((w - nw) / 2.0).floor(),
-                y,
+                line,
+                x,
+                y + 9.0 * i as f32,
                 rgba(170, 170, 170, 255),
                 true,
             );
@@ -532,6 +561,45 @@ mod tests {
             removed: false,
             local: false,
         }
+    }
+
+    #[test]
+    fn the_filtered_roster_keeps_its_count_and_translates_nested_labels() {
+        use crate::lang::{Language, scoped};
+
+        let strings = [
+            ("gui.player_interactions.title.full", "World %s"),
+            ("gui.player_interactions.tab_all", "%s others"),
+            ("gui.player_interactions.empty_blocked", "See %s"),
+            ("gui.player_interactions.empty_blocked.link", "your account"),
+            ("gui.player_interactions.search.no_results", "Nobody found"),
+            ("gui.player_options.status.muted", "Quiet (%s)"),
+            ("gui.friends.presence.status.offline", "away"),
+        ];
+        let language = Language::of(
+            "en_us",
+            strings.map(|(key, value)| (key.into(), value.into())),
+        );
+        scoped(language, || {
+            let mut view = SocialView {
+                page: Page::Blocked,
+                server_name: "Hill".into(),
+                other_players: 2,
+                ..Default::default()
+            };
+            assert_eq!(view.title().plain(), "World Hill");
+            assert_eq!(view.empty_note().plain(), "See your account");
+            view.search = "missing".into();
+            assert_eq!(view.empty_note().plain(), "Nobody found");
+            assert_eq!(view.tab_label(Page::All).plain(), "2 others");
+            let mut player = entry(1, "Alex");
+            player.hidden = true;
+            player.removed = true;
+            assert_eq!(
+                status(&player, Page::Hidden).unwrap().plain(),
+                "Quiet (away)"
+            );
+        });
     }
 
     /// A click on a row's button hides a shown player and shows a hidden one, a click on

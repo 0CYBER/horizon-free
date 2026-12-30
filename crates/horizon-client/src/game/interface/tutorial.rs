@@ -420,10 +420,10 @@ impl super::Game<'_> {
                 vec![],
             ),
             Hint::SocialInteractions => (
-                "tutorial.socialInteractions.title",
-                "Social Interactions",
-                "tutorial.socialInteractions.description",
-                "Press %1$s to open social interactions",
+                "tutorial.other_players.title",
+                "Other Players",
+                "tutorial.other_players.description",
+                "Press %1$s to open",
                 vec![],
             ),
             Hint::CraftPlanks => (
