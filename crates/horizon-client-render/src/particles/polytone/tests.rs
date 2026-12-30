@@ -1160,3 +1160,191 @@ fn a_filtered_modifier_changes_only_the_blocks_and_items_it_names() {
     assert_eq!(run("minecraft:item", Some("minecraft:bread")), (0.1, 10));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Non-sticky custom particles with physics (`"sticky": false` or omitted, `"kill_when_still": false`)
+/// keep rolling, bouncing, and climbing ledges after ground contact instead of permanently locking
+/// on `stopped_by_collision`, while `"sticky": true` locks in place without being removed.
+#[test]
+fn non_sticky_physics_particles_roll_bounce_and_climb_while_sticky_ones_stop() {
+    let blocks = blocks();
+    let root = pack(&[
+        (
+            "assets/test/polytone/custom_particles/roller.json",
+            serde_json::json!({
+                "has_physics": true,
+                "kill_on_contact": false,
+                "kill_when_still": false,
+                "sticky": false,
+                "render_type": "invisible",
+                "initializer": {
+                    "lifetime": "80",
+                    "hitbox_size": "0.4",
+                    "friction": "1.0",
+                    "custom": "0"
+                },
+                "ticker": {
+                    "dx": "-0.1",
+                    "dy": "o.age() < 2 ? -0.1 : (o.custom() > 0 ? 0.25 : (abs(o.yd()) < 0.00001 ? 0.04 : max(-0.16, o.yd() - 0.018)))",
+                    "roll": "o.custom(o.age() > 1 && abs(o.xd()) < 0.001 ? 10 : max(0, o.custom() - 1)); o.roll() - o.xd()"
+                }
+            }),
+        ),
+        (
+            "assets/test/polytone/custom_particles/sticky.json",
+            serde_json::json!({
+                "has_physics": true,
+                "kill_on_contact": false,
+                "kill_when_still": false,
+                "sticky": true,
+                "render_type": "invisible",
+                "initializer": {
+                    "lifetime": "40",
+                    "hitbox_size": "0.4",
+                    "friction": "1.0"
+                },
+                "ticker": {
+                    "dx": "-0.1",
+                    "dy": "-0.1"
+                }
+            }),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/player.json",
+            serde_json::json!({"emitters": [{"particle": "test:roller", "chance": "1"}]}),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/zombie.json",
+            serde_json::json!({"emitters": [{"particle": "test:sticky", "chance": "1"}]}),
+        ),
+        (
+            "assets/test/polytone/custom_particles/kill_partial.json",
+            serde_json::json!({
+                "has_physics": true,
+                "kill_on_contact": false,
+                "kill_when_still": true,
+                "sticky": false,
+                "render_type": "invisible",
+                "initializer": {
+                    "lifetime": "40",
+                    "hitbox_size": "0.4",
+                    "friction": "1.0",
+                    "dy": "-0.1"
+                }
+            }),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/skeleton.json",
+            serde_json::json!({"emitters": [{"particle": "test:kill_partial", "chance": "1"}]}),
+        ),
+        (
+            "assets/test/polytone/custom_particles/custom_order.json",
+            serde_json::json!({
+                "has_physics": false,
+                "render_type": "invisible",
+                "initializer": {
+                    "lifetime": "10",
+                    "custom": "0"
+                },
+                "ticker": {
+                    "roll": "o.custom()",
+                    "custom": "o.custom() + 1"
+                }
+            }),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/creeper.json",
+            serde_json::json!({"emitters": [{"particle": "test:custom_order", "chance": "1"}]}),
+        ),
+    ]);
+    let mut scene = solid_scene(blocks);
+    // Floor from x=0..=5 at y=64, plus a 1-block step at (2, 65, 1) to climb over.
+    for x in 0..=5 {
+        scene.world.set(x, 64, 1, BlockStateId(1)).unwrap();
+    }
+    scene.world.set(2, 65, 1, BlockStateId(1)).unwrap();
+    let level = ParticleLevel {
+        world: &scene.world,
+        facts: &scene.facts,
+        collision: &scene.collision,
+        player: None,
+        cached_chunk: std::cell::Cell::new(None),
+    };
+    let mut engine = engine(Registry::read(
+        &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
+        Default::default(),
+        blocks,
+    ));
+
+    // Non-sticky roller starts just above the floor at x=4.5, rolls west, bounces, and climbs
+    // over the 1-block step at x=2.
+    engine.polytone_entity(&level, "minecraft:player", [4.5, 65.05, 1.5]);
+    let PendingParticle::Ordinary(mut roller) = engine.pending.pop().unwrap() else {
+        panic!("expected ordinary particle");
+    };
+    let mut bounced = false;
+    let mut climbed = false;
+    for _ in 0..45 {
+        engine.tick_particle(&mut roller, &level);
+        assert!(!roller.removed);
+        if roller.age > 2 && roller.position[1] > 65.03 && roller.position[0] > 3.2 {
+            bounced = true;
+        }
+        if roller.position[0] < 2.0 && roller.position[1] >= 65.9 {
+            climbed = true;
+        }
+    }
+    assert!(
+        roller.position[0] < 2.0,
+        "roller should have moved past the ledge, ended at {:?}",
+        roller.position
+    );
+    assert!(bounced, "roller should bounce on the sand floor");
+    assert!(
+        climbed,
+        "roller should detect X collision in roll and climb the 1-block ledge"
+    );
+
+    // Sticky particle lands on the floor and stays put without being removed.
+    engine.polytone_entity(&level, "minecraft:zombie", [4.5, 65.05, 1.5]);
+    let PendingParticle::Ordinary(mut sticky) = engine.pending.pop().unwrap() else {
+        panic!("expected ordinary particle");
+    };
+    for _ in 0..3 {
+        engine.tick_particle(&mut sticky, &level);
+    }
+    assert!(!sticky.removed);
+    assert!(sticky.stopped_by_collision);
+    let landed = sticky.position;
+    for _ in 0..5 {
+        engine.tick_particle(&mut sticky, &level);
+    }
+    assert!(!sticky.removed);
+    assert_eq!(sticky.position, landed);
+
+    // Default `kill_when_still: true` with `sticky: false`: a partial landing (`y=65.05`,
+    // `dy=-0.1`) clips to `-0.05` on tick 1 without latching `stopped_by_collision`, keeps its
+    // downward velocity, and is removed on tick 2 when the collision stops it completely.
+    engine.polytone_entity(&level, "minecraft:skeleton", [4.5, 65.05, 1.5]);
+    let PendingParticle::Ordinary(mut kill_partial) = engine.pending.pop().unwrap() else {
+        panic!("expected ordinary particle");
+    };
+    engine.tick_particle(&mut kill_partial, &level);
+    assert!(!kill_partial.removed);
+    assert!(kill_partial.on_ground && !kill_partial.stopped_by_collision);
+    engine.tick_particle(&mut kill_partial, &level);
+    assert!(
+        kill_partial.removed,
+        "kill_when_still particle should be removed on the tick after a partial landing"
+    );
+
+    // `custom` stays last in `TICKED`, so `roll` reads the previous tick's `o.custom()`.
+    engine.polytone_entity(&level, "minecraft:creeper", [4.5, 66.0, 1.5]);
+    let PendingParticle::Ordinary(mut custom_order) = engine.pending.pop().unwrap() else {
+        panic!("expected ordinary particle");
+    };
+    engine.tick_particle(&mut custom_order, &level);
+    assert_eq!(custom_order.roll, 0.0);
+    engine.tick_particle(&mut custom_order, &level);
+    assert_eq!(custom_order.roll, 1.0);
+    std::fs::remove_dir_all(root).unwrap();
+}

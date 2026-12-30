@@ -238,6 +238,7 @@ pub struct CustomParticle {
     pub kill_on_contact: bool,
     pub kill_when_still: bool,
     pub kill_when_not_in_view: bool,
+    pub sticky: bool,
     pub random_sprite: bool,
     pub force_spawn: bool,
     pub liquid_affinity: LiquidAffinity,
@@ -424,6 +425,7 @@ impl CustomParticle {
             kill_on_contact: flag("kill_on_contact", false),
             kill_when_still: flag("kill_when_still", true),
             kill_when_not_in_view: flag("kill_when_not_in_view", true),
+            sticky: flag("sticky", false),
             random_sprite: flag("random_sprite", false),
             force_spawn: flag("force_spawn", false),
             liquid_affinity,
@@ -558,7 +560,9 @@ mod tests {
         assert_eq!(p.render_type, RenderType::Translucent);
         assert_eq!(p.liquid_affinity, LiquidAffinity::NonLiquids);
         assert_eq!((p.limit, p.tick_interval), (Some(512), 2));
-        assert!(p.has_physics && p.kill_when_still && !p.kill_on_contact);
+        assert!(p.has_physics && p.kill_when_still && !p.kill_on_contact && !p.sticky);
+        let sticky = CustomParticle::parse(&json!({"sticky": true})).unwrap();
+        assert!(sticky.sticky);
         let keys: Vec<&str> = p.initializer.keys().map(String::as_str).collect();
         assert_eq!(keys, ["lifetime", "size"]);
         // Named variables are case insensitive.
