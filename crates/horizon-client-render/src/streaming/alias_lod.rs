@@ -89,6 +89,9 @@ impl LodSampler for AliasSampler {
             centre: self.centre,
         }))
     }
+    fn set_stop(&mut self, stop: &Arc<std::sync::atomic::AtomicBool>) {
+        self.inner.set_stop(stop);
+    }
     fn request_detail(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {
         self.alias = self.source.alias();
         if !self.alias.is_some() {

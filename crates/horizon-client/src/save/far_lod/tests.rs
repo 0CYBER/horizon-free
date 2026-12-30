@@ -76,6 +76,7 @@ fn sampler(
 ) -> SavedLodSampler<crate::testgen::TestTerrain> {
     let terrain = Arc::new(crate::testgen::TestTerrain::new(&assets.registry, &biomes).unwrap());
     SavedLodSampler {
+        stop: Arc::default(),
         seen: save.far_changes().end(),
         generator: Arc::new(Persistent {
             inner: terrain,
@@ -121,6 +122,28 @@ fn a_chunk_saved_while_it_is_generated_in_detail_answers_as_saved() {
     let sampler = sampler(assets, biomes, &dir, &save, Box::<Empty>::default());
     // Not saved when asked for: the generator makes it.
     assert_pending_detail_sees_tower(sampler, save, dir, tower);
+}
+
+#[test]
+fn a_stopped_sampler_reads_no_more_chunks() {
+    let Some((assets, biomes, dir, save, chunk)) = fixture("stop") else {
+        return;
+    };
+    let flat = chunk(&assets, &biomes, false);
+    save.write_records("region", vec![((0, 0), Some(flat))], true)
+        .unwrap();
+    let mut sampler = sampler(assets, biomes, &dir, &save, Box::new(Unasked));
+    let stop = Arc::new(AtomicBool::new(false));
+    sampler.set_stop(&stop);
+    sampler.request_detail(&[(0, 0)], [0, 0]);
+    assert_eq!(sampler.drain_details().len(), 1);
+    stop.store(true, Ordering::Relaxed);
+    sampler.request_detail(&[(0, 0)], [0, 0]);
+    assert!(sampler.drain_details().is_empty());
+    save.flush().unwrap();
+    drop(sampler);
+    drop(save);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -809,6 +832,7 @@ fn coarse_saved_strides_32_and_64_preserve_builds_invalidate_and_respect_caps() 
     save.write_records("region", records, true).unwrap();
 
     let mut sampler = SavedLodSampler {
+        stop: Arc::default(),
         seen: save.far_changes().end(),
         generator: Arc::new(Persistent {
             inner: Arc::new(StubGen),
@@ -997,6 +1021,7 @@ fn coarse_saved_strides_work_on_native_backend_saves() {
         Arc::new(MemBackend(chunks)),
     ));
     let mut sampler = SavedLodSampler {
+        stop: Arc::default(),
         seen: save.far_changes().end(),
         generator: Arc::new(Persistent {
             inner: Arc::new(StubGen),

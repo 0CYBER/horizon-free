@@ -1029,6 +1029,9 @@ impl LodSampler for OverlaySampler {
             details: Vec::new(),
         }))
     }
+    fn set_stop(&mut self, stop: &Arc<std::sync::atomic::AtomicBool>) {
+        self.fallback.set_stop(stop);
+    }
     /// Emit only locally present chunks; missing ones stay forwarded so the
     /// fallback's sampled columns are never wiped with empty defaults.
     fn request_detail(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {

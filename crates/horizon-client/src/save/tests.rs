@@ -2534,6 +2534,7 @@ fn saved_far_surface_reads_builds_and_water_without_gameplay_chunks() {
         biomes: Arc::new(biomes),
     });
     let mut sampler = SavedLodSampler {
+        stop: Arc::default(),
         generator,
         inner: Box::new(SavedOnly(Vec::new())),
         cache: Default::default(),

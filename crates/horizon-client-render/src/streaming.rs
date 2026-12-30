@@ -245,6 +245,9 @@ pub trait LodSampler: Send {
     fn drain_details(&mut self) -> Vec<LodDetail> {
         Vec::new()
     }
+    /// Set once the far terrain is going away, for this sampler and its forks:
+    /// nothing reads what they return any more, so long reads end early.
+    fn set_stop(&mut self, _stop: &Arc<std::sync::atomic::AtomicBool>) {}
     /// A loaded chunk's summary, made on the far-terrain worker.
     fn observed(&mut self, _key: (i32, i32), _columns: &Arc<[crate::lod::Column; 256]>) {}
     /// Reduced far detail (`graphics::FarDetail::Reduced`): `grid` may then

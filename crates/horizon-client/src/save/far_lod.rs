@@ -5,6 +5,7 @@
 //! decoded columns at once (`far_changes`): edits show in the next sample.
 use super::*;
 use far_changes::Changed;
+use std::sync::atomic::AtomicBool;
 
 /// A saved chunk's far columns as read: decoded from its record, or its
 /// far summary (`far_summaries`), which has every tile stride but one.
@@ -60,6 +61,8 @@ pub(super) struct SavedLodSampler<G: ChunkGenerator> {
     pub(super) bake: Option<Arc<crate::lod::bake::LodBake>>,
     /// The save's change log read up to here (`cache` is as of then).
     pub(super) seen: u64,
+    /// Nothing reads the details any more (`LodSampler::set_stop`).
+    pub(super) stop: Arc<AtomicBool>,
 }
 impl<G: ChunkGenerator> SavedLodSampler<G> {
     /// Forget the decoded chunks saved again since the last call, and read
@@ -217,6 +220,7 @@ impl<G: ChunkGenerator> crate::streaming::LodSampler for SavedLodSampler<G> {
             generated: self.generated.clone(),
             bake: self.bake.clone(),
             seen: self.generator.save.far_changes().end(),
+            stop: self.stop.clone(),
         }))
     }
     fn set_approximate(&mut self, approximate: bool) {
@@ -227,10 +231,18 @@ impl<G: ChunkGenerator> crate::streaming::LodSampler for SavedLodSampler<G> {
         self.max_saved_stride = stride;
         self.inner.set_max_saved_stride(stride);
     }
+    fn set_stop(&mut self, stop: &Arc<AtomicBool>) {
+        self.stop = stop.clone();
+        self.inner.set_stop(stop);
+    }
     fn request_detail(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {
         self.catch_up();
         let mut missing = Vec::new();
         for &key in chunks {
+            // Each may be read from disk, and changing dimension waits for this thread.
+            if self.stop.load(Ordering::Relaxed) {
+                return;
+            }
             // Generated chunks from earlier sessions answer only these
             // requests: reading them for every sampled cell of a coarse tile
             // slowed sampling more than it saved.
@@ -252,6 +264,9 @@ impl<G: ChunkGenerator> crate::streaming::LodSampler for SavedLodSampler<G> {
         self.catch_up();
         let mut details = std::mem::take(&mut self.details);
         for (key, generated) in self.inner.drain_details() {
+            if self.stop.load(Ordering::Relaxed) {
+                break;
+            }
             // A generation batch also returns neighbouring, unrequested chunks.
             // Their saved builds must take precedence too.
             let columns = self.saved_columns(key).unwrap_or_else(|| {
