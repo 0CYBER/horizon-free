@@ -56,6 +56,7 @@ impl ExternalPipeline for NativePack {
         if let Some(lights) = &mut self.frame.ray_lights {
             lights.clear();
         }
+        self.frame.block_light.clear();
         if let Some(grid) = &mut self.frame.block_grid {
             grid.clear();
         }
