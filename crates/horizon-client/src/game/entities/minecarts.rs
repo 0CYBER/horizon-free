@@ -1768,6 +1768,7 @@ impl Game<'_> {
         };
         // By id: an exploding cart can destroy or prime others mid-loop.
         let ids: Vec<u32> = self.carts.iter().map(|c| c.id).collect();
+        let mut deferred_ids = Vec::new();
         let mut index = CartIndex {
             pass: true,
             ..Default::default()
@@ -1777,11 +1778,33 @@ impl Game<'_> {
             let Some(mut i) = cart_at(&self.carts, id, hint) else {
                 continue;
             };
-            if self.advance_items_before_vehicle(
-                super::ordered_tick::Batch::Tridents,
-                id,
-                self.carts[i].join,
-            )? {
+            let join = self.carts[i].join;
+            let p = self.carts[i].position;
+            let (bx, bz) = (
+                horizon_core::jmath::floor_i32(p.x),
+                horizon_core::jmath::floor_i32(p.z),
+            );
+            if Some(id) != self.riding
+                && !ridden.contains(&id)
+                && !self.vehicle_rides(id)
+                && ticking(bx, bz)
+                && self.blocked_by_later(super::ordered_tick::Batch::Tridents, join)
+                && self.ordered_pending_before(join)
+                && self.seated_passengers(id).is_empty()
+                && self.ordered_live_passengers(id).is_empty()
+                && !self
+                    .creatures
+                    .projectiles
+                    .min_join()
+                    .is_some_and(|other| other < join)
+                && self.ordered.general_min() >= join
+                && self.ordered.late_stand_cut() >= join
+            {
+                self.defer_cart(join, id);
+                deferred_ids.push(id);
+                continue;
+            }
+            if self.advance_items_before_vehicle(super::ordered_tick::Batch::Tridents, id, join)? {
                 index.forget_carts();
                 let Some(slot) = cart_at(&self.carts, id, i) else {
                     continue;
@@ -1824,8 +1847,22 @@ impl Game<'_> {
         }
         horizon_threads::work::clear_work();
         // On the server for every cart, the ridden ones too.
+        let regular: Vec<u32> = ids
+            .into_iter()
+            .filter(|id| !deferred_ids.contains(id))
+            .collect();
+        self.cart_after_ticks(&regular, &round, &ticking);
+        Ok(())
+    }
+
+    fn cart_after_ticks(
+        &mut self,
+        ids: &[u32],
+        round: &super::native_ticks::TickRound,
+        ticking: &impl Fn(i32, i32) -> bool,
+    ) {
         let mut hint = 0;
-        for id in ids {
+        for &id in ids {
             if round.canceled(id) {
                 continue;
             }
@@ -1848,6 +1885,109 @@ impl Game<'_> {
                 }
             }
         }
+    }
+
+    /// Tick the unridden carts that joined after an earlier entity of a later
+    /// batch: that entity has now ticked, and the ordered entities before the
+    /// cart's turn tick ahead of it, in join order.
+    pub(super) fn tick_deferred_carts(&mut self) -> horizon_client::Result<()> {
+        if self.ordered.deferred_carts.is_empty() {
+            return Ok(());
+        }
+        let mut deferred = std::mem::take(&mut self.ordered.deferred_carts);
+        deferred.sort_unstable();
+        self.native_cart_sizes();
+        self.vehicles_ticking(true);
+        let result = self.tick_deferred_carts_now(&deferred);
+        self.vehicles_ticking(false);
+        horizon_threads::work::clear_work();
+        result
+    }
+
+    fn tick_deferred_carts_now(
+        &mut self,
+        deferred: &[(horizon_client::join_seq::JoinSeq, u32)],
+    ) -> horizon_client::Result<()> {
+        let ticking = self.entity_ticking_area();
+        let mut round = self.native_tick_round();
+        let mut index = CartIndex {
+            pass: true,
+            ..Default::default()
+        };
+        for &(join, id) in deferred {
+            let Some(i) = self.carts.locate(join) else {
+                continue;
+            };
+            if self.carts[i].id != id {
+                continue;
+            }
+            let p = self.carts[i].position;
+            let (bx, bz) = (
+                horizon_core::jmath::floor_i32(p.x),
+                horizon_core::jmath::floor_i32(p.z),
+            );
+            if !ticking(bx, bz) {
+                continue;
+            }
+            let cut = join.min(self.ordered.general_min());
+            if cut != horizon_client::join_seq::JoinSeq::MAX {
+                self.run_ordered_ticks(cut, false)?;
+                index.forget_carts();
+            }
+            let Some(i) = self.carts.locate(join) else {
+                continue;
+            };
+            if self.carts[i].id != id {
+                continue;
+            }
+            let p = self.carts[i].position;
+            let (bx, bz) = (
+                horizon_core::jmath::floor_i32(p.x),
+                horizon_core::jmath::floor_i32(p.z),
+            );
+            if !ticking(bx, bz) {
+                continue;
+            }
+            self.rest_riding_cart(i);
+            let kind = self.carts[i].kind.id();
+            horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
+            horizon_threads::work::set_entity(horizon_threads::work::entity_id(kind));
+            if !self.native_tick_pre_one(&mut round, id, kind) {
+                continue;
+            }
+            let Some(i) = self.cart_in_world(id, i, &round, kind) else {
+                continue;
+            };
+            let before: Vec<u32> = self
+                .mobs
+                .iter()
+                .filter(|m| m.extra.mount == Some(id) && !m.removed)
+                .map(|m| m.id)
+                .collect();
+            let (due, section_step) =
+                self.with_entity_held_out(id, |game| section_steps::tick(game, id, i, &mut index));
+            section_steps::tell(self, id, section_step);
+            let newly: Vec<usize> = self
+                .mobs
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| !m.removed && m.extra.mount == Some(id) && !before.contains(&m.id))
+                .map(|(i, _)| i)
+                .collect();
+            if !newly.is_empty() {
+                let mut riding = super::passengers::Riders::default();
+                riding.insert(id, newly);
+                self.seat_cart_mobs(&riding);
+            }
+            if due {
+                self.perform_cart_command(id);
+                index.forget_carts();
+            }
+            self.native_tick_post_one(&round, id, kind);
+        }
+        horizon_threads::work::clear_work();
+        let ids: Vec<u32> = deferred.iter().map(|&(_, id)| id).collect();
+        self.cart_after_ticks(&ids, &round, &ticking);
         Ok(())
     }
     /// `LavaFluid.entityInside` and cauldrons can each queue a hurt per

@@ -48,6 +48,9 @@ pub(super) struct OrderedTicks {
     /// The falling blocks (id, join) that ended a tick still falling with a part listening to
     /// `falling_tick`, delivered after the pass.
     pub(super) falling_ticked: Vec<(u32, JoinSeq)>,
+    /// Unridden minecarts that joined after an entity of a later batch. They
+    /// tick after that batch, with the ordered entities before their turn.
+    pub(super) deferred_carts: Vec<(JoinSeq, u32)>,
 }
 
 /// Changes to one level's `EntityTickList` after the entities join.
@@ -278,7 +281,41 @@ impl Game<'_> {
             pending_buf,
             restarts: std::mem::take(&mut self.ordered.restarts),
             falling_ticked,
+            deferred_carts: Vec::new(),
         };
+    }
+
+    /// A later batch holds an entity that joined before `join`, so this
+    /// vehicle must wait until that batch has ticked.
+    pub(super) fn blocked_by_later(&self, next: Batch, join: JoinSeq) -> bool {
+        self.ordered.born != JoinSeq::UNJOINED && self.ordered.suffix_min[next as usize] < join
+    }
+
+    /// Whether an ordered entity joined before `join` and has not ticked yet.
+    pub(super) fn ordered_pending_before(&self, join: JoinSeq) -> bool {
+        let ordered = &self.ordered;
+        if ordered.items.due_before(join) {
+            return true;
+        }
+        let done = ordered.done;
+        let due = |entity_join: JoinSeq| {
+            let key = ordered.tick_key(entity_join);
+            key < join && key < ordered.born && done.is_none_or(|d| key > d)
+        };
+        (self.orbs.min_join().is_some_and(|j| j < join) && self.orbs.iter().any(|o| due(o.join)))
+            || (self.tnts.min_join().is_some_and(|j| j < join)
+                && self.tnts.iter().any(|t| due(t.join)))
+            || (self.falling.min_join().is_some_and(|j| j < join)
+                && self.falling.iter().any(|f| due(f.join)))
+            || (self.others.min_join().is_some_and(|j| j < join)
+                && self
+                    .others
+                    .iter()
+                    .any(|o| is_unsimulated_other(o) && due(o.join)))
+    }
+
+    pub(super) fn defer_cart(&mut self, join: JoinSeq, id: u32) {
+        self.ordered.deferred_carts.push((join, id));
     }
 
     /// Tick the ordered entities that joined before `cut` and have not yet
@@ -793,25 +830,56 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_hopper_cart_gets_only_the_expiring_item_that_joined_after_it() {
-        check_hopper_order(false, false);
+        check_hopper_order(false, false, false, false, false);
     }
 
     #[test]
     #[ignore = "daily"]
     fn a_hopper_waits_for_an_item_that_joined_between_carts() {
-        check_hopper_order(false, true);
+        check_hopper_order(false, true, false, false, false);
     }
 
     #[test]
     #[ignore = "daily"]
     fn a_hopper_cart_can_take_an_item_before_its_gateway_turn() {
-        check_hopper_order(true, false);
+        check_hopper_order(true, false, false, false, false);
     }
 
-    fn check_hopper_order(gateway: bool, earlier_cart: bool) {
+    #[test]
+    #[ignore = "daily"]
+    fn an_earlier_mob_does_not_hold_an_expiring_item_behind_a_hopper() {
+        check_hopper_order(false, false, true, false, false);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_earlier_mob_and_cart_keep_hopper_item_order() {
+        check_hopper_order(false, true, true, false, false);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_earlier_mob_does_not_hold_the_later_expiring_item_behind_a_hopper() {
+        check_hopper_order(false, false, true, true, false);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_earlier_mob_leaves_a_later_item_for_its_hopper_before_a_projectile() {
+        check_hopper_order(false, false, true, false, true);
+    }
+
+    fn check_hopper_order(
+        gateway: bool,
+        earlier_cart: bool,
+        earlier_mob: bool,
+        reverse_items: bool,
+        later_projectile: bool,
+    ) {
         use super::super::minecarts::{CartKind, Minecart};
         use horizon_client::entities::ItemEntity;
         use horizon_client::items::ItemStack;
+        use horizon_client::mobs::Mob;
         use horizon_core::geometry::Vec3;
 
         super::super::native_entity_refs::tests::with_game(|game| {
@@ -849,6 +917,16 @@ mod tests {
                 item.no_gravity = true;
                 item
             };
+            let mut pig_id = None;
+            if earlier_mob {
+                game.next_entity += 1;
+                let kind = game.res.mob_types()["minecraft:pig"].clone();
+                let mut pig = Mob::new(game.next_entity, kind, Vec3::new(12.5, 64.0, 8.5), 0.0);
+                pig.no_gravity = true;
+                pig.no_ai = true;
+                pig_id = Some(pig.id);
+                game.mobs.push(pig);
+            }
             if earlier_cart {
                 // A cart elsewhere in this chunk ticks before the apple, but
                 // the hopper must still wait for the apple to expire.
@@ -859,9 +937,14 @@ mod tests {
                     Vec3::new(2.5, 64.0625, 8.5),
                 ));
             }
+            let (first_item, second_item) = if reverse_items {
+                ("minecraft:diamond", "minecraft:apple")
+            } else {
+                ("minecraft:apple", "minecraft:diamond")
+            };
             game.next_entity += 3;
             game.dropped
-                .push(item_at_cart(game.next_entity - 2, "minecraft:apple"));
+                .push(item_at_cart(game.next_entity - 2, first_item));
             let mut cart = Minecart::new(
                 game.next_entity - 1,
                 CartKind::Hopper,
@@ -870,7 +953,22 @@ mod tests {
             cart.enabled = true;
             game.carts.push(cart);
             game.dropped
-                .push(item_at_cart(game.next_entity, "minecraft:diamond"));
+                .push(item_at_cart(game.next_entity, second_item));
+            if later_projectile {
+                use horizon_client::projectiles::{Projectile, ProjectileKind};
+                game.next_entity += 1;
+                let mut arrow = Projectile::new(
+                    ProjectileKind::Arrow {
+                        base_damage: 2.0,
+                        critical: false,
+                        effect: None,
+                    },
+                    Vec3::new(4.0, 70.0, 4.0),
+                    None,
+                );
+                arrow.id = game.next_entity;
+                game.creatures.projectiles.push(arrow);
+            }
 
             if gateway {
                 use horizon_client::containers::{BlockEntity, EndGateway};
@@ -904,6 +1002,10 @@ mod tests {
 
             game.tick_world(true).unwrap();
 
+            if let Some(id) = pig_id {
+                let pig = game.mobs.iter().find(|m| m.id == id).unwrap();
+                assert_eq!(pig.age, 1);
+            }
             let cargo: Vec<_> = game
                 .carts
                 .iter()
@@ -914,7 +1016,12 @@ mod tests {
                 .flatten()
                 .map(|stack| (&*stack.item, stack.count))
                 .collect();
-            assert_eq!(cargo, [("minecraft:diamond", 1)]);
+            let expected = if reverse_items {
+                "minecraft:apple"
+            } else {
+                "minecraft:diamond"
+            };
+            assert_eq!(cargo, [(expected, 1)]);
             if gateway {
                 assert_eq!(game.dropped.len(), 1);
                 assert_eq!(&*game.dropped[0].stack.item, "minecraft:apple");
