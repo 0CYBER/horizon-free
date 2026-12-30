@@ -30,7 +30,7 @@ import urllib.parse
 
 # Kind: (the word ticked in the template, the label, its description).
 KINDS = [
-    ("parity", "parity", "Kind: matches vanilla 26.3 behaviour"),
+    ("parity", "parity", "Kind: matches vanilla 26.4.1 behaviour"),
     ("bug", "bug", "Something isn't working"),
     ("perf", "perf", "Kind: faster, or less memory"),
     ("feature", "feature", "A new feature: listed under New in the release notes (Kira pings for it)"),

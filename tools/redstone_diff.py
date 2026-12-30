@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Redstone machines through the real tick loop in vanilla 26.3 and in Horizon, one tick at a time.
+"""Redstone machines through the real tick loop in the pinned vanilla client and in Horizon, one tick at a time.
 
   redstone_diff.py [--machines N] [--seed S] [--ticks T] [--only NAME...] [--keep DIR]
   redstone_diff.py --build FILE [--floor BLOCK] [--ticks T] [--keep DIR]
@@ -384,14 +384,14 @@ def snbt_of(node):
 
 
 def data_version():
-    """The world version of the pinned game (26.3), from horizon-core."""
+    """The world version of the pinned game, from horizon-core."""
     text = (ROOT / 'crates' / 'horizon-core' / 'src' / 'version.rs').read_text()
     return int(re.search(r'pub const DATA_VERSION: i32 = (\d+);', text).group(1))
 
 
 def check_version(path, version):
     if version != data_version():
-        print(f'build: {path.name} was saved at DataVersion {version}, not {data_version()} (26.3): blocks renamed '
+        print(f'build: {path.name} was saved at DataVersion {version}, not {data_version()} (the pinned game): blocks renamed '
               'since then will not place, and the run stops if one does not', file=sys.stderr)
 
 

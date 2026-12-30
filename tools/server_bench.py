@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Server benchmark: the same bots on Horizon's server and on vanilla 26.3's (docs/server.md, section 9).
+"""Server benchmark: the same bots on Horizon's server and on the pinned vanilla version (docs/server.md, section 9).
 
 Every run starts a fresh server from the same server.properties (seed, view and simulation distance 10,
 offline, creative so the bots can fly), waits for `Done`, lets `horizon-bots` join one a second, warms up,

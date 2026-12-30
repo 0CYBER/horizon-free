@@ -3,7 +3,7 @@
 in its brightest state, alone in dark tunnels, to judge and tune how light sources shine
 in HDR output (#1441).
 
-  hdr_gallery.py --world SAVES/MyWorld [--resources .local/horizon-client/26.3]
+  hdr_gallery.py --world SAVES/MyWorld [--resources .local/horizon-client/26.4.1]
 
 Then, in the world (creative, on a flat open spot, high up is easiest):
 

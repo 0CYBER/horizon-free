@@ -417,7 +417,7 @@ holder or an org owner removes GitHub access when the Team role ends.
 | **Server and SMP** | Dedicated server, hosting, the anticheat, multiplayer, and the official SMP | Labels `server`, `multiplayer`; `horizon-server*`, `horizon-anticheat`, `lan/`, `dedicated*`; horizon-rust/horizon-server | #server (plus #join-server, #survival-chat, #server-chat) |
 | **Translations** | The game's and the launcher's languages | Label `translations`; `launcher/lang/`, `crates/horizon-client/assets/horizon/lang/` | #translations and the language channels (Translations & languages) |
 | **Website** | playhorizon.dev | horizon-rust/horizon-site; label `website`. The site's design stays as it is unless the council decides otherwise | #website |
-| **Vanilla accuracy** | Parity with vanilla 26.3: harnesses, oracles, the port ledger | Labels `parity`, `parity-regression`, `full-parity`; `tools/test_*_parity.py`, the Java oracles | #vanilla-accuracy |
+| **Vanilla accuracy** | Parity with vanilla 26.4.1: harnesses, oracles, the port ledger | Labels `parity`, `parity-regression`, `full-parity`; `tools/test_*_parity.py`, the Java oracles | #vanilla-accuracy |
 
 A pull request can belong to two groups. Both leads can comment, and the Team merges as usual. If the leads disagree,
 the council decides.

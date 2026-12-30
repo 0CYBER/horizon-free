@@ -3,7 +3,7 @@
 
 Runs an isolated integrated-server client. Samples quarter-pixel positions
 between Creative grid slots, grid rows, and hotbar slots, plus Survival and
-outside-slot controls. Requires prepared 26.3 resources, built binaries and Pillow.
+outside-slot controls. Requires prepared 26.4.1 resources, built binaries and Pillow.
 """
 import argparse
 import json

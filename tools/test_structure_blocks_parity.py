@@ -6,13 +6,13 @@ start of a mod world, its blocks (`blocks`, the start's box) and every position 
 `diff_margin` where the mod world differs from the no-mod world of the same seed (`changed_vs_vanilla`).
 
 Horizon side: the chunk_dump probe generates the chunks around each start in full (terrain, structures,
-features) twice: from the 26.3 resources (the no-mod world) and from those resources with the mods carried
+features) twice: from the pinned resources (the no-mod world) and from those resources with the mods carried
 by `horizon-port-pack carry` (the mod world), as test_structure_layout_parity.py builds them. In the mod
 world each start whose pieces are all jigsaw pieces is the oracle's own (HORIZON_SAVED_STARTS): the blocks
 are checked whatever the layout (Lithostitched lays out jigsaws its own way, spec-lithostitched OPEN-L5), and
 test_structure_layout_parity.py checks layouts apart.
 
-The oracle's game is 1.21.1 and Horizon's 26.3, so the worlds also differ where the versions do. A position
+The oracle's game is 1.21.1 and Horizon uses the pinned game, so the worlds also differ where the versions do. A position
 is compared only where the two no-mod worlds agree (the oracle's no-mod block is known inside the start's
 box and at the changed positions); elsewhere in the grown box, where the oracle saw no change, Horizon's mod
 world must equal its no-mod world. Overlapping structures need no special case: both worlds have them.
@@ -89,7 +89,7 @@ def chunk_rect(box):
 
 
 def saved_element(element):
-    """A saved pool element as the game reads it: 1.21.1's `{"Name", "Properties"}` states are 26.3's
+    """A saved pool element as the game reads it: 1.21.1's `{"Name", "Properties"}` states are the pinned game's
     `{"id", "properties"}` (Lithostitched's wrapped elements are read as saved, spec-lithostitched §7.3)."""
     if isinstance(element, dict):
         if 'Name' in element and set(element) <= {'Name', 'Properties'}:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render regression: bundle component tooltips in anvil and brewing screens.
 
-Requires prepared 26.3 resources, a built horizon-client/horizon-ctl and Pillow.
+Requires prepared 26.4.1 resources, a built horizon-client/horizon-ctl and Pillow.
 Runs an isolated offscreen game; never opens existing player data. A name-only
 bundle tooltip is narrower than the component's 96 GUI-pixel minimum, so its
 purple frame cannot pass the image assertion. Screenshots are kept as evidence.

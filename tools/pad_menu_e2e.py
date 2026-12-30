@@ -92,7 +92,7 @@ Cases:
 - trigger_lost_pad: the pad going away with LT held over the crafting book changes no category.
 - drag_lost_pad: the pad going away with A or X held over a drag deals out none of the stack.
 Needs built fast binaries (`cargo build --profile fast -p horizon-game -p horizon-ctl --bins`)
-and prepared resources in .local/horizon-client/26.3. Exit status 0 when every case passes.
+and prepared resources in .local/horizon-client/26.4.1. Exit status 0 when every case passes.
 - radial_commit: holding the opener shows the overlay and pauses nothing; the stick selects; releasing runs the action once.
 - radial_no_selection: a release with nothing selected, after retention ran out, or on an empty slot runs nothing.
 - radial_retention: a stick let go just before the release still commits.
@@ -1985,7 +1985,7 @@ def seed_pack_options(game_home):
     entries = pack / 'assets' / 'demo' / 'polytone' / 'config_entries'
     entries.mkdir(parents=True)
     (pack / 'assets' / 'demo' / 'lang').mkdir()
-    # Compatible with 26.3's resource pack format (97.1), so the card isn't marked incompatible.
+    # Use a broad range that includes the pinned resource pack format, so the card isn't marked incompatible.
     (pack / 'pack.mcmeta').write_text(json.dumps({'pack': {'description': 'Pack options', 'min_format': 97,
                                                            'max_format': 999}}))
     for name, entry in PACK_ENTRIES.items():

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare entity model geometry and setupAnim poses with the vanilla 26.3 client.
+"""Compare entity model geometry and setupAnim poses with the pinned vanilla client.
 
 The Java oracle bakes each vanilla model layer, builds the model's own render
 state class with the generated walk/age/head/attack inputs (plus per-species
@@ -107,7 +107,7 @@ def renderer_pairs(client):
                        if name.startswith('net/minecraft/client/renderer/') and name.endswith('.class'))
     pairs = baked_layers(subprocess.run(['javap', '-c', '-p', '-cp', str(client), *names], check=True,
                                         capture_output=True, text=True).stdout)
-    if len(pairs) < 150:  # 185 in 26.3
+    if len(pairs) < 150:  # expected renderer count in the pinned client
         sys.exit(f'only {len(pairs)} models found in the renderers: javap prints them in another form now')
     return pairs
 

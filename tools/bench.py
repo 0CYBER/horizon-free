@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Server load bench: the same horizon-bots load on Horizon, vanilla 26.3 or Pumpkin.
+"""Server load bench: the same horizon-bots load on Horizon, the pinned vanilla version or Pumpkin.
 
     python3 tools/bench.py --server horizon --exe target/release/horizon-server --bots 50
     python3 tools/bench.py --server vanilla --jar ~/mc/server.jar --bots 50 --pre-generated ~/worlds/seed12345

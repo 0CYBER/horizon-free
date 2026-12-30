@@ -98,7 +98,7 @@ def main():
     scope = ('DistancePredicate.matches (f32 diffs, f32 sums of squares against squared bounds, every axis and '
              'the horizontal/absolute bounds, at float-rounding boundaries) and InputPredicate.matches (every '
              'field true and false, sneak asking shift, absent fields unconstrained; held inputs as booleans and '
-             'as the Input.STREAM_CODEC flag byte) of the pinned 26.3 game against advancements::distance and '
+             'as the Input.STREAM_CODEC flag byte) of the pinned game against advancements::distance and '
              'the player-input arm of advancements::entity. Trigger dispatch is not exercised.')
     harness.differential(
         'rust-advancement-predicate-parity', 'VanillaAdvancementPredicateOracle',

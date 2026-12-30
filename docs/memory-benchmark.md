@@ -88,7 +88,7 @@ requested bytes, `RSS` = resident set (peak sampled or `ru_maxrss`),
 | `nbt_write_bench` | `horizon-protocol` example | **yes** | **yes, `allocs_per_op` + `bytes_per_op`** (counting allocator, separate pass) | external only | – | One JSON sample per process; packet-body writes only. |
 | `deco_order_bench` | `horizon-world` example | few calls per run, by design | – | – | – | Explicitly shaped for callgrind (Ir per call). |
 | `tools/bench.py` | server load (bots) | TPS/MSPT | – | **mean/max MB, 1 Hz `ps` tree** | – | Whole-server; horizon/vanilla/pumpkin. |
-| `tools/server_bench.py` | server vs vanilla 26.3 | MSPT p50/p95/p99 | engine `memory` report + anon/peak RSS | **yes, peak + steady + post-linger give-back** | chunks/s fairness check | The server-level memory story; `--linger` measures what is *returned*. |
+| `tools/server_bench.py` | server vs vanilla 26.4.1 | MSPT p50/p95/p99 | engine `memory` report + anon/peak RSS | **yes, peak + steady + post-linger give-back** | chunks/s fairness check | The server-level memory story; `--linger` measures what is *returned*. |
 | `tools/perf_bench.py` (+ `docs/benchmark.md`) | client vs vanilla | frame times, start/world-open | GPU allocator total | **peak + steady (4 Hz external sample)** | same world/path/settings | The published player-facing numbers; GPU/shared-machine caveats in benchmark.md. |
 | `tools/far_bench.py`, `antidupe_survival_bench.py`, `entity_occlusion_bench.py`, `bench_sprite_mips.py`, `graphics_bench.py`, `pacing_bench.py` | misc drivers | yes | – | RSS retained in reports (antidupe) | – | Interleaved where noted (`far_bench`); none is a deterministic `--example` A/B. |
 
