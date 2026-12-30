@@ -17,6 +17,87 @@ fn insert_transfer_chunk(game: &mut Game<'_>) {
         .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
 }
 
+#[test]
+#[ignore = "daily"]
+fn sparse_mass_uses_the_live_blocks_and_assembly_axes() {
+    use mod_api::{CarrierMass, CarrierSelection};
+    with_game(|game| {
+        insert_transfer_chunk(game);
+        let level = game.level("minecraft:overworld").unwrap();
+        let stone = game.block_key("minecraft:stone").unwrap();
+        let gold = game.block_key("minecraft:gold_block").unwrap();
+        let state = |id| game.pack.assets.registry.default_state(id).unwrap();
+        let a = state("minecraft:stone");
+        let b = state("minecraft:gold_block");
+        game.world.set(2, 67, 4, a).unwrap();
+        game.world.set(6, 65, 7, b).unwrap();
+        let selection = CarrierSelection::new(
+            vec![[6, 65, 7], [2, 67, 4]],
+            vec![(gold, 9.0), (stone, 3.0)],
+        )
+        .unwrap();
+        // Two cubes 4, -2, 3 apart have reduced mass 9/4. Their intrinsic
+        // moments sum to 2 about each axis. The corner itself is a gap.
+        assert_eq!(
+            game.level_carrier_mass(level, &selection),
+            Ok(CarrierMass::new(
+                [2, 65, 4],
+                12.0,
+                [3.5, 1.0, 2.75],
+                [
+                    [31.25, 18.0, -27.0],
+                    [18.0, 58.25, 13.5],
+                    [-27.0, 13.5, 47.0]
+                ],
+            )),
+        );
+        assert_eq!(game.world.block(2, 67, 4), a);
+        assert_eq!(game.world.block(6, 65, 7), b);
+        game.world.set(6, 65, 7, a).unwrap();
+        let changed = game.level_carrier_mass(level, &selection).unwrap();
+        assert_eq!(changed.mass, 6.0);
+        assert_eq!(changed.center, [2.5, 1.5, 2.0]);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mass_preview_refuses_incomplete_selections_without_loading() {
+    use mod_api::{CarrierMassError as Error, CarrierSelection};
+    with_game(|game| {
+        insert_transfer_chunk(game);
+        let level = game.level("minecraft:overworld").unwrap();
+        let stone = game.block_key("minecraft:stone").unwrap();
+        let state = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        game.world.set(2, 65, 2, state).unwrap();
+        for (cells, error) in [
+            (vec![[2, 65, 2]], Error::MissingMass(stone)),
+            (vec![[2, 66, 2]], Error::Air([2, 66, 2])),
+            (vec![[-1, 65, 2]], Error::NotLoaded([-1, 65, 2])),
+            (
+                vec![[1, i32::MAX, 1]],
+                Error::OutsideWorld([1, i32::MAX, 1]),
+            ),
+        ] {
+            let selection = CarrierSelection::new(cells, vec![]).unwrap();
+            assert_eq!(game.level_carrier_mass(level, &selection), Err(error));
+        }
+        let wide =
+            CarrierSelection::new(vec![[2, 65, 2], [130, 65, 2]], vec![(stone, 1.0)]).unwrap();
+        assert_eq!(
+            game.level_carrier_mass(level, &wide),
+            Err(Error::LocalRange)
+        );
+        assert!(!game.world.loaded(-1, 2));
+        assert!(!game.world.loaded(130, 2));
+    });
+}
+
 fn prepare_saved_transfer(game: &mut Game<'_>, root: &std::path::Path) {
     set_transfer_root(game, root);
     game.save = Arc::new(horizon_client::save::SaveDir::new(

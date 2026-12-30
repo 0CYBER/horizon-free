@@ -234,6 +234,20 @@ impl Wire for crate::ItemResource {
         Ok(Self::of(&input.take()?))
     }
 }
+impl Wire for crate::CarrierSelection {
+    layout_fields!("positions" => Vec<[i32; 3]>, "masses" => Vec<(BlockKey, f32)>);
+    const LAYOUT_SEED: u64 = crate::wire::layout_seed(stringify!(crate::CarrierSelection));
+    const MIN: usize = 8;
+    fn put(&self, out: &mut Writer) {
+        out.put(&self.positions);
+        out.put(&self.masses);
+    }
+    fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
+        let positions = input.list_with(Self::MAX_CELLS, Wire::take)?;
+        let masses = input.list_with(Self::MAX_CELLS, Wire::take)?;
+        Self::new(positions, masses).map_err(|_| WireError::Invalid("invalid carrier selection"))
+    }
+}
 impl Wire for crate::StoragePage {
     layout_fields!("entries" => Vec<(crate::ItemResource, u64)>, "limit" => u64);
     const LAYOUT_SEED: u64 = crate::wire::layout_seed(stringify!(crate::StoragePage));

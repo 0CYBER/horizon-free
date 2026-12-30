@@ -28,6 +28,22 @@ use horizon_world::carrier::model::{Carrier, Cell, Invalid, LocalPos, MAX_CELLS}
 use horizon_world::level::LevelAccess;
 use horizon_world::level::data::state_flags::REPLACEABLE;
 
+#[path = "carrier_transfers/mass.rs"]
+mod mass;
+
+/// Assembly and the mod's preview share the same local axes, even when
+/// the minimum corner is a gap between the selected cells.
+fn pivot_of(cells: impl Iterator<Item = [i32; 3]>) -> [i32; 3] {
+    cells.fold([i32::MAX; 3], |min, pos| {
+        std::array::from_fn(|i| min[i].min(pos[i]))
+    })
+}
+
+fn local_offset(pos: [i32; 3], pivot: [i32; 3]) -> Option<[i8; 3]> {
+    let axis = |i: usize| i8::try_from(pos[i].checked_sub(pivot[i])?).ok();
+    Some([axis(0)?, axis(1)?, axis(2)?])
+}
+
 /// Why a transfer refused. Refusals leave no partial transfer.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug)]
@@ -310,30 +326,9 @@ impl Game<'_> {
         // the i8 range before it narrows. The sparse layout survives
         // (gaps stay gaps), and any selection whose span exceeds the
         // local range refuses before a block is lifted.
-        let pivot = [
-            cells.iter().map(|p| p.x).min().unwrap_or(0),
-            cells.iter().map(|p| p.y).min().unwrap_or(0),
-            cells.iter().map(|p| p.z).min().unwrap_or(0),
-        ];
+        let pivot = pivot_of(operation_cells.iter().map(|cell| cell.world));
         for cell in &mut operation_cells {
-            let local = [
-                cell.world[0]
-                    .checked_sub(pivot[0])
-                    .ok_or(TransferError::LocalRange)?,
-                cell.world[1]
-                    .checked_sub(pivot[1])
-                    .ok_or(TransferError::LocalRange)?,
-                cell.world[2]
-                    .checked_sub(pivot[2])
-                    .ok_or(TransferError::LocalRange)?,
-            ];
-            if local
-                .iter()
-                .any(|v| !(i32::from(i8::MIN)..=i32::from(i8::MAX)).contains(v))
-            {
-                return Err(TransferError::LocalRange);
-            }
-            cell.local = [local[0] as i8, local[1] as i8, local[2] as i8];
+            cell.local = local_offset(cell.world, pivot).ok_or(TransferError::LocalRange)?;
         }
         let carrier_cells = operation_cells
             .iter()

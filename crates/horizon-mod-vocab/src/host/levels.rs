@@ -23,6 +23,23 @@ pub trait LevelsHost {
 #[horizon_mod_api_macros::host_area]
 pub trait LevelsBackend {
     /// Side: server.
+    /// Preview a moving structure's mass, local center and inertia from its
+    /// selected cells in one read of an active or parked level. Loads no
+    /// chunks, reserves nothing and leaves the world unchanged. This does
+    /// not check whether the blocks can later be assembled.
+    ///
+    /// Select at most 4,096 non-air cells in at most 64 chunks. Each axis
+    /// spans at most 127 blocks from the minimum corner. Only the selected
+    /// cells count. Each is a uniform unit cube with the supplied mass of
+    /// its block type, including a fluid block if selected. Properties,
+    /// waterlogging and inventory contents add no separate mass.
+    #[access(WorldOnly)]
+    fn level_carrier_mass(
+        &self,
+        level: LevelRef,
+        selection: &CarrierSelection,
+    ) -> Result<CarrierMass, CarrierMassError>;
+    /// Side: server.
     /// Whether a resident entity or player intersects the box from `origin` (inclusive)
     /// to `origin + size` (exclusive) in this level, in place or parked. Includes spectators.
     /// Call from `server_tick` or a global `scheduled_task`. Loads nothing. An incomplete view

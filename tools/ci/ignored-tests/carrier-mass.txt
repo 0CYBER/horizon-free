@@ -1,0 +1,2 @@
+horizon-client game::carrier_transfers::tests::mass_preview_refuses_incomplete_selections_without_loading lib daily resources
+horizon-client game::carrier_transfers::tests::sparse_mass_uses_the_live_blocks_and_assembly_axes lib daily resources

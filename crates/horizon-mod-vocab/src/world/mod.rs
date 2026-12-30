@@ -11,6 +11,7 @@ pub(crate) mod biome_key;
 pub(crate) mod biome_modifier;
 pub(crate) mod biome_region;
 pub(crate) mod biome_source;
+pub(crate) mod carrier_mass;
 pub(crate) mod chunk_generator;
 pub(crate) mod chunk_refusal;
 pub(crate) mod clip;
