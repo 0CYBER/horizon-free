@@ -107,26 +107,31 @@ impl Game<'_> {
         // `ServerLevel.EntityCallbacks` tracks it and an attribute write
         // (`/attribute`, a mod) untracks it again. Only this level's mobs
         // are in play here; other levels' are not loaded.
+        const RANGE: &str = "minecraft:waypoint_transmit_range";
         let level = self.dim.id();
-        for m in self.mobs.iter().filter(|m| !m.removed) {
-            // The common case first: no map built and a type default of 0
-            // cannot transmit, whatever wrote attributes would have built one.
-            let default = m
-                .kind
-                .attributes
-                .get("minecraft:waypoint_transmit_range")
-                .copied()
-                .unwrap_or(0.0);
-            if default <= 0.0
-                && m.extra.armor_attributes.is_none()
-                && m.extra.live.built().is_none()
-                && !m
-                    .extra
-                    .live
-                    .unbuilt_names("minecraft:waypoint_transmit_range")
+        // LiveAttributes revisions name a map state across all mobs. The
+        // slot is only a hint: a move or replacement costs at most a miss.
+        let silent = host.silent_mob_revisions.entry(self.dim).or_default();
+        silent.resize(self.mobs.len(), 0);
+        horizon_core::room::vec(silent, self.mobs.len());
+        for (m, silent_at) in self.mobs.iter().zip(silent) {
+            if m.removed {
+                continue;
+            }
+            if let Some(live) = m.extra.live.built() {
+                if *silent_at != 0
+                    && *silent_at == live.revision()
+                    && std::sync::Arc::ptr_eq(live.catalog(), &self.motion.attributes)
+                {
+                    continue;
+                }
+            } else if m.extra.armor_attributes.is_none()
+                && m.kind.attributes.get(RANGE).copied().unwrap_or(0.0) <= 0.0
+                && !m.extra.live.unbuilt_names(RANGE)
             {
                 continue;
             }
+            *silent_at = 0;
             if m.is_invisible()
                 || m.extra
                     .effects
@@ -138,6 +143,15 @@ impl Game<'_> {
             let transmit =
                 horizon_client::mobs::armor::waypoint_transmit_range(m, &self.motion.attributes);
             if transmit <= 0.0 {
+                // The read can build the map. Only remember a range it owns:
+                // neither the type nor the armor fallback has this revision.
+                if let Some(live) = m.extra.live.built()
+                    && live
+                        .value_of(RANGE, horizon_world::attribute_map::ValueKind::Base)
+                        .is_ok()
+                {
+                    *silent_at = live.revision();
+                }
                 continue;
             }
             let Some(uuid4) = self.persist.uuid_of(m.id) else {

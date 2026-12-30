@@ -601,6 +601,7 @@ impl Spares {
             host.hub.wake_epoch = 0;
             host.mob_state.clear();
             host.mob_players.clear();
+            host.silent_mob_revisions.clear();
             host.states = Default::default();
             host.states_next_entity = None;
             host.idle_states = Default::default();
@@ -8022,6 +8023,7 @@ pub(super) mod tests {
                     .or_default()
                     .insert(501, (1, false, None));
                 shell.mob_players.insert(501, 1);
+                shell.silent_mob_revisions.insert(spare.dim, vec![1]);
                 spare.lan = Some(shell);
 
                 spare.persist.uuids.insert(501, [1, 2, 3, 4]);
@@ -8057,6 +8059,7 @@ pub(super) mod tests {
                 );
                 assert!(reused_lan.mob_state.is_empty());
                 assert!(reused_lan.mob_players.is_empty());
+                assert!(reused_lan.silent_mob_revisions.is_empty());
                 assert!(reused.persist.uuids.is_empty());
                 assert!(reused.persist.raw.is_empty());
                 assert!(reused.persist.passenger_slots.is_empty());

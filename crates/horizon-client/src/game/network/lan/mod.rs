@@ -102,6 +102,8 @@ pub(super) struct LanHost {
     /// whose respawn replaces their waypoint.
     pub waypoints: std::collections::HashMap<String, lan::waypoints::Waypoints>,
     pub waypoint_dead: std::collections::HashSet<u128>,
+    /// Per level, live attribute revisions of mobs with no waypoint range.
+    pub silent_mob_revisions: HashMap<super::Dim, Vec<u64>>,
     /// The world border as the guests were last told of it (lan/border.rs).
     pub border_sent: Option<lan::border::Sent>,
     /// Guests' commands waiting for the hub to be back in `self.lan`, where
@@ -165,6 +167,7 @@ impl LanHost {
             owner: None,
             waypoints: Default::default(),
             waypoint_dead: Default::default(),
+            silent_mob_revisions: Default::default(),
             border_sent: None,
             commands: Vec::new(),
             deferred_commands: Vec::new(),
@@ -1687,6 +1690,7 @@ impl Game<'_> {
             owner: None,
             waypoints: Default::default(),
             waypoint_dead: Default::default(),
+            silent_mob_revisions: Default::default(),
             border_sent: None,
             commands: Vec::new(),
             deferred_commands: Vec::new(),
@@ -4913,6 +4917,7 @@ mod tests {
             owner: None,
             waypoints: Default::default(),
             waypoint_dead: Default::default(),
+            silent_mob_revisions: Default::default(),
             border_sent: None,
             commands: Default::default(),
             deferred_commands: Default::default(),
@@ -8041,6 +8046,7 @@ mod merchant_packet_tests {
                 owner: None,
                 waypoints: Default::default(),
                 waypoint_dead: Default::default(),
+                silent_mob_revisions: Default::default(),
                 border_sent: None,
                 commands: Default::default(),
                 deferred_commands: Default::default(),

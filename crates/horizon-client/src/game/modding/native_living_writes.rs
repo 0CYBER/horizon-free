@@ -920,6 +920,54 @@ mod tests {
             assert_eq!(sent.len(), 1, "{sent:?}");
             assert_eq!(sent[0].operation, waypoint_operation::UNTRACK);
             assert_eq!(sent[0].id, id);
+
+            // A live map that has been silent for several ticks starts
+            // transmitting on the write. Hiding it does not change the map.
+            use horizon_client::mobs::{Mob, StoredEffect};
+            let catalog = game.motion.attributes.clone();
+            let set_range = |m: &mut Mob, range| {
+                m.extra
+                    .live
+                    .edit(
+                        &catalog,
+                        &m.kind.id,
+                        "minecraft:waypoint_transmit_range",
+                        true,
+                        Vec::new,
+                        |a, o| a.set_base_value(range, o),
+                    )
+                    .unwrap();
+            };
+            let expect = |game: &mut crate::game::Game<'_>, operation| {
+                game.lan_update_waypoints();
+                let sent = tracked(&packets(&observer));
+                assert_eq!(sent.len(), 1, "{sent:?}");
+                assert_eq!(sent[0].operation, operation);
+                assert_eq!(sent[0].id, id);
+            };
+            set_range(&mut game.mobs[1], 0.0);
+            game.lan_update_waypoints();
+            game.lan_update_waypoints();
+            assert!(tracked(&packets(&observer)).is_empty());
+            set_range(&mut game.mobs[1], 100.0);
+            expect(game, waypoint_operation::TRACK);
+            game.mobs[1]
+                .extra
+                .effects
+                .push(StoredEffect::new("minecraft:invisibility", 20, 0));
+            expect(game, waypoint_operation::UNTRACK);
+            game.mobs[1].extra.effects.clear();
+            expect(game, waypoint_operation::TRACK);
+            set_range(&mut game.mobs[1], 0.0);
+            expect(game, waypoint_operation::UNTRACK);
+
+            // The same slot and entity id, but a different map.
+            let old = game.mobs.remove(1);
+            let mut replacement = Mob::new(old.id, old.kind, old.position, 0.0);
+            replacement.first_tick = false;
+            set_range(&mut replacement, 100.0);
+            game.mobs.push(replacement);
+            expect(game, waypoint_operation::TRACK);
         });
     }
 
