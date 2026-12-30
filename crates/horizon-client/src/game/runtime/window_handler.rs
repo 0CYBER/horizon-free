@@ -264,6 +264,14 @@ impl Game<'_> {
         event: WindowEvent,
         origin: input_trace::InputOrigin,
     ) {
+        // Both winit and `idle` can start a frame. Measure the handler once
+        // at their common entry, including resizes before the second frame.
+        let _startup = match (self.frames, &event) {
+            (0, WindowEvent::RedrawRequested) => startup::quiet_step("window.first_redraw"),
+            (1, WindowEvent::RedrawRequested) => startup::quiet_step("window.second_redraw"),
+            (0 | 1, WindowEvent::Resized(_)) => startup::quiet_step("window.resize"),
+            _ => None,
+        };
         let redraw = matches!(event, WindowEvent::RedrawRequested);
         if redraw && let Some(timing) = &mut self.profile.perf.redraw {
             timing.redraw(Instant::now(), origin == input_trace::InputOrigin::User);
@@ -591,6 +599,11 @@ impl Game<'_> {
     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
     /// save, world entry, the control socket, pads), then the next frame.
     pub(super) fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
+        let _startup = if self.frames < 2 {
+            startup::quiet_step("window.idle")
+        } else {
+            None
+        };
         // A pointer a mod's screen moved (`set_pointer`) moves before the next frame.
         self.apply_pointer_request(event_loop);
         // This frame's draw has not answered yet; pacing falls back to asking (see

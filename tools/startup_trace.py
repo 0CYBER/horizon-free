@@ -11,6 +11,15 @@ drawn, first frame in a world, the view filled).
     python3 tools/startup_trace.py --server 127.0.0.1:25565  # a server's join
     python3 tools/startup_trace.py --runs 3 --warm         # 3 later starts (caches built by a first one)
     python3 tools/startup_trace.py --runs 5 --stats       # named-step and RSS breakdown
+    python3 tools/startup_trace.py --linger 2 --floor 0 --keep start.json  # first two redraws
+
+For a title-screen hitch, inspect the handoff.* steps around renderer.world
+and title.shown. A queued world may build the renderer earlier. A skipped
+draw can repeat a label. Find the window.first_redraw that contains
+title.shown and compare its end with the next window.second_redraw start.
+window.idle and window.resize show time in those callbacks. Offscreen, idle
+drives redraws itself, so their durations overlap. A gap alone cannot tell
+what the OS or game did during it.
 
 Every run gets fresh scratch folders (HORIZON_HOME, launcher and XDG dirs, the
 working directory where saves go); `--warm` keeps one scratch for all runs and
