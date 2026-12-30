@@ -138,6 +138,23 @@ pub trait ClientViewClientHost {
     #[access(WorldOnly)]
     fn set_camera_type(&self, camera_type: CameraType);
     /// Side: client.
+    /// Where vanilla put this frame's camera from: the eyes and the third-person distance, for a
+    /// mod that places the camera again in `camera_pose` (an eased view). Both are vanilla's for
+    /// the player's own angle, before any mod's pose; the distance was clipped along that angle,
+    /// so a mod that turns the view far near a wall clips again itself. In `camera_pose` and the
+    /// hooks after it in a frame; earlier it is the last frame's. `None` with no world to view.
+    #[access(WorldOnly)]
+    fn camera_placement(&self) -> Option<CameraPlacement>;
+    /// Side: client.
+    /// Draw the first-person hand against the view this frame is drawn from. Vanilla turns the
+    /// hand by the player's own angle, so a mod's eased or turned view (`camera_pose`) swings it
+    /// off screen; with `true` it stays where vanilla shows it, keeping its sway. Ask in
+    /// `camera_pose` or `camera_roll`, every frame: each frame starts at `false`. Any mod asking
+    /// `true` or `false` replaces the answer. Drawing only: aim, hits and what the server hears
+    /// are the player's. The hand still doesn't take `camera_roll`'s roll.
+    #[access(WorldOnly)]
+    fn set_hand_follows_camera(&self, follows: bool);
+    /// Side: client.
     /// The applied client pause state, not whether a pause screen is open.
     #[access(ClientSetup)]
     fn is_paused(&self) -> bool;

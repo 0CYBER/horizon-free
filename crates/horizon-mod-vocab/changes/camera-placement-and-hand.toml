@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientViewClientHost::camera_placement", "method:prelude::ClientViewClientHost::set_hand_follows_camera", "type:CameraPlacement"]
+why = "A mod that eases the view in camera_pose can now keep the first-person hand with it (set_hand_follows_camera) and place a third-person camera from vanilla's eyes and pulled-back distance (camera_placement) (#31675)."
+migrate = "Additive. In camera_pose, call set_hand_follows_camera(true) each frame and read camera_placement(); without the calls nothing changes."

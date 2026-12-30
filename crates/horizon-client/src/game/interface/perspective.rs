@@ -452,6 +452,7 @@ impl Game<'_> {
             view.detached = detached;
         }
         self.view = view;
+        self.view_first_person = kind.is_first_person();
         Some((
             glam::DVec3::from_array(view.position),
             view.y_rot,

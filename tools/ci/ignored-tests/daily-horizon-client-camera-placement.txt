@@ -1,0 +1,3 @@
+# Both boot a client Game with prepared resources.
+horizon-client game::native_hooks::camera_pose::tests::a_hand_asked_to_follow_stays_put_under_a_turned_view lib daily resources
+horizon-client game::native_hooks::camera_pose::tests::camera_placement_gives_the_eyes_and_the_distance lib daily resources

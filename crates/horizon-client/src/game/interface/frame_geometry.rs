@@ -284,7 +284,7 @@ impl Game<'_> {
         let attacks = Hand::BOTH.map(|h| if drawn.attack_hand() == h { swing } else { 0.0 });
         let heights = self.heights.interpolated(a);
         // The hand sway: both hands turn by a tenth of the bobs' lag.
-        let to_world = self.sway.to_world(a, &self.view);
+        let to_world = self.hand_under_posed_view(self.sway.to_world(a, &self.view));
         let eye = self.eye_position().unwrap_or_default();
         let light = self.world.light(
             eye[0].floor() as i32,

@@ -80,6 +80,30 @@ world, its culling, the billboards facing the camera and `Camera.view` follow it
 first-person hand and the HUD stay level. It is a hook of its own rather than a field of
 `CameraPoseEvent` so that wasm mods built before it keep loading.
 
+## Easing the view
+
+A mod that eases or swaps the view in `camera_pose` has two more calls:
+
+- `camera_placement()` answers where vanilla put this frame's camera from: `eye`, the camera entity's eyes with the
+  eye height as eased as the view has it, and `distance`, how far a third-person view pulled back after the camera
+  distance and walls (0 in first person). Both are for the player's own angle. A mod that turns the view far near a
+  wall clips again itself.
+- `set_hand_follows_camera(true)` draws the first-person hand against the posed view, so it stays where vanilla shows
+  it, with its sway. Ask each frame; each starts at `false`. It changes the drawing alone.
+
+```rust,ignore
+fn camera_pose(&self, host: &dyn ClientHost, event: &mut CameraPoseEvent<'_>) {
+    let eased = self.ease(event.yaw, event.pitch);
+    (event.yaw, event.pitch) = eased;
+    host.set_hand_follows_camera(true);
+    if let Some(placement) = host.camera_placement()
+        && placement.distance > 0.0
+    {
+        *event.position = behind(placement.eye, eased, placement.distance);
+    }
+}
+```
+
 ## Hurt feedback
 
 Use `hurt_camera` to change vanilla's camera reaction itself. Multiply the event's `strength` to scale

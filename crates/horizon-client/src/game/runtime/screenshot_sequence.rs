@@ -149,6 +149,7 @@ impl Game<'_> {
     fn sequence_scene(&mut self) -> Result<String> {
         let frame = self.sequence_frame_asks.take();
         let view = self.camera_view(1.0).ok_or("no camera")?;
+        self.hand_follows_camera.set(false);
         let (position, yaw, pitch) = self.native_camera_pose_now(1.0, view);
         let roll = if let Some(roll) = self.control_camera.and_then(|camera| camera.roll) {
             roll
@@ -160,7 +161,7 @@ impl Game<'_> {
             }
         };
         if frame.is_some() {
-            self.sequence_frame_roll = Some(roll);
+            self.sequence_frame_roll = Some((roll, self.hand_follows_camera.get()));
         }
         let renderer = self.renderer.as_ref().ok_or("no renderer")?;
         Ok(format!(

@@ -1,1 +1,3 @@
-pub use crate::client::camera::{CameraEntity, CameraType, FovPlayer, LocalRotationError};
+pub use crate::client::camera::{
+    CameraEntity, CameraPlacement, CameraType, FovPlayer, LocalRotationError,
+};

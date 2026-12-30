@@ -59,6 +59,24 @@ pub enum CameraType {
     ThirdPersonBack,
     ThirdPersonFront,
 }
+/// Where vanilla put this frame's camera from (`ClientHost::camera_placement`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct CameraPlacement {
+    /// The camera entity's eyes at this frame's partial tick, with the eye height as eased as the
+    /// view has it: the point a third-person view pulls back from (`Camera.alignWithEntity`).
+    pub eye: [f64; 3],
+    /// How far the third-person view pulled back from `eye`, in blocks, after the camera
+    /// distance and what stood in the way (`Camera.getMaxZoom`); 0 in first person.
+    pub distance: f32,
+}
+impl CameraPlacement {
+    /// A placement `distance` blocks behind `eye`.
+    pub fn new(eye: [f64; 3], distance: f32) -> Self {
+        Self { eye, distance }
+    }
+}
 impl CameraType {
     /// `CameraType.isFirstPerson`.
     pub fn is_first_person(self) -> bool {

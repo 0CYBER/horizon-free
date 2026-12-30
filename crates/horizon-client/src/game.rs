@@ -2054,12 +2054,17 @@ struct Game<'a> {
     /// The yaw and pitch a native mod's camera drew the last frame from (`native_camera_pose`),
     /// none when it drew from vanilla's.
     posed_rotation: Option<(f32, f32)>,
+    /// A mod asked for this frame's first-person hand under the posed view
+    /// (`set_hand_follows_camera`).
+    hand_follows_camera: std::cell::Cell<bool>,
+    /// `view` was placed in first person, whatever the camera type is by now.
+    view_first_person: bool,
     /// The roll, in degrees, a native mod's camera drew the last frame with (`native_camera_roll`),
     /// 0 when none rolled it.
     posed_roll: f32,
     /// Roll already resolved by `render_sequence_frame` for the next `render_frame` call so
     /// sequence validation and rendering share one `camera_roll` dispatch.
-    sequence_frame_roll: Option<f32>,
+    sequence_frame_roll: Option<(f32, bool)>,
     /// Set by `render_sequence_frame` for its `sequence_scene` call: the frame about to be
     /// drawn, and whether mods are asked for its roll.
     sequence_frame_asks: Option<bool>,
@@ -9580,6 +9585,8 @@ impl Game<'_> {
         self.apply_requested_camera_type();
         let vanilla = self.camera_view(camera_alpha as f32);
         let mod_camera = !self.shows_panorama();
+        // Asked for again each frame, in `camera_pose` or `camera_roll`.
+        self.hand_follows_camera.set(false);
         let view = vanilla.map(|view| {
             if mod_camera {
                 self.native_camera_pose_now(camera_alpha as f32, view)
@@ -9587,7 +9594,13 @@ impl Game<'_> {
                 view
             }
         });
-        let sequence_roll = self.sequence_frame_roll.take();
+        let sequence = self.sequence_frame_roll.take();
+        // A sequence's `camera_roll` was asked ahead of this frame: what it asked of the
+        // hand still holds.
+        if matches!(sequence, Some((_, true))) {
+            self.hand_follows_camera.set(true);
+        }
+        let sequence_roll = sequence.map(|(roll, _)| roll);
         self.posed_roll = if mod_camera && view.is_some() {
             self.control_camera
                 .and_then(|camera| camera.roll)
@@ -13138,6 +13151,8 @@ impl<'a> Game<'a> {
             native_camera_frame: None,
             local_player_skin_override: None,
             posed_rotation: None,
+            hand_follows_camera: Default::default(),
+            view_first_person: true,
             posed_roll: 0.0,
             sequence_frame_roll: None,
             sequence_frame_asks: None,
