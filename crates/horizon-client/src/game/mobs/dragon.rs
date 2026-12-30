@@ -1520,7 +1520,7 @@ fn wrap(d: f32) -> f32 {
     r
 }
 /// `Mth.wrapDegrees(double)`.
-fn wrap64(d: f64) -> f64 {
+pub(super) fn wrap64(d: f64) -> f64 {
     let mut r = d % 360.0;
     if r >= 180.0 {
         r -= 360.0;

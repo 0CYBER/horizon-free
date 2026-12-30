@@ -1,5 +1,5 @@
 //! Server text displays: metadata, interpolation, billboard transforms and world text.
-use super::Game;
+use super::{Game, dragon::wrap64};
 use horizon_assets::item_model::DisplayContext;
 use horizon_client::gfx::native_entity::EntityKind;
 use horizon_client::{
@@ -139,11 +139,12 @@ impl RemoteTextDisplay {
     }
     /// `Entity.positionRider` through `setPos`: where its vehicle seats it this
     /// tick. The previous position stays the last tick's, so it moves smoothly
-    /// with the vehicle; a teleport's interpolation no longer applies.
+    /// with the vehicle; a teleport's position no longer applies. Its turn does:
+    /// `ClientLevel.tickPassenger` runs the rider's `InterpolationHandler` as any
+    /// other entity's (`Entity.commonTick`), before `rideTick` seats it.
     pub(super) fn ride(&mut self, at: glam::DVec3) {
         self.position = at;
         self.target = at;
-        self.steps = 0;
     }
     pub(super) fn position(&self) -> glam::DVec3 {
         self.position
@@ -206,11 +207,15 @@ impl RemoteTextDisplay {
         self.previous = self.position;
         self.old_rotation = self.rotation;
         if self.steps > 0 {
-            self.position += (self.target - self.position) / f64::from(self.steps);
-            for i in 0..2 {
-                self.rotation[i] +=
-                    angle(self.target_rotation[i] - self.rotation[i]) / self.steps as f32;
-            }
+            // `LinearInterpolationHandler.doInterpolate`.
+            let alpha = 1.0 / f64::from(self.steps);
+            self.position += (self.target - self.position) * alpha;
+            let [yaw, pitch] = self.rotation.map(f64::from);
+            let [to_yaw, to_pitch] = self.target_rotation.map(f64::from);
+            self.turn(
+                (yaw + alpha * wrap64(to_yaw - yaw)) as f32 % 360.0,
+                (pitch + alpha * (to_pitch - pitch)) as f32,
+            );
             self.steps -= 1;
         }
         if self.start_dirty {
@@ -232,17 +237,38 @@ impl RemoteTextDisplay {
         self.start_dirty = false;
         self.duration_dirty = false;
     }
-    fn move_to(&mut self, position: [f64; 3], rotation: Option<(f32, f32)>) {
-        self.target = position.into();
-        if let Some((yaw, pitch)) = rotation {
-            self.target_rotation = [yaw, pitch];
+    /// `AbstractInterpolationHandler.interpolateTo`, over `teleport_duration` ticks. What the
+    /// packet leaves out keeps its own target, and a target sent again does not start over.
+    fn move_to(&mut self, position: Option<[f64; 3]>, rotation: Option<(f32, f32)>) {
+        let moving = self.steps > 0;
+        let (at, turned) = if moving {
+            (self.target, self.target_rotation)
+        } else {
+            (self.position, self.rotation)
+        };
+        let target = position.map_or(at, glam::DVec3::from);
+        let target_rotation = rotation.map_or(turned, <[f32; 2]>::from);
+        let steps = self.data.teleport_duration;
+        if steps != 0 && moving && (target, target_rotation) == (at, turned) {
+            return;
         }
-        self.steps = self.data.teleport_duration.clamp(0, 59);
-        if self.steps == 0 {
-            self.position = self.target;
-            self.previous = self.target;
-            self.rotation = self.target_rotation;
+        self.target = target;
+        self.target_rotation = target_rotation;
+        self.steps = steps;
+        if steps == 0 {
+            self.position = target;
+            self.previous = target;
+            self.turn(target_rotation[0], target_rotation[1]);
             self.old_rotation = self.rotation;
+        }
+    }
+    /// `Entity.setYRot` and `setXRot`, which keeps a pitch within a quarter turn of level.
+    fn turn(&mut self, yaw: f32, pitch: f32) {
+        if yaw.is_finite() {
+            self.rotation[0] = yaw;
+        }
+        if pitch.is_finite() {
+            self.rotation[1] = (pitch % 360.0).clamp(-90.0, 90.0);
         }
     }
 }
@@ -254,7 +280,7 @@ impl Game<'_> {
     pub(super) fn move_remote_text_display(
         &mut self,
         id: i32,
-        position: [f64; 3],
+        position: Option<[f64; 3]>,
         rotation: Option<(f32, f32)>,
     ) {
         if let Some(d) = self.text_displays.get_mut(&id) {
@@ -798,7 +824,7 @@ mod tests {
         ]);
         d.tick();
         assert_eq!(d.shown.blend(&d.from, d.progress(0.5)).translation[0], 0.5);
-        d.move_to([2.0, 0.0, 0.0], Some((90.0, 0.0)));
+        d.move_to(Some([2.0, 0.0, 0.0]), Some((90.0, 0.0)));
         d.tick();
         assert_eq!(d.position.x, 1.0);
         assert_eq!(d.rotation[0], 45.0);
@@ -837,7 +863,7 @@ mod tests {
                 horizon_client::text_display::display_data(&game.persist.raw[&12], false);
             let mut client = RemoteTextDisplay::new(Shows::Text, [0.0; 3], 0.0);
             client.metadata(&metadata);
-            client.move_to(entity.position(game).unwrap(), None);
+            client.move_to(entity.position(game), None);
             client.tick();
             assert_eq!(client.position.x, 2.0);
             for _ in 0..3 {
@@ -854,7 +880,7 @@ mod tests {
     fn a_ridden_display_moves_from_seat_to_seat() {
         let mut d = RemoteTextDisplay::new(Shows::Text, [0.0, 64.0, 0.0], 0.0);
         d.metadata(&[(10, 1, Value::Int(3))]);
-        d.move_to([9.0, 64.0, 9.0], None);
+        d.move_to(Some([9.0, 64.0, 9.0]), None);
         let seat = glam::DVec3::new(0.0, 65.8, 0.0);
         d.ride(seat);
         assert_eq!(d.position, seat);
@@ -863,6 +889,34 @@ mod tests {
         let next = glam::DVec3::new(1.0, 65.8, 0.0);
         d.ride(next);
         assert_eq!((d.previous, d.position), (seat, next));
+    }
+
+    /// The turn a rider is sent is eased over its `teleport_duration` like any other display's:
+    /// only its position is the vehicle's.
+    #[test]
+    fn a_ridden_display_keeps_turning() {
+        let seat = glam::DVec3::new(0.0, 65.8, 0.0);
+        let mut d = RemoteTextDisplay::new(Shows::Item, seat.to_array(), 0.0);
+        d.metadata(&[(10, 1, Value::Int(4))]);
+        d.move_to(None, Some((40.0, 0.0)));
+        for yaw in [10.0, 20.0, 30.0, 40.0, 40.0] {
+            d.tick();
+            d.ride(seat);
+            assert_eq!((d.rotation[0], d.position), (yaw, seat));
+        }
+    }
+
+    /// A server may send the same target every tick: the move still ends on time. A pitch past
+    /// straight up stops there.
+    #[test]
+    fn a_target_sent_again_does_not_start_over() {
+        let mut d = RemoteTextDisplay::new(Shows::Item, [0.0; 3], 0.0);
+        d.metadata(&[(10, 1, Value::Int(4))]);
+        for (x, pitch) in [(1.0, 30.0), (2.0, 60.0), (3.0, 90.0), (4.0, 90.0)] {
+            d.move_to(Some([4.0, 0.0, 0.0]), Some((0.0, 120.0)));
+            d.tick();
+            assert_eq!((d.position.x, d.rotation[1]), (x, pitch));
+        }
     }
 
     /// `DisplayRenderer.extractRenderState` reads `entityRenderDispatcher.camera`'s
