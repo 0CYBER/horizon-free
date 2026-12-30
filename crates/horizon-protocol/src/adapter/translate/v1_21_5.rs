@@ -103,15 +103,16 @@ mod tests {
         let session = Session::new(ServerVersion::V1_21_5);
         *session.local_player.lock().unwrap() = Some((42, false));
         for action in 0..=6 {
+            let packet = [42, action, 75];
             let (id, body) = super::super::serverbound(
                 &session,
                 State::Play,
                 packet_ids::play::serverbound::PLAYER_COMMAND,
-                &[42, action, 75],
+                &packet,
             )
             .unwrap()
             .unwrap();
-            assert_eq!((id, body), (40, vec![42, action + 2, 75])); // vanilla 1.21.5 packet table
+            assert_eq!((id, body), (40, vec![42, action + 2, 75].into())); // vanilla 1.21.5 packet table
         }
         for (input, command) in [
             (0, None),
@@ -120,15 +121,16 @@ mod tests {
             (0, Some(1)),
             (1, None),
         ] {
+            let packet = [input];
             let (_, body) = super::super::serverbound(
                 &session,
                 State::Play,
                 packet_ids::play::serverbound::PLAYER_INPUT,
-                &[input],
+                &packet,
             )
             .unwrap()
             .unwrap();
-            assert_eq!(body, [input]);
+            assert_eq!(body.as_ref(), [input]);
             let extra = session.take_outgoing();
             assert_eq!(
                 extra,
@@ -146,11 +148,11 @@ mod tests {
         use packet_ids::play::serverbound as sb;
         assert_eq!(
             super::super::serverbound(&session, State::Play, sb::PUNCH, &[]).unwrap(),
-            Some((59, vec![0]))
+            Some((59, vec![0].into()))
         );
         assert_eq!(
             super::super::serverbound(&session, State::Play, sb::ATTACK, &[42]).unwrap(),
-            Some((24, vec![42, 1, 0]))
+            Some((24, vec![42, 1, 0].into()))
         );
         let mut w = Writer::new();
         w.varint(42);

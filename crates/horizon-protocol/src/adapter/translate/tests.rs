@@ -281,7 +281,7 @@ fn punches_cross_both_adapters_with_each_releases_swing_id() {
         let punch = packet_ids::play::serverbound::PUNCH;
         assert_eq!(
             serverbound(&session, State::Play, punch, &[]).unwrap(),
-            Some((swing, vec![0])),
+            Some((swing, vec![0].into())),
             "{version:?}",
         );
         // The reverse server adapter deliberately stops at protocol 766.
@@ -539,4 +539,36 @@ fn a_26_3_destroy_direction_change_is_not_sent_to_26_2() {
     assert_eq!(action(7), None); // cancel_use_item, new in 26.4
     assert_eq!(action(8), Some(6)); // swap held items: 8 in 26.4, 6 in 26.2
     assert_eq!(action(9), None); // stab, new in 26.3
+}
+
+#[test]
+fn outgoing_translation_preserves_payload_bytes_and_validates_before_dropping() {
+    // Handshake, login acknowledgement, then configuration custom payload (2 -> 1 in 1.20.2).
+    let session = Session::new(ServerVersion::V1_20_2);
+    session
+        .serverbound(&[0, 0x8b, 6, 1, b'x', 0x63, 0xdd, 2])
+        .unwrap();
+    session.serverbound(&[3]).unwrap();
+    let packet = [0x82, 0, 1, b'x', 0xff, 0x80, 0];
+    let payload = &packet[2..];
+    let (_, translated) = serverbound(
+        &session,
+        State::Configuration,
+        packet_ids::configuration::serverbound::CUSTOM_PAYLOAD,
+        payload,
+    )
+    .unwrap()
+    .unwrap();
+    // Renumbering alone must reuse the input slice.
+    assert!(std::ptr::eq(translated.as_ref(), payload));
+    // Only the id is canonicalized, even with VarInt-like bytes in the payload.
+    assert_eq!(
+        session.serverbound(&packet).unwrap(),
+        Some(vec![1, 1, b'x', 0xff, 0x80, 0])
+    );
+    assert_eq!(session.serverbound(&[0xff, 1, 42]).unwrap(), None);
+    session.serverbound(&[3]).unwrap();
+    // SET_GAME_RULE has no 1.20.2 id. A truncated entry must still fail before the drop.
+    assert_eq!(session.serverbound(&[58, 0]).unwrap(), None);
+    assert!(session.serverbound(&[58, 1]).is_err());
 }

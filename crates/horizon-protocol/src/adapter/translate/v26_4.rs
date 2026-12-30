@@ -119,7 +119,7 @@ mod tests {
             (ids::play::serverbound::ACCEPT_TELEPORTATION, &[9][..]),
         ] {
             let sent = translate::serverbound(&session, State::Play, id, payload).unwrap();
-            assert_eq!(sent, Some((id, payload.to_vec())), "packet {id}");
+            assert_eq!(sent, Some((id, payload.into())), "packet {id}");
         }
     }
 

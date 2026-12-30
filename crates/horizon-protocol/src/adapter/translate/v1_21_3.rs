@@ -220,11 +220,12 @@ mod tests {
             pitch: -10.0,
             on_ground: true,
         });
+        let input = strip_id(request.encode());
         let (id, payload) = super::super::serverbound(
             &session,
             State::Play,
             packet_ids::play::serverbound::MOVE_VEHICLE,
-            &strip_id(request.encode()),
+            &input,
         )
         .unwrap()
         .unwrap();
@@ -245,6 +246,6 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(swing, (56, vec![0]));
+        assert_eq!(swing, (56, vec![0].into()));
     }
 }

@@ -356,11 +356,12 @@ mod tests {
                 checksum: 55,
             },
         });
+        let input = strip_id(p.encode());
         let (_, body) = super::super::serverbound(
             &session,
             State::Play,
             packet_ids::play::serverbound::CHAT,
-            &strip_id(p.encode()),
+            &input,
         )
         .unwrap()
         .unwrap();

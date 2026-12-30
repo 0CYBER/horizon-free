@@ -5,6 +5,8 @@
 //! Most packets that carry registry ids are decoded with the older version's ids renumbered as they are read
 //! ([`ids::renumbering`]) and encoded again for Horizon; ids in plain fields are renumbered between the two.
 //! A packet whose layout changed is read in the older layout by hand here.
+use std::borrow::Cow;
+
 use super::{
     ServerVersion,
     ids::{self, Ids, Way},
@@ -491,33 +493,31 @@ pub fn clientbound(
 pub(super) use super::pinned_ids::entity_type as packet_ids_entity;
 
 /// A serverbound packet with Horizon's `id`, as the older server numbers and lays it out: its id there and
-/// the payload. `None`: nothing is sent.
-pub fn serverbound(
+/// the payload, borrowed when its bytes are unchanged. `None`: nothing is sent.
+pub fn serverbound<'a>(
     session: &Session,
     state: State,
     id: i32,
-    payload: &[u8],
-) -> Result<Option<(i32, Vec<u8>)>> {
-    let renumbered = |id: i32, payload: Vec<u8>| {
+    payload: &'a [u8],
+) -> Result<Option<(i32, Cow<'a, [u8]>)>> {
+    let renumbered = |payload: Cow<'a, [u8]>| {
         Ok(session
             .version
             .serverbound_id(state, id)
             .map(|mapped| (mapped, payload)))
     };
+    let translated = |body| renumbered(Cow::Owned(body));
     use packet_ids::play::serverbound as sb;
     // 26.4 differs only in the game rule packet.
     if session.version == ServerVersion::V26_4 {
-        return renumbered(
-            id,
-            if (state, id) == (State::Play, sb::SET_GAME_RULE) {
-                v26_4::game_rule_down(payload)?
-            } else {
-                payload.to_vec()
-            },
-        );
+        return if (state, id) == (State::Play, sb::SET_GAME_RULE) {
+            translated(v26_4::game_rule_down(payload)?)
+        } else {
+            renumbered(Cow::Borrowed(payload))
+        };
     }
     let Some(ids) = session.version.ids() else {
-        return renumbered(id, payload.to_vec());
+        return renumbered(Cow::Borrowed(payload));
     };
     if session.version.at_most(ServerVersion::V1_20_2) {
         if matches!(
@@ -527,38 +527,37 @@ pub fn serverbound(
                 packet_ids::configuration::serverbound::RESOURCE_PACK
             ) | (State::Play, sb::RESOURCE_PACK)
         ) {
-            return v1_20_2::resource_status(session, payload)?
-                .map_or(Ok(None), |body| renumbered(id, body));
+            return v1_20_2::resource_status(session, payload)?.map_or(Ok(None), translated);
         }
         if (state, id) == (State::Play, sb::SET_JIGSAW_BLOCK) {
-            return renumbered(id, v1_20_2::jigsaw(payload)?);
+            return translated(v1_20_2::jigsaw(payload)?);
         }
     }
     match (state, id) {
         // 26.4.1 names the rule by registry id; every older release by identifier.
-        (State::Play, sb::SET_GAME_RULE) => renumbered(id, v26_4::game_rule_down(payload)?),
+        (State::Play, sb::SET_GAME_RULE) => translated(v26_4::game_rule_down(payload)?),
         (State::Play, sb::CONTAINER_BUTTON_CLICK)
             if session.version.at_most(ServerVersion::V1_20_3) =>
         {
-            renumbered(id, v1_20_3::container_button(payload)?)
+            translated(v1_20_3::container_button(payload)?)
         }
         (State::Play, sb::USE_ITEM) if session.version.at_most(ServerVersion::V1_20_6) => {
-            renumbered(id, v1_20_5::use_item(payload)?)
+            translated(v1_20_5::use_item(payload)?)
         }
         (State::Play, sb::USE_ITEM_ON) if session.version.at_most(ServerVersion::V1_21_1) => {
-            renumbered(id, v1_21_1::use_item_on(payload)?)
+            translated(v1_21_1::use_item_on(payload)?)
         }
         (State::Configuration, packet_ids::configuration::serverbound::CLIENT_INFORMATION)
         | (State::Play, sb::CLIENT_INFORMATION)
             if session.version.at_most(ServerVersion::V1_21_1) =>
         {
-            renumbered(id, v1_21_1::client_information(payload)?)
+            translated(v1_21_1::client_information(payload)?)
         }
         (State::Play, sb::PLACE_RECIPE | sb::RECIPE_BOOK_SEEN_RECIPE)
             if session.version.at_most(ServerVersion::V1_21_1) =>
         {
             match v1_21_1::recipes::serverbound(session, id, payload)? {
-                Some(body) => renumbered(id, body),
+                Some(body) => translated(body),
                 None => Ok(None),
             }
         }
@@ -574,13 +573,13 @@ pub fn serverbound(
             if let Some(flags) = body.last_mut() {
                 *flags &= 1;
             }
-            renumbered(id, body)
+            translated(body)
         }
         (State::Play, sb::CONTAINER_CLOSE) if session.version.at_most(ServerVersion::V1_21_1) => {
             let container = Reader::new(payload).varint()?;
             let container = u8::try_from(container)
                 .map_err(|_| crate::Error::new("legacy container id out of range"))?;
-            renumbered(id, vec![container])
+            translated(vec![container])
         }
         (State::Play, sb::MOVE_VEHICLE) if session.version.at_most(ServerVersion::V1_21_3) => {
             let p = play::Serverbound::decode(id, payload)?;
@@ -589,14 +588,14 @@ pub fn serverbound(
             {
                 v1_21_1::boats::controlled(session, p.position, p.yaw, p.pitch);
             }
-            renumbered(id, payload[..payload.len() - 1].to_vec())
+            renumbered(Cow::Borrowed(&payload[..payload.len() - 1]))
         }
         (State::Play, sb::CHAT | sb::CHAT_COMMAND_SIGNED)
             if session.version.at_most(ServerVersion::V1_21_4) =>
         {
             // LastSeenMessages.Update gained its trailing checksum in 1.21.5.
             play::Serverbound::decode(id, payload)?;
-            renumbered(id, payload[..payload.len() - 1].to_vec())
+            renumbered(Cow::Borrowed(&payload[..payload.len() - 1]))
         }
         (State::Play, sb::CONTAINER_CLICK) if session.version.at_most(ServerVersion::V1_21_4) => {
             let body = v1_21_4::container_click(payload)?;
@@ -607,22 +606,21 @@ pub fn serverbound(
                 let mut w = Writer::new();
                 w.u8(container);
                 w.bytes(r.rest());
-                renumbered(id, w.data)
+                translated(w.data)
             } else {
-                renumbered(id, body)
+                translated(body)
             }
         }
         (State::Play, sb::PLAYER_COMMAND) if session.version.at_most(ServerVersion::V1_21_5) => {
-            renumbered(id, v1_21_5::player_command(payload)?)
+            translated(v1_21_5::player_command(payload)?)
         }
         (State::Play, sb::PLAYER_INPUT) if session.version.at_most(ServerVersion::V1_21_5) => {
             v1_21_5::input(session, payload)?;
-            let body = if session.version.at_most(ServerVersion::V1_21_1) {
-                v1_21_1::serverbound_input(payload)?
+            if session.version.at_most(ServerVersion::V1_21_1) {
+                translated(v1_21_1::serverbound_input(payload)?)
             } else {
-                payload.to_vec()
-            };
-            renumbered(id, body)
+                renumbered(Cow::Borrowed(payload))
+            }
         }
         // 26.3 also states where the client was teleported to; 26.2 only the teleport's id.
         // 26.3 folded the confirming MovePlayerPosRot into AcceptTeleportation; older
@@ -661,7 +659,7 @@ pub fn serverbound(
                 .version
                 .serverbound_id(State::Play, sb::MOVE_PLAYER_POS_ROT)
             else {
-                return Ok(Some((accept_id, accept_payload)));
+                return Ok(Some((accept_id, accept_payload.into())));
             };
             let mut pos_rot_w = Writer::new();
             pos_rot_w.f64(x);
@@ -677,13 +675,13 @@ pub fn serverbound(
                 follow.varint(accept_id);
                 follow.bytes(&accept_payload);
                 session.outgoing.lock().unwrap().push(follow.data);
-                Ok(Some((pos_rot_id, pos_rot_payload)))
+                Ok(Some((pos_rot_id, pos_rot_payload.into())))
             } else {
                 let mut follow = Writer::new();
                 follow.varint(pos_rot_id);
                 follow.bytes(&pos_rot_payload);
                 session.outgoing.lock().unwrap().push(follow.data);
-                Ok(Some((accept_id, accept_payload)))
+                Ok(Some((accept_id, accept_payload.into())))
             }
         }
         // 26.4 inserted CANCEL_USE_ITEM at 7, which 26.3 has no action for (its client sent nothing when
@@ -707,13 +705,13 @@ pub fn serverbound(
             let mut w = Writer::new();
             w.varint(action);
             w.bytes(r.rest());
-            renumbered(id, w.data)
+            translated(w.data)
         }
         (State::Play, sb::INTERACT) if session.version.at_most(ServerVersion::V1_21_11) => {
-            v1_21_11::interact(session, payload)
+            Ok(v1_21_11::interact(session, payload)?.map(|(id, body)| (id, body.into())))
         }
         (State::Play, sb::ATTACK) if session.version.at_most(ServerVersion::V1_21_11) => {
-            v1_21_11::attack(session, payload)
+            Ok(v1_21_11::attack(session, payload)?.map(|(id, body)| (id, body.into())))
         }
         // 1.21.6 names a test by a VarInt id, 26.3 by its identifier: a named test is dropped (v1_21_6).
         (State::Play, sb::TEST_INSTANCE_BLOCK_ACTION)
@@ -722,18 +720,18 @@ pub fn serverbound(
             if v1_21_6::names_test(payload)? {
                 Ok(None)
             } else {
-                renumbered(id, payload.to_vec())
+                renumbered(Cow::Borrowed(payload))
             }
         }
         // 26.1 is told the entity a spectator picked by its UUID (spectate_entity, at the same id).
         (State::Play, sb::SPECTATOR_ACTION) if session.version == ServerVersion::V26_1 => {
-            v26_1::spectate(session, payload)
+            Ok(v26_1::spectate(session, payload)?.map(|(id, body)| (id, body.into())))
         }
         // 26.3's punch took over 26.2's swing of the main hand.
         (State::Play, sb::PUNCH) if session.version.at_most(ServerVersion::V26_2) => {
             let mut w = Writer::new();
             w.varint(0);
-            Ok(Some((swing_id(session.version), w.data)))
+            Ok(Some((swing_id(session.version), w.data.into())))
         }
         (State::Play, sb::SET_CREATIVE_MODE_SLOT | sb::CONTAINER_CLICK) => {
             let p = play::Serverbound::decode(id, payload)?;
@@ -742,14 +740,14 @@ pub fn serverbound(
                 let _down = ids::renumbering(ids, Way::Down);
                 strip_id(p.encode())
             };
-            renumbered(id, payload)
+            translated(payload)
         }
         // 26.3 ends sign_update with the side (a VarInt); every older release reads it as a boolean right
         // after the position, before the four lines.
         (State::Play, sb::SIGN_UPDATE) if session.version.at_most(ServerVersion::V26_2) => {
-            renumbered(id, sign_update(payload)?)
+            translated(sign_update(payload)?)
         }
-        _ => renumbered(id, payload.to_vec()),
+        _ => renumbered(Cow::Borrowed(payload)),
     }
 }
 

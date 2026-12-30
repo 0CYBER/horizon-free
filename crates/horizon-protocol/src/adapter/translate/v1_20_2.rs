@@ -382,7 +382,7 @@ mod tests {
                 ),
             ] {
                 let actual = super::super::serverbound(&session, state, id, &incoming).unwrap();
-                assert_eq!(actual, expected.clone().map(|body| (old_id, body)));
+                assert_eq!(actual, expected.clone().map(|body| (old_id, body.into())));
             }
         }
         // A replacement uses the same slot in both directions; a reply cannot refer to another id.
@@ -422,7 +422,7 @@ mod tests {
             &new,
         )
         .unwrap();
-        assert_eq!(actual, Some((47, old)));
+        assert_eq!(actual, Some((47, old.into())));
         assert!(jigsaw(&new[..new.len() - 1]).is_err());
         let mut trailing = new;
         trailing.push(0);
