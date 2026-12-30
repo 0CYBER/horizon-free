@@ -373,7 +373,9 @@ impl Game<'_> {
         let Some(held) = self.held().cloned() else {
             return 0.0;
         };
+        let place = self.hit_place(origin);
         let ctx = EffectContext {
+            place: Some(&place),
             this: Some("minecraft:player"),
             attacker: Some("minecraft:player"),
             direct_attacker: Some("minecraft:player"),

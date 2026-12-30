@@ -3,7 +3,56 @@
 //! order. Where vanilla throws (a result that is no `int`, a division by
 //! zero), the provider's `getInt` answers 0. A `mul` multiplies `long`s, which
 //! wrap as in Java; only its result is checked, as `/compute` does.
+use crate::environment_attributes::{self, Attribute};
+use horizon_core::identifier::full;
 use serde_json::Value;
+
+/// A holder in either provider registry, evaluated with the same place
+/// and random stream as the referring provider.
+pub fn named<T>(id: &str, int: bool, draw: impl FnOnce(&Value) -> T) -> Option<T> {
+    let place = super::current_native_loot_place()?;
+    let level = place.level.as_ref()?;
+    let (registry, values) = if int {
+        ("context_int_provider", &level.int_providers)
+    } else {
+        ("context_float_provider", &level.float_providers)
+    };
+    let id = full(id);
+    let value = values.get(id.as_ref())?;
+    let _depth = super::nesting::enter()?;
+    let _active = super::nesting::follow(registry, &id)?;
+    Some(draw(value))
+}
+
+/// `EnvironmentAttributeValue.ATTRIBUTE_CODEC`: INTEGER alone converts to
+/// an int. None of the 26.4.1 registrations use it. A float or angle needs
+/// an explicit `from_float` around the provider to supply an int.
+pub fn number_attribute(id: &str, int: bool) -> Result<&'static Attribute, String> {
+    let id = full(id);
+    let attribute = environment_attributes::attribute(&id).ok_or_else(|| format!(
+        "Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: {id}"
+    ))?;
+    if int {
+        Err(format!("{id} cannot be converted to an integer"))
+    } else if !attribute.numeric() {
+        Err(format!("{id} cannot be converted to a float"))
+    } else {
+        Ok(attribute)
+    }
+}
+
+/// `EnvironmentAttributeValue.getAsFloat`.
+pub fn environment_float(v: &Value, place: Option<&super::LootPlace>) -> Option<f32> {
+    let attribute = number_attribute(v["attribute"].as_str()?, false).ok()?;
+    let value = match place {
+        Some(place) => place.environment_value(attribute),
+        None => attribute.default_value(),
+    };
+    match value? {
+        environment_attributes::Value::Float(value) => Some(value),
+        _ => None,
+    }
+}
 
 fn kind(v: &Value) -> &str {
     let kind = v["type"].as_str().unwrap_or("");
@@ -21,6 +70,8 @@ fn inputs(v: &Value) -> &[Value] {
 /// `v` as an arithmetic int provider, or None when it is another type.
 pub fn int(v: &Value, mut draw: impl FnMut(&Value) -> i32) -> Option<i32> {
     let result = match kind(v) {
+        // An invalid int provider must never fall back to rounding a float.
+        "environment_attribute" => None,
         "add" => i32::try_from(inputs(v).iter().map(|x| i64::from(draw(x))).sum::<i64>()).ok(),
         "mul" => {
             let product = |a: i64, x: &Value| a.wrapping_mul(i64::from(draw(x)));
@@ -77,6 +128,9 @@ pub fn from_float(value: f32) -> i32 {
 /// `v` as an arithmetic float provider, or None when it is another type.
 pub fn float(v: &Value, mut draw: impl FnMut(&Value) -> f32) -> Option<f32> {
     let result = match kind(v) {
+        "environment_attribute" => {
+            environment_float(v, super::current_native_loot_place().as_deref()).unwrap_or(0.0)
+        }
         "add" => inputs(v).iter().fold(0.0, |a, x| a + draw(x)),
         "mul" => inputs(v).iter().fold(1.0, |a, x| a * draw(x)),
         "avg" => inputs(v).iter().fold(0.0, |a, x| a + draw(x)) / inputs(v).len() as f32,
@@ -129,7 +183,7 @@ pub fn readable_range(range: &Value) -> bool {
 }
 
 fn readable_bounds(range: &Value, int: bool) -> bool {
-    if range.is_number() || range.get("type").is_some() {
+    if range.is_number() || range.is_string() || range.get("type").is_some() {
         return readable(range, int);
     }
     range.is_object()
@@ -160,26 +214,32 @@ fn readable_condition(c: &Value) -> bool {
 }
 
 /// Whether the provider `v`, an int or a float one, and all it draws from are
-/// of types the evaluator knows. A name of a registered provider is not.
+/// of types the evaluator knows.
 fn readable(v: &Value, int: bool) -> bool {
+    if let Some(id) = v.as_str() {
+        return named(id, int, |v| readable(v, int)).unwrap_or(false);
+    }
     if v.is_number() {
         return true;
     }
     let fields = |keys: &[&str], int: bool| keys.iter().all(|key| readable(&v[*key], int));
     let optional = |key: &str| v.get(key).is_none_or(|value| readable(value, int));
-    match v["type"].as_str().unwrap_or("") {
-        "minecraft:constant" => fields(&["value"], int),
-        "minecraft:uniform" => fields(&["min", "max"], int),
-        "minecraft:binomial" => int && fields(&["n"], true) && fields(&["p"], false),
-        "minecraft:enchantment_level" => true,
-        "minecraft:from_float" => int && fields(&["input"], false),
-        "minecraft:from_int" => !int && fields(&["input"], true),
-        "minecraft:conditional" => {
+    match kind(v) {
+        "environment_attribute" => v["attribute"]
+            .as_str()
+            .is_some_and(|id| number_attribute(id, int).is_ok()),
+        "constant" => fields(&["value"], int),
+        "uniform" => fields(&["min", "max"], int),
+        "binomial" => int && fields(&["n"], true) && fields(&["p"], false),
+        "enchantment_level" => true,
+        "from_float" => int && fields(&["input"], false),
+        "from_int" => !int && fields(&["input"], true),
+        "conditional" => {
             readable_condition(&v["condition"])
                 && readable(&v["on_true"], int)
                 && optional("on_false")
         }
-        "minecraft:number_dispatcher" => {
+        "number_dispatcher" => {
             optional("default")
                 && v["cases"].as_array().is_some_and(|cases| {
                     cases.iter().all(|case| {
@@ -187,21 +247,19 @@ fn readable(v: &Value, int: bool) -> bool {
                     })
                 })
         }
-        "minecraft:weighted_list" => v["distribution"]
+        "weighted_list" => v["distribution"]
             .as_array()
             .is_some_and(|entries| entries.iter().all(|entry| readable(&entry["data"], int))),
-        _ => match kind(v) {
-            "add" | "mul" | "avg" | "min" | "max" => inputs(v).iter().all(|x| readable(x, int)),
-            "length" => !int && inputs(v).iter().all(|x| readable(x, int)),
-            "sub" | "div" | "mod" => fields(&["left", "right"], int),
-            "floor_div" | "floor_mod" => int && fields(&["left", "right"], int),
-            "pow" => fields(&["base", "exponent"], int),
-            "abs" | "negate" => fields(&["input"], int),
-            "floor" | "ceil" | "round" | "truncate" | "sqrt" | "sin" | "cos" => {
-                !int && fields(&["input"], int)
-            }
-            _ => false,
-        },
+        "add" | "mul" | "avg" | "min" | "max" => inputs(v).iter().all(|x| readable(x, int)),
+        "length" => !int && inputs(v).iter().all(|x| readable(x, int)),
+        "sub" | "div" | "mod" => fields(&["left", "right"], int),
+        "floor_div" | "floor_mod" => int && fields(&["left", "right"], int),
+        "pow" => fields(&["base", "exponent"], int),
+        "abs" | "negate" => fields(&["input"], int),
+        "floor" | "ceil" | "round" | "truncate" | "sqrt" | "sin" | "cos" => {
+            !int && fields(&["input"], int)
+        }
+        _ => false,
     }
 }
 

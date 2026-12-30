@@ -924,16 +924,18 @@ impl Game<'_> {
                     .find(|m| m.id == id)
                     .map(|m| [m.position.x, m.position.y, m.position.z]),
             };
+            let place = self.hit_place(origin);
             let ctx = horizon_client::enchant::EffectContext {
                 this: victim,
                 origin,
+                place: Some(&place),
                 attacker: owner,
                 direct_attacker: Some(arrow_type),
                 damage_type: Some("minecraft:arrow"),
-                items: Some(self.res.items()),
+                items: Some(world_items!(self)),
                 ..Default::default()
             };
-            self.res.stations().enchantments.modify_value(
+            world_stations!(self).enchantments.modify_value(
                 Some(weapon),
                 "minecraft:knockback",
                 &ctx,

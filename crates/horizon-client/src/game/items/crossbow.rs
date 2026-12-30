@@ -355,17 +355,14 @@ impl Game<'_> {
             let Some(ammo) = self.get_projectile(stack) else {
                 return;
             };
-            // `Enchantment.entityContext`: ORIGIN is the player's position.
-            let origin = self
-                .player
-                .as_ref()
-                .map(|p| [p.position.x, p.position.y, p.position.z]);
+            let place = self.player_enchantment_place();
             let Some(player) = self.player.as_mut() else {
                 return;
             };
             let ctx = EffectContext {
                 this: Some("minecraft:player"),
-                origin,
+                origin: place.origin,
+                place: Some(&place),
                 ..Default::default()
             };
             let shots = enchantments.modify_entity_value(
@@ -457,17 +454,14 @@ impl Game<'_> {
         bow.tidy();
         let weapon = bow.clone();
         let enchantments = self.item_enchantments().clone();
-        // `Enchantment.entityContext`: ORIGIN is the player's position.
-        let origin = self
-            .player
-            .as_ref()
-            .map(|p| [p.position.x, p.position.y, p.position.z]);
+        let place = self.player_enchantment_place();
         let Some(player) = self.player.as_mut() else {
             return;
         };
         let ctx = EffectContext {
             this: Some("minecraft:player"),
-            origin,
+            origin: place.origin,
+            place: Some(&place),
             ..Default::default()
         };
         let spread = enchantments
@@ -481,6 +475,7 @@ impl Game<'_> {
             )
             .max(0.0);
         let count = charged.len();
+        let mut piercing_place = None;
         // getShootingPower: a rocket among them slows every shot.
         let power = if charged.iter().any(|s| &*s.item == FIREWORK_ROCKET) {
             1.6
@@ -518,6 +513,7 @@ impl Game<'_> {
                 // with one of the loaded stack as the ammo (`ArrowItem.createArrow`).
                 let one = Self::one_of(ammo);
                 let ctx = EffectContext {
+                    place: Some(piercing_place.get_or_insert_with(|| self.hit_place(None))),
                     tool: Some(&one),
                     items: Some(world_items!(self)),
                     ..Default::default()

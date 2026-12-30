@@ -8,7 +8,9 @@
 //! maps are kept as found (structure search is not run); conditions that
 //! need an entity, tool or damage source fail when the context has none, as
 //! they do for containers.
+mod environment;
 mod fill;
+pub use environment::LootEnvironment;
 pub mod query;
 #[path = "loot_query.rs"]
 mod query_context;
@@ -294,8 +296,11 @@ pub struct LootLevel {
     /// `ClockManager.getTotalTicks` of the clocks the world has met, by id
     /// (`TimeCheck` names one).
     pub clocks: Vec<(String, i64)>,
-    /// `Registries.CONTEXT_INT_PROVIDER`: the providers a `time_check` may name.
+    /// `Registries.CONTEXT_INT_PROVIDER` and `CONTEXT_FLOAT_PROVIDER`.
     pub int_providers: Arc<HashMap<String, Value>>,
+    pub float_providers: Arc<HashMap<String, Value>>,
+    /// The level's layers and the origin's biome, sampled on demand.
+    pub environment: Option<LootEnvironment>,
 }
 
 thread_local! {
@@ -1441,7 +1446,7 @@ pub fn value_in_range<T: PartialOrd>(
     value: &Value,
     mut draw: impl FnMut(&Value) -> T,
 ) -> bool {
-    if range.is_number() || range.get("type").is_some() {
+    if range.is_number() || range.is_string() || range.get("type").is_some() {
         return draw(value) == draw(range);
     }
     if range["min"].is_null() && range["max"].is_null() {
@@ -2868,6 +2873,7 @@ impl<'a, R: RandomSource> Context<'a, '_, R> {
     /// (a data pack's typo yields nothing rather than a full roll).
     fn int(&mut self, v: &Value) -> i32 {
         match v {
+            Value::String(id) => number_math::named(id, true, |v| self.int(v)).unwrap_or(0),
             Value::Number(_) => int_value(v).unwrap_or(0) as i32,
             Value::Object(_) => match &*full(v["type"].as_str().unwrap_or("")) {
                 "minecraft:conditional"
@@ -2935,6 +2941,7 @@ impl<'a, R: RandomSource> Context<'a, '_, R> {
     }
     fn float(&mut self, v: &Value) -> f32 {
         match v {
+            Value::String(id) => number_math::named(id, false, |v| self.float(v)).unwrap_or(0.0),
             Value::Number(n) => n.as_f64().unwrap_or(0.) as f32,
             Value::Object(_) => match &*full(v["type"].as_str().unwrap_or("")) {
                 "minecraft:conditional"

@@ -12,6 +12,65 @@ fn truth() -> Value {
 }
 
 #[test]
+fn environment_providers_are_checked_in_the_numeric_context_of_nested_loot() {
+    let mut graph = Graph {
+        fields: fields::Fields::new(Registries::default()),
+        ..Graph::default()
+    };
+    let key = Key::element(Registry::Modifier, "p:change".into());
+    let attribute = |id: &str| json!({"type":"environment_attribute", "attribute":id});
+    let from_float = |v: Value| json!({"type":"from_float", "input":v});
+    for (count, valid) in [
+        (from_float(attribute("gameplay/sky_light_level")), true),
+        (from_float(attribute("minecraft:visual/sun_angle")), true),
+        (attribute("gameplay/sky_light_level"), false),
+        (from_float(attribute("gameplay/fast_lava")), false),
+        (from_float(attribute("visual/sky_color")), false),
+        (from_float(attribute("other:visual/sun_angle")), false),
+        (from_float(json!({"type":"environment_attribute"})), false),
+    ] {
+        let modifier = json!({"type":"set_count", "count":count});
+        graph.values.insert(key.clone(), modifier.clone());
+        assert_eq!(graph.validate().is_ok(), valid, "{modifier}");
+    }
+}
+
+#[test]
+fn only_positional_environment_providers_require_an_origin_through_references() {
+    let mut graph = Graph::default();
+    let provider = Key::element(Registry::Float, "p:sample".into());
+    let attribute = |id: &str| json!({"type":"environment_attribute", "attribute":id});
+    graph.values.insert(
+        Key::element(Registry::Table, "p:trade".into()),
+        json!({"type":"minecraft:barter", "pools":[{
+            "rolls":{"type":"from_float", "input":"p:sample"}, "entries":[]
+        }]}),
+    );
+    graph
+        .values
+        .insert(provider.clone(), attribute("gameplay/sky_light_level"));
+    assert!(graph.validate().is_ok());
+    graph
+        .values
+        .insert(provider, attribute("visual/water_fog_end_distance"));
+    let problem = graph.validate().err().unwrap();
+    assert!(
+        problem
+            .lines
+            .iter()
+            .any(|line| line.contains("p:sample") && line.contains("minecraft:origin"))
+    );
+    // `LootItemRandomChanceCondition.validate` skips the chance provider.
+    graph.values.insert(
+        Key::element(Registry::Table, "p:trade".into()),
+        json!({"type":"barter", "pools":[{
+            "rolls":1, "condition":{"type":"random_chance", "chance":"p:sample"}, "entries":[]
+        }]}),
+    );
+    assert!(graph.validate().is_ok());
+}
+
+#[test]
 fn shared_targets_and_unknown_fields_are_not_cycles_or_references() {
     let mut graph = Graph::default();
     predicate(&mut graph, "minecraft:target", truth());

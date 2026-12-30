@@ -333,6 +333,13 @@ impl Game<'_> {
                 };
                 Ok(match ty.as_str() {
                     "constant" => field(self, "value")?,
+                    // LootContextSources keeps the source position as ORIGIN
+                    // even for `compute block` and `compute entity`.
+                    "environment_attribute" => horizon_world::loot::number_math::environment_float(
+                        v,
+                        Some(&self.hit_place(Some(self.source_position()))),
+                    )
+                    .unwrap_or(0.0),
                     "add" => inputs(self)?.iter().fold(0.0f32, |a, &x| a + x),
                     "mul" => inputs(self)?.iter().fold(1.0f32, |a, &x| a * x),
                     "avg" => {

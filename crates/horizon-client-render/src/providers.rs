@@ -8,7 +8,7 @@ use std::{collections::HashMap, fs, path::Path, sync::Arc};
 /// Evaluator for `context_int_provider` / `context_float_provider` values.
 pub struct Providers {
     ints: Arc<HashMap<String, Value>>,
-    floats: HashMap<String, Value>,
+    floats: Arc<HashMap<String, Value>>,
 }
 fn load_dir(
     dir: &Path,
@@ -82,12 +82,16 @@ impl Providers {
         apply_overlay("context_float_provider", overlay, &mut floats);
         Self {
             ints: Arc::new(ints),
-            floats,
+            floats: Arc::new(floats),
         }
     }
-    /// The int providers by id, shared with a loot roll's `time_check`.
+    /// The int providers by id, shared with loot rolls.
     pub fn shared_ints(&self) -> Arc<HashMap<String, Value>> {
         self.ints.clone()
+    }
+    /// The float providers by id, shared with loot rolls.
+    pub fn shared_floats(&self) -> Arc<HashMap<String, Value>> {
+        self.floats.clone()
     }
     /// The accepted definitions used by provider evaluation, never a resource-file inventory.
     pub fn registry(&self, registry: &str) -> Option<&HashMap<String, Value>> {
@@ -227,7 +231,7 @@ impl Providers {
     pub fn empty() -> Self {
         Self {
             ints: Arc::default(),
-            floats: HashMap::new(),
+            floats: Arc::default(),
         }
     }
     pub fn burn_time(&self, items: &Items, stack: &ItemStack, fast: bool) -> i32 {
@@ -348,7 +352,7 @@ mod tests {
                 ("test:layers/add_one".to_owned(), add_one),
             ])
             .into(),
-            floats: HashMap::new(),
+            floats: Arc::default(),
         };
         assert_eq!(named.layer_chance(&json!("test:layers/one")), 1.0);
         assert_eq!(named.layer_chance(&json!("test:layers/add_one")), 1.0);
@@ -670,7 +674,7 @@ mod tests {
         );
         let providers = Providers {
             ints: HashMap::from([("test:burn".to_owned(), json!(42))]).into(),
-            floats: HashMap::from([("test:speed".to_owned(), json!(2.5))]),
+            floats: HashMap::from([("test:speed".to_owned(), json!(2.5))]).into(),
         };
         let patched = |id: &str, burn: Tag, speed: Tag| {
             let mut stack = ItemStack::new(id, 1);

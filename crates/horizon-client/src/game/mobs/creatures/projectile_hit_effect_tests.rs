@@ -62,9 +62,8 @@ fn with_game(test: impl FnOnce(&mut Game<'_>)) {
     test(&mut game);
 }
 
-/// A data pack with a bow enchantment whose post-attack ignites the victim
-/// and one whose hit-block effect summons a lightning bolt, installed the
-/// way a world's data packs load. Returns the pack root to remove after.
+/// A data pack with bow damage, post-attack and hit-block effects, installed
+/// the way a world's data packs load. Returns the pack root to remove after.
 fn install_hit_effects(game: &mut Game<'_>) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let root = std::env::temp_dir().join(format!(
@@ -94,6 +93,19 @@ fn install_hit_effects(game: &mut Game<'_>) -> std::path::PathBuf {
             "anvil_cost": 1, "slots": ["mainhand"], "effects": effects,
         })
     };
+    std::fs::write(
+        definitions.join("damage_by_biome.json"),
+        serde_json::to_vec(&base(serde_json::json!({
+            "minecraft:damage": [{
+                "effect": {"type": "minecraft:add", "value": 3.0},
+                "requirements": {"type": "minecraft:random_chance", "chance": {
+                    "type": "minecraft:environment_attribute", "attribute": "minecraft:audio/music_volume"
+                }},
+            }],
+        })))
+        .unwrap(),
+    )
+    .unwrap();
     std::fs::write(
         definitions.join("flame_on_hit.json"),
         serde_json::to_vec(&base(serde_json::json!({
@@ -196,6 +208,30 @@ fn pig(game: &mut Game<'_>, n: i32, x: f64, z: f64) -> u32 {
         .find(|m| game.persist.uuid_of(m.id) == Some([131, 0, 0, n]))
         .map(|m| m.id)
         .unwrap()
+}
+
+/// `Enchantment.damageContext` uses the victim's position. Music volume
+/// is 1 in plains and 0 in a pale garden, so neither roll depends on luck.
+#[test]
+#[ignore = "daily"]
+fn weapon_damage_samples_the_victims_environment() {
+    with_game(|game| {
+        let root = install_hit_effects(game);
+        assert!(game.run_command("fillbiome 0 200 0 15 207 15 pale_garden"));
+        assert!(game.run_command("fillbiome 0 200 0 7 207 7 plains"));
+        let plains = pig(game, 1, 4.5, 4.5);
+        let garden = pig(game, 2, 10.5, 10.5);
+        game.inventory[game.selected] = Some(bow_with(Some(("testhit:damage_by_biome", 1))));
+        assert_eq!(
+            game.enchanted_damage("minecraft:pig", 2.0, Some(plains)),
+            5.0
+        );
+        assert_eq!(
+            game.enchanted_damage("minecraft:pig", 2.0, Some(garden)),
+            2.0
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    });
 }
 
 /// `AbstractArrow.onHitEntity`: an arrow that hurt a mob leaves one stuck

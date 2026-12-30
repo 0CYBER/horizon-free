@@ -191,7 +191,9 @@ impl Game<'_> {
                 else {
                     return;
                 };
+                let place = self.hit_place(Some(origin));
                 let ctx = EffectContext {
+                    place: Some(&place),
                     this: Some(kind),
                     items: Some(world_items!(self)),
                     // `Enchantment.entityContext`: ORIGIN is the projectile's

@@ -768,21 +768,13 @@ impl GameLevel<'_> {
             )),
             None => saved_entity(self.world, [pos.x, pos.y, pos.z]),
         };
-        let biome = self
-            .world
-            .chunks
-            .get(&(pos.x >> 4, pos.z >> 4))
-            .map(|chunk| {
-                let biome = chunk.biome(pos.x & 15, pos.y, pos.z & 15);
-                self.biomes.get(biome).name.clone()
-            });
         let at = [pos.x, pos.y, pos.z];
         let centre = at.map(|v| f64::from(v) + 0.5);
         // What a mod's block entity adds to the components it collects.
         let implicit = block_entity
             .as_ref()
             .and_then(|_| Game::mod_entity_components_in(self.world, at, || self.api_level));
-        let mut place = self.unpack_place(centre, key, Some(state), biome, block_entity);
+        let mut place = self.unpack_place(centre, key, Some(state), block_entity);
         crate::game::api_values::add_implicit_components(
             &mut place.block_entity_components,
             implicit,

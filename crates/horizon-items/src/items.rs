@@ -9,7 +9,7 @@ mod loot_functions;
 mod loot_query;
 use crate::{Result, blocks::BlockFacts};
 use horizon_core::identifier::full;
-use horizon_core::random::RandomSource;
+use horizon_core::random::{LegacyRandom, RandomSource};
 use horizon_world::registry::{BlockRegistry, BlockStateId};
 use horizon_world::{
     item_defaults::ItemDefaults,
@@ -2669,125 +2669,178 @@ pub fn int_provider_with(
     random: &mut impl RandomSource,
     mut condition: impl FnMut(&Value) -> bool,
 ) -> Option<i32> {
-    fn resolve(
-        value: &Value,
-        random: &mut impl RandomSource,
-        mut condition: &mut impl FnMut(&Value) -> bool,
-    ) -> Option<Value> {
-        let object = match value {
-            Value::Object(object) => object,
-            Value::Array(values) => {
-                let mut copy = values.clone();
-                for value in &mut copy {
-                    *value = resolve(value, random, condition)?;
-                }
-                return Some(Value::Array(copy));
-            }
-            _ => return Some(value.clone()),
-        };
-        let kind = full(object.get("type").and_then(Value::as_str).unwrap_or(""));
-        if kind == "minecraft:conditional" {
-            let key = if condition(object.get("condition")?) {
-                "on_true"
-            } else {
-                "on_false"
-            };
-            return resolve(object.get(key).unwrap_or(&Value::Null), random, condition)
-                .or(Some(Value::Number(0.into())));
-        }
-        if kind == "minecraft:number_dispatcher" {
-            let selected = object
-                .get("cases")
-                .and_then(Value::as_array)
-                .and_then(|cases| {
-                    cases
-                        .iter()
-                        .find(|case| case.get("condition").is_some_and(&mut condition))
-                })
-                .and_then(|case| case.get("value"))
-                .or_else(|| object.get("default"));
-            return resolve(selected.unwrap_or(&Value::Null), random, condition)
-                .or(Some(Value::Number(0.into())));
-        }
-        if kind == "minecraft:weighted_list" {
-            let entries = object.get("distribution")?.as_array()?;
-            let weight = |entry: &Value| {
-                entry
-                    .get("weight")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(1.0)
-                    .trunc()
-                    .max(0.0) as u64
-            };
-            let total = entries
-                .iter()
-                .map(weight)
-                .try_fold(0u64, u64::checked_add)?;
-            if total == 0 {
-                return None;
-            }
-            let total = i32::try_from(total).ok()?;
-            let mut pick = u64::try_from(random.next_int_bound(total).ok()?).ok()?;
-            let chosen = entries.iter().find(|entry| {
-                let weight = weight(entry);
-                if pick < weight {
-                    true
-                } else {
-                    pick -= weight;
-                    false
-                }
-            })?;
-            return resolve(chosen.get("data")?, random, condition);
-        }
-        let mut copy = object.clone();
-        for value in copy.values_mut() {
-            *value = resolve(value, random, condition)?;
-        }
-        Some(Value::Object(copy))
-    }
-    fn known(value: &Value, int: bool) -> bool {
-        if value.is_number() {
-            return true;
-        }
-        let object = match value.as_object() {
-            Some(object) => object,
-            None => return false,
-        };
-        let kind = full(object.get("type").and_then(Value::as_str).unwrap_or(""));
-        let field = |key: &str, integer| object.get(key).is_some_and(|v| known(v, integer));
-        match kind.as_ref() {
-            "minecraft:constant" => field("value", int),
-            "minecraft:uniform" => field("min", int) && field("max", int),
-            "minecraft:from_float" => int && field("input", false),
-            "minecraft:from_int" => !int && field("input", true),
-            "minecraft:binomial" => int && field("n", true) && field("p", false),
-            "minecraft:add" | "minecraft:mul" | "minecraft:avg" | "minecraft:min"
-            | "minecraft:max" => object
-                .get("inputs")
-                .and_then(Value::as_array)
-                .is_some_and(|xs| xs.iter().all(|x| known(x, int))),
-            "minecraft:sub" | "minecraft:div" | "minecraft:mod" => {
-                field("left", int) && field("right", int)
-            }
-            "minecraft:floor_div" | "minecraft:floor_mod" => {
-                int && field("left", true) && field("right", true)
-            }
-            "minecraft:pow" => field("base", int) && field("exponent", int),
-            "minecraft:abs" | "minecraft:negate" => field("input", int),
-            "minecraft:length" => {
-                !int && object
-                    .get("inputs")
-                    .and_then(Value::as_array)
-                    .is_some_and(|xs| xs.iter().all(|x| known(x, int)))
-            }
-            "minecraft:floor" | "minecraft:ceil" | "minecraft:round" | "minecraft:truncate"
-            | "minecraft:sqrt" | "minecraft:sin" | "minecraft:cos" => !int && field("input", int),
-            _ => false,
-        }
-    }
-    let value = resolve(v, random, &mut condition)?;
-    known(&value, true).then(|| LootContext::int_number(&value, random))
+    let selected = resolve_number(
+        v,
+        true,
+        random,
+        &mut |predicate, _| condition(predicate),
+        None,
+    )?;
+    Some(LootContext::int_number(&selected, random))
 }
+
+/// A named or composite chance in an enchantment requirement uses the
+/// effect's place and draws from the same stream as the final chance test.
+pub(crate) fn effect_chance(
+    v: &Value,
+    place: &horizon_world::loot::LootPlace,
+    level: u32,
+    random: &mut LegacyRandom,
+    mut condition: impl FnMut(&Value, &mut LegacyRandom) -> bool,
+) -> Option<f32> {
+    horizon_world::loot::with_native_loot_place(place.clone(), || {
+        let selected = resolve_number(v, false, random, &mut condition, Some(level))?;
+        Some(LootContext::number(&selected, random))
+    })
+}
+
+// Resolve only typed number fields. Identifiers elsewhere (e.g. the
+// attribute name or a predicate's target) are not provider references.
+fn resolve_number<R: RandomSource>(
+    value: &Value,
+    int: bool,
+    random: &mut R,
+    condition: &mut impl FnMut(&Value, &mut R) -> bool,
+    level: Option<u32>,
+) -> Option<Value> {
+    use horizon_world::loot::number_math;
+    if value.is_number() {
+        return Some(value.clone());
+    }
+    if let Some(name) = value.as_str() {
+        return number_math::named(name, int, |v| {
+            resolve_number(v, int, random, condition, level)
+        })?;
+    }
+    let object = value.as_object()?;
+    let kind = full(object.get("type")?.as_str()?);
+    if kind == "minecraft:conditional" {
+        let key = if condition(object.get("condition")?, random) {
+            "on_true"
+        } else {
+            "on_false"
+        };
+        return match object.get(key) {
+            Some(v) => resolve_number(v, int, random, condition, level),
+            None if key == "on_false" => Some(Value::from(0)),
+            None => None,
+        };
+    }
+    if kind == "minecraft:number_dispatcher" {
+        let selected = object
+            .get("cases")
+            .and_then(Value::as_array)
+            .and_then(|cases| {
+                cases
+                    .iter()
+                    .find(|case| case.get("condition").is_some_and(|c| condition(c, random)))
+            })
+            .and_then(|case| case.get("value"))
+            .or_else(|| object.get("default"));
+        return match selected {
+            Some(v) => resolve_number(v, int, random, condition, level),
+            None => Some(Value::from(0)),
+        };
+    }
+    if kind == "minecraft:weighted_list" {
+        let entries = object.get("distribution")?.as_array()?;
+        let weight = |entry: &Value| {
+            entry
+                .get("weight")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0)
+                .trunc()
+                .max(0.0) as u64
+        };
+        let total = entries
+            .iter()
+            .map(weight)
+            .try_fold(0u64, u64::checked_add)?;
+        if total == 0 {
+            return None;
+        }
+        let total = i32::try_from(total).ok()?;
+        let mut pick = u64::try_from(random.next_int_bound(total).ok()?).ok()?;
+        let chosen = entries.iter().find(|entry| {
+            let weight = weight(entry);
+            if pick < weight {
+                true
+            } else {
+                pick -= weight;
+                false
+            }
+        })?;
+        return resolve_number(chosen.get("data")?, int, random, condition, level);
+    }
+    let fields: &[(&str, bool)] = match kind.as_ref() {
+        "minecraft:enchantment_level" => {
+            return Some(Value::from(crate::enchant::level_value(
+                &value["amount"],
+                level?,
+            )));
+        }
+        "minecraft:environment_attribute" => {
+            number_math::number_attribute(value["attribute"].as_str()?, int).ok()?;
+            return Some(value.clone());
+        }
+        "minecraft:constant" => return value["value"].is_number().then(|| value.clone()),
+        "minecraft:uniform" => &[("min", int), ("max", int)],
+        "minecraft:from_float" if int => &[("input", false)],
+        "minecraft:from_int" if !int => &[("input", true)],
+        "minecraft:binomial" if int => &[("n", true), ("p", false)],
+        "minecraft:add" | "minecraft:mul" | "minecraft:avg" | "minecraft:min" | "minecraft:max"
+        | "minecraft:length"
+            if !int || kind != "minecraft:length" =>
+        {
+            let mut copy = object.clone();
+            let inputs = copy.get_mut("inputs")?;
+            let values = match inputs {
+                Value::Array(list) => list.as_mut_slice(),
+                one => std::slice::from_mut(one),
+            };
+            for input in values {
+                *input = resolve_number(input, int, random, condition, level)?;
+            }
+            return Some(Value::Object(copy));
+        }
+        // Float Modulus reads the divisor first and short-circuits on zero.
+        "minecraft:mod" if !int => &[("right", false), ("left", false)],
+        "minecraft:sub" | "minecraft:div" | "minecraft:mod" => &[("left", int), ("right", int)],
+        "minecraft:floor_div" | "minecraft:floor_mod" if int => &[("left", true), ("right", true)],
+        "minecraft:pow" => &[("base", int), ("exponent", int)],
+        "minecraft:abs" | "minecraft:negate" => &[("input", int)],
+        "minecraft:floor" | "minecraft:ceil" | "minecraft:round" | "minecraft:truncate"
+        | "minecraft:sqrt" | "minecraft:sin" | "minecraft:cos"
+            if !int =>
+        {
+            &[("input", false)]
+        }
+        _ => return None,
+    };
+    let mut copy = object.clone();
+    for &(key, integer) in fields {
+        let child = copy.get_mut(key)?;
+        *child = resolve_number(child, integer, random, condition, level)?;
+        if !int && kind == "minecraft:mod" && key == "right" {
+            let divisor = LootContext::number(child, random);
+            if divisor == 0.0 {
+                return Some(Value::from(0));
+            }
+            *child = Value::from(divisor);
+        }
+    }
+    // Finish each random draw before selecting a later sibling. Leaving
+    // a uniform or binomial node for the arithmetic pass reverses their order.
+    let resolved = Value::Object(copy);
+    match kind.as_ref() {
+        "minecraft:uniform" if !int => Some(Value::from(LootContext::number(&resolved, random))),
+        "minecraft:uniform" | "minecraft:binomial" => {
+            Some(Value::from(LootContext::int_number(&resolved, random)))
+        }
+        _ => Some(resolved),
+    }
+}
+
 impl<'a, R> LootContext<'a, R> {
     fn new(
         items: &'a Items,
@@ -2854,6 +2907,10 @@ impl<R: RandomSource> LootContext<'_, R> {
     }
     fn number(v: &Value, random: &mut R) -> f32 {
         match v {
+            Value::String(id) => {
+                horizon_world::loot::number_math::named(id, false, |v| Self::number(v, random))
+                    .unwrap_or(0.0)
+            }
             Value::Number(n) => n.as_f64().unwrap_or(0.0) as f32,
             Value::Object(o) => match &*full(
                 o.get("type")
@@ -2884,6 +2941,12 @@ impl<R: RandomSource> LootContext<'_, R> {
         }
     }
     fn int_number(v: &Value, random: &mut R) -> i32 {
+        if let Some(id) = v.as_str() {
+            return horizon_world::loot::number_math::named(id, true, |v| {
+                Self::int_number(v, random)
+            })
+            .unwrap_or(0);
+        }
         let kind = v["type"].as_str().map(full);
         if let Value::Object(o) = v
             && kind.as_deref().is_none_or(|k| k == "minecraft:uniform")
@@ -4715,6 +4778,84 @@ mod tests {
             let count = int_provider_with(&sum, &mut LegacyRandom::new(7), |_| holds);
             assert_eq!(count, Some(expected), "{holds}");
         }
+    }
+
+    #[test]
+    fn named_number_providers_follow_their_registry_and_stop_at_cycles() {
+        use horizon_world::loot::LootLevel;
+        let place = LootPlace {
+            level: Some(LootLevel {
+                int_providers: HashMap::from([
+                    ("p:n".to_owned(), json!({"type":"from_float","input":"p:n"})),
+                    ("p:loop".to_owned(), json!("p:loop")),
+                ])
+                .into(),
+                float_providers: HashMap::from([("p:n".to_owned(), json!(3.75))]).into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut random = LegacyRandom::new(1);
+        with_native_loot_place(place, || {
+            assert_eq!(int_provider(&json!("p:n"), &mut random), 3);
+            assert_eq!(int_provider(&json!("p:loop"), &mut random), 0);
+        });
+        assert_eq!(int_provider(&json!("p:n"), &mut random), 0);
+    }
+
+    #[test]
+    fn named_modifier_selectors_draw_once_and_preserve_numeric_types() {
+        use horizon_world::loot::LootLevel;
+        let place = LootPlace {
+            level: Some(LootLevel {
+                int_providers: HashMap::from([
+                    (
+                        "p:n".to_owned(),
+                        json!({"type":"conditional","condition":{},
+                        "on_true":{"type":"from_float","input":"p:n"}, "on_false":"p:loop"}),
+                    ),
+                    ("p:loop".to_owned(), json!("p:loop")),
+                ])
+                .into(),
+                float_providers: HashMap::from([(
+                    "p:n".to_owned(),
+                    json!({
+                        "type":"weighted_list", "distribution":[{"weight":1,"data":6.75}]
+                    }),
+                )])
+                .into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        with_native_loot_place(place, || {
+            let mut random = LegacyRandom::new(1);
+            let mut decisions = [true, false].into_iter();
+            let count = json!({"type":"add","inputs":[
+                {"type":"uniform","min":1,"max":8}, "p:n"
+            ]});
+            let value = int_provider_with(&count, &mut random, |_| decisions.next().unwrap());
+            // Java Random(1) draws 6 in [1,8], then consumes nextInt(1)
+            // for the weighted list. Selecting first would give 1 + 6.
+            assert_eq!(value, Some(12));
+            assert_eq!(random.next_int(), 1_761_283_695);
+            assert_eq!(
+                int_provider_with(&count, &mut random, |_| decisions.next().unwrap()),
+                None
+            );
+        });
+    }
+
+    #[test]
+    fn a_zero_float_modulus_skips_the_dividends_selector() {
+        let count = json!({"type":"from_float", "input":{
+            "type":"mod", "right":0.0,
+            "left":{"type":"weighted_list","distribution":[{"weight":1,"data":7.0}]}
+        }});
+        let mut random = LegacyRandom::new(1);
+        assert_eq!(int_provider_with(&count, &mut random, |_| false), Some(0));
+        // Java Random(1), with no draws before nextInt().
+        assert_eq!(random.next_int(), -1_155_869_325);
     }
 
     /// `Instrument.DIRECT_CODEC` reads `durability_damage` as a non-negative

@@ -674,6 +674,8 @@ pub struct Knock {
 pub struct ArmorWeapon {
     pub stack: crate::items::ItemStack,
     pub enchantments: std::sync::Arc<crate::enchant::Enchantments>,
+    /// The damaged player's level and position for enchantment requirements.
+    pub place: Box<horizon_world::loot::LootPlace>,
     /// The causing and direct entity's type id: one entity swung.
     pub attacker: String,
     /// `DamageSource.isDirect`: the causing entity swung itself.
@@ -1984,6 +1986,7 @@ impl<'a> ArmorWorld for Environment<'a> {
             // `Enchantment.damageContext`: ORIGIN is the victim's (the
             // player's) position.
             origin: Some(self.victim.position),
+            place: Some(&weapon.place),
             ..Default::default()
         };
         Ok(weapon.enchantments.modify_value(

@@ -333,7 +333,14 @@ impl Game<'_> {
             let mut t =
                 crate::game::trident::ThrownTrident::from_nbt(n, &tag, &self.pack.assets.registry);
             let fresh = horizon_client::save::insecure_uuid(&mut t.random);
-            t.read_loyalty(&world_stations!(self).enchantments, &mut self.world.random);
+            let p = t.position;
+            let place = self.hit_place(Some([p.x, p.y, p.z]));
+            t.loyalty = horizon_gameplay::trident::loyalty_from_item_at(
+                &world_stations!(self).enchantments,
+                &t.stack,
+                &place,
+                &mut self.world.random,
+            );
             t.id = self.take_entity_id();
             // One that came through a portal keeps its cooldown.
             let id = t.id;

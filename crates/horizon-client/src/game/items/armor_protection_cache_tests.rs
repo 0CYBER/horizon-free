@@ -65,8 +65,23 @@ fn location_gated_protection_bypasses_the_cache() {
         "supported_items": "#minecraft:enchantable/armor",
         "weight": 10
     });
+    let mut environment = plain.clone();
+    environment["effects"]["minecraft:damage_protection"][0]["requirements"] = serde_json::json!({
+        "type": "minecraft:random_chance",
+        "chance": {"type": "minecraft:environment_attribute", "attribute": "minecraft:audio/music_volume"}
+    });
+    let mut named = plain.clone();
+    named["effects"]["minecraft:damage_protection"][0]["requirements"] = serde_json::json!({
+        "condition": "minecraft:random_chance",
+        "chance": "test:biome_chance"
+    });
     let enchantments = crate::enchant::Enchantments::default()
-        .with_entries([("test:gated", &gated), ("test:plain", &plain)])
+        .with_entries([
+            ("test:gated", &gated),
+            ("test:environment", &environment),
+            ("test:named", &named),
+            ("test:plain", &plain),
+        ])
         .unwrap()
         .unwrap();
     let boots = |id: &str| {
@@ -74,10 +89,12 @@ fn location_gated_protection_bypasses_the_cache() {
         stack.data_mut().enchantments = vec![(Arc::from(id), 1)];
         Some(stack)
     };
-    assert!(potions::protection_reads_location(
-        &[boots("test:gated")],
-        &enchantments
-    ));
+    for id in ["test:gated", "test:environment", "test:named"] {
+        assert!(
+            potions::protection_reads_location(&[boots(id)], &enchantments),
+            "{id}"
+        );
+    }
     assert!(!potions::protection_reads_location(
         &[boots("test:plain")],
         &enchantments

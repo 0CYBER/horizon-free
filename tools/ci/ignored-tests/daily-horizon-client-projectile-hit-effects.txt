@@ -3,4 +3,5 @@
 horizon-client game::creatures::projectile_hit_effect_tests::a_projectile_runs_its_weapons_post_attack_effects_on_the_victim lib daily resources
 horizon-client game::creatures::projectile_hit_effect_tests::a_stuck_arrow_runs_its_weapons_hit_block_effects lib daily resources
 horizon-client game::creatures::projectile_hit_effect_tests::an_arrow_that_hurts_a_mob_leaves_an_arrow_stuck_in_it lib daily resources
+horizon-client game::creatures::projectile_hit_effect_tests::weapon_damage_samples_the_victims_environment lib daily resources
 horizon-client game::potions::tests::a_thrown_potion_first_tick_is_pushed_by_its_bubble_column lib daily resources

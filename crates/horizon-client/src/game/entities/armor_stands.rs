@@ -2836,7 +2836,7 @@ impl Game<'_> {
             let armor = matches!(slot, "head" | "chest" | "legs" | "feet");
             let hand = matches!(slot, "mainhand" | "offhand");
             for (id, level) in stack.enchantments() {
-                let Some(def) = self.res.stations().enchantments.get(id) else {
+                let Some(def) = world_stations!(self).enchantments.get(id) else {
                     continue;
                 };
                 if !def.slots.iter().any(|s| {
@@ -2868,22 +2868,21 @@ impl Game<'_> {
         } else {
             format!("minecraft:{damage_type}")
         };
+        let pos = self.armor_stands[i].position;
+        let place = self.hit_place(Some([pos.x, pos.y, pos.z]));
         let ctx = horizon_client::enchant::EffectContext {
-            items: Some(self.res.items()),
+            items: Some(world_items!(self)),
             damage_type: Some(&canonical),
             is_direct: attacker.is_some(),
             this: Some("minecraft:armor_stand"),
             attacker: attacker.as_deref(),
             direct_attacker: attacker.as_deref(),
             // `Enchantment.damageContext`: ORIGIN is the stand's position.
-            origin: Some([
-                self.armor_stands[i].position.x,
-                self.armor_stands[i].position.y,
-                self.armor_stands[i].position.z,
-            ]),
+            origin: place.origin,
+            place: Some(&place),
             ..Default::default()
         };
-        let ench = &self.res.stations().enchantments;
+        let ench = &world_stations!(self).enchantments;
         let rng = &mut self.world.random;
         for (req, level) in checks {
             if req.is_none_or(|r| ench.condition(&r, level, &ctx, rng)) {

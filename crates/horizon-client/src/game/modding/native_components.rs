@@ -426,7 +426,9 @@ impl Game<'_> {
         let source = self.item_resource_damage_source(stack, attacker)?;
         let source = source.damage_type.to_string();
         let effective = self.item_combat_stack(stack);
+        let place = self.hit_place(origin);
         let ctx = horizon_items::enchant::EffectContext {
+            place: Some(&place),
             this: Some(&target),
             attacker: Some(&actor),
             direct_attacker: Some(&actor),
@@ -717,6 +719,7 @@ impl Game<'_> {
             world_items!(self),
             stack,
             points,
+            &self.hit_place(None),
             &mut self.world.random,
         )
     }

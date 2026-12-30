@@ -1046,13 +1046,20 @@ impl Game<'_> {
                 self.clean_saved_stack(&mut tag, "item");
                 let loaded = entity_nbt::trident_from_nbt(&tag).ok_or_else(stale)?;
                 let uuid = self.uuid_for(id);
+                let p = loaded.position;
+                let place = self.hit_place(Some([p.x, p.y, p.z]));
                 let trident = self
                     .tridents
                     .iter_mut()
                     .find(|trident| trident.id == id)
                     .ok_or_else(stale)?;
                 trident.load_nbt(loaded, &tag, &self.pack.assets.registry);
-                trident.read_loyalty(&world_stations!(self).enchantments, &mut self.world.random);
+                trident.loyalty = horizon_gameplay::trident::loyalty_from_item_at(
+                    &world_stations!(self).enchantments,
+                    &trident.stack,
+                    &place,
+                    &mut self.world.random,
+                );
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Rocket(id) => {

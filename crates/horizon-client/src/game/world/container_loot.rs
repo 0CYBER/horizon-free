@@ -516,10 +516,14 @@ impl super::GameLevel<'_> {
         origin: [f64; 3],
         at: (i32, i32, i32),
         at_state: Option<horizon_world::registry::BlockStateId>,
-        biome: Option<String>,
         block_entity: Option<Tag>,
     ) -> horizon_world::loot::LootPlace {
         let loaded = self.world.is_loaded_at(at.0, at.1, at.2);
+        let biome = self
+            .world
+            .chunks
+            .get(&(at.0 >> 4, at.2 >> 4))
+            .map(|chunk| self.biomes.get(chunk.biome(at.0 & 15, at.1, at.2 & 15)));
         let state = at_state.or_else(|| loaded.then(|| self.world.block(at.0, at.1, at.2)));
         let fluid = state.map(|state| match self.facts.get(state).fluid {
             crate::blocks::Fluid::Water => "minecraft:water".to_owned(),
@@ -545,8 +549,13 @@ impl super::GameLevel<'_> {
                     .map(|&(clock, total)| (clock.to_owned(), total))
                     .collect(),
                 int_providers: self.int_providers.clone(),
+                float_providers: self.float_providers.clone(),
+                environment: Some(
+                    self.environment
+                        .loot_environment(self.weather_levels, biome),
+                ),
             }),
-            biome,
+            biome: biome.map(|b| b.name.clone()),
             block: state.map(|state| horizon_world::loot::LootBlockState {
                 name: self.facts.get(state).name.to_string(),
                 properties: self
@@ -584,12 +593,6 @@ impl super::GameLevel<'_> {
             };
             let p = self.carts[i].position;
             let pos = (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
-            let biome = self.world.chunks.get(&(pos.0 >> 4, pos.2 >> 4)).map(|c| {
-                self.biomes
-                    .get(c.biome(pos.0 & 15, pos.1, pos.2 & 15))
-                    .name
-                    .clone()
-            });
             let key = (i32::MAX - 15, super::minecarts::CART_KEY_Y, id as i32);
             let mut slots = self.carts[i].items.clone();
             if let Some(BlockEntity::Chest(open)) = self.world.block_entities.get(&key) {
@@ -600,7 +603,7 @@ impl super::GameLevel<'_> {
             let mut sequences = std::mem::take(self.rand_sequences);
             // The null-player access still rolls with vanilla's ORIGIN (the
             // vehicle's position); only the entity and luck are absent.
-            let place = self.unpack_place([p.x, p.y, p.z], pos, None, biome.clone(), None);
+            let place = self.unpack_place([p.x, p.y, p.z], pos, None, None);
             fill_with_random(
                 &pending,
                 &mut slots,
@@ -609,7 +612,7 @@ impl super::GameLevel<'_> {
                 &mut sequences,
                 self.seed,
                 horizon_world::loot::ContainerLootContext {
-                    biome: biome.as_deref(),
+                    biome: place.biome.as_deref(),
                     place: Some(&place),
                     ..Default::default()
                 },
@@ -649,12 +652,6 @@ impl super::GameLevel<'_> {
         let Some(pending) = take_block_pending(self.world, key) else {
             return;
         };
-        let biome = self.world.chunks.get(&(key.0 >> 4, key.2 >> 4)).map(|c| {
-            self.biomes
-                .get(c.biome(key.0 & 15, key.1, key.2 & 15))
-                .name
-                .clone()
-        });
         let Some(entity) = self.world.block_entities.get(&key) else {
             return;
         };
@@ -693,7 +690,6 @@ impl super::GameLevel<'_> {
             [key.0 as f64 + 0.5, key.1 as f64 + 0.5, key.2 as f64 + 0.5],
             key,
             None,
-            biome.clone(),
             Some(block_entity),
         );
         fill_with_random(
@@ -704,7 +700,7 @@ impl super::GameLevel<'_> {
             &mut sequences,
             self.seed,
             horizon_world::loot::ContainerLootContext {
-                biome: biome.as_deref(),
+                biome: place.biome.as_deref(),
                 place: Some(&place),
                 ..Default::default()
             },

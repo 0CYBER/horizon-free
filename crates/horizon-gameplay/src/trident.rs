@@ -531,11 +531,22 @@ pub fn trident_return_acceleration(
     origin: Option<[f64; 3]>,
     random: &mut horizon_core::random::LegacyRandom,
 ) -> i32 {
+    return_acceleration(enchantments, stack, origin, None, random)
+}
+
+fn return_acceleration(
+    enchantments: &horizon_client::enchant::Enchantments,
+    stack: &ItemStack,
+    origin: Option<[f64; 3]>,
+    place: Option<&horizon_world::loot::LootPlace>,
+    random: &mut horizon_core::random::LegacyRandom,
+) -> i32 {
     // `Enchantment.entityContext(trident, trident.position())`: the trident
     // is `this`, and ORIGIN is its position.
     let ctx = horizon_client::enchant::EffectContext {
         this: Some("minecraft:trident"),
         origin,
+        place,
         ..Default::default()
     };
     let acceleration = enchantments.modify_value(
@@ -557,6 +568,16 @@ pub fn loyalty_from_item(
     random: &mut horizon_core::random::LegacyRandom,
 ) -> u32 {
     trident_return_acceleration(enchantments, stack, origin, random).clamp(0, 127) as u32
+}
+
+/// The server's `ThrownTrident.getLoyaltyFromItem`, including its level.
+pub fn loyalty_from_item_at(
+    enchantments: &horizon_client::enchant::Enchantments,
+    stack: &ItemStack,
+    place: &horizon_world::loot::LootPlace,
+    random: &mut horizon_core::random::LegacyRandom,
+) -> u32 {
+    return_acceleration(enchantments, stack, place.origin, Some(place), random).clamp(0, 127) as u32
 }
 pub const HALF: f64 = 0.25;
 /// `Breeze.PROJECTILE_DEFLECTION`: `ProjectileDeflection.REVERSE` at power

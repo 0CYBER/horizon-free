@@ -1440,9 +1440,23 @@ impl Enchantments {
         if !self.has_component(weapon, "minecraft:ammo_use") {
             return amount;
         }
+        self.process_ammo_use_at(weapon, ammo, items, random, amount, None)
+    }
+
+    /// `Enchantment.itemContext` has the level even without an ORIGIN.
+    pub fn process_ammo_use_at(
+        &self,
+        weapon: &ItemStack,
+        ammo: &ItemStack,
+        items: &Items,
+        random: &mut LegacyRandom,
+        amount: i32,
+        place: Option<&horizon_world::loot::LootPlace>,
+    ) -> i32 {
         let ctx = EffectContext {
             tool: Some(ammo),
             items: Some(items),
+            place,
             ..Default::default()
         };
         self.modify_value(
@@ -1690,14 +1704,30 @@ impl Enchantments {
                 };
                 self.entity_predicate_matches(&c["predicate"], entity, motion)
             }
-            "minecraft:random_chance" => {
+            "minecraft:random_chance" | "random_chance" => {
                 let chance = match &c["chance"] {
+                    v if matches!(
+                        v["type"].as_str(),
+                        Some("minecraft:environment_attribute" | "environment_attribute")
+                    ) =>
+                    {
+                        horizon_world::loot::number_math::environment_float(v, ctx.place)
+                            .unwrap_or(0.0)
+                    }
                     Value::Object(o)
                         if o.get("type").and_then(Value::as_str)
                             == Some("minecraft:enchantment_level") =>
                     {
                         level_value(&c["chance"]["amount"], level)
                     }
+                    v if chance_uses_place(v) => ctx
+                        .place
+                        .and_then(|place| {
+                            crate::items::effect_chance(v, place, level, random, |p, rng| {
+                                self.condition(p, level, ctx, rng)
+                            })
+                        })
+                        .unwrap_or(0.0),
                     v => v
                         .as_f64()
                         .map_or_else(|| level_value(v, level), |f| f as f32),
@@ -1733,10 +1763,28 @@ impl Enchantments {
     }
 }
 
+/// An attribute can be nested in arithmetic or in a named provider.
+/// A cached or targetless effect cannot assume a named chance is constant.
+pub fn chance_uses_place(chance: &Value) -> bool {
+    match chance {
+        Value::String(_) => true,
+        Value::Array(list) => list.iter().any(chance_uses_place),
+        Value::Object(fields) => {
+            matches!(
+                chance["type"].as_str(),
+                Some("minecraft:environment_attribute" | "environment_attribute")
+            ) || fields
+                .iter()
+                .any(|(key, v)| key != "type" && chance_uses_place(v))
+        }
+        _ => false,
+    }
+}
+
 /// Whether an effect's `requirements` need more than the enchantment's level and a random draw.
 fn asks_context(c: &Value) -> bool {
     match c["type"].as_str().or(c["condition"].as_str()) {
-        Some("minecraft:random_chance") => false,
+        Some("minecraft:random_chance" | "random_chance") => chance_uses_place(&c["chance"]),
         Some("minecraft:inverted") => asks_context(&c["term"]),
         Some("minecraft:all_of" | "minecraft:any_of") => c["terms"]
             .as_array()
@@ -3103,6 +3151,57 @@ pub mod tests {
             ..Default::default()
         };
         assert!(e.condition(&empty_fluid, 1, &in_place, &mut r));
+    }
+
+    #[test]
+    fn environment_chance_reads_the_effects_place() {
+        use horizon_world::{
+            environment_attributes::AttributeMap,
+            environment_system::Builder,
+            loot::{LootEnvironment, LootLevel, LootPlace},
+        };
+        let condition = json!({"type":"minecraft:random_chance", "chance":{
+            "type":"minecraft:environment_attribute", "attribute":"visual/star_brightness"
+        }});
+        let enchantments = sample();
+        for (brightness, passes) in [(0.0, false), (1.0, true)] {
+            let biome = AttributeMap::parse(&json!({"visual/star_brightness":brightness})).unwrap();
+            let mut system = Builder::default();
+            system.biome_layer([&biome]);
+            let place = LootPlace {
+                origin: Some([8.5, 70.0, -1.0]),
+                level: Some(LootLevel {
+                    float_providers: std::collections::HashMap::from([(
+                        "p:chance".to_owned(),
+                        json!({
+                            "type":"mul", "inputs":[1.0,condition["chance"]]
+                        }),
+                    )])
+                    .into(),
+                    environment: Some(LootEnvironment {
+                        system: system.build().into(),
+                        biome: Some(biome),
+                        weather: (0.0, 0.0),
+                        held_time: None,
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let context = EffectContext {
+                place: Some(&place),
+                ..Default::default()
+            };
+            assert_eq!(
+                enchantments.condition(&condition, 1, &context, &mut LegacyRandom::new(1)),
+                passes
+            );
+            let named = json!({"type":"random_chance","chance":"p:chance"});
+            assert_eq!(
+                enchantments.condition(&named, 1, &context, &mut LegacyRandom::new(1)),
+                passes
+            );
+        }
     }
 
     /// A `damage_protection` effect gated on `location_check` fires only

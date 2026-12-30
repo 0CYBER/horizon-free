@@ -16,7 +16,7 @@ mod biome_maps;
 mod noise;
 
 pub struct Environment {
-    system: System,
+    system: Arc<System>,
     /// What the packs' expressions read; the frame sets it before sampling.
     frame: Arc<RwLock<Frame>>,
     /// Biome attribute maps by biome id, where resource packs changed them; the biome layer
@@ -1079,6 +1079,13 @@ impl Environment {
             }
         }
         builder.biome_layer(biomes.values());
+        // A world's own biome can define a numeric layer absent from the
+        // built-in biomes. It precedes the level's timelines and weather.
+        for attr in &horizon_world::environment_attributes::ATTRIBUTES {
+            if attr.positional() && attr.numeric() {
+                builder.biome_layer_for(attr);
+            }
+        }
         // A world's biome can set `visual/moon_phase` where no loaded biome does (a data
         // pack's biome, in a level whose timelines have no moon): the layer must exist for
         // a positional read of that biome's map, before the timeline layers below.
@@ -1123,7 +1130,7 @@ impl Environment {
         builder.constant_layer(&dimension_post);
         Ok(Self {
             held: fixed_time_of(extra).or_else(|| fixed_time_of(&json)),
-            system: builder.build(),
+            system: Arc::new(builder.build()),
             source: root.clone(),
             dimension: dimension.to_owned(),
             packs: packs.clone(),
@@ -1143,6 +1150,20 @@ impl Environment {
     /// A biome's attribute map (by id, `minecraft:plains`), as the packs left it.
     pub fn biome(&self, id: &str) -> Option<&AttributeMap> {
         self.biomes.get(id)
+    }
+
+    /// The server's frozen stack for a loot roll, before any provider is read.
+    pub fn loot_environment(
+        &self,
+        weather: (f32, f32),
+        biome: Option<&crate::biome::BiomeInfo>,
+    ) -> horizon_world::loot::LootEnvironment {
+        horizon_world::loot::LootEnvironment {
+            system: self.system.clone(),
+            biome: biome.map(|b| b.attributes.clone()),
+            weather,
+            held_time: self.held,
+        }
     }
 
     /// A biome's post-process map from the packs, if any sets one.

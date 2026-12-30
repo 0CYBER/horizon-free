@@ -54,7 +54,8 @@ DispatcherProvider.Case.codec	skip:java		codec
 DispatcherProvider.Case.validate	skip:data		datapack validation
 DistributionProvider.mapCodec	skip:java		codec
 DistributionProvider.validate	skip:data		datapack validation
-EnvironmentAttributeProvider	skip:java		codec only
+EnvironmentAttributeProvider.getRequiredParams	inline	crates/horizon-client/src/game/administration/functions/registry_graph/fields.rs::Fields::number	positional attributes require ORIGIN through holders the table validates
+EnvironmentAttributeProvider.mapCodec	inline	crates/horizon-command/src/codec/number.rs::provider_fields	the attribute field is mandatory
 PowerProvider.mapCodec	skip:java		codec
 PowerProvider.validate	skip:data		datapack validation
 RangeProvider.mapCodec	skip:java		codec
@@ -65,7 +66,9 @@ floats/Average.getFloatUnsafe	port	crates/horizon-client/src/game/administration
 floats/ContextFloatProviders	skip:data		registry bootstrap
 floats/Difference.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	sub arm
 floats/EnchantmentLevelProvider.getFloatUnsafe	port	crates/horizon-items/src/enchant.rs::Enchantments::condition	random_chance arm: chance at the enchantment level; gap: minor: only the random_chance use is read
-floats/EnvironmentAttributeValue	missing		no `environment_attribute` provider in `loot.rs::level_value`
+floats/EnvironmentAttributeValue.<clinit>	inline	crates/horizon-world/src/loot/number_math.rs::number_attribute	ATTRIBUTE_CODEC accepts only attributes with a float conversion
+floats/EnvironmentAttributeValue.getFloatUnsafe	port	crates/horizon-world/src/loot/number_math.rs::environment_float	the provider drawn in both loot evaluators and /compute
+floats/EnvironmentAttributeValue.getAsFloat	port	crates/horizon-world/src/loot/number_math.rs::environment_float	sample the level at ORIGIN or the dimension alone for non-positional attributes
 floats/Length.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	length arm
 floats/Maximum.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	max arm
 floats/Minimum.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	min arm
@@ -86,7 +89,9 @@ ints/ContextIntProviders.bootstrap	skip:data		registry bootstrap
 ints/ContextIntProviders.compostable	port	crates/horizon-client/src/game/blocks/composter.rs::Game::compostable	the item's compostable layer provider; evaluated when the composter takes it (Game::composter_add)
 ints/ContextIntProviders.cooking	port	crates/horizon-client-render/src/providers.rs::Providers::burn_time	fuel burn times (the cooking/time_* providers)
 ints/Difference.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	sub arm
-ints/EnvironmentAttributeValue	missing		no `environment_attribute` provider in the int reader (`loot.rs::int`)
+ints/EnvironmentAttributeValue.<clinit>	inline	crates/horizon-world/src/loot/number_math.rs::number_attribute	ATTRIBUTE_CODEC requires toInt, which only INTEGER has
+ints/EnvironmentAttributeValue.getIntUnsafe	skip:data		no registered environment attribute supplies an integer in 26.4.1
+ints/EnvironmentAttributeValue.getAsInt	skip:data		no attribute passes the integer codec in 26.4.1, float and angle providers need from_float
 ints/FloorModulus.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	floor_mod arm
 ints/FloorQuotient.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	floor_div arm
 ints/Maximum.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	max arm

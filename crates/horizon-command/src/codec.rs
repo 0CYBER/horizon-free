@@ -1,6 +1,7 @@
 //! ResourceOrIdArgument and the data-fixer-upper decoding of inline values
 //! commands accept (loot predicates, item modifiers, slot sources, context
 //! providers, dialogs), reproducing the codec error messages vanilla reports.
+mod number;
 mod slot_sources;
 
 use super::args::{Registries, is_id_char, parse_identifier, slot_ranges};
@@ -46,6 +47,14 @@ fn dispatch(
     type_registry: &str,
     fields: &dyn Fn(&str, &Compound, &Tag) -> Result<(), String>,
 ) -> Result<(), String> {
+    let (id, map) = dispatched_type(t, reg, type_registry)?;
+    fields(&id, map, t)
+}
+fn dispatched_type<'t>(
+    t: &'t Tag,
+    reg: &Registries,
+    type_registry: &str,
+) -> Result<(String, &'t Compound), String> {
     let Tag::Compound(map) = t else {
         return Err(not_map(t));
     };
@@ -64,7 +73,7 @@ fn dispatch(
             "Unknown registry key in ResourceKey[minecraft:root / {type_registry}]: {id}"
         ));
     }
-    fields(&id, map, t)
+    Ok((id, map))
 }
 /// Required fields, reported in vanilla's order when missing.
 fn require(map: &Compound, t: &Tag, keys: &[&str]) -> Result<(), String> {
@@ -77,26 +86,6 @@ fn require(map: &Compound, t: &Tag, keys: &[&str]) -> Result<(), String> {
         Ok(())
     } else {
         Err(missing.join("; "))
-    }
-}
-/// The required fields of each context number provider type, in the
-/// order DataFixerUpper reports them missing (the reverse of the record's).
-fn provider_fields(id: &str, map: &Compound, t: &Tag) -> Result<(), String> {
-    match id.trim_start_matches("minecraft:") {
-        "uniform" => require(map, t, &["max", "min"]),
-        "constant" => require(map, t, &["value"]),
-        "binomial" => require(map, t, &["p", "n"]),
-        "add" | "mul" | "avg" | "max" | "min" | "length" => require(map, t, &["inputs"]),
-        "sub" | "div" | "mod" | "floor_div" | "floor_mod" => require(map, t, &["right", "left"]),
-        "pow" => require(map, t, &["exponent", "base"]),
-        "abs" | "negate" | "from_float" | "from_int" | "floor" | "ceil" | "round" | "sqrt"
-        | "sin" | "cos" | "truncate" => require(map, t, &["input"]),
-        "conditional" => require(map, t, &["on_true", "condition"]),
-        "number_dispatcher" => require(map, t, &["cases"]),
-        "weighted_list" => require(map, t, &["distribution"]),
-        "enchantment_level" => require(map, t, &["amount"]),
-        "score" => require(map, t, &["score", "target"]),
-        _ => Ok(()),
     }
 }
 /// A holder list codec: a single element, a `#tag`, or a list.
@@ -146,6 +135,12 @@ fn predicate_fields(id: &str, map: &Compound, t: &Tag, reg: &Registries) -> Resu
                 get(map, "term").expect("required field"),
                 reg,
             )
+        }
+        "random_chance" => number::operand(get(map, "chance"), false, reg),
+        "int_value_check" | "float_value_check" => {
+            let int = id == "minecraft:int_value_check";
+            number::operand(get(map, "value"), int, reg)?;
+            number::range(get(map, "test"), int, reg)
         }
         // Other predicate families retain their existing codec/evaluator paths.
         _ => Ok(()),
@@ -277,14 +272,8 @@ fn dfu_feature_error(tag: &Tag, msg: &str) -> String {
 /// Decode an inline value of a ResourceOrIdArgument registry.
 pub fn decode(registry: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
     match registry {
-        "minecraft:context_int_provider" | "minecraft:context_float_provider" => {
-            if is_number(t) {
-                return Ok(());
-            }
-            let ty = format!("{registry}_type");
-            let second = dispatch(t, reg, &ty, &provider_fields);
-            second.map_err(|e| either("Not a number".into(), e))
-        }
+        "minecraft:context_int_provider" => number::decode(t, true, reg),
+        "minecraft:context_float_provider" => number::decode(t, false, reg),
         "minecraft:predicate" => {
             dispatch(t, reg, "minecraft:loot_condition_type", &|id, map, t| {
                 predicate_fields(id, map, t, reg)
@@ -326,7 +315,7 @@ pub fn decode(registry: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
     }
 }
 
-/// Check inline component patches before the modifier can change any slots,
+/// Check inline fields before the modifier can change any slots,
 /// including when it is part of a sequence.
 fn validate_modifier_patches(tag: &Tag, reg: &Registries, outer: bool) -> Result<(), String> {
     if let Tag::List(list) = tag {
@@ -335,25 +324,42 @@ fn validate_modifier_patches(tag: &Tag, reg: &Registries, outer: bool) -> Result
             .try_for_each(|child| validate_modifier_patches(child, reg, false));
     }
     let ty = tag.get("type").and_then(as_string);
+    // A missing or non-map field has no partial result in the typed
+    // codec, so the outer DIRECT_CODEC tries its inline sequence
+    // alternatives too. A map's invalid entry or a nested sequence
+    // child has a partial result and retains its own error.
+    let field_error = |error: String| {
+        if outer {
+            either(
+                error.clone(),
+                either("Not a string".into(), either(not_list(tag), error)),
+            )
+        } else {
+            error
+        }
+    };
     match ty
         .as_deref()
         .map(|id| id.strip_prefix("minecraft:").unwrap_or(id))
     {
+        Some("set_count") => number::operand(tag.get("count"), true, reg).map_err(field_error)?,
+        Some("set_damage") => {
+            number::operand(tag.get("damage"), false, reg).map_err(field_error)?
+        }
+        Some("limit_count") => number::range(tag.get("limit"), true, reg).map_err(field_error)?,
+        Some("enchanted_count_increase") => {
+            number::operand(tag.get("count"), false, reg).map_err(field_error)?
+        }
+        Some("enchant_with_levels") => {
+            number::operand(tag.get("levels"), true, reg).map_err(field_error)?
+        }
+        Some("set_ominous_bottle_amplifier") => {
+            number::operand(tag.get("amplifier"), true, reg).map_err(field_error)?
+        }
+        Some("set_random_dyes") => {
+            number::operand(tag.get("number_of_dyes"), true, reg).map_err(field_error)?
+        }
         Some("set_components") => {
-            // A missing or non-map field has no partial result in the typed
-            // codec, so the outer DIRECT_CODEC tries its inline sequence
-            // alternatives too. A map's invalid entry or a nested sequence
-            // child has a partial result and retains its own error.
-            let field_error = |error: String| {
-                if outer {
-                    either(
-                        error.clone(),
-                        either("Not a string".into(), either(not_list(tag), error)),
-                    )
-                } else {
-                    error
-                }
-            };
             // `SetComponentsFunction`'s patch field is the dispatched
             // component-map codec, which reads a map.
             match tag.get("components") {

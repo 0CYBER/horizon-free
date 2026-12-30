@@ -277,7 +277,7 @@ impl Hook {
     fn cast(
         id: u32,
         eye: Vec3,
-        feet: Vec3,
+        place: &horizon_world::loot::LootPlace,
         rotation: (f32, f32),
         enchantments: &horizon_items::enchant::Enchantments,
         rod: &ItemStack,
@@ -288,7 +288,8 @@ impl Hook {
         // with ORIGIN the angler's position (`entityContext`).
         let ctx = horizon_items::enchant::EffectContext {
             this: Some("minecraft:player"),
-            origin: Some([feet.x, feet.y, feet.z]),
+            origin: place.origin,
+            place: Some(place),
             ..Default::default()
         };
         let lure = (enchantments
@@ -656,7 +657,7 @@ impl Game<'_> {
                 return true;
             }
         }
-        let Some(p) = self.player.as_mut() else {
+        let Some(p) = self.player.as_ref() else {
             return false;
         };
         let at = [p.position.x, p.position.y, p.position.z];
@@ -694,12 +695,12 @@ impl Game<'_> {
             let hook = Hook::cast(
                 self.next_entity,
                 eye,
-                p.position,
+                &self.hit_place(Some(at)),
                 (self.yaw, self.pitch),
                 &world_stations!(self).enchantments,
                 stack,
                 &mut self.world.random,
-                &mut p.random,
+                &mut self.player.as_mut().unwrap().random,
             );
             self.install_fishing_hook(hook);
             // FishingRodItem.use counts a cast, not a reel-in.
@@ -2927,7 +2928,7 @@ mod tests {
         let hook = Hook::cast(
             1,
             Vec3::ZERO,
-            Vec3::ZERO,
+            &Default::default(),
             (0.0, 0.0),
             &enchantments,
             &rod,

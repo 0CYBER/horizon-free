@@ -822,6 +822,23 @@ impl Game<'_> {
         self.sync_damage_type_registry();
         // The same for the packs' worldgen ids and tags (`execute if biome ... #tag`).
         self.sync_worldgen_registries(stack);
+        // /compute and /data resolve named providers at parse time, including
+        // when compiling functions. Use the world's accepted definitions.
+        for registry in [
+            "minecraft:context_int_provider",
+            "minecraft:context_float_provider",
+        ] {
+            if let Some(providers) = self.context_registry(registry) {
+                let mut ids: Vec<_> = providers.keys().cloned().collect();
+                ids.sort_unstable();
+                self.ui
+                    .registries
+                    .by_registry
+                    .entry(registry.into())
+                    .or_default()
+                    .ids = ids;
+            }
+        }
         // The same candidate the prepare step checked: on a world's first open its item tags
         // are not in the live tables yet.
         let (mut registries, errors) = self.check_slot_sources(&store);
