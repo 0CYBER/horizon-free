@@ -692,6 +692,15 @@ def scenarios():
             f'mob minecraft:sheep {x} -60 0.5 0 20 persistent age=-600',
         ])
 
+    # Contact during a dive already in progress. Both boxes are within reach
+    # across the pane, but only the low pane leaves the eye ray clear.
+    for height in (1, 3):
+        add(f'phantom_sweep_pane_{height}', 1, [
+            'player 2.8625 -60 2.5',
+            'mob minecraft:phantom 1.9875 -59.8 2.5 0 1 persistent',
+            *[f'block 2 {-60 + y} 2 minecraft:glass_pane' for y in range(height)],
+        ], 'sweep time=18000')
+
     return s
 
 

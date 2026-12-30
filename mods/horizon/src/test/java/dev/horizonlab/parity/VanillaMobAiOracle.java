@@ -185,6 +185,7 @@ public final class VanillaMobAiOracle {
         long levelSeed = 0;
         /** The day time advances with the game time (sleeping, waking). */
         boolean daycycle;
+        boolean sweep;
         /** Blocks changed before a given tick: (tick, block or fill line). */
         List<Object[]> timed = new ArrayList<>();
         /** Boxes whose block changes are printed every tick. */
@@ -220,6 +221,7 @@ public final class VanillaMobAiOracle {
                             case "thunder" -> s.thunder = true;
                             case "levelseed" -> s.levelSeed = Long.parseLong(kv[1]);
                             case "daycycle" -> s.daycycle = true;
+                            case "sweep" -> s.sweep = true;
                             case "spawning" -> s.spawning = true;
                             default -> throw new IllegalArgumentException(line);
                         }
@@ -396,7 +398,10 @@ public final class VanillaMobAiOracle {
             return true;
         }
 
+        static int bites;
         static void capture(Packet<?> packet) {
+            if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket p && p.getType() == 1039)
+                bites++;
             // The sound, its volume and pitch, and the SoundSource the packet carries.
             if (packet instanceof ClientboundSoundPacket p) {
                 SOUNDS.add(p.getSound().value().location() + " " + f(p.getVolume()) + " " + f(p.getPitch())
@@ -789,7 +794,7 @@ public final class VanillaMobAiOracle {
                             BlockPos pos = new BlockPos(x + s.originX, y, z + s.originZ);
                             watched.put(pos, level.getBlockState(pos));
                         }
-            for (int i = 0; i < ENTS.size(); i++) print(0, i, ENTS.get(i));
+            if (!s.sweep) for (int i = 0; i < ENTS.size(); i++) print(0, i, ENTS.get(i));
             for (int t = 1; t <= s.ticks; t++) {
                 tickMark();
                 if (s.daycycle) this.clockManager().setTotalTicks(clock, s.time + t);
@@ -823,6 +828,24 @@ public final class VanillaMobAiOracle {
                 TracingRandom.tick = t;
                 TracingRandom.on = tracing(s) && t >= traceFrom() && t <= traceTo();
                 SOUNDS.clear();
+                if (s.sweep) {
+                    // Start at contact: reacquiring a target would test the earlier visibility gate.
+                    Mob phantom = (Mob) ENTS.getFirst();
+                    phantom.setTarget(player);
+                    Field phase = field(phantom.getClass(), "attackPhase");
+                    phase.set(phantom, field(phase.getType(), "SWOOP").get(null));
+                    var sweep = ((GoalSelector) get(phantom, "goalSelector")).getAvailableGoals().stream()
+                        .map(WrappedGoal::getGoal)
+                        .filter(goal -> goal.getClass().getSimpleName().equals("PhantomSweepAttackGoal"))
+                        .findFirst().orElseThrow();
+                    bites = 0;
+                    float health = player.getHealth();
+                    sweep.tick();
+                    out.println(t + " 0\tdamage " + f(health - player.getHealth()) + "\tbites " + bites
+                        + "\tcircling " + phase.get(phantom).toString().equals("CIRCLE"));
+                    TRACE.clear();
+                    continue;
+                }
                 for (int i = 0; i < ENTS.size(); i++) {
                     // Villager.refreshBrain builds a new brain with new gates: seed those too.
                     if (ENTS.get(i) instanceof Mob m && m.getBrain() != brains.get(i)) {

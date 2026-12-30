@@ -1,1 +1,2 @@
 horizon-client-lib mobs::phantom::tests::a_phantom_attacks_a_creative_player_only_while_not_invulnerable_or_allied lib daily resources
+horizon-client-lib mobs::phantom::tests::a_window_stops_the_bite_of_an_already_swooping_phantom lib daily resources

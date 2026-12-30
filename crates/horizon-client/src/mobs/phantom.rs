@@ -305,8 +305,15 @@ impl Goal for SweepAttack {
         m.extra.vector = [t.position.x, mid, t.position.z];
         let reach = m.bounds().inflate(Vec3::new(0.2, 0.2, 0.2));
         if reach.intersects(t.bounds) {
-            super::ai::do_hurt_target(m, who, cx);
+            // PhantomSweepAttackGoal.tick ends the swoop even if the target
+            // took cover. Check sight at contact, outside the sensing cache.
             m.extra.flag = false;
+            let eye = Vec3::new(m.position.x, m.eye_y(), m.position.z);
+            let target_eye = Vec3::new(t.position.x, t.eye_y, t.position.z);
+            if !cx.w.line_of_sight_for(Some(m.position.y), eye, target_eye) {
+                return;
+            }
+            super::ai::do_hurt_target(m, who, cx);
             // LevelEvent 1039: the client plays the bite at 0.3 volume, a
             // 0.9-1.0 pitch, and a silent phantom never sends it.
             if !m.silent {
@@ -501,11 +508,7 @@ mod tests {
         }
     }
 
-    /// The swoop's bite is a plain box check (`PhantomSweepAttackGoal.tick`:
-    /// `getBoundingBox().inflate(0.2).intersects(target)`), so a phantom
-    /// pressed against the far side of a foot-high pane wall — its eye-ray
-    /// passes over the wall, so the player stays a valid target — bites
-    /// through the pane, exactly as vanilla 26.3 does.
+    /// The boxes are in reach and the eye-ray clears a low pane.
     #[test]
     #[ignore = "daily"]
     fn a_phantom_bites_a_player_pressed_behind_a_foot_high_pane_wall() {
@@ -529,8 +532,7 @@ mod tests {
                 };
                 m.ai.seen_cache.clear();
                 assert!(target.can_use(&mut m, &mut cx));
-                // Swooping (`PhantomAttackStrategyGoal` set the phase), the
-                // sweep bites on the box overlap alone.
+                // Swooping (`PhantomAttackStrategyGoal` set the phase).
                 m.ai.target = Some(Who::Player);
                 m.extra.flag = true;
                 let mut sweep = SweepAttack {
@@ -555,11 +557,46 @@ mod tests {
         );
     }
 
-    /// A window-height (three-block) pane wall blocks the eye-ray, so
-    /// `PhantomAttackPlayerTargetGoal` never takes the player pressed behind
-    /// it (`TargetingConditions` line of sight) — that gate is what protects
-    /// the player, in Horizon as in vanilla 26.3; the bite's box check alone
-    /// would reach through the 0.125-thick pane.
+    /// A player already targeted can take cover during a swoop. Contact
+    /// still ends the dive, but the window blocks both damage and sound.
+    #[test]
+    #[ignore = "daily"]
+    fn a_window_stops_the_bite_of_an_already_swooping_phantom() {
+        assert!(
+            with_built_test_world(&[], press_setup(67), |w, types| {
+                let mut w = w.clone();
+                w.player = Some(test_player(Vec3::new(2.8625, 64.0, 2.5)));
+                let kind = std::sync::Arc::new(types.types["minecraft:phantom"].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(1.9875, 64.2, 2.5), 0.0);
+                register(&mut m);
+                m.ai.target = Some(Who::Player);
+                m.extra.flag = true;
+                let mut sweep = SweepAttack {
+                    scared: false,
+                    cat_search: 0,
+                };
+                let mut events = Vec::new();
+                let mut level = crate::health::TestLevel::new(0);
+                let mut cx = Cx {
+                    w: &w,
+                    level: &mut level.level(),
+                    events: &mut events,
+                };
+                sweep.tick(&mut m, &mut cx);
+                assert!(!m.extra.flag, "contact ends the swoop");
+                assert!(
+                    !events.iter().any(|e| matches!(
+                        e,
+                        MobEvent::AttackPlayer(..) | MobEvent::LevelEvent { id: 1039, .. }
+                    )),
+                    "{events:?}"
+                );
+            }),
+            "vanilla data is missing"
+        );
+    }
+
+    /// A window-height pane wall also blocks initial targeting.
     #[test]
     #[ignore = "daily"]
     fn a_phantom_cannot_target_a_player_behind_a_window_of_panes() {

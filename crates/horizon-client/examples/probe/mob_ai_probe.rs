@@ -73,6 +73,7 @@ struct Scenario {
     spawning: bool,
     /// The day time moves on with every tick.
     daycycle: bool,
+    sweep: bool,
     /// The player hits a mob for 1 at the start of a tick: (tick, mob index).
     hurts: Vec<(i32, usize)>,
     /// The player feeds an animal at the start of a tick (Animal.mobInteract):
@@ -108,6 +109,7 @@ fn parse(text: &str) -> Vec<Scenario> {
                         "levelseed" => {}
                         "spawning" => s.spawning = true,
                         "daycycle" => s.daycycle = true,
+                        "sweep" => s.sweep = true,
                         _ => panic!("unknown scenario option {kv}"),
                     }
                 }
@@ -1289,8 +1291,10 @@ pub fn main() -> horizon_client::Result<()> {
         // The level random for eating sounds: only goats and sniffers draw
         // from it, and the scenarios feed neither.
         let mut level_random = LegacyRandom::new(0);
-        for (i, m) in mobs.iter().enumerate() {
-            print(&mut out, 0, i, m, s.creative, world.game_time);
+        if !s.sweep {
+            for (i, m) in mobs.iter().enumerate() {
+                print(&mut out, 0, i, m, s.creative, world.game_time);
+            }
         }
         // No player has a chest open in the scenarios.
         let lid_openers = std::collections::HashMap::new();
@@ -1454,6 +1458,34 @@ pub fn main() -> horizon_client::Result<()> {
             let mut grid = SeenGrid::new(snapshot.iter().map(|e| e.bounds));
             let w = mob_world!(&snapshot);
             let mut events = Vec::new();
+            if s.sweep {
+                // Isolate the contact tick from targeting and starting a new attack.
+                let m = &mut mobs[0];
+                m.ai.target = Some(Who::Player);
+                m.extra.flag = true;
+                let mut goals = std::mem::take(&mut m.ai.goals);
+                let mut cx = horizon_client::mobs::goals::Cx {
+                    w: &w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                goals.remove_all(|g| g.name() != "SweepAttack", m, &mut cx);
+                assert!(goals.has("SweepAttack"));
+                goals.tick(m, &mut cx);
+                m.ai.goals = goals;
+                let damage = events.iter().map(player_damage).fold(0.0, |a, b| a + b);
+                let bites = events
+                    .iter()
+                    .filter(|e| matches!(e, MobEvent::LevelEvent { id: 1039, .. }))
+                    .count();
+                let _ = writeln!(
+                    out,
+                    "{t} 0\tdamage {}\tbites {bites}\tcircling {}",
+                    f(damage),
+                    !m.extra.flag
+                );
+                continue;
+            }
             let mut heart_events = Vec::new();
             let mut added = Vec::new();
             for &(tick, i) in &s.hurts {
