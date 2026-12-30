@@ -97,6 +97,36 @@ struct Unbuilt {
     time: i64,
     /// What the queue's head will be.
     head: ScheduledTick,
+    /// Nonzero only after the first poll proved the list is already
+    /// in drain order. Keep this prefix to reproduce heap traversal and
+    /// removals of duplicate position keys.
+    consumed: usize,
+}
+
+impl Unbuilt {
+    /// Heap array order is observable. Reconstruct the same heap, including
+    /// the pops already served from the saved list, before exposing or editing it.
+    fn queue(&self, pending: &[SavedTick]) -> Heap<ScheduledTick> {
+        if self.consumed == 0 {
+            return queue_of(pending, self.time);
+        }
+        // An ordered insertion never sifts up. Replay the removals on ranks,
+        // which compare identically, then unpack just the surviving ticks.
+        let size = pending.len() as i32;
+        let mut heap = Heap {
+            values: (0..size).collect(),
+        };
+        for _ in 0..self.consumed {
+            heap.pop(|a, b| a.cmp(&b));
+        }
+        Heap {
+            values: heap
+                .values
+                .into_iter()
+                .map(|i| pending[i as usize].unpack(self.time, i64::from(i - size)))
+                .collect(),
+        }
+    }
 }
 
 /// The ticks of one chunk. Most loaded chunks are beyond the simulation distance and never run
@@ -105,8 +135,7 @@ struct Unbuilt {
 #[derive(Clone, Debug, Default)]
 pub struct ChunkTicks {
     queue: Heap<ScheduledTick>,
-    /// Saved ticks that are not in `queue`: not unpacked yet, or unpacked (`unbuilt`) and not
-    /// read since.
+    /// Original saved list, before unpacking or while `unbuilt` keeps the cursor.
     pending: Option<Vec<SavedTick>>,
     unbuilt: Option<Box<Unbuilt>>,
     deferred: Vec<ScheduledTick>,
@@ -144,11 +173,20 @@ impl ChunkTicks {
         }
     }
     fn saved_positions(&self) -> FxHashSet<(TickTypeId, BlockPos)> {
-        self.pending
+        let saved = self.pending.as_deref().unwrap_or_default();
+        let mut keys: FxHashSet<_> = self
+            .remaining_saved()
             .iter()
-            .flatten()
             .map(|t| (t.kind, t.pos))
-            .collect()
+            .collect();
+        // A saved queue can repeat a position. The first removal clears
+        // its membership even if another copy still awaits dispatch.
+        if let Some(run) = &self.unbuilt {
+            for t in &saved[..run.consumed] {
+                keys.remove(&(t.kind, t.pos));
+            }
+        }
+        keys
     }
     fn positions(&self) -> &FxHashSet<(TickTypeId, BlockPos)> {
         self.positions.get_or_init(|| self.saved_positions())
@@ -161,12 +199,13 @@ impl ChunkTicks {
     }
     /// Queue the unpacked ticks, before anything changes the queue.
     fn build(&mut self) {
-        let Some(unbuilt) = self.unbuilt.take() else {
+        if self.unbuilt.is_none() {
             return;
-        };
+        }
         self.positions_mut();
+        let unbuilt = self.unbuilt.take().unwrap();
         let pending = self.pending.take().unwrap_or_default();
-        self.queue = queue_of(&pending, unbuilt.time);
+        self.queue = unbuilt.queue(&pending);
     }
     pub fn peek(&self) -> Option<ScheduledTick> {
         match &self.unbuilt {
@@ -183,16 +222,36 @@ impl ChunkTicks {
     }
     /// Poll during `LevelTicks::begin_tick` collection, deferring the
     /// `positions` removal: nothing observes the set between the first poll
-    /// and the end of collection, so a chunk drained to empty settles by
-    /// `trim` alone and its polled keys never hash. The collecting level
-    /// records each polled key in its arena (see `polled_head`) and settles
-    /// a partially drained chunk with the same removals before
-    /// `begin_tick` returns.
+    /// and the end of collection. A saved queue without an index records
+    /// removals by advancing its cursor. For an existing set the level
+    /// records the keys in its arena and settles them before dispatch.
     fn poll_collected(&mut self) -> Option<ScheduledTick> {
+        if let Some(run) = &mut self.unbuilt
+            && let Some(saved) = self.pending.as_deref()
+            && (run.consumed != 0 || Self::in_order(saved, run.time))
+        {
+            let tick = run.head;
+            run.consumed += 1;
+            if let Some(next) = saved.get(run.consumed) {
+                run.head = next.unpack(run.time, tick.sub_tick_order + 1);
+            } else {
+                self.pending = None;
+                self.unbuilt = None;
+                self.positions = OnceLock::new();
+            }
+            return Some(tick);
+        }
         self.build();
         let tick = self.queue.pop(ScheduledTick::drain_cmp)?;
         self.trim();
         Some(tick)
+    }
+    // Unpacking numbers the saved entries in order, so equal times and
+    // priorities have strictly increasing sub-tick order. Test once, on
+    // the first actual collection, never on chunks outside simulation.
+    fn in_order(saved: &[SavedTick], time: i64) -> bool {
+        (16..=i32::MAX as usize).contains(&saved.len())
+            && unpacked(saved, time).is_sorted_by(|a, b| a.drain_cmp(*b).is_le())
     }
     /// Reclaim excess `positions` capacity after settlement removed the
     /// polled keys. `trim` cannot do this during collection, when the
@@ -273,12 +332,16 @@ impl ChunkTicks {
         self.unbuilt.is_none() && self.pending.as_ref().is_some_and(|p| !p.is_empty())
     }
     pub fn count(&self) -> usize {
-        self.queue.values.len() + self.pending.as_ref().map_or(0, Vec::len) + self.deferred.len()
+        self.queue.values.len() + self.remaining_saved().len() + self.deferred.len()
+    }
+    fn remaining_saved(&self) -> &[SavedTick] {
+        let done = self.unbuilt.as_ref().map_or(0, |run| run.consumed);
+        &self.pending.as_deref().unwrap_or_default()[done..]
     }
     /// Heap traversal order, as exposed by vanilla getAll, rather than sorted order.
     pub fn queued(&self) -> Cow<'_, [ScheduledTick]> {
         match (&self.unbuilt, &self.pending) {
-            (Some(unbuilt), Some(pending)) => Cow::Owned(queue_of(pending, unbuilt.time).values),
+            (Some(unbuilt), Some(pending)) => Cow::Owned(unbuilt.queue(pending).values),
             _ => Cow::Borrowed(&self.queue.values),
         }
     }
@@ -311,7 +374,7 @@ impl ChunkTicks {
         self.trim();
     }
     pub fn pack(&self, game_time: i64) -> Vec<SavedTick> {
-        let mut saved = self.pending.clone().unwrap_or_default();
+        let mut saved = self.remaining_saved().to_vec();
         if let Some(unbuilt) = &self.unbuilt {
             // List order is the queue's `sub_tick_order`: what packing the built queue gives.
             for tick in &mut saved {
@@ -342,6 +405,7 @@ impl ChunkTicks {
                 self.unbuilt = Some(Box::new(Unbuilt {
                     time: game_time,
                     head,
+                    consumed: 0,
                 }));
             }
         } else if let Some(pending) = self.pending.take() {
@@ -432,9 +496,8 @@ pub struct LevelTicks {
     dirty_chunks: FxHashSet<i64>,
     // Cached heads are live only during the exclusive borrow in begin_tick.
     containers_to_tick: Heap<DueChunk>,
-    /// Chunks with `poll_collected` keys awaiting settlement at the end of
-    /// the current collection; each key appears once per collection. Their
-    /// polled keys are linked through `polled_arena` by `ChunkTicks` heads.
+    /// Chunks to settle, once per collection. Chunks with a position
+    /// set link the keys to remove through `polled_arena`.
     polled_chunks: Vec<i64>,
     polled_arena: Vec<PolledKey>,
     to_run: VecDeque<ScheduledTick>,
@@ -579,6 +642,11 @@ impl LevelTicks {
         self.chunks.values().flat_map(|c| c.queued().into_owned())
     }
     fn record_polled(arena: &mut Vec<PolledKey>, chunk: &mut ChunkTicks, tick: ScheduledTick) {
+        // Without an existing index the consumed prefix already records
+        // the removals. Each chunk is enrolled for settlement on its first pop.
+        if chunk.positions.get().is_none() {
+            return;
+        }
         let head = arena.len() as u32 + 1;
         arena.push(PolledKey {
             key: tick.key(),
@@ -630,14 +698,12 @@ impl LevelTicks {
                 break;
             };
             let chunk = self.chunks.get_mut(&key).unwrap();
-            if chunk.polled_head == 0 {
-                self.polled_chunks.push(key);
-            }
             let tick = chunk.poll_collected().unwrap();
             Self::record_polled(&mut self.polled_arena, chunk, tick);
             self.to_run.push_back(tick);
             let mut dirty = dirty;
             if !dirty {
+                self.polled_chunks.push(key);
                 self.dirty_chunks.insert(key);
                 dirty = true;
             }
@@ -682,9 +748,18 @@ impl LevelTicks {
                 && chunk.pending.as_ref().is_none_or(|p| p.is_empty())
                 && chunk.deferred.is_empty()
             {
-                // `trim` already gave the whole set back when the queue emptied.
+                // The last poll gave the whole set back.
                 chunk.polled_head = 0;
                 continue;
+            }
+            // Keep a saved list of 64 or more only while at least an
+            // eighth of it is live. Below that, build just the survivors.
+            if chunk.unbuilt.as_ref().is_some_and(|r| {
+                let left = chunk.remaining_saved().len();
+                r.consumed + left >= 64 && r.consumed > 7 * left
+            }) {
+                chunk.build();
+                chunk.trim();
             }
             let mut index = chunk.polled_head;
             while index != 0 {
@@ -1245,6 +1320,53 @@ mod tests {
         }
         assert_eq!(chunk.poll(), None);
     }
+    #[test]
+    fn saved_runs_keep_the_heap_order_across_a_cut_and_an_edit() {
+        let chunks = [ChunkPos::new(-1, 0), ChunkPos::new(0, 0)];
+        let mut expected = LevelTicks::default();
+        let mut actual = LevelTicks::default();
+        for pos in chunks {
+            // Duplicate keys survive unpacking. Polling their first occurrence
+            // clears membership even if the duplicate has not run yet.
+            let saved: Vec<_> = (0..48)
+                .map(|i| tick(i % 37, pos.x * 16, 3, 0, 0).saved(0))
+                .collect();
+            let mut chunk = ChunkTicks::from_saved(saved);
+            chunk.unpack(100);
+            actual.add_chunk(pos, chunk.clone()).unwrap();
+            chunk.build();
+            expected.add_chunk(pos, chunk).unwrap();
+        }
+        for limit in [29, 7, 100] {
+            let run = |level: &mut LevelTicks| {
+                let mut out = Vec::new();
+                level
+                    .tick(103, limit, |_| true, |_, t| out.push(t))
+                    .unwrap();
+                out
+            };
+            assert_eq!(run(&mut actual), run(&mut expected));
+            for pos in chunks {
+                let a = actual.chunk(pos).unwrap();
+                let b = expected.chunk(pos).unwrap();
+                assert_eq!(a.count(), b.count());
+                assert_eq!(a.peek(), b.peek());
+                assert_eq!(a.queued(), b.queued());
+                assert_eq!(a.pack(109), b.pack(109));
+                if limit == 29 {
+                    assert!(!a.has_scheduled(BlockPos::new(pos.x * 16, 64, 0), TickTypeId(0)));
+                }
+            }
+            if limit == 7 {
+                // One chunk now needs a mutable heap while the other drains.
+                let extra = tick(0, 0, 103, 0, -21);
+                assert_eq!(expected.schedule(extra), ScheduleResult::Added);
+                assert_eq!(actual.schedule(extra), ScheduleResult::Added);
+            }
+        }
+        assert_eq!(actual.count(), 0);
+    }
+
     #[test]
     fn disabled_and_removed_chunks_retain_their_queue() {
         let mut level = level();
