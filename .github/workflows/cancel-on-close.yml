@@ -7,11 +7,13 @@ on:
     types: [closed]
 permissions:
   actions: write
+  pull-requests: read
 jobs:
   cancel:
     # One of our small runners (horizon-light), out of GitHub's pool: no checkout, no code of the pull request
     # (docs/ci-runners.md). SELF_HOSTED_CI=off: GitHub's runners.
     runs-on: ${{ vars.SELF_HOSTED_CI != 'off' && fromJSON('["self-hosted", "linux", "horizon-light"]') || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 10
     steps:
       - name: Cancel the pull request's unfinished runs
         env:
@@ -19,13 +21,74 @@ jobs:
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OPENED_AT: ${{ github.event.pull_request.created_at }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
         run: |
-          # Every head the pull request had, not only its last: a run-parity label added on an older head left that
-          # run queued after the merge (#3104, 2026-10-29). Its branch in its own repository names its runs (another
-          # fork can have a branch of the same name).
+          # Fail loudly if the lookup fails: without pipefail a failed `gh api` feeds empty input to jq,
+          # which succeeds, and the job would report success with this pull request's runs uncancelled.
+          set -euo pipefail
+          # Cancel only runs belonging to this closed pull request and created at or before its close, so a
+          # replacement pull request opened from the same fork branch after the close is never touched (the same
+          # filter stale-prs.yml applies to the pull requests it closes). Its branch in its own repository names
+          # its runs (another fork can have a branch of the same name).
+          # The filter runs in real jq (installed on the runners, tools/ci/checks-runners.sh), not `gh --jq`:
+          # gh's --jq takes only the program, so the --arg bindings stale-prs.yml passes it do not parse.
+          # Collect the ids in a file first, not a `done | sort | while` pipeline, so an api/jq failure in
+          # the loop cannot be masked by the later pipeline stages.
+          run_ids="$(mktemp)"
+          trap 'rm -f "$run_ids"' EXIT
+          # An unassociated parity run may predate the last push. Include earlier commits
+          # still in the PR's history, but exclude SHAs shared with another PR on this branch.
+          head_owner="${HEAD_REPO%%/*}"
+          branch_prs="$(
+            gh api --paginate -X GET "repos/$REPO/pulls" -f state=all -f head="$head_owner:$BRANCH" \
+              -f per_page=100 \
+              | jq -r --arg closed "$CLOSED_AT" '.[] | select(.created_at <= $closed) | [.number, .head.sha] | @tsv'
+          )"
+          sha_fallback="$(
+            while IFS=$'\t' read -r number head; do
+              [ -n "$number" ] || continue
+              commits="$(
+                gh api --paginate -X GET "repos/$REPO/pulls/$number/commits" -f per_page=100 \
+                  | jq -r '.[].sha'
+              )" || exit 1
+              # GitHub caps this endpoint at 250 commits. Missing history can hide shared SHAs.
+              if [ "$(wc -w <<< "$commits")" -ge 250 ]; then
+                printf '%s\n' '[]'
+                exit
+              fi
+              jq -n --arg num "$number" --arg head "$head" --arg commits "$commits" \
+                '{num: $num, shas: ([$head] + ($commits | split("\n") | map(select(length > 0))) | unique)}' || exit 1
+            done <<< "$branch_prs" | jq -sc --arg num "$PR_NUMBER" --arg head "$HEAD_SHA" '
+              (if any(.[]; type == "array") then []
+               else
+                 [.[] | .num as $owner | .shas[] | {sha: ., owner: $owner}]
+                 + [{sha: $head, owner: $num}]
+                 | group_by(.sha)
+                 | map(select(map(.owner) | unique == [$num]) | .[0].sha)
+               end)
+            '
+          )"
           for status in queued in_progress waiting pending requested; do
-            gh api -X GET "repos/$REPO/actions/runs" -f branch="$BRANCH" -f event=pull_request -f status="$status" \
-              -f per_page=100 --jq ".workflow_runs[] | select(.head_repository.full_name == \"$HEAD_REPO\") | .id"
-          done | sort -u | while read -r id; do
-            gh run cancel -R "$REPO" "$id" || true
+            gh api --paginate -X GET "repos/$REPO/actions/runs" -f branch="$BRANCH" -f event=pull_request -f status="$status" \
+              -f per_page=100 \
+              | jq -r --arg repo "$HEAD_REPO" --arg opened "$OPENED_AT" --arg closed "$CLOSED_AT" --argjson num "$PR_NUMBER" --argjson sha_fallback "$sha_fallback" '
+                .workflow_runs[]
+                | select(.head_repository.full_name == $repo)
+                | select(.created_at <= $closed)
+                | select(
+                    if (.pull_requests | length) > 0 then
+                      any(.pull_requests[]; .number == $num)
+                    else
+                      .created_at >= $opened and (.head_sha as $sha | $sha_fallback | index($sha) != null)
+                    end
+                  )
+                | .id
+              ' >> "$run_ids"
           done
+          sort -u -o "$run_ids" "$run_ids"
+          while read -r id; do
+            gh run cancel -R "$REPO" "$id" || true
+          done < "$run_ids"
