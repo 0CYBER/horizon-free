@@ -2139,3 +2139,6 @@ fn screen_widgets_route_clicks_to_their_owner() {
         assert_eq!(alpha_clicks.load(Ordering::Relaxed), 0);
     });
 }
+
+#[path = "screen_controls_tests.rs"]
+mod controls;

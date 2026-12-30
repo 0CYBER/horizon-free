@@ -28,6 +28,21 @@ fn button_id(page: Page, act: &Act) -> Option<&'static str> {
     }
 }
 
+/// Capture mode, conflicts and rebinding all change the caption. The action stays
+/// attached to the same mapping as the list scrolls and the layout changes.
+fn binding_key(list: u64, act: &Act) -> Option<u64> {
+    let operation = std::mem::discriminant(act);
+    match act {
+        Act::Key(name) | Act::ResetKey(name) => {
+            Some(crate::widgets::key_of(&(list, operation, name)))
+        }
+        Act::ModKey(owner, key) | Act::ResetModKey(owner, key) => {
+            Some(crate::widgets::key_of(&(list, operation, owner, key)))
+        }
+        _ => None,
+    }
+}
+
 pub(super) enum FrameDraw {
     Error,
     Calibration(crate::hdr_calibration::Layout),
@@ -382,6 +397,8 @@ impl OptionsUi {
             }
             match &wd.kind {
                 WKind::Button { label, active, act } => {
+                    let binding =
+                        binding_key(list_key, act).map(|key| (crate::widgets::frame_mark(), key));
                     ui::focused_button(
                         batch,
                         atlas,
@@ -393,6 +410,28 @@ impl OptionsUi {
                         matches!(act, Act::Done).then_some(crate::widgets::Action::Done),
                         button_id(page, act),
                     );
+                    if let Some((mark, key)) = binding {
+                        let rect = [wd.x, wd.y, wd.w, wd.h];
+                        crate::widgets::tag_control(
+                            mark,
+                            rect,
+                            "",
+                            crate::widgets::Kind::Button,
+                            *active,
+                            is_focused,
+                            crate::widgets::ControlTag {
+                                key,
+                                kind: mod_api::ScreenControlKind::Button,
+                                visible: if wd.list {
+                                    let y = wd.y.max(top);
+                                    [wd.x, y, wd.w, (wd.y + wd.h).min(bottom) - y]
+                                } else {
+                                    rect
+                                },
+                                snapshot_only: false,
+                            },
+                        );
+                    }
                     crate::widgets::last_narratable(|n| {
                         narrate_widget(self, n, s, wd, hover, list_key, framebuffer);
                     });
@@ -639,5 +678,68 @@ impl OptionsUi {
             self.settings_search = search;
         }
         FrameDraw::Tooltip(tooltip, tooltip_rect)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebinding_a_key_changes_the_caption_and_keeps_the_snapshot_identity() {
+        let saved = crate::widgets::take();
+        let atlas = crate::hud::test_atlas();
+        let mut settings = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::KeyBinds);
+        let draw_jump = |ui: &mut OptionsUi, settings: &Settings| {
+            crate::widgets::cover_frame();
+            let mut batch = HudBatch::scratch([480, 360]);
+            let (widgets, ..) = ui.layout(settings, batch.width, batch.height);
+            let jump = widgets
+                .iter()
+                .find(|w| {
+                    matches!(
+                        w.kind,
+                        WKind::Button {
+                            act: Act::Key("key.jump"),
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            let rect = [jump.x, jump.y, jump.w, jump.h];
+            ui.draw_test_frame(
+                settings,
+                crate::gfx::EffectiveOutput::NONE,
+                &mut batch,
+                &atlas,
+                (-1.0, -1.0),
+                &mut |_, _| {},
+            );
+            crate::widgets::current_tree([batch.width, batch.height], &[])
+                .into_iter()
+                .find(|n| n.rect == rect)
+                .unwrap()
+        };
+        let first = draw_jump(&mut ui, &settings);
+        let [x, y, w, h] = first.rect;
+        ui.click(
+            &mut settings,
+            &atlas,
+            x + w / 2.0,
+            y + h / 2.0,
+            (480.0, 360.0),
+            [480, 360],
+            false,
+            false,
+        );
+        ui.key(&mut settings, &atlas, winit::keyboard::KeyCode::KeyG, None);
+        assert_eq!(settings.keys.get("key.jump"), "key.keyboard.g");
+        let rebound = draw_jump(&mut ui, &settings);
+        assert_ne!(first.label, rebound.label);
+        assert_ne!(first.id, rebound.id);
+        assert_eq!(first.control.unwrap().key, rebound.control.unwrap().key);
+        crate::widgets::put(saved);
     }
 }

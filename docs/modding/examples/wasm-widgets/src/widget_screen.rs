@@ -1,13 +1,17 @@
-//! A mod's own screen with two text fields and two buttons (`mod_api::client::widgets`): F8 opens it,
-//! Tab walks the widgets, typing edits a field, Copy puts the first field's text in the second,
-//! and Done (or Escape) closes it. The same source builds as a native mod and as a mod.wasm.
+//! F8 opens a screen of retained controls. Copy puts the first field's text in the second.
+//! The scrolling panel previews a slider while dragging and records the last release separately.
+//! Done (or Escape) closes it. The same source builds as a native mod and as a mod.wasm.
 
 // ANCHOR: widget_screen
-use mod_api::client::widgets::{Button, Outcome, TextField, WidgetId, Widgets};
+use mod_api::client::widgets::{
+    Button, Checkbox, CycleButton, Label, Outcome, ScrollPanel, SelectionList, Slider, TextField,
+    WidgetId, Widgets,
+};
 use mod_api::{
-    ClientHost, ClientTickPreEvent, Flow, Hooks, InputKeyEvent, KeyAction, ScreenCharTypedPreEvent,
+    ClientHost, ClientTickPreEvent, ControlPresentation, Flow, Hooks, InputKeyEvent, KeyAction,
+    LabelLayout, ScreenCharTypedPreEvent, ScreenControlKind, ScreenControlsEvent,
     ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenRenderPostEvent, Text,
+    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, Text,
 };
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +26,10 @@ struct Screen {
     to: WidgetId,
     copy: WidgetId,
     done: WidgetId,
+    panel: WidgetId,
+    slider: WidgetId,
+    last_release: WidgetId,
+    releases: u32,
 }
 
 impl Screen {
@@ -36,13 +44,65 @@ impl Screen {
             [x + 102.0, 100.0, 98.0, 20.0],
             Text::literal("Done"),
         ));
+        let panel = widgets.add_scroll_panel(ScrollPanel::new(
+            [x, 130.0, 200.0, 96.0],
+            Text::literal("Audio"),
+            156.0,
+        ));
+        let slider = widgets.add_slider(Slider::new(
+            [0.0, 0.0, 190.0],
+            Text::literal("Preview: 50%"),
+            0.5,
+        ));
+        let last_release = widgets.add_label(Label::new(
+            [0.0, 22.0, 190.0, 12.0],
+            Text::literal("No release yet"),
+            LabelLayout::Ellipsis,
+        ));
+        let check = widgets.add_checkbox(Checkbox::new(
+            [0.0, 36.0, 190.0, 20.0],
+            Text::literal("Enabled"),
+            true,
+        ));
+        let cycle = widgets.add_cycle_button(
+            CycleButton::new(
+                [0.0, 60.0, 190.0, 20.0],
+                vec![Text::literal("Mono"), Text::literal("Stereo")],
+                0,
+            )
+            .unwrap(),
+        );
+        let list = widgets.add_selection_list(SelectionList::new(
+            [0.0, 84.0, 190.0, 72.0],
+            ["Bass", "Flute", "Harp", "Bell", "Pling", "Chime"]
+                .map(Text::literal)
+                .into(),
+            18.0,
+        ));
+        for child in [slider, last_release, check, cycle, list] {
+            widgets.in_panel(panel, child);
+        }
         Self {
             widgets,
             from,
             to,
             copy,
             done,
+            panel,
+            slider,
+            last_release,
+            releases: 0,
         }
+    }
+
+    fn resize(&mut self, width: f32) {
+        let x = (width / 2.0 - 100.0).floor();
+        for field in [self.from, self.to] {
+            self.widgets.text_field_mut(field).unwrap().rect[0] = x;
+        }
+        self.widgets.button_mut(self.copy).unwrap().rect[0] = x;
+        self.widgets.button_mut(self.done).unwrap().rect[0] = x + 102.0;
+        self.widgets.scroll_panel_mut(self.panel).unwrap().rect[0] = x;
     }
 }
 
@@ -78,6 +138,16 @@ impl WidgetScreen {
                 }
             }
             Outcome::Pressed(id) if id == screen.done => self.close.store(true, Ordering::Relaxed),
+            Outcome::Changed(id) if id == screen.slider => {
+                let slider = screen.widgets.slider_mut(id).unwrap();
+                slider.label = Text::literal(format!("Preview: {:.0}%", slider.value() * 100.0));
+            }
+            Outcome::Settled(id) if id == screen.slider => {
+                screen.releases += 1;
+                let value = screen.widgets.slider(id).unwrap().value() * 100.0;
+                screen.widgets.label_mut(screen.last_release).unwrap().text =
+                    Text::literal(format!("Release {}: {value:.0}%", screen.releases));
+            }
             _ => {}
         }
         if outcome.handled() {
@@ -110,11 +180,34 @@ impl Hooks for WidgetScreen {
         let [width, _] = event.draw.size();
         let mut screen = self.screen.lock().unwrap();
         let screen = screen.get_or_insert_with(|| Screen::new(width));
-        event.draw.fill([0.0, 30.0, width, 100.0], 0x8000_0000);
+        screen.resize(width);
+        event
+            .draw
+            .draw_menu_background([0.0, 30.0, width, 200.0], true);
         // A refused label is not drawn; screen input remains usable.
         let _ = screen
             .widgets
             .draw(&mut *event.draw, host, event.screen.mouse);
+    }
+
+    fn screen_controls(&self, host: &dyn ClientHost, event: &mut ScreenControlsEvent<'_>) {
+        if host.mod_screen() == Some(ID) {
+            for control in event.controls {
+                if matches!(control.kind, ScreenControlKind::Slider { .. }) {
+                    let mut style = ControlPresentation::new(control.id);
+                    style.outline = Some(0xff00_ff00);
+                    event.presentation.push(style);
+                }
+            }
+        }
+    }
+
+    fn screen_mouse_scrolled_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        self.input(host, |w| w.mouse_scrolled(event.screen.mouse, event.scroll))
     }
 
     fn screen_mouse_button_pressed_pre(

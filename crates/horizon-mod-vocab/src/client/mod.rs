@@ -86,6 +86,7 @@ pub(crate) mod replay;
 pub(crate) mod scene;
 pub(crate) mod screen;
 pub(crate) mod screen_action;
+pub(crate) mod screen_controls;
 pub(crate) mod screen_slot_refusal;
 pub(crate) mod screenshot;
 pub(crate) mod server_pack;
@@ -97,7 +98,7 @@ pub(crate) mod terrain_draw;
 pub(crate) mod title_request;
 pub(crate) mod toasts;
 pub(crate) mod types;
-/// Buttons and text fields for mod screens.
+/// Retained controls for mod screens.
 pub mod widgets;
 pub(crate) mod world_draw;
 pub(crate) mod world_request;

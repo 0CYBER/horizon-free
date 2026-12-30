@@ -76,6 +76,9 @@ impl DrawContext for Recorder {
     }
 }
 
+#[path = "widgets/tests/controls.rs"]
+mod retained;
+
 /// Two fields and two buttons, as the example screen has them.
 fn screen() -> (Widgets, [WidgetId; 4]) {
     let mut widgets = Widgets::new();

@@ -1126,7 +1126,7 @@ impl TextField {
             self.width as f32,
             self.height as f32,
         ];
-        crate::widgets::target_as(rect, crate::widgets::Kind::Field);
+        crate::widgets::target_with_focus(rect, crate::widgets::Kind::Field, self.focused);
         crate::widgets::narratable(|| {
             let value = match format {
                 Some(f) => f(&self.value, 0).plain(),

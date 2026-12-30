@@ -6,6 +6,9 @@ use crate::game::{
 };
 use mod_api::{prelude::*, *};
 
+#[path = "draw/controls.rs"]
+mod controls;
+
 /// [`DrawContext`] on the game's `crate::hud::HudBatch`: one per hook call.
 pub(crate) struct GameDrawContext<'a, 'g> {
     pub(crate) game: &'a Game<'g>,
@@ -374,31 +377,67 @@ impl DrawContext for GameDrawContext<'_, '_> {
         highlighted: bool,
         sprites: Option<&ButtonSprites>,
     ) -> Result<(), mod_api::text::TextFormError> {
-        let label = label.try_into_engine(&())?;
-        let rect = self.translated_rect(rect);
-        let [x, y, w, h] = rect;
-        let clipped = !self.clips.contains([x + w / 2.0, y + h / 2.0]);
-        let mark = clipped.then(horizon_client::widgets::frame_mark);
-        self.game.native_widget_button(
-            &mut *self.surface,
-            rect,
-            &label,
-            active,
-            highlighted,
-            sprites,
-        );
-        // The scissor already clips the paint. Also remove the labelled
-        // button so a hidden row cannot reappear as a controller button.
-        if let Some(mark) = mark {
-            horizon_client::widgets::clip_frame(mark, 0.0, 0.0);
-        }
-        Ok(())
+        self.button(rect, label, active, highlighted, sprites, None)
     }
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
-        let rect = self.translated_rect(field.rect);
-        let inside_clip = self.clips.contains(self.game.cursor.pixel().into());
-        self.game
-            .native_widget_text_field(&mut *self.surface, field, rect, inside_clip)
+        self.field(field, None)
+    }
+    fn widget_button_with_state(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        sprites: Option<&ButtonSprites>,
+        state: WidgetState,
+    ) -> Result<(), mod_api::text::TextFormError> {
+        self.button(
+            rect,
+            label,
+            state.active,
+            state.active && (state.hovered || state.focused),
+            sprites,
+            Some(state),
+        )
+    }
+    fn widget_text_field_with_state(
+        &mut self,
+        field: &TextFieldView,
+        state: WidgetState,
+    ) -> TextFieldLayout {
+        self.field(field, Some(state))
+    }
+    fn widget_label(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        layout: LabelLayout,
+        argb: u32,
+    ) -> Result<(), mod_api::text::TextFormError> {
+        self.label(
+            self.translated_rect(rect),
+            &label.try_into_engine(&())?,
+            layout,
+            argb,
+        );
+        Ok(())
+    }
+    fn widget_control(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        next: Option<&Text>,
+        face: WidgetFace,
+        state: WidgetState,
+    ) -> Result<(), mod_api::text::TextFormError> {
+        let label = label.try_into_engine(&())?;
+        let next = next.map(|text| text.try_into_engine(&())).transpose()?;
+        self.control(
+            self.translated_rect(rect),
+            &label,
+            next.as_ref(),
+            face,
+            state,
+        );
+        Ok(())
     }
 
     fn push_translation(&mut self) -> bool {

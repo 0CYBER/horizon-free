@@ -88,6 +88,10 @@ pub fn take_cursor() -> Cursor {
 pub struct Widget {
     /// The screen's registered control id, independent of the drawn label.
     pub id: Option<&'static str>,
+    /// Retained identity, when the drawer owns a widget group.
+    pub control: Option<ControlTag>,
+    /// Keyboard focus reported directly by the drawer.
+    pub focused: bool,
     pub label: String,
     pub x: f32,
     pub y: f32,
@@ -96,6 +100,18 @@ pub struct Widget {
     pub enabled: bool,
     /// Buttons for [`record`]; sliders and tabs carry their labels too.
     pub kind: Kind,
+}
+
+/// Additional facts known to a retained drawer, alongside the normal registration, so
+/// clipping, covering a frame and changing split-screen players affect both identically.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlTag {
+    pub key: u64,
+    pub kind: mod_api::ScreenControlKind,
+    /// Portion of the widget available for presentation after the drawer's clip is gone.
+    pub visible: [f32; 4],
+    /// A partial control whose centre is clipped still participates in snapshots.
+    pub snapshot_only: bool,
 }
 
 /// What a controller does with a focus target (docs/controllers.md, "Focus
@@ -131,13 +147,17 @@ impl Target {
     }
 }
 
+// Only the snapshot needs the drawer's keyboard focus bit. Controller target consumers
+// continue to use the public geometry and interaction kind.
+type TargetFrames = (Vec<(Target, bool)>, Vec<(Target, bool)>, u64);
+
 thread_local! {
     /// Buttons drawn since the last `end_frame`, and the last frame's.
     static WIDGETS: RefCell<(Vec<Widget>, Vec<Widget>, u64)> = const { RefCell::new((Vec::new(), Vec::new(), 0)) };
     /// Every interactive rectangle (sliders, fields, list rows, the
     /// on-screen keyboard's keys), labelled or not: where a controller can move focus. Drawn since
     /// `end_frame`, the last frame's, and how many frames rotated.
-    static TARGETS: RefCell<(Vec<Target>, Vec<Target>, u64)> = const { RefCell::new((Vec::new(), Vec::new(), 0)) };
+    static TARGETS: RefCell<TargetFrames> = const { RefCell::new((Vec::new(), Vec::new(), 0)) };
     /// The buttons drawn since the last `end_frame` that declared their job, and the last frame's.
     static ACTIONS: RefCell<(Vec<DeclaredAction>, Vec<DeclaredAction>)> = const { RefCell::new((Vec::new(), Vec::new())) };
     /// The pad drives, so declared buttons show their glyph (labels leave it room).
@@ -161,7 +181,7 @@ thread_local! {
 #[derive(Default)]
 pub struct Saved(
     (Vec<Widget>, Vec<Widget>, u64),
-    (Vec<Target>, Vec<Target>, u64),
+    TargetFrames,
     (Vec<DeclaredAction>, Vec<DeclaredAction>),
     bool,
     (u64, u64),
@@ -279,12 +299,16 @@ const MAX_FOCUS_TARGETS: usize = 1024;
 
 /// An interactive rectangle of a given kind.
 pub fn target_as(rect: [f32; 4], kind: Kind) {
+    target_with_focus(rect, kind, false);
+}
+
+pub(crate) fn target_with_focus(rect: [f32; 4], kind: Kind, focused: bool) {
     if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
         return;
     }
     TARGETS.with_borrow_mut(|(current, _, _)| {
         if current.len() < MAX_FOCUS_TARGETS {
-            current.push(Target { rect, kind });
+            current.push((Target { rect, kind }, focused));
         }
     });
 }
@@ -300,7 +324,7 @@ pub fn clip_targets(mark: usize, y0: f32, y1: f32) {
     TARGETS.with_borrow_mut(|(current, _, _)| {
         let mut i = mark.min(current.len());
         while i < current.len() {
-            let [_, y, _, h] = current[i].rect;
+            let [_, y, _, h] = current[i].0.rect;
             if y < y0 - 0.5 || y + h > y1 + 0.5 {
                 current.remove(i);
             } else {
@@ -329,7 +353,7 @@ pub fn clip_frame((labelled, targets): (usize, usize), y0: f32, y1: f32) {
     });
     TARGETS.with_borrow_mut(|(current, _, _)| {
         let mut at = 0;
-        current.retain(|t| {
+        current.retain(|(t, _)| {
             at += 1;
             at <= targets || shown(t.rect[1], t.rect[3])
         });
@@ -454,7 +478,7 @@ pub fn last_outline(focus: [f32; 4]) -> [f32; 4] {
 
 /// The focus targets of the last drawn frame.
 pub fn last_targets() -> Vec<Target> {
-    TARGETS.with_borrow(|(_, last, _)| last.clone())
+    TARGETS.with_borrow(|(_, last, _)| last.iter().map(|(t, _)| *t).collect())
 }
 
 /// Counts drawn frames: focus waits for a new one after scrolling a list.
@@ -477,9 +501,20 @@ pub fn record_as(label: &str, rect: [f32; 4], enabled: bool, kind: Kind) {
 pub fn record_with_id(
     id: Option<&'static str>,
     label: &str,
+    rect: [f32; 4],
+    enabled: bool,
+    kind: Kind,
+) {
+    record_focused(id, label, rect, enabled, kind, false);
+}
+
+pub(crate) fn record_focused(
+    id: Option<&'static str>,
+    label: &str,
     [x, y, w, h]: [f32; 4],
     enabled: bool,
     kind: Kind,
+    focused: bool,
 ) {
     let label = label.trim();
     if label.is_empty() {
@@ -489,6 +524,8 @@ pub fn record_with_id(
         if current.len() < 512 {
             current.push(Widget {
                 id,
+                control: None,
+                focused,
                 label: label.to_owned(),
                 x,
                 y,
@@ -501,6 +538,50 @@ pub fn record_with_id(
     });
 }
 
+/// Attach retained state to the widget drawn since `mark`. A field or image button may
+/// only have registered a focus target, in which case give it a labelled entry too.
+/// Never change a target that predates the caller's draw.
+pub fn tag_control(
+    mark: (usize, usize),
+    [x, y, w, h]: [f32; 4],
+    label: &str,
+    kind: Kind,
+    enabled: bool,
+    focused: bool,
+    tag: ControlTag,
+) {
+    if !enabled {
+        TARGETS.with_borrow_mut(|(current, _, _)| current.truncate(mark.1));
+    }
+    WIDGETS.with_borrow_mut(|(current, _, _)| {
+        if let Some(widget) = current.get_mut(mark.0) {
+            widget.control = Some(tag);
+            widget.focused = focused;
+        } else if current.len() < 512 {
+            current.push(Widget {
+                id: None,
+                control: Some(tag),
+                focused,
+                label: label.to_owned(),
+                x,
+                y,
+                w,
+                h,
+                enabled,
+                kind,
+            });
+        }
+    });
+}
+
+/// A scissored-out control must not narrate or receive focus even when paint is clipped.
+pub fn discard_control(mark: (usize, usize), narration: usize) {
+    clip_frame(mark, 0.0, 0.0);
+    if narrating() {
+        NARRATION.with_borrow_mut(|(current, _)| current.items.truncate(narration));
+    }
+}
+
 #[cfg(test)]
 mod cursor_tests;
 
@@ -510,6 +591,9 @@ pub fn end_frame(frames: u64) {
     WIDGETS.with_borrow_mut(|(current, last, seen)| {
         if *seen != frames {
             *seen = frames;
+            // A controller clicks the centre of a button. Keep centre-clipped tags only
+            // until the render hook has inspected their visible portion.
+            current.retain(|w| w.control.is_none_or(|tag| !tag.snapshot_only));
             *last = std::mem::take(current);
             TARGETS.with_borrow_mut(|(current, last, generation)| {
                 *last = std::mem::take(current);
@@ -1162,6 +1246,9 @@ pub struct Node {
     /// The registered control id, or the label as a slug up to its `:`
     /// with `-2`, `-3` for repeats; `<kind>-<n>` for unlabelled targets.
     pub id: String,
+    pub control: Option<ControlTag>,
+    /// Keyboard focus reported directly by the drawer.
+    pub focused: bool,
     pub kind: Kind,
     pub label: Option<String>,
     pub rect: [f32; 4],
@@ -1182,31 +1269,60 @@ pub fn slug(label: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
+/// The same collection as the control socket, while the screen is still being drawn.
+pub fn current_tree(size: [f32; 2], extra: &[Target]) -> Vec<Node> {
+    WIDGETS.with_borrow(|(widgets, _, _)| {
+        TARGETS.with_borrow(|(targets, _, _)| {
+            tree_with_targets(
+                widgets,
+                targets
+                    .iter()
+                    .copied()
+                    .chain(extra.iter().map(|t| (*t, false))),
+                Some(size),
+            )
+        })
+    })
+}
+
 /// The labelled widgets and the focus targets of a frame as one list with
 /// ids: a target drawn at a labelled widget's rectangle is that widget
 /// (its kind wins, a slider's value, unless the label says it's a tab:
 /// Horizon's segments); other targets follow, unlabelled. With the GUI
 /// size, what lies off screen (layout probes) is left out before naming.
 pub fn tree(widgets: &[Widget], targets: &[Target], screen: Option<[f32; 2]>) -> Vec<Node> {
+    tree_with_targets(widgets, targets.iter().map(|t| (*t, false)), screen)
+}
+
+fn tree_with_targets(
+    widgets: &[Widget],
+    targets: impl IntoIterator<Item = (Target, bool)>,
+    screen: Option<[f32; 2]>,
+) -> Vec<Node> {
     let same = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(p, q)| (p - q).abs() < 0.5);
     let mut nodes: Vec<Node> = widgets
         .iter()
         .map(|w| Node {
             id: w.id.unwrap_or_default().to_owned(),
+            control: w.control,
+            focused: w.focused,
             kind: w.kind,
-            label: Some(w.label.clone()),
+            label: (!w.label.is_empty()).then(|| w.label.clone()),
             rect: [w.x, w.y, w.w, w.h],
             enabled: w.enabled,
         })
         .collect();
-    for t in targets {
+    for (t, focused) in targets {
         if let Some(node) = nodes.iter_mut().find(|n| same(n.rect, t.rect)) {
+            node.focused |= focused;
             if !matches!(node.kind, Kind::Tab(_)) {
                 node.kind = t.kind;
             }
         } else {
             nodes.push(Node {
                 id: String::new(),
+                control: None,
+                focused,
                 kind: t.kind,
                 label: None,
                 rect: t.rect,
@@ -1216,7 +1332,7 @@ pub fn tree(widgets: &[Widget], targets: &[Target], screen: Option<[f32; 2]>) ->
     }
     if let Some([w, h]) = screen {
         nodes.retain(|n| {
-            let [x, y, nw, nh] = n.rect;
+            let [x, y, nw, nh] = n.control.map_or(n.rect, |tag| tag.visible);
             x >= -0.5 && y >= -0.5 && x + nw <= w + 0.5 && y + nh <= h + 0.5
         });
     }

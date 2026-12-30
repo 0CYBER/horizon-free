@@ -48,6 +48,10 @@ pub fn quick_move(host: &mut dyn mod_api::ClientHost, slot: usize) -> bool {
 }
 // ANCHOR_END: menu_quick_move
 
+// Keep the source inside the mod package so the Wasm builder can stage it.
+#[path = "../wasm-widgets/src/widget_screen.rs"]
+pub mod widget_screen;
+
 // Every standalone snippet module under src is compiled.
 include!(concat!(env!("OUT_DIR"), "/example_modules.rs"));
 declare_book_examples!();

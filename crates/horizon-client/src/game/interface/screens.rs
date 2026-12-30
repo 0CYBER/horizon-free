@@ -539,7 +539,7 @@ impl Game<'_> {
                 &label,
                 active,
                 hover,
-                false,
+                is_focused,
                 action,
                 agent_id,
             );

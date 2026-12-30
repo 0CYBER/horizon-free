@@ -1,14 +1,14 @@
-//! Buttons and text fields for a mod's own screens (`ClientHost::mod_screen_open`), kept by the
+//! Retained controls for a mod's own screens (`ClientHost::mod_screen_open`), kept by the
 //! mod and driven by the screen hooks it already listens to: draw them in
 //! `screen_render_post`, and hand them the presses, releases, drags, keys and typed characters of
 //! `screen_mouse_button_pressed_pre`, `screen_mouse_button_released_pre`,
-//! `screen_mouse_dragged_pre`, `screen_key_pressed_pre` and `screen_char_typed_pre`. Each input
+//! `screen_mouse_dragged_pre`, `screen_mouse_scrolled_pre`, `screen_key_pressed_pre` and
+//! `screen_char_typed_pre`. Each input
 //! call answers an [`Outcome`](crate::client::widgets::Outcome): set the hook's `canceled` when it
 //! [`Outcome::handled`](crate::client::widgets::Outcome::handled) the input.
 //!
-//! They behave as vanilla's `Button` and `EditBox` do: the game draws them with its own sprites,
-//! label and caret (`DrawContext::widget_button_with_sprites`, `DrawContext::widget_text_field`), so they get
-//! its narration and controller support, and a text field edits with the same core as the
+//! The game draws the controls with its own sprites, labels and caret, records them for
+//! narration and controller focus, and gives text fields the same editing core as the
 //! game's own ([`TextEdit`](crate::TextEdit)). Widget state and editing logic live in the mod.
 //! Only native builds connect the text fields' Copy, Cut and Paste shortcuts to the system clipboard.
 //!
@@ -22,9 +22,14 @@
 //! assert_eq!(widgets.text_field(name).unwrap().value(), "Steve");
 //! assert!(widgets.button(done).unwrap().active);
 //! ```
-use crate::{ClientHost, DrawContext, SoundPlay, Text};
+use crate::{ClientHost, DrawContext, SoundPlay, Text, WidgetState};
 use std::sync::Arc;
 
+#[path = "widgets_controls.rs"]
+mod controls;
+pub use controls::{
+    Checkbox, CycleButton, Icon, Image, Label, ScrollPanel, SelectionList, Slider, inscribed_sprite,
+};
 #[path = "widgets_text_edit.rs"]
 mod text_edit;
 pub use text_edit::{
@@ -63,10 +68,14 @@ pub enum Outcome {
     Handled,
     /// The button was pressed: a left click, or Enter or Space while it has the focus.
     Pressed(WidgetId),
-    /// The text field's text changed.
+    /// The control's value changed (including pointer and keyboard changes to a slider).
     Changed(WidgetId),
-    /// Enter was pressed in the text field.
+    /// Enter in the text field, or activation of the selected list row.
     Submitted(WidgetId),
+    /// A slider's captured left press ended, even outside the track. Once per release,
+    /// never for keyboard nudges. Read the final value with `Widgets::slider`.
+    #[wire(since = 9, absent = Self::Handled)]
+    Settled(WidgetId),
 }
 
 impl Outcome {
@@ -384,22 +393,22 @@ pub enum Widget {
     Button(Button),
     /// A text field.
     TextField(TextField),
-}
-
-impl Widget {
-    fn rect(&self) -> [f32; 4] {
-        match self {
-            Self::Button(button) => button.rect,
-            Self::TextField(field) => field.rect,
-        }
-    }
-
-    fn active(&self) -> bool {
-        match self {
-            Self::Button(button) => button.active,
-            Self::TextField(field) => field.active,
-        }
-    }
+    /// A retained [`Checkbox`].
+    Checkbox(Checkbox),
+    /// A retained [`CycleButton`].
+    CycleButton(CycleButton),
+    /// A retained [`Slider`].
+    Slider(Slider),
+    /// A retained [`SelectionList`].
+    SelectionList(SelectionList),
+    /// A retained [`ScrollPanel`].
+    ScrollPanel(ScrollPanel),
+    /// A retained [`Label`].
+    Label(Label),
+    /// A retained [`Image`].
+    Image(Image),
+    /// A retained [`Icon`].
+    Icon(Icon),
 }
 
 /// `AbstractWidget.isMouseOver`.
@@ -407,17 +416,80 @@ fn over([x, y, w, h]: [f32; 4], [px, py]: [f32; 2]) -> bool {
     px >= x && py >= y && px < x + w && py < y + h
 }
 
+/// Allocated per group, including for copies that can be drawn alongside the original.
+#[derive(Debug)]
+struct GroupId(u64);
+
+impl Default for GroupId {
+    fn default() -> Self {
+        use std::hash::{BuildHasher, RandomState};
+        // A fresh seed gives this group its own token without a global registry.
+        // Zero belongs to direct draws outside a retained group.
+        Self(RandomState::new().hash_one(0u8).max(1))
+    }
+}
+
+impl Clone for GroupId {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// The widgets of one screen in focus order, and which one has the keyboard focus.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Keep the group alive across layout changes. Cloning creates an independent group.
+#[derive(Clone, Debug, Default)]
 // exhaustive: every field is private; mods build it with `Widgets::new`
 // no wire: holds Widget; mod-side state
 pub struct Widgets {
+    group: GroupId,
     widgets: Vec<Widget>,
     focus: Option<usize>,
-    /// The left button went down on the focused widget and is still held (`Screen.isDragging`).
-    dragging: bool,
+    /// Capture is independent of keyboard focus: Tab cannot transfer a held drag.
+    dragging: Option<usize>,
+    bar_y: Option<f32>,
+    /// Panel by child index, empty for ordinary unscrolled groups.
+    parents: Vec<Option<usize>>,
     /// The last left press's time, for double clicks.
     last_press: Option<u64>,
+}
+
+// Snapshot identity is independent of the group's editable state.
+impl PartialEq for Widgets {
+    fn eq(&self, other: &Self) -> bool {
+        self.widgets == other.widgets
+            && self.focus == other.focus
+            && self.dragging == other.dragging
+            && self.bar_y == other.bar_y
+            && self.parents == other.parents
+            && self.last_press == other.last_press
+    }
+}
+
+macro_rules! control {
+    ($add:ident, $get:ident, $edit:ident, $ty:ident) => {
+        /// Add a control, returning its stable index in this group.
+        pub fn $add(&mut self, value: $ty) -> WidgetId {
+            let id = WidgetId(self.widgets.len());
+            self.widgets.push(Widget::$ty(value));
+            id
+        }
+
+        /// Return this control if its id and type match.
+        pub fn $get(&self, id: WidgetId) -> Option<&$ty> {
+            match self.widget(id) {
+                Some(Widget::$ty(value)) => Some(value),
+                _ => None,
+            }
+        }
+
+        /// Edit this control if its id and type match.
+        pub fn $edit(&mut self, id: WidgetId) -> Option<&mut $ty> {
+            match self.widgets.get_mut(id.0) {
+                Some(Widget::$ty(value)) => Some(value),
+                _ => None,
+            }
+        }
+    };
 }
 
 impl Widgets {
@@ -425,6 +497,30 @@ impl Widgets {
     pub fn new() -> Self {
         Self::default()
     }
+
+    control!(add_checkbox, checkbox, checkbox_mut, Checkbox);
+    control!(
+        add_cycle_button,
+        cycle_button,
+        cycle_button_mut,
+        CycleButton
+    );
+    control!(add_slider, slider, slider_mut, Slider);
+    control!(
+        add_selection_list,
+        selection_list,
+        selection_list_mut,
+        SelectionList
+    );
+    control!(
+        add_scroll_panel,
+        scroll_panel,
+        scroll_panel_mut,
+        ScrollPanel
+    );
+    control!(add_label, label, label_mut, Label);
+    control!(add_image, image, image_mut, Image);
+    control!(add_icon, icon, icon_mut, Icon);
 
     /// Adds `button` after the others; Tab reaches it in that order.
     pub fn add_button(&mut self, button: Button) -> WidgetId {
@@ -490,15 +586,16 @@ impl Widgets {
     /// `EditBox.canConsumeInput`).
     fn active_focus(&self) -> Option<usize> {
         self.focus
-            .filter(|&i| self.widgets.get(i).is_some_and(Widget::active))
+            .filter(|&i| self.active_at(i) && self.place(i).visible_bounds().is_some())
     }
 
     fn focus_index(&mut self, index: Option<usize>, now: u64) {
-        let index = index.filter(|&i| self.widgets.get(i).is_some_and(Widget::active));
+        let index = index.filter(|&i| self.active_at(i));
         if index != self.focus
-            && let Some(Widget::TextField(field)) = index.and_then(|i| self.widgets.get_mut(i))
+            && let Some(i) = index
         {
-            field.moved_at = now;
+            self.widgets[i].take_focus(now);
+            self.reveal(i);
         }
         self.focus = index;
     }
@@ -512,25 +609,32 @@ impl Widgets {
         mouse: [f32; 2],
     ) -> Result<(), crate::text::TextFormError> {
         let now = host.millis();
-        for (index, widget) in self.widgets.iter_mut().enumerate() {
-            let focused = self.focus == Some(index);
-            match widget {
-                Widget::Button(button) => {
-                    let highlighted = button.active && (focused || over(button.rect, mouse));
-                    draw.widget_button_with_sprites(
-                        button.rect,
-                        &button.label,
-                        button.active,
-                        highlighted,
-                        button.sprites.as_ref(),
-                    )?;
-                }
-                Widget::TextField(field) => {
-                    let layout = draw.widget_text_field(&field.view(focused, now));
-                    field.scroll = layout.scroll;
-                    field.edges = layout.edges;
-                }
+        for index in 0..self.widgets.len() {
+            let place = self.place(index);
+            let rect = place.rect;
+            if place.visible_bounds().is_none()
+                || place.clip.is_some_and(|clip| draw.push_clip(clip).is_err())
+            {
+                continue;
             }
+            let active = self.active_at(index);
+            let paint = controls::Paint {
+                rect,
+                state: WidgetState {
+                    group: self.group.0,
+                    id: index,
+                    active,
+                    hovered: place.contains(mouse),
+                    focused: active && self.focus == Some(index),
+                },
+                mouse,
+                dragging: self.dragging == Some(index),
+            };
+            let result = self.widgets[index].paint(draw, paint, now);
+            if place.clip.is_some() {
+                let _ = draw.pop_clip();
+            }
+            result?;
         }
         Ok(())
     }
@@ -554,23 +658,17 @@ impl Widgets {
         let double = self
             .last_press
             .is_some_and(|then| now.saturating_sub(then) < DOUBLE_CLICK_MS);
-        let Some(index) = self
-            .widgets
-            .iter()
-            .position(|widget| widget.active() && over(widget.rect(), at))
-        else {
+        let Some(index) = self.hit(at) else {
             self.focus_index(None, now);
             return Outcome::Ignored;
         };
         // `MouseHandler.onButton` keeps the time only of a click the screen took.
         self.last_press = Some(now);
-        self.focus_index(Some(index), now);
-        self.dragging = true;
+        self.dragging = Some(index);
+        self.bar_y = None;
+        // A pointer press must hit what was drawn, not first reveal an old selection.
+        self.focus = Some(index);
         match &mut self.widgets[index] {
-            Widget::Button(_) => {
-                click_sound(host);
-                Outcome::Pressed(WidgetId(index))
-            }
             Widget::TextField(field) => {
                 let pos = field.position_at(at[0]);
                 if double {
@@ -583,34 +681,51 @@ impl Widgets {
                 field.moved(now);
                 Outcome::Handled
             }
+            _ => self.press_control(host, WidgetId(index), at, modifiers & SHIFT != 0),
         }
     }
 
-    /// A mouse button went up: a drag that began on a widget ends.
+    /// A mouse button went up: a drag that began on a widget ends. The first
+    /// left release after a slider press returns [`Outcome::Settled`], even if
+    /// the pointer left the track or the keyboard focus moved in the meantime.
     pub fn mouse_released(&mut self, button: i32) -> Outcome {
-        if button == 0 && std::mem::take(&mut self.dragging) {
-            Outcome::Handled
-        } else {
-            Outcome::Ignored
-        }
-    }
-
-    /// The pointer moved to `at` with `button` held (`EditBox.onDrag`): the selection of the
-    /// focused field the press began on follows it.
-    pub fn mouse_dragged(&mut self, host: &dyn ClientHost, at: [f32; 2], button: i32) -> Outcome {
-        if button != 0 || !self.dragging {
+        if button != 0 {
             return Outcome::Ignored;
         }
+        self.bar_y = None;
+        match self.dragging.take() {
+            Some(i) if matches!(self.widgets[i], Widget::Slider(_)) => {
+                Outcome::Settled(WidgetId(i))
+            }
+            Some(_) => Outcome::Handled,
+            None => Outcome::Ignored,
+        }
+    }
+
+    /// Move the selection, thumb or slider captured by the press, including outside
+    /// its bounds. A slider answers [`Outcome::Changed`] only if its value moves.
+    pub fn mouse_dragged(&mut self, host: &dyn ClientHost, at: [f32; 2], button: i32) -> Outcome {
+        let Some(i) = self.dragging.filter(|&i| button == 0 && self.active_at(i)) else {
+            return Outcome::Ignored;
+        };
+        let rect = self.place(i).rect;
+        if let Some(last) = self.bar_y.as_mut()
+            && let Some(panel) = self.widgets[i].viewport()
+        {
+            panel.drag(at[1], rect[1], *last);
+            *last = at[1];
+            return Outcome::Handled;
+        }
         let now = host.millis();
-        match self.active_focus().and_then(|i| self.widgets.get_mut(i)) {
-            Some(Widget::TextField(field)) => {
+        match &mut self.widgets[i] {
+            Widget::Slider(slider) => slider.point(WidgetId(i), at[0], rect),
+            Widget::TextField(field) => {
                 let pos = field.position_at(at[0]);
                 field.edit.set_cursor(pos, true);
                 field.moved(now);
                 Outcome::Handled
             }
-            Some(_) => Outcome::Handled,
-            None => Outcome::Ignored,
+            _ => Outcome::Handled,
         }
     }
 
@@ -635,13 +750,6 @@ impl Widgets {
         };
         let id = WidgetId(index);
         match &mut self.widgets[index] {
-            Widget::Button(_) => match key {
-                "key.keyboard.enter" | "key.keyboard.keypad.enter" | "key.keyboard.space" => {
-                    click_sound(host);
-                    Outcome::Pressed(id)
-                }
-                _ => Outcome::Ignored,
-            },
             Widget::TextField(field) => {
                 let before = field.edit.value.clone();
                 let edit_key = match key {
@@ -690,6 +798,7 @@ impl Widgets {
                     Outcome::Handled
                 }
             }
+            widget => widget.key(host, id, key, shift),
         }
     }
 
@@ -736,7 +845,7 @@ impl Widgets {
                     (start + count - step) % count
                 }
             })
-            .find(|&i| self.widgets[i].active());
+            .find(|&i| self.active_at(i));
         match next {
             Some(i) => {
                 self.focus_index(Some(i), now);

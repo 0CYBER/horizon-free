@@ -212,6 +212,7 @@ pub(in crate::game) use client_toasts::ModToasts;
 pub(in crate::game) use living_change_target::NativeHookHost;
 pub(in crate::game) use living_death::death_listened;
 pub(in crate::game) use resolve_player_skin::ActiveLocalPlayerSkin;
+pub(in crate::game) use screen_controls::Presentations;
 pub(in crate::game) use screen_transparent_background::BlurRegions;
 pub(in crate::game) use sound_type::SoundView;
 include!("shared.rs");

@@ -398,10 +398,8 @@ pub trait DrawContext {
     /// A button as the game's screens draw one (`AbstractButton`): `label` centred on the
     /// `widget/button` sprite (`button_highlighted` when `highlighted`, `button_disabled` and
     /// grey when not `active`), scrolling when it doesn't fit, and recorded for the narrator and
-    /// a controller's focus. `rect` is `[x, y, w, h]` in GUI pixels. What
-    /// [`crate::client::widgets::Widgets`] draws its buttons with when they carry no custom
-    /// sprites ([`widget_button_with_sprites`](Self::widget_button_with_sprites) is that same
-    /// draw with sprites).
+    /// a controller's focus. `rect` is `[x, y, w, h]` in GUI pixels.
+    /// [`Self::widget_button_with_sprites`] is that same draw with custom sprites.
     /// Refuses text deeper than 512 component nodes before applying any changes.
     fn widget_button(
         &mut self,
@@ -416,7 +414,7 @@ pub trait DrawContext {
     /// `sprites` is `Some`, draws the sprite for the button's state (falling back to `normal`,
     /// then to the vanilla nine-slice sprite if absent or unknown) stretched across `rect`, and
     /// shifts only the label by `sprites.label_offset` when finite; pass `None` for vanilla art.
-    /// What [`crate::client::widgets::Widgets`] draws its buttons with.
+    /// See [`Self::widget_button_with_state`] for a button retained by a group.
     /// Refuses text deeper than 512 component nodes before applying any changes.
     fn widget_button_with_sprites(
         &mut self,
@@ -432,10 +430,57 @@ pub trait DrawContext {
     /// character `field.scroll` shows, scrolled on to keep the cursor in view, the selection
     /// highlighted, the caret, the suggestion, the `widget/text_field` sprite when bordered, and
     /// a record for the narrator and a controller's focus. Answers the scroll it drew with and
-    /// the x of each shown character boundary, for the next press. What
-    /// [`crate::client::widgets::Widgets`] draws its fields with.
+    /// the x of each shown character boundary, for the next press. See [`Self::widget_text_field_with_state`] for a retained field.
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
         unimplemented!("DrawContext::widget_text_field")
+    }
+    /// Draw and narrate a non-interactive label in a clipped GUI rectangle. The active
+    /// language and font determine line breaks, scrolling and ellipsis.
+    fn widget_label(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        layout: LabelLayout,
+        argb: u32,
+    ) -> Result<(), TextFormError> {
+        unimplemented!("DrawContext::widget_label")
+    }
+    /// Draw, narrate and register a retained control. `next` is the next cycle label.
+    /// Use [`crate::client::widgets::Widgets`] for input.
+    fn widget_control(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        next: Option<&Text>,
+        face: WidgetFace,
+        state: WidgetState,
+    ) -> Result<(), TextFormError> {
+        unimplemented!("DrawContext::widget_control")
+    }
+    /// [`Self::widget_button_with_sprites`] with a stable identity and separate hover and focus.
+    fn widget_button_with_state(
+        &mut self,
+        rect: [f32; 4],
+        label: &Text,
+        sprites: Option<&ButtonSprites>,
+        state: WidgetState,
+    ) -> Result<(), TextFormError> {
+        self.widget_button_with_sprites(
+            rect,
+            label,
+            state.active,
+            state.active && (state.hovered || state.focused),
+            sprites,
+        )
+    }
+    /// [`Self::widget_text_field`] with a stable identity and explicit enabled state. The
+    /// snapshot uses its accessible name. The value stays private to the editor.
+    fn widget_text_field_with_state(
+        &mut self,
+        field: &TextFieldView,
+        state: WidgetState,
+    ) -> TextFieldLayout {
+        self.widget_text_field(field)
     }
     /// Draw a [`InputGlyph`] at the top-left of its layout box, using its stock artwork or key
     /// label. `argb` multiplies its colours (`0xFFFFFFFF` leaves them unchanged). Returns `false`

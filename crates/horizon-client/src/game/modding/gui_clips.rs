@@ -56,6 +56,16 @@ impl GuiClips {
             point[0] >= x0 && point[1] >= y0 && point[0] < x1 && point[1] < y1
         })
     }
+    /// Intersect with every active clip for decoration after the mod has popped them.
+    /// An empty intersection has zero or negative width or height.
+    pub(crate) fn visible_rect(&self, rect: [f32; 4]) -> [f32; 4] {
+        let Some(&(_, [x0, y0, x1, y1])) = self.0.last() else {
+            return rect;
+        };
+        let [x, y, w, h] = rect;
+        let (left, top) = (x.max(x0), y.max(y0));
+        [left, top, (x + w).min(x1) - left, (y + h).min(y1) - top]
+    }
     /// Closes every clip still open: the end of the hook call.
     pub(crate) fn close_all(&mut self, batch: &mut HudBatch) {
         while self.pop(batch).is_ok() {}

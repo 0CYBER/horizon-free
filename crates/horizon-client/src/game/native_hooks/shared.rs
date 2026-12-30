@@ -272,7 +272,8 @@ impl Game<'_> {
             || mod_api::__private::listened(mod_api::HookId::ScreenClosing)
             || mod_api::__private::listened(mod_api::HookId::ScreenInitPre)
             || mod_api::__private::listened(mod_api::HookId::ScreenInitPost)
-            || mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2))
+            || mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2)
+            || mod_api::__private::listened(mod_api::HookId::ScreenControls))
             && self.options.execution_role.is_client()
             && self.lan_acting.is_none()
     }
@@ -435,6 +436,7 @@ impl Game<'_> {
     /// and the mod `owner`'s own screen when one answered `ModScreen`.
     fn apply_screen(&mut self, screen: Screen, owner: Option<&str>) {
         self.screen_state.build.clear_drawn_widgets();
+        self.screen_state.build.presentations.get_mut().close();
         let leaving_mod_screen = self.screen == Screen::Mod && screen != Screen::Mod;
         let abandoning_menu =
             leaving_mod_screen && screen != Screen::Inventory && self.mod_screen_menu().is_some();
@@ -782,6 +784,7 @@ impl Game<'_> {
             }
             ScreenDecision::Open => {}
         }
+        self.screen_state.build.presentations.get_mut().close();
         if let Some(title) = self.title.as_mut() {
             title.apply_requested(mode, pending);
             title.clear_removed_children();
@@ -903,6 +906,7 @@ impl Game<'_> {
         };
         if changed {
             self.screen_state.build.clear_drawn_widgets();
+            self.screen_state.build.presentations.get_mut().close();
             let old = self
                 .screen_state
                 .observed
@@ -1353,8 +1357,8 @@ impl Game<'_> {
             self.native_panel_key(name);
         }
     }
-    /// Whether a mod listens to one of the four screen render hooks; nothing
-    /// is built to fire them otherwise.
+    /// Whether a mod listens to screen rendering, widget addition or inspection;
+    /// otherwise the render path doesn't need a view.
     pub(super) fn screen_render_listened(&self) -> bool {
         use mod_api::HookId;
         [
@@ -1363,12 +1367,21 @@ impl Game<'_> {
             HookId::ScreenRenderForeground,
             HookId::ScreenRenderPost,
             HookId::ScreenWidgets,
+            HookId::ScreenControls,
         ]
         .into_iter()
         .any(mod_api::__private::listened)
     }
     /// `Render.Pre`: whether the screen draws. The screen owns its later phases.
     pub(super) fn screen_render_begin(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) -> bool {
+        if screen.id == "mod" {
+            horizon_client::widgets::begin_screen(|| {
+                horizon_client::widgets::ScreenInfo::new(
+                    self.native_mod_screen.as_deref().unwrap_or(screen.id),
+                    "",
+                )
+            });
+        }
         let mut canceled = false;
         self.native_screen_render_pre(draw, screen, &mut canceled);
         self.screen_state.build.widget_render_canceled.set(canceled);
@@ -1376,17 +1389,18 @@ impl Game<'_> {
     }
     /// `Render.Post`, including when Pre cancelled the screen's drawing.
     pub(super) fn screen_render_end(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) {
-        if self
+        let canceled = self
             .screen_state
             .build
             .widget_render_canceled
-            .replace(false)
-        {
+            .replace(false);
+        if canceled {
             self.screen_state.build.clear_drawn_widgets();
         } else {
             self.draw_screen_widgets(draw, screen);
         }
         self.native_screen_render_post(draw, screen);
+        self.present_screen_controls(draw, screen, canceled);
     }
     /// The open screen as a native mod sees it (`ScreenView`): its id,
     /// the open menu's type and title, its slot count, and its panel's

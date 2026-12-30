@@ -192,6 +192,8 @@ fn check_tab_tree(
         let (x, y) = position(i).expect("tab slot position");
         widgets::Node {
             id: format!("slot-{i}"),
+            control: None,
+            focused: false,
             kind: Kind::Slot,
             label: None,
             rect: slot(x, y),

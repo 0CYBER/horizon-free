@@ -91,6 +91,95 @@ non-positive size are ignored. Inactive widgets are greyed out and take no click
 click event is always the mod whose `screen_widgets` added the widget, and only that mod is called.
 Clicks use the last drawn positions. Return `Some(true)` to consume the press so the screen below does not act on it.
 
+## Reading and decorating controls
+
+`Hooks::screen_controls` runs after `screen_render_post`, on the same screens, including a
+mod's own screen. `event.controls` is a read-only slice of this frame's registered controls.
+It includes labelled controls, disabled buttons and focus targets such as rows, sliders,
+tabs and fields. A label and its focus target
+at the same rectangle count as one control. Read `kind` for a slider's value and track
+or a tab's selection. Field contents are not exposed.
+
+```rust,ignore
+fn screen_controls(&self, _: &dyn ClientHost, event: &mut ScreenControlsEvent<'_>) {
+    if event.screen.id == "paused" {
+        for control in event.controls.iter().filter(|c| c.name == "back-to-game") {
+            let mut style = ControlPresentation::new(control.id);
+            style.outline = Some(0xff00_ff00);
+            event.presentation.push(style);
+        }
+    }
+}
+```
+
+`name` uses the registered control name when available. Otherwise the tree takes a slug
+of the label before the colon or numbers the target, as in `row-0`. Repeated labels are
+numbered in draw order. An anonymous row names a position. Keep `id` for this opening of
+the screen only. It follows layout changes and GUI scaling. Keep retained groups alive
+and update their rectangles on resize. Creating or cloning a group gives it a separate
+identity, so it can be hidden without moving its decorations to a neighbouring group.
+An id from a closed screen or
+absent from this frame is ignored.
+
+A decoration lasts until cleared or the screen closes. To clear it push
+`ControlPresentation::new(id)` without colours. The last request wins. The game keeps up
+to 64 decorations. `outline` is a one-pixel inner border and `tint` is an overlay with
+alpha capped at 64. Both use ARGB. Neither changes hit boxes, enabled state, focus,
+narration or what a button does.
+
+## Retained controls on a mod screen
+
+Keep one `mod_api::client::widgets::Widgets` per screen. Draw it from `screen_render_post`
+and forward presses, drags, releases, keys and typed characters as in
+`docs/modding/examples/wasm-widgets/src/widget_screen.rs`. Run
+`cargo horizon-mod build --wasm` from `docs/modding/examples/wasm-widgets` to package
+that example. After installing it, press F8 in a world to open the screen.
+Also pass `event.screen.mouse` and `event.scroll` to `widgets.mouse_scrolled` from
+`screen_mouse_scrolled_pre`. Cancel inputs whose `Outcome::handled()` is true.
+
+```rust
+use mod_api::{LabelLayout, Text};
+use mod_api::client::widgets::*;
+
+let mut widgets = Widgets::new();
+let panel = widgets.add_scroll_panel(ScrollPanel::new(
+    [8.0, 8.0, 156.0, 72.0], Text::literal("Audio"), 118.0,
+));
+let label = widgets.add_label(Label::new(
+    [0.0, 0.0, 150.0, 18.0], Text::literal("Playback"), LabelLayout::Wrap,
+));
+let check = widgets.add_checkbox(Checkbox::new(
+    [0.0, 20.0, 150.0, 20.0], Text::literal("Preview"), true,
+));
+let cycle = widgets.add_cycle_button(CycleButton::new(
+    [0.0, 44.0, 150.0, 20.0], vec![Text::literal("Mono"), Text::literal("Stereo")], 1,
+).unwrap());
+let volume = widgets.add_slider(Slider::new([0.0, 90.0, 150.0], Text::literal("Volume"), 0.5));
+for id in [label, check, cycle, volume] {
+    assert!(widgets.in_panel(panel, id));
+}
+let list = widgets.add_selection_list(SelectionList::new(
+    [172.0, 8.0, 132.0, 60.0], vec![Text::literal("Speakers"), Text::literal("Headset")], 20.0,
+));
+```
+
+Attach children after a panel, using content-local coordinates. Leave six pixels at
+the right for its scrollbar. Tab reveals children and pointer hits respect the viewport.
+Use `widgets.visible_bounds(id)` to anchor tooltips to the visible part of a child.
+Lists are a single Tab stop. Up/down, Home/End and Page Up/Down move the selection.
+Enter submits it. Shift reverses a cycle button. `Changed(id)` means the value actually
+changed, including keyboard nudges. Read it with `widgets.slider(id).unwrap().value()`,
+`checkbox(id).unwrap().checked`, `cycle_button(id).unwrap().index()` or
+`selection_list(id).unwrap().selected()`. A slider also returns `Settled(id)` once on
+left release, even outside the track. Use it for a final drag commit. Arrow keys only send changes.
+
+`Image::new(rect, sprite, src)` and `inscribed_sprite` centre a sprite region without
+stretching it. Use `add_image` for decoration or `add_icon(Icon::new(image, label))`
+for a narrated button returning `Pressed(id)`. For immediate drawing use
+`draw.widget_label(rect, &text, layout, argb)` with `LabelLayout::Wrap`, `Scroll` or
+`Ellipsis`, `host.text_split` for styled lines, and `draw.draw_menu_background(rect, in_world)`
+for the game's menu background. These controls and drawing calls work on native and Wasm.
+
 ## Replacing a built-in screen
 
 Answering `ScreenOpening::ModScreen` in `screen_opening` opens the answering mod's own screen instead

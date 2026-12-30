@@ -6,5 +6,6 @@ use mod_api::{
     ItemEnchantments, LevelLoadingStyle, LoadingOverlayPhase, LoadingOverlayStyle, MenuRef,
     ScreenActionInput, WebSocketEvent, WebSocketTicket,
 };
+use mod_api::{ControlPresentation, ScreenControl};
 
 include!(concat!(env!("OUT_DIR"), "/mod_api_fire_generated.rs"));

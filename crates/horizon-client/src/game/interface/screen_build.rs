@@ -347,6 +347,7 @@ pub(super) struct ScreenBuildState {
     current: Option<ScreenBuild>,
     pub(super) drawn_widgets: std::cell::RefCell<Option<DrawnScreenWidgets>>,
     pub(super) widget_render_canceled: std::cell::Cell<bool>,
+    pub(super) presentations: std::cell::RefCell<super::native_hooks::Presentations>,
     /// The frame's effects answer, while this frame asked for one.
     effects: std::cell::Cell<Option<EffectsMemo>>,
     /// The frame's `screen_room` answer, while this frame asked for one.
@@ -359,6 +360,7 @@ impl ScreenBuildState {
     /// A fresh overlay instance must build even when its kind is unchanged.
     pub(super) fn reopened(&mut self) {
         self.current = None;
+        self.presentations.get_mut().close();
         self.clear_drawn_widgets();
     }
 
@@ -459,6 +461,13 @@ impl ScreenBuildState {
         }
         if self.needs_build(screen, shown, identity, gui) {
             self.clear_drawn_widgets();
+            if self
+                .current
+                .as_ref()
+                .is_some_and(|b| b.screen != screen || b.identity != identity)
+            {
+                self.presentations.get_mut().close();
+            }
             self.current = Some(ScreenBuild::new(screen, identity, gui, layout));
             #[cfg(test)]
             {

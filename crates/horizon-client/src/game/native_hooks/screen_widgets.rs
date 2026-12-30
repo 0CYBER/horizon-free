@@ -37,14 +37,36 @@ impl Game<'_> {
             let [x, y, width, height] = widget.answer.rect;
             let highlighted =
                 widget.answer.active && mx >= x && my >= y && mx < x + width && my < y + height;
-            mod_api::DrawContext::widget_button(
+            let mark = horizon_client::widgets::frame_mark();
+            if mod_api::DrawContext::widget_button(
                 &mut context,
                 widget.answer.rect,
                 &widget.answer.label,
                 widget.answer.active,
                 highlighted,
             )
-            .is_ok()
+            .is_err()
+            {
+                return false;
+            }
+            if mod_api::__private::listened(mod_api::HookId::ScreenControls) {
+                use horizon_client::widgets::{self, ControlTag, Kind};
+                widgets::tag_control(
+                    mark,
+                    widget.answer.rect,
+                    "",
+                    Kind::Button,
+                    widget.answer.active,
+                    false,
+                    ControlTag {
+                        key: widgets::key_of(&(widget.mod_id, &widget.answer.id)),
+                        kind: mod_api::ScreenControlKind::Button,
+                        visible: widget.answer.rect,
+                        snapshot_only: false,
+                    },
+                );
+            }
+            true
         });
         let drawn = (!widgets.is_empty()).then(|| DrawnScreenWidgets {
             id: screen.id,

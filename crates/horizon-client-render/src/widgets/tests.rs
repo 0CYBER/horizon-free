@@ -3,6 +3,8 @@ use super::*;
 fn w(label: &str) -> Widget {
     Widget {
         id: None,
+        control: None,
+        focused: false,
         label: label.into(),
         x: 0.0,
         y: 0.0,
@@ -182,4 +184,28 @@ fn a_prompt_covers_what_was_drawn_before_it() {
     assert!(last_targets().is_empty());
     assert!(last_actions(7).is_empty());
     assert!(last_scroll_areas().is_empty());
+}
+
+#[test]
+fn field_drawer_reports_keyboard_focus_with_narration_off_and_keeps_values_private() {
+    let saved = take();
+    let narrating = narrating();
+    set_narrating(false);
+    let mut batch = crate::hud::HudBatch::scratch([320, 240]);
+    let atlas = crate::hud::test_atlas();
+    let mut field = crate::ui::EditBox::new(10.0, 10.0, 85.0, 20.0);
+    field.value = "Private search".into();
+    for focused in [true, false] {
+        cover_frame();
+        field.focused = focused;
+        field.draw(&mut batch, &atlas, None);
+        let tree = current_tree([320.0, 240.0], &[]);
+        assert_eq!(tree.len(), 1);
+        assert_eq!(tree[0].kind, Kind::Field);
+        assert_eq!(tree[0].focused, focused);
+        assert!(tree[0].label.is_none());
+        assert_eq!(tree[0].id, "field-0");
+    }
+    set_narrating(narrating);
+    put(saved);
 }

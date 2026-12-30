@@ -538,9 +538,16 @@ impl Game<'_> {
         let Some(batch) = self.gui_batch() else {
             return targets;
         };
+        self.add_menu_focus_targets(&batch, &mut targets);
+        targets
+    }
+
+    /// Station actions, recipe book controls and creative tabs are supplied by their
+    /// screens rather than the frame's widget drawers. Both focus and inspection need them.
+    pub(super) fn add_menu_focus_targets(&self, batch: &HudBatch, targets: &mut Vec<Target>) {
         match self.screen {
             Screen::Inventory => {
-                let (ox, oy) = self.inventory_origin(&batch);
+                let (ox, oy) = self.inventory_origin(batch);
                 targets.extend(
                     self.station_targets()
                         .into_iter()
@@ -552,7 +559,7 @@ impl Game<'_> {
                 targets.extend(self.recipe_book_targets());
             }
             Screen::Creative => {
-                let (ox, oy) = Self::creative_origin(&batch);
+                let (ox, oy) = Self::creative_origin(batch);
                 for (i, t) in self.creative_screen.tabs.iter().enumerate() {
                     // A tab of another page of mods' tabs isn't drawn: its place is another's.
                     if !self.creative_screen.on_page(t) {
@@ -567,7 +574,6 @@ impl Game<'_> {
             }
             _ => {}
         }
-        targets
     }
 
     /// The creative inventory's Destroy Item slot, while its tab is open: A empties the hand
@@ -2639,6 +2645,8 @@ mod tests {
         let [x, y, w, h] = rect;
         widgets::Widget {
             id: None,
+            control: None,
+            focused: false,
             label: label.to_owned(),
             x,
             y,

@@ -1,1 +1,6 @@
 horizon-client game::native_hooks::base::screen_open_tests::screen_widgets_route_clicks_to_their_owner lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::controls::screen_controls_keep_their_skin_across_resize_not_close_and_never_own_the_action lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::controls::screen_controls_observe_retained_input_and_only_visible_rows lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::controls::label_layouts_clip_styled_text_and_measure_the_ellipsis lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::controls::retained::snapshots_include_clipped_edges_without_exposing_hidden_press_targets lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::controls::retained::removing_a_group_does_not_move_its_tint_to_a_sibling lib daily resources

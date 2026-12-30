@@ -117,21 +117,27 @@ impl Game<'_> {
             && self.book.is_none()
             && let Ok((ox, oy)) = self.gui_origin()
         {
-            // Draw-time slot targets are pad focus only; the slot-{i} nodes
-            // below are the one authoritative source here, with game ids.
-            nodes.retain(|n| n.kind != Kind::Slot);
-            nodes.extend(self.slots().into_iter().map(|i| {
-                let (x, y) = self.slot_position(i);
-                Node {
-                    id: format!("slot-{i}"),
-                    kind: Kind::Slot,
-                    label: None,
-                    rect: [ox + x, oy + y, 16.0, 16.0],
-                    enabled: true,
-                }
-            }));
+            self.add_slot_nodes(&mut nodes, (ox, oy));
         }
         nodes
+    }
+
+    /// Share the game slot ids with screen snapshots, including nonconsecutive ids
+    /// on the creative tabs. Focus-only targets carry a draw order, not a slot id.
+    pub(super) fn add_slot_nodes(&self, nodes: &mut Vec<Node>, (ox, oy): (f32, f32)) {
+        nodes.retain(|n| n.kind != Kind::Slot);
+        nodes.extend(self.slots().into_iter().map(|i| {
+            let (x, y) = self.slot_position(i);
+            Node {
+                id: format!("slot-{i}"),
+                control: None,
+                focused: false,
+                kind: Kind::Slot,
+                label: None,
+                rect: [ox + x, oy + y, 16.0, 16.0],
+                enabled: true,
+            }
+        }));
     }
 
     fn node_value(&mut self, node: &Node) -> Value {
