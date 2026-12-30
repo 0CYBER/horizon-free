@@ -17,8 +17,8 @@ use horizon_client::entities::{
     ArmorStand, Cushion, ExperienceOrb, ItemEntity, ItemFrame, Painting,
 };
 use horizon_client::entity_rules::EntityRules;
-use horizon_client::join_seq::JoinSeq;
 use horizon_client::join_seq::Joined as _;
+use horizon_client::join_seq::{JoinSeq, ListStamp};
 use horizon_client::mobs::{Mob, Species};
 use horizon_client::projectiles::{Projectile, ProjectileKind};
 use horizon_core::geometry::{Aabb, Direction, Vec3};
@@ -1330,10 +1330,11 @@ macro_rules! define_entity_handles {
             $($kind(usize),)*
         }
 
-        /// Allocation-free storage-order walk with stable IDs and verified index hints.
+        /// Storage-order walk with stable IDs and verified index hints.
         /// The next ID is captured before the caller can remove the current entity.
         pub(super) struct EntityIdCursor {
             before: JoinSeq,
+            nearby_tnt: Option<NearbyTnt>,
             $($field: (Option<(u32, JoinSeq)>, usize, usize),)*
         }
 
@@ -1413,6 +1414,7 @@ macro_rules! define_entity_handles {
             pub(super) fn entity_id_cursor(&self) -> EntityIdCursor {
                 EntityIdCursor {
                     before: JoinSeq::upcoming(),
+                    nearby_tnt: None,
                     $($field: (self$(.$list)+.first().map(|e| (e.id(), e.join_seq())), 0, self$(.$list)+.len()),)*
                 }
             }
@@ -1447,11 +1449,20 @@ macro_rules! define_entity_handles {
                             };
                             if let Some(mut i) = index {
                                 if !matches!(EntityHandle::$kind(0), EntityHandle::Projectile(_)) {
-                                    let run = self$(.$list)+[i..]
-                                        .iter()
-                                        .take(*remaining)
-                                        .take_while(|e| e.join_seq() < cursor.before && passed(Entity::position(*e)))
-                                        .count();
+                                    let nearby = if matches!(EntityHandle::$kind(0), EntityHandle::Tnt(_)) {
+                                        cursor.nearby_tnt.as_mut().and_then(|near| {
+                                            near.skip(&self.tnts, i, *remaining, &passed)
+                                        })
+                                    } else {
+                                        None
+                                    };
+                                    let run = nearby.unwrap_or_else(|| {
+                                        self$(.$list)+[i..]
+                                            .iter()
+                                            .take(*remaining)
+                                            .take_while(|e| e.join_seq() < cursor.before && passed(Entity::position(*e)))
+                                            .count()
+                                    });
                                     i += run;
                                     *remaining -= run;
                                 }
@@ -1551,6 +1562,65 @@ fn merge_in_join_order<const N: usize>(
 }
 
 entity_lists!(define_entity_handles,);
+
+/// Candidate indices in the original storage order, valid only until
+/// something other than the blast's own push edits the list.
+struct NearbyTnt {
+    stamp: ListStamp,
+    rows: std::vec::IntoIter<usize>,
+}
+
+impl NearbyTnt {
+    fn skip(
+        &mut self,
+        list: &horizon_client::join_seq::JoinList<PrimedTnt>,
+        from: usize,
+        remaining: usize,
+        passed: &impl Fn(Vec3) -> bool,
+    ) -> Option<usize> {
+        if self.stamp != list.stamp() {
+            return None;
+        }
+        let end = from + remaining;
+        let next = self
+            .rows
+            .find(|&i| i >= from && i < end && !passed(list[i].position));
+        Some(next.unwrap_or(end) - from)
+    }
+}
+
+impl EntityIdCursor {
+    pub(super) fn narrow_tnt(
+        &mut self,
+        list: &horizon_client::join_seq::JoinList<PrimedTnt>,
+        center: [f64; 3],
+        diameter: f64,
+    ) {
+        if let Some(rows) = list.nearby_indices(center, diameter) {
+            self.nearby_tnt = Some(NearbyTnt {
+                stamp: list.stamp(),
+                rows: rows.into_iter(),
+            });
+        }
+    }
+
+    pub(super) fn push_tnt(
+        &mut self,
+        list: &mut horizon_client::join_seq::JoinList<PrimedTnt>,
+        index: usize,
+        push: Vec3,
+    ) {
+        let before = list.stamp();
+        list.update_stationary(index, |t| t.push_from_explosion(push));
+        // The push changes velocity only. A callback could already have
+        // moved or replaced a row, in which case keep the mismatch.
+        if let Some(near) = &mut self.nearby_tnt
+            && near.stamp == before
+        {
+            near.stamp = list.stamp();
+        }
+    }
+}
 horizon_client::impl_joined!(FallingBlock);
 
 macro_rules! entity_access {

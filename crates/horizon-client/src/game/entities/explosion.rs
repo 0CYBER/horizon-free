@@ -1748,6 +1748,11 @@ impl Game<'_> {
         // shoulder inside a hurt is a new entity and must not be hit by
         // this same blast (vanilla gathers the affected list first).
         let mut cursor = self.entity_id_cursor();
+        // Only the default walk uses storage order. A listener may supply
+        // an arbitrary list of its own, including edits and repeats.
+        if self.combat.blast_hit_list.is_none() {
+            cursor.narrow_tnt(&self.tnts, center, diameter);
+        }
         let own = if self
             .lan_acting_entity
             .is_some_and(|id| !self.combat.visits(id))
@@ -2118,6 +2123,7 @@ impl Game<'_> {
                     EntityHandle::Boat(i) => {
                         self.boats.update(i, |boat| boat.push_from_explosion(push))
                     }
+                    EntityHandle::Tnt(i) => cursor.push_tnt(&mut self.tnts, i, push),
                     other => with_entity_mut!(self, other, e => e.push_from_explosion(push)),
                 }
                 // After the push, as vanilla: a redirectable projectile

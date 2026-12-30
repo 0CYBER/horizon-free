@@ -17,6 +17,8 @@ use std::{
 
 #[path = "join_seq/grid.rs"]
 mod grid;
+#[path = "join_seq/nearby.rs"]
+mod nearby;
 #[path = "join_seq/residency.rs"]
 pub mod residency;
 #[path = "join_seq/visibility.rs"]
@@ -615,21 +617,42 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
         // A write the grid cannot name: it starts over at its next query.
         if let Ok(Some(grid)) = self.5.get_mut() {
             grid.all_dirty = true;
+            grid.front = None;
         }
     }
     /// A removal of the entity `join`: the stamp moves, and the grid takes it out of its cell now (a join left
     /// behind would be searched for through the whole list at the next query that met it).
-    fn written_removal(&mut self, join: JoinSeq) {
+    fn written_removal(&mut self, join: JoinSeq, index: usize) {
         self.2.writes += 1;
         if let Ok(Some(grid)) = self.5.get_mut() {
+            if index == 0 && self.0.len() >= nearby::MIN_ROWS {
+                if let Some(front) = &mut grid.front {
+                    front.pop();
+                }
+            } else {
+                grid.front = None;
+            }
             grid.removed(join);
         }
     }
-    /// A single entity was lent out or pushed, at `index` of the list: the grid files it again at its next query.
+    /// A lent row is filed again on the next query. A change to the
+    /// front row can be forgotten if that row leaves before the query.
     fn written_at(&mut self, join: JoinSeq, index: usize) {
+        self.note_write(join, index, index == 0);
+    }
+    /// An insertion, even at zero, never qualifies as a head edit. It
+    /// could otherwise conceal a prior move of the old head.
+    fn note_write(&mut self, join: JoinSeq, index: usize, head_edit: bool) {
         self.2.writes += 1;
         let len = self.0.len();
         if let Ok(Some(grid)) = self.5.get_mut() {
+            if head_edit {
+                if let Some(front) = &mut grid.front {
+                    front.edit();
+                }
+            } else {
+                grid.front = None;
+            }
             grid.note(join, index, len);
         }
     }
@@ -827,7 +850,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
         let entity = self.0.remove(index);
         // A bound list knows the join of what left; an unbound one has its grid start over.
         match self.1.as_ref().map(|binding| binding.read(&entity).1) {
-            Some(join) => self.written_removal(join),
+            Some(join) => self.written_removal(join, index),
             None => self.written(),
         }
         if let Some(binding) = &self.1 {
@@ -1003,6 +1026,30 @@ impl<T: Joined> JoinList<T> {
         }
         result
     }
+    /// An update expected to leave the grid point alone, such as a
+    /// velocity change. Keep the ordinary write stamp and grid notes. If
+    /// the point or join changed, or the edit unwinds, drop the shortcut.
+    pub fn update_stationary<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
+        let Some(front) = self
+            .5
+            .get_mut()
+            .ok()
+            .and_then(Option::as_mut)
+            .and_then(|g| g.front.take())
+        else {
+            return self.update(index, edit);
+        };
+        let key = |e: &T| (e.join_seq(), e.grid_point());
+        let before = key(&self.0[index]);
+        let result = self.update(index, edit);
+        if before == key(&self.0[index])
+            && let Ok(Some(grid)) = self.5.get_mut()
+        {
+            grid.front = Some(front);
+        }
+        result
+    }
+
     /// Edit bookkeeping that does not change an entity's network state,
     /// without calling `Joined::touch`.
     pub fn update_quiet<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
@@ -1241,6 +1288,20 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
         self.0.iter().map(Joined::join_seq).min()
     }
 
+    /// A superset in storage order for a short-range query on a list
+    /// losing successive front rows. Check each candidate's live distance.
+    /// None asks for the regular walk instead.
+    pub fn nearby_indices(&self, center: [f64; 3], reach: f64) -> Option<Vec<usize>> {
+        if self.len() < nearby::MIN_ROWS {
+            return None;
+        }
+        let mut guard = self.5.lock().ok()?;
+        let grid = guard.get_or_insert_with(grid::JoinGrid::unbuilt);
+        grid.front
+            .get_or_insert_with(Default::default)
+            .query(&self.0, center, reach)
+    }
+
     /// The indices, ascending, of the entities whose grid point is within `reach` of the box `lo..hi`: a
     /// superset of the entities whose own box meets it when `reach` is the most a box reaches out of its grid
     /// point, for the caller to check each against the entity as it stands. None for a kind with no grid point,
@@ -1295,7 +1356,7 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     pub fn push(&mut self, mut entity: T) {
         entity.touch();
         Self::number(&mut entity);
-        self.written_at(entity.join_seq(), self.0.len());
+        self.note_write(entity.join_seq(), self.0.len(), false);
         if let Some(last) = self.0.last()
             && last.join_seq() > entity.join_seq()
         {
@@ -1309,7 +1370,7 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     pub fn insert(&mut self, index: usize, mut entity: T) {
         entity.touch();
         Self::number(&mut entity);
-        self.written_at(entity.join_seq(), index);
+        self.note_write(entity.join_seq(), index, false);
         self.note_inserted(index, entity.join_seq());
         self.0.insert(index, entity);
         if let Some(binding) = &self.1 {

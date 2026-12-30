@@ -62,6 +62,8 @@ pub(super) fn locate_near<T: Joined>(items: &[T], join: JoinSeq, hint: usize) ->
 
 #[derive(Debug, Default)]
 pub(super) struct JoinGrid {
+    /// Optional index over the current run of front removals.
+    pub(super) front: Option<Box<super::nearby::Front>>,
     cells: FxHashMap<[i32; 3], Vec<JoinSeq>>,
     /// The cell each join is filed in, and the index it was last found at.
     at: FxHashMap<JoinSeq, ([i32; 3], usize)>,
@@ -387,5 +389,89 @@ mod tests {
             Some(vec![0, 1, 2])
         );
         assert!(grid.gone.is_empty() && grid.dirty.is_empty());
+    }
+
+    #[test]
+    fn nearby_rows_keep_storage_order_and_forget_every_displaced_position() {
+        use crate::join_seq::{JoinList, residency};
+
+        let journal = residency::Journal::default();
+        let mut list: JoinList<Point> = JoinList::default();
+        let owner = residency::Owner {
+            dimension: mod_api::DimensionKey::OVERWORLD,
+            kind: residency::Kind::Tnt,
+        };
+        list.bind_residency(&journal, owner, |p| (p.join.0 as u32, p.join));
+        let points = (1..=4800).map(|n| Point {
+            join: JoinSeq::next(),
+            at: [
+                (n % 107) as f64 - 53.5,
+                ((n / 107) % 17) as f64,
+                (n % 7) as f64,
+            ],
+        });
+        list.extend(points);
+        let center = [-0.5, 8.0, 2.0];
+        let query = |list: &JoinList<Point>| list.nearby_indices(center, 8.0);
+        let check = |list: &JoinList<Point>| {
+            let inside = |i: usize| {
+                list[i]
+                    .at
+                    .iter()
+                    .zip(center)
+                    .map(|(v, c)| (v - c) * (v - c))
+                    .sum::<f64>()
+                    <= 64.0
+            };
+            let rows = query(list).expect("front run is indexed");
+            assert!(rows.len() < list.len() / 2);
+            let selected: Vec<_> = rows.into_iter().filter(|&i| inside(i)).collect();
+            let expected: Vec<_> = (0..list.len()).filter(|&i| inside(i)).collect();
+            assert_eq!(selected, expected);
+        };
+        let start = |list: &mut JoinList<Point>| {
+            assert!(query(list).is_none());
+            for _ in 0..3 {
+                list.remove(0);
+            }
+            check(list);
+        };
+        start(&mut list);
+        for i in 0..133 {
+            list[0].at = center;
+            list.remove(0);
+            if i % 9 == 0 {
+                check(&list);
+            }
+        }
+        let before = list.stamp();
+        list.update_stationary(73, |_| {});
+        assert_ne!(before, list.stamp());
+        check(&list);
+        list.update_stationary(271, |p| p.at = center);
+        start(&mut list);
+        list[0].at = center;
+        start(&mut list);
+        list.remove(139);
+        start(&mut list);
+        // Removing a newly inserted first row cannot undo a move of
+        // the original first row that is still present.
+        list[0].at = center;
+        list.insert(
+            0,
+            Point {
+                join: JoinSeq::UNJOINED,
+                at: center,
+            },
+        );
+        list.remove(0);
+        assert!(query(&list).is_none());
+        start(&mut list);
+        list[145].at = [-8.5, 8.0, 2.0];
+        start(&mut list);
+        assert!(list.nearby_indices(center, 8.01).is_none());
+        assert!(list.nearby_indices([f64::NAN; 3], 8.0).is_none());
+        list.retain(|_| true);
+        assert!(query(&list).is_none());
     }
 }
