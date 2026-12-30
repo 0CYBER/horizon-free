@@ -1,0 +1,2 @@
+# Idle mobs keep no per-level animation state while hurt, death and swing transitions still reach guests; prepared resources.
+horizon-client game::lan::mob_states::mob_swing_animation_tests::idle_mobs_keep_no_state_and_swing_after_an_idle_tick lib daily resources

@@ -4467,7 +4467,11 @@ impl Game<'_> {
                     None,
                 );
             }
-            seen.insert(m.id, (m.hurt_time, dead, swing));
+            // An alive mob with no hurt time and no swing is exactly the default an
+            // absent entry stands for; only active transitions need state.
+            if m.hurt_time != 0 || dead || swing.is_some() {
+                seen.insert(m.id, (m.hurt_time, dead, swing));
+            }
         }
         for d in self.dragon.iter().filter(|d| d.id != 0) {
             let id = d.id;
@@ -4483,7 +4487,9 @@ impl Game<'_> {
                     d.last_source.unwrap_or(("minecraft:generic", None, None));
                 host.hub.damage_event(id as i32, kind, cause, direct, at);
             }
-            seen.insert(id, (d.hurt_time, dead, None));
+            if d.hurt_time != 0 || dead {
+                seen.insert(id, (d.hurt_time, dead, None));
+            }
         }
         host.mob_state.insert(self.dim, seen);
         // Level.broadcastEntityEvent(player, 2) of a spear's stab.

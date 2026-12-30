@@ -3,7 +3,10 @@
 //! the players around as a STAB of the spear's 19 ticks, not a 6-tick whack.
 use super::super::mob_swing_sync_tests::{guest_at, swings};
 use crate::game::native_machines::tests::server_game;
-use horizon_client::{first_person::Hand, spear::Kinetic};
+use horizon_client::{
+    first_person::{Hand, SwingAnimation},
+    spear::Kinetic,
+};
 
 #[test]
 #[ignore = "daily"]
@@ -27,6 +30,138 @@ fn a_mobs_spear_thrust_reaches_guests_as_a_stab() {
             .any(|p| p.id == id as i32 && p.kind == 2 && p.duration == 19),
         "the spear's STAB: {sent:?}"
     );
+}
+
+/// Idle mobs leave no entry in the per-level animation state (absence is their
+/// default), while hurt, death and a new swing after an idle tick still reach guests.
+#[test]
+#[ignore = "daily"]
+fn idle_mobs_keep_no_state_and_swing_after_an_idle_tick() {
+    use horizon_protocol::packets::play::Clientbound;
+
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    assert!(game.run_command("difficulty normal"));
+    assert!(game.run_command("summon zombie 8.5 80 8.5 {NoAI:1b,PersistenceRequired:1b}"));
+    let id = game.mobs[0].id;
+    let rx = guest_at(&mut game, [8.5, 80.0, 8.5]);
+    let packets = |rx: &std::sync::mpsc::Receiver<horizon_client::lan::Out>| -> Vec<Clientbound> {
+        rx.try_iter()
+            .flat_map(|out| match out {
+                horizon_client::lan::Out::Packet(body) => vec![body],
+                horizon_client::lan::Out::Packets(bodies) => bodies,
+                horizon_client::lan::Out::Disconnect(_) => panic!("unexpected disconnect"),
+            })
+            .map(|body| {
+                let mut reader = horizon_protocol::buf::Reader::new(&body);
+                let packet_id = reader.varint().unwrap();
+                Clientbound::decode(packet_id, reader.rest()).unwrap()
+            })
+            .collect()
+    };
+    let state = |game: &crate::game::Game<'_>| {
+        game.lan
+            .as_ref()
+            .unwrap()
+            .mob_state
+            .get(&game.dim)
+            .and_then(|states| states.get(&id))
+            .copied()
+    };
+
+    // `entity_event` sends to tracking players and the entity itself; this guest is
+    // the zombie's connection here, so death events come through without a full tracker.
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(1, |g| g.entity_id = id as i32)
+        .unwrap();
+    let _ = packets(&rx);
+    game.lan_flush_effects();
+    assert!(
+        state(&game).is_none(),
+        "idle mob has no animation state entry"
+    );
+    assert!(packets(&rx).is_empty());
+
+    // Hurt: state stays while hurt_time is nonzero and one DamageEvent goes out.
+    game.mobs[0].last_damage = Some((horizon_client::mobs::Damage::fall(), 0));
+    game.mobs[0].hurt_time = 10;
+    game.lan_flush_effects();
+    assert_eq!(state(&game), Some((10, false, None)));
+    let hurt = packets(&rx);
+    assert_eq!(
+        hurt.iter()
+            .filter(|p| matches!(p, Clientbound::DamageEvent(e) if e.id == id as i32))
+            .count(),
+        1,
+        "one hurt packet: {hurt:?}"
+    );
+    game.lan_flush_effects();
+    assert!(
+        packets(&rx)
+            .iter()
+            .all(|p| !matches!(p, Clientbound::DamageEvent(e) if e.id == id as i32)),
+        "the hurt packet is not repeated"
+    );
+    game.mobs[0].hurt_time = 0;
+    game.lan_flush_effects();
+    assert!(
+        state(&game).is_none(),
+        "hurt time back to zero clears the entry"
+    );
+    let _ = packets(&rx);
+
+    // Swing after an idle tick: one SwingAnimation, kept while active.
+    game.mobs[0].swing_hand_modified(false, SwingAnimation::DEFAULT);
+    game.lan_flush_effects();
+    let swing = packets(&rx);
+    assert_eq!(
+        swing
+            .iter()
+            .filter(|p| matches!(p, Clientbound::SwingAnimation(p) if p.id == id as i32))
+            .count(),
+        1,
+        "the swing after idle reaches the guest once: {swing:?}"
+    );
+    assert!(state(&game).is_some_and(|s| s.2.is_some()));
+    game.lan_flush_effects();
+    assert!(
+        packets(&rx)
+            .iter()
+            .all(|p| !matches!(p, Clientbound::SwingAnimation(p) if p.id == id as i32)),
+        "the swing is not repeated"
+    );
+    game.mobs[0].ai.swinging = false;
+    game.lan_flush_effects();
+    assert!(state(&game).is_none(), "an ended swing leaves no entry");
+    let _ = packets(&rx);
+
+    // Death without hurt or swing: one death event, recorded once and not repeated.
+    game.mobs[0].health = 0.0;
+    game.lan_flush_effects();
+    let dead = packets(&rx);
+    assert_eq!(
+        dead.iter()
+            .filter(
+                |p| matches!(p, Clientbound::EntityEvent(e) if e.id == id as i32 && e.event == 3)
+            )
+            .count(),
+        1,
+        "one death event: {dead:?}"
+    );
+    assert_eq!(state(&game), Some((0, true, None)));
+    game.lan_flush_effects();
+    assert!(
+        packets(&rx).iter().all(
+            |p| !matches!(p, Clientbound::EntityEvent(e) if e.id == id as i32 && e.event == 3)
+        ),
+        "the death event is not repeated"
+    );
+    assert_eq!(state(&game), Some((0, true, None)));
 }
 
 /// `LivingEntity.swing` of the integrated host player sends to the tracking
