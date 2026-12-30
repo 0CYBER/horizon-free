@@ -16,6 +16,27 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn hud_mode(&self) -> HudMode;
     /// Side: client.
+    /// When the F3 entry `id` shows (`DebugScreenEntryList.getStatus`): a vanilla entry's id
+    /// with or without `minecraft:`, or a mod's (`register_debug_entries`). `Never` for an
+    /// id with no entry. API @API:debug_entry_status@.
+    #[access(ClientSetup)]
+    fn debug_entry_status(&self, id: &str) -> DebugEntryStatus;
+    /// Side: client.
+    /// Sets when the F3 entry `id` shows and saves it in `debug-profile.json`, as the debug
+    /// options screen does (`setStatus`): the player's statuses are custom from then on.
+    /// `false`, changing nothing, for an id with no entry. API @API:debug_entry_status@.
+    #[access(ClientSetup)]
+    fn set_debug_entry_status(&mut self, id: &str, status: DebugEntryStatus) -> bool;
+    /// Side: client.
+    /// Whether F3 is open with `chart` switched on. API @API:debug_entry_status@.
+    #[access(ClientSetup)]
+    fn debug_chart_visible(&self, chart: DebugChart) -> bool;
+    /// Side: client.
+    /// Shows or hides `chart` as its F3 key does: showing one opens F3, and the frame time
+    /// and network charts replace each other. API @API:debug_entry_status@.
+    #[access(ClientSetup)]
+    fn set_debug_chart_visible(&mut self, chart: DebugChart, visible: bool);
+    /// Side: client.
     /// Whether F3's debug screen leaves `corner` free this frame for a box `render_gui_post`
     /// places: false for a corner it takes (`DebugScreenOverlay`), both top corners while it
     /// is open (its left and right columns) and a bottom corner while one of its charts is

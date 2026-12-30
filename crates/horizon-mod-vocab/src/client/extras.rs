@@ -1,6 +1,32 @@
 //! Moved here from the game so mods can name it.
 #[allow(unused_imports)]
 use crate::*;
+/// When an F3 debug screen entry shows (`DebugScreenEntryStatus`). API @API:debug_entry_status@.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// exhaustive: a closed set the game matches without a wildcard
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DebugEntryStatus {
+    /// Drawn whether F3 is open or not.
+    AlwaysOn,
+    /// Drawn while F3 is open.
+    InOverlay,
+    /// Not drawn.
+    Never,
+}
+
+/// One of F3's charts. API @API:debug_entry_status@.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// exhaustive: a closed set the game matches without a wildcard
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DebugChart {
+    /// The profiler's pie chart (F3+1).
+    Profiler,
+    /// The frame time and tick time charts (F3+2).
+    Fps,
+    /// The ping and bandwidth charts (F3+3).
+    Network,
+}
+
 /// A screen corner for an overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // exhaustive: a closed set the game matches without a wildcard
