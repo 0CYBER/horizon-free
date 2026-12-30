@@ -3689,6 +3689,36 @@ fn mods_sharing_a_namespace_are_refused() {
     let _ = fs::remove_dir_all(&scratch);
 }
 
+/// Two mods that give one contact two answers: the first keeps it, the second is left out.
+#[test]
+fn a_mod_declaring_another_mods_fluid_reaction_is_refused() {
+    let scratch = fresh_scratch("mod-fluid-interactions");
+    let declaring = |id: &str, contact: &str| {
+        folder_mod(
+            &scratch.join(id),
+            &[
+                ("horizon-mod.toml", &manifest(id, "")),
+                (
+                    &format!("data/{id}/horizon/fluid_interaction/a.json"),
+                    &format!(
+                        r#"{{"source":"minecraft:lava","contact":"{contact}","block":"minecraft:packed_ice","result":"{id}:rock"}}"#
+                    ),
+                ),
+            ],
+        )
+    };
+    let (mut mods, known) = (Vec::new(), BTreeSet::new());
+    accept_mod(&mut mods, declaring("first", "side"), &known).unwrap();
+    accept_mod(&mut mods, declaring("below", "down"), &known).unwrap();
+    let e = accept_mod(&mut mods, declaring("second", "side"), &known).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "the reaction of minecraft:lava with minecraft:packed_ice is declared twice, first by first"
+    );
+    assert_eq!(mods.len(), 2);
+    let _ = fs::remove_dir_all(&scratch);
+}
+
 #[test]
 #[ignore = "daily"]
 fn conditional_tag_layers_replace_only_when_server_inventory_accepts_them() {

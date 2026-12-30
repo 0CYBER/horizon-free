@@ -1,0 +1,4 @@
+# Fluid reactions mods declare (data/<id>/horizon/fluid_interaction/).
+horizon-world level::tests::fluid_interactions::a_downward_reaction_changes_the_block_below_before_the_fluid_replaces_it lib daily resources
+horizon-world level::tests::fluid_interactions::a_failed_downward_reaction_over_air_still_lets_the_fluid_spread_aside lib daily resources
+horizon-world level::tests::fluid_interactions::a_side_reaction_changes_the_fluid_and_leaves_vanillas_first lib daily resources

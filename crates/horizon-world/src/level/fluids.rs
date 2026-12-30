@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     fluid::{FluidKind, FluidState, ModFluid, ModFluidRules},
+    fluid_interactions::FluidContact,
     registry::BlockStateId,
 };
 use horizon_core::{
@@ -817,6 +818,16 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let below_pos = self.fluid_gravity.relative(pos, Direction::Down);
         let below_state = self.state(below_pos);
         let below_fluid = self.b.fluid(below_state);
+        if let Some(result) = self.down_interaction(fluid, state, below_state) {
+            // Lava over water spreads aside as well only among sources; a refused reaction leaves
+            // a block the fluid can't flow into.
+            if !self.interact_below(pos, below_pos, result)
+                || self.source_neighbour_count(kind, pos) >= 3
+            {
+                self.spread_to_sides(kind, pos, fluid, state);
+            }
+            return;
+        }
         if self.can_maybe_pass_through(kind, state, Direction::Down, below_state, below_fluid) {
             let new_below = self.new_liquid(kind, below_pos, below_state);
             if self.can_be_replaced_with(below_fluid, below_pos, new_below.kind(), Direction::Down)
@@ -832,6 +843,43 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if fluid.is_source() || !self.is_water_hole(kind, state, below_state) {
             self.spread_to_sides(kind, pos, fluid, state);
         }
+    }
+    /// What a mod declares `fluid`, held by `state`, makes of the block under it when it flows
+    /// down: of a fluid only where that is a block of its own (a waterlogged block stays), and
+    /// only where no shape keeps the two apart.
+    fn down_interaction(
+        &self,
+        fluid: FluidState,
+        state: BlockStateId,
+        below: BlockStateId,
+    ) -> Option<BlockStateId> {
+        let b = self.b;
+        let rules = &b.fluid_interactions;
+        if rules.is_empty() {
+            return None;
+        }
+        let (result, meets) = if b.instance_of(below, Class::Liquid) {
+            let with = b.fluid(below).kind();
+            (rules.with_fluid(fluid, FluidContact::Down, with)?, below)
+        } else {
+            let with = b.block(below);
+            // A solid one touches the fluid from outside: only the fluid's own block can part them.
+            (rules.with_block(fluid, FluidContact::Down, with)?, b.air())
+        };
+        self.can_pass_through_wall(Direction::Down, state, meets)
+            .then_some(result)
+    }
+    /// Lava's downward reaction (`LavaFluid.spreadTo`) with a declared `result`. False where a
+    /// mod refused the spread or the block, or nothing changed (the block already there, or a
+    /// cell outside the world).
+    fn interact_below(&mut self, pos: BlockPos, below: BlockPos, result: BlockStateId) -> bool {
+        if !self.level.allow_spread(Spread::Fluid, pos, below) {
+            return false;
+        }
+        let placed = self.level.fluid_place_block(below, pos, result);
+        let changed = placed.is_some_and(|state| self.set_block_and_update(below, state));
+        self.level_event(1501, below, 0);
+        changed
     }
     /// `FlowingFluid.tick` for the fluid at `pos`. Returns `true` when the tick was
     /// suppressed by an off mod and should be deferred.
@@ -909,8 +957,35 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
 
     // ---- LiquidBlock ----
 
-    /// `LiquidBlock.shouldSpreadLiquid`, including lava's conversions.
+    /// `LiquidBlock.shouldSpreadLiquid`: vanilla's reactions, then the mods' declared ones.
     pub(crate) fn should_spread_liquid(&mut self, pos: BlockPos, state: BlockStateId) -> bool {
+        self.vanilla_should_spread_liquid(pos, state)
+            && (self.b.fluid_interactions.is_empty() || !self.interact_beside(pos))
+    }
+    /// The fluid at `pos` turns into what a mod declares for the first block it touches, in
+    /// lava's order of directions. True where it reacted, cancelled or not, as lava does.
+    fn interact_beside(&mut self, pos: BlockPos) -> bool {
+        let b = self.b;
+        let rules = &b.fluid_interactions;
+        let fluid = self.fluid_at(pos);
+        for direction in POSSIBLE_FLOW_DIRECTIONS {
+            let neighbour = self.state(rel(pos, direction.opposite()));
+            let Some(result) = rules
+                .with_fluid(fluid, FluidContact::Side, b.fluid(neighbour).kind())
+                .or_else(|| rules.with_block(fluid, FluidContact::Side, b.block(neighbour)))
+            else {
+                continue;
+            };
+            if let Some(state) = self.level.fluid_place_block(pos, pos, result) {
+                self.set_block_and_update(pos, state);
+            }
+            self.level_event(1501, pos, 0);
+            return true;
+        }
+        false
+    }
+    /// `LiquidBlock.shouldSpreadLiquid`, including lava's conversions.
+    fn vanilla_should_spread_liquid(&mut self, pos: BlockPos, state: BlockStateId) -> bool {
         let b = self.b;
         if b.is_water_fluid(b.fluid(state).kind()) {
             return self.water_beside_blue_ice(pos);

@@ -184,7 +184,8 @@ pub fn declared_bucket_fluid<T>(item: &str, resolve: impl FnOnce(&str) -> Option
     resolve(looks.by_bucket.get(item)?.as_deref()?)
 }
 
-/// Registers the world fluids the mods declare, before any block table is read from the root.
+/// Registers the world fluids the mods declare and how fluids react, before any block table is
+/// read from the root.
 /// Returns their registry names, source and flowing, for the fluid keys.
 pub fn register_world_fluids(
     mods: &[ContentMod],
@@ -207,6 +208,7 @@ pub fn register_world_fluids(
             },
         })?;
     }
+    fluid_declarations::set_fluid_interactions(mods);
     Ok(names)
 }
 
@@ -1291,6 +1293,14 @@ pub fn accept_mod(
         .find_map(|c| horizon_mod_package::content::clash((&c.id, &c.content.namespaces), own))
     {
         return Err(error.into());
+    }
+    for rule in &candidate.content.fluid_interactions {
+        for m in mods.iter() {
+            let mut declared = m.content.fluid_interactions.iter();
+            if let Some(e) = declared.find_map(|other| rule.clash(other)) {
+                return Err(format!("{e}, first by {}", m.id).into());
+            }
+        }
     }
     mods.push(candidate);
     Ok(())
@@ -4505,6 +4515,7 @@ pub fn live_switch(content: &Content) -> std::result::Result<(), &'static str> {
         || !content.effects.is_empty()
         || !content.potions.is_empty()
         || !content.fluids.is_empty()
+        || !content.fluid_interactions.is_empty()
         || !content.entity_types.is_empty()
         || !content.menu_types.is_empty()
         || !content.creative_tabs.is_empty()

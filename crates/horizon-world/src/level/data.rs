@@ -820,14 +820,20 @@ fn cached(
     read: Option<&cache::shared::SourceStamps>,
     build: impl FnOnce() -> io::Result<Behaviours>,
 ) -> io::Result<Behaviours> {
-    if let Some(behaviours) = cache::load(registry, root) {
-        return Ok(behaviours);
-    }
-    let before = read.and_then(|read| cache::stamps_before_load(root, read));
-    let behaviours = build()?;
-    if let Some(before) = before {
-        cache::store(registry, root, &behaviours, &before);
-    }
+    let mut behaviours = match cache::load(registry, root) {
+        Some(behaviours) => behaviours,
+        None => {
+            let before = read.and_then(|read| cache::stamps_before_load(root, read));
+            let behaviours = build()?;
+            if let Some(before) = before {
+                cache::store(registry, root, &behaviours, &before);
+            }
+            behaviours
+        }
+    };
+    behaviours.fluid_interactions = crate::fluid_interactions::with_declared(|declared| {
+        super::fluid_interactions::FluidInteractions::resolve(&behaviours, declared)
+    });
     Ok(behaviours)
 }
 
@@ -1375,6 +1381,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
         item_tags,
         potted_by_content,
         liquid_blocks,
+        fluid_interactions: Default::default(),
         dynamic,
         occlusion_cache: Default::default(),
         growth: Default::default(),

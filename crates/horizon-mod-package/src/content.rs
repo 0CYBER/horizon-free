@@ -1407,8 +1407,10 @@ pub const LIVING_TEMPLATES: [&str; 46] = [
 
 pub mod entity_sounds;
 mod entity_type;
+mod fluid_interactions;
 pub mod references;
 pub use entity_type::EntityType;
+pub use fluid_interactions::{FluidContact, FluidInteraction};
 
 /// A block entity type declared in code, with the blocks it supports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1651,6 +1653,8 @@ pub struct Content {
     pub creative_tabs: Vec<CreativeTab>,
     /// How its fluids look, by id.
     pub fluids: Vec<FluidLook>,
+    /// What fluids make of what they touch, in file order.
+    pub fluid_interactions: Vec<FluidInteraction>,
     pub entity_types: Vec<EntityType>,
     /// Block entity types declared by native code, not content files.
     pub block_entity_types: Vec<BlockEntityType>,
@@ -1791,6 +1795,7 @@ impl Content {
             potions: Vec::new(),
             creative_tabs: Vec::new(),
             fluids: Vec::new(),
+            fluid_interactions: Vec::new(),
             entity_types: Vec::new(),
             block_entity_types: Vec::new(),
             menu_types: Vec::new(),
@@ -1817,6 +1822,7 @@ impl Content {
             potions: Vec::new(),
             creative_tabs: Vec::new(),
             fluids: Vec::new(),
+            fluid_interactions: Vec::new(),
             entity_types: Vec::new(),
             block_entity_types: Vec::new(),
             menu_types: Vec::new(),
@@ -1976,6 +1982,7 @@ impl Content {
         let mut potions = Vec::new();
         let mut tabs = Vec::new();
         let mut fluids = Vec::new();
+        let mut fluid_interactions = Vec::new();
         let mut types = Vec::new();
         let mut menus = Vec::new();
         let mut machines = Vec::new();
@@ -2020,6 +2027,8 @@ impl Content {
                 tabs.push((tab, name.clone()));
             } else if let Some(fluid) = parse("fluid") {
                 fluids.push((fluid, name.clone()));
+            } else if parse("fluid_interaction").is_some() {
+                fluid_interactions.push(name.clone());
             } else if let Some(kind) = parse("entity_type") {
                 types.push((kind, name.clone()));
             } else if let Some(menu) = parse("menu") {
@@ -2030,7 +2039,7 @@ impl Content {
                 vanilla_shapes.push(name.clone());
             } else {
                 return Err(format!(
-                    "{name}: data/{id}/horizon/ holds block/, item/, mob_effect/, potion/, creative_tab/, fluid/, entity_type/, menu/, machine/ and vanilla_block_shapes/*.json only"
+                    "{name}: data/{id}/horizon/ holds block/, item/, mob_effect/, potion/, creative_tab/, fluid/, fluid_interaction/, entity_type/, menu/, machine/ and vanilla_block_shapes/*.json only"
                 ));
             }
         }
@@ -2043,6 +2052,15 @@ impl Content {
                 serde_json::from_slice(&reader.read(&name)?).map_err(|e| format!("{name}: {e}"))?;
             file.check().map_err(|e| format!("{name}: {e}"))?;
             self.vanilla_shapes.push(file);
+        }
+        for name in fluid_interactions {
+            let rule: FluidInteraction =
+                serde_json::from_slice(&reader.read(&name)?).map_err(|e| format!("{name}: {e}"))?;
+            rule.check().map_err(|e| format!("{name}: {e}"))?;
+            if let Some(e) = (self.fluid_interactions.iter()).find_map(|other| rule.clash(other)) {
+                return Err(format!("{name}: {e}"));
+            }
+            self.fluid_interactions.push(rule);
         }
         let mut ids = BTreeSet::new();
         for (block, name) in blocks {

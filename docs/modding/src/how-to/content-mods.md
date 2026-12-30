@@ -235,6 +235,33 @@ its `tint`; with neither it looks like water, and a `tint` alone colours water's
 It is collected again before each resource bake, so a resource reload can change model identifiers as well as textures. Far terrain (LOD) omits mod fluids. LAN and dedicated server players play with them when they run the same mods: a client whose mods add different
 content is refused when it joins, with the reason.
 
+A fluid turns blocks into others through `fluid_interaction/`, one reaction per file. With this
+`data/mymod/horizon/fluid_interaction/lava_oil.json`, lava that touches oil becomes obsidian where it is a source and
+basalt where it flows, as cobblestone generators work with water:
+
+```json
+{
+  "source": "minecraft:lava",
+  "contact": "side",
+  "fluid": "mymod:oil",
+  "result": "minecraft:obsidian",
+  "flowing_result": "minecraft:basalt"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `source` | The fluid that reacts, still or flowing: `minecraft:water`, `minecraft:lava` or a mod's world fluid. |
+| `contact` | `side`: the other block is beside or above the source fluid, and the source fluid's own block changes, at once. `down`: the other block is below, and it changes when the source fluid's tick would flow down, before the fluid replaces it. |
+| `fluid` or `block` | What it touches, one of the two: a fluid, still or flowing, or a block in any state, solid ones too. A waterlogged block counts as its fluid beside `source`, but a `down` reaction with a fluid leaves it alone. |
+| `result` | The block the changed cell becomes, in its default state. It can't be a fluid. |
+| `flowing_result` | For `side`, what it becomes where the source fluid flows; `result` when absent. |
+
+A reaction hisses as lava's do, and the `fluid_place_block` hook can change or cancel its block. Vanilla's own reactions
+come first and can't be declared: between water and lava, and of either beside blue ice. The same `source`, `contact`
+and `fluid` or `block` can be declared once: a mod that repeats one of its own or of a mod loaded before it does not get
+its content loaded. A reaction that names a fluid or block the game doesn't have is left out with a warning.
+
 A model may also name `minecraft:water` or `minecraft:lava` to restyle vanilla's fluid: `still`, `flowing`,
 `overlay` and `tint`, each absent one staying vanilla's. Replaced lava is see-through when a sprite it uses has
 translucent pixels, so this draws lava as red water that you can see into:

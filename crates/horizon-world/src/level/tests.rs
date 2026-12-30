@@ -44,6 +44,8 @@ pub(crate) struct TestLevel {
     pub block_events_ready: bool,
     /// Positions that refuse fluids, fire and piston moves, as a land claim would.
     pub guarded: HashSet<BlockPos>,
+    /// `fluid_place_block` cancels every block a fluid makes.
+    pub refuse_fluid_blocks: bool,
     /// The states `template_suppressed` names: blocks of a mod that is off.
     pub suppressed: HashSet<BlockStateId>,
     /// Positions passed to `send_block_updated`.
@@ -152,6 +154,7 @@ impl TestLevel {
             tick_ready: true,
             block_events_ready: true,
             guarded: HashSet::new(),
+            refuse_fluid_blocks: false,
             suppressed: HashSet::new(),
             sent_block_updates: Vec::new(),
             fluid_asks: Default::default(),
@@ -370,6 +373,14 @@ impl LevelAccess for TestLevel {
     }
     fn allow_spread(&self, _kind: Spread, _from: BlockPos, to: BlockPos) -> bool {
         !self.guarded.contains(&to)
+    }
+    fn fluid_place_block(
+        &self,
+        _pos: BlockPos,
+        _liquid_pos: BlockPos,
+        state: BlockStateId,
+    ) -> Option<BlockStateId> {
+        (!self.refuse_fluid_blocks).then_some(state)
     }
     fn allow_piston_move(
         &self,
@@ -6168,6 +6179,7 @@ mod brittle_ice;
 mod removal {
     include!("tests/removal.rs");
 }
+mod fluid_interactions;
 mod fluid_tick;
 mod interact;
 mod pistons;

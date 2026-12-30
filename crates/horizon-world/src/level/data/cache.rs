@@ -1030,6 +1030,7 @@ impl Snapshot {
                 .collect(),
             potted_by_content,
             liquid_blocks,
+            fluid_interactions: Default::default(),
             dynamic,
             occlusion_cache: Default::default(),
             growth: Default::default(),
