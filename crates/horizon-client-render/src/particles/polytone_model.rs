@@ -148,20 +148,43 @@ fn default_uv(face: &str, f: Vec3, t: Vec3) -> [f32; 4] {
     }
 }
 
-/// An element's `rotation` (`angle` degrees around `axis` through `origin`, in pixels).
+/// An element's `rotation`: either the legacy single-axis form (`angle` degrees around `axis`)
+/// or the 1.21.11+ Euler form (`x`, `y`, `z` degrees, applied as `Rz * Ry * Rx` matching
+/// `horizon_assets::bake::ElementMatrix::from_rotation`), through `origin` (in pixels).
 fn element_rotation(element: &Json) -> Option<(Quat, Vec3)> {
     let r = element.get("rotation")?;
-    let angle = (r.get("angle")?.as_f64()? as f32).to_radians();
-    if angle == 0.0 {
+    let origin = r.get("origin").and_then(vec3).unwrap_or(Vec3::splat(8.0));
+    if let (Some(angle), Some(axis)) = (
+        r.get("angle").and_then(Json::as_f64),
+        r.get("axis").and_then(Json::as_str),
+    ) {
+        let angle = (angle as f32).to_radians();
+        if angle == 0.0 {
+            return None;
+        }
+        let axis = match axis {
+            "x" | "X" => Vec3::X,
+            "y" | "Y" => Vec3::Y,
+            "z" | "Z" => Vec3::Z,
+            _ => return None,
+        };
+        return Some((Quat::from_axis_angle(axis, angle), origin));
+    }
+    let axis_deg = |k: &str| r.get(k).and_then(Json::as_f64);
+    let (x, y, z) = (axis_deg("x"), axis_deg("y"), axis_deg("z"));
+    if x.is_none() && y.is_none() && z.is_none() {
         return None;
     }
-    let axis = match r.get("axis")?.as_str()? {
-        "x" => Vec3::X,
-        "y" => Vec3::Y,
-        _ => Vec3::Z,
-    };
-    let origin = r.get("origin").and_then(vec3).unwrap_or(Vec3::splat(8.0));
-    Some((Quat::from_axis_angle(axis, angle), origin))
+    let (x, y, z) = (
+        (x.unwrap_or(0.0) as f32).to_radians(),
+        (y.unwrap_or(0.0) as f32).to_radians(),
+        (z.unwrap_or(0.0) as f32).to_radians(),
+    );
+    if x == 0.0 && y == 0.0 && z == 0.0 {
+        return None;
+    }
+    let quat = Quat::from_rotation_z(z) * Quat::from_rotation_y(y) * Quat::from_rotation_x(x);
+    Some((quat, origin))
 }
 
 impl ParticleModel {
@@ -334,6 +357,54 @@ mod tests {
         assert!(
             ParticleModel::read(&ResourceSource::directory(root.clone()), "fx:missing").is_none()
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn euler_xyz_element_rotations_rotate_faces_as_vanilla() {
+        let root = root();
+        // A vertical plane at z=8 rotated 90 degrees around Y via 1.21.11 Euler syntax lies along
+        // x=8 (spanning Z), and a combined X+Y rotation applies Rx then Ry (matching bake.rs).
+        write(
+            &root,
+            "assets/fx/models/block/crossed.json",
+            serde_json::json!({
+                "textures": {"0": "fx:block/bush"},
+                "elements": [
+                    {
+                        "from": [0, 0, 8], "to": [16, 16, 8],
+                        "rotation": {"x": 0, "y": 90, "z": 0, "origin": [8, 8, 8]},
+                        "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#0"}}
+                    },
+                    {
+                        "from": [0, 0, 8], "to": [16, 16, 8],
+                        "rotation": {"x": 90, "y": 90, "z": 0, "origin": [8, 8, 8]},
+                        "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#0"}}
+                    },
+                    {
+                        "from": [0, 0, 8], "to": [16, 16, 8],
+                        "rotation": {"axis": "Z", "angle": 90, "origin": [8, 8, 8]},
+                        "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#0"}}
+                    }
+                ]
+            }),
+        );
+        let model =
+            ParticleModel::read(&ResourceSource::directory(root.clone()), "fx:block/crossed")
+                .unwrap();
+        assert_eq!(model.quads.len(), 3);
+        // First plane: south corners (-0.5, 0.5, 0) .. (0.5, 0.5, 0) rotated +90 deg around Y
+        // become (0, 0.5, 0.5) .. (0, 0.5, -0.5).
+        let q0 = &model.quads[0];
+        assert!((q0.corners[0] - Vec3::new(0.0, 0.5, 0.5)).length() < 1e-5);
+        assert!((q0.corners[3] - Vec3::new(0.0, 0.5, -0.5)).length() < 1e-5);
+        // Second plane: Rx(90) maps (-0.5, 0.5, 0) -> (-0.5, 0, 0.5), then Ry(90) maps that to
+        // (0.5, 0, 0.5).
+        let q1 = &model.quads[1];
+        assert!((q1.corners[0] - Vec3::new(0.5, 0.0, 0.5)).length() < 1e-5);
+        // Third plane: legacy uppercase axis "Z" rotated +90 deg maps (-0.5, 0.5, 0) -> (-0.5, -0.5, 0).
+        let q2 = &model.quads[2];
+        assert!((q2.corners[0] - Vec3::new(-0.5, -0.5, 0.0)).length() < 1e-5);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
