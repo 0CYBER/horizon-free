@@ -300,6 +300,13 @@ impl LevelAccess for GameLevel<'_> {
         }
         !cancel
     }
+    fn fluid_gravity(&self, pos: BlockPos, fluid: &'static str) -> Direction {
+        let mut down = Direction::Down;
+        if self.native_authoritative {
+            self.native_fluid_gravity(self.dimension, pos, fluid, &mut down);
+        }
+        down
+    }
     fn allow_fluid_level_change(
         &self,
         pos: BlockPos,

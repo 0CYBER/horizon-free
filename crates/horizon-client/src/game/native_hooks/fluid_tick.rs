@@ -14,7 +14,22 @@ impl GameLevel<'_> {
     ) {
         self.fire_fluid_tick(dimension, pos, fluid, cancel);
     }
+
+    #[inline(always)]
+    pub(in crate::game) fn native_fluid_gravity(
+        &self,
+        dimension: LevelDimension,
+        pos: BlockPos,
+        fluid: &str,
+        down: &mut Direction,
+    ) {
+        self.fire_fluid_gravity(dimension, pos, fluid, down);
+    }
 }
+
+#[cfg(test)]
+#[path = "fluid_tick/gravity_tests.rs"]
+mod gravity_tests;
 
 #[cfg(test)]
 mod tests {

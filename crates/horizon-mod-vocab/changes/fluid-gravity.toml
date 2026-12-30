@@ -1,0 +1,3 @@
+ids = ["hook:fluid_gravity", "type:FluidGravityEvent"]
+why = "Mods can redirect scheduled fluid spreading onto a wall or ceiling at a given position (#27588)."
+migrate = "Additive. Set event.down in fluid_gravity on the server. Existing mods keep downward flow."

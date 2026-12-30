@@ -607,6 +607,10 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn allow_fluid_tick(&self, _pos: BlockPos, _fluid: &'static str) -> bool {
         true
     }
+    /// Which neighbouring face is down for this scheduled fluid tick and its spread.
+    fn fluid_gravity(&self, _pos: BlockPos, _fluid: &'static str) -> Direction {
+        Direction::Down
+    }
     fn allow_fluid_level_change(
         &self,
         _pos: BlockPos,
@@ -2485,6 +2489,8 @@ pub(crate) struct Sim<'a, L: LevelAccess + ?Sized> {
     pub(crate) companion: Option<BlockPos>,
     /// Set while a placement a caller reviews is resolved (`Behaviours::review_placement`).
     pub(crate) resolving: Option<place::Resolving>,
+    /// Local directions for the current scheduled fluid tick. Block updates stay in world space.
+    fluid_gravity: fluids::Gravity,
 }
 /// A read-only view of a level for the queries that change nothing: `SignalGetter`,
 /// and the block, shape and moving-piston reads its wire connections ask. `Sim`
@@ -2541,6 +2547,7 @@ impl Behaviours {
             scaffolding_too_high: false,
             companion: None,
             resolving: None,
+            fluid_gravity: fluids::Gravity(Direction::Down),
         }
     }
     /// [`sim`](Self::sim) for a dry run: signals are read from `live`, ticks are scheduled in
