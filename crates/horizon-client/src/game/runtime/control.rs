@@ -561,7 +561,9 @@ impl Game<'_> {
                 Instant::now(),
             );
         }
-        horizon_client::widgets::end_frame(self.frames);
+        if self.hud_throttle.ends_widgets() {
+            horizon_client::widgets::end_frame(self.frames);
+        }
         self.narrate_screen();
         self.poll_repro(event_loop);
         self.poll_profile();

@@ -10697,6 +10697,21 @@ impl Game<'_> {
         mut event: WindowEvent,
         origin: input_trace::InputOrigin,
     ) {
+        // What is typed, clicked or scrolled in the open chat shows on the next frame. Plain mouse
+        // movement waits for the next rebuild: a 1000 Hz mouse would otherwise rebuild every frame.
+        if self.screen == Screen::Chat
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::ModifiersChanged(_)
+                    | WindowEvent::Ime(_)
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Touch(_)
+            )
+        {
+            self.hud_throttle.invalidate();
+        }
         let pressed = match &event {
             WindowEvent::KeyboardInput { event, .. } => {
                 event.state == ElementState::Pressed && !event.repeat

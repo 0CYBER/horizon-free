@@ -1511,7 +1511,14 @@ impl Chat {
             let line = &self.lines[index];
             let bottom = chat_bottom - i as i32 * entry_height;
             let top = bottom - entry_height;
-            let width = font.width_text(&line.content).ceil() as i32;
+            // Measuring lays the line out: only for the row under the cursor or a tag's icon.
+            let measured =
+                inside(0, top, i32::MAX, bottom) || line.tag.as_ref().is_some_and(|tag| tag.icon);
+            let width = if measured {
+                font.width_text(&line.content).ceil() as i32
+            } else {
+                0
+            };
             hovered_message |= inside(0, top, width, bottom);
             // GuiMessage.Line.endOfEntry: the next newer line is another message's.
             let end_of_entry = index == 0

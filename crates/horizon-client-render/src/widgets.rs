@@ -72,6 +72,11 @@ pub fn text_cursor(hovered: bool, editable: bool) {
     }
 }
 
+/// The cursor the frame has asked for so far.
+pub fn requested_cursor() -> Cursor {
+    CURSOR.get()
+}
+
 /// The cursor the frame asked for, and back to the arrow for the next one
 /// (the window shows the arrow unless a widget asks).
 pub fn take_cursor() -> Cursor {

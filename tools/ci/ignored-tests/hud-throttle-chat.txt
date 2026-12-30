@@ -1,0 +1,3 @@
+# Chat text that comes without a window event redraws the held HUD: the test game reads the prepared 26.4.1 data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::hud_throttle::tests::text_typed_without_a_window_event_rebuilds_the_open_chat lib daily resources
