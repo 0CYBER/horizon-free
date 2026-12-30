@@ -6854,6 +6854,73 @@ fn a_damage_event_plays_the_hurt_sound_at_the_player_randoms_pitch() {
     });
 }
 
+/// LivingEntity.handleDamageEvent keeps the red flash while the server's
+/// no_hurt_sound tag is set. Removing that tag restores the first pitch draw.
+#[test]
+#[ignore = "daily"]
+fn a_synced_quiet_hit_keeps_the_flash_and_skips_the_pitch_draws() {
+    use horizon_protocol::packets::configuration::{
+        RegistryData, RegistryEntry, RegistryTags, TagEntry, UpdateTags,
+    };
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_client_game(|game| {
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "quiet-hits").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            Arc::make_mut(&mut remote.registries).add(RegistryData {
+                registry: "minecraft:damage_type".into(),
+                entries: vec![RegistryEntry {
+                    id: "test:quiet".into(),
+                    data: None,
+                }],
+            });
+            let mut player = PlayerMotion::new(game.motion, Vec3::ZERO).unwrap();
+            player.random = horizon_core::random::EntityRandom::own(
+                horizon_core::random::LegacyRandom::new(42),
+            );
+            game.player = Some(player);
+            game.audio.capture = Some(Vec::new());
+            for muted in [true, false] {
+                game.handle_packet(C::UpdateTags(UpdateTags {
+                    registries: vec![RegistryTags {
+                        registry: "minecraft:damage_type".into(),
+                        tags: vec![TagEntry {
+                            name: "minecraft:no_hurt_sound".into(),
+                            ids: if muted { vec![0] } else { Vec::new() },
+                        }],
+                    }],
+                }))
+                .unwrap();
+                game.handle_packet(C::DamageEvent(play::DamageEvent {
+                    id: 7,
+                    source_type: 0,
+                    cause: None,
+                    direct: None,
+                    position: None,
+                }))
+                .unwrap();
+                assert_eq!(game.player.as_ref().unwrap().health.hurt_animation_time, 10);
+                let heard: Vec<_> = game
+                    .audio
+                    .capture
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .filter(|s| s.event == "minecraft:entity.player.hurt")
+                    .map(|s| s.pitch)
+                    .collect();
+                if muted {
+                    assert!(heard.is_empty());
+                } else {
+                    assert_eq!(heard, [1.134_579_7_f32]);
+                }
+            }
+        });
+    });
+}
+
 /// #19952: an unfocused window doesn't pause a world whose level loading
 /// screen is still up over `Screen::Playing` (vanilla's screen is the
 /// `LevelLoadingScreen` then); once the screen closes, it pauses as before.

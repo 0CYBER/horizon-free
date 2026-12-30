@@ -1405,12 +1405,20 @@ impl Game<'_> {
                         });
                     self.events
                         .note_hit(cause.unwrap_or_else(|| "unknown".into()), by);
+                    // LivingEntity.handleDamageEvent uses the server's damage
+                    // type ids and skips both pitch draws for a muted hurt voice.
+                    let quiet = self.remote.as_ref().is_some_and(|r| {
+                        r.registries
+                            .tag("minecraft:damage_type", "minecraft:no_hurt_sound")
+                            .is_some_and(|ids| ids.contains(&p.source_type))
+                    });
                     if let Some(pl) = self.player.as_mut() {
                         pl.health.animate_hurt();
-                        // handleDamageEvent's own random: the player's, not the level's.
-                        let pitch = horizon_client::health::sound_pitch(&mut pl.random);
-                        let sound = self.remote_hurt_sound(p.source_type);
-                        self.play_client_player_sound(sound, 1.0, pitch);
+                        if !quiet {
+                            let pitch = horizon_client::health::sound_pitch(&mut pl.random);
+                            let sound = self.remote_hurt_sound(p.source_type);
+                            self.play_client_player_sound(sound, 1.0, pitch);
+                        }
                         // DamageEvent has no amount. The pad starts at full strength
                         // for any hit; use the short one-point duration. Custom input
                         // sources still get the actual amount from SetHealth.

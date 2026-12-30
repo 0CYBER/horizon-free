@@ -356,10 +356,19 @@ impl Game<'_> {
     ) -> bool {
         // Check the world's damage registry before a target-specific path can
         // mutate state or map the source to a DamageKind.
-        if self.health_resources.damage.id(ty).is_none() {
+        let Some(id) = self.health_resources.damage.id(ty) else {
             return false;
-        }
+        };
         let mut attack = self.entity_attack(cause.or(by), by);
+        // A mob or dragon can receive `mob_projectile` or `thrown` through the
+        // same combat kind, but a pack may mute just one of the two.
+        if matches!(target, Target::Mob(_) | Target::Dragon(_)) {
+            attack.explicit_no_hurt_sound = Some(
+                self.health_resources
+                    .damage
+                    .in_tag(id, "minecraft:no_hurt_sound"),
+            );
+        }
         // A guest acting as @s occupies the local player slot. `attack_of`
         // only supplies the world's owner UUID for that slot.
         if attack.living_cause == Some(Who::Player) && attack.player_uuid.is_none() {
@@ -3536,6 +3545,10 @@ impl Game<'_> {
         table.pois.name(table.pois.classify(state)?)
     }
 }
+
+#[cfg(test)]
+#[path = "quiet_damage_tests.rs"]
+mod quiet_damage_tests;
 
 #[cfg(test)]
 #[path = "particle_command_tests.rs"]

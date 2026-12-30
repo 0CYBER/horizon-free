@@ -5282,7 +5282,13 @@ impl Mob {
             // death sound: makeSound draws the voice pitch whenever there is a sound.
             let dead = !self.alive();
             // Wolf.getHurtSound: the armor's own sound when it takes the hit.
-            let sound = if absorbed {
+            let sound = if !dead
+                && !level
+                    .attack()
+                    .plays_hurt_sound(level.tags(), crate::health::source_damage_type(source))
+            {
+                ""
+            } else if absorbed {
                 "item.wolf_armor.damage"
             } else {
                 entity_sounds::voices(self)[if dead { 2 } else { 1 }]

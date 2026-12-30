@@ -507,6 +507,42 @@ fn entity_sounds_declared_volume_and_voice_pitch_reach_ambient_hurt_and_death() 
     assert_eq!(cow_heard[0].pitch, expected_cow_pitch);
 }
 
+/// Mob.playHurtSound resets its timer even when getHurtSoundForDamage
+/// returns null. makeSound then skips the voice pitch draws.
+#[test]
+fn a_muted_hurt_resets_the_ambient_clock_and_leaves_pitch_and_death_alone() {
+    use horizon_core::random::{EntityRandom, LegacyRandom, RandomSource};
+    let types = synthetic_mob_types(serde_json::json!({
+        "bird:quiet": {
+            "template": "minecraft:cow",
+            "sounds": {"hurt":"bird:ouch","death":"bird:dead","ambient_interval":120}
+        }
+    }));
+    let mut items = crate::items::Items::empty();
+    items.bind_damage_registry(
+        vec!["minecraft:generic".into()],
+        [(
+            "minecraft:no_hurt_sound".into(),
+            ["minecraft:generic".into()].into(),
+        )]
+        .into(),
+    );
+    let mut world = crate::health::TestLevel::new(0);
+    let mut level = world.level_with(&items);
+    let mut cow = mob(&types, "bird:quiet");
+    cow.random = EntityRandom::own(LegacyRandom::new(42));
+    let source = Damage::of(DamageKind::Generic);
+    assert!(cow.damage(&mut level, 1.0, source));
+    assert_eq!(cow.ambient_timer, -120);
+    assert!(ids(&cow.outbox).is_empty());
+    // java.util.Random(42).nextFloat()
+    assert_eq!(cow.random.next_float(), 0.727_563_7);
+    // A fresh target avoids the first hit's damage cooldown.
+    let mut dying = mob(&types, "bird:quiet");
+    assert!(dying.damage(&mut level, 100.0, source));
+    assert_eq!(ids(&dying.outbox), ["bird:dead"]);
+}
+
 #[test]
 fn entity_sounds_declared_interval_replaces_template_and_wraps_as_java_int() {
     let types = synthetic_mob_types(serde_json::json!({

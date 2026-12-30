@@ -51,9 +51,12 @@ def program():
         expected.append(dict(stage=kind, event=f'minecraft:entity.{family}.hurt', source=6 if kind == 'cow' else 5,
                              position=[8.5, 100.0, 8.5]))
     expected.append(dict(stage='giant_death', event='minecraft:entity.hostile.death', source=5, position=[8.5, 100.0, 8.5]))
+    # LivingEntity.getHurtSoundForDamage skips the tagged cow's voice. Its secondary
+    # thorns sound still plays. An extra cow hurt would also enter the contract below.
+    expected.append(dict(stage='cow_thorns', event='minecraft:enchant.thorns.hit', source=5, position=[8.5, 100.0, 8.5]))
     return dict(player=PLAYER, families=FAMILIES, controls=CONTROLS, expected=expected,
-                contract=['stage', 'event', 'source', 'position'], world_ticks=12,
-                damage='1 minecraft:out_of_world (fresh Health6→5); fresh giant death uses100',
+                contract=['stage', 'event', 'source', 'position'], world_ticks=len(expected) - len(CONTROLS),
+                damage='1 minecraft:out_of_world (Health 6→5), 100 for giant death, 1 tagged minecraft:thorns for cow_thorns',
                 diagnostic_fields=['source_name', 'volume', 'pitch', 'volume_bits', 'pitch_bits', 'seed', 'payload_hex', 'receipt_order'],
                 sound_emission_time=None, packet_receipt_time=None,
                 scope='Positional sound category and admitted live actor/action; no exact random pitch/seed/trajectory or packet-family claim')
@@ -223,6 +226,14 @@ def generate(java, build):
 def run(label, command, client_command, build, world, spec, captures):
     directory = build / label
     port = net.server_dir(directory, world)
+    pack = directory / 'world/datapacks/quiet-hits'
+    tags = pack / 'data/minecraft/tags/damage_type'
+    tags.mkdir(parents=True)
+    version = net.lab.version_info()['pack_version']
+    fmt = [version['data_major'], version['data_minor']]
+    (pack / 'pack.mcmeta').write_text(json.dumps({'pack': {
+        'description': 'Quiet hits', 'min_format': fmt, 'max_format': fmt}}), encoding='utf-8')
+    (tags / 'no_hurt_sound.json').write_text(json.dumps({'values': ['minecraft:thorns']}), encoding='utf-8')
     server = Server(command, directory, label)
     captures.track(server.process, 'server', server.log_path)
     commands = Commands(server, build / (label + '-commands.json'))
@@ -246,7 +257,7 @@ def run(label, command, client_command, build, world, spec, captures):
             commands.passed(f'execute if block 8 {y} 8 {block}')
         start = game_time(server)
         elapsed = 0
-        for case in spec['expected']:
+        for index, case in enumerate(spec['expected'], start=1 - len(CONTROLS)):
             stage, event = case['stage'], case['event']
             client.tell('step ' + stage); client.sync([PLAYER])
             mark(stage, game_time=game_time(server), relative_clock=elapsed)
@@ -254,8 +265,8 @@ def run(label, command, client_command, build, world, spec, captures):
                 _, _, category, _ = next(c for c in CONTROLS if 'control_' + c[0] == stage)
                 commands.reply(f'playsound {event} {category} Alice 4.5 100 4.5 1 1')
             else:
-                kind = 'giant' if stage == 'giant_death' else stage
-                index = len(FAMILIES) + 1 if stage == 'giant_death' else FAMILIES.index(kind) + 1
+                kind = {'giant_death': 'giant', 'cow_thorns': 'cow'}.get(stage, stage)
+                damage_type = 'thorns' if stage == 'cow_thorns' else 'out_of_world'
                 uid = actor(index)
                 tag = 'h068_' + stage
                 commands.reply(f'summon minecraft:{kind} 8.5 100 8.5 {{UUID:[I;68,0,0,{index}],Tags:["{tag}"],Health:6f,NoAI:1b,NoGravity:1b,PersistenceRequired:1b,Invul:0}}')
@@ -265,7 +276,7 @@ def run(label, command, client_command, build, world, spec, captures):
                 for key in ['hit_result', 'hit_success']:
                     commands.reply(f'scoreboard players set {key} h068 -99')
                 amount = 100 if stage == 'giant_death' else 1
-                commands.reply(f'execute store result score hit_result h068 store success score hit_success h068 run damage {uid} {amount} minecraft:out_of_world')
+                commands.reply(f'execute store result score hit_result h068 store success score hit_success h068 run damage {uid} {amount} minecraft:{damage_type}')
                 for key in ['hit_result', 'hit_success']:
                     text = commands.reply(f'scoreboard players get {key} h068')
                     assert f'{key} has 1 [h068]' in text, (key, text)

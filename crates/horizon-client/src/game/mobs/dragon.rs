@@ -2664,6 +2664,10 @@ impl Game<'_> {
             self.settle_dragon_phases();
         }
         let silent = self.dragon_silent();
+        let play_hurt = self
+            .combat
+            .attack()
+            .plays_hurt_sound(Some(self.items()), hit_source.damage_type);
         let Some(d) = self.dragon.as_mut() else {
             return hurt;
         };
@@ -2671,11 +2675,14 @@ impl Game<'_> {
             // Mob.playHurtSound: the ambient sound clock starts again.
             d.ambient_time = -AMBIENT_INTERVAL;
             let at = [d.position.x, d.position.y, d.position.z];
-            let pitch = 0.8 + self.world.random.next_float() * 0.3;
-            // Entity.playSound: a silent dragon's hurt sound is never heard.
-            if !silent {
-                self.audio
-                    .play("minecraft:entity.ender_dragon.hurt", Some(at), 5.0, pitch);
+            // LivingEntity.getHurtSoundForDamage precedes makeSound's pitch
+            // draw. A silent entity still draws it for an untagged hit.
+            if play_hurt {
+                let pitch = 0.8 + self.world.random.next_float() * 0.3;
+                if !silent {
+                    self.audio
+                        .play("minecraft:entity.ender_dragon.hurt", Some(at), 5.0, pitch);
+                }
             }
             if kind == DamageKind::Thorns {
                 self.audio

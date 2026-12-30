@@ -1,0 +1,4 @@
+# no_hurt_sound on server hits and a client's synchronized damage event.
+horizon-client game::commands::world_cmds::quiet_damage_tests::a_muted_player_hit_still_broadcasts_the_damage lib daily resources
+horizon-client game::commands::world_cmds::quiet_damage_tests::a_dragons_hurt_voice_distinguishes_types_that_share_a_combat_kind lib daily resources
+horizon-client game::remote::tests::a_synced_quiet_hit_keeps_the_flash_and_skips_the_pitch_draws lib daily resources
