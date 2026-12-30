@@ -19,6 +19,9 @@ use std::ops::ControlFlow;
 
 #[path = "native_bots/no_collision.rs"]
 mod no_collision;
+#[cfg(test)]
+#[path = "native_bots/presence_tests.rs"]
+mod presence_tests;
 
 /// The most block cells `native_collision_boxes` looks at: a box of about 100 blocks a side.
 const COLLISION_CELLS: usize = 1_000_000;

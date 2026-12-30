@@ -42,6 +42,7 @@ impl Game<'_> {
             data: self.res.mob_data(),
             controlling_player_movement: None,
             nearest_player: player.as_ref().filter(|p| !p.spectator).map(|p| p.position),
+            fake_despawn_distance_sqr: None,
             player,
             player_identity: self.player_identity(),
             player_selection: None,

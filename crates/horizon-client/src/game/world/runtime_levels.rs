@@ -791,11 +791,21 @@ impl Game<'_> {
 
     /// Whether a player, or an arrival on its way, is in the level `dim`.
     pub(super) fn level_has_players(&self, dim: Dim) -> bool {
+        self.level_has_players_where(dim, |_| true)
+    }
+
+    pub(super) fn level_has_players_where(
+        &self,
+        dim: Dim,
+        include: impl Fn(&horizon_client::lan::guest::Guest) -> bool,
+    ) -> bool {
         let id = dim.id();
-        self.lan
-            .as_ref()
-            .is_some_and(|host| host.hub.guests.as_slice().iter().any(|g| g.dimension == id))
-            || !self.arrival_chunks(dim).is_empty()
+        self.lan.as_ref().is_some_and(|host| {
+            host.hub
+                .guests
+                .iter()
+                .any(|g| g.dimension == id && include(g))
+        }) || !self.arrival_chunks(dim).is_empty()
             || (self.options.dedicated.is_none() && self.player.is_some() && self.dim == dim)
     }
 

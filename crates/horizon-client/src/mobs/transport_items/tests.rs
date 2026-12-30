@@ -502,6 +502,7 @@ impl TransportHarness {
             player_selection: None,
             controlling_player_movement: None,
             nearest_player: None,
+            fake_despawn_distance_sqr: None,
             others: &[],
             live_mobs: None,
             dragons: Vec::new(),

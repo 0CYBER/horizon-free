@@ -179,6 +179,8 @@ pub(super) struct LevelState {
     pub level: Arc<horizon_client::save::Level>,
     pub sky_light: bool,
     pub caps: Arc<Caps>,
+    /// Simulation inputs only. The server owns the fake players themselves.
+    fakes: Vec<super::lan::PresentFake>,
     /// The last message of each region the global tick has applied.
     pub acked: Arc<FxHashMap<RegionId, u64>>,
     pub exploits: horizon_server_files::exploits::Exploits,
@@ -525,6 +527,11 @@ impl LevelState {
             level,
             sky_light: g.streaming.sky_light,
             caps: Arc::new(caps),
+            fakes: g
+                .lan
+                .iter()
+                .flat_map(|host| host.present_fakes_in(g.dim.id()))
+                .collect(),
             acked: Arc::new(acked.clone()),
             exploits: g.exploits,
         }
@@ -637,6 +644,8 @@ impl Game<'_> {
         let Some(s) = self.regions.global.snapshot(self.dim) else {
             return;
         };
+        // The region can acquire or lose ground even between two reads of the same tick.
+        self.read_region_fakes(&s.fakes);
         // Each region ticks on its own schedule: a tick before the global tick published another snapshot, or after
         // it published two, still moves the region's clock on by one tick, never back and never twice to one time.
         let runs = self.clock.world_runs();

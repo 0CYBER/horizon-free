@@ -1868,6 +1868,22 @@ pub enum PlayerAction {
     },
 }
 
+/// Which parts of level simulation treat a connectionless player as present.
+/// All are off on a new fake. These choices never give it a connection, a
+/// player-data save, a place in the online roster or a vote on sleeping.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct FakePlayerPresence {
+    /// Load and tick chunks around the fake at the server's view and simulation distances.
+    pub chunk_tickets: bool,
+    /// Count the fake in natural spawn ranges, attempts and mob caps.
+    pub natural_spawning: bool,
+    /// Count the fake when mobs measure their distance to the nearest player for despawning.
+    pub despawn_protection: bool,
+    /// Activate nearby monster spawner blocks and spawner minecarts.
+    pub spawners: bool,
+}
+
 /// Temporary state for [`PlayerRef::perform_action_scoped`]. The existing fake acts in
 /// survival with a fresh standing body, holding only `stack` in its main hand; its persistent
 /// body, items, look, secondary-use state and action timers are restored afterwards.

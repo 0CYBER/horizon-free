@@ -1,15 +1,61 @@
 # Fake players
 
 `host.fake_player(level, uuid, name)` creates or retrieves a player with no connection in the level in place, as
-NeoForge's `FakePlayerFactory` does: a machine that acts as a player (a deployer, a block breaker). It does not participate as an
-online player: the tab list, player counts, sleeping, natural spawning, chunk tickets, statistics and saves leave
-it out. `player.is_fake(host)` tells one apart; `player.remove_fake(host)` removes it silently.
+NeoForge's `FakePlayerFactory` does for machines such as deployers and block breakers.
+The tab list, player counts, sleeping, statistics and player-data saves leave it out.
+`player.is_fake(host)` tells one apart and `player.remove_fake(host)` removes it silently.
 
 `player.disconnect(host, reason)` instead kicks the fake with a `Text` reason, as `/kick` by name or selector does.
 The first reason stands; removal completes at the next hub poll, after any current action returns.
 The shared leave path broadcasts the leave line and fires `player_kicked` and `player_logged_out` (version 2),
 even though a fake has no preceding `player_logged_in`. It still writes no player-data save.
 Silent `remove_fake` sends no kick, leave line or logout notification.
+
+## Keeping a farm active
+
+New fakes have no effect on chunk loading or spawning. To park a bot at a farm, call a helper
+like this once from `server_tick` while the farm's level is in place. A command hook can
+record a request for the next tick.
+
+```rust
+use mod_api::{FakePlayerPresence, LevelRef, ServerHost};
+
+fn park_bot(host: &mut dyn ServerHost, level: LevelRef, uuid: u128, at: [f64; 3])
+    -> Option<FakePlayerPresence>
+{
+    let bot = host.fake_player(level, uuid, "FarmBot")?;
+    if !bot.entity().teleport_to(host, at, None) {
+        return None;
+    }
+    let mut presence = FakePlayerPresence::default();
+    presence.chunk_tickets = true;
+    presence.natural_spawning = true;
+    presence.despawn_protection = true;
+    presence.spawners = true;
+    bot.set_fake_presence(host, presence).ok()
+}
+```
+
+Each flag works independently. Enable just the ones the farm needs.
+
+| Flag | Effect while the bot is alive |
+|---|---|
+| `chunk_tickets` | Load and tick chunks around the bot at the server's view and simulation distances. The rings follow movement and teleports. |
+| `natural_spawning` | Include the bot in natural spawning ranges, exclusion distances and mob caps. |
+| `despawn_protection` | Include it in the nearest-player distance for despawning. Ordinary mob targeting stays unchanged. |
+| `spawners` | Activate monster spawner blocks and spawner minecarts within their configured range. Trial spawners still require real players. |
+
+The last three flags need chunks that already tick or `chunk_tickets`. Normal game rules,
+spectator checks and the server's pause-when-empty setting still apply.
+
+`set_fake_presence` replaces all four choices and returns the previous ones. The server
+uses the new choices on its next simulation pass. With regions enabled, each region reads
+the most recent positions and choices published by the server at the start of its tick.
+On refusal the call returns `ActionRefused::NotFake`
+for a real player, `Stale` for a missing, departing or out-of-level fake, or `Busy` inside
+a guest turn, action or transaction. The example skips the change on any of these errors.
+Retrieving the same fake keeps its choices. Pass `FakePlayerPresence::default()` to turn
+them all off, or remove the fake to discard them.
 
 ## Actions
 

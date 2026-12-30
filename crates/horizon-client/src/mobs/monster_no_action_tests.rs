@@ -49,6 +49,7 @@ fn a_blaze_and_a_vex_keep_their_extra_no_action_time_in_the_dark() {
         let dark = MobWorld {
             daylight: false,
             nearest_player: Some(Vec3::new(40.5, 64.0, 0.5)),
+            fake_despawn_distance_sqr: None,
             ..w.clone()
         };
         let lit = MobWorld {

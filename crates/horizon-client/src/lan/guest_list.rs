@@ -41,6 +41,8 @@ impl Written {
 pub struct GuestList {
     rows: Vec<Guest>,
     simulation: Vec<usize>,
+    /// Only fakes opted in to at least one simulation query. Never part of `simulation`.
+    present_fakes: Vec<usize>,
     /// The rows by connection id: the first row with the connection and how many rows have it
     /// (two rows can share a connection, e.g. fake actors with conn 0). See [`GuestList::find_index_by_conn`].
     connections: FxHashMap<u32, (usize, u32)>,
@@ -74,6 +76,7 @@ impl Default for GuestList {
         Self {
             rows: Vec::new(),
             simulation: Vec::new(),
+            present_fakes: Vec::new(),
             connections: FxHashMap::default(),
             entities: FxHashMap::default(),
             identities: FxHashMap::default(),
@@ -625,6 +628,13 @@ impl GuestList {
     pub fn simulation_iter(&self) -> impl Iterator<Item = &Guest> {
         self.simulation_indexed_iter().map(|(_, guest)| guest)
     }
+    /// Live, placed fakes with one or more simulation choices in `dimension`.
+    pub fn present_fakes_in(&self, dimension: &str) -> impl Iterator<Item = &Guest> {
+        self.present_fakes
+            .iter()
+            .map(|&index| &self.rows[index])
+            .filter(move |g| g.fake_present_in(dimension))
+    }
     /// Material players and their collection indexes, without visiting connectionless actors.
     pub fn simulation_indexed_iter(&self) -> impl Iterator<Item = (usize, &Guest)> {
         self.simulation
@@ -647,6 +657,9 @@ impl GuestList {
         self.name_keys.push(key);
         if guest.participates_in_player_simulation() {
             self.simulation.push(index);
+        }
+        if guest.has_fake_presence() {
+            self.present_fakes.push(index);
         }
         self.rows.push(guest);
         self.reset_written();
@@ -702,6 +715,7 @@ impl GuestList {
         }
         self.rows.clear();
         self.simulation.clear();
+        self.present_fakes.clear();
         self.connections.clear();
         self.entities.clear();
         self.identities.clear();
@@ -728,6 +742,7 @@ impl GuestList {
     fn reindex(&mut self) {
         self.reset_written();
         self.simulation.clear();
+        self.present_fakes.clear();
         self.connections.clear();
         self.entities.clear();
         self.identities.clear();
@@ -737,6 +752,9 @@ impl GuestList {
         for (index, guest) in self.rows.iter().enumerate() {
             if guest.participates_in_player_simulation() {
                 self.simulation.push(index);
+            }
+            if guest.has_fake_presence() {
+                self.present_fakes.push(index);
             }
             self.connections.entry(guest.conn).or_insert((index, 0)).1 += 1;
             self.entities.entry(guest.entity_id).or_insert((index, 0)).1 += 1;
@@ -779,7 +797,7 @@ impl Drop for Reindex<'_> {
 struct Edit<'a> {
     list: &'a mut GuestList,
     index: usize,
-    before: (u32, u128, i32, bool),
+    before: (u32, u128, i32, bool, bool),
     registration: Option<horizon_mod_runtime::attachments::AttachmentRegistration>,
     /// The row's dimension as the edit found it (None: the list has no residency to rebind).
     dimension: Option<horizon_core::LevelName>,
@@ -807,12 +825,13 @@ fn name_key(name: &str) -> u64 {
     hash.write_usize(name.len());
     hash.finish()
 }
-fn index_fields(guest: &Guest) -> (u32, u128, i32, bool) {
+fn index_fields(guest: &Guest) -> (u32, u128, i32, bool, bool) {
     (
         guest.conn,
         guest.uuid,
         guest.entity_id,
         guest.participates_in_player_simulation(),
+        guest.has_fake_presence(),
     )
 }
 impl Drop for Edit<'_> {

@@ -53,6 +53,7 @@ use horizon_protocol::{
 };
 use horizon_world::block_collision::BlockCollisionRegistry;
 use std::{collections::HashMap, sync::Arc, time::Instant};
+pub(super) use viewed_areas::PresentFake;
 
 /// The settings of the open world (WorldOptionsScreen's multiplayer section).
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +77,8 @@ pub(super) struct PlayerKit {
 
 pub(super) struct LanHost {
     pub hub: Hub,
+    /// Read-only simulation positions for root-owned bots on a region's ground.
+    pub(in crate::game) region_fakes: Vec<PresentFake>,
     /// Connection whose spawn-location listeners can set visibility before placement.
     pub(super) placing: Option<u32>,
     /// The mods heard that everyone still here leaves with the server.
@@ -155,6 +158,7 @@ impl LanHost {
     pub(super) fn region_shell(&self) -> LanHost {
         LanHost {
             hub: self.hub.region_shell(),
+            region_fakes: Vec::new(),
             placing: None,
             players_told_left: false,
             settings: self.settings,
@@ -1676,6 +1680,7 @@ impl Game<'_> {
         self.world.block_log = Some(Vec::new());
         self.world.light_log = Some(Default::default());
         self.lan = Some(LanHost {
+            region_fakes: Vec::new(),
             placing: None,
             players_told_left: false,
             braked: std::time::Instant::now(),
@@ -4905,6 +4910,7 @@ mod tests {
         guest.dimension = "minecraft:overworld".into();
         hub.guests.push(guest);
         game.lan = Some(super::LanHost {
+            region_fakes: Vec::new(),
             placing: None,
             hub,
             players_told_left: false,
@@ -8095,6 +8101,7 @@ mod merchant_packet_tests {
             ));
             hub.guests.push(guest);
             game.lan = Some(super::LanHost {
+                region_fakes: Vec::new(),
                 placing: None,
                 hub,
                 players_told_left: false,

@@ -1,0 +1,5 @@
+horizon-client game::levels::tests::opting_out_releases_a_parked_farm_without_discarding_the_fake lib daily resources
+horizon-client game::native_bots::presence_tests::despawn_distance_sees_a_bot_on_full_and_despawn_only_ticks lib daily resources
+horizon-client game::native_bots::presence_tests::natural_spawn_chunks_and_spawner_delays_opt_in_separately lib daily resources
+horizon-client game::native_bots::presence_tests::tickets_follow_teleports_and_stop_with_the_fake lib daily resources
+horizon-client game::regions::tests::a_farm_bot_activates_spawners_only_on_the_region_that_owns_its_chunk lib daily resources

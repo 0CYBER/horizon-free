@@ -4111,6 +4111,9 @@ pub struct MobWorld<'a> {
     /// `getNearestPlayer(mob, -1)`: where the nearest non-spectator of every
     /// player in the level stands, alive or not (the despawn distance).
     pub nearest_player: Option<Vec3>,
+    /// A connectionless player's distance for `Mob.checkDespawn` only. AI
+    /// activation and targeting continue to use real players.
+    pub fake_despawn_distance_sqr: Option<f64>,
     pub others: &'a [Seen],
     /// Retained passenger objects for topology only, never targets or colliders.
     pub passenger_objects: &'a [Seen],

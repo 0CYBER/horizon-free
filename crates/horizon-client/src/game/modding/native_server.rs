@@ -412,11 +412,21 @@ impl Game<'_> {
         outcome.map(|outcome| ScopedActionResult::new(outcome, held, other))
     }
 
-    fn fake_action_actor(
-        &self,
+    pub(super) fn player_set_fake_presence(
+        &mut self,
         player: PlayerRef,
-        action: PlayerAction,
-    ) -> Result<(usize, u32), ActionRefused> {
+        presence: mod_api::FakePlayerPresence,
+    ) -> Result<mod_api::FakePlayerPresence, ActionRefused> {
+        let (index, _) = self.idle_fake_actor(player)?;
+        let guests = &mut self.lan.as_mut().ok_or(ActionRefused::Stale)?.hub.guests;
+        if guests[index].disconnect_pending || guests[index].dimension != self.dim.id() {
+            return Err(ActionRefused::Stale);
+        }
+        Ok(guests.update(index, |g| std::mem::replace(&mut g.fake_presence, presence)))
+    }
+
+    /// Actions and presence changes require the same live, idle connectionless actor.
+    fn idle_fake_actor(&self, player: PlayerRef) -> Result<(usize, u32), ActionRefused> {
         if self.native_lifecycle.epoch() != Some(player.fields().entity.epoch()) {
             return Err(ActionRefused::Stale);
         }
@@ -446,6 +456,15 @@ impl Game<'_> {
         {
             return Err(ActionRefused::Busy);
         }
+        Ok((gi, conn))
+    }
+
+    fn fake_action_actor(
+        &self,
+        player: PlayerRef,
+        action: PlayerAction,
+    ) -> Result<(usize, u32), ActionRefused> {
+        let (gi, conn) = self.idle_fake_actor(player)?;
         if let PlayerAction::InteractOn { location, .. } = action
             && !location.iter().all(|v| v.is_finite())
         {
@@ -7593,6 +7612,10 @@ pub(super) mod fake_action_tests {
             let acting = Acting::start(&game.fake_action);
             assert_eq!(
                 game.player_perform_action(player, on_top([1, 63, 0])),
+                Err(ActionRefused::Busy)
+            );
+            assert_eq!(
+                game.player_set_fake_presence(player, Default::default()),
                 Err(ActionRefused::Busy)
             );
             drop(acting);

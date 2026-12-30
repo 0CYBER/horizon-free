@@ -1326,6 +1326,7 @@ pub fn main() -> horizon_client::Result<()> {
                     player_selection: None,
                     controlling_player_movement: None,
                     nearest_player: player.as_ref().filter(|p| !p.spectator).map(|p| p.position),
+                    fake_despawn_distance_sqr: None,
                     others: $snapshot,
                     live_mobs: None,
                     dragons: Vec::new(),

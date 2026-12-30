@@ -4036,6 +4036,9 @@ pub fn requires_custom_persistence(m: &Mob) -> bool {
 /// Mob.checkDespawn, before the tick. Returns false when the mob is discarded.
 fn check_despawn(m: &mut Mob, w: &MobWorld, nearest_player: Option<Vec3>, peaceful: bool) -> bool {
     let mut distance = nearest_player.map(|p| m.distance_sqr(p));
+    if let Some(fake) = w.fake_despawn_distance_sqr {
+        distance = Some(distance.map_or(fake, |d| d.min(fake)));
+    }
     // A loader block counts as a player for how far a monster is: for the idle roll as for the
     // hard distance. AI still sees only real players.
     if m.kind.category == "monster"

@@ -284,6 +284,8 @@ pub struct Guest {
     /// Identity generation and journal binding
     pub residency: crate::join_seq::residency::member::Member,
     pub kind: GuestKind,
+    /// Simulation choices of a connectionless player. Never changes network membership.
+    pub fake_presence: mod_api::FakePlayerPresence,
     pub conn: u32,
     /// The client's address (IP bans, `list`).
     pub address: std::net::SocketAddr,
@@ -1075,6 +1077,17 @@ impl Guest {
     pub fn is_fake(&self) -> bool {
         self.kind == GuestKind::Fake
     }
+    /// Indexed separately so ordinary machines add no work to simulation queries.
+    pub(super) fn has_fake_presence(&self) -> bool {
+        self.is_fake() && self.fake_presence != mod_api::FakePlayerPresence::default()
+    }
+    pub(super) fn fake_present_in(&self, dimension: &str) -> bool {
+        self.is_fake()
+            && self.placed
+            && !self.dead
+            && !self.disconnect_pending
+            && self.dimension == dimension
+    }
     /// Whether this guest is a dedicated-server virtual operator actor (`[virtual_operator]`).
     pub fn is_virtual_operator(&self) -> bool {
         self.kind == GuestKind::VirtualOperator
@@ -1134,6 +1147,7 @@ impl Guest {
         Self {
             residency: Default::default(),
             kind,
+            fake_presence: Default::default(),
             conn: j.conn,
             address: j.address,
             last_action_tick: 0,

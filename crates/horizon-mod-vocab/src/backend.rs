@@ -1,8 +1,7 @@
 //! Host backends: what the game answers the API with.
 use crate::*;
 
-/// Why a fake player's `perform_action` did nothing at all: it was refused before any of the
-/// action ran.
+/// Why a fake player's action or presence change was refused before it ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]

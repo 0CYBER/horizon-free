@@ -91,6 +91,7 @@ fn a_pearl_feels_the_water_its_box_touches() {
         player_selection: None,
         controlling_player_movement: None,
         nearest_player: None,
+        fake_despawn_distance_sqr: None,
         others: &[],
         dragons: Vec::new(),
         armor_stands: &[],

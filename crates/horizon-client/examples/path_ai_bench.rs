@@ -482,6 +482,7 @@ fn world_view<'a>(
         player_selection: None,
         controlling_player_movement: None,
         nearest_player: Some(player.position),
+        fake_despawn_distance_sqr: None,
         others,
         live_mobs: None,
         dragons: Vec::new(),

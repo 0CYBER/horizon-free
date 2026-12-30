@@ -2184,6 +2184,11 @@ impl Game<'_> {
                 .is_some_and(|p| !p.streaming.forced.is_empty())
         };
         guests.iter().any(|g| g.dimension == dim.id() && g.participates_in_player_simulation())
+            || self.lan.as_ref().is_some_and(|host| {
+                host.fake_chunk_loaders(dim.id(), self.spectators_generate_chunks())
+                    .next()
+                    .is_some()
+            })
             || self.level_has_residents(dim)
             // A viewer count not yet told to 0 (`tick_mod_container_viewers`).
             || self.mod_container_viewers.keys().any(|(k, _)| *k == dim.id())
@@ -2354,7 +2359,9 @@ impl Game<'_> {
                     .get(&dim)
                     .is_some_and(|p| p.streaming.has_parked_work(&p.world))
                 || self.level_in_use(dim)
-                || self.level_has_players(dim)
+                // A fake that still loads chunks is covered by level_in_use.
+                // Keeping its handle after it opts out must let its old view drain.
+                || self.level_has_players_where(dim, |g| !g.is_fake())
             {
                 continue;
             }
@@ -3403,6 +3410,45 @@ mod tests {
             load_saved_chunk(&game, &save, key).unwrap().block(1, 70, 2),
             stone
         );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn opting_out_releases_a_parked_farm_without_discarding_the_fake() {
+        if isolated_level_case() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut resources = None;
+        let (mut game, _alice, _bob) =
+            commands::server_with_two_operators(dir.path(), &mut resources);
+        game.enter_level(Dim::Nether).unwrap();
+        let level = game.level(Dim::Nether.id()).unwrap();
+        let bot = game.fake_player(level, 901, "farm").unwrap();
+        let mut flags = mod_api::FakePlayerPresence::default();
+        flags.chunk_tickets = true;
+        let chunk = horizon_client::chunk::Chunk::with_layout(0, 0, game.world.shape.column());
+        game.world.chunks.insert((0, 0), Arc::new(chunk));
+        game.player_set_fake_presence(bot, flags).unwrap();
+        game.enter_level(Dim::Overworld).unwrap();
+        assert!(game.levels_to_tick().contains(&Dim::Nether));
+        assert_eq!(
+            game.player_set_fake_presence(bot, Default::default()),
+            Err(mod_api::ActionRefused::Stale)
+        );
+        game.enter_level(Dim::Nether).unwrap();
+        assert_eq!(
+            game.player_set_fake_presence(bot, Default::default()),
+            Ok(flags)
+        );
+        game.enter_level(Dim::Overworld).unwrap();
+        assert!(!game.levels_to_tick().contains(&Dim::Nether));
+        for _ in 0..10 {
+            game.tick_server(true).unwrap();
+        }
+        assert!(game.levels.parked[&Dim::Nether].world.chunks.is_empty());
+        game.enter_level(Dim::Nether).unwrap();
+        assert_eq!(game.fake_player(level, 901, "farm"), Some(bot));
     }
 
     #[test]

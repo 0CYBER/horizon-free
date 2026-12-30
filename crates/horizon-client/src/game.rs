@@ -4060,6 +4060,10 @@ impl Game<'_> {
                     players.extend(centers);
                 }
             }
+            for bot in host.fake_chunk_loaders(&host.hub.config.dimension, rule) {
+                any_player = true;
+                players.push(bot.at);
+            }
         }
         if let Some(p) = &self.player
             && !self.acting_view_only()

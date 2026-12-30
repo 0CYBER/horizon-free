@@ -212,6 +212,7 @@ fn hidden_player_is_untargetable_by_mobs_and_hostile_triggers() {
         player_selection: None,
         controlling_player_movement: None,
         nearest_player: None,
+        fake_despawn_distance_sqr: None,
         others: &[],
         live_mobs: None,
         dragons: Vec::new(),

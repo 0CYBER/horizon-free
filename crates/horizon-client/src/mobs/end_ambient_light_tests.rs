@@ -46,6 +46,7 @@ fn the_end_ambient_light_reaches_mob_brightness_and_its_no_action_time() {
         m.no_gravity = true;
         let end = MobWorld {
             nearest_player: Some(Vec3::new(40.5, 64.0, 0.5)),
+            fake_despawn_distance_sqr: None,
             ..end
         };
         let mut test_level = crate::health::TestLevel::new(7);

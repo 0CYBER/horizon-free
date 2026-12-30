@@ -2053,6 +2053,20 @@ pub trait PlayersBackendMut {
     #[access(WorldOnly)]
     fn player_remove_fake(&mut self, player: PlayerRef) -> bool;
     /// Side: server.
+    /// Replace a fake player's participation in level simulation, returning the previous
+    /// choices. A new fake starts with all four off. Retrieving it again keeps the choices.
+    /// The server uses the change on its next simulation pass. Each region reads the
+    /// latest published choices at the start of its tick. Use `FakePlayerPresence::default()` to
+    /// opt out. Refuses real players (`NotFake`), stale, departing or out-of-level
+    /// players (`Stale`) and calls during a guest turn, action or transaction (`Busy`).
+    /// Call from `server_tick` after placing the fake.
+    #[access(WorldOnly)]
+    fn player_set_fake_presence(
+        &mut self,
+        player: PlayerRef,
+        presence: FakePlayerPresence,
+    ) -> Result<FakePlayerPresence, ActionRefused>;
+    /// Side: server.
     /// `Player.awardStat(stat, amount)`: adds `amount`, as the game does
     /// for its own counts, so `player_stat_award` hears it and may rewrite or cancel
     /// it, and scoreboard criteria follow. False for a player it can't

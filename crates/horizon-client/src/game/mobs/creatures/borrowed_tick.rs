@@ -221,6 +221,9 @@ impl Game<'_> {
                 let listed = self.entity_tick_list_area();
                 let players = self.level_players();
                 let nearest = super::super::natural_spawning::NearestPlayers::new(&players);
+                let bots: Vec<_> = self.fake_level_players(|p| p.despawn_protection).collect();
+                let despawn_bots = (!bots.is_empty())
+                    .then(|| super::super::natural_spawning::NearestPlayers::new(&bots));
                 // All but the snapshot is the same for every mob of the tick, so
                 // build it once: the player view and the teams scan every UUID.
                 let mut base = self.mob_world_base(&[]);
@@ -277,6 +280,11 @@ impl Game<'_> {
                     let nearest_player = nearest
                         .nearest(m.position.x, m.position.y, m.position.z)
                         .map(|p| p.position);
+                    // Both the despawn-only path and the full tick read this distance.
+                    base.fake_despawn_distance_sqr = despawn_bots.as_ref().and_then(|bots| {
+                        bots.nearest(m.position.x, m.position.y, m.position.z)
+                            .map(|p| m.distance_sqr(p.position))
+                    });
                     // ServerLevel's EntityTickList contains only the mobs of chunks whose
                     // loading status is entity ticking
                     // (PersistentEntitySectionManager.startTicking/stopTicking).
