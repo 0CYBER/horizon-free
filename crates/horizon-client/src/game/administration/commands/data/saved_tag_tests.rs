@@ -460,6 +460,92 @@ fn custom_entity_data_keeps_independent_collision_order_through_commands() {
     });
 }
 
+/// Transformation.CODEC and ComponentSerialization.CODEC each put two
+/// fields in the same bucket. Querying a display must preserve both orders.
+#[test]
+#[ignore = "daily"]
+fn direct_entity_queries_keep_display_transformation_and_name_order() {
+    with_command_game("display-field-order", |game| {
+        assert!(game.run_command(
+            "summon block_display 6.5 200 4.5 {UUID:[I;352,0,0,4],\
+             CustomName:{text:'Display',bold:true}}"
+        ));
+        let display = say(game, "data get entity 00000160-0000-0000-0000-000000000004")[0].plain();
+        assert!(
+            display.contains("translation: [0.0f, 0.0f, 0.0f], right_rotation:")
+                && display.contains(r#"CustomName: {text: "Display", bold: 1b}"#),
+            "{display}"
+        );
+    });
+}
+
+/// NbtPredicate.getEntityTagToCompare, NbtPath.set, then CommandStorage's
+/// codec on 26.4.1. A stand has 24 fields without its id, just before the
+/// map doubles. Adding a rider crosses that boundary and only the rider
+/// includes an id. The nested data's two names share a bucket.
+#[test]
+#[ignore = "daily"]
+fn whole_entity_copies_keep_root_and_passenger_field_order_after_reopen() {
+    use horizon_client::command_storage::CommandStorage;
+
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        with_command_game("whole-entity-order", |game| {
+            assert!(game.run_command("summon armor_stand 4.5 200 4.5 {UUID:[I;352,0,0,1]}"));
+            assert!(game.run_command(
+                "data modify storage test:bridge single set from entity 00000160-0000-0000-0000-000000000001"
+            ));
+            assert!(game.run_command(
+                "summon armor_stand 8.5 200 4.5 {UUID:[I;352,0,0,2],Passengers:[{\
+                 id:'minecraft:armor_stand',UUID:[I;352,0,0,3],data:{q:3,a:4,q:5}}]}"
+            ));
+            assert!(game.run_command(
+                "data modify storage test:bridge whole set from entity 00000160-0000-0000-0000-000000000002"
+            ));
+            let rider = say(
+                game,
+                "data get entity 00000160-0000-0000-0000-000000000002 Passengers[0].data",
+            )[0]
+            .plain();
+            assert!(rider.ends_with("{q: 5, a: 4}"), "{rider}");
+            let check = |game: &mut Game<'_>| {
+                let single = say(game, "data get storage test:bridge single")[0].plain();
+                assert!(
+                    single.contains(
+                        "{Motion: [0.0d, 0.0d, 0.0d], Brain: {memories: {}}, Small: 0b, \
+                         Health: 20.0f, Invulnerable: 0b, FallFlying: 0b, fall_distance: 0.0d, \
+                         Air: 300s, OnGround: 0b, ShowArms: 0b"
+                    ),
+                    "{single}"
+                );
+                let whole = say(game, "data get storage test:bridge whole")[0].plain();
+                assert!(
+                    whole.contains(
+                        "{Brain: {memories: {}}, Invulnerable: 0b, FallFlying: 0b, \
+                         ShowArms: 0b, PortalCooldown: 0, AbsorptionAmount: 0.0f"
+                    ),
+                    "{whole}"
+                );
+                assert!(
+                    whole.contains(
+                        "Passengers: [{Brain: {memories: {}}, data: {q: 5, a: 4}, \
+                         Invulnerable: 0b, FallFlying: 0b"
+                    ),
+                    "{whole}"
+                );
+                assert_eq!(
+                    whole.matches("id: \"minecraft:armor_stand\"").count(),
+                    1,
+                    "{whole}"
+                );
+            };
+            check(game);
+            game.score.storage.save(&game.world_root);
+            game.score.storage = CommandStorage::load(&game.world_root);
+            check(game);
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn copied_entity_data_survives_storage_reopen_and_a_second_entity_save() {

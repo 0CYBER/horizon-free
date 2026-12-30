@@ -4,7 +4,7 @@
 use super::{Compound, JavaString, Tag, get_map, with_key_scratch};
 use horizon_core::{
     java_hash_map::{JavaHashMap, JavaKey},
-    nbt::{self, Limits, NamedTag, WriteOrder},
+    nbt::{self, Limits, NamedTag, SavedTag, WriteOrder},
     random::java_string_hash,
 };
 use std::cmp::Ordering;
@@ -31,29 +31,21 @@ impl JavaKey for Key<'_> {
     }
 }
 
-struct Output<'a> {
-    values: &'a Compound,
-    record: JavaHashMap<Key<'a>, &'a Tag>,
-}
+// Both the borrowed chunk writer and the owned command result must insert
+// these fields in the same order. A later CompoundTag.copy can reorder them.
+struct Output<F>(F);
 
-impl Output<'_> {
+impl<F: FnMut(&str)> Output<F> {
     fn fields(&mut self, names: &str) {
-        let values = self.values;
         for name in names.split_ascii_whitespace() {
-            if let Some((key, value)) = with_key_scratch(name, |k| values.get_key_value(k)) {
-                self.record.put(Key(key), value);
-            }
+            (self.0)(name);
         }
     }
 
     /// `Entity.saveAsPassenger` and `Entity.saveWithoutId`.
-    fn entity(&mut self) {
-        let id = match get_map(self.values, "id") {
-            Some(Tag::String(id)) => id.to_string_lossy(),
-            _ => String::new(),
-        };
+    fn entity(&mut self, id: &str) {
         self.fields("id Pos Motion Rotation fall_distance Fire Air OnGround Invulnerable PortalCooldown invulnerable_time UUID CustomName CustomNameVisible Silent NoGravity Glowing TicksFrozen HasVisualFire Tags data");
-        self.additional(id.strip_prefix("minecraft:").unwrap_or(&id));
+        self.additional(id.strip_prefix("minecraft:").unwrap_or(id));
         self.fields("Passengers");
     }
 
@@ -229,42 +221,44 @@ enum Order {
     Chunk,
     Entity,
     Attribute,
+    // Nested codec records such as ComponentSerialization's styled text.
+    Codec,
     Fields(&'static str),
     List(&'static Order),
 }
 
-impl WriteOrder for Order {
-    fn entries<'a>(&self, values: &'a Compound) -> Vec<(&'a JavaString, &'a Tag)> {
-        let mut out = Output {
-            values,
-            record: JavaHashMap::default(),
-        };
+impl Order {
+    fn write(&self, id: &str, emit: impl FnMut(&str)) {
+        let mut out = Output(emit);
         match self {
             Self::Chunk => out.fields("DataVersion Entities Position"),
-            Self::Entity => out.entity(),
+            Self::Entity => out.entity(id),
             Self::Attribute => out.fields("id base modifiers"),
             Self::Fields(names) => out.fields(names),
-            // A malformed list field containing a compound instead.
-            Self::List(_) => return values.iter().collect(),
+            Self::List(_) | Self::Codec => {}
         }
-        // Keep unknown, modded and Horizon-only fields. A put for a field
-        // already encountered does not move it within the Java map.
-        if out.record.len() != values.len() {
-            for (name, value) in values {
-                out.record.put(Key(name), value);
-            }
-        }
-        out.record
-            .entries()
-            .map(|(key, &value)| (key.0, value))
-            .collect()
     }
 
-    fn field(&self, name: &JavaString) -> Option<&dyn WriteOrder> {
+    fn kind(&self, values: &Compound) -> String {
+        if matches!(self, Self::Entity)
+            && let Some(Tag::String(id)) = get_map(values, "id")
+        {
+            return id.to_string_lossy();
+        }
+        String::new()
+    }
+
+    fn child(&self, name: &JavaString) -> Option<&'static Self> {
         let is = |s: &str| name.0.len() == s.len() && name.0.iter().copied().eq(s.encode_utf16());
         match self {
             Self::Chunk if is("Entities") => Some(&Self::List(&Self::Entity)),
             Self::Entity if is("Passengers") => Some(&Self::List(&Self::Entity)),
+            Self::Entity
+                if is("CustomName") || is("text") || is("description") || is("LastOutput") =>
+            {
+                Some(&Self::Codec)
+            }
+            Self::Codec => Some(&Self::Codec),
             // AttributeInstance.Packed and AttributeModifier codecs.
             Self::Entity if is("attributes") => Some(&Self::List(&Self::Attribute)),
             Self::Attribute if is("modifiers") => {
@@ -284,9 +278,115 @@ impl WriteOrder for Order {
         }
     }
 
+    /// Keep the existing SNBT writer order for nested, codec-owned fields
+    /// without an entity-specific schema, including styled text and item stacks.
+    fn codec_value(value: Tag) -> SavedTag {
+        nbt::SavedOrder::copied_from(&value, &Self::Codec).capture_owned(value)
+    }
+
+    /// `Entity.saveAsPassenger` builds a separate output for each child.
+    /// Transfer existing payloads without running CompoundTag.copy here.
+    fn command_value(
+        &self,
+        tag: Tag,
+        root: bool,
+        custom: &super::EntityData,
+        cursor: &mut usize,
+    ) -> SavedTag {
+        if matches!(self, Self::Codec) {
+            return Self::codec_value(tag);
+        }
+        if let Self::List(child) = self {
+            return match tag {
+                Tag::List(items) => SavedTag::list(
+                    items
+                        .into_iter()
+                        .map(|item| child.command_value(item, false, custom, cursor)),
+                ),
+                other => SavedTag::from_value(other),
+            };
+        }
+        let data = if matches!(self, Self::Entity) {
+            custom.matching(super::uuid(&tag), tag.get("data"), cursor)
+        } else {
+            None
+        };
+        let Tag::Compound(mut fields) = tag else {
+            return SavedTag::from_value(tag);
+        };
+        let kind = self.kind(&fields);
+        if root {
+            fields.remove(&"id".into());
+        }
+        let mut out = SavedTag::default();
+        self.write(&kind, |name| {
+            let Some((key, value)) = with_key_scratch(name, |key| fields.remove_entry(key)) else {
+                return;
+            };
+            let saved = if let Some(child) = self.child(&key) {
+                child.command_value(value, false, custom, cursor)
+            } else if name == "data"
+                && let Some(data) = data
+            {
+                // Already passed through CustomData.CODEC. The command supplies
+                // the next copy, so keep the owner's exact table here.
+                data.order().capture_owned(value)
+            } else {
+                Self::codec_value(value)
+            };
+            out.put(key, saved);
+        });
+        for (key, value) in fields {
+            out.put(key, Self::codec_value(value));
+        }
+        out
+    }
+}
+
+/// `NbtPredicate.getEntityTagToCompare`: a fresh `Entity.saveWithoutId`
+/// for the root, with `saveAsPassenger` (including id) for every rider.
+pub fn command_entity_tag(tag: Tag, custom: &super::EntityData) -> SavedTag {
+    Order::Entity.command_value(tag, true, custom, &mut 0)
+}
+
+impl WriteOrder for Order {
+    /// Select the bucket traversal for the NBT writer. The writer emits
+    /// the named tags after this method has supplied the borrowed entries.
+    fn entries<'a>(&self, values: &'a Compound) -> Vec<(&'a JavaString, &'a Tag)> {
+        if matches!(self, Self::Codec) {
+            return crate::snbt::java_hash_order(values);
+        }
+        if matches!(self, Self::List(_)) {
+            // A malformed list field containing a compound instead.
+            return values.iter().collect();
+        }
+        let mut record = JavaHashMap::default();
+        self.write(&self.kind(values), |name| {
+            if let Some((key, value)) = with_key_scratch(name, |k| values.get_key_value(k)) {
+                record.put(Key(key), value);
+            }
+        });
+        // Keep unknown, modded and Horizon-only fields. A put for a field
+        // already encountered does not move it within the Java map.
+        if record.len() != values.len() {
+            for (name, value) in values {
+                record.put(Key(name), value);
+            }
+        }
+        record
+            .entries()
+            .map(|(key, &value)| (key.0, value))
+            .collect()
+    }
+
+    fn field(&self, name: &JavaString) -> Option<&dyn WriteOrder> {
+        self.child(name).map(|child| child as &dyn WriteOrder)
+    }
+
     fn element(&self, _: usize) -> Option<&dyn WriteOrder> {
         match self {
             Self::List(item) => Some(*item),
+            Self::Codec => Some(self),
             _ => None,
         }
     }

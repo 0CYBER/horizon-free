@@ -5,3 +5,5 @@ horizon-client game::regions::tests::custom_entity_data_moves_with_lent_parceled
 horizon-client game::persist::tests::custom_entity_data_survives_eviction_with_lazy_uuids_and_unloaded_trees lib daily resources
 horizon-client game::commands::data::saved_tag_tests::skipped_and_pruned_riders_keep_their_own_custom_history lib daily resources
 horizon-client game::commands::data::saved_tag_tests::entity_owned_sources_keep_custom_history_on_load_and_edit lib daily resources
+horizon-client game::commands::data::saved_tag_tests::whole_entity_copies_keep_root_and_passenger_field_order_after_reopen lib daily resources
+horizon-client game::commands::data::saved_tag_tests::direct_entity_queries_keep_display_transformation_and_name_order lib daily resources

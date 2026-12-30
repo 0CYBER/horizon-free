@@ -146,8 +146,13 @@ impl SavedOrder {
     }
     /// Keep a detached subtree from the matching position of its value tree.
     pub fn capture(&self, value: &Tag) -> SavedTag {
+        self.capture_owned(clone_tag(value))
+    }
+
+    /// Attach an already owned subtree without cloning it a second time.
+    pub fn capture_owned(&self, value: Tag) -> SavedTag {
         SavedTag {
-            value: clone_tag(value),
+            value,
             order: self.clone(),
         }
     }
@@ -544,6 +549,24 @@ impl SavedTag {
         }
         tag
     }
+    /// A fresh list of owned elements. Moving a child into its parent
+    /// preserves the child's original tables, unlike ListTag.copy.
+    pub fn list(items: impl IntoIterator<Item = Self>) -> Self {
+        let mut order = SavedOrder::default();
+        let values = items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                order.element_read(index, item.order);
+                item.value
+            })
+            .collect();
+        Self {
+            value: Tag::List(values),
+            order,
+        }
+    }
+
     pub fn value(&self) -> &Tag {
         &self.value
     }

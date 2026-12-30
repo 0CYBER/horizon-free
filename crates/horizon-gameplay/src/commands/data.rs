@@ -7,7 +7,7 @@ use horizon_client::{
     nbt_path::NbtPath,
     text::Text,
 };
-use horizon_core::nbt::{SavedTag, Tag};
+use horizon_core::nbt::{SavedOrder, SavedTag, Tag};
 
 /// What `/data` needs from the game, for the accessor the command acts on (the host knows it,
 /// so a `Target` never crosses this trait). Each method calls the game code it names.
@@ -47,8 +47,10 @@ pub trait DataHost: CommandHost {
     fn set_data_of(&mut self, tag: Tag) -> R<()>;
     /// The "modified" message of the target.
     fn modified_text(&self) -> Text;
+    /// The query value and any order that belongs to this particular read.
+    fn query_data(&mut self) -> R<(Tag, Option<SavedOrder>)>;
     /// The query message of the target for `data` read at `path` (`None` for the whole data).
-    fn query_text(&self, data: &Tag, path: Option<&NbtPath>) -> Text;
+    fn query_text(&self, data: &Tag, path: Option<&NbtPath>, order: Option<&SavedOrder>) -> Text;
     /// The `get ... <scale>` message of the target.
     fn get_text(&self, path: &NbtPath, scale: f64, value: i32) -> Text;
     /// A path argument of the command.
@@ -104,9 +106,9 @@ pub fn data_in(host: &mut dyn DataHost, id: &str, ctx: &Context) -> R<i32> {
             Ok(1)
         }
         "data.get" => {
-            let data = host.data_of()?;
+            let (data, order) = host.query_data()?;
             if ctx.get("path").is_none() {
-                let message = host.query_text(&data, None);
+                let message = host.query_text(&data, None, order.as_ref());
                 host.system_feedback(message);
                 return Ok(1);
             }
@@ -119,7 +121,14 @@ pub fn data_in(host: &mut dyn DataHost, id: &str, ctx: &Context) -> R<i32> {
                 return Ok(value);
             }
             let value = data_cmd::get_value(&tag, &path)?;
-            let message = host.query_text(&tag, Some(&path));
+            let selected = order.as_ref().and_then(|order| {
+                let paths = path.saved_paths(&data);
+                let [position] = paths.as_slice() else {
+                    return None;
+                };
+                Some(order.at(position))
+            });
+            let message = host.query_text(&tag, Some(&path), selected);
             host.system_feedback(message);
             Ok(value)
         }

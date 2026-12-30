@@ -49,6 +49,7 @@ mod enchanting_fixture;
 mod entity_anim_fixture;
 mod entity_components_probe;
 mod entity_death_loot_fixture;
+mod entity_nbt_order_probe;
 mod entity_particles_probe;
 mod entity_sound_packet_fixture;
 mod entity_type_facts_fixture;
@@ -188,6 +189,7 @@ probes! {
     entity_anim_fixture,
     entity_components_probe,
     entity_death_loot_fixture,
+    entity_nbt_order_probe,
     entity_particles_probe,
     environment_attribute_modifier_fixture,
     environment_fixture,

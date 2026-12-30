@@ -1,7 +1,7 @@
 use super::super::data::DataRef;
 use crate::game::Game;
 use horizon_client::{command_storage::CommandStorage, nbt_path::NbtPath, text::Text};
-use horizon_core::nbt::{SavedTag, Tag};
+use horizon_core::nbt::{SavedOrder, SavedTag, Tag};
 use horizon_gameplay::commands::{
     data::DataHost,
     host::{CommandHost, R},
@@ -58,8 +58,17 @@ impl DataHost for DataTarget<'_, '_> {
     fn modified_text(&self) -> Text {
         Game::modified_text(self.game, &self.target)
     }
-    fn query_text(&self, data: &Tag, path: Option<&NbtPath>) -> Text {
-        Game::query_text(self.game, &self.target, data, path)
+    fn query_data(&mut self) -> R<(Tag, Option<SavedOrder>)> {
+        if matches!(self.target, DataRef::Entity(t) if !t.is_player()) {
+            let saved = self.saved_data_of()?;
+            let order = saved.order().clone();
+            Ok((saved.into_value(), Some(order)))
+        } else {
+            self.data_of().map(|tag| (tag, None))
+        }
+    }
+    fn query_text(&self, data: &Tag, path: Option<&NbtPath>, order: Option<&SavedOrder>) -> Text {
+        Game::query_text(self.game, &self.target, data, path, order)
     }
     fn get_text(&self, path: &NbtPath, scale: f64, value: i32) -> Text {
         Game::get_text(self.game, &self.target, path, scale, value)
