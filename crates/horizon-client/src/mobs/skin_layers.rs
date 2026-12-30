@@ -13,6 +13,12 @@
 //! 64×64 RGBA skin and cached by the game; the model tree, part names and the
 //! texture's normalised UVs are the ones the renderer already uses, so both
 //! the CPU and the GPU (`super::skin`) pose paths draw it unchanged.
+//!
+//! The slabs reach a full texel past the flat layer — further than the
+//! armour vanilla covers that layer with — so a part an armour piece is
+//! drawn over is drawn flat (its vanilla inflated box) instead of extruded,
+//! and the armour's own depth and cutouts decide whether it shows
+//! (`ARMOUR_FLAT_FALLBACK`).
 use super::{Part, Polygon};
 
 /// The parts of `PlayerModel` that make up the outer layer, as the prepared
@@ -24,6 +30,29 @@ pub const OUTER_PARTS: [&str; 6] = [
     "right_sleeve",
     "left_pants",
     "right_pants",
+];
+
+/// The outer-layer parts a worn armour piece makes draw flat instead of
+/// extruded, per armour slot in `horizon_items::equipment::ARMOR`'s order
+/// (head, chest, legs, feet).
+///
+/// Vanilla's flat outer layer sits under the armour, which is inflated past
+/// it, so the armour decides whether a covered part shows. The extruded
+/// slabs reach a full texel past the flat layer — further than the armour —
+/// so an extruded covered part pokes through the armour (#30811); drawing
+/// it flat instead (`super::render`) restores the vanilla arrangement,
+/// including skin texels showing through an armour piece's transparent
+/// pixels (a chainmail chestplate over the jacket). The mapping follows
+/// the armour models: a helmet covers the whole head, a chestplate the
+/// torso and both arms, leggings both legs. Boots cover only the feet and
+/// the leg's lower end, but the extruded trousers reach a full texel past
+/// the flat layer all the way down, so boots make both pants parts draw
+/// flat too and the armour's depth decides how much of them shows.
+pub const ARMOUR_FLAT_FALLBACK: [&[&str]; 4] = [
+    &["hat"],
+    &["jacket", "left_sleeve", "right_sleeve"],
+    &["left_pants", "right_pants"],
+    &["left_pants", "right_pants"],
 ];
 
 /// The size of a prepared skin image: `resample_64` always hands out this
@@ -276,6 +305,27 @@ mod tests {
         };
         let out = extrude(&model, &skin([0, 0, 0, 0]), 64, 1.0).expect("a jacket");
         assert!(out.polygons.is_empty());
+    }
+
+    #[test]
+    fn armour_draws_flat_the_outer_parts_it_is_worn_over() {
+        // Every part drawn flat is one the extrusion replaces, and together
+        // the slots put the whole outer layer under some armour piece.
+        let mut all: Vec<&str> = ARMOUR_FLAT_FALLBACK.concat();
+        for part in &all {
+            assert!(OUTER_PARTS.contains(part), "{part}");
+        }
+        all.sort_unstable();
+        all.dedup();
+        let mut outer: Vec<&str> = OUTER_PARTS.to_vec();
+        outer.sort_unstable();
+        assert_eq!(all, outer);
+        // Boots are worn over the trousers' lower end, and the extruded
+        // trousers poke past them, so boots alone already draw both pants
+        // parts flat — the same parts the leggings list.
+        assert_eq!(ARMOUR_FLAT_FALLBACK[3], ARMOUR_FLAT_FALLBACK[2]);
+        assert!(ARMOUR_FLAT_FALLBACK[3].contains(&"left_pants"));
+        assert!(ARMOUR_FLAT_FALLBACK[3].contains(&"right_pants"));
     }
 
     #[test]

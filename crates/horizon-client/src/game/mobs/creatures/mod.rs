@@ -7042,6 +7042,7 @@ impl Game<'_> {
                                 &lookup,
                                 packed,
                                 self.res.mob_data(),
+                                &worn,
                                 hidden,
                                 &mut silhouette,
                             );
