@@ -110,10 +110,10 @@ impl<'a> Fields<'a> {
         let v = int(self.input.get(key)).unwrap_or(default).clamp(min, max);
         self.put(key, Tag::Int(v));
     }
-    /// `TagValueInput.getShortOr` (`NumericTag.shortValue`).
-    fn short(&mut self, key: &str, default: i16) {
-        let v = self.input.get(key).and_then(short_value).unwrap_or(default);
-        self.put(key, Tag::Short(v));
+    /// Read with `getIntOr`, then narrow for `putShort` on save.
+    fn short(&mut self, key: &str, default: i32) {
+        let v = int(self.input.get(key)).unwrap_or(default);
+        self.put(key, Tag::Short(v as i16));
     }
     fn long(&mut self, key: &str, default: i64) {
         let v = long(self.input.get(key)).unwrap_or(default);
@@ -666,7 +666,10 @@ pub fn canonical(tag: &Tag) -> Option<Tag> {
             f.flag("is_waxed", false);
         }
         "minecraft:mob_spawner" => {
-            f.short("Delay", 20);
+            // BaseSpawner.load reads only Delay with getShortOr. The other
+            // six settings stay ints until BaseSpawner.save writes shorts.
+            let delay = tag.get("Delay").and_then(short_value).unwrap_or(20);
+            f.put("Delay", Tag::Short(delay));
             f.short("MinSpawnDelay", 200);
             f.short("MaxSpawnDelay", 800);
             f.short("SpawnCount", 4);
@@ -1194,7 +1197,7 @@ mod tests {
         assert_eq!(glow("1e-50d"), Some(Tag::Byte(1)));
         assert_eq!(glow("0.0d"), Some(Tag::Byte(0)));
 
-        // `BaseSpawner` shorts use `NumericTag.shortValue`: floats floor and
+        // `BaseSpawner` reads Delay with `NumericTag.shortValue`: floats floor and
         // saturate into [-32768, 32767], integral tags keep their low 16 bits.
         let delay = |v: &str| {
             canon(&format!(
@@ -1207,6 +1210,12 @@ mod tests {
         assert_eq!(delay("-40000.5f"), Some(Tag::Short(-32768)));
         assert_eq!(delay("65536"), Some(Tag::Short(0)));
         assert_eq!(delay("65537"), Some(Tag::Short(1)));
+
+        let spawner = canon(
+            r#"{id:"minecraft:mob_spawner",x:1,y:2,z:3,MinSpawnDelay:40000.0f,SpawnRange:2147483648.0d}"#,
+        );
+        assert_eq!(spawner.get("MinSpawnDelay"), Some(&Tag::Short(-25536)));
+        assert_eq!(spawner.get("SpawnRange"), Some(&Tag::Short(-1)));
     }
 
     #[test]

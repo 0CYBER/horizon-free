@@ -8,8 +8,8 @@ use horizon_core::nbt::Tag;
 /// `getBooleanOr(key, false)`: any numeric tag's nonzero byte.
 fn nbt_flag(tag: &Tag, key: &str) -> bool {
     tag.get(key)
-        .and_then(horizon_client_core::nbt_path::int_value)
-        .is_some_and(|value| value as i8 != 0)
+        .and_then(horizon_client_core::nbt_path::byte_value)
+        .is_some_and(|value| value != 0)
 }
 
 /// `Codec.BOOL` through `NbtOps.getBooleanValue`: any numeric tag, read

@@ -330,7 +330,10 @@ pub trait SpawnerExt: Sized {
 impl SpawnerExt for Spawner {
     fn load(tag: &Tag) -> Self {
         let mut s = Self {
-            spawn_delay: number(tag.get("Delay")).map_or(20, |v| i32::from(v as i16)),
+            spawn_delay: tag
+                .get("Delay")
+                .and_then(crate::nbt_path::short_value)
+                .map_or(20, i32::from),
             ..Self::default()
         };
         s.next = tag
@@ -362,7 +365,9 @@ impl SpawnerExt for Spawner {
                 vec![(data, 1)]
             }
         };
-        let int = |k: &str, d: i32| number(tag.get(k)).map_or(d, |v| v as i32);
+        // BaseSpawner.load reads only Delay as a short. The other six
+        // settings keep their int values until BaseSpawner.save.
+        let int = |k: &str, d| tag.get(k).and_then(crate::nbt_path::int_value).unwrap_or(d);
         s.min_spawn_delay = int("MinSpawnDelay", 200);
         s.max_spawn_delay = int("MaxSpawnDelay", 800);
         s.spawn_count = int("SpawnCount", 4);

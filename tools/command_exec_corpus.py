@@ -606,6 +606,10 @@ def world_blocks():
         cmd('/setblock 3 206 3 minecraft:spawner'),
         cmd('/data merge block 3 206 3 {Delay:40000.0d}'),
         cmd('/data get block 3 206 3 Delay'),
+        # The other six spawner settings read ints and narrow only on save.
+        cmd('/data merge block 3 206 3 {MinSpawnDelay:40000.0f,MaxSpawnDelay:2147483648.0d}'),
+        cmd('/data get block 3 206 3 MinSpawnDelay'),
+        cmd('/data get block 3 206 3 MaxSpawnDelay'),
         *setup('/tick unfreeze'),
         cmd('/setblock 3 206 3 minecraft:air'),
         # A container keeps its loot table and seed until its items change
