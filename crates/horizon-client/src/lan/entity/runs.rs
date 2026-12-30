@@ -134,9 +134,6 @@ impl Entities {
         parallel: bool,
         runs: bool,
     ) {
-        let mut wanted = std::mem::take(&mut self.wanted_scratch);
-        let mut needs = std::mem::take(&mut self.needs_scratch);
-        let mut made: Vec<Made> = recycle(std::mem::take(&mut self.made_scratch));
         let Self {
             states,
             pairs,
@@ -160,6 +157,81 @@ impl Entities {
         // On one thread the changes can go straight into the chunks, in the entities' order.
         // A client viewing from another level is still given a body for each packet.
         let direct = runs && !parallel && viewers.iter().all(|v| v.sources.is_none());
+        let (pairs, is_moved, synced_ranges) = (&*pairs, &*is_moved, &*synced_ranges);
+        let (joined, deferred_first) = (&*joined, &*deferred_first);
+        let advance = |s: &mut ServerEntity, index: usize, packets: &mut Vec<play::Clientbound>| {
+            packets.clear();
+            let e = entities[index];
+            // As in `send_in_order`: paired as it joined, its first changes go out with
+            // the pairing; an idle one sends only its leash.
+            let synced = s.added
+                && e.kind != "minecraft:player"
+                && !s.arrow
+                && !Self::deferred_first(s, e)
+                && synced_ranges
+                    .iter()
+                    .any(|&(after, through)| e.id > after && e.id <= through);
+            let before = synced.then(|| s.last_sent());
+            if !s.added || synced {
+                if e.idle && !is_moved[index] && !e.needs_sync {
+                    s.send_leash(e, packets);
+                } else {
+                    s.send_changes(deferred_first.get(&e.id).unwrap_or(e), riding, packets);
+                }
+            }
+            s.added = false;
+            // The exact head yaw the byte-sized updates carry this tick.
+            let head = packets.iter().find_map(|p| match p {
+                play::Clientbound::RotateHead(h) if h.id == e.id => Some(e.head_yaw),
+                _ => None,
+            });
+            (synced, before, head)
+        };
+        // One client can consume every chunk in full when no new
+        // entity needs a pairing. Untracked rows still advance, but leave
+        // no packets in the stream. A source in another level, a new
+        // pairing or a second viewer needs the ordinary per-entity spans.
+        // `tick` just built `pairs` from the viewers' starts.
+        if direct
+            && let [viewer] = viewers
+            && let [flags] = flags.as_slice()
+            && let [starts] = self.starts_scratch.as_slice()
+            && starts.is_empty()
+        {
+            debug_assert!(!pairs.iter().any(|&p| p));
+            let mut packets = Vec::new();
+            let mut heads = Vec::new();
+            for &index in active {
+                let slot = states.slot_of_index(index);
+                let s = states.at_mut(slot);
+                let (_, _, yaw) = advance(s, index, &mut packets);
+                if flags[index] & TRACKS == 0 || packets.is_empty() {
+                    continue;
+                }
+                chunks.encode(&packets);
+                if viewer.head_sync
+                    && let Some(yaw) = yaw
+                {
+                    heads.push(Head {
+                        id: entities[index].id,
+                        yaw,
+                    });
+                }
+            }
+            let built = if viewer.horizon {
+                chunks.horizon
+            } else {
+                chunks.vanilla
+            };
+            for buf in built.finish() {
+                viewer.out.push(Run::new(&buf, 0, buf.mark()).into_body());
+            }
+            send_heads(viewer, &heads);
+            return;
+        }
+        let mut wanted = std::mem::take(&mut self.wanted_scratch);
+        let mut needs = std::mem::take(&mut self.needs_scratch);
+        let mut made: Vec<Made> = recycle(std::mem::take(&mut self.made_scratch));
         // One pass over each client's flags in index order (they are read in lanes), not a
         // lookup of every active entity in every client's flags.
         wanted.clear();
@@ -192,40 +264,13 @@ impl Entities {
                     span: [(RunMark::default(), RunMark::default()); 2],
                 }),
         );
-        let (pairs, is_moved, synced_ranges) = (&*pairs, &*is_moved, &*synced_ranges);
-        let (joined, deferred_first) = (&*joined, &*deferred_first);
         let phase_one = |part: &mut [Made], mut direct: Option<&mut Chunks>| {
             let mut packets = Vec::new();
             for m in part {
                 let (s, e) = (&mut *m.state, entities[m.index]);
-                packets.clear();
-                // As in `send_in_order`: paired as it joined, its first changes go out with
-                // the pairing; an idle one sends only its leash.
-                m.synced = s.added
-                    && e.kind != "minecraft:player"
-                    && !s.arrow
-                    && !Self::deferred_first(s, e)
-                    && synced_ranges
-                        .iter()
-                        .any(|&(after, through)| e.id > after && e.id <= through);
-                let before = m.synced.then(|| s.last_sent());
-                if !s.added || m.synced {
-                    if e.idle && !is_moved[m.index] && !e.needs_sync {
-                        s.send_leash(e, &mut packets);
-                    } else {
-                        s.send_changes(
-                            deferred_first.get(&e.id).unwrap_or(e),
-                            riding,
-                            &mut packets,
-                        );
-                    }
-                }
-                s.added = false;
-                // The exact head yaw the byte-sized updates carry this tick.
-                m.head = packets.iter().find_map(|p| match p {
-                    play::Clientbound::RotateHead(h) if h.id == e.id => Some(e.head_yaw),
-                    _ => None,
-                });
+                let (synced, before, head) = advance(s, m.index, &mut packets);
+                m.synced = synced;
+                m.head = head;
                 // The state advanced above whatever anybody is sent; the packets are
                 // encoded only for a client that gets them (tracking, or seeing a
                 // synced entity's first changes).
@@ -346,16 +391,7 @@ impl Entities {
                         }
                     }
                 }
-                if !heads.is_empty() {
-                    // The reader takes several messages: a batch past MAX_HEADS is split
-                    // rather than dropped, or its entities keep the quantized yaw until
-                    // each one turns again.
-                    for chunk in std::mem::take(&mut heads)
-                        .chunks(horizon_protocol::head_rotation_sync::MAX_HEADS)
-                    {
-                        v.out.extend(head_sync_body(chunk.to_vec()));
-                    }
-                }
+                send_heads(v, &heads);
                 if runs && v.sources.is_none() {
                     // Only this client's last run into each chunk pays for the whole
                     // chunk; its earlier runs into it pay for their range only, so
@@ -385,6 +421,14 @@ impl Entities {
         self.wanted_scratch = wanted;
         self.needs_scratch = needs;
         self.made_scratch = recycle(made);
+    }
+}
+
+/// Send the exact yaws after all other packets. A client accepts
+/// several messages when the batch crosses the protocol limit.
+fn send_heads(viewer: &mut Viewer, heads: &[Head]) {
+    for chunk in heads.chunks(horizon_protocol::head_rotation_sync::MAX_HEADS) {
+        viewer.out.extend(head_sync_body(chunk.to_vec()));
     }
 }
 

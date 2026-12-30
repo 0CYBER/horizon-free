@@ -329,3 +329,103 @@ fn scattered_runs_charge_their_chunk_once() {
         "the chunk is charged once, not per run ({charged} for {runs} runs of a {chunk} chunk)"
     );
 }
+
+#[test]
+fn a_single_existing_viewer_receives_the_same_yaws_and_changed_fuses() {
+    use crate::lan::Body;
+    // Mix tracked and out-of-range rows. Some leave and return mid-flight.
+    let chunks: crate::fast_hash::FxHashSet<_> =
+        (-4..4).flat_map(|x| (-4..4).map(move |z| (x, z))).collect();
+    for horizon in [false, true] {
+        let mut all: Vec<_> = (1..=8249)
+            .map(|id| {
+                let mut e = entity(
+                    id,
+                    if id % 7 == 0 {
+                        "minecraft:cow"
+                    } else {
+                        "minecraft:tnt"
+                    },
+                    [
+                        f64::from(id % 17) / 4.0,
+                        if id % 5 == 0 { 255. } else { 0. },
+                    ],
+                );
+                if id % 7 != 0 {
+                    e.meta.push((8, serializer::INT, Value::Int(83)));
+                    e.meta.push((9, serializer::BLOCK_STATE, Value::Id(127)));
+                }
+                e
+            })
+            .collect();
+        let riding = Riding::default();
+        let mut levels: [Entities; 2] = std::array::from_fn(|_| Entities::default());
+        levels[0].runs_off = true;
+        let mut clients: [Tracker; 2] = Default::default();
+        // Compare with the per-packet sender, including the transition from
+        // a full set of new pairings to ticks with no new pairings.
+        for step in 0..9 {
+            for e in &mut all {
+                e.position[0] += 0.0625;
+                e.needs_sync = e.id % 3 == 0;
+                e.velocity[1] += 0.04;
+                e.yaw += 6.;
+                e.head_yaw += 5.625;
+                if let Some((_, _, Value::Int(fuse))) = e.meta.first_mut() {
+                    *fuse -= 1;
+                }
+                if e.id % 17 == 0 {
+                    if step == 3 {
+                        e.position[2] += 256.;
+                    }
+                    if step == 5 {
+                        e.position[2] -= 256.;
+                    }
+                }
+            }
+            let refs: Vec<_> = all.iter().collect();
+            let mut each = None;
+            for (level, tracker) in levels.iter_mut().zip(&mut clients) {
+                let mut out = Vec::new();
+                let mut viewer = Viewer {
+                    entity_id: -1,
+                    horizon,
+                    head_sync: horizon,
+                    general_entity: false,
+                    sources: None,
+                    spectator: false,
+                    permission: 0,
+                    moved: step % 3 == 0,
+                    position: [0., 64., 0.],
+                    view_distance: 10,
+                    chunks: &chunks,
+                    tracker,
+                    out: &mut out,
+                    gone: None,
+                };
+                level.tick(&refs, &riding, std::slice::from_mut(&mut viewer), |_| {
+                    Some(5)
+                });
+                let ev = tracker
+                    .take_events()
+                    .iter()
+                    .map(|e| (e.start, e.entity))
+                    .collect::<Vec<_>>();
+                let list = Body::flatten(&out);
+                assert!(!list.is_empty());
+                if !level.runs_off && step == 2 {
+                    assert!(out.iter().any(|b| matches!(b, Body::Run(_))));
+                }
+                if let Some((bytes, events)) = each.take() {
+                    assert!(
+                        list == bytes,
+                        "packet mismatch step {step} horizon {horizon}"
+                    );
+                    assert_eq!(ev, events);
+                } else {
+                    each = Some((list, ev));
+                }
+            }
+        }
+    }
+}
