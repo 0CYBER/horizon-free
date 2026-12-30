@@ -222,8 +222,11 @@ impl Game<'_> {
     /// A mod changed what the crosshair reads: a click later this tick picks again, the mob in
     /// view too, which a block may hide.
     fn pick_again(&mut self) {
-        self.tick_hit.set(None);
-        if self.tick_mob.take().is_none() {
+        self.crosshair.invalidate_block();
+        if matches!(
+            std::mem::take(&mut self.crosshair.mob),
+            crate::game::client_targeting::Pick::Live
+        ) {
             return;
         }
         // As the tick picked: with the item held before its number keys.

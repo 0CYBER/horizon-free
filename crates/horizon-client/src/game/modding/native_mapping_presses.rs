@@ -81,13 +81,13 @@ impl Game<'_> {
         // Mod callbacks may enqueue repeatedly before a local tick: the queues are bounded.
         match button {
             // KeyMapping.click: Minecraft.tick starts the attack.
-            MouseButton::Left => self.attack_clicks.press(),
+            MouseButton::Left => self.hand_input.attack.press(),
             // handleKeybinds consumes use clicks without acting while an
             // item is in use. Minecraft.tick runs them after the attack
             // clicks, so a place and a break in one tick replace the block.
             MouseButton::Right => {
                 if self.using.is_none() {
-                    self.use_clicks.press();
+                    self.hand_input.use_item.press();
                 }
             }
             MouseButton::Middle => {
@@ -205,9 +205,9 @@ impl Game<'_> {
                 None => {
                     // A number key goes through `key_pressed` like any other, with its guards;
                     // `press_hotbar_slot` reads the flag to queue it FIFO.
-                    self.mod_hotbar_click = true;
+                    self.hand_input.hotbar.mod_click = true;
                     let pressed = self.key_pressed(code, code);
-                    self.mod_hotbar_click = false;
+                    self.hand_input.hotbar.mod_click = false;
                     if let Err(error) = pressed {
                         log::warn!("click_mapping {key}: {error:#}");
                     }

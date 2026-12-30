@@ -237,9 +237,9 @@ fn attacking_a_marked_ghost_over_air_is_a_miss() {
         draw_marked(game, NEAR, stone);
         game.remote_continue_attack(true);
         assert_eq!(digs(reader), [(2, COVER)], "ABORT_DESTROY_BLOCK");
-        assert_eq!(game.clicks.miss_time, 0);
+        assert_eq!(game.hand_input.clicks.miss_time, 0);
         game.remote_start_attack();
-        assert_eq!(game.clicks.miss_time, 10);
+        assert_eq!(game.hand_input.clicks.miss_time, 10);
         assert_eq!(digs(reader), []);
     });
 }
@@ -294,10 +294,14 @@ fn an_items_ray_is_the_ordinary_pick_without_a_marked_ghost_on_it() {
     with_lever(|game, _| {
         // Above the ray. Stone: a ghost of the server's own air would be no ghost.
         draw_marked(game, [9, 68, 8], state(game, "minecraft:stone"));
-        game.tick_hit.set(Some(None));
+        game.crosshair
+            .block
+            .set(crate::game::client_targeting::Pick::Fixed(None));
         assert!(game.pick_without_ghosts().is_none(), "the tick's pick");
         hide(game);
-        game.tick_hit.set(Some(None));
+        game.crosshair
+            .block
+            .set(crate::game::client_targeting::Pick::Fixed(None));
         let own = game.pick_without_ghosts().map(|hit| hit.pos);
         assert_eq!(own, Some(COVER), "traced past the ghost on the ray");
     });

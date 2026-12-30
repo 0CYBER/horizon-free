@@ -264,7 +264,7 @@ fn canceled_attack_target_and_dropped_attack_packet_do_not_predict_criticals() {
             let _peer = connect_attacker(game, true);
             cow(game);
             charge_sword(game);
-            game.clicks.miss_time = 0;
+            game.hand_input.clicks.miss_time = 0;
             game.remote_start_attack();
             assert_eq!(*log.lock().unwrap(), [Canceled]);
             // Dropping a packet still leaves ordinary local prediction intact.

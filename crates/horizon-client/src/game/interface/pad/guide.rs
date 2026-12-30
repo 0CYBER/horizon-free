@@ -779,9 +779,9 @@ mod target_tests {
                     game.mobs.push(cow);
                 }
                 for (cooling, both_hands) in [(false, false), (true, false), (true, true)] {
-                    game.tick_mob = None;
+                    game.crosshair.mob = crate::game::client_targeting::Pick::Live;
                     game.forced_hit = None;
-                    game.tick_hit.set(None);
+                    game.crosshair.invalidate_block();
                     game.inventory[game.selected] = wheat();
                     game.offhand = if both_hands { wheat() } else { None };
                     game.cooldowns = Default::default();
@@ -839,9 +839,9 @@ mod target_tests {
                 (true, true, None, true),
                 (true, true, Some("minecraft:wheat"), false),
             ] {
-                game.tick_mob = None;
+                game.crosshair.mob = crate::game::client_targeting::Pick::Live;
                 game.forced_hit = None;
-                game.tick_hit.set(None);
+                game.crosshair.invalidate_block();
                 game.item_frames[0].item = filled.then(|| ItemStack::new("minecraft:stone", 1));
                 game.offhand = offhand.map(|item| ItemStack::new(item, 1));
                 game.cooldowns = Default::default();

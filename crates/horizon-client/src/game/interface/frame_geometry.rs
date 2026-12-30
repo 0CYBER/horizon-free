@@ -569,7 +569,7 @@ impl Game<'_> {
         main: Option<&ItemStack>,
         off: Option<&ItemStack>,
     ) -> bool {
-        let pending_use = self.use_clicks.count() > 0
+        let pending_use = self.hand_input.use_item.count() > 0
             || self
                 .remote
                 .as_ref()

@@ -1,5 +1,5 @@
 //! What a mod put under the crosshair (`client_crosshair`) in place of `Minecraft.hitResult`.
-use super::{Game, Hit, hand::with_entity_reach, remote_vehicles::PickKind};
+use super::{Game, Hit, client_targeting::Pick, remote_vehicles::PickKind};
 use mod_api::{BlockPos, CrosshairTarget, EntityRef};
 use std::ops::Range;
 
@@ -35,9 +35,7 @@ impl Game<'_> {
         self.crosshair_answer.set(Some(CrosshairAnswer::Through));
         // As far as the game itself looks for an entity in front of a block.
         let reach = (self.entity_interaction_range()).max(self.block_interaction_range());
-        let entity = with_entity_reach(&self.entity_reach_override, reach, || {
-            self.crosshair_target()
-        });
+        let entity = self.crosshair.with_reach(reach, || self.crosshair_target());
         self.crosshair_answer.set(None);
         let mut target = own;
         self.native_client_crosshair(block, entity, &mut target);
@@ -165,11 +163,12 @@ impl Game<'_> {
             return pick(self);
         }
         let answer = self.crosshair_answer.take();
-        let (hit, mob) = (self.tick_hit.take(), self.tick_mob.take());
+        let block = self.crosshair.block.replace(Pick::Live);
+        let mob = std::mem::replace(&mut self.crosshair.mob, Pick::Live);
         let picked = pick(self);
         self.crosshair_answer.set(answer);
-        self.tick_hit.set(hit);
-        self.tick_mob = mob;
+        self.crosshair.block.set(block);
+        self.crosshair.mob = mob;
         picked
     }
 

@@ -2606,7 +2606,7 @@ impl Game<'_> {
                     return Some(json!({ "error": e.to_string(), "pos": b.pos }));
                 }
                 // After a screen, the miss time clears on a tick with attack up.
-                if !self.left && self.clicks.miss_time == 0 {
+                if !self.left && self.hand_input.clicks.miss_time == 0 {
                     let _ = self.agent_mouse(MouseButton::Left, true);
                 }
                 return None;

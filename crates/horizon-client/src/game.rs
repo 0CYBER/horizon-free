@@ -1913,12 +1913,7 @@ struct Game<'a> {
     /// Whether the main and off hand's slots were set to a new stack that
     /// the hand doesn't show yet (`Game::hand_stack_replaced`).
     hands_replaced: [bool; 2],
-    /// `Minecraft`'s attack handling, attack clicks since the last tick and
-    /// the attack strength tickers the hand reads.
-    clicks: horizon_client::first_person::Clicks<Option<ItemStack>>,
-    attack_clicks: horizon_client::input_queue::ClickQueue,
-    /// Use clicks since the last tick; `handleKeybinds` consumes them after the attack clicks.
-    use_clicks: horizon_client::input_queue::ClickQueue,
+    hand_input: hand::HandInput,
     hand_strength: horizon_client::attack_strength::AttackStrength,
     settings: Settings,
     /// This player's touch layout (`horizon-touch.json`), loaded at client start.
@@ -2508,31 +2503,9 @@ struct Game<'a> {
     world_icon: Option<WorldIcon>,
     /// The block a guest is acting on (game/network/lan_actions/interaction.rs).
     forced_hit: Option<Hit>,
-    /// `Minecraft.hitResult` while the clicks of a tick act (game/network/remote/mod.rs
-    /// `remote_handle_input`): picked once, so a creative break does not
-    /// move the use that follows it past the broken block.
-    tick_hit: std::cell::Cell<Option<Option<Hit>>>,
-    /// The mob of that `hitResult`, picked with the item held at the pick
-    /// (`LocalPlayer.raycastHitResult`: a spear's `attack_range`), before the
-    /// tick's number keys change it.
-    tick_mob: Option<Option<(usize, f64, [f64; 3])>>,
-    /// The hotbar slot the tick's pick read, before its number keys selected another.
+    crosshair: client_targeting::Crosshair,
+    /// Hotbar slot at pick time, before number keys change it.
     tick_selected: usize,
-    /// Number keys queued by mods via `ClientHost::click_mapping`: FIFO, 64 per drain, 1,024 max.
-    hotbar_presses: horizon_client::input_queue::InputQueue<(u64, usize)>,
-    /// Physical keyboard/gamepad hotbar number keys (`keyHotbarSlots[i].consumeClick`):
-    /// `Minecraft.handleKeybinds` visits slots `0..9` in ascending order, at most once per slot
-    /// per tick.
-    physical_hotbar_presses: horizon_client::input_queue::HotbarQueue,
-    /// Shared arrival order for physical and mod clicks.
-    hotbar_seq: u64,
-    physical_hotbar_stamps: [std::collections::VecDeque<u64>; 9],
-    /// Set while a mod's `ClientHost::click_mapping` runs `key_pressed`: its number keys
-    /// queue into `hotbar_presses` instead of `physical_hotbar_presses`.
-    mod_hotbar_click: bool,
-    /// Temporary override during `pick_tick_targets`' extended entity occlusion ray.
-    entity_reach_override: std::cell::Cell<Option<f64>>,
-    client_targeting: std::cell::Cell<mod_api::ClientTargeting>,
     /// What a mod put under the crosshair (`client_crosshair`), until the next pick.
     crosshair_answer: std::cell::Cell<Option<crosshair_answer::CrosshairAnswer>>,
     /// The part of a right click a guest's packet asks for (game/network/lan_actions/interaction.rs).
@@ -3098,7 +3071,7 @@ impl Game<'_> {
         if let Some(hit) = self.crosshair_answer_hit() {
             return hit;
         }
-        if let Some(hit) = self.tick_hit.get() {
+        if let client_targeting::Pick::Fixed(hit) = self.crosshair.block.get() {
             return hit;
         }
         let (origin, dir) = self.aim()?;
@@ -6764,7 +6737,7 @@ impl Game<'_> {
     /// met its box at, measured from the mob's feet (`EntityHitResult
     /// .getLocation() - entity.position()`, the interact packet's location).
     fn mob_hit(&self) -> Option<(usize, f64, [f64; 3])> {
-        if let Some(hit) = self.tick_mob {
+        if let client_targeting::Pick::Fixed(hit) = self.crosshair.mob {
             // The tick's pick was cached before its clicks ran: a mob one of them discarded
             // (a fish in a bucket, whose entry the creature pass drops only at the tick's
             // end) is gone from the level at once, as `Entity.discard` leaves it in vanilla,
@@ -13283,9 +13256,7 @@ impl<'a> Game<'a> {
             sway: Default::default(),
             visible_hands: [(0, None), (0, None)],
             hands_replaced: [false; 2],
-            clicks: Default::default(),
-            attack_clicks: hand::ATTACK_CLICKS,
-            use_clicks: hand::USE_CLICKS,
+            hand_input: Default::default(),
             hand_strength: Default::default(),
             settings,
             // A missing or unreadable file gives the defaults; mod buttons are
@@ -13597,18 +13568,8 @@ impl<'a> Game<'a> {
             frame_drawn: true,
             world_icon: None,
             forced_hit: None,
-            tick_hit: Default::default(),
-            tick_mob: None,
+            crosshair: Default::default(),
             tick_selected: 0,
-            hotbar_presses: horizon_client::input_queue::InputQueue::new(hand::HOTBAR_PRESSES),
-            physical_hotbar_presses: horizon_client::input_queue::HotbarQueue::new(
-                hand::PHYSICAL_HOTBAR_PRESSES,
-            ),
-            hotbar_seq: 0,
-            physical_hotbar_stamps: std::array::from_fn(|_| Default::default()),
-            mod_hotbar_click: false,
-            entity_reach_override: std::cell::Cell::new(None),
-            client_targeting: Default::default(),
             crosshair_answer: Default::default(),
             guest_use: None,
             use_failed: false,

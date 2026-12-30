@@ -8,7 +8,7 @@ use horizon_client::{
     Result,
     attack_strength::HeldStack,
     first_person::{Hand, HandWorld, Hit, SwingAnimation, UseResult, swing_duration},
-    input_queue::{ClickQueue, QueueLimits},
+    input_queue::{ClickQueue, HOTBAR_SLOTS, HotbarQueue, InputQueue, QueueLimits},
     interaction_input::{Button, click_queue},
     items::ItemStack,
 };
@@ -36,18 +36,57 @@ impl Drop for DestroyProgressHookGuard {
     }
 }
 
-/// The local player's empty attack and use click queues, bounded as a server's client's are
-/// (`CLICK_QUEUES`).
-pub(super) const ATTACK_CLICKS: ClickQueue = click_queue(Button::Attack);
-pub(super) const USE_CLICKS: ClickQueue = click_queue(Button::Use);
-/// The bounds of `Game::hotbar_presses` (mod `ClientHost::click_mapping`): each drain takes 64
+/// Window-owned click state. Guest turns borrow a player's actions, never
+/// the local key queues or the progress of a physical mouse press.
+pub(super) struct HandInput {
+    pub(super) clicks: horizon_client::first_person::Clicks<Option<ItemStack>>,
+    pub(super) hotbar: HotbarInput,
+    pub(super) attack: ClickQueue,
+    pub(super) use_item: ClickQueue,
+}
+
+impl Default for HandInput {
+    fn default() -> Self {
+        Self {
+            clicks: Default::default(),
+            hotbar: Default::default(),
+            attack: click_queue(Button::Attack),
+            use_item: click_queue(Button::Use),
+        }
+    }
+}
+
+impl HandInput {
+    fn clear_buttons(&mut self) {
+        self.attack.clear();
+        self.use_item.clear();
+    }
+
+    fn release_all(&mut self) {
+        self.clicks.miss_time = 10000;
+        self.clear_buttons();
+        self.hotbar.clear();
+    }
+
+    /// A callback may queue more presses. Don't overwrite a queue whose
+    /// reported count the callback left alone.
+    fn replace_counts(&mut self, vanilla: mod_api::ClickInput, input: mod_api::ClickInput) {
+        if input.attack_clicks != vanilla.attack_clicks {
+            self.attack.set_count(input.attack_clicks);
+        }
+        if input.use_clicks != vanilla.use_clicks {
+            self.use_item.set_count(input.use_clicks);
+        }
+    }
+}
+/// The bounds of `HotbarInput::presses` (mod `ClientHost::click_mapping`): each drain takes 64
 /// number keys, FIFO, and 1024 wait at most.
 pub(super) const HOTBAR_PRESSES: QueueLimits = QueueLimits {
     name: "number keys",
     max_len: 1024,
     per_tick: 64,
 };
-/// The bounds of each slot in `Game::physical_hotbar_presses`: each tick consumes at most one
+/// The bounds of each slot in `HotbarInput::physical`: each tick consumes at most one
 /// click per key in ascending slot order (`0..9`), and each slot holds 1024 clicks at most.
 pub(super) const PHYSICAL_HOTBAR_PRESSES: QueueLimits = QueueLimits {
     name: "number keys",
@@ -55,6 +94,72 @@ pub(super) const PHYSICAL_HOTBAR_PRESSES: QueueLimits = QueueLimits {
     per_tick: 1,
 };
 use horizon_core::geometry::{Aabb, Vec3};
+
+pub(super) struct HotbarInput {
+    /// Number keys queued by mods via `ClientHost::click_mapping`: FIFO, 64 per drain, 1,024 max.
+    pub(super) presses: InputQueue<(u64, usize)>,
+    /// Physical keyboard/gamepad hotbar number keys (`keyHotbarSlots[i].consumeClick`):
+    /// `Minecraft.handleKeybinds` visits slots `0..9` in ascending order, at most once per slot
+    /// per tick.
+    pub(super) physical: HotbarQueue,
+    /// Shared arrival order for physical and mod clicks.
+    seq: u64,
+    stamps: [std::collections::VecDeque<u64>; HOTBAR_SLOTS],
+    /// Set while a mod's `ClientHost::click_mapping` runs `key_pressed`: its number keys
+    /// queue into `presses` instead of `physical`.
+    pub(super) mod_click: bool,
+}
+
+impl Default for HotbarInput {
+    fn default() -> Self {
+        Self {
+            presses: InputQueue::new(HOTBAR_PRESSES),
+            physical: HotbarQueue::new(PHYSICAL_HOTBAR_PRESSES),
+            seq: 0,
+            stamps: Default::default(),
+            mod_click: false,
+        }
+    }
+}
+
+impl HotbarInput {
+    pub(super) fn press(&mut self, slot: usize) {
+        if self.mod_click {
+            self.presses.push((self.seq, slot));
+        } else {
+            let before = self.physical.count(slot);
+            self.physical.push(slot);
+            if self.physical.count(slot) <= before {
+                return;
+            }
+            self.stamps[slot].push_back(self.seq);
+        }
+        self.seq += 1;
+    }
+
+    /// Keep physical arrival positions among FIFO mod presses, but assign the physical
+    /// slots in ascending order. Only the last selection is observable.
+    fn take_slot(&mut self) -> Option<usize> {
+        let mut last_slot = None;
+        let mut latest = None;
+        for slot in self.physical.take_tick() {
+            last_slot = Some(slot);
+            latest = latest.max(self.stamps[slot].pop_front());
+        }
+        match self.presses.take_tick().last().copied() {
+            Some((stamp, slot)) if Some(stamp) > latest => Some(slot),
+            _ => last_slot,
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.presses.clear();
+        self.physical.clear();
+        self.stamps
+            .iter_mut()
+            .for_each(std::collections::VecDeque::clear);
+    }
+}
 
 /// The point a `ServerboundInteractPacket` carries: `EntityHitResult.getLocation()
 /// - entity.position()`, measured from the entity's feet, as
@@ -209,9 +314,8 @@ impl Game<'_> {
 
     /// Live `Player.entityInteractionRange` (3.0 in survival, 5.0 in creative).
     pub(super) fn entity_interaction_range(&self) -> f64 {
-        self.entity_reach_override.get().unwrap_or_else(|| {
-            self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0)
-        })
+        self.crosshair
+            .reach_or(|| self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0))
     }
 
     /// Live `Player.blockInteractionRange` (4.5 in survival, 5.0 in creative).
@@ -309,19 +413,18 @@ impl Game<'_> {
     }
     /// Opening a screen stops breaking before the next game tick (which may pause).
     pub(super) fn stop_mining(&mut self) {
-        if self.clicks.destroying.active {
-            let pos = self.clicks.destroying.pos;
+        if self.hand_input.clicks.destroying.active {
+            let pos = self.hand_input.clicks.destroying.pos;
             let state = self.world.block(pos[0], pos[1], pos[2]);
             self.tutorial_destroy(state, -1.0);
         }
-        let mut destroying = std::mem::take(&mut self.clicks.destroying);
+        let mut destroying = std::mem::take(&mut self.hand_input.clicks.destroying);
         destroying.stop(&mut GameHands {
             game: self,
             error: None,
         });
-        self.clicks.destroying = destroying;
-        self.attack_clicks.clear();
-        self.use_clicks.clear();
+        self.hand_input.clicks.destroying = destroying;
+        self.hand_input.clear_buttons();
         self.request_remote_mining_stop();
         self.mining = None;
     }
@@ -442,12 +545,13 @@ impl Game<'_> {
     pub(in crate::game) fn cache_tick_targets(&mut self) {
         self.ask_crosshair();
         let hit = self.pick();
-        self.tick_hit.set(Some(hit));
-        self.tick_mob = None;
+        self.crosshair.begin_tick(hit);
         if hit.is_some() && self.entity_hides_block() {
-            self.tick_hit.set(Some(None));
+            self.crosshair
+                .block
+                .set(crate::game::client_targeting::Pick::Fixed(None));
         }
-        self.tick_mob = Some(self.tick_mob_pick());
+        self.crosshair.mob = super::client_targeting::Pick::Fixed(self.tick_mob_pick());
     }
     /// GameRenderer.pick: the entity ray runs to the block hit (out to the larger range), and
     /// filterHitResult turns an entity past the entity range into a miss. An entity between the
@@ -457,14 +561,16 @@ impl Game<'_> {
         let block_reach = self.block_interaction_range();
         let entity_reach = self.entity_interaction_range();
         block_reach > entity_reach
-            && with_entity_reach(&self.entity_reach_override, block_reach, || {
-                [true, false]
-                    .into_iter()
-                    .filter_map(|attacking| self.crosshair_entity(attacking))
-                    .map(|p| p.distance)
-                    .reduce(f64::min)
-            })
-            .is_some_and(|d| d > entity_reach)
+            && self
+                .crosshair
+                .with_reach(block_reach, || {
+                    [true, false]
+                        .into_iter()
+                        .filter_map(|attacking| self.crosshair_entity(attacking))
+                        .map(|p| p.distance)
+                        .reduce(f64::min)
+                })
+                .is_some_and(|d| d > entity_reach)
     }
     /// The mob the tick's clicks act on: within the held item's `attack_range`, else the
     /// entity reach. Read while no tick's mob is cached.
@@ -481,19 +587,7 @@ impl Game<'_> {
     /// Keep the arrival positions of physical presses among FIFO mod clicks, but
     /// assign physical slots in ascending order. Only the final selection is observable.
     pub(super) fn select_queued_hotbar(&mut self) {
-        let physical = self.physical_hotbar_presses.take_tick();
-        let mods = self.hotbar_presses.take_tick();
-        let physical_at = physical
-            .iter()
-            .filter_map(|&slot| self.physical_hotbar_stamps[slot].pop_front())
-            .max();
-        let next = if let Some(&(stamp, slot)) = mods.last()
-            && Some(stamp) > physical_at
-        {
-            Some(slot)
-        } else {
-            physical.last().copied()
-        };
+        let next = self.hand_input.hotbar.take_slot();
         if let Some(slot) = next
             && slot != self.selected
         {
@@ -503,9 +597,8 @@ impl Game<'_> {
     }
     /// The tick's clicks are done: later picks follow the crosshair again.
     pub(super) fn release_tick_targets(&mut self) {
-        self.tick_hit.set(None);
-        self.tick_mob = None;
-        self.physical_hotbar_presses.end_tick();
+        self.crosshair.release();
+        self.hand_input.hotbar.physical.end_tick();
     }
     /// `Minecraft.startAttack` on an entity: a main-hand item with an
     /// `attack_range` attacks only a hit inside it.
@@ -609,11 +702,11 @@ impl Game<'_> {
     pub(super) fn tick_local_hand(&mut self) -> Result<()> {
         if self.screen == Screen::Playing && self.title.is_none() && self.sleeping.is_none() {
             // Up to each queue's bound; the rest act on the next ticks.
-            let mut clicks = std::mem::take(&mut self.clicks);
+            let mut clicks = std::mem::take(&mut self.hand_input.clicks);
             // keyAttack.isDown(); playing implies the grabbed mouse here
             // (scripts under --control hold buttons without grabbing it).
             let mut down = self.left;
-            let ticks = self.clicks.destroying.ticks;
+            let ticks = self.hand_input.clicks.destroying.ticks;
             // Minecraft.hitResult is picked once per tick, before the number
             // keys: a creative break does not move the use that follows it
             // past the broken block.
@@ -626,8 +719,8 @@ impl Game<'_> {
                 miss_time: clicks.miss_time,
                 right_click_delay: clicks.right_click_delay,
                 use_delay: self.use_delay,
-                attack_clicks: self.attack_clicks.count(),
-                use_clicks: self.use_clicks.count(),
+                attack_clicks: self.hand_input.attack.count(),
+                use_clicks: self.hand_input.use_item.count(),
                 attack_down: down,
                 use_down: self.right,
             };
@@ -643,23 +736,18 @@ impl Game<'_> {
                 clicks.miss_time = miss_time;
                 self.use_delay = use_delay;
                 clicks.right_click_delay = right_click_delay;
-                if input.attack_clicks != vanilla.attack_clicks {
-                    self.attack_clicks.set_count(input.attack_clicks);
-                }
-                if input.use_clicks != vanilla.use_clicks {
-                    self.use_clicks.set_count(input.use_clicks);
-                }
+                self.hand_input.replace_counts(vanilla, input);
                 down = input.attack_down;
             }
-            let attack_clicks = self.attack_clicks.take_tick();
-            let use_clicks = self.use_clicks.take_tick();
+            let attack_clicks = self.hand_input.attack.take_tick();
+            let use_clicks = self.hand_input.use_item.take_tick();
             let mut world = GameHands {
                 game: self,
                 error: None,
             };
             clicks.tick(&mut world, attack_clicks, 0, down, false);
             let error = world.error.take();
-            self.clicks = clicks;
+            self.hand_input.clicks = clicks;
             if let Some(e) = error {
                 self.release_tick_targets();
                 return Err(e);
@@ -684,7 +772,7 @@ impl Game<'_> {
             used?;
             // A tick of breaking: the hit sound every fourth tick and the
             // cracking particles.
-            let d = &self.clicks.destroying;
+            let d = &self.hand_input.clicks.destroying;
             if d.active && d.ticks > ticks {
                 let (pos, first) = (d.pos, (d.ticks as u32 - 1).is_multiple_of(4));
                 let state = self.world.block(pos[0], pos[1], pos[2]);
@@ -699,16 +787,9 @@ impl Game<'_> {
         } else {
             // Minecraft.tick: a screen keeps the attack from starting, and
             // opening it released the keys (`KeyMapping.releaseAll`).
-            self.clicks.miss_time = 10000;
-            self.attack_clicks.clear();
-            self.use_clicks.clear();
-            self.hotbar_presses.clear();
-            self.physical_hotbar_presses.clear();
-            self.physical_hotbar_stamps
-                .iter_mut()
-                .for_each(std::collections::VecDeque::clear);
+            self.hand_input.release_all();
         }
-        let d = &self.clicks.destroying;
+        let d = &self.hand_input.clicks.destroying;
         self.mining = d.active.then_some(Mining {
             pos: d.pos,
             progress: d.progress,
@@ -1010,7 +1091,7 @@ impl Game<'_> {
     /// swung and spent (or, with infinite materials, kept) the item, or that
     /// started using it.
     pub(super) fn use_with_hand(&mut self) -> Result<()> {
-        if self.clicks.destroying.active || self.hands_busy() {
+        if self.hand_input.clicks.destroying.active || self.hands_busy() {
             return Ok(());
         }
         let before = [self.stack_in(self.selected).cloned(), self.offhand.clone()];
@@ -1694,17 +1775,17 @@ mod tests {
 
     #[test]
     fn nested_entity_picks_restore_reach_after_return_and_unwind() {
-        let slot = Cell::new(None);
-        with_entity_reach(&slot, 4.5, || {
-            with_entity_reach(&slot, 6.0, || assert_eq!(slot.get(), Some(6.0)));
-            assert_eq!(slot.get(), Some(4.5));
+        let crosshair = crate::game::client_targeting::Crosshair::default();
+        crosshair.with_reach(4.5, || {
+            crosshair.with_reach(6.0, || assert_eq!(crosshair.reach_or(|| 3.0), 6.0));
+            assert_eq!(crosshair.reach_or(|| 3.0), 4.5);
             let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                with_entity_reach(&slot, 5.0, || panic!("interrupted pick"));
+                crosshair.with_reach(5.0, || panic!("interrupted pick"));
             }));
             assert!(interrupted.is_err());
-            assert_eq!(slot.get(), Some(4.5));
+            assert_eq!(crosshair.reach_or(|| 3.0), 4.5);
         });
-        assert_eq!(slot.get(), None);
+        assert_eq!(crosshair.reach_or(|| 3.0), 3.0);
     }
 
     #[test]

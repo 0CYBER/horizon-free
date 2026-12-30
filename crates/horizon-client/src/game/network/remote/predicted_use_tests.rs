@@ -57,8 +57,8 @@ fn matrix(mods: mod_api::Mods) {
                         game.offhand = Some(ItemStack::new("minecraft:torch", 2));
                         game.world.set(0, 65, 0, air).unwrap();
                         game.forced_hit = (path == 1).then(hit);
-                        game.tick_hit.set(None);
-                        game.tick_mob = None;
+                        game.crosshair.invalidate_block();
+                        game.crosshair.mob = crate::game::client_targeting::Pick::Live;
                         game.mobs.clear();
                         game.keys.clear();
                         game.yaw = 0.0;

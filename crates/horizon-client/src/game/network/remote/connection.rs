@@ -326,7 +326,7 @@ impl Game<'_> {
         self.carried = None;
         self.using = None;
         self.end_mod_use();
-        self.clicks.miss_time = 0;
+        self.hand_input.clicks.miss_time = 0;
         // A new LocalPlayer has no effects: the server sends what it has
         // (ClientboundUpdateMobEffectPacket on placement).
         self.potions = Default::default();

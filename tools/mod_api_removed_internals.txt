@@ -10,6 +10,21 @@ horizon_client::game::text_displays::angle  kind=fn  #31633
 # Runtime layout combinations are now owned snapshots, not permanently leaked tables.
 horizon_client::game::runtime_levels::Leaked::tables  kind=field  #30298
 horizon_client::game::runtime_levels::leaked_table  kind=fn  #30298
+# The local hand queues and tick picks now live in HandInput and Crosshair.
+horizon_client::game::Game<'_>::attack_clicks  kind=field  #28905
+horizon_client::game::Game<'_>::clicks  kind=field  #28905
+horizon_client::game::Game<'_>::client_targeting  kind=field  #28905
+horizon_client::game::Game<'_>::entity_reach_override  kind=field  #28905
+horizon_client::game::Game<'_>::tick_hit  kind=field  #28905
+horizon_client::game::Game<'_>::tick_mob  kind=field  #28905
+horizon_client::game::Game<'_>::use_clicks  kind=field  #28905
+horizon_client::game::hand::ATTACK_CLICKS  kind=const  #28905
+horizon_client::game::hand::USE_CLICKS  kind=const  #28905
+horizon_client::game::Game<'_>::physical_hotbar_stamps  kind=field  #28905
+horizon_client::game::Game<'_>::physical_hotbar_presses  kind=field  #28905
+horizon_client::game::Game<'_>::hotbar_seq  kind=field  #28905
+horizon_client::game::Game<'_>::hotbar_presses  kind=field  #28905
+horizon_client::game::Game<'_>::mod_hotbar_click  kind=field  #28905
 # Moved to horizon_hooks::pack_browser::Hit; re-exported at horizon_client_render::pack_browser::Hit (#27811).
 horizon_client_render::pack_browser::Hit  kind=struct  #27811
 # Every text field reads Ctrl+A by the layout's letter now, so chat needs no path of its own.

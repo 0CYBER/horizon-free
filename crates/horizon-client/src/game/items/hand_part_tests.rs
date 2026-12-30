@@ -268,12 +268,16 @@ fn remote_mining_component_update_restarts_unless_the_part_refuses() {
                         .default_state("minecraft:stone")
                         .unwrap();
                     game.world.set(0, 64, 0, stone).unwrap();
-                    game.tick_hit.set(Some(Some(crate::game::Hit {
-                        pos: [0, 64, 0],
-                        face: [0, 1, 0],
-                        point: [0.5, 65.0, 0.5],
-                        inside: false,
-                    })));
+                    game.crosshair
+                        .block
+                        .set(crate::game::client_targeting::Pick::Fixed(Some(
+                            crate::game::Hit {
+                                pos: [0, 64, 0],
+                                face: [0, 1, 0],
+                                point: [0.5, 65.0, 0.5],
+                                inside: false,
+                            },
+                        )));
                     for _ in 0..4 {
                         game.remote_continue_attack(true);
                     }

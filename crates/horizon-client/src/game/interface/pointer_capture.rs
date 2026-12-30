@@ -254,7 +254,7 @@ impl Game<'_> {
                 self.lan_acting.is_some(),
             )
         {
-            self.clicks.miss_time = 10000;
+            self.hand_input.clicks.miss_time = 10000;
         }
         // The container screen's press state belongs to the screen: a screen
         // that takes the pointer over starts with its own state, as

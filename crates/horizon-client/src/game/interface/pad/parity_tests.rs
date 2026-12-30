@@ -347,12 +347,12 @@ fn pad_number_actions_select_the_hotbar_as_their_keys_do() {
         // Second drain in the same tick must not consume the repeated Digit2 press.
         game.select_queued_hotbar();
         assert_eq!(game.selected, 6);
-        assert_eq!(game.physical_hotbar_presses.count(1), 1);
+        assert_eq!(game.hand_input.hotbar.physical.count(1), 1);
         game.release_tick_targets();
         // Next tick consumes the retained repeat of Digit2.
         game.select_queued_hotbar();
         assert_eq!(game.selected, 1);
-        assert!(game.physical_hotbar_presses.is_empty());
+        assert!(game.hand_input.hotbar.physical.is_empty());
         game.release_tick_targets();
 
         // Arrival order across sources: a mod click queued first does not override a physical
@@ -695,8 +695,8 @@ fn overlapping_trigger_and_mouse_attack_once_until_both_release() {
                             trigger(game, 1.0);
                             mouse(game, ElementState::Pressed);
                         }
-                        assert_eq!(game.attack_clicks.take_tick(), u32::from(slot == 0));
-                        assert_eq!(game.use_clicks.take_tick(), u32::from(slot == 1));
+                        assert_eq!(game.hand_input.attack.take_tick(), u32::from(slot == 0));
+                        assert_eq!(game.hand_input.use_item.take_tick(), u32::from(slot == 1));
                         clicks[slot] += 1;
                         assert_eq!(game.native_clicks(), (clicks[0], clicks[1]));
                         assert_eq!(held(game), expected);

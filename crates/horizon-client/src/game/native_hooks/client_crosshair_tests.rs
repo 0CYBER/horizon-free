@@ -66,7 +66,7 @@ fn aimed(game: &Game<'_>) -> (Option<[i32; 3]>, Option<u32>) {
 
 /// The blocks an attack click starts to dig, as the server reads its packets.
 fn attacked(game: &mut Game<'_>, reader: &mut ConnReader) -> Vec<[i32; 3]> {
-    game.clicks.miss_time = 0;
+    game.hand_input.clicks.miss_time = 0;
     game.remote_start_attack();
     let wait = std::time::Duration::from_millis(200);
     reader.set_read_timeout(Some(wait)).unwrap();

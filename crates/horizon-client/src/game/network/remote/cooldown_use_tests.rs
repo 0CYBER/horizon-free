@@ -79,9 +79,9 @@ fn a_click_with_an_item_on_cooldown_goes_on_to_the_off_hand() {
                 game.mobs.push(cow);
             }
             for cooling in [true, false] {
-                game.tick_mob = None;
+                game.crosshair.mob = crate::game::client_targeting::Pick::Live;
                 game.forced_hit = None;
-                game.tick_hit.set(None);
+                game.crosshair.invalidate_block();
                 game.inventory[game.selected] = Some(ItemStack::new("minecraft:wheat", 2));
                 game.offhand = None;
                 cool(game, cooling);
@@ -123,9 +123,9 @@ fn a_click_that_the_sheep_takes_gives_the_off_hand_no_turn() {
             sheep.extra.sheared = sheared;
             game.mobs.clear();
             game.mobs.push(sheep);
-            game.tick_mob = None;
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
             game.forced_hit = None;
-            game.tick_hit.set(None);
+            game.crosshair.invalidate_block();
             game.inventory[game.selected] = Some(ItemStack::new(&format!("minecraft:{main}"), 1));
             game.offhand = Some(ItemStack::new(&format!("minecraft:{off}"), 1));
             let swings = game.swings_started;

@@ -57,7 +57,7 @@ impl Game<'_> {
         });
     }
     fn remote_start_attack_inner(&mut self) -> bool {
-        if self.clicks.miss_time > 0 || self.hands_busy() {
+        if self.hand_input.clicks.miss_time > 0 || self.hands_busy() {
             return false;
         }
         if self.spectator() {
@@ -98,7 +98,11 @@ impl Game<'_> {
         // rotation the tick's own position packet carried, as for vanilla.
         if let Some(kinetic) = spear {
             // The jab goes along the view, wherever a mod aimed the crosshair.
-            let answered = self.crosshair_answer.get().is_some() && self.tick_mob.is_some();
+            let answered = self.crosshair_answer.get().is_some()
+                && matches!(
+                    self.crosshair.mob,
+                    crate::game::client_targeting::Pick::Fixed(_)
+                );
             let hit = self.without_crosshair_answer(|game| {
                 let mob = if answered {
                     game.tick_mob_pick()
@@ -162,7 +166,7 @@ impl Game<'_> {
                 self.native_left_click_empty();
             }
             if !self.creative {
-                self.clicks.miss_time = 10;
+                self.hand_input.clicks.miss_time = 10;
             }
             self.reset_attack_strength();
         }
@@ -174,10 +178,10 @@ impl Game<'_> {
     }
     fn remote_continue_attack_inner(&mut self, down: bool) {
         if !down {
-            self.clicks.miss_time = 0;
+            self.hand_input.clicks.miss_time = 0;
         }
         // A piercing weapon neither breaks blocks nor swings on its own.
-        if self.clicks.miss_time > 0
+        if self.hand_input.clicks.miss_time > 0
             || self.using.is_some()
             || self
                 .held()

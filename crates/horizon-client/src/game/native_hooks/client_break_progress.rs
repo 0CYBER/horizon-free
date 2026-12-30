@@ -189,12 +189,14 @@ mod tests {
                 .default_state("minecraft:dirt")
                 .unwrap();
             game.world.set(pos[0], pos[1], pos[2], dirt).unwrap();
-            game.tick_hit.set(Some(Some(Hit {
-                pos,
-                face: [0, 1, 0],
-                point: [0.5, 65.0, 0.5],
-                inside: false,
-            })));
+            game.crosshair
+                .block
+                .set(crate::game::client_targeting::Pick::Fixed(Some(Hit {
+                    pos,
+                    face: [0, 1, 0],
+                    point: [0.5, 65.0, 0.5],
+                    inside: false,
+                })));
 
             // Start digging dirt bare-handed (per-tick progress = 1/15 = 0.0666...):
             // start -> -1, tick 1 -> 0 (0.066), tick 2 -> 1 (0.133), then stop -> -1.

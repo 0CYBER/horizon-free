@@ -163,6 +163,8 @@ impl EventLoopCtl for Loop {}
 #[derive(Default)]
 struct Clicks { miss_time: i32 }
 #[derive(Default)]
+struct HandInput { clicks: Clicks }
+#[derive(Default)]
 struct Mouse { ignore_first: bool }
 impl Mouse { fn set_ignore_first_move(&mut self) { self.ignore_first = true; } }
 struct Remote;
@@ -188,7 +190,7 @@ struct Game {
     unclaimed_window: bool, scripted: bool, focus_after_run: Option<bool>, applied_focus: Vec<bool>,
     unclaimed_modifiers: Option<u8>, applied_modifiers: Vec<u8>, native_screen_pointer: ModScreenPointer,
     mouse_grab_hook_active: bool, grab_vetoed: bool, player: Option<()>, over_playing: bool, remote_loading: bool,
-    clicks: Clicks,
+    hand_input: HandInput,
 }
 impl Default for Game {
     fn default() -> Self {
@@ -203,7 +205,7 @@ impl Default for Game {
             command_prompt: None, options: Options::default(), settings: Settings { allow_cursor_changes: true },
             unclaimed_window: false, scripted: false, focus_after_run: None, applied_focus: Vec::new(),
             unclaimed_modifiers: None, applied_modifiers: Vec::new(),
-            native_screen_pointer: ModScreenPointer::default(), clicks: Clicks::default(),
+            native_screen_pointer: ModScreenPointer::default(), hand_input: HandInput::default(),
             mouse_grab_hook_active: false, grab_vetoed: false, player: Some(()), over_playing: false, remote_loading: false }
     }
 }
@@ -690,7 +692,7 @@ fn main() {
         assert_eq!(game.window.as_ref().unwrap().grabs.get(), grabs);
         game.capture_loaded_world();
         assert!(!game.mouse_grabbed());
-        assert_eq!(game.clicks.miss_time, 0, "a vetoed grab leaves clicks alone");
+        assert_eq!(game.hand_input.clicks.miss_time, 0, "a vetoed grab leaves clicks alone");
         game.grab_vetoed = false;
         assert!(game.set_mouse_grabbed(true));
         assert!(game.mouse_grabbed());
@@ -723,24 +725,24 @@ fn main() {
     {
         let mut game = Game::default();
         game.capture(true);
-        assert_eq!(game.clicks.miss_time, 0, "plain capture sets no missTime");
+        assert_eq!(game.hand_input.clicks.miss_time, 0, "plain capture sets no missTime");
         game.capture(false);
         game.capture_loaded_world();
         assert!(game.captured);
-        assert_eq!(game.clicks.miss_time, 10000);
-        game.clicks.miss_time = 0;
+        assert_eq!(game.hand_input.clicks.miss_time, 10000);
+        game.hand_input.clicks.miss_time = 0;
         game.capture_loaded_world();
-        assert_eq!(game.clicks.miss_time, 0, "already grabbed: no new missTime");
+        assert_eq!(game.hand_input.clicks.miss_time, 0, "already grabbed: no new missTime");
         game.capture(false);
         game.window.as_ref().unwrap().focus.set(false);
         game.capture_loaded_world();
         assert!(!game.captured);
-        assert_eq!(game.clicks.miss_time, 0, "refused grab: no missTime");
+        assert_eq!(game.hand_input.clicks.miss_time, 0, "refused grab: no missTime");
         game.window.as_ref().unwrap().focus.set(true);
         game.window.as_ref().unwrap().fail.set(true);
         game.capture_loaded_world();
         assert!(!game.captured);
-        assert_eq!(game.clicks.miss_time, 10000, "failed native grab still sets missTime, as vanilla");
+        assert_eq!(game.hand_input.clicks.miss_time, 10000, "failed native grab still sets missTime, as vanilla");
     }
     // The real native cursor application selects the transparent cursor while captured,
     // restores the screen cursor on release, and leaves controller-owned visibility alone

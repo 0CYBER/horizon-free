@@ -162,12 +162,14 @@ fn menus(game: &mut Game<'_>, peer: &mut ConnReader) -> serde_json::Value {
 fn aim(game: &mut Game<'_>, x: i32, item: &str) {
     let state = game.pack.assets.registry.default_state(item).unwrap();
     game.world.set(x, 64, 1, state).unwrap();
-    game.tick_hit.set(Some(Some(Hit {
-        pos: [x, 64, 1],
-        face: [0, 1, 0],
-        point: [f64::from(x) + 0.5, 65.0, 1.5],
-        inside: false,
-    })));
+    game.crosshair
+        .block
+        .set(crate::game::client_targeting::Pick::Fixed(Some(Hit {
+            pos: [x, 64, 1],
+            face: [0, 1, 0],
+            point: [f64::from(x) + 0.5, 65.0, 1.5],
+            inside: false,
+        })));
 }
 
 fn actions(game: &Game<'_>, peer: &mut ConnReader) -> Vec<(i32, i32)> {

@@ -100,12 +100,14 @@ fn a_block_egg_spawns_on_the_block_surface() {
         Some(Tag::compound([("audit", Tag::Int(9))])),
     );
     *game.held_mut() = Some(stack.clone());
-    game.tick_hit.set(Some(Some(Hit {
-        pos: [4, 100, 4],
-        face: [0, 1, 0],
-        point: [4.5, 100.5, 4.5],
-        inside: false,
-    })));
+    game.crosshair
+        .block
+        .set(crate::game::client_targeting::Pick::Fixed(Some(Hit {
+            pos: [4, 100, 4],
+            face: [0, 1, 0],
+            point: [4.5, 100.5, 4.5],
+            inside: false,
+        })));
     assert!(game.use_spawn_egg(&stack).unwrap());
     let pig = game
         .mobs
@@ -122,12 +124,14 @@ fn a_block_egg_spawns_on_the_block_surface() {
     // box, so it lands on the slab's surface as well.
     let dragon = ItemStack::new("minecraft:ender_dragon_spawn_egg", 1);
     *game.held_mut() = Some(dragon.clone());
-    game.tick_hit.set(Some(Some(Hit {
-        pos: [4, 100, 4],
-        face: [0, 1, 0],
-        point: [4.5, 100.5, 4.5],
-        inside: false,
-    })));
+    game.crosshair
+        .block
+        .set(crate::game::client_targeting::Pick::Fixed(Some(Hit {
+            pos: [4, 100, 4],
+            face: [0, 1, 0],
+            point: [4.5, 100.5, 4.5],
+            inside: false,
+        })));
     assert!(game.use_spawn_egg(&dragon).unwrap());
     assert_eq!(game.dragon.as_ref().unwrap().position.y, 100.5);
 }

@@ -204,7 +204,7 @@ fn a_left_click_swings_the_way_the_server_gave_the_item() {
         game.player = Some(PlayerMotion::new(game.motion, at).unwrap());
         let mut swings = |item: &str, added: &[(i32, &[u8])], removed: &[i32]| {
             hold(game, item, added, removed);
-            game.clicks.miss_time = 0;
+            game.hand_input.clicks.miss_time = 0;
             game.hand_strength.ticker = 100;
             swing(game, |game| {
                 game.remote_start_attack();

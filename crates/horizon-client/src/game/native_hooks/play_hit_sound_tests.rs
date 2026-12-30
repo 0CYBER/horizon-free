@@ -107,10 +107,10 @@ fn play_hit_sound_helper_and_eight_mining_ticks() {
                 }
                 for state in [stone, glass] {
                     game.world.set(5, 63, 4, state).unwrap();
-                    game.clicks = Default::default();
-                    game.clicks.destroying.active = true;
-                    game.clicks.destroying.item = game.main_hand_key();
-                    game.clicks.destroying.pos = [5, 63, 4];
+                    game.hand_input.clicks = Default::default();
+                    game.hand_input.clicks.destroying.active = true;
+                    game.hand_input.clicks.destroying.item = game.main_hand_key();
+                    game.hand_input.clicks.destroying.pos = [5, 63, 4];
                     game.audio.capture = Some(Vec::new());
                     hits.lock().unwrap().clear();
                     let mut played = Vec::new();
