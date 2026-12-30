@@ -9,7 +9,7 @@ use horizon_client::{
     save::uuid_text,
 };
 use horizon_core::geometry::Vec3;
-use mod_api::{BlockPos, CrosshairTarget, EntityRef};
+use mod_api::{CrosshairTarget, EntityRef};
 use std::cell::OnceCell;
 
 /// `Entity.canBePickedFromInside`, with `SulfurCube`'s override: a sulfur
@@ -104,7 +104,7 @@ struct CrosshairEntityHit {
 }
 
 fn nearest_entity(
-    hits: [Option<CrosshairEntityHit>; 4],
+    hits: [Option<CrosshairEntityHit>; 5],
     block_distance: Option<f64>,
 ) -> Option<CrosshairEntityHit> {
     hits.into_iter().flatten().fold(None, |best, hit| {
@@ -244,9 +244,13 @@ impl Game<'_> {
 
     /// [`Self::same_camera_vehicle_chain`] for a pick over many candidates: the camera's root and
     /// the parent links are read once, at the first candidate, not searched for again for each.
+    /// Also true for what a mod aimed the crosshair past ([`Self::crosshair_skips`]).
     pub(super) fn camera_chain(&self) -> impl Fn(u32) -> bool + '_ {
         let chain = OnceCell::new();
         move |id| {
+            if self.crosshair_skips(id) {
+                return true;
+            }
             let (root, parents) = chain.get_or_init(|| {
                 let root = self.camera_root_vehicle();
                 let parents = self.vehicle_parents(root);
@@ -386,6 +390,8 @@ impl Game<'_> {
                 pickable: false,
                 suggest_uuid: false,
             }),
+            self.remote_knot_hit()
+                .map(|(id, distance, _)| hit(id as u32, distance, true)),
         ];
         if hits.iter().all(Option::is_none) {
             return None;
@@ -398,7 +404,6 @@ impl Game<'_> {
     /// or on a miss. Entity hits carry this client level's epoch. Unlike
     /// view_hit, this never traces distant terrain.
     pub(super) fn crosshair_target(&self) -> Option<CrosshairTarget> {
-        use crate::game::api_values::TryIntoApi;
         if !self.native_window() || self.title.is_some() {
             return None;
         }
@@ -416,15 +421,7 @@ impl Game<'_> {
             });
         }
         let hit = self.pick()?;
-        Some(CrosshairTarget::Block {
-            pos: BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]),
-            state: self
-                .world
-                .block(hit.pos[0], hit.pos[1], hit.pos[2])
-                .try_into_api()
-                .ok()?,
-            hit: hit.native(),
-        })
+        self.crosshair_block(&hit)
     }
 
     /// The entity the crosshair hits before any block, as `Entity.getId`; an
@@ -596,23 +593,29 @@ mod tests {
             pickable: false,
             suggest_uuid: false,
         };
-        assert_eq!(nearest_entity([None; 4], None), None);
+        assert_eq!(nearest_entity([None; 5], None), None);
         assert_eq!(
-            nearest_entity([Some(object), None, None, None], None),
+            nearest_entity([Some(object), None, None, None, None], None),
             Some(object)
         );
         for block_distance in [1.0, 2.0] {
             assert_eq!(
-                nearest_entity([Some(object), None, None, None], Some(block_distance)),
+                nearest_entity([Some(object), None, None, None, None], Some(block_distance)),
                 None
             );
         }
         assert_eq!(
-            nearest_entity([Some(object), None, Some(projectile), None], Some(3.0)),
+            nearest_entity(
+                [Some(object), None, Some(projectile), None, None],
+                Some(3.0)
+            ),
             Some(projectile)
         );
         assert_eq!(
-            nearest_entity([Some(object), None, Some(projectile), Some(dragon)], None),
+            nearest_entity(
+                [Some(object), None, Some(projectile), Some(dragon), None],
+                None
+            ),
             Some(dragon)
         );
         assert_eq!(
@@ -624,7 +627,8 @@ mod tests {
                         ..projectile
                     }),
                     None,
-                    None
+                    None,
+                    None,
                 ],
                 None
             ),

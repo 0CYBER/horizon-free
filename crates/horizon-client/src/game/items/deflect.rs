@@ -181,11 +181,12 @@ impl Game<'_> {
     pub(super) fn redirectable_hit(&self) -> Option<(usize, f64)> {
         let (eye, dir) = self.aim()?;
         let reach: f64 = self.entity_interaction_range();
+        let in_chain = self.camera_chain();
         self.creatures
             .projectiles
             .iter()
             .enumerate()
-            .filter(|(_, p)| self.attackable_projectile(p) && !self.same_camera_vehicle_chain(p.id))
+            .filter(|(_, p)| self.attackable_projectile(p) && !in_chain(p.id))
             .filter_map(|(i, p)| {
                 let radius = pick_radius(p);
                 let bounds = self

@@ -544,7 +544,7 @@ impl Game<'_> {
 
     /// `Entity.pick(20, 0, false)` from the camera: the block outline hit.
     fn debug_block_hit(&self) -> Option<[i32; 3]> {
-        let (origin, dir) = self.aim()?;
+        let (origin, dir) = self.view_aim()?;
         Some(self.clip_ray(origin, dir, LOOKING_AT_RANGE)?.pos)
     }
 
@@ -574,7 +574,7 @@ impl Game<'_> {
     /// `Entity.pick(20, 0, true)` (`ClipContext.Fluid.ANY`): the first fluid
     /// along the view, under its surface, before the block outline hit.
     fn debug_fluid_hit(&self) -> Option<[i32; 3]> {
-        let (origin, dir) = self.aim()?;
+        let (origin, dir) = self.view_aim()?;
         let block = self.clip_ray(origin, dir, LOOKING_AT_RANGE);
         let reach = block.map_or(LOOKING_AT_RANGE, |h| {
             (0..3)

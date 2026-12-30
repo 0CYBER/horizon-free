@@ -163,10 +163,11 @@ impl Game<'_> {
         } else {
             // EndCrystal and EnderDragonPart are pickable for a use too; their interact
             // passes (`Entity.interact`), so the item is used after it.
+            let in_chain = self.camera_chain();
             for c in self
                 .crystals
                 .iter()
-                .filter(|c| c.id != 0 && !self.same_camera_vehicle_chain(c.id))
+                .filter(|c| c.id != 0 && !in_chain(c.id))
             {
                 let p = c.position;
                 let bounds = self.client_crystal_bounds(c);
@@ -217,7 +218,7 @@ impl Game<'_> {
     /// distance and position. Its box is wider than the post inside it, so the crosshair meets it
     /// first and LeashFenceKnotEntity.interact takes the click. The fence block behind only ties
     /// the player's own mobs (LeadItem.useOn), it never takes one back.
-    fn remote_knot_hit(&self) -> Option<(i32, f64, [f64; 3])> {
+    pub(super) fn remote_knot_hit(&self) -> Option<(i32, f64, [f64; 3])> {
         let in_chain = self.camera_chain();
         let (eye, dir) = self.aim()?;
         self.remote_knots

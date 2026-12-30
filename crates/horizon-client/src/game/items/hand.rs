@@ -186,7 +186,11 @@ impl Drop for EntityReachRestore<'_> {
 }
 /// Temporarily widen entity picking for block occlusion, restoring nested picks on
 /// return and unwind.
-fn with_entity_reach<T>(slot: &Cell<Option<f64>>, reach: f64, pick: impl FnOnce() -> T) -> T {
+pub(super) fn with_entity_reach<T>(
+    slot: &Cell<Option<f64>>,
+    reach: f64,
+    pick: impl FnOnce() -> T,
+) -> T {
     let _restore = EntityReachRestore(slot, slot.replace(Some(reach)));
     pick()
 }
@@ -436,33 +440,37 @@ impl Game<'_> {
     }
     /// The block and mob the tick's clicks act on, with the selected item.
     pub(in crate::game) fn cache_tick_targets(&mut self) {
+        self.ask_crosshair();
         let hit = self.pick();
         self.tick_hit.set(Some(hit));
         self.tick_mob = None;
-        // GameRenderer.pick: the entity ray runs to the block hit (out to the larger range), and
-        // filterHitResult turns an entity past the entity range into a miss. An entity between
-        // the crosshair and a block in reach but out of reach itself hides that block: the
-        // click neither uses nor mines it.
+        if hit.is_some() && self.entity_hides_block() {
+            self.tick_hit.set(Some(None));
+        }
+        self.tick_mob = Some(self.tick_mob_pick());
+    }
+    /// GameRenderer.pick: the entity ray runs to the block hit (out to the larger range), and
+    /// filterHitResult turns an entity past the entity range into a miss. An entity between the
+    /// crosshair and a block in reach but out of reach itself hides that block: the click neither
+    /// uses nor mines it.
+    pub(super) fn entity_hides_block(&self) -> bool {
         let block_reach = self.block_interaction_range();
         let entity_reach = self.entity_interaction_range();
-        if hit.is_some() && block_reach > entity_reach {
-            let far = with_entity_reach(&self.entity_reach_override, block_reach, || {
+        block_reach > entity_reach
+            && with_entity_reach(&self.entity_reach_override, block_reach, || {
                 [true, false]
                     .into_iter()
                     .filter_map(|attacking| self.crosshair_entity(attacking))
                     .map(|p| p.distance)
                     .reduce(f64::min)
-            });
-            if far.is_some_and(|d| d > entity_reach) {
-                self.tick_hit.set(Some(None));
-            }
-        }
-        self.tick_mob = Some(self.tick_mob_pick());
+            })
+            .is_some_and(|d| d > entity_reach)
     }
     /// The mob the tick's clicks act on: within the held item's `attack_range`, else the
     /// entity reach. Read while no tick's mob is cached.
     pub(in crate::game) fn tick_mob_pick(&self) -> Option<(usize, f64, [f64; 3])> {
-        let mob = match self.active_attack_range() {
+        let range = self.active_attack_range();
+        let mob = match range.filter(|_| self.crosshair_answer.get().is_none()) {
             Some(range) => self.attack_range_pick(&range),
             None => None,
         };
@@ -509,7 +517,7 @@ impl Game<'_> {
     }
     /// `LocalPlayer.raycastHitResult`'s item (`getActiveItem`: the one in
     /// use, else the main hand's) `attack_range` component.
-    fn active_attack_range(&self) -> Option<serde_json::Value> {
+    pub(super) fn active_attack_range(&self) -> Option<serde_json::Value> {
         let active = self
             .using
             .and_then(|(slot, _)| self.inventory.get(slot).and_then(Option::as_ref))
@@ -522,7 +530,7 @@ impl Game<'_> {
     /// block within the block reach (`getHitEntitiesAlong`'s block result,
     /// kept by `filterHitResult`); `None` on a miss, where the plain pick
     /// decides.
-    fn attack_range_pick(
+    pub(super) fn attack_range_pick(
         &self,
         range: &serde_json::Value,
     ) -> Option<Option<(usize, f64, [f64; 3])>> {
@@ -1227,7 +1235,8 @@ impl Game<'_> {
             self.falling_block_hit(self.entity_interaction_range())
                 .map(|(_, d)| d),
         ]);
-        let spear = range.as_ref().and_then(|r| {
+        let ranged = (range.as_ref()).filter(|_| self.crosshair_answer.get().is_none());
+        let spear = ranged.and_then(|r| {
             let eye = self.eye_position()?;
             let look = super::view_vector(self.yaw, self.pitch);
             let reach = attack_reach(r, self.creative);

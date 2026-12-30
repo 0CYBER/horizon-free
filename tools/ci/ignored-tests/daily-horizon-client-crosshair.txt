@@ -1,0 +1,2 @@
+# What a mod puts under the crosshair is checked, then the clicks and the outline follow it.
+horizon-client game::native_hooks::client_crosshair_tests::clicks_and_outline_follow_a_checked_answer lib daily resources

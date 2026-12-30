@@ -1,0 +1,3 @@
+ids = ["hook:client_crosshair", "type:ClientCrosshairEvent"]
+why = "A client mod can change what the crosshair aims at (#31549): attacks, mining, item use, placing and the outline follow it. Until now a mod could only read the pick, or change who a melee click hits and what the middle click picks."
+migrate = "Additive hook with no effect when no mod listens."

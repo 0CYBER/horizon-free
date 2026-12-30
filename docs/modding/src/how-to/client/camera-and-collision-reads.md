@@ -193,7 +193,7 @@ occluding entities, and returns `None` on a miss or without a client world.
 It can be read with a screen open. `entity` is an `EntityRef` carrying the current
 client level's epoch and network entity ID, including dragon parts. It becomes stale
 when the client level is replaced or the client disconnects; a same-level respawn
-keeps its epoch. Unlike `view_hit` and `raycast`, this does not find blocks
+keeps its epoch. It follows what a mod answered to `client_crosshair`. Unlike `view_hit` and `raycast`, this does not find blocks
 in distant terrain or return a block behind a targeted entity.
 
 `ClientHost::crosshair_living()` is the vanilla attack-indicator target check: it is
@@ -362,7 +362,8 @@ vanilla targeting. Set `pick_liquids` to include source and flowing fluid shapes
 override must name a live entity in this client level; stale or self handles make the
 setter return `false` without changing the controls. The setter requires a logged-in
 client world. An override is rechecked for reach, held-item range and occlusion when
-used and disappears from reads after its level is replaced.
+used and disappears from reads after its level is replaced. While a mod's `client_crosshair`
+answer holds, the crosshair follows that answer and `entity` reads as `None`.
 
 Reach remains attribute-backed: use the server player's living handle and
 `set_attribute_base(host, "minecraft:block_interaction_range", value)` or

@@ -21,19 +21,20 @@ impl Game<'_> {
     }
 
     /// [`Self::pick`] as an item that traces its own ray (`Item.getPlayerPOVHitResult`, the
-    /// brush's view ray) reads it: the world's blocks, never a ghost's.
+    /// brush's view ray) reads it: the world's blocks, never a ghost's or what a mod aimed at.
     pub(super) fn pick_without_ghosts(&self) -> Option<Hit> {
-        if !self.world.has_targeted_ghosts() {
+        let answered = self.crosshair_answer.get().is_some();
+        if !answered && !self.world.has_targeted_ghosts() {
             return self.pick();
         }
         if self.forced_hit.is_some() {
             return self.pick();
         }
-        let (origin, dir) = self.aim()?;
+        let (origin, dir) = self.view_aim()?;
         let reach = self.block_interaction_range();
         let ray = reach.max(self.entity_interaction_range());
         // With no marked ghost on the ray the crosshair reads the world already.
-        if !self.ray_meets_targeted_ghost(origin, dir, ray) {
+        if !answered && !self.ray_meets_targeted_ghost(origin, dir, ray) {
             return self.pick();
         }
         self.clip_targeting_ray_over(origin, dir, ray, false)

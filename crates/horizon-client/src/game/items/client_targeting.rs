@@ -30,6 +30,9 @@ impl Game<'_> {
         if let Some(hit) = self.forced_hit {
             return Some(hit);
         }
+        if let Some(hit) = self.crosshair_answer_hit() {
+            return hit;
+        }
         let (origin, dir) = self.aim()?;
         self.clip_crosshair_ray(
             origin,
@@ -41,7 +44,8 @@ impl Game<'_> {
 
     pub(super) fn targeting(&self) -> ClientTargeting {
         let mut options = self.client_targeting.get();
-        options.entity = options.entity.filter(|e| self.entity(e.id()) == Some(*e));
+        options.entity = (options.entity)
+            .filter(|e| self.entity(e.id()) == Some(*e) && self.crosshair_answer.get().is_none());
         options
     }
     pub(super) fn set_targeting(&self, targeting: ClientTargeting) -> bool {
@@ -162,7 +166,10 @@ impl Game<'_> {
         if !self.held_range_allows(distance) {
             return None;
         }
-        if distance > 0.0 && !self.targeting().hit_through_walls {
+        if distance > 0.0
+            && !self.targeting().hit_through_walls
+            && !self.crosshair_answer_is(entity)
+        {
             let dir = std::array::from_fn(|i| (point[i] - eye[i]) / distance);
             if self.clip_crosshair_ray(eye, dir, distance).is_some() {
                 return None;

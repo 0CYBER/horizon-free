@@ -2529,6 +2529,8 @@ struct Game<'a> {
     /// Temporary override during `pick_tick_targets`' extended entity occlusion ray.
     entity_reach_override: std::cell::Cell<Option<f64>>,
     client_targeting: std::cell::Cell<mod_api::ClientTargeting>,
+    /// What a mod put under the crosshair (`client_crosshair`), until the next pick.
+    crosshair_answer: std::cell::Cell<Option<crosshair_answer::CrosshairAnswer>>,
     /// The part of a right click a guest's packet asks for (game/network/lan_actions/interaction.rs).
     guest_use: Option<GuestUse>,
     /// The last `use_hand` that ended the click did so with `FAIL`, which
@@ -2915,8 +2917,15 @@ impl Game<'_> {
     }
     /// Where targeting starts and points: the eyes along the view. Every
     /// crosshair target (blocks, fluids, entities, mod raycasts) is found
-    /// along this ray, so a tracked controller can stand in for it.
+    /// along this ray, so a tracked controller can stand in for it. It leads
+    /// to the entity a mod aimed the crosshair at (`client_crosshair`).
     fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
+        let (eye, dir) = self.view_aim()?;
+        Some((eye, self.crosshair_direction(eye).unwrap_or(dir)))
+    }
+    /// [`Self::aim`] along the view itself, whatever a mod aimed the crosshair at: the ray of
+    /// an item that traces its own (`Item.getPlayerPOVHitResult`).
+    fn view_aim(&self) -> Option<([f64; 3], [f64; 3])> {
         // Minecraft.pick: from the camera entity's eyes along its view
         // (LivingEntity.getViewYRot: the head's yaw).
         if let Some(e) = self.spectated_camera_snapshot() {
@@ -3081,6 +3090,9 @@ impl Game<'_> {
         // A guest of a hosted world acts on the block their client targeted.
         if let Some(hit) = self.forced_hit {
             return Some(hit);
+        }
+        if let Some(hit) = self.crosshair_answer_hit() {
+            return hit;
         }
         if let Some(hit) = self.tick_hit.get() {
             return hit;
@@ -6766,8 +6778,10 @@ impl Game<'_> {
         // passenger links once for the whole pick.
         let camera_root = self.camera_root_vehicle();
         let parents = self.vehicle_parents(camera_root);
+        // Only the mob a mod aimed the crosshair at, if it did.
+        let range = self.crosshair_mobs();
         pick_entity::pick_mob_within(
-            &self.mobs,
+            self.mobs.get(range.clone())?,
             eye,
             dir,
             reach,
@@ -6775,6 +6789,7 @@ impl Game<'_> {
             camera_root,
             &|id| parents.get(&id).copied(),
         )
+        .map(|(i, distance, at)| (range.start + i, distance, at))
     }
     /// `Player.isSweepAttack` with the player's speed as it is, then
     /// `native_sweep_attack`, on either side: whether the hit on `target` sweeps.
@@ -7308,7 +7323,7 @@ impl Game<'_> {
     /// Voxel traversal that also stops at fluid source blocks (bucket pick).
     fn pick_fluid(&self) -> Option<Hit> {
         use horizon_core::geometry::{Vec3, traverse_blocks};
-        let (origin, dir) = self.aim()?;
+        let (origin, dir) = self.view_aim()?;
         let reach = self.reach();
         let end: [f64; 3] = std::array::from_fn(|i| origin[i] + dir[i] * reach);
         let [start, end] = [origin, end].map(|p| Vec3::new(p[0], p[1], p[2]));
@@ -9878,6 +9893,7 @@ impl Game<'_> {
         // or not Horizon opens its menu for them. An open screen does not hide it:
         // vanilla checks the HUD and the game mode, not the screen.
         let adventure = self.mode == horizon_client::command::args::GameMode::Adventure;
+        self.ask_crosshair();
         let spectator_hit = if self.spectator() { self.pick() } else { None };
         let can_build = self.may_build()
             || adventure
@@ -13426,6 +13442,7 @@ impl<'a> Game<'a> {
             mod_hotbar_click: false,
             entity_reach_override: std::cell::Cell::new(None),
             client_targeting: Default::default(),
+            crosshair_answer: Default::default(),
             guest_use: None,
             use_failed: false,
             block_use_original: Vec::new(),

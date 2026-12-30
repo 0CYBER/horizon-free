@@ -97,10 +97,17 @@ impl Game<'_> {
         // again. No movement packet goes out here: the server uses the
         // rotation the tick's own position packet carried, as for vanilla.
         if let Some(kinetic) = spear {
-            if let Some((i, distance, _)) = self.mob_hit()
-                && self.before_block(distance)
-                && self.held_range_allows(distance)
-            {
+            // The jab goes along the view, wherever a mod aimed the crosshair.
+            let answered = self.crosshair_answer.get().is_some() && self.tick_mob.is_some();
+            let hit = self.without_crosshair_answer(|game| {
+                let mob = if answered {
+                    game.tick_mob_pick()
+                } else {
+                    game.mob_hit()
+                };
+                mob.filter(|(_, d, _)| game.before_block(*d) && game.held_range_allows(*d))
+            });
+            if let Some((i, distance, _)) = hit {
                 self.pvp_attacked(self.mobs[i].id as i32, distance);
             }
             // ServerboundPlayerActionPacket.Action.STAB.
