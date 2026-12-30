@@ -1,30 +1,63 @@
 //! Save visibility while authoritative rows are lent out.
 use super::*;
 
-// Mark the saved-entity reconstruction route. Individual NBT decoders use
-// the codec scope; mod callbacks and packet serializers run outside it.
+// A fresh summon also passes through the recursive entity loader. World
+// saves remain world saves when the optional provenance feature is off.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntitySource {
+    Fresh,
+    Saved,
+    SavedWithProvenance,
+}
+
 thread_local! {
-    static DISK_ENTITY_LOAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ENTITY_SOURCE: std::cell::Cell<EntitySource> = const { std::cell::Cell::new(EntitySource::Saved) };
 }
 
 pub(super) fn restore_disk_entities<R>(active: bool, restore: impl FnOnce() -> R) -> R {
-    if !active && !DISK_ENTITY_LOAD.get() {
+    let source = if active {
+        EntitySource::SavedWithProvenance
+    } else {
+        EntitySource::Saved
+    };
+    with_entity_source(source, restore)
+}
+
+fn restore_entities<R>(from_disk: bool, provenance: bool, restore: impl FnOnce() -> R) -> R {
+    if from_disk {
+        restore_disk_entities(provenance, restore)
+    } else {
+        with_entity_source(EntitySource::Fresh, restore)
+    }
+}
+
+fn with_entity_source<R>(source: EntitySource, restore: impl FnOnce() -> R) -> R {
+    if source == ENTITY_SOURCE.get() {
         return restore();
     }
-    struct Reset<'a>(&'a std::cell::Cell<bool>, bool);
+    struct Reset<'a>(&'a std::cell::Cell<EntitySource>, EntitySource);
     impl Drop for Reset<'_> {
         fn drop(&mut self) {
             self.0.set(self.1);
         }
     }
-    DISK_ENTITY_LOAD.with(|cell| {
-        let _reset = Reset(cell, cell.replace(active));
+    ENTITY_SOURCE.with(|cell| {
+        let _reset = Reset(cell, cell.replace(source));
         restore()
     })
 }
 
+pub(super) fn fresh_entity() -> bool {
+    ENTITY_SOURCE.get() == EntitySource::Fresh
+}
+
+// Only individual NBT decoders use the codec scope. Mod callbacks and
+// packet serializers run outside it.
 pub(super) fn decode_disk_entity<R>(decode: impl FnOnce() -> R) -> R {
-    horizon_client::lan::provenance::maybe_disk_codec(DISK_ENTITY_LOAD.get(), decode)
+    horizon_client::lan::provenance::maybe_disk_codec(
+        ENTITY_SOURCE.get() == EntitySource::SavedWithProvenance,
+        decode,
+    )
 }
 
 pub(super) struct VehicleRestore<'a> {
@@ -372,7 +405,7 @@ impl Game<'_> {
         } else if let Some(state) = transferred {
             self.load_listed_transferred(&kind, uuid, player_uuid, tag, state)
         } else {
-            restore_disk_entities(disk_provenance && from_disk, || {
+            restore_entities(from_disk, disk_provenance, || {
                 self.load_unlisted(key, &kind, uuid, tag)
                     .or_else(|tag| self.load_listed(&kind, uuid, player_uuid, tag))
             })
@@ -401,7 +434,7 @@ impl Game<'_> {
                 self.level_entity(*id as i32).is_some() || self.persist.off_level.contains_key(id)
             })
         {
-            restore_disk_entities(disk_provenance && from_disk, || {
+            restore_entities(from_disk, disk_provenance, || {
                 self.load_ordered_passengers(id, passengers, data)
             });
         }

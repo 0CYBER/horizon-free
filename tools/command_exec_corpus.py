@@ -737,6 +737,32 @@ def entities():
         cmd('/data get entity @e[tag=attr,limit=1] Health'),
         cmd('/attribute @e[tag=attr,limit=1] minecraft:attack_damage base get'),
         cmd('/kill @e[tag=attr]'),
+        # The generic attributes on the living entity are also the command's
+        # base, value and modifier store, before and after /data reloads it.
+        cmd('/summon minecraft:cow 4.5 210 8.5 {Tags:["attr"],NoAI:1b,NoGravity:1b,'
+            'attributes:[{id:"minecraft:scale",base:2.0d,modifiers:['
+            '{id:"test:wide",amount:0.5d,operation:"add_multiplied_base"}]}]}'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale base get'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale get'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale modifier value get test:wide 100'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale modifier add test:wide 1 add_value'),
+        # AttributeInstance.apply keeps modifiers omitted by the new list.
+        cmd('/data merge entity @e[tag=attr,limit=1] {attributes:[{id:"minecraft:scale",base:4.0d}]}'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale get'),
+        # A change of operation followed by a second reload keeps the
+        # resident instance, including its previous operation bucket.
+        cmd('/data merge entity @e[tag=attr,limit=1] {attributes:[{id:"minecraft:scale",base:4.0d,'
+            'modifiers:[{id:"test:wide",amount:0.25d,operation:"add_value"}]}]}'),
+        cmd('/data merge entity @e[tag=attr,limit=1] {Silent:1b}'),
+        # Rebuilding the map after editing a different attribute must
+        # preserve both operation buckets until the mob is saved to disk.
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:max_health base set 15'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale get 1000', expect_result=6375),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale modifier remove test:wide'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:max_health base reset'),
+        cmd('/data get entity @e[tag=attr,limit=1] attributes[{id:"minecraft:scale"}]'),
+        cmd('/attribute @e[tag=attr,limit=1] minecraft:scale get', expect_result=6),
+        cmd('/kill @e[tag=attr]'),
         # A summoned mob is not persistent: vanilla never calls
         # `Mob.setPersistenceRequired` for a mob it spawns (#2787).
         cmd('/summon minecraft:zombie 4.5 210 12.5'),
@@ -5432,6 +5458,93 @@ def mob_partial_block_suffocation():
 
 
 
+def mob_attribute_reload():
+    """An existing AttributeMap survives EntityDataAccessor.setData (#31733)."""
+    target = '@e[tag=reload_health,limit=1]'
+    name = 'minecraft:max_health'
+    read = f'/attribute {target} {name}'
+    edit = f'/data merge entity {target} '
+    return [
+        cmd('/summon cow 2.5 200 2.5 {NoAI:1b,NoGravity:1b,Tags:["reload_health"],'
+            'attributes:[{id:"minecraft:max_health",base:2.0d,modifiers:['
+            '{id:"test:wide",amount:0.5d,operation:"add_multiplied_base"}]}]}', expect_result=1),
+        cmd(f'{read} get 100', expect_result=300),
+        cmd(edit + '{attributes:[{id:"minecraft:max_health",base:4.0d}],Health:7.0f}', expect_result=1),
+        cmd(f'{read} base get 100', expect_result=400),
+        cmd(f'{read} modifier value get test:wide 100', expect_result=50),
+        cmd(f'/data get entity {target} Health 100', expect_result=600),
+        cmd(f'/data remove entity {target} attributes', expect_result=1),
+        cmd(f'{read} get 100', expect_result=600),
+        # The old operation still contributes to the value. Only the current
+        # modifier can be looked up or removed by id.
+        cmd(edit + '{attributes:[{id:"minecraft:max_health",base:4.0d,modifiers:['
+            '{id:"test:wide",amount:0.25d,operation:"add_value"}]}]}', expect_result=1),
+        cmd(f'{read} modifier value get test:wide 100', expect_result=25),
+        cmd(f'{read} get 1000', expect_result=6375),
+        cmd(f'{read} modifier remove test:wide', expect_result=1),
+        cmd(edit + '{Silent:1b}', expect_result=1),
+        cmd(f'{read} get 100', expect_result=600),
+        cmd(f'/data get entity {target} attributes[{{id:"{name}"}}]'),
+        cmd(f'/kill {target}', expect_result=1),
+    ]
+
+
+def mob_attribute_bounds():
+    """RangedAttribute clamps the computed value after applying modifiers."""
+    t = '@e[tag=bounds_probe,limit=1]'
+    read = f'/attribute {t} '
+    return [
+        cmd('/summon cow 2.5 200 2.5 {NoAI:1b,NoGravity:1b,Tags:["bounds_probe"],'
+            'attributes:[{id:"minecraft:max_health",base:0.4d},'
+            '{id:"minecraft:scale",base:21.0d}]}', expect_result=1),
+        cmd(read + 'max_health base get 1000', expect_result=400),
+        cmd(read + 'max_health get 1000', expect_result=1000),
+        cmd(read + 'scale base get', expect_result=21),
+        cmd(read + 'scale get', expect_result=16),
+        cmd(read + 'max_health modifier add test:bonus 1.0 add_value', expect_result=1),
+        cmd(read + 'max_health get 1000', expect_result=1400),
+        cmd(read + 'scale modifier add test:offset -10.0 add_value', expect_result=1),
+        cmd(f'/data merge entity {t} {{Silent:1b}}', expect_result=1),
+        cmd(read + 'scale get', expect_result=11),
+        cmd(read + 'max_health base get 1000', expect_result=400),
+        cmd(f'/data merge entity {t} ' + '{attributes:[{id:"minecraft:scale",base:19.0d}]}', expect_result=1),
+        cmd(read + 'scale get', expect_result=9),
+        cmd(f'/kill {t}', expect_result=1),
+    ]
+
+
+def mob_attribute_snapshots():
+    """A query sees the current instance, including after equipment and NBT edits."""
+    t = '@e[tag=snapshot_probe,limit=1]'
+    spawn = '/summon cow 2.5 200 2.5 {NoAI:1b,NoGravity:1b,Tags:["snapshot_probe"]'
+    return [
+        cmd(spawn + '}', expect_result=1),
+        cmd(f'/item replace entity {t} weapon.mainhand with stick[attribute_modifiers=['
+            '{type:"minecraft:scale",id:"test:item",amount:1.0d,operation:"add_value",slot:"mainhand"}]]'),
+        {'op': 'tick', 'n': 3},
+        cmd(f'/attribute {t} scale get', expect_result=2),
+        cmd(f'/item replace entity {t} weapon.mainhand with air'),
+        {'op': 'tick', 'n': 3},
+        cmd(f'/attribute {t} max_health base set 15'),
+        cmd(f'/attribute {t} scale get', expect_result=1),
+        cmd(f'/attribute {t} scale modifier add test:item 2 add_value', expect_result=1),
+        cmd(f'/attribute {t} scale get', expect_result=3),
+        cmd(f'/kill {t}', expect_result=1),
+        # These three ids collide. Rehashing before summing changes the result.
+        cmd(spawn + ',attributes:[{id:"minecraft:scale",base:1.0d,modifiers:['
+            '{id:"test:8",amount:1.0e16d,operation:"add_value"},'
+            '{id:"test:10",amount:-1.0e16d,operation:"add_value"},'
+            '{id:"test:31",amount:1.0d,operation:"add_value"}]},'
+            '{id:"minecraft:movement_speed",base:0.5d}]}', expect_result=1),
+        cmd(f'/attribute {t} scale get 1000', expect_result=2000),
+        cmd(f'/data merge entity {t} ' + '{attributes:[{id:"minecraft:scale",base:2.0d}]}'),
+        cmd(f'/attribute {t} scale get 1000', expect_result=4000),
+        cmd(f'/attribute {t} movement_speed base get 100', expect_result=50),
+        cmd(f'/data get entity {t} attributes[{{id:"minecraft:movement_speed"}}].base 100', expect_result=50),
+        cmd(f'/kill {t}', expect_result=1),
+    ]
+
+
 def mob_baby_attribute_reads():
     """Effective/transient command reads, with raw-base and permanent controls."""
     ops = setup('/fill 0 199 0 6 199 6 stone', '/scoreboard objectives add h227 dummy',
@@ -9708,6 +9821,9 @@ def groups():
         ('villager wake rotation', villager_wake_rotation()),
         ('villager gossip decay', villager_gossip_decay()),
         ('cube saved Age', cube_saved_age()),
+        ('mob attribute reload', mob_attribute_reload()),
+        ('mob attribute bounds', mob_attribute_bounds()),
+        ('mob attribute snapshots', mob_attribute_snapshots()),
         ('mob baby attribute reads', mob_baby_attribute_reads()),
         ('mob partial block suffocation', mob_partial_block_suffocation()),
         ('allay invalid Brain retention', allay_invalid_brain_retention()),

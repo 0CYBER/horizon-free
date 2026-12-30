@@ -2186,7 +2186,10 @@ fn home_block_pos(tag: Option<&Tag>) -> Option<[i32; 3]> {
     }
 }
 mod mob_load;
-pub use mob_load::{mob_from_nbt, mob_from_nbt_remote, mob_from_nbt_with_random};
+pub use mob_load::{
+    mob_from_nbt, mob_from_nbt_remote, mob_from_nbt_with_random, reload_mob_from_nbt,
+    spawned_mob_from_nbt,
+};
 
 fn mob_from_nbt_at(
     tag: &Tag,
@@ -2195,14 +2198,14 @@ fn mob_from_nbt_at(
     registry: Option<&BlockRegistry>,
     random: horizon_core::random::EntityRandom,
     position: Vec3,
-    authoritative: bool,
+    load: mob_load::Load<'_>,
 ) -> Option<Mob> {
     let kind = types.get(&self::kind(tag)?)?.clone();
     let [yaw, pitch] = loaded_rotation(tag);
-    let mut m = if authoritative {
-        Mob::with_random(id, kind, position, yaw, random)
-    } else {
+    let mut m = if matches!(load, mob_load::Load::Remote) {
         Mob::remote_with_random(id, kind, position, yaw, random)
+    } else {
+        Mob::with_random(id, kind, position, yaw, random)
     };
     // `Entity.load` runs after the constructor, so the saved yaw wins over
     // what a type's register does to it (a shulker's register zeroes it).
@@ -2214,6 +2217,9 @@ fn mob_from_nbt_at(
     read_mob_home(&mut m, tag);
     m.on_ground = flag(tag, "OnGround");
     m.fall_distance = float(tag.get("fall_distance")).unwrap_or(0.0);
+    if let mob_load::Load::Reload(resident) = load {
+        crate::mobs::finalize::resume_attributes(&mut m, resident);
+    }
     let cube = matches!(
         m.species(),
         crate::mobs::Species::Slime | crate::mobs::Species::MagmaCube
@@ -2231,7 +2237,7 @@ fn mob_from_nbt_at(
             let (Some(id), Some(v)) = (text(a.get("id")), float(a.get("base"))) else {
                 continue;
             };
-            let v = m.kind.attribute_bounds.loaded_base(&id, v);
+            let v = load.base(&m, &id, v);
             // A mount's rolled health and speed stay attribute bases, which the server syncs.
             let equine = crate::mobs::equine::is_equine(m.species());
             match id.as_str() {
@@ -2450,11 +2456,16 @@ fn mob_from_nbt_at(
         // a sulfur cube's, whose own map keeps it in the live list).
         let sulfur_cube = m.species() == crate::mobs::Species::SulfurCube;
         let kind = m.kind.clone();
-        m.extra.live.load(tag.get("attributes"), |id| {
-            kind.attributes.contains_key(id)
-                && ((sulfur_cube && id == "minecraft:armor")
-                    || !Attr::ALL.iter().any(|a| a.id() == id))
-        });
+        m.extra
+            .live
+            .load_from(tag.get("attributes"), load.bases(), |id| {
+                kind.attributes.contains_key(id)
+                    && ((sulfur_cube && id == "minecraft:armor")
+                        || !Attr::ALL.iter().any(|a| a.id() == id))
+            });
+    }
+    if matches!(load, mob_load::Load::Reload(_)) {
+        crate::mobs::finalize::refresh_resident_modifiers(&mut m);
     }
     // Before Health: an earlier build saved the hearts of a Health Boost with it.
     saved_attributes::restore_effect_modifiers(&mut m, tag);
@@ -2755,7 +2766,7 @@ fn mob_from_nbt_at(
                     continue;
                 };
                 if id == "minecraft:jump_strength" {
-                    let v = m.kind.attribute_bounds.loaded_base(&id, v);
+                    let v = load.base(&m, &id, v);
                     crate::mobs::equine::set_jump_strength(&mut m, v);
                     loaded_jump_strength = true;
                 }

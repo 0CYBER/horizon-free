@@ -24,6 +24,9 @@ fn capacity(len: usize) -> usize {
         .next_power_of_two()
 }
 impl OperationMap {
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
     pub(super) fn values(&self) -> impl Iterator<Item = &Modifier> {
         self.slots.iter().rev().filter_map(Option::as_ref)
     }

@@ -10,7 +10,12 @@ fn decode_saved_mob(
     prototypes: &horizon_client::item_data::ItemPrototypes,
 ) -> Option<Mob> {
     decode_disk_entity(|| {
-        let mut mob = entity_nbt::mob_from_nbt_with_random(tag, types, id, registry, random)?;
+        let decode = if loaded_pass::fresh_entity() {
+            entity_nbt::spawned_mob_from_nbt
+        } else {
+            entity_nbt::mob_from_nbt_with_random
+        };
+        let mut mob = decode(tag, types, id, registry, random)?;
         mob.clean_saved_stacks(tag, prototypes);
         Some(mob)
     })

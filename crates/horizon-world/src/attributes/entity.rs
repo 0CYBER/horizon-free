@@ -584,6 +584,15 @@ impl EntityAttributes {
     pub fn instance(&self, id: AttributeId) -> Option<&Instance> {
         self.instances[id.0].as_deref()
     }
+    /// Refresh one entry of a read-through cache. A missing source falls back
+    /// to the supplier. Cloning also preserves the order of floating-point
+    /// operations, unlike rebuilding an instance with Java's `replaceFrom`.
+    /// Reading a snapshot does not schedule an attribute update or a sync.
+    pub fn cache_instance(&mut self, id: AttributeId, source: Option<&Instance>) {
+        if self.has(id) {
+            self.instances[id.0] = source.cloned().map(Box::new);
+        }
+    }
     /// Merely querying a default value must not instantiate or dirty it.
     pub fn value(&mut self, id: AttributeId) -> Result<f64, LookupError> {
         if let Some(a) = self.instances[id.0].as_deref_mut() {

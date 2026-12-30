@@ -27,7 +27,7 @@ pub(super) fn forget_stale_modifiers(list: &mut [Tag], attr: Attr, sulfur_cube: 
 /// bases): each lands under its id, replacing one it already holds. A malformed
 /// entry is skipped; vanilla drops the whole list for one.
 pub(super) fn read_attribute_modifiers(m: &mut Mob, tag: &Tag) {
-    use crate::mobs::finalize::{Op, add_modifier};
+    use crate::mobs::finalize::{Op, apply_modifier};
     let Some(Tag::List(attrs)) = tag.get("attributes") else {
         return;
     };
@@ -61,7 +61,7 @@ pub(super) fn read_attribute_modifiers(m: &mut Mob, tag: &Tag) {
             } else {
                 format!("minecraft:{id}")
             };
-            add_modifier(m, attr, id, amount, op);
+            apply_modifier(m, attr, id, amount, op);
         }
     }
 }

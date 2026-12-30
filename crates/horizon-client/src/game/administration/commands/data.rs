@@ -577,22 +577,38 @@ impl Game<'_> {
             }
             Target::Mob(id) => {
                 let uuid = self.uuid_for(id);
-                let kind = self
-                    .mobs
-                    .iter()
-                    .find(|m| m.id == id)
-                    .map(|m| m.kind.id.clone());
+                let resident = self.mobs.iter().find(|m| m.id == id).ok_or_else(stale)?;
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
-                if let Some(k) = kind {
-                    set_key(&mut tag, "id", Tag::String(k.as_str().into()));
-                }
-                let mut new = entity_nbt::mob_from_nbt(
+                set_key(
+                    &mut tag,
+                    "id",
+                    Tag::String(resident.kind.id.as_str().into()),
+                );
+                let mut new = entity_nbt::reload_mob_from_nbt(
                     &tag,
                     self.res.mob_types(),
-                    id,
+                    resident,
                     Some(self.pack.assets.registry),
                 )
                 .ok_or_else(stale)?;
+                if let Some(live) = resident
+                    .extra
+                    .live
+                    .reloaded(
+                        &new.extra.live,
+                        &self.motion.attributes,
+                        &new.kind.id,
+                        || {
+                            entity_nbt::attribute_entries(&new)
+                                .into_iter()
+                                .map(|(_, entry)| entry)
+                                .collect()
+                        },
+                    )
+                    .map_err(|_| stale())?
+                {
+                    new.extra.live = live;
+                }
                 // AbstractChestedHorse.readAdditionalSaveData creates a new
                 // inventory even when this reload leaves its size unchanged.
                 let species = new.species();
