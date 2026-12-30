@@ -2384,7 +2384,7 @@ horizon-client game::remote::tests::a_servers_client_takes_its_speed_from_the_at
 horizon-client game::remote::tests::a_standalone_replay_resolves_the_recorded_world_clock lib daily resources
 horizon-client game::remote::tests::an_unfocused_window_waits_for_the_loading_screen_to_pause lib daily resources
 horizon-client game::remote::tests::block_alias_survival_consumption_and_client_prediction lib daily resources
-horizon-client game::remote::tests::client_camera_entity_returns_to_player_after_removal lib daily resources
+horizon-client game::remote::tests::client_camera_entity_keeps_the_view_after_removal lib daily resources
 horizon-client game::remote::tests::client_day_time_reads_overworld_clock_across_packets_and_levels lib daily resources
 horizon-client game::remote::tests::client_epochs_follow_level_replacement_and_logout lib daily resources
 horizon-client game::remote::tests::client_handle_reads_answer_from_the_clients_copy lib daily resources

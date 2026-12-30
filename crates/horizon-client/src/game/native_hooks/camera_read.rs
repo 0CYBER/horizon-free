@@ -82,16 +82,16 @@ impl Game<'_> {
         )
     }
     /// The entity the view follows (`Minecraft.getCameraEntity`): the entity a server attached
-    /// the camera to, else the local player. None outside a client world.
+    /// the camera to, else the local player. One that has left the level keeps the view, and its
+    /// handle its id. None outside a client world.
     pub(in crate::game) fn camera_entity(&self) -> Option<EntityRef> {
         if !self.native_window() || self.title.is_some() {
             return None;
         }
         self.player.as_ref()?;
-        let id = self
-            .remote_camera_id()
-            .unwrap_or_else(|| self.own_entity_id() as u32);
-        Some(EntityRef::new(self.native_lifecycle.epoch()?, id))
+        let camera = self.remote.as_ref().and_then(|r| r.camera);
+        let id = camera.map_or_else(|| self.own_entity_id(), |camera| camera.id());
+        Some(EntityRef::new(self.native_lifecycle.epoch()?, id as u32))
     }
     /// `Minecraft.setCameraEntity`: the view follows the local player or a mob the server shows
     /// this window. False, with the camera untouched, for anything else.

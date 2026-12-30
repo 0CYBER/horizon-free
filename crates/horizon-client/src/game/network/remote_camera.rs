@@ -22,17 +22,48 @@ use horizon_client::{
 /// own id puts the view back on the player; an id the level does not hold
 /// changes nothing (`ClientboundSetCameraPacket.getEntity` is null).
 pub(super) fn camera_after_packet(
-    current: Option<i32>,
+    current: Option<ServerCamera>,
     player_id: i32,
     camera_id: i32,
     in_level: bool,
-) -> Option<i32> {
+) -> Option<ServerCamera> {
     if camera_id == player_id {
         None
     } else if in_level {
-        Some(camera_id)
+        Some(ServerCamera::Entity(camera_id))
     } else {
         current
+    }
+}
+
+/// `Minecraft.cameraEntity` when a server put the view on another entity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ServerCamera {
+    /// An entity of the level.
+    Entity(i32),
+    /// One the level has dropped since. `Camera.entity` is the object itself, and neither
+    /// `ClientLevel.removeEntity` nor an `AddEntity` that takes over its id calls
+    /// `Minecraft.setCameraEntity`: the view stays as that entity left it until a packet names
+    /// another one. The entity that takes its id is neither followed nor hidden as the camera.
+    Left(LeftCamera),
+}
+
+/// What is still read of a camera entity the level has dropped.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LeftCamera {
+    id: i32,
+    uuid: Option<u128>,
+    view: CameraEntity,
+    /// Its `entity_post_effect`, for when the view comes back to first person.
+    post_effect: Option<&'static str>,
+}
+
+impl ServerCamera {
+    pub(super) fn id(self) -> i32 {
+        match self {
+            Self::Entity(id) => id,
+            Self::Left(left) => left.id,
+        }
     }
 }
 
@@ -665,13 +696,41 @@ impl Game<'_> {
             self.check_entity_post_effect(true);
         }
     }
+    /// The level is about to drop `id`: a view on it stays as the entity is now, its post
+    /// effect too ([`ServerCamera::Left`]).
+    pub(in crate::game) fn keep_leaving_camera(&mut self, id: i32) {
+        let Some(r) = self.remote.as_ref() else {
+            return;
+        };
+        if r.camera != Some(ServerCamera::Entity(id)) {
+            return;
+        }
+        // Not `tracked_uuid`: an `AddEntity` for a player has put its profile under the id by now.
+        let uuid = r.entities.get(&id).map(|t| t.uuid);
+        let post_effect = self.camera_post_effect();
+        let left = self.spectated_camera_snapshot().map(|view| {
+            ServerCamera::Left(LeftCamera {
+                id,
+                uuid,
+                view,
+                post_effect,
+            })
+        });
+        if let Some(r) = self.remote.as_mut() {
+            r.camera = left;
+        }
+    }
+    /// The chain of the entity a server put the view on.
+    fn camera_post_effect(&self) -> Option<&'static str> {
+        match self.remote.as_ref()?.camera? {
+            ServerCamera::Entity(_) => entity_post_effect(&self.camera_mob()?.kind.id),
+            ServerCamera::Left(left) => left.post_effect,
+        }
+    }
     /// `GameRenderer.checkEntityPostEffect` for the camera entity, or for none
     /// (`first_person` false: the third-person view clears it).
     pub(super) fn check_entity_post_effect(&mut self, first_person: bool) {
-        self.spectated_post_effect = self
-            .camera_mob()
-            .filter(|_| first_person)
-            .and_then(|m| entity_post_effect(&m.kind.id));
+        self.spectated_post_effect = self.camera_post_effect().filter(|_| first_person);
         // setSpectatedEntityPostEffect turns the effect on, clearSpectatedEntityPostEffect off.
         self.spectated_effect_active = self.spectated_post_effect.is_some();
     }
@@ -685,13 +744,25 @@ impl Game<'_> {
         self.spectated_post_effect
             .filter(|_| self.spectated_effect_active)
     }
-    /// The entity a server attached the view to, when it is not the player.
+    /// The entity of the level a server attached the view to, when it is not the player.
     pub(in crate::game) fn remote_camera_id(&self) -> Option<u32> {
-        self.remote.as_ref()?.camera.map(|id| id as u32)
+        match self.remote.as_ref()?.camera? {
+            ServerCamera::Entity(id) => Some(id as u32),
+            ServerCamera::Left(_) => None,
+        }
+    }
+    /// The UUID of the entity a server attached the view to, whether or not the level still
+    /// holds it.
+    pub(in crate::game) fn remote_camera_uuid(&self) -> Option<u128> {
+        let remote = self.remote.as_ref()?;
+        match remote.camera? {
+            ServerCamera::Entity(id) => remote.tracked_uuid(id as u32),
+            ServerCamera::Left(left) => left.uuid,
+        }
     }
     /// `LocalPlayer.isControlledCamera`: the view is the player's own.
     pub(super) fn controls_camera(&self) -> bool {
-        self.remote_camera_id().is_none()
+        self.remote.as_ref().is_none_or(|r| r.camera.is_none())
     }
     /// `camera.entity() instanceof LocalPlayer` for the frame's camera: the
     /// local player when no spectated snapshot is selected (`camera_view`'s
@@ -709,7 +780,10 @@ impl Game<'_> {
     /// its last state after the level drops it, so a removed subject's
     /// resolved view is retained until another is resolved.
     pub(super) fn spectated_camera_snapshot(&self) -> Option<CameraEntity> {
-        let id = self.remote_camera_id()?;
+        let id = match self.remote.as_ref()?.camera? {
+            ServerCamera::Entity(id) => id as u32,
+            ServerCamera::Left(left) => return Some(left.view),
+        };
         let view = self.camera_entities().view(id);
         if let Some(v) = view {
             self.spectated_camera_last.set(Some((id, v)));
@@ -806,7 +880,7 @@ fn retained_spectated_camera(
 #[cfg(test)]
 mod tests {
     use super::{
-        camera_after_packet, entity_post_effect, hides_camera_entity, plain_camera,
+        ServerCamera, camera_after_packet, entity_post_effect, hides_camera_entity, plain_camera,
         retained_spectated_camera, seeded_camera_last, stand_camera_entity,
     };
     use horizon_client::entities::ArmorStand;
@@ -857,9 +931,10 @@ mod tests {
     /// and stays where it is for an entity the level does not hold.
     #[test]
     fn set_camera_follows_vanilla() {
-        assert_eq!(camera_after_packet(None, 5, 9, true), Some(9));
-        assert_eq!(camera_after_packet(Some(9), 5, 5, false), None);
-        assert_eq!(camera_after_packet(Some(9), 5, 12, false), Some(9));
+        let nine = Some(ServerCamera::Entity(9));
+        assert_eq!(camera_after_packet(None, 5, 9, true), nine);
+        assert_eq!(camera_after_packet(nine, 5, 5, false), None);
+        assert_eq!(camera_after_packet(nine, 5, 12, false), nine);
         assert_eq!(camera_after_packet(None, 5, 12, false), None);
     }
 

@@ -140,10 +140,10 @@ impl Game<'_> {
     /// the local player's own.
     fn locator_camera_identity(&self, alpha: f64, own_pos: [f64; 3]) -> (u128, [f64; 3]) {
         let own = (self.own_uuid(), own_pos);
-        if let Some(id) = self.remote_camera_id() {
-            let spectated = self.camera_entities().view(id).map(|view| {
+        if !self.controls_camera() {
+            let spectated = self.spectated_camera_snapshot().map(|view| {
                 (
-                    self.live_entity_uuid(id),
+                    self.remote_camera_uuid(),
                     interpolated(view.position, view.previous, alpha),
                 )
             });

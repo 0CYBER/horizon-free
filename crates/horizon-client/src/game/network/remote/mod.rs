@@ -643,7 +643,7 @@ pub(super) struct Remote {
     local_entity_silent: bool,
     /// `Minecraft.cameraEntity` when the server put the view on another
     /// entity (ClientboundSetCameraPacket); None while it is the player.
-    pub(super) camera: Option<i32>,
+    pub(super) camera: Option<super::remote_camera::ServerCamera>,
     /// The stack the player's use began with (`LivingEntity.useItem`).
     pub(super) use_item: Option<ItemStack>,
     pub(super) dimension: DimensionType,

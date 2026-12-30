@@ -12,6 +12,11 @@ impl Game<'_> {
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         let removed: horizon_client::fast_hash::FxHashSet<u32> =
             ids.iter().map(|&id| id as u32).collect();
+        if let Some(camera) = self.remote_camera_id()
+            && removed.contains(&camera)
+        {
+            self.keep_leaving_camera(camera as i32);
+        }
         if let Some(remote) = &mut self.remote {
             remote.general_entities.remove_all(ids);
         }
@@ -110,7 +115,6 @@ impl Game<'_> {
         self.dropped.retain(|d| keep(d.id));
         self.falling.retain(|f| keep(f.id));
         self.tnts.retain(|t| keep(t.id));
-        let mut camera_removed = false;
         if let Some(r) = self.remote.as_mut() {
             r.passenger_vehicles.retain(|_, seat| keep(seat.vehicle));
             r.refresh_passenger_index();
@@ -119,15 +123,6 @@ impl Game<'_> {
                 r.entity_uuids.retain(|_, id| keep(*id as u32));
                 r.retain_interpolation(|id| keep(id as u32));
             }
-            if r.camera.is_some_and(|id| removed.contains(&(id as u32))) {
-                r.camera = None;
-                camera_removed = true;
-            }
-        }
-        if camera_removed {
-            // Minecraft.setCameraEntity returns to the local player when the
-            // spectated entity leaves, including clearing its post chain.
-            self.check_entity_post_effect(true);
         }
     }
 }

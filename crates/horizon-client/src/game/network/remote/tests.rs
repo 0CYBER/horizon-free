@@ -3553,7 +3553,7 @@ fn a_servers_viewer_is_on_its_team_by_its_profile_name() {
 
 #[test]
 #[ignore = "daily"]
-fn client_camera_entity_returns_to_player_after_removal() {
+fn client_camera_entity_keeps_the_view_after_removal() {
     use super::super::{Game, native_lifecycle::NativeLifecycle};
     use mod_api::ClientHost;
 
@@ -3627,18 +3627,55 @@ fn client_camera_entity_returns_to_player_after_removal() {
             Some(attached),
             "unknown packet targets are ignored"
         );
-        game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![31] }))
+        // `ClientLevel.removeEntity` and `addEntity` call no `setCameraEntity`: the view stays
+        // where the creeper was, and does not go to the entity that takes its id, nor to one
+        // with the lowest id there is.
+        let add = |id: i32, x: f64| {
+            C::AddEntity(play::AddEntity {
+                id,
+                uuid: x as u128,
+                kind: creeper,
+                position: [x, 64.0, 12.0],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            })
+        };
+        let removal = || C::RemoveEntities(play::RemoveEntities { ids: vec![31] });
+        for leaves in [
+            vec![removal()],
+            vec![add(31, 20.0)],
+            vec![removal(), add(31, 20.0), add(i32::MIN, 30.0)],
+        ] {
+            game.handle_packet(removal()).unwrap();
+            game.handle_packet(add(31, 10.0)).unwrap();
+            game.remote_set_camera(31);
+            for packet in leaves {
+                game.handle_packet(packet).unwrap();
+            }
+            let view = game.spectated_camera_snapshot().unwrap();
+            assert_eq!(view.position, [10.0, 64.0, 12.0]);
+            assert_eq!(game.remote_camera_uuid(), Some(10), "the locator bar's");
+            assert!(!game.controls_camera(), "the player still sends no moves");
+            assert_eq!(camera(game).unwrap().id(), 31);
+            assert!(!game.hides_as_camera(31) && !game.hides_as_camera(i32::MIN as u32));
+            let effect = game.spectated_post_effect;
+            assert!(effect.is_some());
+            game.check_entity_post_effect(false);
+            assert_eq!(game.spectated_post_effect, None, "third person");
+            game.check_entity_post_effect(true);
+            assert_eq!(game.spectated_post_effect, effect, "and back");
+        }
+        game.handle_packet(C::SetCamera(play::SetCamera { camera_id: 7 }))
             .unwrap();
         assert_eq!(camera(game), Some(local));
         assert!(
             game.controls_camera(),
             "movement input and position packets are enabled"
         );
-        assert!(!game.hides_as_camera(31));
         assert!(game.spectated_post_effect.is_none());
-        game.handle_packet(C::SetCamera(play::SetCamera { camera_id: 7 }))
-            .unwrap();
-        assert_eq!(camera(game), Some(local));
 
         game.title = Some(game.new_title(game.save.root.clone()));
         assert!(
@@ -3671,7 +3708,7 @@ fn client_camera_entity_returns_to_player_after_removal() {
 /// player with no player-info entry is refused whole — the entity under
 /// its id, the camera on it and its bound sound stay put — until the
 /// roster entry arrives, after which the admitted replacement spawns
-/// and the camera returns to the local player. Later packets for the
+/// and the view stays where the camera entity was. Later packets for the
 /// refused player create no stub entity.
 #[test]
 #[ignore = "daily"]
@@ -3760,7 +3797,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         let remote = game.remote.as_ref().unwrap();
         assert_eq!(remote.entities[&31].kind, "minecraft:creeper");
         assert_eq!(remote.entities[&31].position, [10.0, 64.0, 12.0]);
-        assert_eq!(remote.camera, Some(31));
+        assert_eq!(game.remote_camera_id(), Some(31));
         assert_eq!(remote.level_players.get(&31), None);
         assert!(!remote.seen_players.contains(&stranger));
         assert!(!bound[0].state().removed, "its sound is untouched");
@@ -3799,7 +3836,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         assert!(game.mobs.iter().all(|m| m.id != 32));
 
         // The roster entry arrives (unlisted): the same packet now spawns
-        // the player in the creeper's place and returns the view home.
+        // the player in the creeper's place, where the view stays.
         game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
             actions: 1,
             entries: vec![play::PlayerInfo {
@@ -3815,10 +3852,16 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         assert_eq!(remote.entities[&31].kind, "minecraft:player");
         assert_eq!(remote.level_players.get(&31), Some(&stranger));
         assert!(remote.seen_players.contains(&stranger));
-        assert_eq!(remote.camera, None);
-        assert!(game.controls_camera());
+        assert_eq!(
+            game.remote_camera_id(),
+            None,
+            "the player is not the camera"
+        );
+        assert!(!game.controls_camera());
+        let view = game.spectated_camera_snapshot().unwrap();
+        assert_eq!(view.position, [10.0, 64.0, 12.0]);
         assert!(!game.hides_as_camera(31));
-        assert!(game.spectated_post_effect.is_none());
+        assert!(game.spectated_post_effect.is_some());
         assert!(
             bound[0].state().removed,
             "the admitted replacement retires the old sound"

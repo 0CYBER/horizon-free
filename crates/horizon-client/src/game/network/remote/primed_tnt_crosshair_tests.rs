@@ -873,7 +873,7 @@ fn check_falling_blocks_and_camera_vehicle_chain() {
                         index: 0,
                     },
                 );
-                r.camera = Some(903);
+                r.camera = Some(crate::game::remote_camera::ServerCamera::Entity(903));
             }
             assert_eq!(
                 game.remote_object_hit(true).map(|h| h.id),
