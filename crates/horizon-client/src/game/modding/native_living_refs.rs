@@ -8,6 +8,7 @@
 //! local player from the client's own copy; and `effect`/`effects`.
 use super::Game;
 use super::commands::{Target, items::Owner};
+use super::enchant_effects::HitSource;
 use super::living_attributes::AttributeWrite;
 use crate::mobs::Who;
 use horizon_client::items::ItemStack;
@@ -803,6 +804,82 @@ impl Game<'_> {
                 .get(id)
                 .and_then(|d| d.equipment.get(slot as usize).cloned()),
             _ => None,
+        }
+    }
+    /// `EnchantmentHelper.doPostAttackEffects` for a hit the mod dealt itself: the victim's own
+    /// effects, then those of `weapon`, or of what `causing` holds.
+    pub(super) fn living_post_attack_effects(
+        &mut self,
+        victim: LivingRef,
+        damage_type: &str,
+        direct: Option<EntityRef>,
+        causing: Option<EntityRef>,
+        weapon: Option<ItemStack>,
+    ) -> bool {
+        let Some(Target::Mob(id)) = self.native_living_target(victim) else {
+            return false;
+        };
+        if self.health_resources.damage.id(damage_type).is_none() {
+            return false;
+        }
+        let cause = causing.and_then(|e| self.native_entity_target(e));
+        match cause {
+            Some(Target::Stand(_)) => return false,
+            // `for_player` runs in the guest's level, where the victim isn't.
+            Some(Target::Guest(conn))
+                if self.lan_acting != Some(conn)
+                    && self
+                        .lan
+                        .as_ref()
+                        .and_then(|lan| lan.hub.guest(conn))
+                        .is_none_or(|guest| guest.dimension != self.dim.id()) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        let direct = direct.and_then(|e| self.native_entity_target(e));
+        // `DamageSource.isDirect`: the same entity, not one of the same type.
+        let is_direct = Some(direct == cause);
+        // Read here: `for_player` below may swap another player in.
+        let victim_motion = self.enchantment_target_motion(Target::Mob(id));
+        let attacker_motion = cause.and_then(|t| self.enchantment_target_motion(t));
+        let direct_motion = direct.and_then(|t| self.enchantment_target_motion(t));
+        let direct = direct
+            .and_then(|t| self.native_entity_kind_key(t))
+            .and_then(mod_api::__private::entity_type_key_id);
+        let source = HitSource {
+            direct: direct.as_deref(),
+            is_direct,
+            victim_motion,
+            attacker_motion,
+            direct_motion,
+        };
+        // `LivingEntity.getWeaponItem`: the main hand, also while the other one is used.
+        let weapon = weapon.or_else(|| {
+            let holder = self.living(causing?)?;
+            self.living_equipment(holder, EquipmentSlot::MainHand)
+        });
+        let run = |game: &mut Self, attacker: Option<Who>| {
+            game.mob_post_attack_from(id, attacker, source, Some(damage_type));
+            if let (Some(_), Some(weapon)) = (attacker, &weapon) {
+                let player = attacker == Some(Who::Player);
+                let victim = Who::Mob(id);
+                game.item_post_attack_from(weapon, victim, attacker, source, damage_type, player);
+            }
+        };
+        match cause {
+            Some(player @ (Target::Player | Target::Guest(_))) => self
+                .for_player(player, |game| run(game, Some(Who::Player)))
+                .is_some(),
+            Some(Target::Mob(attacker) | Target::Dragon(attacker)) => {
+                run(self, Some(Who::Mob(attacker)));
+                true
+            }
+            _ => {
+                run(self, None);
+                true
+            }
         }
     }
     /// Damage an equipped stack without an equip/unequip notification.
@@ -2350,6 +2427,161 @@ mod tests {
             let count = |name: &str| events.iter().filter(|e| e.ends_with(name)).count();
             assert_eq!(count("minecraft:equip"), 3);
             assert_eq!(count("minecraft:unequip"), 2);
+        });
+    }
+
+    /// The effects alone: Fire Aspect from the stack the mod names, else from the attacker's own
+    /// hand, and nothing without an attacker. No health is lost to the call itself.
+    #[test]
+    #[ignore = "daily"]
+    fn post_attack_effects_come_from_the_named_weapon_or_the_attackers_hand() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let [zombie, skeleton, other] = [
+                "minecraft:zombie",
+                "minecraft:skeleton",
+                "minecraft:skeleton",
+            ]
+            .map(|kind| super::spawn_test_mob(game, kind, [2.5, 64.0, 2.5]));
+            let burning = || {
+                let mut sword = ItemStack::new("minecraft:iron_sword", 1);
+                sword.data_mut().enchantments = vec![("minecraft:fire_aspect".into(), 2)];
+                Some(sword)
+            };
+            let skeleton_id = skeleton;
+            let hit = |game: &mut super::Game<'_>,
+                       direct: Option<u32>,
+                       causing: Option<u32>,
+                       weapon,
+                       held| {
+                let attacker = game.living(game.entity(skeleton_id).unwrap()).unwrap();
+                assert!(game.living_set_equipment(attacker, EquipmentSlot::MainHand, held));
+                let victim = game.living(game.entity(zombie).unwrap()).unwrap();
+                let [direct, causing] =
+                    [direct, causing].map(|id| id.map(|id| game.entity(id).unwrap()));
+                let mob = |game: &super::Game<'_>| {
+                    let mob = game.mobs.iter().find(|m| m.id == zombie).unwrap();
+                    (mob.fire_ticks, mob.health)
+                };
+                game.mobs
+                    .iter_mut()
+                    .find(|m| m.id == zombie)
+                    .unwrap()
+                    .fire_ticks = 0;
+                let health = mob(game).1;
+                assert!(game.living_post_attack_effects(
+                    victim,
+                    "minecraft:mob_attack",
+                    direct,
+                    causing,
+                    weapon
+                ));
+                assert_eq!(mob(game).1, health);
+                mob(game).0
+            };
+            // fire_aspect.json: 4 seconds a level.
+            let skeleton = Some(skeleton);
+            assert_eq!(hit(game, skeleton, skeleton, burning(), None), 160);
+            assert_eq!(hit(game, skeleton, skeleton, None, burning()), 160);
+            assert_eq!(hit(game, skeleton, skeleton, None, None), 0);
+            assert_eq!(hit(game, None, None, burning(), None), 0);
+            // Fire Aspect asks for a direct hit: not a beam, nor what another skeleton dealt.
+            assert_eq!(hit(game, None, skeleton, burning(), None), 0);
+            assert_eq!(hit(game, Some(other), skeleton, burning(), None), 0);
+            let victim = game.living(game.entity(zombie).unwrap()).unwrap();
+            assert!(!game.living_post_attack_effects(victim, "demo:unknown", None, None, None));
+        });
+    }
+
+    /// `source_entity` and `direct_entity` each read the motion of the entity named for them:
+    /// the same answer for one player in both places, each its own for two entities.
+    #[test]
+    #[ignore = "daily"]
+    fn post_attack_requirements_read_the_motion_of_the_named_entities() {
+        use serde_json::json;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let root =
+                std::env::temp_dir().join(format!("horizon-hit-motion-{}", std::process::id()));
+            let pack = root.join("datapacks/motion");
+            let definitions = pack.join("data/motion_test/enchantment");
+            std::fs::create_dir_all(&definitions).unwrap();
+            std::fs::write(
+                pack.join("pack.mcmeta"),
+                r#"{"pack":{"description":"motion fixture"}}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                root.join("datapacks.json"),
+                r#"{"enabled":["file/motion"],"disabled":[]}"#,
+            )
+            .unwrap();
+            for entity in ["source_entity", "direct_entity"] {
+                let definition = json!({
+                    "description": "fixture", "supported_items": "#minecraft:enchantable/sword",
+                    "weight": 1, "max_level": 1,
+                    "min_cost": {"base": 1, "per_level_above_first": 0},
+                    "max_cost": {"base": 1, "per_level_above_first": 0},
+                    "anvil_cost": 1, "slots": ["mainhand"],
+                    "effects": {"minecraft:post_attack": [{
+                        "enchanted": "attacker", "affected": "victim",
+                        "effect": {"type": "minecraft:ignite", "duration": 4.0},
+                        "requirements": {
+                            "condition": "minecraft:damage_source_properties",
+                            "predicate": {
+                                entity: {"minecraft:movement": {"fall_distance": {"min": 2.0}}},
+                            },
+                        },
+                    }]},
+                });
+                std::fs::write(
+                    definitions.join(format!("{entity}.json")),
+                    serde_json::to_vec(&definition).unwrap(),
+                )
+                .unwrap();
+            }
+            game.world_root = root.clone();
+            let packs = game.reload_datapacks(false, &[]).unwrap();
+            let resources = game.options.resources.clone();
+            game.world_tables = game
+                .stage_world_tables(&packs, false, &resources)
+                .unwrap()
+                .0;
+            std::fs::remove_dir_all(&root).unwrap();
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            let [zombie, skeleton] = ["minecraft:zombie", "minecraft:skeleton"]
+                .map(|kind| super::spawn_test_mob(game, kind, [2.5, 64.0, 2.5]));
+            let player = 900;
+            crate::game::native_entity_refs::tests::bind_local_player(game, player, 123);
+            // Whether the `source_entity` and the `direct_entity` enchantment burned the victim.
+            let burned = |game: &mut super::Game<'_>, direct: u32, falls: [f64; 2]| {
+                game.player.as_mut().unwrap().fall_distance = falls[0];
+                let mob = |game: &mut super::Game<'_>, id: u32| {
+                    game.mobs.iter().position(|m| m.id == id).unwrap()
+                };
+                let index = mob(game, skeleton);
+                game.mobs[index].fall_distance = falls[1];
+                ["source_entity", "direct_entity"].map(|entity| {
+                    let index = mob(game, zombie);
+                    game.mobs[index].fire_ticks = 0;
+                    let mut sword = ItemStack::new("minecraft:iron_sword", 1);
+                    sword.data_mut().enchantments =
+                        vec![(format!("motion_test:{entity}").into(), 1)];
+                    let victim = game.living(game.entity(zombie).unwrap()).unwrap();
+                    let [direct, causing] = [direct, player].map(|id| game.entity(id));
+                    assert!(direct.is_some() && causing.is_some());
+                    assert!(game.living_post_attack_effects(
+                        victim,
+                        "minecraft:player_attack",
+                        direct,
+                        causing,
+                        Some(sword)
+                    ));
+                    game.mobs[index].fire_ticks > 0
+                })
+            };
+            assert_eq!(burned(game, player, [4.0, 0.0]), [true, true]);
+            assert_eq!(burned(game, player, [0.0, 4.0]), [false, false]);
+            assert_eq!(burned(game, skeleton, [4.0, 0.0]), [true, false]);
+            assert_eq!(burned(game, skeleton, [0.0, 4.0]), [false, true]);
         });
     }
 

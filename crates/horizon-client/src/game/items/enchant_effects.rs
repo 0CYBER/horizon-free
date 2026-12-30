@@ -274,6 +274,19 @@ fn refuse_xp_repair_ratio(item: &str, ratio: f32) {
     }
 }
 
+/// What a caller knows of a hit's `DamageSource` for the `post_attack` requirements. A motion is
+/// the entity's fall distance and whether it flies; None matches no `movement` or `flags`.
+#[derive(Clone, Copy, Default)]
+pub(in crate::game) struct HitSource<'a> {
+    /// The direct entity's type.
+    pub direct: Option<&'a str>,
+    /// `DamageSource.isDirect`, when the caller knows it from the entities.
+    pub is_direct: Option<bool>,
+    pub victim_motion: Option<(f64, bool)>,
+    pub attacker_motion: Option<(f64, bool)>,
+    pub direct_motion: Option<(f64, bool)>,
+}
+
 impl Game<'_> {
     /// `Attributes.MINING_EFFICIENCY` (efficiency), which `Player.getDestroySpeed`
     /// adds to a tool speed above 1: 0 without a player or attribute.
@@ -812,7 +825,7 @@ impl Game<'_> {
     /// own kind answers only through the `enchant_effect` /
     /// `enchant_effect_v2` hooks, whose acting player is the weapon's owner:
     /// a mob-owned or ownerless hit queues none here.
-    pub(super) fn item_post_attack(
+    pub(in crate::game) fn item_post_attack(
         &mut self,
         stack: &ItemStack,
         victim: Who,
@@ -821,6 +834,29 @@ impl Game<'_> {
         damage_type: &str,
         bursts: bool,
     ) {
+        let source = HitSource {
+            direct: Some(direct),
+            direct_motion: self
+                .player
+                .as_ref()
+                .filter(|_| direct == "minecraft:player")
+                .map(|p| (p.fall_distance, p.fall_flying || p.flying)),
+            ..Default::default()
+        };
+        self.item_post_attack_from(stack, victim, attacker, source, damage_type, bursts);
+    }
+    /// [`Self::item_post_attack`] for a caller that knows the entities themselves and may have no
+    /// direct one. A None `is_direct` compares the types.
+    pub(in crate::game) fn item_post_attack_from(
+        &mut self,
+        stack: &ItemStack,
+        victim: Who,
+        attacker: Option<Who>,
+        source: HitSource<'_>,
+        damage_type: &str,
+        bursts: bool,
+    ) {
+        let direct = source.direct;
         let Who::Mob(victim_id) = victim else {
             return;
         };
@@ -849,23 +885,23 @@ impl Game<'_> {
                 })
                 // An owner that no longer resolves: the direct entity is
                 // the causing one, as for an ownerless trident below.
-                .or_else(|| Some(direct.to_owned())),
+                .or_else(|| direct.map(str::to_owned)),
             // No resolved attacker: vanilla builds the source with the
             // direct entity as its own causing entity, so it is direct.
-            None => Some(direct.to_owned()),
+            None => direct.map(str::to_owned),
         };
-        let direct_motion = self
-            .player
-            .as_ref()
-            .filter(|_| direct == "minecraft:player")
-            .map(|p| (p.fall_distance, p.fall_flying || p.flying));
+        let is_direct = source
+            .is_direct
+            .unwrap_or_else(|| attacker_kind.as_deref() == direct);
         let ctx = EffectContext {
             place: Some(&place),
-            direct_motion,
+            this_motion: source.victim_motion,
+            attacker_motion: source.attacker_motion,
+            direct_motion: source.direct_motion,
             this: Some(&kind),
             attacker: attacker_kind.as_deref(),
-            direct_attacker: Some(direct),
-            is_direct: attacker_kind.as_deref() == Some(direct),
+            direct_attacker: direct,
+            is_direct,
             damage_type: Some(damage_type),
             items: Some(world_items!(self)),
             // `Enchantment.damageContext`: ORIGIN is the victim's position.
@@ -920,7 +956,16 @@ impl Game<'_> {
                 .mobs
                 .get(mob)
                 .map(|m| [m.position.x, m.position.y, m.position.z]);
-            self.post_attack_bursts(stack, &kind, origin, attacker_kind.as_deref(), direct);
+            self.post_attack_bursts_from(
+                stack,
+                &kind,
+                origin,
+                attacker_kind.as_deref(),
+                HitSource {
+                    is_direct: Some(is_direct),
+                    ..source
+                },
+            );
         }
     }
     /// `EnchantmentHelper.doPostAttackEffectsWithItemSource`'s attacker loop
@@ -1559,19 +1604,41 @@ impl Game<'_> {
         attacker: Option<&str>,
         direct: &str,
     ) {
+        let source = HitSource {
+            direct: Some(direct),
+            // EntityFlagsPredicate.isFlying: gliding or flying.
+            direct_motion: self
+                .player
+                .as_ref()
+                .map(|p| (p.fall_distance, p.fall_flying || p.flying)),
+            ..Default::default()
+        };
+        self.post_attack_bursts_from(held, victim, origin, attacker, source);
+    }
+    /// [`Self::post_attack_bursts`] for a hit whose source is already known.
+    fn post_attack_bursts_from(
+        &mut self,
+        held: &ItemStack,
+        victim: &str,
+        origin: Option<[f64; 3]>,
+        attacker: Option<&str>,
+        source: HitSource<'_>,
+    ) {
         let Some(p) = self.player.as_ref() else {
             return;
         };
-        // EntityFlagsPredicate.isFlying: gliding or flying.
-        let motion = (p.fall_distance, p.fall_flying || p.flying);
         let feet = [p.position.x, p.position.y, p.position.z];
         let ctx = EffectContext {
             this: Some(victim),
             attacker,
-            direct_attacker: Some(direct),
-            is_direct: attacker.is_some_and(|a| a == direct),
+            direct_attacker: source.direct,
+            is_direct: source
+                .is_direct
+                .unwrap_or_else(|| attacker == source.direct),
             items: Some(world_items!(self)),
-            direct_motion: Some(motion),
+            this_motion: source.victim_motion,
+            attacker_motion: source.attacker_motion,
+            direct_motion: source.direct_motion,
             // `Enchantment.damageContext`: ORIGIN is the victim's position.
             origin,
             ..Default::default()
@@ -1876,11 +1943,27 @@ impl Game<'_> {
     }
     /// `EnchantmentHelper.doPostAttackEffectsWithItemSource`'s victim loop:
     /// each equipment slot's chance, damage from the attacker's random, then wear.
-    pub(super) fn mob_post_attack(
+    pub(in crate::game) fn mob_post_attack(
         &mut self,
         target: u32,
         attacker: Option<Who>,
         direct: Option<&str>,
+        damage_type: Option<&str>,
+    ) {
+        let source = HitSource {
+            direct,
+            ..Default::default()
+        };
+        self.mob_post_attack_from(target, attacker, source, damage_type);
+    }
+    /// [`Self::mob_post_attack`] for a caller that knows the entities themselves: with a known
+    /// `is_direct`, a None `direct` is no direct entity. With a None `is_direct` it is the
+    /// attacker, and the types are compared.
+    pub(in crate::game) fn mob_post_attack_from(
+        &mut self,
+        target: u32,
+        attacker: Option<Who>,
+        source: HitSource<'_>,
         damage_type: Option<&str>,
     ) {
         let attacker_kind = match attacker {
@@ -1898,7 +1981,14 @@ impl Game<'_> {
             None => None,
         };
         let attacker = attacker.filter(|_| attacker_kind.is_some());
-        let direct = direct.or(attacker_kind.as_deref());
+        let (direct, is_direct) = match source.is_direct {
+            Some(is_direct) => (source.direct, is_direct),
+            None => {
+                let direct = source.direct.or(attacker_kind.as_deref());
+                let same = direct.is_some() && direct == attacker_kind.as_deref();
+                (direct, same)
+            }
+        };
         use horizon_client::mobs::finalize as f;
         let Some(m) = self.mobs.iter().find(|m| m.id == target) else {
             return;
@@ -1946,7 +2036,10 @@ impl Game<'_> {
                     this: Some(&kind),
                     attacker: attacker_kind.as_deref(),
                     direct_attacker: direct,
-                    is_direct: direct.is_some() && direct == attacker_kind.as_deref(),
+                    is_direct,
+                    this_motion: source.victim_motion,
+                    attacker_motion: source.attacker_motion,
+                    direct_motion: source.direct_motion,
                     damage_type,
                     items: Some(world_items!(self)),
                     origin,

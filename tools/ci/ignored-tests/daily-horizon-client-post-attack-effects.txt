@@ -1,0 +1,3 @@
+# Resource-backed LivingRef::post_attack_effects test.
+horizon-client game::native_living_refs::tests::post_attack_effects_come_from_the_named_weapon_or_the_attackers_hand lib daily resources
+horizon-client game::native_living_refs::tests::post_attack_requirements_read_the_motion_of_the_named_entities lib daily resources

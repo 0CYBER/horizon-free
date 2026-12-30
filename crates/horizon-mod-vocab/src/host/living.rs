@@ -632,6 +632,33 @@ pub trait LivingBackendMut {
         stack: Option<ItemStack>,
     ) -> Result<bool, StackWriteError>;
     /// Side: server.
+    /// Runs the enchantment effects that follow a hit on `victim`, after damage the mod dealt
+    /// itself (`EnchantmentHelper.doPostAttackEffects`): Thorns on what the victim wears, then
+    /// the weapon's (Fire Aspect, Bane of Arthropods and a data pack's `post_attack`). It deals
+    /// no damage or knockback of its own. Call it when `entity_hurt` answered true, with the
+    /// same `damage_type`, `direct` and `causing`.
+    ///
+    /// With `weapon` None the weapon is what `causing` holds in its main hand; with a stack it
+    /// is that one (`doPostAttackEffectsWithItemSource`). With no `causing` only the victim's
+    /// own effects run. Stale `direct` and `causing` handles count as absent. A mod's own effect
+    /// kinds (`enchant_effect_v2`) are asked only when `causing` is a player.
+    ///
+    /// The hit is direct when `direct` and `causing` are the same entity (`DamageSource.isDirect`);
+    /// vanilla's Fire Aspect asks for that.
+    ///
+    /// The victim must be a mob: false for a player, an armor stand and the dragon, whose
+    /// effects run only with a real hit, and for a stale handle or an unknown damage type. False
+    /// too when `causing` is an armor stand or a player in another level.
+    #[access(WorldOnly)]
+    fn living_post_attack_effects(
+        &mut self,
+        victim: LivingRef,
+        damage_type: &str,
+        direct: Option<EntityRef>,
+        causing: Option<EntityRef>,
+        weapon: Option<ItemStack>,
+    ) -> Result<bool, StackWriteError>;
+    /// Side: server.
     /// Damage an equipped stack without an equip/unequip notification.
     #[access(WorldOnly)]
     fn living_hurt_and_break(

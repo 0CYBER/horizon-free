@@ -1,0 +1,3 @@
+ids = ["handle:LivingRef::post_attack_effects"]
+why = "A mod that deals damage itself could not run what vanilla runs after a hit (EnchantmentHelper.doPostAttackEffects): Thorns, Fire Aspect, Bane of Arthropods and data packs' post_attack effects. player.attack and mob.do_hurt_target do, but also deal their own damage and knockback."
+migrate = "Additive. Call `victim.post_attack_effects(host, damage_type, direct, causing, weapon)` after a hurt call that answered true. Mob victims only."

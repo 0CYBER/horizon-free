@@ -447,7 +447,10 @@ impl Game<'_> {
     }
 
     /// Motion `(fall_distance, is_flying)` of a target entity for enchantment requirements.
-    fn enchantment_target_motion(&self, target: super::commands::Target) -> Option<(f64, bool)> {
+    pub(super) fn enchantment_target_motion(
+        &self,
+        target: super::commands::Target,
+    ) -> Option<(f64, bool)> {
         use super::commands::Target;
         match target {
             Target::Player => self
