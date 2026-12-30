@@ -165,9 +165,6 @@ pub fn installed() -> Vec<Runtime> {
     found
 }
 
-/// The Java homes a `PATH` names: each entry that is a `bin` folder holding the `java` program,
-/// taken as the home above it. Windows spells that program `java.exe`, so a plain `java` finds
-/// nothing there and the runtime would be missed.
 /// The homes one level below the installer `parents` (a macOS bundle's home
 /// is its `Contents/Home`), newest name first and deduped — like
 /// `horizon-prepare`'s discovery, so same-major patch releases resolve to
@@ -192,11 +189,23 @@ fn parent_homes(parents: &[PathBuf]) -> Vec<PathBuf> {
     homes
 }
 
+/// The Java homes a `PATH` names: resolve the `java` program (`java.exe` on Windows) first,
+/// since a PATH entry can be an alias or symlink to the actual `bin` folder.
 fn homes_from_path(path: &OsStr) -> Vec<PathBuf> {
     std::env::split_paths(path)
-        .filter(|dir| dir.file_name().is_some_and(|n| n == "bin"))
-        .filter_map(|dir| fs::canonicalize(dir.join(java_program())).ok())
-        .filter_map(|java| Some(java.parent()?.parent()?.to_path_buf()))
+        .filter_map(|dir| {
+            let java = fs::canonicalize(dir.join(java_program())).ok()?;
+            let bin = java.parent()?;
+            let name = bin.file_name()?;
+            let resolved_bin =
+                name == "bin" || (cfg!(windows) && name.eq_ignore_ascii_case(OsStr::new("bin")));
+            // Keep direct bin entries accepted as before, even if java links
+            // to a program elsewhere under the resolved Java home.
+            if !resolved_bin && !dir.file_name().is_some_and(|n| n == "bin") {
+                return None;
+            }
+            Some(bin.parent()?.to_path_buf())
+        })
         .collect()
 }
 

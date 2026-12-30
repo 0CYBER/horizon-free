@@ -157,13 +157,70 @@ fn a_java_bin_on_the_path_names_the_home_above_it() {
     let dir = scratch("path");
     // A real home spells its program the way this OS starts one: java.exe on Windows.
     let home = fake_home(&dir.join("jdk"), "21.0.5");
+    let unrelated = dir.join("Programs").join("Java");
+    fs::create_dir_all(&unrelated).unwrap();
+    fs::write(unrelated.join(java_program()), b"").unwrap();
     let path = std::env::join_paths([
-        // Not a `bin` folder at all, then a `bin` with no java in it.
-        dir.join("Programs").join("Java"),
+        // A java program outside bin, then a bin with no java in it.
+        unrelated,
         dir.join("nobin").join("bin"),
         home.join("bin"),
     ])
     .unwrap();
     assert_eq!(homes_from_path(&path), [fs::canonicalize(&home).unwrap()]);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn java_paths_through_directory_and_program_symlinks_name_the_real_home() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = fake_home(&dir.path().join("jdk"), "21.0.5");
+    let tools = dir.path().join("tools");
+    symlink(home.join("bin"), &tools).unwrap();
+    let wrappers = dir.path().join("wrappers");
+    fs::create_dir_all(&wrappers).unwrap();
+    symlink(home.join("bin/java"), wrappers.join("java")).unwrap();
+
+    let expected = fs::canonicalize(&home).unwrap();
+    for path in [tools, wrappers] {
+        let path = std::env::join_paths([path]).unwrap();
+        let homes = homes_from_path(&path);
+        assert_eq!(homes.as_slice(), std::slice::from_ref(&expected));
+        let found = runtime(homes[0].clone(), Source::Installed).unwrap();
+        assert_eq!(found.major, 21);
+        assert_eq!(
+            pick(&need(21), None, &[], std::slice::from_ref(&found)).unwrap(),
+            Some(found)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_direct_bin_path_keeps_its_legacy_resolved_home_if_java_links_elsewhere() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = fake_home(&dir.path().join("jdk"), "21.0.5");
+    let lib = home.join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    let real_java = lib.join("java-real");
+    fs::write(&real_java, b"").unwrap();
+    fs::remove_file(home.join("bin/java")).unwrap();
+    symlink(&real_java, home.join("bin/java")).unwrap();
+    let path = std::env::join_paths([home.join("bin")]).unwrap();
+    let homes = homes_from_path(&path);
+    assert_eq!(homes, [fs::canonicalize(&home).unwrap()]);
+    assert!(runtime(homes[0].clone(), Source::Installed).is_some());
+
+    // The fallback belongs to a direct bin entry only, not an arbitrary alias
+    // whose executable resolves to a non-bin directory.
+    let wrappers = dir.path().join("wrappers");
+    fs::create_dir_all(&wrappers).unwrap();
+    symlink(real_java, wrappers.join("java")).unwrap();
+    let path = std::env::join_paths([wrappers]).unwrap();
+    assert!(homes_from_path(&path).is_empty());
 }
