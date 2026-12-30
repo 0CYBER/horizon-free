@@ -199,7 +199,11 @@ pub enum BlockReaction {
     PutOut,
 }
 /// `onProjectileHit` of the blocks a burning projectile lights, before `Projectile.mayInteract`.
-pub fn burning_reaction(registry: &BlockRegistry, state: BlockStateId) -> Option<BlockReaction> {
+pub fn burning_reaction(
+    registry: &BlockRegistry,
+    facts: &BlockFacts,
+    state: BlockStateId,
+) -> Option<BlockReaction> {
     let block = registry.state(state)?;
     let flag = |key: &str| block.properties.get(key).is_some_and(|v| &**v == "true");
     let lit = || {
@@ -214,7 +218,7 @@ pub fn burning_reaction(registry: &BlockRegistry, state: BlockStateId) -> Option
         "minecraft:campfire" | "minecraft:soul_campfire" if unlit => {
             lit().map(BlockReaction::Light)
         }
-        name if unlit && (name.ends_with("candle") || name.ends_with("candle_cake")) => {
+        _ if unlit && facts.get(state).has_class("AbstractCandleBlock") => {
             lit().map(BlockReaction::LightCandle)
         }
         _ => None,
@@ -1501,10 +1505,12 @@ impl Ticker<'_, '_, '_, '_> {
     }
     /// `onProjectileHit` of the blocks a burning projectile lights.
     fn block_reaction(&self, state: BlockStateId) -> Option<BlockReaction> {
-        burning_reaction(self.scene.registry, state).filter(|reaction| match reaction {
-            BlockReaction::PrimeTnt => self.may_interact() && self.scene.tnt_explodes,
-            BlockReaction::Light(_) | BlockReaction::PutOut => self.may_interact(),
-            BlockReaction::LightCandle(_) => true,
+        burning_reaction(self.scene.registry, self.scene.facts, state).filter(|reaction| {
+            match reaction {
+                BlockReaction::PrimeTnt => self.may_interact() && self.scene.tnt_explodes,
+                BlockReaction::Light(_) | BlockReaction::PutOut => self.may_interact(),
+                BlockReaction::LightCandle(_) => true,
+            }
         })
     }
     /// `Entity.applyEffectsFromBlocks`: the sweep keeps the arrow's

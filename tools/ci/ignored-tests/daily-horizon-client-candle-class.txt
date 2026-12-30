@@ -1,0 +1,2 @@
+# Resource-backed test of the blocks a burning projectile lights as candles.
+horizon-client game::projectile_block_impacts::candle_tests::a_burning_projectile_knows_a_candle_by_its_class_not_its_id lib daily resources

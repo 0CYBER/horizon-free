@@ -104,7 +104,7 @@ impl Game<'_> {
             let state = g.world.block(pos[0], pos[1], pos[2]);
             let refused = g.shooter_mode(hitter.owner, shot.owner_uuid) == GameMode::Adventure
                 && matches!(
-                    burning_reaction(g.pack.assets.registry, state),
+                    burning_reaction(g.pack.assets.registry, g.res.facts(), state),
                     Some(BlockReaction::PrimeTnt)
                 );
             if shot.burning && !refused {
