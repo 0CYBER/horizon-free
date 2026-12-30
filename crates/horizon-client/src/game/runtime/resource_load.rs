@@ -944,16 +944,42 @@ pub(super) fn load_resources_with_source(
             .iter()
             .map(|declared| declared.id.as_str());
         let custom_components = horizon_protocol::item::custom::entries().map(|(_, name)| name);
-        let mut namespaces = persistent_registry_namespaces(
-            &builtin,
-            declared_attributes
-                .chain(declared_game_rules)
-                .chain(declared_entities)
-                .chain(custom_components),
-        );
-        namespaces.extend(level_mods::registry_entry_namespaces(
-            resolved.data_changes(),
-        ));
+        let declared: Vec<&str> = declared_attributes
+            .chain(declared_game_rules)
+            .chain(declared_entities)
+            .chain(custom_components)
+            .collect();
+        let mut namespaces = persistent_registry_namespaces(&builtin, declared.iter().copied());
+        let data_namespaces = level_mods::registry_entry_namespaces(resolved.data_changes());
+        // The mods' `without_mod` replacements, against everything registered.
+        if let Some(replacements) = level_mods::replacements() {
+            let registry = assets.registry;
+            let blocks = (0..registry.len() as u32)
+                .filter_map(|id| registry.state(horizon_world::registry::BlockStateId(id)))
+                .map(|state| state.name.as_str());
+            let items = (builtin.get("minecraft:item"))
+                .into_iter()
+                .flat_map(|ids| ids.names.iter().map(String::as_str));
+            // Any other registered content of a namespace has nothing to stand in for it.
+            let other_names = (PERSISTENT_REGISTRIES.iter())
+                .filter(|name| **name != "minecraft:item")
+                .filter_map(|name| builtin.get(name))
+                .flat_map(|ids| ids.names.iter().map(String::as_str))
+                .chain(declared.iter().copied());
+            let mut others = level_mods::mod_namespaces(other_names);
+            others.extend(data_namespaces.iter().cloned());
+            let resolved = replacements.resolve(blocks, items, others.iter().map(String::as_str));
+            // The block entity data stays, but another type of block cannot use it.
+            for (id, to) in &resolved.blocks {
+                if let Some(kind) = level_mods::unreadable_block_entity(id, to) {
+                    log::warn!(
+                        "Horizon: {id}: without_mod: {to} has no {kind} block entity, so it cannot use what {id} holds"
+                    );
+                }
+            }
+            level_mods::set_replacements(Some(resolved));
+        }
+        namespaces.extend(data_namespaces);
         namespaces.sort();
         namespaces.dedup();
         level_mods::set_registry_namespaces(Some(namespaces));

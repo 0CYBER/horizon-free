@@ -12,8 +12,14 @@
 //! registers now, and each saved persistent-registry namespace that nothing registers now: opening
 //! the world with a mod missing turns those blocks into air, or drops the items and entities they
 //! name, with what they hold, for good.
+//!
+//! A mod's `without_mod` fields name the vanilla block or item read in place of one of its own
+//! when it is not loaded. They are recorded as `WithoutMod` while the mod is loaded, kept after
+//! it is gone (a chunk not loaded since still names its blocks), and installed when the world
+//! opens ([`install_replacements`]).
 use super::{Level, Tag, compound_or_empty, put, string, text};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{Mutex, RwLock},
 };
@@ -197,6 +203,231 @@ const REGISTRY_MODS: &str = "RegistryMods";
 /// files this process registers, once startup said which.
 static REGISTRY_NAMESPACE_LIST: RwLock<Option<Vec<String>>> = RwLock::new(None);
 const BUILD_COMMIT: &str = "LastSavedCommit";
+const WITHOUT_MOD: &str = "WithoutMod";
+
+/// The vanilla blocks and items that stand in for mod ones whose mod is not loaded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Replacements {
+    /// Mod block id to vanilla block id.
+    pub blocks: BTreeMap<String, String>,
+    /// Mod item id to vanilla item id.
+    pub items: BTreeMap<String, String>,
+    /// Namespaces named above that also have content with nothing to stand in for it, or a block
+    /// whose stand-in cannot use what it holds ([`unreadable_block_entity`]).
+    pub partial: BTreeSet<String>,
+}
+
+/// How much of a missing mod's content has a vanilla stand-in ([`Replacements`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Plain {
+    #[default]
+    None,
+    Some,
+    All,
+}
+
+fn namespace_of(id: &str) -> &str {
+    id.split_once(':')
+        .map_or("minecraft", |(namespace, _)| namespace)
+}
+
+impl Replacements {
+    /// The namespaces with a replaced block or item.
+    fn namespaces(&self) -> BTreeSet<&str> {
+        self.blocks
+            .keys()
+            .chain(self.items.keys())
+            .map(|id| namespace_of(id))
+            .collect()
+    }
+
+    /// How much of `namespace` these cover.
+    pub fn coverage(&self, namespace: &str) -> Plain {
+        if !self.namespaces().contains(namespace) {
+            Plain::None
+        } else if self.partial.contains(namespace) {
+            Plain::Some
+        } else {
+            Plain::All
+        }
+    }
+
+    /// The declared replacements this start can use: those whose vanilla id exists, with
+    /// [`Replacements::partial`] worked out from everything registered. `blocks` and `items` are
+    /// every registered name of each; `others` the namespaces with any other saved content.
+    pub fn resolve<'a>(
+        &self,
+        blocks: impl IntoIterator<Item = &'a str>,
+        items: impl IntoIterator<Item = &'a str>,
+        others: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let blocks: BTreeSet<&str> = blocks.into_iter().collect();
+        let items: BTreeSet<&str> = items.into_iter().collect();
+        let usable = |declared: &BTreeMap<String, String>, kind: &str, known: &BTreeSet<&str>| {
+            declared
+                .iter()
+                .filter(|(id, to)| {
+                    let known = known.contains(to.as_str());
+                    if !known {
+                        log::warn!("Horizon: {id}: without_mod: there is no {kind} {to}");
+                    }
+                    known
+                })
+                .map(|(id, to)| (id.clone(), to.clone()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let mut resolved = Self {
+            blocks: usable(&self.blocks, "block", &blocks),
+            items: usable(&self.items, "item", &items),
+            partial: BTreeSet::new(),
+        };
+        let lost = (blocks.iter())
+            .filter(|name| !resolved.blocks.contains_key(**name))
+            .chain((items.iter()).filter(|name| !resolved.items.contains_key(**name)))
+            .map(|name| namespace_of(name))
+            .chain(others);
+        let replaced = resolved.namespaces();
+        let mut partial: BTreeSet<String> = lost
+            .filter(|namespace| replaced.contains(namespace))
+            .map(str::to_owned)
+            .collect();
+        partial.extend(
+            (resolved.blocks.iter())
+                .filter(|(id, to)| unreadable_block_entity(id, to).is_some())
+                .map(|(id, _)| namespace_of(id).to_owned()),
+        );
+        resolved.partial = partial;
+        resolved
+    }
+
+    /// Without the ids of `loaded` namespaces.
+    fn without(mut self, loaded: &BTreeSet<&str>) -> Self {
+        self.blocks
+            .retain(|id, _| !loaded.contains(namespace_of(id)));
+        self.items
+            .retain(|id, _| !loaded.contains(namespace_of(id)));
+        self.partial
+            .retain(|namespace| !loaded.contains(namespace.as_str()));
+        self
+    }
+}
+
+/// The block entity type of the block `id` when the one read in its place, `to`, has not that
+/// one, so it cannot use what `id` saved. A mod block has its template's.
+pub fn unreadable_block_entity(id: &str, to: &str) -> Option<String> {
+    let kind = |block: &str| {
+        let declared = crate::block_entity_types::type_for(block).map(str::to_owned);
+        declared.or_else(|| {
+            let held = crate::containers::BlockEntity::for_block(block)?;
+            Some(super::block_entity_id(&held, block).to_owned())
+        })
+    };
+    kind(id).filter(|held| kind(to).as_ref() != Some(held))
+}
+
+/// What the loaded mods' `without_mod` fields name, once startup said it.
+static REPLACEMENTS: RwLock<Option<Replacements>> = RwLock::new(None);
+
+/// The loaded mods' replacements, which every `level.dat` written from here on records.
+/// Returns the ones it replaced, for a test to put back.
+pub fn set_replacements(replacements: Option<Replacements>) -> Option<Replacements> {
+    std::mem::replace(
+        &mut *REPLACEMENTS.write().unwrap_or_else(|e| e.into_inner()),
+        replacements,
+    )
+}
+
+/// The replacements `set_replacements` gave; `None` before it.
+pub fn replacements() -> Option<Replacements> {
+    REPLACEMENTS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// The replacements a `level.dat`'s root records.
+pub fn replacements_in(root: &Tag) -> Replacements {
+    let Some(record) = root.get(COMPOUND).and_then(|c| c.get(WITHOUT_MOD)) else {
+        return Replacements::default();
+    };
+    let map = |key: &str| match record.get(key) {
+        Some(Tag::Compound(map)) => map
+            .iter()
+            .filter_map(|(id, to)| Some((id.to_string_lossy(), text(Some(to))?)))
+            .collect(),
+        _ => BTreeMap::new(),
+    };
+    let partial = match record.get("Partial") {
+        Some(Tag::List(namespaces)) => namespaces
+            .iter()
+            .filter_map(|namespace| text(Some(namespace)))
+            .collect(),
+        _ => BTreeSet::new(),
+    };
+    Replacements {
+        blocks: map("Blocks"),
+        items: map("Items"),
+        partial,
+    }
+}
+
+/// Records `current` in `root`, keeping what it says of namespaces not in `loaded`: those of
+/// mods since removed.
+fn write_replacements(root: &mut Tag, current: &Replacements, loaded: &[String]) {
+    let mut loaded: BTreeSet<&str> = loaded.iter().map(String::as_str).collect();
+    loaded.extend(current.namespaces());
+    let mut record = replacements_in(root).without(&loaded);
+    record.blocks.extend(current.blocks.clone());
+    record.items.extend(current.items.clone());
+    record.partial.extend(current.partial.clone());
+    let mut compound = compound_or_empty(root.get(COMPOUND).cloned());
+    if record.blocks.is_empty() && record.items.is_empty() {
+        if let Tag::Compound(map) = &mut compound {
+            map.remove(&WITHOUT_MOD.into());
+        }
+    } else {
+        let map = |ids: &BTreeMap<String, String>| {
+            Tag::Compound(
+                ids.iter()
+                    .map(|(id, to)| (id.as_str().into(), string(to)))
+                    .collect(),
+            )
+        };
+        let partial = record.partial.iter().map(|namespace| string(namespace));
+        put(
+            &mut compound,
+            WITHOUT_MOD,
+            Tag::compound([
+                ("Blocks", map(&record.blocks)),
+                ("Items", map(&record.items)),
+                ("Partial", Tag::List(partial.collect())),
+            ]),
+        );
+    }
+    if matches!(&compound, Tag::Compound(map) if map.is_empty()) {
+        if let Tag::Compound(map) = root {
+            map.remove(&COMPOUND.into());
+        }
+    } else {
+        put(root, COMPOUND, compound);
+    }
+}
+
+/// Makes every block and item read from here on stand in the ones the world in `dir` records
+/// for mods that are not loaded, in place of the last world's (`replaced_ids`). A world's open
+/// does this before it reads anything saved.
+pub fn install_replacements(dir: &Path, loaded: &Loaded) {
+    let namespaces: BTreeSet<&str> = loaded
+        .namespaces
+        .iter()
+        .chain(&loaded.registry_namespaces)
+        .map(String::as_str)
+        .collect();
+    let record = super::read_level_dat(dir)
+        .map_or_else(Replacements::default, |root| replacements_in(&root))
+        .without(&namespaces);
+    horizon_world::replaced_ids::set(record.blocks, record.items);
+}
 
 /// The content-only mods this process loaded, once startup said which.
 static CONTENT: RwLock<Option<Vec<ModRecord>>> = RwLock::new(None);
@@ -460,6 +691,10 @@ fn write_horizon(root: &mut Tag, had_saved_list: bool) {
         build_commit(),
         had_saved_list,
     );
+    if let Some(current) = replacements() {
+        let loaded: Vec<String> = namespaces.into_iter().chain(registries).flatten().collect();
+        write_replacements(root, &current, &loaded);
+    }
 }
 
 /// `write` with what it records given. Empty lists and absent commits are omitted,
@@ -626,6 +861,8 @@ pub struct MissingMod {
     /// Its namespace had entries in persistent registries when the world was saved, and nothing
     /// registers them now.
     pub registry: bool,
+    /// How much of what it loses has a vanilla stand-in.
+    pub plain: Plain,
 }
 
 impl MissingMod {
@@ -677,6 +914,7 @@ pub fn missing(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
                     content: false,
                     blocks: false,
                     registry: false,
+                    plain: Plain::None,
                 });
                 missing.len() - 1
             }
@@ -732,6 +970,10 @@ pub fn missing(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
             entry(&mut missing, id, "");
         }
     }
+    let replacements = replacements_in(root);
+    for m in &mut missing {
+        m.plain = replacements.coverage(&m.id);
+    }
     missing.sort_by(|a, b| a.id.cmp(&b.id));
     missing
 }
@@ -781,6 +1023,7 @@ pub fn changed(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
                 content: !code,
                 blocks: false,
                 registry: false,
+                plain: Plain::None,
             }),
         }
     }
@@ -930,7 +1173,17 @@ pub fn describe(m: &MissingMod) -> String {
         return crate::lang::tr("horizon.missing_mods.left_out", &[&m.id]);
     }
     let kinds = affected_kinds(m);
-    crate::lang::tr("horizon.missing_mods.mod", &[&m.id, &version, &kinds])
+    let line = crate::lang::tr("horizon.missing_mods.mod", &[&m.id, &version, &kinds]);
+    with_plain(line, m.plain)
+}
+
+/// `line` with what a missing mod's vanilla stand-ins keep of it.
+pub fn with_plain(line: String, plain: Plain) -> String {
+    match plain {
+        Plain::None => line,
+        Plain::Some => crate::lang::tr("horizon.missing_mods.plain_some", &[&line]),
+        Plain::All => crate::lang::tr("horizon.missing_mods.plain_all", &[&line]),
+    }
 }
 
 /// The translated kinds of saved mod state affected by opening without this mod.
@@ -956,6 +1209,8 @@ pub fn refusal_lines(missing: &[MissingMod]) -> Vec<String> {
     let mut lines: Vec<String> = missing.iter().map(describe).collect();
     let refused = if missing.iter().all(MissingMod::unknown) {
         "horizon.missing_mods.server.refused_unknown"
+    } else if missing.iter().all(|m| m.plain == Plain::All) {
+        "horizon.missing_mods.server.refused_plain"
     } else {
         "horizon.missing_mods.server.refused"
     };

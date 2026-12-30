@@ -307,14 +307,32 @@ impl BlockRegistry {
     /// spellings of one string) simply get their own entries with the same id.
     pub fn saved_state_id(&self, tag: &Tag) -> Option<BlockStateId> {
         let cacheable = cacheable_saved_state(tag);
-        if cacheable && let Some(hit) = self.saved_states.get(tag) {
+        // A cached miss is asked again while ids are replaced (`replaced_ids`): the cache
+        // outlives the world whose table answered it.
+        if cacheable
+            && let Some(hit) = self.saved_states.get(tag)
+            && (hit.is_some() || !crate::replaced_ids::any())
+        {
             return hit;
         }
         let id = self.tolerant_state_id_from_nbt(tag);
-        if cacheable {
+        // Nor is a block read in another's place kept: the next world may not replace it.
+        if cacheable && id.is_none_or(|id| self.saved_as(tag, id)) {
             self.saved_states.insert(tag, id);
         }
         id
+    }
+    /// Whether `tag` names the block of `id` itself, not one read in its place.
+    fn saved_as(&self, tag: &Tag, id: BlockStateId) -> bool {
+        let name = match tag {
+            Tag::String(name) => Some(name),
+            _ => match tag.get("id") {
+                Some(Tag::String(name)) => Some(name),
+                _ => None,
+            },
+        };
+        name.zip(self.state(id))
+            .is_some_and(|(name, state)| name.0.iter().copied().eq(state.name.encode_utf16()))
     }
     pub fn default_state(&self, name: &str) -> Option<BlockStateId> {
         self.data.defaults.get(name).copied()
@@ -343,7 +361,12 @@ impl BlockRegistry {
         name: &str,
         properties: &[(&str, &str)],
     ) -> Option<BlockStateId> {
-        let default = self.default_state(name)?;
+        let Some(default) = self.default_state(name) else {
+            // A removed mod's block with a vanilla one to read it as (`replaced_ids`).
+            let replacement = crate::replaced_ids::block(name)?;
+            self.default_state(&replacement)?;
+            return self.tolerant_state_id(&replacement, properties);
+        };
         let default_state = self.state(default)?;
         if default_state.properties.is_empty() {
             return Some(default);
@@ -1007,6 +1030,20 @@ mod tests {
                 .to_string()
                 .contains("invalid block property value")
         );
+    }
+
+    /// A removed mod's saved state reads as the block named in its place, with the properties
+    /// both have; the registry's cache keeps neither answer past the table that gave it.
+    #[test]
+    fn a_replaced_block_reads_as_its_replacement_only_while_installed() {
+        let registry = registry();
+        let saved = state("gone:log", &[("axis", "z"), ("extra", "1")]);
+        assert_eq!(registry.saved_state_id(&saved), None);
+        let table = [("gone:log".to_owned(), "test:log".to_owned())];
+        crate::replaced_ids::set(table.into(), Default::default());
+        assert_eq!(registry.saved_state_id(&saved), Some(BlockStateId(4)));
+        crate::replaced_ids::set(Default::default(), Default::default());
+        assert_eq!(registry.saved_state_id(&saved), None);
     }
 
     #[test]

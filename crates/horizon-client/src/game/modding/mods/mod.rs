@@ -1192,6 +1192,28 @@ mod particle_registry_reload_tests {
     }
 }
 
+/// What the mods' `without_mod` fields name, as declared: the resources' load keeps the ones
+/// whose vanilla id exists (`level_mods::Replacements::resolve`). A block's own item follows
+/// its block.
+fn declared_replacements(
+    mods: &[horizon_client::mod_content::ContentMod],
+) -> horizon_client::save::level_mods::Replacements {
+    let mut declared = horizon_client::save::level_mods::Replacements::default();
+    for content in mods.iter().map(|m| &m.content) {
+        declared.blocks.extend(content.blocks_without_mod.clone());
+        declared.items.extend(content.items_without_mod.clone());
+        declared.items.extend(
+            (content.blocks.iter())
+                .filter(|block| block.item)
+                .filter_map(|block| {
+                    let to = content.blocks_without_mod.get(&block.id)?;
+                    Some((block.id.clone(), to.clone()))
+                }),
+        );
+    }
+    declared
+}
+
 /// The content root with everything the mods declare registered against the
 /// process: block entities, mob effects, entity and menu types, fluid looks,
 /// and the protocol's local mod list, each set once.
@@ -1232,6 +1254,7 @@ fn register_content(
     // What every level.dat saved from here on records, and what a world is checked against
     // before it opens (`level_mods`).
     horizon_client::save::level_mods::set_content_mods(Some(overlay.content_mods));
+    horizon_client::save::level_mods::set_replacements(Some(declared_replacements(&overlay.mods)));
     if overlay.root.prepared() != root {
         log::info!(
             "Horizon: content from {} mod(s) in {}",

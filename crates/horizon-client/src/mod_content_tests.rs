@@ -3293,6 +3293,7 @@ fn a_content_mod_adding_only_a_variant_records_its_registry_namespace() {
             content: true,
             blocks: false,
             registry: true,
+            plain: Default::default(),
         }]
     );
     let _ = fs::remove_dir_all(&scratch);

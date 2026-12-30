@@ -9560,7 +9560,19 @@ fn decode_lod_surfaces_with(
             let palette: Vec<_> = palette
                 .iter()
                 .map(|entry| {
-                    let descriptor = BlockState::from_nbt(entry).ok()?;
+                    let mut descriptor = BlockState::from_nbt(entry).ok()?;
+                    let replaced = (registry.default_state(&descriptor.name).is_none())
+                        .then(|| horizon_world::replaced_ids::block(&descriptor.name))
+                        .flatten();
+                    // As the chunk reads it: the property values both blocks have.
+                    if let Some(name) = replaced {
+                        descriptor.name = name;
+                        let state = registry.tolerant_state_id_from_nbt(entry);
+                        layers.push(descriptor.name == "minecraft:snow");
+                        return Some(state.map(|state| {
+                            classify_lod_state(state, &descriptor.name, properties, water_state)
+                        }));
+                    }
                     layers.push(descriptor.name == "minecraft:snow");
                     let state = *states.entry(descriptor.clone()).or_insert_with(|| {
                         registry

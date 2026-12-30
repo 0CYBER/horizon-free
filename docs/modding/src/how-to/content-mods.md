@@ -85,6 +85,35 @@ No declaration conversion runs per tick.
 
 ### Choosing what remains after removal
 
+A player who removes your mod loses its blocks and items, unless each block and item file
+names the vanilla one to become with `without_mod`:
+
+```json
+{ "template": "minecraft:barrel", "without_mod": "minecraft:barrel" }
+```
+
+While your mod is loaded the game records these names in the world's `level.dat`
+(`horizon.WithoutMod`). When the mod's namespace is not loaded, a saved state of the block is
+read as that vanilla block, with the property values both have, and its block entity data
+stays. A saved item stack becomes the named item, with its count and components. A block's own
+item follows its block. Use a block that keeps the same data: a barrel's contents stay in a
+`minecraft:barrel`, not in a `minecraft:stone`. A target with another kind of block entity
+keeps the data in the save but cannot use it: the game logs a warning at load, and the missing-mod
+prompt does not say your blocks keep what they hold.
+
+- The names are recorded when the world is saved with the mod, so a world not saved since you
+  added them still loses the blocks.
+- The conversion is one way: what is loaded and saved without the mod stays vanilla when the
+  mod returns. Chunks not loaded meanwhile come back as yours.
+- Blocks and items only. Your own block entity types, entities, custom components, potions and
+  other registered content are not converted, and blocks declared in code have no
+  `without_mod`.
+- The question before such a world opens (and a dedicated server's refusal, see
+  [saved-world mod mismatches](../reference/saved-world-mod-mismatch.md)) says which mods'
+  content becomes vanilla.
+
+#### When your mod removes a block in play
+
 Implement `BlockPart::remove_block` for a block that leaves a support or another
 state behind when removed. This server-only replacement receives the dimension,
 position, removed state and `moved_by_piston`. Answer `Some(state)` to choose the

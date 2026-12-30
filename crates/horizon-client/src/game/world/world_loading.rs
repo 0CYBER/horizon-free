@@ -118,6 +118,11 @@ impl WorldRequest {
         upgrade: &horizon_world::datafix::progress::UpgradeProgress,
     ) -> Result<PreparedWorld> {
         let _prepare_step = startup::step("world.prepare");
+        // Before anything saved is read: the blocks and items of mods since removed.
+        horizon_client::save::level_mods::install_replacements(
+            &self.save_root,
+            &horizon_client::save::level_mods::Loaded::now(),
+        );
         // Prepare the shared loot snapshot before spawn chunks and server gameplay start.
         // Container loading only installs pending tags; first inventory access uses this data.
         // Every world opens here: on the server thread, on a dedicated server.

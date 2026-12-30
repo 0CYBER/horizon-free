@@ -88,10 +88,13 @@ fn handle_problems(problems: Vec<level_mods::MissingMod>, allowed: bool) -> Resu
     if allowed {
         let (lines, allowed) = in_english(|| {
             let lines: Vec<String> = missing.iter().map(level_mods::describe).collect();
-            let allowed = horizon_client::lang::tr(
-                "horizon.missing_mods.server.allowed",
-                &[&level_mods::ALLOW_FLAG],
-            );
+            let plain = missing.iter().all(|m| m.plain == level_mods::Plain::All);
+            let key = if plain {
+                "horizon.missing_mods.server.allowed_plain"
+            } else {
+                "horizon.missing_mods.server.allowed"
+            };
+            let allowed = horizon_client::lang::tr(key, &[&level_mods::ALLOW_FLAG]);
             (lines, allowed)
         });
         for line in &lines {
@@ -161,6 +164,7 @@ mod tests {
             content: false,
             blocks: false,
             registry: false,
+            plain: Default::default(),
         };
         let mut outcome = None;
         let lines = super::super::capture_log(|| {
@@ -177,6 +181,7 @@ mod tests {
             content: false,
             blocks: true,
             registry: false,
+            plain: Default::default(),
         };
         let mut outcome = None;
         let lines = super::super::capture_log(|| {

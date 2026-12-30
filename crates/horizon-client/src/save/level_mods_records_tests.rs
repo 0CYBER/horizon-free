@@ -64,6 +64,7 @@ fn missing_mod(
         content,
         blocks,
         registry,
+        plain: Default::default(),
     }
 }
 
@@ -132,6 +133,7 @@ fn changed_mod(id: &str, saved: &str, current: &str) -> MissingMod {
         content: false,
         blocks: false,
         registry: false,
+        plain: Default::default(),
     }
 }
 
@@ -278,6 +280,7 @@ fn problems_combine_a_changed_version_and_lost_blocks_by_mod() {
         vec![MissingMod {
             current_version: Some("2.0.0".into()),
             registry: true,
+            plain: Default::default(),
             ..missing_mod("items", "1.0.0", false, false, false, true)
         }]
     );
@@ -558,4 +561,139 @@ fn a_world_without_records_counts_every_mod_left_out() {
         problems(&named, &left_out),
         [missing_mod("addon", "1.0.0", true, false, true, false)]
     );
+}
+
+/// `without_mod` replacements stay in `level.dat` after their mod is gone, its blocks and items
+/// read as the vanilla ones with what they hold, and the question says so (#30612).
+#[test]
+fn a_removed_mods_blocks_and_items_read_as_the_vanilla_ones_it_named() {
+    let pairs = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let declared = Replacements {
+        blocks: pairs(&[
+            ("plainwoods:barrel", "minecraft:barrel"),
+            ("plainwoods:typo", "minecraft:no_such_block"),
+        ]),
+        items: pairs(&[("plainwoods:barrel", "minecraft:barrel")]),
+        partial: Default::default(),
+    };
+    let blocks = ["minecraft:barrel", "plainwoods:barrel"];
+    let items = ["minecraft:barrel", "plainwoods:barrel"];
+    let all = declared.resolve(blocks, items, []);
+    assert!(!all.blocks.contains_key("plainwoods:typo"));
+    assert_eq!(all.coverage("plainwoods"), Plain::All);
+    for (blocks, others) in [
+        (["plainwoods:barrel", "plainwoods:other"], None),
+        (
+            ["plainwoods:barrel", "minecraft:barrel"],
+            Some("plainwoods"),
+        ),
+    ] {
+        let all_blocks = blocks.into_iter().chain(["minecraft:barrel"]);
+        let some = declared.resolve(all_blocks, items, others);
+        assert_eq!(some.coverage("plainwoods"), Plain::Some);
+    }
+
+    // Saved while the mod is loaded, and again once it is gone.
+    let mut saved = root(&[], &[("plainwoods", "1.0.0")], &["plainwoods"]);
+    write_replacements(&mut saved, &all, &["plainwoods".to_owned()]);
+    write_replacements(&mut saved, &Replacements::default(), &[]);
+    assert_eq!(replacements_in(&saved), all);
+    let loss = missing(&saved, &Loaded::default());
+    assert_eq!(loss.len(), 1);
+    assert_eq!(loss[0].plain, Plain::All);
+
+    let dir = std::env::temp_dir().join(format!("horizon-without-mod-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_dat(&dir.join("level.dat"), saved.clone()).unwrap();
+    let text = |s: &str| Tag::String(s.into());
+    let stack = Tag::compound([
+        ("id", text("plainwoods:barrel")),
+        ("count", Tag::Int(3)),
+        (
+            "components",
+            Tag::compound([("minecraft:custom_name", text("Apples"))]),
+        ),
+    ]);
+    let read = || horizon_items::item_nbt::item_from_nbt(&stack).unwrap();
+
+    install_replacements(&dir, &Loaded::default());
+    assert_eq!(
+        horizon_world::replaced_ids::block("plainwoods:barrel").as_deref(),
+        Some("minecraft:barrel")
+    );
+    let plain = read();
+    assert_eq!((&*plain.item, plain.count), ("minecraft:barrel", 3));
+    assert!(plain.extra.is_some(), "the components stay");
+
+    // A stack inside another stack's components reads the same way.
+    let bundle = Tag::compound([
+        ("id", text("minecraft:bundle")),
+        (
+            "components",
+            Tag::compound([("minecraft:bundle_contents", Tag::List(vec![stack.clone()]))]),
+        ),
+    ]);
+    let saved_bundle = horizon_items::item_nbt::item_to_nbt(
+        &horizon_items::item_nbt::item_from_nbt(&bundle).unwrap(),
+    );
+    let inside = format!("{saved_bundle:?}");
+    assert!(!inside.contains("plainwoods"), "{inside}");
+
+    // With the mod loaded, its ids are its own.
+    let loaded = Loaded {
+        namespaces: vec!["plainwoods".to_owned()],
+        ..Loaded::default()
+    };
+    install_replacements(&dir, &loaded);
+    assert_eq!(&*read().item, "plainwoods:barrel");
+
+    // Loaded again without the fields, the record goes.
+    write_replacements(
+        &mut saved,
+        &Replacements::default(),
+        &["plainwoods".to_owned()],
+    );
+    assert_eq!(replacements_in(&saved), Replacements::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A replacement without the block's own block entity type is what the load warns about.
+#[test]
+fn a_replacement_with_another_block_entity_cannot_use_what_the_block_holds() {
+    let lost = |id, to| unreadable_block_entity(id, to);
+    assert_eq!(
+        lost("minecraft:chest", "minecraft:barrel").as_deref(),
+        Some("minecraft:chest")
+    );
+    assert_eq!(
+        lost("minecraft:chest", "minecraft:stone").as_deref(),
+        Some("minecraft:chest")
+    );
+    assert_eq!(lost("minecraft:barrel", "minecraft:barrel"), None);
+    assert_eq!(lost("minecraft:stone", "minecraft:barrel"), None);
+
+    // Every block has a stand-in either way, but one that cannot use what the block holds leaves
+    // the namespace partly covered, so the prompt does not say the contents are kept.
+    for (to, coverage) in [
+        ("minecraft:chest", Plain::All),
+        ("minecraft:barrel", Plain::Some),
+    ] {
+        let declared = Replacements {
+            blocks: [
+                ("minecraft:chest", to),
+                ("minecraft:barrel", "minecraft:barrel"),
+            ]
+            .map(|(id, to)| (id.to_owned(), to.to_owned()))
+            .into(),
+            ..Replacements::default()
+        };
+        let resolved = declared.resolve(["minecraft:chest", "minecraft:barrel"], [], []);
+        assert_eq!(resolved.coverage("minecraft"), coverage, "{to}");
+    }
 }

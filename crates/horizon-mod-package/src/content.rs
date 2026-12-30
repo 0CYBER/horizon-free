@@ -705,6 +705,8 @@ struct BlockFile {
     components: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     menu: Option<String>,
+    #[serde(default)]
+    without_mod: Option<String>,
 }
 fn yes() -> bool {
     true
@@ -1167,6 +1169,7 @@ struct ItemFile {
     block: Option<String>,
     arm_pose: Option<ArmPose>,
     shrink_after_ticks: Option<std::num::NonZeroU16>,
+    without_mod: Option<String>,
 }
 
 /// An item the mod adds: a vanilla template item's components under a new
@@ -1636,6 +1639,11 @@ pub struct Content {
     /// for each file-declared block, keyed by block id. Code-declared blocks have none.
     pub block_files: BTreeMap<String, String>,
     pub items: Vec<Item>,
+    /// The vanilla block each block file's `without_mod` names, by the mod block's id: what a
+    /// world reads it as when the mod is not loaded.
+    pub blocks_without_mod: BTreeMap<String, String>,
+    /// [`Content::blocks_without_mod`] for item files, by the mod item's id.
+    pub items_without_mod: BTreeMap<String, String>,
     pub effects: Vec<MobEffect>,
     /// Its potions, by id.
     pub potions: Vec<Potion>,
@@ -1777,6 +1785,8 @@ impl Content {
             blocks: Vec::new(),
             block_files: BTreeMap::new(),
             items: Vec::new(),
+            blocks_without_mod: BTreeMap::new(),
+            items_without_mod: BTreeMap::new(),
             effects: Vec::new(),
             potions: Vec::new(),
             creative_tabs: Vec::new(),
@@ -1801,6 +1811,8 @@ impl Content {
             blocks: Vec::new(),
             block_files: BTreeMap::new(),
             items: Vec::new(),
+            blocks_without_mod: BTreeMap::new(),
+            items_without_mod: BTreeMap::new(),
             effects: Vec::new(),
             potions: Vec::new(),
             creative_tabs: Vec::new(),
@@ -2081,6 +2093,10 @@ impl Content {
                 suspicious_stew_effects: file.suspicious_stew_effects,
             };
             check_block(&block).map_err(|e| format!("{name}: {e}"))?;
+            if let Some(without) = file.without_mod {
+                check_without_mod(&without).map_err(|e| format!("{name}: {e}"))?;
+                self.blocks_without_mod.insert(block.id.clone(), without);
+            }
             if block.item {
                 ids.insert(block.id.clone());
             }
@@ -2106,6 +2122,10 @@ impl Content {
                 shrink_after_ticks: file.shrink_after_ticks,
             };
             check_item(&item).map_err(|e| format!("{name}: {e}"))?;
+            if let Some(without) = file.without_mod {
+                check_without_mod(&without).map_err(|e| format!("{name}: {e}"))?;
+                self.items_without_mod.insert(item.id.clone(), without);
+            }
             if !ids.insert(item.id.clone()) {
                 return Err(format!("{name}: {} is also a block's item", item.id));
             }
@@ -2540,6 +2560,16 @@ fn check_components(
         }
     }
     Ok(())
+}
+
+/// A `without_mod` field names a vanilla block or item: the only ones there are without the mod.
+fn check_without_mod(id: &str) -> Result<(), String> {
+    if vanilla_id(id) {
+        return Ok(());
+    }
+    Err(format!(
+        "without_mod {id:?} is not a vanilla id (minecraft:...)"
+    ))
 }
 
 /// An item's fields, as a file or code gives them.
@@ -3041,6 +3071,31 @@ fn walk(
 mod tests {
     use super::*;
     use crate::manifest::Package;
+
+    /// `without_mod` names the vanilla block or item read in place of the mod's when the mod is
+    /// not loaded (horizon-rust/horizon#30612); anything else there is refused.
+    #[test]
+    fn without_mod_names_a_vanilla_block_and_item() {
+        let content = |block: &str, item: &str| {
+            let block = format!(r#"{{"template":"minecraft:barrel","without_mod":"{block}"}}"#);
+            let item = format!(r#"{{"template":"minecraft:stick","without_mod":"{item}"}}"#);
+            let files: &[(&str, &[u8])] = &[
+                ("data/ruby/horizon/block/barrel.json", block.as_bytes()),
+                ("data/ruby/horizon/item/rod.json", item.as_bytes()),
+            ];
+            hmod("without-mod", MANIFEST_TEXT, files)
+        };
+        let ok = content("minecraft:barrel", "minecraft:stick").unwrap();
+        assert_eq!(ok.blocks_without_mod["ruby:barrel"], "minecraft:barrel");
+        assert_eq!(ok.items_without_mod["ruby:rod"], "minecraft:stick");
+        for (block, item) in [
+            ("ruby:barrel", "minecraft:stick"),
+            ("minecraft:barrel", "stick"),
+        ] {
+            let error = content(block, item).unwrap_err();
+            assert!(error.contains("without_mod"), "{error}");
+        }
+    }
 
     #[test]
     fn plain_content_files_over_the_size_limit_are_refused() {

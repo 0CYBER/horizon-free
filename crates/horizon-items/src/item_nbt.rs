@@ -223,8 +223,7 @@ fn decode_persistent_item<'a>(
     if !matches!(tag, Tag::Compound(_)) {
         return None;
     }
-    let (namespace, path) = horizon_world::datafix::identifier(&text(tag.get("id"))?)?;
-    let id = format!("{namespace}:{path}");
+    let id = saved_item_id(tag)?;
     if id == "minecraft:air" {
         return None;
     }
@@ -283,13 +282,20 @@ fn decode_persistent_item<'a>(
     })
 }
 
+/// A saved stack's item id, read as an `Identifier`; a removed mod's item with a vanilla one to
+/// read it as is that one (`replaced_ids`).
+fn saved_item_id(tag: &Tag) -> Option<String> {
+    let (namespace, path) = horizon_world::datafix::identifier(&text(tag.get("id"))?)?;
+    let id = format!("{namespace}:{path}");
+    Some(horizon_world::replaced_ids::item(&id).unwrap_or(id))
+}
+
 pub(crate) fn decode_item<'a>(
     tag: &Tag,
     prototype: impl Fn(&str) -> Option<&'a horizon_core::nbt::Compound>,
     disk: bool,
 ) -> Option<crate::items::ItemStack> {
-    let (namespace, path) = horizon_world::datafix::identifier(&text(tag.get("id"))?)?;
-    let id = format!("{namespace}:{path}");
+    let id = saved_item_id(tag)?;
     if id == "minecraft:air" {
         return None;
     }

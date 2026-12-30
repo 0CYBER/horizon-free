@@ -1814,10 +1814,16 @@ fn decode_template(tag: &Tag, disk: bool) -> Option<ItemStack> {
     #[cfg(test)]
     TEMPLATE_DECODES.set(TEMPLATE_DECODES.get() + 1);
 
+    // A removed mod's item reads as the vanilla one it named, as a stack on its own does.
+    let saved_id = |id: &str| {
+        let id = namespaced(id);
+        horizon_world::replaced_ids::item(&id).unwrap_or(id)
+    };
+
     match tag {
-        Tag::String(id) => Some(ItemStack::new(&namespaced(&id.to_string_lossy()), 1)),
+        Tag::String(id) => Some(ItemStack::new(&saved_id(&id.to_string_lossy()), 1)),
         _ => {
-            let id = namespaced(&tag.get("id").and_then(string)?);
+            let id = saved_id(&tag.get("id").and_then(string)?);
             // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
             // template outside it does not decode.
             let count = tag.get("count").and_then(int).unwrap_or(1);

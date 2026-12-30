@@ -14,6 +14,7 @@ fn gone() -> MissingMod {
         content: false,
         blocks: true,
         registry: false,
+        plain: Default::default(),
     }
 }
 
@@ -53,6 +54,7 @@ fn entries_preserve_affected_kinds_and_known_or_unknown_versions() {
                 code: false,
                 blocks: false,
                 registry: true,
+                plain: Default::default(),
                 ..gone()
             }),
             "gone, version 1.0.0 (its registered content)"
@@ -122,6 +124,28 @@ fn changed_versions_show_both_versions_and_their_own_prompt() {
         assert_eq!(
             description(&[changed_lost_registry]),
             lang::get("horizon.missing_mods.mixed_description")
+        );
+    });
+}
+
+/// A mod whose blocks and items all have a vanilla stand-in (`without_mod`) is not said to
+/// lose them; one with only some keeps the data-loss wording.
+#[test]
+fn a_fully_replaced_mod_reads_as_becoming_vanilla() {
+    crate::lang::scoped(crate::lang::Language::load(&[], "en_us"), || {
+        let with = |plain| MissingMod { plain, ..gone() };
+        assert_eq!(
+            description(&[with(level_mods::Plain::All)]),
+            lang::get("horizon.missing_mods.plain_description")
+        );
+        assert!(entry(&with(level_mods::Plain::All)).ends_with("become vanilla ones"));
+        assert_eq!(
+            description(&[with(level_mods::Plain::Some)]),
+            lang::get("horizon.missing_mods.description")
+        );
+        assert_eq!(
+            description(&[with(level_mods::Plain::All), gone()]),
+            lang::get("horizon.missing_mods.description")
         );
     });
 }
