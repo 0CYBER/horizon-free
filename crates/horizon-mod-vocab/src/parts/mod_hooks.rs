@@ -390,9 +390,8 @@ pub(super) fn lookup(
     name: &str,
     signature: ModHookSignature,
 ) -> Result<Option<Arc<dyn ModHookCall>>, ModHookError> {
-    let route = installed()
-        .and_then(|i| i.mod_hooks.get(name))
-        .ok_or(ModHookError::Undeclared)?;
+    let table = installed().ok_or(ModHookError::Undeclared)?;
+    let route = table.mod_hooks.get(name).ok_or(ModHookError::Undeclared)?;
     if route.signature != signature {
         return Err(ModHookError::Incompatible);
     }

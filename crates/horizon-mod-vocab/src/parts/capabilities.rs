@@ -60,7 +60,7 @@ struct Discovery {
     pos: [i32; 3],
     side: Option<crate::Direction>,
     // Each registration belongs to exactly one capability.
-    registration: *const CapabilityPart<BlockProviderOf>,
+    registration: *const std::sync::atomic::AtomicBool,
 }
 
 thread_local! {
@@ -229,6 +229,34 @@ pub(crate) fn ask_providers<O, P: ?Sized + 'static, T: ?Sized>(
     }
 }
 
+// Provider handles can be asked after a reentrant fixture replacement. In a
+// test retain just the selected providers, with their shared disable flags.
+#[repr(transparent)]
+pub(crate) struct ProviderList<P: 'static>(
+    #[cfg(any(test, feature = "testing"))] Vec<CapabilityPart<P>>,
+    #[cfg(not(any(test, feature = "testing")))] &'static [CapabilityPart<P>],
+);
+
+impl<P> std::ops::Deref for ProviderList<P> {
+    type Target = [CapabilityPart<P>];
+
+    fn deref(&self) -> &Self::Target {
+        #[cfg(any(test, feature = "testing"))]
+        return &self.0;
+        #[cfg(not(any(test, feature = "testing")))]
+        self.0
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn provider_list<P: Clone>(parts: &[CapabilityPart<P>]) -> ProviderList<P> {
+    ProviderList(parts.to_vec())
+}
+#[cfg(not(any(test, feature = "testing")))]
+pub(crate) fn provider_list<P>(parts: &'static [CapabilityPart<P>]) -> ProviderList<P> {
+    ProviderList(parts)
+}
+
 /// Borrow the installed block-entity and block provider slices when `table` is the process's
 /// `InstalledProviders`. Returns `None` for custom or WASM-guest provider tables.
 pub(crate) fn installed_block_providers(
@@ -236,10 +264,7 @@ pub(crate) fn installed_block_providers(
     name: &str,
     kind: Option<crate::BlockEntityTypeKey>,
     block: Option<crate::BlockKey>,
-) -> Option<(
-    &'static [CapabilityPart<BlockProviderOf>],
-    &'static [CapabilityPart<BlockProviderOf>],
-)> {
+) -> Option<(ProviderList<BlockProviderOf>, ProviderList<BlockProviderOf>)> {
     if !std::ptr::eq(
         table as *const dyn crate::CapabilityProviders as *const (),
         (&InstalledProviders as &dyn crate::CapabilityProviders)
@@ -251,8 +276,8 @@ pub(crate) fn installed_block_providers(
     let kind = kind.and_then(crate::content::registry_keys::block_entity_type_name);
     let block = block.and_then(crate::content::registry_keys::block_id);
     Some((
-        providers_at(&keys.capabilities, name, kind),
-        providers_at(&keys.block_capabilities, name, block),
+        provider_list(providers_at(&keys.capabilities, name, kind)),
+        provider_list(providers_at(&keys.block_capabilities, name, block)),
     ))
 }
 
@@ -286,7 +311,7 @@ pub(crate) fn ask_block_providers_ref<T: ?Sized + 'static>(
             level: Some(at.level),
             pos: at.pos,
             side: at.side,
-            registration: part,
+            registration: Arc::as_ptr(&part.disabled),
         }) else {
             continue;
         };
@@ -354,7 +379,7 @@ pub fn has_block_capability<T: ?Sized + 'static>(
             level: level_ref,
             pos,
             side,
-            registration: part,
+            registration: Arc::as_ptr(&part.disabled),
         }) else {
             continue;
         };

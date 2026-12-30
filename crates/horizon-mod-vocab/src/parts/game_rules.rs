@@ -3,14 +3,14 @@ use super::*;
 /// The immutable declarations installed after schema validation.
 // hidden: the game builds engine registries from the installed declaration snapshot.
 #[doc(hidden)]
-pub fn game_rules() -> &'static [crate::GameRuleDecl] {
-    installed().map_or(&[], |parts| &parts.game_rules)
+pub fn game_rules() -> Lookup<[crate::GameRuleDecl]> {
+    installed_field(&[], |parts| &parts.game_rules)
 }
 /// The immutable category declarations installed by mods.
 // hidden: the game builds engine registries from the installed category snapshot.
 #[doc(hidden)]
-pub fn game_rule_categories() -> &'static [String] {
-    installed().map_or(&[], |parts| &parts.game_rule_categories)
+pub fn game_rule_categories() -> impl std::ops::Deref<Target = [String]> {
+    installed_field(&[][..], |parts| &parts.game_rule_categories)
 }
 /// Dense position for a validated rule key.
 // hidden: the game resolves load-owned keys to dense positions.

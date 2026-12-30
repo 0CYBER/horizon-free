@@ -102,7 +102,8 @@ fn load(game: &mut Game<'_>, path: &str, count: i32, first_uuid: i32) -> Vec<u32
 /// spawnable chunks, with one player in chunk (0, 0) and the level's own entities counted.
 fn next_pass(game: &Game<'_>) -> (SpawnState, Vec<Category>) {
     let level = game.natural_level();
-    let counted = game.natural_counted();
+    let catalog = crate::game::general::general_type_catalog();
+    let counted = game.natural_counted(&catalog);
     let player = vec![SpawnPlayer {
         position: [8.0, 64.0, 8.0],
         spectator: false,

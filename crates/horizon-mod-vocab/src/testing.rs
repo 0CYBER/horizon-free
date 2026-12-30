@@ -81,19 +81,43 @@ pub fn with_dispatch<R>(mods: Mods, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+// A resolved game table belongs to exactly one installation, too. Never serve
+// one game's tag bindings when temporarily running another game's callbacks.
+struct RestoreParts(Option<(Option<crate::parts::Fixture>, crate::parts::GamePartsLookup)>);
+
+impl RestoreParts {
+    fn save() -> Self {
+        Self(Some((
+            crate::parts::TEST_PARTS.with_borrow(Clone::clone),
+            crate::parts::GAME_PARTS.with_borrow(Clone::clone),
+        )))
+    }
+
+    fn replace(next: Option<crate::parts::Fixture>) -> Self {
+        Self(Some((
+            crate::parts::TEST_PARTS.replace(next),
+            crate::parts::GAME_PARTS.take(),
+        )))
+    }
+}
+
+impl Drop for RestoreParts {
+    fn drop(&mut self) {
+        if let Some((fixture, game)) = self.0.take() {
+            let previous = crate::parts::TEST_PARTS.replace(fixture);
+            let resolved = crate::parts::GAME_PARTS.replace(game);
+            drop((previous, resolved));
+        }
+    }
+}
+
 /// Run a closure while saving this thread's Parts snapshot and restoring it on exit or unwind.
 ///
 /// Nested scopes and panic unwinding restore the preceding snapshot; other threads are unaffected.
 // hidden: API-owned test setup uses this vocabulary fixture, not mod authoring code.
 #[doc(hidden)]
 pub fn with_parts_scope<R>(f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<&'static crate::parts::Installed>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::parts::TEST_PARTS.set(self.0);
-        }
-    }
-    let _restore = Restore(crate::parts::TEST_PARTS.get());
+    let _restore = RestoreParts::save();
     f()
 }
 
@@ -105,23 +129,14 @@ pub fn with_parts_scope<R>(f: impl FnOnce() -> R) -> R {
 // hidden: only the shared game fixtures in horizon-mod-api rebuild their Parts epoch; not API.
 #[doc(hidden)]
 pub fn rebuild_parts<R, E>(f: impl FnOnce() -> Result<R, E>) -> Result<R, E> {
-    struct Restore {
-        previous: Option<&'static crate::parts::Installed>,
-        committed: bool,
-    }
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            if !self.committed {
-                crate::parts::TEST_PARTS.set(self.previous);
-            }
-        }
-    }
-    let mut restore = Restore {
-        previous: crate::parts::TEST_PARTS.replace(None),
-        committed: false,
-    };
+    let mut restore = RestoreParts(Some((
+        crate::parts::TEST_PARTS.take(),
+        crate::parts::GAME_PARTS.with_borrow_mut(crate::parts::GamePartsLookup::detach),
+    )));
     let result = f();
-    restore.committed = result.is_ok();
+    if result.is_ok() {
+        restore.0 = None;
+    }
     result
 }
 
@@ -142,13 +157,13 @@ fn rebuilding_fixture_parts_commits_success_and_restores_on_error_or_unwind() {
         Ok(())
     });
     assert_eq!(result, Ok(()));
-    assert_eq!(custom_stat_declarations(), ["fixture:new"]);
+    assert_eq!(&*custom_stat_declarations(), &["fixture:new"]);
     let result: Result<(), &str> = rebuild_parts(|| {
         install("fixture:failed");
         Err("fixture refused")
     });
     assert_eq!(result, Err("fixture refused"));
-    assert_eq!(custom_stat_declarations(), ["fixture:new"]);
+    assert_eq!(&*custom_stat_declarations(), &["fixture:new"]);
     let panic = std::panic::catch_unwind(|| {
         let _: Result<(), ()> = rebuild_parts(|| {
             install("fixture:panicked");
@@ -156,7 +171,91 @@ fn rebuilding_fixture_parts_commits_success_and_restores_on_error_or_unwind() {
         });
     });
     assert!(panic.is_err());
-    assert_eq!(custom_stat_declarations(), ["fixture:new"]);
+    assert_eq!(&*custom_stat_declarations(), &["fixture:new"]);
+}
+
+#[cfg(test)]
+#[test]
+fn replacing_parts_releases_the_table_after_the_last_reader_and_keeps_keys_local() {
+    use crate::__private::{
+        block_definitions, block_key, block_key_id, registry_installation_identity,
+        resolve_block_keys,
+    };
+    use crate::parts::{
+        custom_stat_declarations, install_input, installation::InstalledInput, installed,
+    };
+    use std::sync::Arc;
+
+    let install = |name: &str| {
+        install_input(InstalledInput {
+            custom_stats: vec![name.into()],
+            ..Default::default()
+        });
+        resolve_block_keys([name], |_| {
+            horizon_mod_runtime::block_definitions::BlockDefinition::new(&[&Default::default()], 0)
+                .map_err(|error| format!("{error:?}"))
+        })
+        .unwrap();
+    };
+
+    let last = with_parts_scope(|| {
+        install("first:lamp");
+        let first = Arc::downgrade(&installed().unwrap());
+        let epoch = registry_installation_identity();
+        let name = block_key_id(block_key("first:lamp").unwrap()).unwrap();
+        let stats = custom_stat_declarations();
+        let metadata = block_definitions().unwrap();
+        let worker = inherit_mods(move |_: &()| {
+            assert_eq!(registry_installation_identity(), epoch);
+            assert!(block_key("first:lamp").is_some());
+            assert!(block_key("second:lamp").is_none());
+        });
+
+        install("second:lamp");
+        assert_ne!(registry_installation_identity(), epoch);
+        assert!(block_key("first:lamp").is_none());
+        assert!(block_key("second:lamp").is_some());
+        assert_eq!(&*custom_stat_declarations(), &["second:lamp"]);
+        assert_eq!(&*stats, &["first:lamp"]);
+        drop(stats);
+        assert!(
+            first.upgrade().is_some(),
+            "pending inherited work owns its snapshot"
+        );
+        std::thread::spawn(move || worker(&())).join().unwrap();
+        assert!(
+            first.upgrade().is_none(),
+            "retaining definitions must not pin Parts"
+        );
+        assert_eq!(name, "first:lamp");
+        assert_eq!(metadata.names.id(0), Some("first:lamp"));
+        assert_eq!(
+            block_definitions().unwrap().names.id(0),
+            Some("second:lamp")
+        );
+        Arc::downgrade(&installed().unwrap())
+    });
+    assert!(
+        last.upgrade().is_none(),
+        "scope exit must release its installation"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn resolving_a_block_cannot_publish_into_a_replacement_installation() {
+    use crate::__private::{block_key, resolve_block_keys};
+    use crate::parts::{install_input, installation::InstalledInput};
+    with_parts_scope(|| {
+        install_input(InstalledInput::default());
+        resolve_block_keys(["old:lamp"], |_| {
+            install_input(InstalledInput::default());
+            horizon_mod_runtime::block_definitions::BlockDefinition::new(&[&Default::default()], 0)
+                .map_err(|error| format!("{error:?}"))
+        })
+        .unwrap();
+        assert!(block_key("old:lamp").is_none());
+    })
 }
 
 /// Capture this thread's test installation for work sent to another thread.
@@ -165,22 +264,20 @@ fn rebuilding_fixture_parts_commits_success_and_restores_on_error_or_unwind() {
 /// using an owning thread's immutable resource graph must see that same installation.
 pub fn inherit_mods<A, R, F: FnOnce(&A) -> R + Send>(f: F) -> impl FnOnce(&A) -> R + Send {
     let installed = crate::runtime::installed();
-    let parts = crate::parts::installed();
+    let parts = crate::parts::TEST_PARTS.with_borrow(Clone::clone);
+    let controllers = TEST_CONTROLLERS.with_borrow(Clone::clone);
+    let poses = crate::client::arm_pose::inherit_poses();
     move |argument| {
-        struct Restore(
-            Option<&'static Installed>,
-            Option<&'static crate::parts::Installed>,
-        );
+        struct Restore(Option<&'static Installed>);
         impl Drop for Restore {
             fn drop(&mut self) {
                 TEST_MODS.set(self.0);
-                crate::parts::TEST_PARTS.set(self.1);
             }
         }
-        let _restore = Restore(
-            TEST_MODS.replace(installed),
-            crate::parts::TEST_PARTS.replace(parts),
-        );
+        let _restore = Restore(TEST_MODS.replace(installed));
+        let _parts = RestoreParts::replace(parts);
+        let _controllers = RestoreControllers(TEST_CONTROLLERS.replace(controllers));
+        let _poses = poses();
         f(argument)
     }
 }
@@ -190,10 +287,10 @@ pub fn ticket_controller(id: &str) -> Option<TicketController> {
     TicketController::from_id(id)
 }
 
-struct RestoreControllers(Option<&'static [ControllerInfo]>);
+struct RestoreControllers(Option<std::sync::Arc<[ControllerInfo]>>);
 impl Drop for RestoreControllers {
     fn drop(&mut self) {
-        TEST_CONTROLLERS.set(self.0);
+        TEST_CONTROLLERS.set(self.0.take());
     }
 }
 
@@ -252,7 +349,8 @@ impl FakeHost {
                 crate::__private::parts_installation::InstalledInput::default(),
             );
         }
-        let mut ids: Vec<_> = crate::parts::requested_keys()
+        let requests = crate::parts::requested_keys();
+        let mut ids: Vec<_> = requests
             .entity_types
             .entries
             .iter()
@@ -1097,8 +1195,7 @@ pub fn with_controller_tables<R>(
     poses: Vec<crate::__private::parts_installation::PoseInfoInput>,
     f: impl FnOnce() -> R,
 ) -> R {
-    let controllers: Vec<ControllerInfo> = controllers.into_iter().map(Into::into).collect();
-    let controllers: &'static [_] = Box::leak(controllers.into_boxed_slice());
+    let controllers = controllers.into_iter().map(ControllerInfo::from).collect();
     let _poses = crate::client::arm_pose::test_table(poses.into_iter().map(Into::into).collect());
     let _controllers = RestoreControllers(TEST_CONTROLLERS.replace(Some(controllers)));
     f()

@@ -284,8 +284,11 @@ fn block_values_keep_frozen_ordinals_when_world_state_ids_reorder() {
     let metadata = block_metadata_table().unwrap();
     assert_eq!(east.ordinal(), 1);
     assert_eq!(north.ordinal(), 0);
-    assert_eq!(east.property(metadata, "facing"), Ok(Some("east")));
-    assert_eq!(north.property(metadata, "facing"), Ok(Some("north")));
+    assert_eq!(east.property(metadata.as_ref(), "facing"), Ok(Some("east")));
+    assert_eq!(
+        north.property(metadata.as_ref(), "facing"),
+        Ok(Some("north"))
+    );
     let mut invalid = reordered.state(BlockStateId(1)).unwrap().clone();
     invalid.properties.insert("facing".into(), "south".into());
     assert_eq!(
@@ -320,21 +323,32 @@ impl super::Game<'_> {
         &self,
         block: mod_api::BlockKey,
     ) -> Result<&str, mod_api::BlockStateError> {
-        mod_api::BlockMetadata::name(block_metadata_table()?, block)
+        mod_api::BlockMetadata::name(
+            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            block,
+        )
     }
     pub(in crate::game) fn block_metadata_property(
         &self,
         state: mod_api::BlockStateRecord,
         name: &str,
     ) -> Result<Option<&str>, mod_api::BlockStateError> {
-        mod_api::BlockMetadata::property(block_metadata_table()?, state, name)
+        mod_api::BlockMetadata::property(
+            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            state,
+            name,
+        )
     }
     pub(in crate::game) fn block_metadata_visit_properties(
         &self,
         state: mod_api::BlockStateRecord,
         visit: &mut dyn FnMut(&str, &str),
     ) -> Result<(), mod_api::BlockStateError> {
-        mod_api::BlockMetadata::visit_properties(block_metadata_table()?, state, visit)
+        mod_api::BlockMetadata::visit_properties(
+            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            state,
+            visit,
+        )
     }
     pub(in crate::game) fn block_metadata_with(
         &self,
@@ -342,14 +356,23 @@ impl super::Game<'_> {
         name: &str,
         value: &str,
     ) -> Result<mod_api::BlockStateRecord, mod_api::BlockStateError> {
-        mod_api::BlockMetadata::with(block_metadata_table()?, state, name, value)
+        mod_api::BlockMetadata::with(
+            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            state,
+            name,
+            value,
+        )
     }
     pub(in crate::game) fn block_metadata_of(
         &self,
         block: mod_api::BlockKey,
         properties: &[mod_api::StateConstraint],
     ) -> Result<mod_api::BlockStateRecord, mod_api::BlockStateError> {
-        mod_api::BlockMetadata::of(block_metadata_table()?, block, properties)
+        mod_api::BlockMetadata::of(
+            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            block,
+            properties,
+        )
     }
 }
 
@@ -1276,7 +1299,7 @@ pub(in crate::game) fn game_rule_registry() -> horizon_client_core::gamerules::R
         .map(|rule| rule.try_into_engine(&()).unwrap())
         .collect();
     horizon_client_core::gamerules::RuleRegistry::with_mod_rules(
-        mod_api::__private::game_rule_categories(),
+        &mod_api::__private::game_rule_categories(),
         &rules,
     )
     .expect("validated at registration")

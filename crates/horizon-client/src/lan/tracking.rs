@@ -211,9 +211,8 @@ fn template(kind: &str) -> Option<&'static str> {
 #[cold]
 #[inline(never)]
 pub fn general(kind: &str) -> Option<(i32, u32, bool)> {
-    let decl = mod_api::__private::general_entity_type_declarations()
-        .iter()
-        .find(|d| d.id == kind)?;
+    let types = mod_api::__private::general_entity_type_declarations();
+    let decl = types.iter().find(|d| d.id == kind)?;
     let range = decl.tracking_chunks.max(0);
     let interval = if decl.update_interval == i32::MAX || decl.update_interval < 1 {
         0

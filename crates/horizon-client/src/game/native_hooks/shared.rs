@@ -4442,10 +4442,9 @@ impl Game<'_> {
     }
     /// Options > Mods' rows for loaded code mods, after the content-only rows.
     pub(super) fn list_native_mods(&mut self) {
-        let registered = super::mods::collect_key_mappings(
-            self.options.execution_role,
-            mod_api::__private::key_mappings(),
-        );
+        let declarations = mod_api::__private::key_mappings();
+        let registered =
+            super::mods::collect_key_mappings(self.options.execution_role, &declarations);
         let native = self.mods.native.clone();
         // Wasm proxies are installed in the same dispatch table as native mods. Their rows
         // need the same live switch and settings page, not a frozen content-only toggle.
@@ -4572,11 +4571,10 @@ impl Game<'_> {
                     label: spec.label.clone(),
                     tooltip: spec.tooltip.clone(),
                     value,
-                    category: mod_api::__private::setting_category(mod_id, &spec.key)
-                        .map(str::to_owned),
+                    category: mod_api::__private::setting_category(mod_id, &spec.key),
                     show_when: mod_api::__private::setting_visibility(mod_id, &spec.key).map(
                         |(when_key, value)| NativeSettingVisibility {
-                            key: when_key.to_owned(),
+                            key: when_key,
                             value,
                         },
                     ),

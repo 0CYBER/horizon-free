@@ -38,7 +38,7 @@ pub(crate) struct Installed {
     pub(crate) resolved_game_events: OnceLock<horizon_mod_runtime::registry_keys::Names>,
     pub(crate) resolved_entity_types: OnceLock<horizon_mod_runtime::registry_keys::Names>,
     pub(crate) resolved_menus: std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>,
-    pub(crate) resolved_blocks: OnceLock<horizon_mod_runtime::block_definitions::Blocks>,
+    pub(crate) resolved_blocks: OnceLock<Arc<horizon_mod_runtime::block_definitions::Blocks>>,
     pub(crate) particles: OnceLock<horizon_mod_runtime::registry_keys::Particles>,
     /// The ticket controllers the mods registered; a [`TicketController`]'s slot indexes it.
     pub(crate) controllers: Vec<ControllerInfo>,

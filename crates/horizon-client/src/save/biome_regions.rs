@@ -261,13 +261,13 @@ fn declared(declaration: &BiomeRegionDeclaration) -> LayoutRegion {
 }
 
 /// The mods installed now: the loaded code mods and the mods whose regions are declared.
-fn installed() -> BTreeSet<&'static str> {
-    mod_api::__private::installed_code_ids()
-        .chain(declarations().iter().map(|d| d.mod_id.as_str()))
-        .collect()
+fn installed(declarations: &[BiomeRegionDeclaration]) -> BTreeSet<&str> {
+    let mut ids: BTreeSet<&str> = mod_api::__private::installed_code_ids().collect();
+    ids.extend(declarations.iter().map(|d| d.mod_id.as_str()));
+    ids
 }
 
-fn declarations() -> &'static [BiomeRegionDeclaration] {
+fn declarations() -> impl std::ops::Deref<Target = [BiomeRegionDeclaration]> {
     mod_api::__private::biome_region_declarations()
 }
 
@@ -275,10 +275,11 @@ fn declarations() -> &'static [BiomeRegionDeclaration] {
 /// regions at their declared weights. Nothing is written when no mod declares one.
 pub fn create(world: &Path) -> Result<()> {
     super::require_no_conversion_journal(world)?;
-    if declarations().is_empty() {
+    let declarations = declarations();
+    if declarations.is_empty() {
         return Ok(());
     }
-    BiomeRegions::from_declarations(declarations()).write(world)
+    BiomeRegions::from_declarations(&declarations).write(world)
 }
 
 /// An existing world's record as it opens, with its owner's choices, for the generator
@@ -287,7 +288,8 @@ pub fn create(world: &Path) -> Result<()> {
 /// missing mod's region has no recorded choice. A difference from the installed mods' regions
 /// is reported, never taken.
 pub fn open(world: &Path) -> Result<Option<BiomeRegions>> {
-    Ok(open_with(world, &installed(), declarations())?)
+    let declarations = declarations();
+    Ok(open_with(world, &installed(&declarations), &declarations)?)
 }
 
 fn open_with(
@@ -353,7 +355,12 @@ pub fn unchosen_missing(world: &Path) -> Vec<(String, String)> {
     BiomeRegions::read(world)
         .ok()
         .flatten()
-        .map(|record| record.differences(&installed(), declarations()).missing)
+        .map(|record| {
+            let declarations = declarations();
+            record
+                .differences(&installed(&declarations), &declarations)
+                .missing
+        })
         .unwrap_or_default()
 }
 
@@ -361,7 +368,7 @@ pub fn unchosen_missing(world: &Path) -> Vec<(String, String)> {
 /// owner has something to opt in to. False while the record does not read: opening refuses
 /// that with the reason.
 pub fn adoptable(world: &Path) -> bool {
-    adoptable_with(world, declarations())
+    adoptable_with(world, &declarations())
 }
 
 fn adoptable_with(world: &Path, declarations: &[BiomeRegionDeclaration]) -> bool {
@@ -387,10 +394,11 @@ pub fn choose_locked(
     vanilla_for_missing: bool,
     adopt_installed: bool,
 ) -> Result<()> {
+    let declarations = declarations();
     choose_with(
         world,
-        &installed(),
-        declarations(),
+        &installed(&declarations),
+        &declarations,
         vanilla_for_missing,
         adopt_installed,
     )

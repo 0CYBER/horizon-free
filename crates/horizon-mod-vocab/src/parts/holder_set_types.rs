@@ -2,8 +2,8 @@ use super::*;
 
 /// The custom holder-set kinds registered at startup, as a borrowed slice.
 pub(crate) fn installed_holder_set_type_list()
--> &'static [crate::world::holder_set_type::HolderSetTypeInfo] {
-    installed().map_or(&[], |installed| installed.holder_set_types.as_slice())
+-> Lookup<[crate::world::holder_set_type::HolderSetTypeInfo]> {
+    installed_field(&[], |installed| installed.holder_set_types.as_slice())
 }
 
 impl dyn Registrar + '_ {

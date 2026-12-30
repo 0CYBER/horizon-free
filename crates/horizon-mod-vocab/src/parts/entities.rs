@@ -49,7 +49,7 @@ pub fn entity_parts() -> PartsRef {
             );
         }
     }
-    PartsRef::Shared(&installed.keys)
+    installed_keys(installed)
 }
 
 impl Parts {
@@ -154,9 +154,9 @@ pub fn entity_providers<T: ?Sized + 'static, C: Copy + 'static>(
         return None;
     }
     Some(EntityProviders {
-        exact,
-        living,
-        all,
+        exact: provider_list(exact),
+        living: provider_list(living),
+        all: provider_list(all),
         entity,
         context,
         crossing: key.crossing,
@@ -164,13 +164,13 @@ pub fn entity_providers<T: ?Sized + 'static, C: Copy + 'static>(
     })
 }
 
-// no wire: provider lookup borrows static capability dispatch tables and process-local type identity.
+// no wire: provider lookup retains capability dispatch tables and process-local type identity.
 /// An entity's providers of one capability ([`entity_providers`]).
 // exhaustive: its fields are private, so mods cannot build or destructure it
 pub struct EntityProviders<T: ?Sized + 'static, C: 'static> {
-    pub(crate) exact: &'static [CapabilityPart<EntityProviderOf>],
-    pub(crate) living: &'static [CapabilityPart<EntityProviderOf>],
-    pub(crate) all: &'static [CapabilityPart<EntityProviderOf>],
+    pub(crate) exact: ProviderList<EntityProviderOf>,
+    pub(crate) living: ProviderList<EntityProviderOf>,
+    pub(crate) all: ProviderList<EntityProviderOf>,
     pub(crate) entity: EntityRef,
     pub(crate) context: C,
     pub(crate) crossing: Option<super::EntityCrossing<T, C>>,
@@ -216,8 +216,8 @@ impl<T: ?Sized + 'static, C: Copy + 'static> EntityProviders<T, C> {
     pub fn ask(self, host: &mut dyn ServerHost, game: bool) -> Option<Capability<T>> {
         let (entity, context) = (self.entity, self.context);
         let family_parts = |family: EntityCapabilityFamily| match family {
-            EntityCapabilityFamily::Living => self.living,
-            EntityCapabilityFamily::All => self.all,
+            EntityCapabilityFamily::Living => &self.living[..],
+            EntityCapabilityFamily::All => &self.all[..],
         };
         for before_game in [true, false] {
             if !before_game && game {
@@ -225,7 +225,7 @@ impl<T: ?Sized + 'static, C: Copy + 'static> EntityProviders<T, C> {
             }
             let crossing = self.crossing.as_ref();
             let asked = (entity, context);
-            if let Some(found) = ask_entity_tier(self.exact, before_game, host, asked, crossing) {
+            if let Some(found) = ask_entity_tier(&self.exact, before_game, host, asked, crossing) {
                 return Some(found);
             }
             for family in EntityCapabilityFamily::ALL {

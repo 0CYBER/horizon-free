@@ -2,18 +2,18 @@ use super::*;
 /// The structure types registered at startup, for the executable to hand to
 /// the engine's `StructureRegistry`.
 pub(crate) fn installed_structure_type_list()
--> &'static [crate::world::structure_type::StructureTypeInfo] {
-    installed().map_or(&[], |installed| installed.structure_types.as_slice())
+-> Lookup<[crate::world::structure_type::StructureTypeInfo]> {
+    installed_field(&[], |installed| installed.structure_types.as_slice())
 }
 
 pub(crate) fn installed_structure_candidate_list()
--> &'static [crate::world::structure_candidate::StructureCandidateInfo] {
-    installed().map_or(&[], |installed| installed.structure_candidates.as_slice())
+-> Lookup<[crate::world::structure_candidate::StructureCandidateInfo]> {
+    installed_field(&[], |installed| installed.structure_candidates.as_slice())
 }
 
 pub(crate) fn installed_structure_placement_type_list()
--> &'static [crate::world::structure_placement_type::StructurePlacementTypeDeclaration] {
-    installed().map_or(&[], |installed| {
+-> Lookup<[crate::world::structure_placement_type::StructurePlacementTypeDeclaration]> {
+    installed_field(&[], |installed| {
         installed.structure_placement_types.as_slice()
     })
 }

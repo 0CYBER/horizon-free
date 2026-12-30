@@ -39,7 +39,7 @@ pub fn prepare(edit: &mod_api::BlockEdit) -> Result<PreparedBlockEdit, String> {
 /// Compile into the existing command matcher; do not create a second predicate algorithm.
 pub fn compile_filter(predicate: &mod_api::StatePredicate) -> Result<BlockInput, String> {
     let metadata = block_metadata_table().map_err(|error| format!("block metadata: {error:?}"))?;
-    mod_api::__private::validate_state_predicate(metadata, predicate)
+    mod_api::__private::validate_state_predicate(metadata.as_ref(), predicate)
         .map_err(|error| format!("predicate: {error:?}"))?;
     let record = mod_api::StatePredicateRecord::from(predicate);
     let (id, tag) = match record.target {

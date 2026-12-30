@@ -46,7 +46,11 @@ impl FakeRegistries {
         crate::content::registry_keys::resolve_fluids(&ids, &[])
     }
     pub(super) fn resolved_item_id(key: crate::ItemKey) -> Option<&'static str> {
-        crate::parts::installed()?.resolved_items.get()?.id(key.0)
+        crate::parts::installed()?
+            .resolved_items
+            .get()?
+            .id(key.0)
+            .map(crate::parts::static_name)
     }
 
     /// Gives item `item` the default `component` `value`, as its item report would.

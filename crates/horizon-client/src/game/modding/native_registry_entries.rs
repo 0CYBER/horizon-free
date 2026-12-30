@@ -611,7 +611,7 @@ pub(super) fn bind_datapack_tags(
     overlay: &horizon_world::loot::PackOverlay<'_>,
     candidate: &mut mod_api::DatapackCandidate,
 ) -> Result<(), String> {
-    for declaration in mod_api::__private::datapack_registry_declarations() {
+    for declaration in mod_api::__private::datapack_registry_declarations().iter() {
         let (namespace, path) = declaration
             .key
             .split_once(':')

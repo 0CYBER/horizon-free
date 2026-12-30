@@ -45,7 +45,7 @@ OUT_DIR file checked by the generator before writing it.
 | `block/fluid_capability.rs::BOTTLE_IDS` | `std::sync::LazyLock<[crate::Identifier;2]>` | immutable lookup cache | Two vanilla bottle identifiers resolved once; no live registration or world state. |
 | `block/fluid_capability.rs::BUCKET_IDS` | `std::sync::LazyLock<[crate::Identifier;3]>` | immutable lookup cache | Three vanilla bucket identifiers resolved once; no live registration or world state. |
 | `block/part_state.rs::EDITING` | `RefCell<Vec<(AttachmentHolder,&'staticstr,&'staticstr)>>` | reentrancy guard | Per-thread stack of the Part-state edits open on this thread, by holder, so an edit of the same holder and key from inside its own edit is refused. |
-| `client/arm_pose.rs::TEST_POSES` | `std::cell::Cell<Option<&'static[PoseInfo]>>` | Parts lookup table | Thread-local test lookup of installed Parts metadata by engine-issued slot. |
+| `client/arm_pose.rs::TEST_POSES` | `std::cell::RefCell<Option<std::sync::Arc<[PoseInfo]>>>` | Parts lookup table | Thread-local test lookup of installed Parts metadata by engine-issued slot. |
 | `client/client_reload.rs::first::ID` | `LazyLock<Identifier>` | immutable cache | Immutable vanilla reload-boundary identifier, allocated once and shared by anchor declarations. |
 | `client/client_reload.rs::last::ID` | `LazyLock<Identifier>` | immutable cache | Immutable vanilla reload-boundary identifier, allocated once and shared by anchor declarations. |
 | `client/client_reload.rs::model_manager::ID` | `LazyLock<Identifier>` | immutable cache | Immutable vanilla reload-boundary identifier, allocated once and shared by anchor declarations. |
@@ -59,7 +59,7 @@ OUT_DIR file checked by the generator before writing it.
 | `content/registry_keys.rs::ACTIVE_TICK_EFFECTS` | `std::cell::RefCell<Vec<EffectKey>>` | scoped dispatch state | Exposes the ticking holder's active effect keys during one callback. A scope guard restores the previous list when the callback exits. |
 | `content/registry_keys.rs::EFFECT_OWNERS` | `std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<u32,&'staticstr>>,>` | dispatch table | Maps installed effect keys to their declaring mods so each effect tick is routed to its owner. |
 | `content/registry_keys.rs::ENCHANTMENTS` | `std::sync::LazyLock<std::sync::RwLock<Option<horizon_mod_runtime::registry_keys::Names>>,>` | Parts lookup table | Resolved engine registry identity lookup, replaced on registry reload; it stores installed slot mappings, not authoring requests. |
-| `content/registry_keys.rs::resolved_block_keys::EMPTY` | `std::sync::OnceLock<horizon_mod_runtime::block_definitions::Blocks>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
+| `content/registry_keys.rs::resolved_block_keys::EMPTY` | `std::sync::OnceLock<std::sync::Arc<horizon_mod_runtime::block_definitions::Blocks>,>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
 | `content/registry_keys.rs::resolved_entity_types::EMPTY` | `std::sync::OnceLock<horizon_mod_runtime::registry_keys::Names>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
 | `content/registry_keys.rs::resolved_game_events::EMPTY` | `std::sync::OnceLock<Names>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
 | `content/registry_keys.rs::resolved_items::EMPTY` | `std::sync::OnceLock<horizon_mod_runtime::registry_keys::Names>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
@@ -73,14 +73,16 @@ OUT_DIR file checked by the generator before writing it.
 | `parts/extension.rs::warn_identity::WARNED` | `std::sync::Mutex<Option<HashSet<(String,String)>>>` | diagnostic latch | Pairs of extension trait names already warned about (a provider of another version of the trait passed over by a lookup), so each pair is logged once per process. It only gates the log line, never which provider a lookup takes. |
 | `parts/fluids.rs::resolved_fluids::EMPTY` | `OnceLock<horizon_mod_runtime::registry_keys::Names>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
 | `parts/shared.rs::GAME_PARTS` | `RefCell<GamePartsLookup>` | Parts lookup table | Per-game lookup table and its world/thread validity context, replaced when world tags change. |
-| `parts/shared.rs::INSTALLED` | `OnceLock<Installed>` | Parts lookup table | Frozen installed Parts inventory used by engine dispatch and registry lookups. |
 | `parts/shared.rs::IN_FEATURE` | `Cell<bool>` | Parts lookup table | Per-thread flag keeping a running feature's worldgen Part table stable. |
 | `parts/shared.rs::NO_PARTS` | `LazyLock<Parts>` | Parts lookup table | Immutable empty lookup result before installation. |
-| `parts/shared.rs::TEST_PARTS` | `Cell<Option<&'staticInstalled>>` | Parts lookup table | Per-thread installed lookup inventory for isolated engine tests. |
 | `parts/shared.rs::WORLDGEN_GENERATION` | `AtomicU64` | Parts lookup table | Generation of the published worldgen Part table, read without its lock. |
 | `parts/shared.rs::WORLDGEN_PARTS` | `RwLock<(u64,Option<Arc<Parts>>)>` | Parts lookup table | Part table the server published for world generation, with its generation, replaced at world open and /reload. |
 | `parts/shared.rs::WORLDGEN_TABLE` | `RefCell<Option<(u64,Option<Arc<Parts>>)>>` | Parts lookup table | Per-thread handle on the published worldgen Part table and its generation. |
 | `parts/shared.rs::requested_keys::EMPTY` | `LazyLock<horizon_mod_runtime::registry_keys::Requests>` | immutable cache | Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one. |
+| `parts/shared/lookup.rs::INSTALLED` | `OnceLock<Installed>` | Parts lookup table | Frozen installed Parts inventory used by engine dispatch and registry lookups. |
+| `parts/shared/lookup.rs::TEST_PARTS` | `RefCell<Option<Fixture>>` | test-support | Per-thread installed lookup inventory for isolated engine tests. |
+| `parts/shared/lookup.rs::install_fixture::NEXT` | `AtomicUsize` | test-support | A unique epoch identifies each test installation across worker threads, even when an allocation address is reused. |
+| `parts/shared/lookup.rs::static_name::NAMES` | `LazyLock<std::sync::Mutex<HashSet<&'staticstr>>>` | test-support | Deduplicate escaped test names required by static handle APIs without retaining their installations. |
 | `published_forms.rs::ANSWERED` | `RefCell<crate::ScreenExtras>` | scoped dispatch state | Carries the extra fields from a Wasm screen reply to the current screen query. The query drains the slot before and after the callback. |
 | `runtime.rs::LISTENED_BITS` | `[std::sync::atomic::AtomicBool;generated::HOOK_COUNT]` | dispatch table | Caches the presence of installed subscribers by hook ID for the production dispatch path. |
 | `runtime.rs::MODS` | `OnceLock<Installed>` | dispatch table | Dependency-ordered hook routing and its per-mod enabled bits remain engine-owned. |
@@ -99,4 +101,4 @@ OUT_DIR file checked by the generator before writing it.
 | `world/server_reload.rs::functions::ID` | `LazyLock<Identifier>` | immutable cache | Immutable vanilla reload-boundary identifier, allocated once and shared by anchor declarations. |
 | `world/server_reload.rs::last::ID` | `LazyLock<Identifier>` | immutable cache | Immutable vanilla reload-boundary identifier, allocated once and shared by anchor declarations. |
 | `world/startup_progress.rs::SCREEN` | `OnceLock<Arc<dynStartupScreen>>` | dispatch table | One engine-installed startup-screen service; registration contexts carry this same resource to native and wasm mods, and retained progress handles use it after registration. |
-| `world/ticket_controller.rs::TEST_CONTROLLERS` | `std::cell::Cell<Option<&'static[ControllerInfo]>>` | Parts lookup table | Thread-local test lookup of installed Parts metadata by engine-issued slot. |
+| `world/ticket_controller.rs::TEST_CONTROLLERS` | `std::cell::RefCell<Option<std::sync::Arc<[ControllerInfo]>>>` | Parts lookup table | Thread-local test lookup of installed Parts metadata by engine-issued slot. |

@@ -12,10 +12,9 @@ impl Game<'_> {
     /// Binds the mods' mappings to the player's keys (`horizon-mods.txt`) or their declared
     /// defaults: when the settings apply, at start and after Controls changes one.
     pub(super) fn bind_mod_mappings(&mut self) {
-        let mappings = super::mods::collect_key_mappings(
-            self.options.execution_role,
-            mod_api::__private::key_mappings(),
-        );
+        let declarations = mod_api::__private::key_mappings();
+        let mappings =
+            super::mods::collect_key_mappings(self.options.execution_role, &declarations);
         let settings = &self.settings;
         self.native_input
             .mappings

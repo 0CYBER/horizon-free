@@ -11,8 +11,8 @@ pub(crate) struct CommandArgumentInfo {
 }
 
 /// The command argument types every installed mod registered, in registration order.
-pub(crate) fn installed_command_arguments() -> &'static [CommandArgumentInfo] {
-    installed().map_or(&[], |installed| installed.keys.command_arguments.as_slice())
+pub(crate) fn installed_command_arguments() -> Lookup<[CommandArgumentInfo]> {
+    installed_field(&[], |installed| installed.keys.command_arguments.as_slice())
 }
 
 impl dyn Registrar + '_ {

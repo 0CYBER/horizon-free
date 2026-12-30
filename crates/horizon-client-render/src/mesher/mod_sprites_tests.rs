@@ -238,11 +238,10 @@ fn world_with(ctm: bool) -> World {
         section_geometry: std::sync::Arc::new([]),
         face_pickers: Default::default(),
     };
-    static METADATA: NoMetadata = NoMetadata;
     let state = |slot| ModState::from(BlockStateRecord::new(block_key(slot), 0));
     tables.mod_tints.values = Some(ModTintValues {
         states: [state(0), state(1), state(2)].into(),
-        metadata: &METADATA,
+        metadata: std::sync::Arc::new(NoMetadata),
     });
     let maps = path.join("assets/minecraft/textures/colormap");
     std::fs::create_dir_all(&maps).unwrap();

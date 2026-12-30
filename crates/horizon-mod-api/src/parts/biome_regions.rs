@@ -163,7 +163,8 @@ pub mod tests {
         ] {
             let mods = order.map(|(id, regions)| ModEntry::new(id, Box::new(Regions(regions))));
             crate::parts::tests::install_parts_fixture(&mods).unwrap();
-            let installed: Vec<_> = crate::__private::biome_region_declarations()
+            let declarations = crate::__private::biome_region_declarations();
+            let installed: Vec<_> = declarations
                 .iter()
                 .map(|d| (d.mod_id.as_str(), d.id.as_str(), d.region.weight))
                 .collect();

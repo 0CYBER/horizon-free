@@ -8,9 +8,9 @@ use std::sync::OnceLock;
 // exhaustive: only the load-owned table creates keys
 pub struct ParticleKey(pub(crate) u32);
 
-fn resolved() -> &'static OnceLock<Particles> {
+fn resolved() -> crate::parts::Lookup<OnceLock<Particles>> {
     static EMPTY: OnceLock<Particles> = OnceLock::new();
-    crate::parts::installed().map_or(&EMPTY, |parts| &parts.particles)
+    crate::parts::installed_field(&EMPTY, |parts| &parts.particles)
 }
 impl ParticleKey {
     #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -46,12 +46,13 @@ pub fn resolve_particles<'a>(
     ids: impl IntoIterator<Item = &'a str>,
     resolve: impl FnMut(&str) -> Option<ParticleKind>,
 ) -> Result<(), Vec<String>> {
+    let table = resolved();
     let particles = horizon_mod_runtime::registry_keys::resolve_particles(
         &crate::parts::requested_keys().particles,
         ids,
         resolve,
     )?;
-    resolved()
+    table
         .set(particles)
         .map_err(|_| vec!["particle registry already resolved".to_owned()])
 }
@@ -87,5 +88,9 @@ pub fn particle_kind(key: ParticleKey) -> Option<ParticleKind> {
 // hidden: the game's particle conversion boundary sends custom provider names.
 #[doc(hidden)]
 pub fn particle_name(key: ParticleKey) -> Option<&'static str> {
-    resolved().get()?.names.id(key.0)
+    resolved()
+        .get()?
+        .names
+        .id(key.0)
+        .map(crate::parts::static_name)
 }

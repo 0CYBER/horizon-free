@@ -65,8 +65,11 @@ mod tests {
         let east = BlockStateId(2).try_into_api().unwrap();
         let metadata = mod_api::__private::block_definitions().unwrap();
         assert_eq!((north.ordinal(), east.ordinal()), (0, 1));
-        assert_eq!(east.property(metadata, "facing"), Ok(Some("east")));
-        assert_eq!(east.property(metadata, "waterlogged"), Ok(Some("true")));
+        assert_eq!(east.property(metadata.as_ref(), "facing"), Ok(Some("east")));
+        assert_eq!(
+            east.property(metadata.as_ref(), "waterlogged"),
+            Ok(Some("true"))
+        );
         let reordered = r#"{"defaults":{"minecraft:air":0,"minecraft:stairs":1},"states":[["a",true,false,"","minecraft:air"],["s",false,false,"",{"id":"minecraft:stairs","properties":{"facing":"east","waterlogged":"true"}}],["s",false,false,"",{"id":"minecraft:stairs","properties":{"facing":"north","waterlogged":"false"}}]]}"#;
         let registry = BlockRegistry::from_facts_json(reordered.as_bytes()).unwrap();
         super::super::resolve_block_definitions(&registry).unwrap();

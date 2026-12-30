@@ -225,23 +225,20 @@ pub fn block_entity_transforms()
 }
 
 /// The registered saved-data transform, looked up only during structure placement.
-pub fn block_entity_transform(id: &str) -> Option<&'static dyn crate::BlockEntityTransform> {
-    installed()?
-        .block_entity_transforms
-        .get(id)
-        .map(AsRef::as_ref)
+pub fn block_entity_transform(id: &str) -> Option<Arc<dyn crate::BlockEntityTransform>> {
+    installed()?.block_entity_transforms.get(id).cloned()
 }
 
 /// Owned declarations of the block entity types mods registered.
 /// The game converts these snapshots to its content model when registration freezes.
-pub fn block_entity_types() -> &'static [BlockEntityTypeDecl] {
-    installed().map_or(&[], |installed| &installed.block_entity_types)
+pub fn block_entity_types() -> Lookup<[BlockEntityTypeDecl]> {
+    installed_field(&[], |installed| &installed.block_entity_types)
 }
 
 pub(crate) fn resolved_block_entity_types()
--> &'static OnceLock<horizon_mod_runtime::registry_keys::Names> {
+-> Lookup<OnceLock<horizon_mod_runtime::registry_keys::Names>> {
     static EMPTY: OnceLock<horizon_mod_runtime::registry_keys::Names> = OnceLock::new();
-    installed().map_or(&EMPTY, |installed| &installed.resolved_block_entity_types)
+    installed_field(&EMPTY, |installed| &installed.resolved_block_entity_types)
 }
 
 /// Whether the block entity parts attached to block `block` subscribe to `hook`, read from the
@@ -311,20 +308,20 @@ pub fn block_providers<T: ?Sized + 'static>(
         return None;
     }
     Some(BlockProviders {
-        entity,
-        block,
+        entity: provider_list(entity),
+        block: provider_list(block),
         at,
         crossing: key.crossing,
         handler: PhantomData,
     })
 }
 
-// no wire: provider lookup borrows static capability dispatch tables and process-local type identity.
+// no wire: provider lookup retains capability dispatch tables and process-local type identity.
 /// A position's providers of one capability ([`block_providers`]).
 // exhaustive: its fields are private, so mods cannot build or destructure it
 pub struct BlockProviders<T: ?Sized + 'static> {
-    pub(crate) entity: &'static [CapabilityPart<BlockProviderOf>],
-    pub(crate) block: &'static [CapabilityPart<BlockProviderOf>],
+    pub(crate) entity: ProviderList<BlockProviderOf>,
+    pub(crate) block: ProviderList<BlockProviderOf>,
     pub(crate) at: BlockSide,
     pub(crate) crossing: Option<super::BlockCrossing<T>>,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
@@ -337,7 +334,7 @@ impl<T: ?Sized + 'static> BlockProviders<T> {
     pub fn ask(self, host: &mut dyn ServerHost, game: bool) -> Option<Capability<T>> {
         let answer = super::capabilities::ask_block_providers_ref(
             host,
-            (self.entity, self.block),
+            (&self.entity, &self.block),
             self.at,
             self.crossing.as_ref(),
             |_| game,

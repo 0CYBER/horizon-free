@@ -207,7 +207,8 @@ impl Parts {
 
 /// Resolve an installed owner without scanning mods.
 pub(crate) fn installed_crafting_recipe(name: &str) -> Option<Arc<dyn CraftingRecipeHandler>> {
-    let registration = installed()?.keys.recipe_registration(name)?;
+    let table = installed()?;
+    let registration = table.keys.recipe_registration(name)?;
     let RecipeOwner::Legacy(handler) = &registration.handler else {
         return None;
     };
@@ -217,6 +218,7 @@ pub(crate) fn installed_crafting_recipe(name: &str) -> Option<Arc<dyn CraftingRe
 /// The book needs no callback or owned copy of the handler when numbering displays.
 pub(crate) fn installed_recipe_special(name: &str) -> bool {
     installed()
+        .as_ref()
         .and_then(|installed| installed.keys.recipe_registration(name))
         .is_some_and(|registration| registration.special)
 }
@@ -252,7 +254,8 @@ pub(crate) fn installed_recipe_serializer(
 
 /// Resolve either ABI at the engine boundary.
 pub(crate) fn installed_recipe_owner(name: &str) -> Option<(String, RecipeOwner)> {
-    let registration = installed()?.keys.recipe_registration(name)?;
+    let table = installed()?;
+    let registration = table.keys.recipe_registration(name)?;
     Some((
         registration.recipe_type.clone(),
         registration.handler.clone(),

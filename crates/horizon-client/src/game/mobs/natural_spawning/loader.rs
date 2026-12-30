@@ -169,7 +169,8 @@ impl Game<'_> {
                 *slots = 0;
             }
         }
-        let counted = self.natural_counted();
+        let catalog = crate::game::general::general_type_catalog();
+        let counted = self.natural_counted(&catalog);
         for e in &counted {
             if e.category == Category::Monster {
                 areas.count((e.block[0] >> 4, e.block[2] >> 4), 1);

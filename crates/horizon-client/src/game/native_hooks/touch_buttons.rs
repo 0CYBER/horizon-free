@@ -19,10 +19,10 @@ impl Game<'_> {
     /// with effective placements for the current mode.
     pub(in crate::game) fn touch_buttons(&self, mod_id: &str) -> Vec<mod_api::TouchButtonView> {
         let owned = &self.touch_settings;
-        let merged =
-            merged_touch_buttons(owned, mod_api::__private::touch_buttons(), |owner, id| {
-                self.resolve_touch_key(owner, id)
-            });
+        let declarations = mod_api::__private::touch_buttons();
+        let merged = merged_touch_buttons(owned, &declarations, |owner, id| {
+            self.resolve_touch_key(owner, id)
+        });
         let mode = owned.mode;
         let aspect = self.touch_aspect();
         merged
@@ -54,7 +54,7 @@ impl Game<'_> {
     pub(in crate::game) fn merged_touch_settings(&self) -> TouchSettings {
         merge_touch_settings(
             &self.touch_settings,
-            mod_api::__private::touch_buttons(),
+            &mod_api::__private::touch_buttons(),
             |owner, id| self.resolve_touch_key(owner, id),
         )
     }

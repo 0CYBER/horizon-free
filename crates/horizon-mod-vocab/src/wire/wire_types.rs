@@ -514,7 +514,7 @@ slot_keys!(registries;
         crate::parts::resolved_block_entity_types().get()?.identifiers.get(id).copied()
     };
     BlockKey => as_block_key, "block", |id: &crate::Identifier| {
-        crate::content::registry_keys::block_definitions()?.names.identifiers.get(id).copied()
+        crate::content::registry_keys::resolved_block_keys().get()?.names.identifiers.get(id).copied()
     };
     BoolGameRuleKey => as_bool_game_rule_key, "game_rule", |id: &crate::Identifier| {
         let slot = *crate::parts::requested_keys().game_rules.identifiers.get(id)?;

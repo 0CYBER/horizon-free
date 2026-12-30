@@ -1,7 +1,7 @@
 use super::*;
 /// Touch buttons installed mods registered, in registration order.
-pub fn touch_buttons() -> &'static [(&'static str, crate::TouchButtonSpec)] {
-    installed().map_or(&[], |installed| &installed.keys.touch_buttons)
+pub fn touch_buttons() -> impl std::ops::Deref<Target = [(&'static str, crate::TouchButtonSpec)]> {
+    installed_field(&[][..], |installed| &installed.keys.touch_buttons)
 }
 
 /// Registrar operations for touch buttons.

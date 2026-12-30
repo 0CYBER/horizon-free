@@ -51,8 +51,8 @@ impl BlockStateRange {
 // hidden: engine metadata service implementation, re-exported only through __private.
 #[doc(hidden)]
 pub fn block_state_range(block: BlockKey) -> Result<BlockStateRange, BlockStateError> {
-    let blocks =
-        crate::content::registry_keys::block_definitions().ok_or(BlockStateError::Unavailable)?;
+    let table = crate::content::registry_keys::resolved_block_keys();
+    let blocks = table.get().ok_or(BlockStateError::Unavailable)?;
     let definition = blocks
         .definitions
         .get(block.0 as usize)

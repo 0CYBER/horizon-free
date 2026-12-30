@@ -15,10 +15,6 @@ impl LevelHost for Level {
         if u32::from(state.ordinal()) >= metadata.definitions.get(slot)?.state_count() {
             return None;
         }
-        metadata
-            .names
-            .entries
-            .get(slot)
-            .map(|entry| entry.id.as_str())
+        crate::__private::block_key_id(state.block())
     }
 }

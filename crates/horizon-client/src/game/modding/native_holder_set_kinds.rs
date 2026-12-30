@@ -144,7 +144,7 @@ pub(in crate::game) fn registered_ids() -> Vec<String> {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    for (id, _, _) in mod_api::__private::holder_set_type_declarations() {
+    for (id, _, _) in mod_api::__private::holder_set_type_declarations().iter() {
         ids.push(id.to_string());
     }
     ids

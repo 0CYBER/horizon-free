@@ -29,7 +29,7 @@ fn native_datapack_host_reads_enforce_level_session_and_generation() {
                 game.load_world(request(scratch.path())).unwrap();
                 let candidate = || {
                     mod_api::DatapackCandidate::build(
-                        mod_api::__private::datapack_registry_declarations(),
+                        &mod_api::__private::datapack_registry_declarations(),
                         &[
                             (
                                 "data/registry_test/registry_test/spell/fire.json".into(),
@@ -97,7 +97,7 @@ fn native_datapack_host_reads_enforce_level_session_and_generation() {
                 // The client must use the received snapshot, not this Game's server set.
                 let declarations = mod_api::__private::datapack_registry_declarations();
                 let remote = mod_api::DatapackCandidate::build(
-                    declarations,
+                    &declarations,
                     &[(
                         "data/registry_test/registry_test/spell/fire.json".into(),
                         vec![("pack".to_owned(), br#"{"power":19}"#.to_vec())],

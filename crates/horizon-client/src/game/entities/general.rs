@@ -23,6 +23,7 @@ use horizon_core::nbt::Tag;
 use horizon_world::move_gate::MoveGate;
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 /// One general entity as a record: what save writes and load reads. The
 /// engine's live row (`GeneralRow`, stage 3) is built from a validated
@@ -623,7 +624,7 @@ impl GeneralTypeCatalog {
 
 #[cfg(test)]
 thread_local! {
-    static TEST_CATALOG_OVERRIDE: std::cell::RefCell<Option<&'static GeneralTypeCatalog>> =
+    static TEST_CATALOG_OVERRIDE: std::cell::RefCell<Option<Rc<GeneralTypeCatalog>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -634,13 +635,13 @@ pub(in crate::game) fn with_test_general_catalog<R>(
     declarations: &[mod_api::__private::GeneralEntityTypeDeclaration],
     f: impl FnOnce() -> R,
 ) -> R {
-    let catalog: &'static GeneralTypeCatalog = Box::leak(Box::new(
+    let catalog = Rc::new(
         GeneralTypeCatalog::freeze(declarations).expect("test general catalog declarations"),
-    ));
-    struct Restore(Option<&'static GeneralTypeCatalog>);
+    );
+    struct Restore(Option<Rc<GeneralTypeCatalog>>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            TEST_CATALOG_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0);
+            TEST_CATALOG_OVERRIDE.set(self.0.take());
         }
     }
     let previous = TEST_CATALOG_OVERRIDE.with(|slot| slot.borrow_mut().replace(catalog));
@@ -648,41 +649,57 @@ pub(in crate::game) fn with_test_general_catalog<R>(
     f()
 }
 
-/// The game's frozen registry, built from the installed declarations: the
-/// types were declared before any world or connection opened, and the
-/// installed set never changes after. The cached catalog is keyed on the
-/// declarations' own address, so a process sees one build and a test thread
-/// that swaps its installed parts (`TEST_PARTS`) resolves the new set
-/// instead of the first one it touched.
-pub fn general_type_catalog() -> &'static GeneralTypeCatalog {
+/// When the declarations are process-owned the type key can go straight to
+/// Entity::native_type. Fixture readers own a reference across re-registration.
+#[derive(Clone)]
+pub enum Catalog {
+    Process(&'static GeneralTypeCatalog),
+    Fixture(Rc<GeneralTypeCatalog>),
+}
+
+impl std::ops::Deref for Catalog {
+    type Target = GeneralTypeCatalog;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Process(catalog) => catalog,
+            Self::Fixture(catalog) => catalog,
+        }
+    }
+}
+
+/// Cache only data derived from the declarations, keyed by a non-recycled
+/// installation identity. Looking before registration must not freeze an empty table.
+pub fn general_type_catalog() -> Catalog {
     #[cfg(test)]
-    if let Some(catalog) = TEST_CATALOG_OVERRIDE.with(|slot| *slot.borrow()) {
-        return catalog;
+    if let Some(catalog) = TEST_CATALOG_OVERRIDE.with_borrow(Clone::clone) {
+        return Catalog::Fixture(catalog);
+    }
+    static PROCESS: std::sync::OnceLock<GeneralTypeCatalog> = std::sync::OnceLock::new();
+    if let Some(catalog) = PROCESS.get() {
+        return Catalog::Process(catalog);
     }
     thread_local! {
-        static CACHED: std::cell::RefCell<Option<(usize, &'static GeneralTypeCatalog)>> =
+        static CACHED: std::cell::RefCell<Option<(usize, Rc<GeneralTypeCatalog>)>> =
             const { std::cell::RefCell::new(None) };
     }
-    let declarations = mod_api::__private::general_entity_type_declarations();
-    let at = declarations.as_ptr() as usize;
+    let at = mod_api::__private::registry_installation_identity().1;
     CACHED.with(|cached| {
-        if let Some((frozen_at, catalog)) = *cached.borrow()
-            && frozen_at == at
+        if let Some((frozen_at, catalog)) = &*cached.borrow()
+            && Some(*frozen_at) == at
         {
-            return catalog;
+            return Catalog::Fixture(catalog.clone());
         }
-        let catalog = Box::leak(Box::new(
-            GeneralTypeCatalog::freeze(declarations).unwrap_or_else(|duplicate| {
-                // Unreachable: a duplicate key was already refused at
-                // registration — every mod declares through the one
-                // registrar `register_all` runs (`parts/shared.rs`), so the
-                // second mod's `declare_general_entity` sees the first's
-                // key and returns `Duplicate`, never reaching here.
-                unreachable!("duplicate general entity type at freeze: {duplicate}")
-            }),
-        ));
-        *cached.borrow_mut() = Some((at, catalog));
-        catalog
+        let declarations = mod_api::__private::general_entity_type_declarations();
+        let freeze = || {
+            GeneralTypeCatalog::freeze(&declarations)
+                .expect("registration already refused duplicate general entity types")
+        };
+        if at.is_some() && matches!(declarations, Cow::Borrowed(_)) {
+            return Catalog::Process(PROCESS.get_or_init(freeze));
+        }
+        let catalog = Rc::new(freeze());
+        *cached.borrow_mut() = at.map(|at| (at, catalog.clone()));
+        Catalog::Fixture(catalog)
     })
 }
 
@@ -1519,7 +1536,10 @@ impl Entity for GeneralRow {
         Some(Target::General(self.id))
     }
     fn native_type(&self) -> Cow<'static, str> {
-        Cow::Borrowed(general_type_catalog().key(self.type_slot))
+        match general_type_catalog() {
+            Catalog::Process(catalog) => Cow::Borrowed(catalog.key(self.type_slot)),
+            Catalog::Fixture(catalog) => Cow::Owned(catalog.key(self.type_slot).to_owned()),
+        }
     }
     fn get_piston_push_reaction(&self) -> horizon_world::level::data::PushReaction {
         crate::game::api_values::push_reaction(

@@ -235,7 +235,8 @@ impl dyn Registrar + '_ {
 
 /// A code registry's names in sealed order. Values belong to the receivers.
 pub fn mod_registry_entries(registry: &str) -> Option<Vec<crate::Identifier>> {
-    let names = installed()?.mod_registries.get(registry)?;
+    let table = installed()?;
+    let names = table.mod_registries.get(registry)?;
     names
         .entries
         .iter()

@@ -1,7 +1,7 @@
 use super::*;
-pub(crate) fn resolved_effects() -> &'static OnceLock<horizon_mod_runtime::registry_keys::Effects> {
+pub(crate) fn resolved_effects() -> Lookup<OnceLock<horizon_mod_runtime::registry_keys::Effects>> {
     static EMPTY: OnceLock<horizon_mod_runtime::registry_keys::Effects> = OnceLock::new();
-    installed().map_or(&EMPTY, |installed| &installed.effects)
+    installed_field(&EMPTY, |installed| &installed.effects)
 }
 
 /// Registrar operations for effects.

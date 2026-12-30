@@ -395,7 +395,7 @@ fn generic_client_entries_use_only_builtin_synced_and_negotiated_tables() {
                 );
                 let declarations = mod_api::__private::datapack_registry_declarations();
                 let mut candidate = mod_api::DatapackCandidate::build(
-                    declarations,
+                    &declarations,
                     &[
                         (
                             "data/addon/registry_entry_test/spell/remote.json".into(),

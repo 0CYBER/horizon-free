@@ -154,6 +154,6 @@ pub type HolderSetTypeInfo = (Box<str>, &'static str, Arc<dyn ErasedHolderSetKin
 /// The custom holder-set kinds registered at startup, as a borrowed slice.
 // hidden: read by the executable's engine adapter and registry exposure.
 #[doc(hidden)]
-pub fn holder_set_type_declarations() -> &'static [HolderSetTypeInfo] {
+pub fn holder_set_type_declarations() -> crate::parts::Lookup<[HolderSetTypeInfo]> {
     crate::parts::installed_holder_set_type_list()
 }

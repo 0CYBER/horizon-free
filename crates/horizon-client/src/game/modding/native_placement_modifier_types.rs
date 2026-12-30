@@ -16,7 +16,7 @@ use mod_api::{
 };
 use std::sync::Arc;
 
-struct TypeAdapter(&'static PlacementModifierTypeDeclaration);
+struct TypeAdapter(PlacementModifierTypeDeclaration, &'static str);
 impl ModPlacementModifierType for TypeAdapter {
     fn decode(&self, json: &str) -> Result<Arc<dyn ModPlacementModifier>, String> {
         let config = mod_api::__private::decode_feature_config(&self.0.config, json)
@@ -24,7 +24,7 @@ impl ModPlacementModifierType for TypeAdapter {
         Ok(Arc::new(ModifierAdapter {
             owner: Owner {
                 mod_id: self.0.mod_id,
-                id: &self.0.id,
+                id: self.1,
             },
             config,
             modifier_type: self.0.modifier_type.clone(),
@@ -75,7 +75,7 @@ struct Placing<'a> {
 }
 impl PlacementModifierContext for Placing<'_> {
     fn metadata(&self) -> &dyn BlockMetadata {
-        self.worker.metadata
+        self.worker.metadata.as_ref()
     }
     fn config(&self) -> &DatapackEntry {
         self.config
@@ -117,11 +117,10 @@ impl PlacementModifierContext for Placing<'_> {
 
 fn installed_types() -> ModPlacementModifierTypes {
     mod_api::__private::placement_modifier_type_declarations()
-        .iter()
-        .map(|declaration| {
+        .map(|(id, declaration)| {
             (
-                declaration.id.to_string(),
-                Arc::new(TypeAdapter(declaration)) as Arc<dyn ModPlacementModifierType>,
+                id.to_owned(),
+                Arc::new(TypeAdapter(declaration, id)) as Arc<dyn ModPlacementModifierType>,
             )
         })
         .collect()

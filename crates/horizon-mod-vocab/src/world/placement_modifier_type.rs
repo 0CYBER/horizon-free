@@ -109,6 +109,14 @@ impl PlacementModifierTypeDeclaration {
 /// Registered placement modifier types for the hidden game integration boundary.
 // hidden: the game's startup adapter reads the registered types; mods declare them through the registrar.
 #[doc(hidden)]
-pub fn placement_modifier_type_declarations() -> &'static [PlacementModifierTypeDeclaration] {
-    crate::parts::installed_placement_modifier_type_list()
+pub fn placement_modifier_type_declarations()
+-> impl Iterator<Item = (&'static str, PlacementModifierTypeDeclaration)> {
+    let declarations = crate::parts::installed_placement_modifier_type_list();
+    (0..declarations.len()).map(move |index| {
+        let declaration = &declarations[index];
+        (
+            crate::parts::static_name(&declaration.id),
+            declaration.clone(),
+        )
+    })
 }

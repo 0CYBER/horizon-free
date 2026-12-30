@@ -4,18 +4,14 @@ use crate::world::datapack_registry::{
 };
 
 /// The datapack registries mods declared.
-pub fn datapack_registry_declarations() -> &'static [DatapackRegistryDeclaration] {
-    // A fixture's installed mods own its declarations. Process-wide declarations are
-    // only the fallback for connection threads without an inherited fixture snapshot.
+pub fn datapack_registry_declarations()
+-> impl std::ops::Deref<Target = [DatapackRegistryDeclaration]> {
+    // A worker without an inherited fixture sees the process declarations.
     #[cfg(any(test, feature = "testing"))]
-    if let Some(installed) = crate::parts::TEST_PARTS.get() {
-        return &installed.datapack_registries;
-    }
-    #[cfg(any(test, feature = "testing"))]
-    if let Some(declarations) = PROCESS_DECLARATIONS.get() {
-        return declarations;
-    }
-    installed().map_or(&[], |installed| &installed.datapack_registries)
+    let fallback = PROCESS_DECLARATIONS.get().map_or(&[][..], Vec::as_slice);
+    #[cfg(not(any(test, feature = "testing")))]
+    let fallback = &[][..];
+    installed_field(fallback, |installed| &installed.datapack_registries)
 }
 
 /// Declarations a test process shares with every thread. A test's own installation is per

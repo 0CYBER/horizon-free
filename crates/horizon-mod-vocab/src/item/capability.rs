@@ -307,7 +307,7 @@ impl LevelRef {
         {
             crate::parts::ask_block_providers_ref(
                 host,
-                (entity_parts, block_parts),
+                (&entity_parts, &block_parts),
                 at,
                 key.crossing.as_ref(),
                 |host| {

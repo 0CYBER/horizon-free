@@ -79,7 +79,7 @@ struct Start<'a> {
 
 impl GenerationContext for Start<'_> {
     fn metadata(&self) -> &dyn BlockMetadata {
-        self.worker.metadata
+        self.worker.metadata.as_ref()
     }
     fn chunk(&self) -> ChunkPos {
         self.chunk
@@ -152,7 +152,7 @@ impl<'a> Placing<'a> {
 
 impl PieceContext for Placing<'_> {
     fn metadata(&self) -> &dyn BlockMetadata {
-        self.worker.metadata
+        self.worker.metadata.as_ref()
     }
     fn chunk(&self) -> ChunkPos {
         self.chunk
@@ -281,7 +281,7 @@ impl ModStructureType for Adapter {
         registry: &horizon_world::registry::BlockRegistry,
         tag: &Compound,
     ) -> Option<Box<dyn horizon_world::worldgen::structure::legacy::LegacyPiece>> {
-        let metadata = WorkerResources::get(registry).ok()?.metadata;
+        let metadata = WorkerResources::definitions(registry).ok()?;
         // Preserve the engine's existing bad-piece refusal. The API loader's diagnostic is typed.
         let piece = self.inner.load_piece(metadata, tag).ok()?;
         Some(Box::new(ModPiece {

@@ -73,10 +73,9 @@ impl EntityCountView<'_> {
         for mob in self.mobs.iter().filter(|mob| !mob.removed) {
             *counts.entry(&mob.kind.id).or_default() += 1;
         }
+        let catalog = super::general::general_type_catalog();
         for row in self.general.iter() {
-            *counts
-                .entry(super::general::general_type_catalog().key(row.type_slot))
-                .or_default() += 1;
+            *counts.entry(catalog.key(row.type_slot)).or_default() += 1;
         }
         for row in self.others {
             *counts.entry(&row.kind).or_default() += 1;

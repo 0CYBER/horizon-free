@@ -88,6 +88,12 @@ pub fn density_function_type_declarations()
 -> Vec<(&'static str, &'static str, Arc<dyn DensityFunctionType>)> {
     crate::parts::installed_density_function_type_list()
         .iter()
-        .map(|info| (&*info.id, info.mod_id, info.density_type.clone()))
+        .map(|info| {
+            (
+                crate::parts::static_name(&info.id),
+                info.mod_id,
+                info.density_type.clone(),
+            )
+        })
         .collect()
 }

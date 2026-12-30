@@ -80,7 +80,7 @@ struct Converting<'a> {
 }
 impl ChunkAccess for Converting<'_> {
     fn metadata(&self) -> &dyn BlockMetadata {
-        self.worker.metadata
+        self.worker.metadata.as_ref()
     }
     fn pos(&self) -> ChunkPos {
         self.inner.pos()

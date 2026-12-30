@@ -111,7 +111,7 @@ pub fn offer() -> Option<Vec<u8>> {
     declarations
         .iter()
         .any(|declaration| declaration.sync != mod_api::DatapackRegistrySync::ServerOnly)
-        .then(|| mod_api::DatapackSnapshot::encode_offer(declarations))
+        .then(|| mod_api::DatapackSnapshot::encode_offer(&declarations))
         .flatten()
 }
 
@@ -129,7 +129,7 @@ pub enum Step {
 /// The server's step for a client of the given brand, with the offer it sent if it sent one.
 pub fn server_step(horizon_client: bool, offer: Option<&[u8]>) -> Step {
     let declarations = mod_api::__private::datapack_registry_declarations();
-    step_for(declarations, served().as_deref(), horizon_client, offer)
+    step_for(&declarations, served().as_deref(), horizon_client, offer)
 }
 
 fn step_for(
@@ -178,7 +178,7 @@ fn step_for(
 /// the set its mods read, or says why the join must end. Nothing is kept on failure.
 pub fn accept(bytes: &[u8]) -> Result<(), String> {
     let declarations = mod_api::__private::datapack_registry_declarations();
-    let received = receive(declarations, received().as_deref(), bytes)?;
+    let received = receive(&declarations, received().as_deref(), bytes)?;
     put(&RECEIVED, Some(Arc::new(received)));
     Ok(())
 }

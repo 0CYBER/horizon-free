@@ -1,37 +1,37 @@
 use super::*;
 
 /// The dimensions registered at startup, for the executable to hand to the engine.
-pub(crate) fn installed_dimension_list() -> &'static [crate::world::dimension::DimensionInfo] {
-    installed().map_or(&[], |installed| installed.dimensions.as_slice())
+pub(crate) fn installed_dimension_list() -> Lookup<[crate::world::dimension::DimensionInfo]> {
+    installed_field(&[], |installed| installed.dimensions.as_slice())
 }
 
 /// The chunk generators registered at startup, for the executable to hand to the engine.
 pub(crate) fn installed_chunk_generator_list()
--> &'static [crate::world::chunk_generator::ChunkGeneratorInfo] {
-    installed().map_or(&[], |installed| installed.chunk_generators.as_slice())
+-> Lookup<[crate::world::chunk_generator::ChunkGeneratorInfo]> {
+    installed_field(&[], |installed| installed.chunk_generators.as_slice())
 }
 
 /// The level generator replacements registered at startup, `(level, generator)`, for the executable
 /// to hand to the engine.
-pub(crate) fn installed_level_generator_list() -> &'static [(Box<str>, Box<str>)] {
-    installed().map_or(&[], |installed| installed.level_generators.as_slice())
+pub(crate) fn installed_level_generator_list() -> Lookup<[(Box<str>, Box<str>)]> {
+    installed_field(&[], |installed| installed.level_generators.as_slice())
 }
 
 /// The biome sources registered at startup, for the executable to hand to the engine.
-pub(crate) fn installed_biome_source_list() -> &'static [crate::world::biome_source::BiomeSourceInfo]
+pub(crate) fn installed_biome_source_list() -> Lookup<[crate::world::biome_source::BiomeSourceInfo]>
 {
-    installed().map_or(&[], |installed| installed.biome_sources.as_slice())
+    installed_field(&[], |installed| installed.biome_sources.as_slice())
 }
 
 pub(crate) fn installed_biome_mapper_types()
--> &'static [crate::world::biome_source::BiomeMapperTypeInfo] {
-    installed().map_or(&[], |installed| installed.biome_mapper_types.as_slice())
+-> Lookup<[crate::world::biome_source::BiomeMapperTypeInfo]> {
+    installed_field(&[], |installed| installed.biome_mapper_types.as_slice())
 }
 
 /// The density function types registered at startup, for the executable to hand to the engine.
 pub(crate) fn installed_density_function_type_list()
--> &'static [crate::world::density_function::DensityFunctionTypeInfo] {
-    installed().map_or(&[], |installed| installed.density_function_types.as_slice())
+-> Lookup<[crate::world::density_function::DensityFunctionTypeInfo]> {
+    installed_field(&[], |installed| installed.density_function_types.as_slice())
 }
 
 impl dyn Registrar + '_ {

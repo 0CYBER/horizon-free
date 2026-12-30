@@ -136,7 +136,7 @@ pub struct ModTintValues {
     /// One value for each engine state slot; conversion belongs to the game boundary.
     pub states: Box<[mod_api::BlockState]>,
     /// The immutable definition resource shared by all meshing workers.
-    pub metadata: &'static (dyn mod_api::BlockMetadata + Send + Sync),
+    pub metadata: Arc<dyn mod_api::BlockMetadata + Send + Sync>,
 }
 impl ModTints {
     pub(super) fn values(&self) -> &ModTintValues {
@@ -226,9 +226,9 @@ pub(super) fn ask(
             nether,
         };
         if particle {
-            source.color_as_terrain_particle(state, values.metadata, &region, world)
+            source.color_as_terrain_particle(state, values.metadata.as_ref(), &region, world)
         } else {
-            source.color_in_world(state, values.metadata, &region, world)
+            source.color_in_world(state, values.metadata.as_ref(), &region, world)
         }
     } & 0xFF_FFFF;
     if !particle {

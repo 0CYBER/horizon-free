@@ -89,7 +89,7 @@ mod tests {
                     let level = game.level(game.dim.id()).unwrap();
                     let candidate = || {
                         DatapackCandidate::build(
-                            mod_api::__private::datapack_registry_declarations(),
+                            &mod_api::__private::datapack_registry_declarations(),
                             &[(
                                 "data/addon/example/spell/fire.json".into(),
                                 vec![("pack".to_owned(), br#"{"power":7}"#.to_vec())],

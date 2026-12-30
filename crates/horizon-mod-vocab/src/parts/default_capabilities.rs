@@ -108,6 +108,7 @@ impl DefaultCapabilitiesCapabilityProviders for InstalledProviders {
     }
     fn block_container_keeps_contents(&self, block: &str) -> bool {
         installed()
+            .as_ref()
             .and_then(|installed| installed.keys.kept_block_containers.get(block))
             .is_some_and(|mods| first_enabled(mods).is_some())
     }
@@ -130,7 +131,8 @@ impl DefaultCapabilitiesCapabilityProviders for InstalledProviders {
         item: &str,
         index: &mut u32,
     ) -> Option<Arc<dyn ItemContainerProvider>> {
-        let providers = installed()?.keys.default_item_containers.get(item)?;
+        let table = installed()?;
+        let providers = table.keys.default_item_containers.get(item)?;
         while (*index as usize) < providers.len() {
             let at = *index as usize;
             *index += 1;

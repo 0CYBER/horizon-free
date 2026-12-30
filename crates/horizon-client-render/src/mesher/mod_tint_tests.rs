@@ -41,7 +41,7 @@ pub(super) fn tint_values(registry: &BlockRegistry) -> ModTintValues {
     let metadata = mod_api::__private::block_definitions().unwrap();
     let key = |name| mod_api::__private::block_key(name).unwrap();
     let state = |name, properties: &[mod_api::StateConstraint]| {
-        ModState::of(metadata, key(name), properties).unwrap()
+        ModState::of(metadata.as_ref(), key(name), properties).unwrap()
     };
     let air = state("minecraft:air", &[]);
     let stone = state("minecraft:stone", &[]);

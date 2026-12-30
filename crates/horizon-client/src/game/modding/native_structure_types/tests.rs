@@ -680,7 +680,7 @@ fn compiled_book_piece_resolves_on_worker_load_and_refuses_bad_saved_values() {
         .unwrap();
     std::thread::spawn(move || {
         assert!(crate::game::api_values::block_state::current().is_err());
-        let metadata = WorkerResources::get(resources.registry).unwrap().metadata;
+        let metadata = WorkerResources::definitions(resources.registry).unwrap();
         let adapter = Adapter::new("mymod:tower", implementation.clone());
         let tag = Compound::from([
             ("block".into(), Tag::String("minecraft:oak_log".into())),

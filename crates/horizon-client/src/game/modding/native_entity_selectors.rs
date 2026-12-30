@@ -10,8 +10,8 @@ use mod_api::SelectorSort;
 pub(super) fn selector_tokens() -> Vec<SelectorToken> {
     mod_api::__private::entity_selector_types()
         .map(|(name, base)| SelectorToken {
-            name: name.to_owned(),
-            tooltip: base.tooltip.clone(),
+            name,
+            tooltip: base.tooltip,
             players_only: base.players_only,
             limit: base.limit.map_or(usize::MAX, |limit| limit as usize),
             sort: match base.sort {

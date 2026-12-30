@@ -14,7 +14,7 @@ impl Game<'_> {
             .by_registry
             .entry("minecraft:custom_stat".into())
             .or_default();
-        for id in custom {
+        for id in custom.iter() {
             if !entry.ids.contains(id) {
                 entry.ids.push(id.clone());
             }

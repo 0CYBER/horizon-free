@@ -225,7 +225,7 @@ pub(super) fn load_world_rest(
         // the live attribute map's catalog took in core (the template's with
         // the declared set on top) — as their attribute map and spawn
         // fields, so a mob of the type spawns with what the map answers.
-        for declaration in mod_api::__private::entity_attribute_declarations() {
+        for declaration in mod_api::__private::entity_attribute_declarations().iter() {
             let row = catalog.entity_row(&declaration.id).map(std::sync::Arc::new);
             match (types.types.get_mut(&declaration.id), row) {
                 (Some(kind), Some(row)) => kind.take_attribute_row(row, catalog),
@@ -244,7 +244,7 @@ pub(super) fn load_world_rest(
         resource_load::take_modified_attribute_rows(
             &mut types.types,
             catalog,
-            mod_api::__private::entity_attribute_modifications(),
+            &mod_api::__private::entity_attribute_modifications(),
         );
         let mob_types: HashMap<_, _> = types
             .types
@@ -255,7 +255,7 @@ pub(super) fn load_world_rest(
         // arismoko/horizon#847: the mods' spawn rules (`RegisterSpawnPlacementsEvent`) take
         // their types' placement, heightmap and predicate here, once, so a
         // spawn check reads one table with no pass over the mods.
-        for declaration in mod_api::__private::spawn_placement_declarations() {
+        for declaration in mod_api::__private::spawn_placement_declarations().iter() {
             if !mob_types.contains_key(&declaration.id) {
                 return Err(format!(
                     "mod spawn placement of {} names no loaded entity type",

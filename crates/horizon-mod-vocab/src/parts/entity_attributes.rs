@@ -18,8 +18,8 @@ pub struct EntityAttributeDeclaration {
 }
 
 /// The entity attribute sets mods declared.
-pub fn entity_attribute_declarations() -> &'static [EntityAttributeDeclaration] {
-    installed().map_or(&[], |installed| &installed.entity_attributes)
+pub fn entity_attribute_declarations() -> Lookup<[EntityAttributeDeclaration]> {
+    installed_field(&[], |installed| &installed.entity_attributes)
 }
 
 /// Attributes a mod adds to an existing entity type's default set (NeoForge's
@@ -40,8 +40,11 @@ pub struct EntityAttributeModification {
 
 /// The attribute additions mods made to existing entity types, in
 /// registration order.
-pub fn entity_attribute_modifications() -> &'static [EntityAttributeModification] {
-    installed().map_or(&[], |installed| &installed.entity_attribute_modifications)
+pub fn entity_attribute_modifications()
+-> impl std::ops::Deref<Target = [EntityAttributeModification]> {
+    installed_field(&[][..], |installed| {
+        &installed.entity_attribute_modifications
+    })
 }
 
 /// Registrar operations for entity attributes.

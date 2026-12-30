@@ -153,8 +153,14 @@ pub enum GeneralEntityRegistrationError {
 }
 
 /// The general entity types mods declared.
-pub fn general_entity_type_declarations() -> &'static [GeneralEntityTypeDeclaration] {
-    installed().map_or(&[], |installed| &installed.general_entity_types)
+pub fn general_entity_type_declarations()
+-> std::borrow::Cow<'static, [GeneralEntityTypeDeclaration]> {
+    #[cfg(any(test, feature = "testing"))]
+    return std::borrow::Cow::Owned(
+        installed().map_or_else(Vec::new, |table| table.general_entity_types.clone()),
+    );
+    #[cfg(not(any(test, feature = "testing")))]
+    std::borrow::Cow::Borrowed(installed_field(&[], |table| &table.general_entity_types))
 }
 
 /// Registration of general entity types: one frozen registry of

@@ -1921,7 +1921,10 @@ impl<'a> Game<'a> {
     /// then its general rows, each under its type's category. A general row is no `Mob`, so
     /// it is never persistent and adds to no player's local cap, as vanilla's own non-mob
     /// entities; a `Misc` one is skipped by the count itself.
-    pub(super) fn natural_counted(&self) -> Vec<Counted<'_>> {
+    pub(super) fn natural_counted<'pass>(
+        &'pass self,
+        catalog: &'pass crate::game::general::GeneralTypeCatalog,
+    ) -> Vec<Counted<'pass>> {
         let mobs = self.mobs.iter().map(|m| Counted {
             entity: &m.kind.id,
             category: Category::from_name(&m.kind.category),
@@ -1933,7 +1936,6 @@ impl<'a> Game<'a> {
             is_mob: true,
             persistent: m.persistent || horizon_client::mobs::ai::requires_custom_persistence(m),
         });
-        let catalog = crate::game::general::general_type_catalog();
         let general = self.resident_entities.general.rows.iter().map(|row| {
             use mod_api::MobCategory as M;
             let category = match crate::game::general::mob_category(catalog.category(row.type_slot))
@@ -2154,7 +2156,8 @@ impl<'a> Game<'a> {
                     Some(s) => s,
                     None => {
                         laps.lap("sn_level");
-                        let mut counted = self.natural_counted();
+                        let catalog = crate::game::general::general_type_catalog();
+                        let mut counted = self.natural_counted(&catalog);
                         if !self.streaming.compact_forced.is_empty() {
                             counted.retain(|e| loaders.player_counted(e));
                         }
@@ -2705,7 +2708,8 @@ mod tests {
                 game.mobs
                     .extend((0..71).map(|id| Mob::new(id, kind.clone(), at, 0.0)));
                 let level = game.natural_level();
-                let counted = game.natural_counted();
+                let catalog = crate::game::general::general_type_catalog();
+                let counted = game.natural_counted(&catalog);
                 let player = vec![SpawnPlayer {
                     position: [8.5, 64.0, 8.5],
                     spectator: false,

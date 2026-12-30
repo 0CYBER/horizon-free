@@ -5,7 +5,7 @@ use super::*;
 mod tests {
     use super::*;
     use crate::{Backend, BackendRef, Host, HostBlockStates};
-    struct MetadataHost(&'static horizon_mod_runtime::block_definitions::Blocks);
+    struct MetadataHost(std::sync::Arc<horizon_mod_runtime::block_definitions::Blocks>);
     impl Backend for MetadataHost {}
     crate::impl_backend_areas!(MetadataHost, except(block_states));
     impl crate::prelude::BlockStatesBackend for MetadataHost {

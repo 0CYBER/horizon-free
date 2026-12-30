@@ -213,7 +213,7 @@ struct Placing<'a> {
 }
 impl FeatureContext for Placing<'_> {
     fn metadata(&self) -> &dyn BlockMetadata {
-        self.worker.metadata
+        self.worker.metadata.as_ref()
     }
     fn config(&self) -> &DatapackEntry {
         self.config

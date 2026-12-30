@@ -328,7 +328,7 @@ impl RenderEntityBounds for GeneralBody<'_> {
     }
 
     fn render_bounds(&self, alpha: f64) -> Aabb {
-        self.bounds_at(self.at(alpha), super::general::general_type_catalog())
+        self.bounds_at(self.at(alpha), &super::general::general_type_catalog())
     }
 }
 
@@ -339,7 +339,7 @@ impl Game<'_> {
     pub(in crate::game) fn resolve_entity_renderers(&self) {
         let registered = REGISTERED.get().unwrap_or(&NO_RENDERERS);
         let rows = super::entity_type_rows::entity_type_rows(&self.options.resources);
-        let general = super::general::general_type_catalog();
+        let general = &super::general::general_type_catalog();
         let (table, unknown) = EntityRendererTable::resolve(
             registered,
             horizon_client::projectiles::thrown_types(),
@@ -523,7 +523,7 @@ impl Game<'_> {
             let kind = catalog.key(slot);
             let at = body.at(alpha);
             let at_d = super::entity_culling::at(at);
-            let render_bounds = body.bounds_at(at, catalog);
+            let render_bounds = body.bounds_at(at, &catalog);
             let min = render_bounds.min_position();
             let max = render_bounds.max_position();
             let lo = DVec3::new(min.x, min.y, min.z);

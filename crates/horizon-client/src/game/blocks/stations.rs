@@ -1922,11 +1922,8 @@ impl Game<'_> {
             lines.extend(own);
         }
         // The component details, marked for the placements of the registered appenders.
-        let appenders = if mod_callbacks {
-            mod_api::__private::tooltip_appenders()
-        } else {
-            &[]
-        };
+        let appenders = mod_callbacks.then(mod_api::__private::tooltip_appenders);
+        let appenders = appenders.as_deref().unwrap_or_default();
         let mut details = horizon_client::item_tooltip::DetailMarks::new(!appenders.is_empty());
         details.start("minecraft:tropical_fish/pattern", lines.len());
         // TropicalFish.Pattern.addToTooltip.

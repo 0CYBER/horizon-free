@@ -203,7 +203,8 @@ impl PartScope {
             Self::EntityType => PartHolder::EntityType(keys::resolved_entity_type_key(id)?),
             Self::Fluid => PartHolder::Fluid(keys::fluid_key(id)?),
             Self::Menu => {
-                let names = keys::resolved_menus().read().ok()?;
+                let menus = keys::resolved_menus();
+                let names = menus.read().ok()?;
                 PartHolder::Menu(crate::MenuKey(*names.as_ref()?.slots.get(id)?))
             }
         })

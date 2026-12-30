@@ -49,15 +49,17 @@ fn metadata_resource_worker_reads_allocate_nothing() {
             .map_err(|e| format!("{e:?}"))
     })
     .unwrap();
-    let metadata: &'static (dyn BlockMetadata + Send + Sync) =
+    let metadata: std::sync::Arc<dyn BlockMetadata + Send + Sync> =
         mod_api::__private::block_definitions().unwrap();
     let state = BlockState::of(
-        metadata,
+        metadata.as_ref(),
         mod_api::__private::block_key("probe:lamp").unwrap(),
         &[],
     )
     .unwrap();
+    let worker = metadata.clone();
     std::thread::spawn(move || {
+        let metadata = worker.as_ref();
         COUNT.set(Some(0));
         for _ in 0..1_000 {
             assert_eq!(state.property(metadata, "lit"), Ok(Some("false")));
@@ -77,5 +79,5 @@ fn metadata_resource_worker_reads_allocate_nothing() {
     })
     .join()
     .unwrap();
-    assert_eq!(state.property(metadata, "lit"), Ok(Some("false")));
+    assert_eq!(state.property(metadata.as_ref(), "lit"), Ok(Some("false")));
 }

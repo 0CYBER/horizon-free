@@ -208,7 +208,7 @@ pub fn feature_type_declarations() -> Vec<FeatureTypeDeclaration> {
     crate::parts::installed_feature_type_list()
         .iter()
         .map(|info| FeatureTypeDeclaration {
-            id: &info.id,
+            id: crate::parts::static_name(&info.id),
             mod_id: info.mod_id,
             config: info.config.clone(),
             feature_type: info.feature_type.clone(),

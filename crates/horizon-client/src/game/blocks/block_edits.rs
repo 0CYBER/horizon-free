@@ -600,7 +600,7 @@ mod tests {
             let api_air = air.try_into_api().unwrap();
             let api_stone = stone.try_into_api().unwrap();
             let metadata = mod_api::__private::block_definitions().unwrap();
-            let good = StatePredicate::block(metadata, api_air.block(), &[]).unwrap();
+            let good = StatePredicate::block(metadata.as_ref(), api_air.block(), &[]).unwrap();
             let bad = StatePredicate::from(StatePredicateRecord::new(
                 StatePredicateTarget::Block(api_air.block()),
                 vec![StateConstraint::new("unknown", "true")],

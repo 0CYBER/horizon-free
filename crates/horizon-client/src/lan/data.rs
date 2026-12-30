@@ -65,7 +65,7 @@ pub fn with_custom_stats(mut builtin: Builtin) -> Builtin {
             .entry("minecraft:custom_stat".into())
             .or_default();
         let mut names = std::mem::take(&mut ids.names);
-        for id in custom {
+        for id in custom.iter() {
             if !names.contains(id) {
                 names.push(id.clone());
             }

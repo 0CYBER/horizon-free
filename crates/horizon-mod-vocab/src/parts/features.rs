@@ -2,15 +2,15 @@ use super::*;
 use crate::{DatapackField, FeatureType, PlacementModifierType};
 
 /// The feature types registered at startup, for the executable to hand to the engine.
-pub(crate) fn installed_feature_type_list() -> &'static [crate::world::feature_type::FeatureTypeInfo]
+pub(crate) fn installed_feature_type_list() -> Lookup<[crate::world::feature_type::FeatureTypeInfo]>
 {
-    installed().map_or(&[], |installed| installed.feature_types.as_slice())
+    installed_field(&[], |installed| installed.feature_types.as_slice())
 }
 
 /// The placement modifier types registered at startup, for the executable to hand to the engine.
 pub(crate) fn installed_placement_modifier_type_list()
--> &'static [crate::world::placement_modifier_type::PlacementModifierTypeDeclaration] {
-    installed().map_or(&[], |installed| {
+-> Lookup<[crate::world::placement_modifier_type::PlacementModifierTypeDeclaration]> {
+    installed_field(&[], |installed| {
         installed.placement_modifier_types.as_slice()
     })
 }

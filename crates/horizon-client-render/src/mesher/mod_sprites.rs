@@ -140,7 +140,13 @@ impl FacePickers {
         }
         let values = tables.mod_tints.values();
         let state = &values.states[id as usize];
-        let face = PickedFace::new(state, values.metadata, world, direction(side), sprite);
+        let face = PickedFace::new(
+            state,
+            values.metadata.as_ref(),
+            world,
+            direction(side),
+            sprite,
+        );
         let region = Region {
             tables,
             tints: RefCell::new(tints),

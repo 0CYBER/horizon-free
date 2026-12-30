@@ -37,7 +37,8 @@ impl HookParts {
     }
     /// Parts for a checked API state. Key lookup does not depend on world state numbers.
     pub fn block_value(&self, state: crate::BlockState) -> &[Attached<dyn BlockPart>] {
-        let Some(blocks) = crate::__private::block_definitions() else {
+        let table = crate::content::registry_keys::resolved_block_keys();
+        let Some(blocks) = table.get() else {
             return &[];
         };
         let Some(definition) = blocks.definitions.get(state.block().0 as usize) else {

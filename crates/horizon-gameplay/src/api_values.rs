@@ -997,12 +997,13 @@ impl TryIntoApi for horizon_world::chunk::BlockState {
             .iter()
             .map(|(name, value)| mod_api::StateConstraint::new(name.clone(), value.clone()))
             .collect();
-        mod_api::BlockState::of(block_metadata_table()?, block, &properties)
+        mod_api::BlockState::of(block_metadata_table()?.as_ref(), block, &properties)
     }
 }
 
 pub fn block_metadata_table()
--> Result<&'static horizon_mod_runtime::block_definitions::Blocks, mod_api::BlockStateError> {
+-> Result<std::sync::Arc<horizon_mod_runtime::block_definitions::Blocks>, mod_api::BlockStateError>
+{
     mod_api::__private::block_definitions().ok_or(mod_api::BlockStateError::Unavailable)
 }
 

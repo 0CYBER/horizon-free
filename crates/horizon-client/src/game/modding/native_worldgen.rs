@@ -8,7 +8,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 /// No thread-local game, Host, registry rebuild or name resolution is needed by workers.
 pub(in crate::game) struct WorkerResources {
     pub index: Arc<Index>,
-    pub metadata: &'static Blocks,
+    pub metadata: Arc<Blocks>,
     air: BlockState,
     air_blocks: [Option<BlockKey>; 3],
     biome_keys: RwLock<Option<Arc<mod_api::__private::BiomeKeys>>>,
@@ -31,8 +31,15 @@ impl WorkerResources {
             .and_then(|resource| resource.downcast().ok())
             .ok_or(PlacementQueryError::Unavailable)
     }
+    /// Borrow through the game's own immutable registry, not the current TLS
+    /// installation. The same owner backs names, properties and conversions.
+    pub fn definitions(registry: &BlockRegistry) -> Result<&Blocks, mod_api::BlockStateError> {
+        Self::get(registry)
+            .map(|worker| worker.metadata.as_ref())
+            .map_err(|_| mod_api::BlockStateError::Unavailable)
+    }
     pub fn state(&self, block: BlockKey) -> BlockState {
-        BlockState::of(self.metadata, block, &[]).unwrap_or(self.air)
+        BlockState::of(self.metadata.as_ref(), block, &[]).unwrap_or(self.air)
     }
     pub fn state_with(
         &self,
@@ -111,7 +118,7 @@ fn retain_or_prepare(
             });
         let _ = registry.mod_worker_resource.set(Arc::new(WorkerResources {
             index,
-            metadata,
+            metadata: metadata.clone(),
             air,
             air_blocks,
             biome_keys: RwLock::new(None),
@@ -120,7 +127,7 @@ fn retain_or_prepare(
     let resource = WorkerResources::get(registry)
         .map_err(|_| "worker registry contains an incompatible resource".to_owned())?;
     // Check the winning resource, not only a pre-set snapshot: another owner may win initialization.
-    if !std::ptr::eq(resource.metadata, metadata) {
+    if !Arc::ptr_eq(&resource.metadata, &metadata) {
         return Err("worker block registry belongs to a different metadata snapshot".to_owned());
     }
     super::native_block_entity_transform::prepare(registry);
@@ -158,7 +165,10 @@ mod tests {
             assert_eq!(b.index.to_engine(north), Ok(BlockStateId(2)));
             assert_eq!(a.index.to_api(BlockStateId(1)), Ok(north));
             assert_eq!(b.index.to_api(BlockStateId(2)), Ok(north));
-            assert_eq!(north.property(a.metadata, "facing"), Ok(Some("north")));
+            assert_eq!(
+                north.property(a.metadata.as_ref(), "facing"),
+                Ok(Some("north"))
+            );
             assert_eq!(a.metadata.name(north.block()), Ok("minecraft:stairs"));
         })
         .join()
@@ -174,7 +184,7 @@ mod tests {
         with_game(|game| {
             let registry = game.pack.assets.registry;
             let index = prepare(registry).unwrap();
-            let metadata = WorkerResources::get(registry).unwrap().metadata;
+            let metadata = WorkerResources::get(registry).unwrap().metadata.clone();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let state = index.to_api(stone).unwrap();
             let data = horizon_client::vanillagen::shared_data(&root, registry).unwrap();
@@ -191,8 +201,8 @@ mod tests {
             );
             let index = prepare(registry).unwrap();
             assert!(!Arc::ptr_eq(&old_index, &index));
-            let metadata = WorkerResources::get(registry).unwrap().metadata;
-            assert!(!std::ptr::eq(old_metadata, metadata));
+            let metadata = WorkerResources::get(registry).unwrap().metadata.clone();
+            assert!(!Arc::ptr_eq(&old_metadata, &metadata));
             // Repeated queries within a lifetime share the retained index and generator data.
             assert!(Arc::ptr_eq(&index, &prepare(registry).unwrap()));
             let data = horizon_client::vanillagen::shared_data(&root, registry).unwrap();
@@ -207,7 +217,7 @@ mod tests {
             std::thread::spawn(move || {
                 let worker = WorkerResources::get(old_registry).unwrap();
                 assert!(Arc::ptr_eq(&worker.index, &old_index));
-                assert!(std::ptr::eq(worker.metadata, old_metadata));
+                assert!(Arc::ptr_eq(&worker.metadata, &old_metadata));
                 assert_eq!(worker.index.to_api(stone), Ok(state));
                 assert_eq!(worker.index.to_engine(state), Ok(stone));
                 assert_eq!(worker.metadata.name(state.block()), Ok("minecraft:stone"));

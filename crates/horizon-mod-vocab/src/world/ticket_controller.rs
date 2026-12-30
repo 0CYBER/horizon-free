@@ -108,7 +108,9 @@ impl TicketController {
         if !self.registered_id.is_empty() {
             return self.registered_id;
         }
-        self.info().map_or("", |info| &info.id)
+        controllers()
+            .get(self.slot as usize)
+            .map_or("", |info| crate::parts::static_name(&info.id))
     }
     /// The controller in slot `slot` of the installed table. For the game.
     // hidden: a game-side helper, not part of the mod surface
@@ -116,17 +118,18 @@ impl TicketController {
     pub fn from_slot(slot: u32) -> Option<Self> {
         controllers().get(slot as usize).map(|info| Self {
             slot,
-            registered_id: &info.id,
+            registered_id: crate::parts::static_name(&info.id),
         })
     }
     /// The installed controller with this id. For the game.
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn from_id(id: &str) -> Option<Self> {
-        let slot = controllers().iter().position(|info| &*info.id == id)?;
+        let table = controllers();
+        let (slot, info) = table.iter().enumerate().find(|(_, info)| &*info.id == id)?;
         Some(Self {
             slot: slot as u32,
-            registered_id: &controllers()[slot].id,
+            registered_id: crate::parts::static_name(&info.id),
         })
     }
     /// Its slot in the installed table. For the game.
@@ -139,23 +142,25 @@ impl TicketController {
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn owner(self) -> Option<&'static str> {
-        self.info().map(|info| info.mod_id)
+        controllers()
+            .get(self.slot as usize)
+            .map(|info| info.mod_id)
     }
     /// Whether it validates its saved tickets. For the game.
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn validates(self) -> bool {
-        self.info().is_some_and(|info| info.validates)
+        controllers()
+            .get(self.slot as usize)
+            .is_some_and(|info| info.validates)
     }
     /// Loading and ticking footprint for this controller's forced chunks. For the game.
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn footprint(self) -> TicketFootprint {
-        self.info()
+        controllers()
+            .get(self.slot as usize)
             .map_or(TicketFootprint::Vanilla, |info| info.footprint)
-    }
-    fn info(self) -> Option<&'static ControllerInfo> {
-        controllers().get(self.slot as usize)
     }
 }
 
@@ -163,14 +168,14 @@ impl TicketController {
 thread_local! {
     /// The controllers a test's mods registered (`testing::with_dispatch`), in place of the
     /// process-wide table.
-    pub(crate) static TEST_CONTROLLERS: std::cell::Cell<Option<&'static [ControllerInfo]>> =
-        const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_CONTROLLERS: std::cell::RefCell<Option<std::sync::Arc<[ControllerInfo]>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-fn controllers() -> &'static [ControllerInfo] {
+fn controllers() -> crate::parts::Lookup<[ControllerInfo]> {
     #[cfg(any(test, feature = "testing"))]
-    if let Some(table) = TEST_CONTROLLERS.get() {
-        return table;
+    if let Some(table) = TEST_CONTROLLERS.with_borrow(Clone::clone) {
+        return crate::parts::Lookup::fixture(table);
     }
     crate::parts::installed_controllers()
 }

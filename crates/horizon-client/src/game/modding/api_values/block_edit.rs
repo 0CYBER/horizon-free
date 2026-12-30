@@ -27,7 +27,7 @@ mod tests {
     #[test]
     fn typed_bulk_sparse_predicates_use_existing_matcher_and_unknown_tag_properties_never_match() {
         let registry = registry();
-        let metadata = block_metadata_table().unwrap();
+        let metadata = &*block_metadata_table().unwrap();
         let state = BlockStateId(2).try_into_api().unwrap();
         let exact = StatePredicate::block(
             metadata,
@@ -89,7 +89,8 @@ mod tests {
         let _registry = registry();
         let state = BlockStateId(2).try_into_api().unwrap();
         let good =
-            StatePredicate::block(block_metadata_table().unwrap(), state.block(), &[]).unwrap();
+            StatePredicate::block(block_metadata_table().unwrap().as_ref(), state.block(), &[])
+                .unwrap();
         let bad = StatePredicate::from(StatePredicateRecord::new(
             StatePredicateTarget::Block(state.block()),
             vec![StateConstraint::new("unknown", "true")],
@@ -123,13 +124,13 @@ mod tests {
         );
         assert_eq!(
             palette[0]
-                .property(block_metadata_table().unwrap(), "left")
+                .property(block_metadata_table().unwrap().as_ref(), "left")
                 .unwrap(),
             Some("false")
         );
         assert_eq!(
             palette[1]
-                .property(block_metadata_table().unwrap(), "right")
+                .property(block_metadata_table().unwrap().as_ref(), "right")
                 .unwrap(),
             Some("true")
         );

@@ -9,20 +9,22 @@ use mod_api::__private::StructurePlacementTypeDeclaration;
 use mod_api::{DatapackEntry, StructurePlacementBiomes, StructurePlacementSet};
 use std::sync::Arc;
 
-struct TypeAdapter(&'static StructurePlacementTypeDeclaration);
+struct TypeAdapter(StructurePlacementTypeDeclaration, &'static str);
 impl ModPlacementType for TypeAdapter {
     fn decode(&self, json: &str) -> Result<Arc<dyn ModPlacement>, String> {
         let config = mod_api::__private::decode_feature_config(&self.0.config, json)
             .map_err(|error| format!("config: {error:?}"))?;
         Ok(Arc::new(PlacementAdapter {
-            declaration: self.0,
+            declaration: self.0.clone(),
+            id: self.1,
             config,
         }))
     }
 }
 
 struct PlacementAdapter {
-    declaration: &'static StructurePlacementTypeDeclaration,
+    declaration: StructurePlacementTypeDeclaration,
+    id: &'static str,
     config: DatapackEntry,
 }
 impl PlacementAdapter {
@@ -32,7 +34,7 @@ impl PlacementAdapter {
         enter_native_mod(ModCall {
             id: self.declaration.mod_id,
             hook,
-            part: Some(&self.declaration.id),
+            part: Some(self.id),
         })
     }
     fn set<'a>(&'a self, set: PlacedSet<'a>) -> StructurePlacementSet<'a> {
@@ -63,11 +65,10 @@ impl StructurePlacementBiomes for Biomes<'_, '_> {
 
 fn installed_types() -> ModPlacementTypes {
     mod_api::__private::structure_placement_type_declarations()
-        .iter()
-        .map(|declaration| {
+        .map(|(id, declaration)| {
             (
-                declaration.id.to_string(),
-                Arc::new(TypeAdapter(declaration)) as Arc<dyn ModPlacementType>,
+                id.to_owned(),
+                Arc::new(TypeAdapter(declaration, id)) as Arc<dyn ModPlacementType>,
             )
         })
         .collect()
