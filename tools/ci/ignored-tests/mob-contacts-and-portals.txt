@@ -1,0 +1,2 @@
+horizon-client game::nether_portal::tests::canceling_a_guest_portal_trip_keeps_cooldowns_separate lib daily resources
+horizon-client game::native_hooks::entity_inside::sweep_tests::item_contacts_draw_from_the_level_and_defer_both_block_writes lib daily resources

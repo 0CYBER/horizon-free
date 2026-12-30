@@ -818,6 +818,46 @@ mod sweep_tests {
         });
     }
 
+    #[test]
+    #[ignore = "daily"]
+    fn item_contacts_draw_from_the_level_and_defer_both_block_writes() {
+        use horizon_core::random::RandomSource;
+        let part = InsidePart {
+            stuck: true,
+            ..Default::default()
+        };
+        let mods = install_inside_mod("inside-item-writes", &part);
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                let _ = horizon_client::block_contact::HOOKS.set(super::BLOCK_CONTACT_HOOKS);
+                let mut item = item_at_blocks(game);
+                let stone = game.world.block(1, 100, 0);
+                let air = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap();
+                let mut expected = game.world.random.clone();
+                expected.next_long();
+                expected.next_long();
+
+                horizon_client::block_contact::in_level(Some("minecraft:overworld"), || {
+                    game.sweep_item_inside(&mut item);
+                });
+
+                assert_eq!(game.world.random.state(), expected.state());
+                for x in [1, 2] {
+                    assert_eq!(game.world.block(x, 100, 0), stone);
+                }
+                game.drain_entity_inside();
+                for x in [1, 2] {
+                    assert_eq!(game.world.block(x, 100, 0), air);
+                }
+            });
+        });
+    }
+
     /// A killing write stops the item's flush: the walk still reaches both blocks,
     /// the writes after the destruction never apply.
     #[test]

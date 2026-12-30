@@ -3442,6 +3442,70 @@ mod tests {
         });
     }
 
+    #[test]
+    #[ignore = "daily"]
+    fn canceling_a_guest_portal_trip_keeps_cooldowns_separate() {
+        with_gate(|game, spare, heard| {
+            spare.store(12, Ordering::Relaxed);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let entry = BlockPos::new(3, 64, 5);
+            let block = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:nether_portal")
+                .unwrap();
+            game.world.set(entry.x, entry.y, entry.z, block).unwrap();
+            let delay = game
+                .ui
+                .rules
+                .int_at(horizon_client::gamerules::vanilla::PLAYERS_NETHER_PORTAL_DEFAULT_DELAY);
+            game.portals.player.cooldown = 6;
+            let host = game.lan.as_mut().unwrap();
+            for (conn, x) in [(12, 3.5), (13, 8.5)] {
+                host.hub.update_guest(conn, |g| {
+                    g.loaded = true;
+                    g.position = [x, 64.0, 5.5];
+                    g.previous_position = g.position;
+                    g.motion = Some(Box::new(
+                        horizon_client::motion::PlayerMotion::new(
+                            game.motion,
+                            Vec3::new(x, 64.0, 5.5),
+                        )
+                        .unwrap(),
+                    ));
+                });
+            }
+            host.play.entry(12).or_default().portal.process =
+                Some(horizon_client::nether_portal::Process {
+                    entry,
+                    time: delay,
+                    inside: false,
+                });
+            host.play.entry(13).or_default().portal.cooldown = 4;
+
+            game.tick_server_travel();
+
+            assert_eq!(
+                *heard.lock().unwrap(),
+                [(
+                    12,
+                    "minecraft:the_nether".to_owned(),
+                    "nether_portal".to_owned()
+                )]
+            );
+            assert!(!game.on_server_trip(12));
+            let play = &game.lan.as_ref().unwrap().play;
+            assert_eq!(play[&12].portal.cooldown, PLAYER_DELAY);
+            assert!(play[&12].portal.process.is_none());
+            assert_eq!(play[&13].portal.cooldown, 3);
+            assert_eq!(game.portals.player.cooldown, 6);
+            assert!(game.portals.player.process.is_none());
+        });
+    }
+
     /// The same for two dropped items at a Nether portal: the spared one is
     /// still in the level and waits for no arrival, the other has left it for
     /// one.
