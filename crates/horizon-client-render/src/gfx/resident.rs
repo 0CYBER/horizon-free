@@ -663,9 +663,25 @@ impl<T> Resident<T> {
             let mut count = 0usize;
 
             let total_cols = self.column_headers.len();
-            for (ci, h) in self.column_headers.iter().enumerate() {
-                if in_view_distance(key.from, radius, h.x, h.z)
-                    && (!marked_only_near || (marked_bits[ci >> 6] >> (ci & 63)) & 1 != 0)
+            let mut ci = 0;
+            let mut marked_end = if marked_only_near { 0 } else { total_cols };
+            loop {
+                // Seek runs of set bits before touching their column headers.
+                // Keep the sequential walk for ordinary frames and dense runs.
+                while ci >= marked_end && ci < total_cols {
+                    let shift = ci & 63;
+                    let bits = marked_bits[ci >> 6] >> shift;
+                    if bits == 0 {
+                        ci += 64 - shift;
+                    } else {
+                        let skip = bits.trailing_zeros();
+                        ci += skip as usize;
+                        marked_end = ci + (bits >> skip).trailing_ones() as usize;
+                    }
+                }
+                let header = self.column_headers.get(ci);
+                if let Some(h) = header
+                    && in_view_distance(key.from, radius, h.x, h.z)
                 {
                     let bottom = (h.x, h.low, h.z);
                     let top = (h.x, h.high, h.z);
@@ -680,7 +696,8 @@ impl<T> Resident<T> {
                     b_max_z[count] = outer_max.z;
                     count += 1;
                 }
-                if count == COL_BATCH || (ci + 1 == total_cols && count > 0) {
+                // A skipped tail can leave a partial batch to flush.
+                if count == COL_BATCH || (header.is_none() && count > 0) {
                     let batch = AabbBatch {
                         min_x: &b_min_x[..count],
                         min_y: &b_min_y[..count],
@@ -751,6 +768,10 @@ impl<T> Resident<T> {
                     }
                     count = 0;
                 }
+                if header.is_none() {
+                    break;
+                }
+                ci += 1;
             }
         } else if !flight.pending.is_empty() {
             let [lo, hi] = flight.region.expect("cached flight has a region");
