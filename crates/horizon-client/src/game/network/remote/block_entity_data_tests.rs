@@ -1,4 +1,5 @@
 //! End-to-end client receive notices with independent tag values.
+use super::super::remote_chunks::DecodedColumn;
 use super::*;
 use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
 use mod_api::{BlockEntityPart, BlockPart, Hooks, Registrar};
@@ -120,10 +121,17 @@ fn block_entity_data_received_after_merge() {
                 },
             };
             let format = game.remote.as_ref().unwrap().chunk_format.clone();
-            game.remote_chunk(&packet, Some((&format, Ok(column.clone()))));
+            let decoded = |column| {
+                Some(DecodedColumn::new(
+                    format.clone(),
+                    horizon_client::chunk::shared_generation(),
+                    Ok(column),
+                ))
+            };
+            game.remote_chunk(&packet, decoded(column.clone()));
             assert_eq!(seen.lock().unwrap().len(), 0, "chunk empty");
             packet.chunk.block_entities[0].tag = tag(3);
-            game.remote_chunk(&packet, Some((&format, Ok(column.clone()))));
+            game.remote_chunk(&packet, decoded(column.clone()));
             assert_eq!(seen.lock().unwrap().len(), 1, "chunk content");
             assert_eq!(seen.lock().unwrap()[0].0, Chunk);
             seen.lock().unwrap().clear();
@@ -174,7 +182,7 @@ fn block_entity_data_received_after_merge() {
                     ),
                 },
             ];
-            game.remote_chunk(&packet, Some((&format, Ok(column))));
+            game.remote_chunk(&packet, decoded(column));
             {
                 let records = seen.lock().unwrap();
                 assert_eq!(records.len(), 2);
