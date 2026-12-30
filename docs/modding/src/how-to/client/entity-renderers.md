@@ -84,6 +84,26 @@ tip-over aren't applied for it: the pose stack starts at the feet, not turned, s
 parts ([entity layers](entity-layers.md)), `render_living_post`, and the frame's later passes (name
 tag, leash, flames, shadow), in the order the type's own model has ([model drawing](model-drawing.md)).
 
+### Posing a nested part
+
+Use `ModelPart::get_part_mut` with a slash-separated path to pose a bone in your own
+model tree. The full path distinguishes parts with the same name under different parents.
+Reset the tree before posing each entity so changes from one draw don't carry into the next.
+
+```rust,ignore
+// Pose a copy of the baked tree for this entity's frame.
+let mut model = baked_model.clone();
+model.reset_all_poses();
+if let Some(tip) = model.get_part_mut("body/front_left_leg/tip") {
+    tip.x_rot += bend_radians;
+}
+draw.model_part(&model, "example:entity/guard", 0xFFFFFF);
+```
+
+For a [kept model](model-drawing.md#models-the-game-keeps), resolve the same path
+with `ModelPart::part_index` and send a `PartOverride` for that index instead of
+sending the posed tree.
+
 ### Flashing red when hurt
 
 Read `has_red_overlay` in each `submit` to follow vanilla's hurt and death timing. Pass it to
