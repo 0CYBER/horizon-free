@@ -87,7 +87,7 @@ fn slug(id: &str) -> String {
 /// A Linux `.desktop` entry that plays the instance.
 pub fn desktop_entry(exe: &Path, id: &str, name: &str) -> String {
     let field = |s: &str| s.replace(['\n', '\r'], " ");
-    let executable = desktop::quote(exe);
+    let executable = desktop::quote_exec(exe);
     // GLib checks argv[0] before expanding %% field codes. As with the
     // main launcher entry, use sh for a percent path, but forward every
     // positional argument so the specific instance is still played.
@@ -109,8 +109,8 @@ pub fn desktop_entry(exe: &Path, id: &str, name: &str) -> String {
          StartupWMClass=horizon\n\
          {INSTANCE_KEY}={id}\n",
         executable,
-        desktop::quote(Path::new(id)),
-        exe.display(),
+        desktop::quote_exec(Path::new(id)),
+        desktop::escape_key_backslashes(&exe.to_string_lossy()),
         name = field(name),
         id = field(id),
     )

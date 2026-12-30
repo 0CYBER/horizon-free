@@ -64,8 +64,9 @@ pub fn data_home() -> Option<PathBuf> {
         .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
 }
 
-/// Quotes a path for an `Exec` key: inside double quotes, `"`, `` ` ``, `$` and `\` are escaped,
-/// and `%` is doubled (`%%`) so FreeDesktop menus do not treat `%20` or similar as field codes.
+/// Quotes one command-line word (the inner `Exec` layer): inside double quotes, `"`, `` ` ``,
+/// `$` and `\` are escaped, and `%` is doubled (`%%`) so FreeDesktop menus do not treat
+/// `%20` or similar as field codes.
 pub(crate) fn quote(path: &Path) -> String {
     let mut out = String::from("\"");
     for c in path.to_string_lossy().chars() {
@@ -82,15 +83,26 @@ pub(crate) fn quote(path: &Path) -> String {
     out
 }
 
+/// Doubles backslashes for the outer desktop key-value layer. The same layer
+/// applies to TryExec, which is a path, not a quoted command-line word.
+pub(crate) fn escape_key_backslashes(value: &str) -> String {
+    value.replace('\\', "\\\\")
+}
+
+/// Exec words in a desktop file pass through both key-value and command-line parsing.
+pub(crate) fn quote_exec(path: &Path) -> String {
+    escape_key_backslashes(&quote(path))
+}
+
 const PERCENT_EXEC_PREFIX: &str = "sh -c 'exec \"$1\"' _ ";
 
 /// Formats `exe` for an `Exec` key. When `exe` contains `%`, GLib checks `argv[0]` on disk before
 /// expanding `%%` field codes, so we invoke `sh` and pass the `%%`-escaped path as `$1`.
 fn exec_value(exe: &Path) -> String {
     if exe.to_string_lossy().contains('%') {
-        format!("{PERCENT_EXEC_PREFIX}{}", quote(exe))
+        format!("{PERCENT_EXEC_PREFIX}{}", quote_exec(exe))
     } else {
-        quote(exe)
+        quote_exec(exe)
     }
 }
 
@@ -109,7 +121,7 @@ pub fn launcher_entry(exe: &Path) -> String {
          Categories=Game;\n\
          StartupWMClass=horizon-launcher\n",
         exec_value(exe),
-        exe.display(),
+        escape_key_backslashes(&exe.to_string_lossy()),
         minecraft = horizon_platform::version::VANILLA_VERSION,
     )
 }
@@ -175,8 +187,21 @@ pub fn remove_in(data: &Path) -> io::Result<()> {
 }
 
 /// The program an entry starts: its `TryExec`, else the first word of its `Exec` (unquoted as
-/// [`quote`] writes it). None when the entry names neither.
+/// [`quote_exec`] writes it). None when the entry names neither.
 fn entry_target(entry: &str) -> Option<String> {
+    entry_target_with(entry, true)
+}
+
+fn entry_target_with(entry: &str, escaped: bool) -> Option<String> {
+    // Undo only the encoding we write. Legacy raw backslashes (including
+    // invalid key-value escapes) must not acquire unrelated escape meanings.
+    let decode = |value: &str| {
+        if escaped {
+            value.replace("\\\\", "\\")
+        } else {
+            value.to_owned()
+        }
+    };
     let mut in_main = false;
     let (mut exec, mut try_exec) = (None, None);
     for line in entry.lines().map(str::trim) {
@@ -191,11 +216,11 @@ fn entry_target(entry: &str) -> Option<String> {
         }
     }
     if let Some(program) = try_exec.filter(|p| !p.is_empty()) {
-        return Some(program.to_string());
+        return Some(decode(program));
     }
     let exec = exec?;
     let exec_arg = exec.strip_prefix(PERCENT_EXEC_PREFIX).unwrap_or(exec);
-    let program = unquote_exec_first_word(exec_arg)?;
+    let program = unquote_exec_first_word(&decode(exec_arg))?;
     (!program.is_empty()).then_some(program)
 }
 
@@ -260,7 +285,10 @@ pub fn needs_repair_in(data: &Path, path: Option<&OsStr>) -> bool {
     match fs::read_to_string(data.join("applications").join(LAUNCHER_ENTRY)) {
         Ok(entry) => {
             has_broken_percent_exec(&entry)
-                || !entry_target(&entry).is_some_and(|p| target_exists(&p, path))
+                || !(entry_target(&entry).is_some_and(|p| target_exists(&p, path))
+                    // Older entries used a raw TryExec and only inner Exec
+                    // quoting. Do not take over a still-existing legacy target.
+                    || entry_target_with(&entry, false).is_some_and(|p| target_exists(&p, path)))
         }
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
@@ -313,7 +341,7 @@ mod tests {
     #[test]
     fn exec_paths_are_quoted() {
         let entry = launcher_entry(Path::new("/home/a b/Horizon \"x\"/horizon-launcher"));
-        assert!(entry.contains("Exec=\"/home/a b/Horizon \\\"x\\\"/horizon-launcher\"\n"));
+        assert!(entry.contains(r#"Exec="/home/a b/Horizon \\"x\\"/horizon-launcher""#));
         assert!(entry.contains("TryExec=/home/a b/Horizon \"x\"/horizon-launcher\n"));
         assert!(entry.contains("Icon=horizon\n"));
 
@@ -355,6 +383,69 @@ mod tests {
         fs::write(apps.join(LAUNCHER_ENTRY), custom_entry).unwrap();
         assert!(!needs_repair_in(&data, None));
         let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn desktop_entry_escapes_the_exec_and_key_value_layers() {
+        let path = r#"/opt/App $` quote" path\folder/Horizon%20.AppImage"#;
+        let entry = launcher_entry(Path::new(path));
+        assert!(entry.contains(
+            r#"Exec=sh -c 'exec "$1"' _ "/opt/App \\$\\` quote\\" path\\\\folder/Horizon%%20.AppImage""#
+        ), "{entry}");
+        assert!(entry.contains(r#"TryExec=/opt/App $` quote" path\\folder/Horizon%20.AppImage"#));
+        assert_eq!(entry_target(&entry).as_deref(), Some(path));
+        assert_eq!(
+            entry_target(&entry.replace("TryExec=", "X-Old=")).as_deref(),
+            Some(path)
+        );
+        assert!(!has_broken_percent_exec(&entry));
+
+        // Steam's command-line strings use only the inner quoting layer.
+        assert_eq!(
+            quote(Path::new(path)),
+            r#""/opt/App \$\` quote\" path\\folder/Horizon%%20.AppImage""#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_leaves_legacy_and_escaped_backslash_targets_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let entry = data.join("applications").join(LAUNCHER_ENTRY);
+        fs::create_dir_all(entry.parent().unwrap()).unwrap();
+
+        // Two literal backslashes in a legacy, raw TryExec are ambiguous with
+        // one backslash escaped for a new key value. Do not steal a working entry.
+        let legacy = root.path().join(r"Horizon\\Launcher");
+        fs::write(&legacy, b"").unwrap();
+        fs::write(
+            &entry,
+            format!(
+                "[Desktop Entry]\nName=Horizon\nExec={}\nTryExec={}\n",
+                quote(&legacy),
+                legacy.display()
+            ),
+        )
+        .unwrap();
+        assert!(!needs_repair_in(&data, None));
+        fs::write(
+            &entry,
+            format!("[Desktop Entry]\nName=Horizon\nExec={}\n", quote(&legacy)),
+        )
+        .unwrap();
+        assert!(!needs_repair_in(&data, None));
+
+        // The inverse of the new encoding must recognize the actual target.
+        let fixed = root.path().join(r"Horizon\nightly%20.AppImage");
+        fs::write(&fixed, b"").unwrap();
+        let text = launcher_entry(&fixed);
+        fs::write(&entry, &text).unwrap();
+        assert!(!needs_repair_in(&data, None));
+        fs::write(&entry, text.replace("TryExec=", "X-Old=")).unwrap();
+        assert!(!needs_repair_in(&data, None));
+        fs::remove_file(&fixed).unwrap();
+        assert!(needs_repair_in(&data, None));
     }
 
     #[test]
