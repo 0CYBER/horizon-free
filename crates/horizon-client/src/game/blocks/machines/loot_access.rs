@@ -22,6 +22,17 @@ impl Game<'_> {
     }
     /// `CompoundContainer.isEmpty` visits the other half only if needed.
     pub(super) fn inventory_is_empty(&mut self, view: &View) -> bool {
+        if view.plain() {
+            return view.parts.iter().all(|&part| {
+                self.unpack_loot(
+                    super::super::container_loot::LootTarget::Block(part.0),
+                    None,
+                );
+                self.containers()
+                    .part_stacks(part)
+                    .all(|stack| stack.is_none())
+            });
+        }
         let mut prepared = None;
         for slot in 0..view.len() {
             self.unpack_next_inventory_part(view, slot, &mut prepared);
@@ -33,6 +44,16 @@ impl Game<'_> {
     }
     /// Hopper's full check stops at the first non-full slot.
     pub(super) fn inventory_is_full(&mut self, view: &View, face: Direction) -> bool {
+        if view.plain() {
+            return view.parts.iter().all(|&part| {
+                self.unpack_loot(
+                    super::super::container_loot::LootTarget::Block(part.0),
+                    None,
+                );
+                self.containers()
+                    .part_is_full(part, |count, limit| count >= limit)
+            });
+        }
         let mut prepared = None;
         for slot in view.slots_for_face_iter(Some(face)) {
             self.unpack_next_inventory_part(view, slot, &mut prepared);

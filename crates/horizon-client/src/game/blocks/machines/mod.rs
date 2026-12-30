@@ -204,6 +204,10 @@ impl View {
             _ => Slots::Range(0..self.len()),
         }
     }
+    /// Whether every side reaches every slot, in order: the containers with no side rules.
+    fn plain(&self) -> bool {
+        matches!(self.kind, Kind::Generic | Kind::Hopper | Kind::Shulker)
+    }
     /// `Container.getMaxStackSize`: what one slot holds of any item, 1 for a chiseled
     /// bookshelf's books and a jukebox's disc, else vanilla's default.
     fn slot_limit(&self) -> u32 {
@@ -521,7 +525,43 @@ impl Containers<'_> {
             .filter(|s| s.count > 0)
     }
     fn is_empty(&self, view: &View) -> bool {
-        (0..view.len()).all(|i| self.get(view, i).is_none())
+        if matches!(view.kind, Kind::Composter(_)) {
+            return (0..view.len()).all(|i| self.get(view, i).is_none());
+        }
+        view.parts
+            .iter()
+            .all(|&part| self.part_stacks(part).all(|stack| stack.is_none()))
+    }
+    /// What [`Self::get`] answers for each slot of one block entity of a view, which is looked
+    /// up once and not for every slot. Not for a composter, whose slot is no block entity's.
+    fn part_stacks(&self, (pos, size): (Pos, usize)) -> impl Iterator<Item = Option<&ItemStack>> {
+        let slots = self
+            .world
+            .block_entities
+            .get(&pos)
+            .map_or(&[][..], |entity| entity.slots());
+        (0..size).map(move |i| slots.get(i)?.as_ref().filter(|s| s.count > 0))
+    }
+    /// Whether every slot of one block entity of a view holds a stack `full` accepts, given the
+    /// stack's [`Self::max_stack`]. A run of one item asks for its limit once.
+    fn part_is_full(&self, part: (Pos, usize), full: impl Fn(u32, u32) -> bool) -> bool {
+        let mut last: Option<(&Arc<str>, u32)> = None;
+        self.part_stacks(part).all(|stack| {
+            let Some(stack) = stack else {
+                return false;
+            };
+            let limit = match last {
+                Some((item, limit)) if stack.extra.is_none() && *item == stack.item => limit,
+                _ => {
+                    let limit = self.max_stack(stack);
+                    if stack.extra.is_none() {
+                        last = Some((&stack.item, limit));
+                    }
+                    limit
+                }
+            };
+            full(stack.count, limit)
+        })
     }
     /// `Container.canPlaceItem` (+ `canPlaceItemThroughFace` for furnaces) with slot `slot`
     /// empty: the item rule of the slot, whatever it holds now.
@@ -2026,6 +2066,9 @@ impl Game<'_> {
         source: &View,
         hopper: &View,
     ) -> bool {
+        if source.plain() && self.inventory_is_empty(source) {
+            return false;
+        }
         let mut prepared = None;
         for slot in source.slots_for_face_iter(Some(Direction::Down)) {
             self.unpack_next_inventory_part(source, slot, &mut prepared);
@@ -3137,6 +3180,96 @@ mod brewing_fuel_transfer_tests {
             let stack = containers.get(&collected, 0).unwrap();
             assert_eq!(stack.item.as_ref(), "minecraft:stone");
             assert_eq!(stack.count, 1);
+        });
+    }
+
+    /// The full and empty checks of a hopper, a chest and a double chest, over stacks that are
+    /// short, full, past their limit, empty, or carry their own limit.
+    #[test]
+    #[ignore = "daily"]
+    fn full_and_empty_checks_follow_every_slots_own_limit() {
+        with_game(|game| {
+            let first = (4, 64, 4);
+            let second = (5, 64, 4);
+            let stack = |item: &str, count| Some(ItemStack::new(item, count));
+            let own_limit = |count| {
+                let mut stack = ItemStack::new("minecraft:stone", count);
+                stack.data_mut().set_other(
+                    "minecraft:max_stack_size",
+                    Some(horizon_core::nbt::Tag::Int(16)),
+                );
+                Some(stack)
+            };
+            // One slot's stack, whether a push finds the slot full, whether a pull does
+            // (`HopperBlockEntity.inventoryFull`: exactly full), and whether it is empty.
+            let cases = [
+                (None, false, false, true),
+                (stack("minecraft:stone", 0), false, false, true),
+                (stack("minecraft:stone", 63), false, false, false),
+                (stack("minecraft:stone", 64), true, true, false),
+                (stack("minecraft:stone", 65), true, false, false),
+                (stack("minecraft:ender_pearl", 15), false, false, false),
+                (stack("minecraft:ender_pearl", 16), true, true, false),
+                (stack("minecraft:diamond_sword", 1), true, true, false),
+                (own_limit(15), false, false, false),
+                (own_limit(16), true, true, false),
+                (own_limit(64), true, false, false),
+            ];
+            let full = || vec![stack("minecraft:stone", 64); 27];
+            for (held, takes_none, exactly_full, empty) in cases {
+                for slot in [0, 13, 26, 27, 53] {
+                    let (mut one, mut two) = (full(), full());
+                    let (mut bare_one, mut bare_two) = (vec![None; 27], vec![None; 27]);
+                    if slot < 27 {
+                        one[slot] = held.clone();
+                        bare_one[slot] = held.clone();
+                    } else {
+                        two[slot - 27] = held.clone();
+                        bare_two[slot - 27] = held.clone();
+                    }
+                    let double = View {
+                        parts: Parts::Two([(first, 27), (second, 27)]),
+                        kind: Kind::Generic,
+                        container: None,
+                    };
+                    let mut put = |one, two| {
+                        let entities = &mut game.world.block_entities;
+                        entities.insert(first, BlockEntity::Chest(one));
+                        entities.insert(second, BlockEntity::Chest(two));
+                    };
+                    put(one, two);
+                    assert_eq!(
+                        game.inventory_is_full(&double, Direction::Up),
+                        takes_none,
+                        "{held:?} in {slot}"
+                    );
+                    assert_eq!(game.hopper_is_stacked(&double), exactly_full, "{held:?}");
+                    let mut put = |one, two| {
+                        let entities = &mut game.world.block_entities;
+                        entities.insert(first, BlockEntity::Chest(one));
+                        entities.insert(second, BlockEntity::Chest(two));
+                    };
+                    put(bare_one, bare_two);
+                    assert_eq!(
+                        game.inventory_is_empty(&double),
+                        empty,
+                        "{held:?} in {slot}"
+                    );
+                    assert_eq!(game.containers().is_empty(&double), empty, "{held:?}");
+                }
+            }
+            // A half that is gone has no full slot, and nothing in it.
+            game.world
+                .block_entities
+                .insert(first, BlockEntity::Chest(full()));
+            game.world.block_entities.remove(&second);
+            let double = View {
+                parts: Parts::Two([(second, 27), (first, 27)]),
+                kind: Kind::Generic,
+                container: None,
+            };
+            assert!(!game.inventory_is_full(&double, Direction::Up));
+            assert!(!game.inventory_is_empty(&double));
         });
     }
 

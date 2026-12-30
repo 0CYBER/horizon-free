@@ -1,0 +1,1 @@
+horizon-client game::machines::brewing_fuel_transfer_tests::full_and_empty_checks_follow_every_slots_own_limit lib daily resources
