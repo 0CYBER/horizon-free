@@ -742,6 +742,14 @@ impl Game<'_> {
                 if let Some(timing) = &mut self.profile.perf.redraw {
                     timing.request(Instant::now());
                 }
+                #[cfg(windows)]
+                if !self.captured
+                    && self.pad_in_menu()
+                    && !self.scripted_run()
+                    && let Some(hwnd) = hwnd(w)
+                {
+                    horizon_threads::system_menu::menu_redraw(hwnd, Instant::now());
+                }
                 w.request_redraw();
             }
         } else if self.options.windowless() {
