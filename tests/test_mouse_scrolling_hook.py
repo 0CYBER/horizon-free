@@ -15,10 +15,10 @@ class MouseScrollingHookTests(unittest.TestCase):
     def test_axes_accumulation_context_gates_and_cancellation(self):
         source = "".join((ROOT / "crates/horizon-client/src" / path).read_text(encoding="utf-8")
                          for path in ("game/interface/play_input.rs", "game/runtime/window_handler.rs", "game.rs"))
-        start = source.index("                    let (raw_x, raw_y) = match delta")
-        normalize = source[start:source.index("                    // ScreenEvent.MouseScrolled.Pre", start)]
-        start = source.index("                    if self.hotbar_takes_wheel()", start)
-        dispatch = source[start:source.index("                    if self.screen == Screen::Chat", start)]
+        start = source.index("let (raw_x, raw_y) = match delta")
+        normalize = source[start:source.index("// ScreenEvent.MouseScrolled.Pre", start)]
+        start = source.index("if self.hotbar_takes_wheel()", start)
+        dispatch = source[start:source.index("if self.screen == Screen::Chat", start)]
         hotbar = "\n".join(method(source, name) for name in
                             ("hotbar_takes_wheel", "hotbar_scroll_canceled", "hotbar_wheel_step"))
         fixture = r"""
