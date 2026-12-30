@@ -46,6 +46,8 @@ def main():
                lab.ROOT / 'crates/horizon-client/src/game/network/lan_actions/shared.rs',
                lab.ROOT / 'crates/horizon-client/src/lan/hub.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan/mod.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/network/lan/lifecycle.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/network/lan/sync_tests.rs',
                lab.ROOT / 'crates/horizon-client/src/game/world/server_travel.rs']
     hashes = base.source_hashes(sources)
     lab.write_json(build / 'input.json', dict(sources_sha256=hashes))

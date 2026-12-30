@@ -35,6 +35,7 @@ def main():
                lab.ROOT / 'tools/test_rust_parity.py', lab.ROOT / 'tools/integration_env.py',
                lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan/mod.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/network/lan/entity_meta.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/remote_mob_data.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/remote_mob_data/tests.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/raider.rs',
