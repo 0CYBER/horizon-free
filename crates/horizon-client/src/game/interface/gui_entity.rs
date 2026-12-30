@@ -26,7 +26,8 @@ use horizon_core::{
 };
 use mod_api::{
     GuiEntity, GuiEntityError, GuiEntityLook, GuiEntityView, GuiPlayerProfile,
-    GuiPlayerProfileError, GuiPlayerSkinError, Identifier, PlayerModel,
+    GuiPlayerProfileError, GuiPlayerSkinError, Identifier, PlayerEquippedPreviewError, PlayerModel,
+    PlayerPreviewEquipment,
 };
 use std::{
     cell::RefCell,
@@ -250,7 +251,168 @@ impl Game<'_> {
             .player_type
             .as_ref()
             .ok_or(GuiPlayerProfileError::Unavailable)?;
-        let sprite = match profile {
+        let sprite = self.preview_profile_sprite(profile)?;
+        draw_player_model(batch, (rest, kind), sprite, view, centre)
+            .map_err(|_| GuiPlayerProfileError::BadView)
+    }
+
+    pub(in crate::game) fn native_draw_player_skin_equipped(
+        &self,
+        batch: &mut HudBatch,
+        texture: &Identifier,
+        model: PlayerModel,
+        equipment: &PlayerPreviewEquipment,
+        view: GuiEntityView,
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        use PlayerEquippedPreviewError as Refused;
+        let (kind, centre) = self.equipped_preview_start(view)?;
+        let worn = preview_stacks(equipment)?;
+        let owner = mod_api::content::crash::current_native_mod();
+        let name = texture.to_string();
+        let handle = self
+            .dynamic_textures
+            .owned_handle(owner, &name, [64, 64])
+            .ok_or(Refused::BadTexture)?;
+        let skin = PreviewSkin {
+            name,
+            uv: [0.0, 0.0, 1.0, 1.0],
+            slim: model == PlayerModel::Slim,
+            dynamic: Some(handle),
+        };
+        self.draw_equipped_player(batch, kind, skin, worn, view, centre)
+    }
+
+    pub(in crate::game) fn native_draw_player_profile_equipped(
+        &self,
+        batch: &mut HudBatch,
+        profile: &GuiPlayerProfile,
+        equipment: &PlayerPreviewEquipment,
+        view: GuiEntityView,
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        use PlayerEquippedPreviewError as Refused;
+        let (kind, centre) = self.equipped_preview_start(view)?;
+        let worn = preview_stacks(equipment)?;
+        let (name, rect, slim) =
+            self.preview_profile_sprite(profile)
+                .map_err(|refused| match refused {
+                    GuiPlayerProfileError::Pending => Refused::Pending,
+                    GuiPlayerProfileError::BadProfile => Refused::BadProfile,
+                    GuiPlayerProfileError::BadTexture => Refused::BadTexture,
+                    _ => Refused::Unavailable,
+                })?;
+        let skin = PreviewSkin {
+            name,
+            uv: [rect.u0, rect.v0, rect.u1, rect.v1],
+            slim,
+            dynamic: None,
+        };
+        self.draw_equipped_player(batch, kind, skin, worn, view, centre)
+    }
+
+    /// What an equipped preview needs before it looks at its skin.
+    fn equipped_preview_start(
+        &self,
+        view: GuiEntityView,
+    ) -> Result<(&Arc<horizon_client::mobs::MobType>, [f32; 2]), PlayerEquippedPreviewError> {
+        use PlayerEquippedPreviewError as Refused;
+        if self.is_logical_server() {
+            return Err(Refused::Unavailable);
+        }
+        let centre = view_centre(view).ok_or(Refused::BadView)?;
+        let kind = self
+            .res
+            .rest
+            .get()
+            .and_then(|rest| rest.player_type.as_ref())
+            .ok_or(Refused::Unavailable)?;
+        Ok((kind, centre))
+    }
+
+    /// A player made for the preview alone, with `worn` in its slots, and vanilla's layers for
+    /// what it wears and holds.
+    fn draw_equipped_player(
+        &self,
+        batch: &mut HudBatch,
+        kind: &Arc<horizon_client::mobs::MobType>,
+        skin: PreviewSkin,
+        worn: Worn,
+        view: GuiEntityView,
+        centre: [f32; 2],
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        let mut mob = Mob::new_remote(u32::MAX, kind.clone(), Position::ZERO, 0.0);
+        mob.skin = Some(skin.name.clone());
+        mob.slim = skin.slim;
+        // A standing player's wings; a new model's are at zero.
+        mob.extra.elytra.old = horizon_client::mobs::ElytraAnimation::RESTING;
+        mob.extra.elytra.angles = horizon_client::mobs::ElytraAnimation::RESTING;
+        let [head, chest, legs, feet, main_hand, off_hand] = worn;
+        let armor = [head, chest, legs, feet];
+        {
+            use horizon_items::equipment::{CHEST, FEET, HEAD, LEGS, MAINHAND, OFFHAND};
+            for (slot, stack) in [HEAD, CHEST, LEGS, FEET].into_iter().zip(&armor) {
+                mob.extra.set_slot_stack(slot, stack.clone());
+            }
+            mob.extra.set_slot_stack(MAINHAND, main_hand);
+            mob.extra.set_slot_stack(OFFHAND, off_hand);
+        }
+        let turned = turn(view.look, centre);
+        pose(&mut mob, turned);
+        let mut scratch = SCRATCH.with_borrow_mut(std::mem::take);
+        scratch.verts.clear();
+        let out = &mut scratch.verts;
+        let atlas = &self.gui.atlas;
+        let lookup = |id: &str| {
+            if id == skin.name {
+                Some(skin.uv)
+            } else {
+                atlas.sprites.get(id).map(|r| [r.u0, r.v0, r.u1, r.v1])
+            }
+        };
+        let layers = self.stack_armor_layers(&armor);
+        // Elytra wings show from both sides, so their glint is kept on both.
+        let mut wings = 0..0;
+        horizon_client::mobs::cem_anim::in_gui(|| {
+            horizon_client::mobs::render::with_dynamic_skin(skin.dynamic, || {
+                horizon_client::mobs::render::render_with_hidden(
+                    &mob,
+                    1.0,
+                    DVec3::ZERO,
+                    &lookup,
+                    FULL_BRIGHT,
+                    self.res.mob_data(),
+                    &Default::default(),
+                    &layers,
+                    Default::default(),
+                    None,
+                    out,
+                );
+            });
+            let chest = armor[1].as_ref().map(|s| &*s.item);
+            let start = out.len();
+            self.player_elytra_geometry(&mob, chest, DVec3::ZERO, 1.0, FULL_BRIGHT, out);
+            wings = start..out.len();
+            self.held_item_geometry(&mob, DVec3::ZERO, 1.0, FULL_BRIGHT, false, None, out);
+            self.head_item_geometry(&mob, DVec3::ZERO, 1.0, FULL_BRIGHT, false, out);
+        });
+        let result = emit_gui_geometry(
+            batch,
+            &mut scratch,
+            view,
+            centre,
+            mob.height(),
+            turned.3,
+            Some(self.glint_frame),
+            std::slice::from_ref(&wings),
+        );
+        SCRATCH.with_borrow_mut(|kept| *kept = scratch);
+        result.map_err(|_| PlayerEquippedPreviewError::BadView)
+    }
+
+    fn preview_profile_sprite(
+        &self,
+        profile: &GuiPlayerProfile,
+    ) -> Result<(String, Rect, bool), GuiPlayerProfileError> {
+        Ok(match profile {
             GuiPlayerProfile::Local => self.local_profile_sprite()?,
             _ => {
                 let key = preview_profile_key(profile).ok_or(GuiPlayerProfileError::BadProfile)?;
@@ -260,9 +422,7 @@ impl Game<'_> {
                     skins::Resolve::Done(Some(profile)) => self.resolved_profile_sprite(profile)?,
                 }
             }
-        };
-        draw_player_model(batch, (rest, kind), sprite, view, centre)
-            .map_err(|_| GuiPlayerProfileError::BadView)
+        })
     }
 
     fn local_profile_sprite(&self) -> Result<(String, Rect, bool), GuiPlayerProfileError> {
@@ -376,6 +536,7 @@ impl Game<'_> {
             height,
             turned.3,
             Some(self.glint_frame),
+            &[],
         )
     }
 
@@ -609,8 +770,48 @@ fn draw_player_model(
                 &mut scratch.verts,
             );
         });
-        emit_gui_geometry(batch, scratch, view, centre, mob.height(), turned.3, None)
+        emit_gui_geometry(
+            batch,
+            scratch,
+            view,
+            centre,
+            mob.height(),
+            turned.3,
+            None,
+            &[],
+        )
     })
+}
+
+/// The skin an equipped preview wears: an atlas sprite, or a mod's dynamic texture.
+struct PreviewSkin {
+    name: String,
+    uv: [f32; 4],
+    slim: bool,
+    dynamic: Option<u32>,
+}
+
+/// The preview's stacks as the game keeps them: head, chest, legs, feet, main hand, off hand.
+type Worn = [Option<horizon_client::items::ItemStack>; 6];
+
+fn preview_stacks(equipment: &PlayerPreviewEquipment) -> Result<Worn, PlayerEquippedPreviewError> {
+    let mut worn = Worn::default();
+    for (out, stack) in worn.iter_mut().zip([
+        &equipment.head,
+        &equipment.chest,
+        &equipment.legs,
+        &equipment.feet,
+        &equipment.main_hand,
+        &equipment.off_hand,
+    ]) {
+        if let Some(stack) = stack {
+            *out = Some(
+                crate::game::api_values::stack_value(stack)
+                    .map_err(|_| PlayerEquippedPreviewError::BadEquipment)?,
+            );
+        }
+    }
+    Ok(worn)
 }
 
 fn view_centre(view: GuiEntityView) -> Option<[f32; 2]> {
@@ -628,6 +829,7 @@ fn emit_gui_geometry(
     height: f32,
     pitch: f32,
     frame: Option<horizon_client::item_render::GlintFrame>,
+    no_cull: &[std::ops::Range<usize>],
 ) -> Result<(), GuiEntityError> {
     // PictureInPictureRenderer: the box centre, (size, size, -size); then
     // the translation and Rz(pi) * Rx(the look's pitch).
@@ -653,7 +855,7 @@ fn emit_gui_geometry(
     let glint = batch.vertices.len();
     if let Some(frame) = frame {
         for (p, uv, glint_uv, armor) in
-            super::perspective::preview_glint_quads(&scratch.verts, gui, &[], frame)
+            super::perspective::preview_glint_quads(&scratch.verts, gui, no_cull, frame)
         {
             batch.quad_3d_glint(p, uv, glint_uv, armor);
         }
@@ -874,6 +1076,90 @@ mod tests {
                 game.resolved_profile_sprite(malformed),
                 Err(GuiPlayerProfileError::BadTexture),
             ));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_equipped_preview_draws_what_each_slot_shows_and_touches_no_inventory() {
+        use crate::game::{api_values::TryIntoApi, host::draw::GameDrawContext};
+        use horizon_client::items::ItemStack;
+        use mod_api::DrawContext;
+
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let size = [320, 240];
+            let view = GuiEntityView::new(
+                [10.0, 10.0, 90.0, 130.0],
+                40.0,
+                0.0,
+                GuiEntityLook::At([50.0, 40.0]),
+            );
+            // The default skins lie in the HUD atlas.
+            game.hud_layers(size);
+            let stack = |id: &str| Some(ItemStack::new(id, 1).try_into_api().unwrap());
+            let drawn = |equipment: &PlayerPreviewEquipment| {
+                let mut batch = HudBatch::scratch(size);
+                GameDrawContext::new(game, &mut batch)
+                    .player_profile_equipped(&GuiPlayerProfile::Local, equipment, view)
+                    .unwrap();
+                batch.vertices.len()
+            };
+            let bare = drawn(&PlayerPreviewEquipment::new());
+            assert!(bare > 0);
+            for (slot, id) in [
+                (0, "minecraft:diamond_helmet"),
+                (0, "minecraft:carved_pumpkin"),
+                (1, "minecraft:diamond_chestplate"),
+                (1, "minecraft:elytra"),
+                (2, "minecraft:iron_leggings"),
+                (3, "minecraft:golden_boots"),
+                (4, "minecraft:diamond_sword"),
+                (5, "minecraft:shield"),
+            ] {
+                let mut equipment = PlayerPreviewEquipment::new();
+                *[
+                    &mut equipment.head,
+                    &mut equipment.chest,
+                    &mut equipment.legs,
+                    &mut equipment.feet,
+                    &mut equipment.main_hand,
+                    &mut equipment.off_hand,
+                ][slot] = stack(id);
+                assert!(drawn(&equipment) > bare, "{id}");
+            }
+            // Enchanted wings glint on both of their faces: as many glint vertices as wing ones.
+            let mut equipment = PlayerPreviewEquipment::new();
+            equipment.chest = stack("minecraft:elytra");
+            let wings = drawn(&equipment) - bare;
+            let mut enchanted = ItemStack::new("minecraft:elytra", 1);
+            enchanted.enchant("minecraft:unbreaking", 1);
+            equipment.chest = Some(enchanted.try_into_api().unwrap());
+            assert_eq!(drawn(&equipment) - bare, 2 * wings);
+            // A chest slot shows no stick.
+            let mut equipment = PlayerPreviewEquipment::new();
+            equipment.chest = stack("minecraft:stick");
+            assert_eq!(drawn(&equipment), bare);
+            assert!(game.armor.iter().all(Option::is_none) && game.offhand.is_none());
+
+            let mut batch = HudBatch::scratch(size);
+            let empty = GuiEntityView::new([0.0; 4], 40.0, 0.0, GuiEntityLook::At([0.0; 2]));
+            assert_eq!(
+                GameDrawContext::new(game, &mut batch).player_profile_equipped(
+                    &GuiPlayerProfile::Local,
+                    &PlayerPreviewEquipment::new(),
+                    empty,
+                ),
+                Err(PlayerEquippedPreviewError::BadView),
+            );
+            assert_eq!(
+                GameDrawContext::new(game, &mut batch).player_profile_equipped(
+                    &GuiPlayerProfile::ById(0),
+                    &PlayerPreviewEquipment::new(),
+                    view,
+                ),
+                Err(PlayerEquippedPreviewError::BadProfile),
+            );
+            assert!(batch.vertices.is_empty());
         });
     }
 

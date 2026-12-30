@@ -288,6 +288,32 @@ impl DrawContext for GameDrawContext<'_, '_> {
         self.game
             .native_draw_player_profile(&mut *self.surface, profile, view)
     }
+    fn player_skin_equipped(
+        &mut self,
+        texture: &Identifier,
+        model: PlayerModel,
+        equipment: &PlayerPreviewEquipment,
+        view: GuiEntityView,
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        let view = self.translated_entity_view(view);
+        self.game.native_draw_player_skin_equipped(
+            &mut *self.surface,
+            texture,
+            model,
+            equipment,
+            view,
+        )
+    }
+    fn player_profile_equipped(
+        &mut self,
+        profile: &GuiPlayerProfile,
+        equipment: &PlayerPreviewEquipment,
+        view: GuiEntityView,
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        let view = self.translated_entity_view(view);
+        self.game
+            .native_draw_player_profile_equipped(&mut *self.surface, profile, equipment, view)
+    }
     fn draw_menu_background(&mut self, rect: [f32; 4], in_world: bool) {
         let rect = self.translated_rect(rect);
         self.game

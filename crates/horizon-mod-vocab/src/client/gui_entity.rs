@@ -3,7 +3,7 @@
 //! `renderEntityInInventory`, which recipe viewers' mob pages, Jade's entity
 //! icon and Hostile Neural Networks' deep learner draw their mobs with.
 
-use crate::Compound;
+use crate::{Compound, ItemStack};
 
 /// Which living entity [`DrawContext::entity`](crate::DrawContext::entity) draws.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,5 +225,109 @@ impl GuiEntityView {
             .iter()
             .all(|v| v.is_finite());
         look && finite && x1 > x0 && y1 > y0 && self.size > 0.0
+    }
+}
+
+/// What a previewed player wears and holds, for
+/// [`DrawContext::player_skin_equipped`](crate::DrawContext::player_skin_equipped) and
+/// [`DrawContext::player_profile_equipped`](crate::DrawContext::player_profile_equipped).
+/// The stacks are only drawn: none is taken from or given to anyone. Each is drawn as
+/// vanilla draws what its slot holds, so a stack its slot can't show (a stick in `chest`)
+/// draws nothing.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct PlayerPreviewEquipment {
+    /// A helmet, or what `CustomHeadLayer` puts on a head (a carved pumpkin, a skull).
+    pub head: Option<ItemStack>,
+    /// A chestplate, or an elytra, drawn as wings at their standing angles.
+    pub chest: Option<ItemStack>,
+    /// Leggings.
+    pub legs: Option<ItemStack>,
+    /// Boots.
+    pub feet: Option<ItemStack>,
+    /// The item in the right hand.
+    pub main_hand: Option<ItemStack>,
+    /// The item in the left hand.
+    pub off_hand: Option<ItemStack>,
+}
+
+impl PlayerPreviewEquipment {
+    /// Nothing worn and nothing held.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// The same with `stack` on the head.
+    pub fn with_head(mut self, stack: ItemStack) -> Self {
+        self.head = Some(stack);
+        self
+    }
+    /// The same with `stack` on the chest.
+    pub fn with_chest(mut self, stack: ItemStack) -> Self {
+        self.chest = Some(stack);
+        self
+    }
+    /// The same with `stack` on the legs.
+    pub fn with_legs(mut self, stack: ItemStack) -> Self {
+        self.legs = Some(stack);
+        self
+    }
+    /// The same with `stack` on the feet.
+    pub fn with_feet(mut self, stack: ItemStack) -> Self {
+        self.feet = Some(stack);
+        self
+    }
+    /// The same with `stack` in the main hand.
+    pub fn with_main_hand(mut self, stack: ItemStack) -> Self {
+        self.main_hand = Some(stack);
+        self
+    }
+    /// The same with `stack` in the off hand.
+    pub fn with_off_hand(mut self, stack: ItemStack) -> Self {
+        self.off_hand = Some(stack);
+        self
+    }
+}
+
+/// Why [`DrawContext::player_skin_equipped`](crate::DrawContext::player_skin_equipped) or
+/// [`DrawContext::player_profile_equipped`](crate::DrawContext::player_profile_equipped)
+/// drew nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum PlayerEquippedPreviewError {
+    /// This client has no drawing resources, or the player model is still loading.
+    Unavailable,
+    /// The profile lookup or skin upload is in progress. Try again on another frame.
+    Pending,
+    /// The box, size, offset or look does not describe a drawable view.
+    BadView,
+    /// The name or UUID was invalid, or the profile could not be resolved.
+    BadProfile,
+    /// The named image is not the caller's 64 by 64 dynamic texture, or the profile's skin
+    /// could not be validated or loaded.
+    BadTexture,
+    /// A stack names an item, or holds components, that the game can't read.
+    BadEquipment,
+}
+
+impl std::fmt::Display for PlayerEquippedPreviewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unavailable => "the player model is unavailable",
+            Self::Pending => "the profile or skin is still loading",
+            Self::BadView => "the view's box, size, offset or look is not drawable",
+            Self::BadProfile => "the player profile could not be resolved",
+            Self::BadTexture => "the skin could not be used",
+            Self::BadEquipment => "a previewed stack can't be read",
+        })
+    }
+}
+
+impl std::error::Error for PlayerEquippedPreviewError {}
+
+impl crate::NoBackend for PlayerEquippedPreviewError {
+    fn no_backend() -> Self {
+        Self::Unavailable
     }
 }

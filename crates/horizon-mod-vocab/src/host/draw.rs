@@ -541,6 +541,32 @@ pub trait DrawContext {
     ) -> Result<(), GuiPlayerProfileError> {
         Err(GuiPlayerProfileError::Unavailable)
     }
+    /// [`player_skin`](Self::player_skin) wearing and holding `equipment`: armour, an elytra,
+    /// what the head slot shows and both hands, as `InventoryScreen`'s player draws them
+    /// (`HumanoidArmorLayer`, `WingsLayer`, `CustomHeadLayer`, `ItemInHandLayer`). No real
+    /// player or inventory is read or changed, mods' entity layers do not run for it, and it
+    /// draws no cape. Refuses as [`PlayerEquippedPreviewError`] lists, drawing nothing. An
+    /// engine without this call refuses a wasm mod that imports it, whole, when it loads.
+    fn player_skin_equipped(
+        &mut self,
+        texture: &Identifier,
+        model: PlayerModel,
+        equipment: &PlayerPreviewEquipment,
+        view: GuiEntityView,
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        Err(PlayerEquippedPreviewError::Unavailable)
+    }
+    /// [`player_profile`](Self::player_profile) wearing and holding `equipment`, drawn as
+    /// [`player_skin_equipped`](Self::player_skin_equipped) draws it. The profile is resolved
+    /// and cached as `player_profile` does it: nothing more is asked of anyone.
+    fn player_profile_equipped(
+        &mut self,
+        profile: &GuiPlayerProfile,
+        equipment: &PlayerPreviewEquipment,
+        view: GuiEntityView,
+    ) -> Result<(), PlayerEquippedPreviewError> {
+        Err(PlayerEquippedPreviewError::Unavailable)
+    }
 }
 /// What a block entity, mob or player submit hook draws with, in blocks under a pose stack (`PoseStack`): one per hook call.
 pub trait BlockEntityDrawContext {

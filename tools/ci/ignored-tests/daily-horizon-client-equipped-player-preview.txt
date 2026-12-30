@@ -1,0 +1,2 @@
+# Equipped player previews (#31678): drawn from a booted client with pack data.
+horizon-client game::gui_entity::tests::an_equipped_preview_draws_what_each_slot_shows_and_touches_no_inventory lib daily game-boot

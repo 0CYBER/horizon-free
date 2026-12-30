@@ -1,0 +1,3 @@
+ids = ["type:PlayerPreviewEquipment", "type:PlayerEquippedPreviewError", "method:DrawContext::player_skin_equipped", "method:DrawContext::player_profile_equipped"]
+why = "A screen can preview a player, from the mod's own skin texture or a Minecraft profile, wearing and holding stacks the mod chooses, without touching anyone's inventory: an outfit or skin chooser, a kit or loadout preview, a shop page showing a piece of armor on the player."
+migrate = "Nothing: player_skin and player_profile draw the bare player as before."
