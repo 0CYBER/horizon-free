@@ -146,6 +146,8 @@ pub(super) struct MenuCursor {
     /// Where the pad put the pointer (GUI pixels); `None` while the mouse
     /// has it.
     pub(super) pos: Option<(f32, f32)>,
+    /// The mouse moved in this inventory. A cursor left by a previous screen is not a target.
+    mouse_aimed: Option<u64>,
     last_poll: Option<Instant>,
     /// The stick moved the cursor last poll (it settles when let go).
     moving: bool,
@@ -202,6 +204,8 @@ pub(super) struct MenuCursor {
     /// LT held over the crafting book: it changes the category as it comes up, unless A was
     /// pressed meanwhile (LT + A crafts, `pad_craft`).
     pub(super) trigger: Option<HeldTrigger>,
+    /// RT pressed over the book, still waiting to see if the pull also clicks.
+    pub(super) next_category: bool,
     /// The keyboard was closed on this screen (it doesn't open by itself again).
     osk_dismissed: bool,
     /// Steam's keyboard asked for over this screen: the `xdg-open` still dispatching the link.
@@ -276,6 +280,7 @@ impl MenuCursor {
         self.source_lost = true;
         self.armed = None;
         self.trigger = None;
+        self.next_category = false;
         self.stop_craft();
     }
 
@@ -679,6 +684,65 @@ impl Game<'_> {
         self.pad_focus_mode() && self.pad.menu.focus.is_some()
     }
 
+    fn pad_quick_move(&mut self, event_loop: &dyn EventLoopCtl) {
+        let in_keys = self.keys.held(Action::Sneak);
+        self.keys.insert(KeyCode::ShiftLeft);
+        self.pad_with_modifier(KeyCode::ShiftLeft, |game| {
+            game.pad_pointer_button(event_loop, false, true);
+            game.pad_pointer_button(event_loop, false, false);
+        });
+        if !in_keys {
+            self.keys.remove(&KeyCode::ShiftLeft);
+        }
+    }
+
+    /// The mouse already points at a visible slot. Leave it there and apply
+    /// the same operations as Shift-click, a number key and right click.
+    fn pad_mouse_slot(&mut self, event_loop: &dyn EventLoopCtl, button: Button) -> bool {
+        if !matches!(
+            button,
+            Button::LeftTrigger | Button::LeftBumper | Button::RightBumper
+        ) || self.pad.menu.mouse_aimed != Some(self.key_screen())
+            || self.pad.menu.pos.is_some()
+            || self.screen != Screen::Inventory
+            || self.title.is_some()
+            || self.dialog_open()
+            || self.native_screen_shown()
+            || self.recipe_book_under_pointer()
+        {
+            return false;
+        }
+        // Never interrupt a mouse drag or turn it into a page change.
+        if !self.physical_buttons.is_empty() || self.inv_drag.is_some() {
+            return true;
+        }
+        let Some(slot) = self.inventory_target().0 else {
+            return false;
+        };
+        match button {
+            Button::LeftTrigger if self.carried.is_none() && self.slot_view(slot).is_some() => {
+                // A trigger pull is one transfer. Do not combine its synthetic
+                // Shift-click with a neighbouring mouse click into a double-click.
+                self.last_inv_click = None;
+                self.pad_quick_move(event_loop);
+                self.last_inv_click = None;
+            }
+            Button::LeftBumper if self.carried.is_none() && slot != self.selected => {
+                if let Some(&key) = super::HOTBAR_DIGITS.get(self.selected)
+                    && self.inventory_hotkey(key)
+                {
+                    self.last_inv_click = None;
+                }
+            }
+            Button::RightBumper => {
+                self.pad_pointer_button(event_loop, true, true);
+                self.pad_pointer_button(event_loop, true, false);
+            }
+            _ => {}
+        }
+        true
+    }
+
     /// A button in a menu.
     pub(super) fn pad_menu_button(
         &mut self,
@@ -688,6 +752,11 @@ impl Game<'_> {
     ) -> Result<()> {
         if !down {
             match button {
+                Button::RightTrigger if std::mem::take(&mut self.pad.menu.next_category) => {
+                    if self.pad_recipe_book_showing() {
+                        self.pad_tab(event_loop, true);
+                    }
+                }
                 Button::LeftTrigger if self.pad.menu.trigger.is_some() => {
                     let pressed_a = self.pad.menu.trigger.take().is_some_and(|t| t.pressed_a);
                     if !pressed_a && self.pad_recipe_book_showing() {
@@ -830,6 +899,12 @@ impl Game<'_> {
         {
             return Ok(());
         }
+        if !prompt
+            && self.settings.controller.mixed_input
+            && self.pad_mouse_slot(event_loop, button)
+        {
+            return Ok(());
+        }
         // A with nothing focused lands the focus, as the D-pad does: nothing
         // fires on a widget the player hasn't seen highlighted.
         if button == Button::South && self.pad_focus_mode() && self.pad.menu.focus.is_none() {
@@ -933,15 +1008,7 @@ impl Game<'_> {
                 if self.pad_lands_pointer(event_loop) {
                     return Ok(());
                 }
-                let in_keys = self.keys.held(Action::Sneak);
-                self.keys.insert(KeyCode::ShiftLeft);
-                self.pad_with_modifier(KeyCode::ShiftLeft, |game| {
-                    game.pad_pointer_button(event_loop, false, true);
-                    game.pad_pointer_button(event_loop, false, false);
-                });
-                if !in_keys {
-                    self.keys.remove(&KeyCode::ShiftLeft);
-                }
+                self.pad_quick_move(event_loop);
             }
             // View / left stick in an inventory: throw one / the stack from
             // the slot under focus (Q / Ctrl+Q).
@@ -969,8 +1036,17 @@ impl Game<'_> {
             Button::LeftBumper | Button::RightBumper if self.pad_recipe_book_showing() => {
                 self.pad_recipe_page(button == Button::RightBumper);
             }
-            // On the crafting book LT waits for its release, as LT + A crafts there; RT, and
-            // either on a furnace's book, change the category as they go down.
+            // The analog edge can precede a full-pull mouse click. Only a pull
+            // without a click changes category, on release, with the crosshair up.
+            Button::RightTrigger
+                if self.settings.controller.mixed_input && self.pad_recipe_book_showing() =>
+            {
+                self.pad.menu.next_category = self.pad.menu.pos.is_some()
+                    && !self
+                        .physical_buttons
+                        .contains(&winit::event::MouseButton::Left);
+            }
+            // LT waits for its release on the crafting book, where LT + A crafts.
             Button::LeftTrigger
                 if self.pad_recipe_book_showing()
                     && self.active_book()
@@ -1043,6 +1119,15 @@ impl Game<'_> {
                     && (self.pad.menu.repeats == 0
                         || !gamepad::repeat_crosses_slots(self.cursor.input(), centres[i], true))
                 {
+                    // A drag collects slots on motion, and the D-pad jumps straight
+                    // to the next centre. Send its first move over the starting slot.
+                    if self
+                        .inv_drag
+                        .as_ref()
+                        .is_some_and(|(_, slots)| slots.is_empty())
+                    {
+                        self.pad_pointer_to(event_loop, self.cursor.input());
+                    }
                     self.pad_pointer_to(event_loop, centres[i]);
                 }
                 return;
@@ -1367,6 +1452,10 @@ impl Game<'_> {
     /// comes back. Called before the new screen's targets are read, so the
     /// focus is still the left screen's.
     pub(super) fn pad_remember_focus(&mut self, screen: u64) {
+        // The new screen may already have received motion before this poll.
+        if self.pad.menu.mouse_aimed == Some(screen) {
+            self.pad.menu.mouse_aimed = None;
+        }
         self.pad.menu.left_screen = widgets::generation();
         let Some(focus) = self.pad.menu.focus else {
             return;
@@ -1525,6 +1614,7 @@ impl Game<'_> {
             let menu = &mut self.pad.menu;
             menu.keyboard = false;
             menu.slider_edit = false;
+            menu.mouse_aimed = None;
             menu.open_polls = 0;
             menu.pos = None;
             menu.repeat = None;
@@ -1535,6 +1625,7 @@ impl Game<'_> {
             menu.pending = None;
             menu.stick_scrolled = None;
             menu.trigger = None;
+            menu.next_category = false;
             menu.anchors = None;
             menu.layout = None;
             menu.nudge = None;
@@ -1562,7 +1653,7 @@ impl Game<'_> {
                 || (at.1 - self.cursor.input().1).abs() > 0.5)
         {
             self.pad_gives_pointer();
-            self.pad_yield_input(event_loop);
+            self.pad_yield_to_desktop(event_loop);
         }
         // Focus lands on the menu as it opens when the pad was in use.
         if self.pad.in_use && self.pad.menu.pos.is_none() && self.pad.menu.open_polls == 3 {
@@ -1653,7 +1744,11 @@ impl Game<'_> {
             if !self.pad.menu.stick_canceled {
                 if dx != 0.0 || dy != 0.0 {
                     self.pad.menu.glide = None;
-                    self.pad_take_pointer(event_loop);
+                    // Continuing from the mouse starts here, not on the selected hotbar slot.
+                    if !self.settings.controller.mixed_input || self.pad.menu.real_pointer.is_none()
+                    {
+                        self.pad_take_pointer(event_loop);
+                    }
                     let at = self.cursor.input();
                     self.pad.menu.gesture.get_or_insert(at);
                     self.pad_pointer_to(event_loop, (at.0 + dx, at.1 + dy));
@@ -2220,6 +2315,7 @@ impl Game<'_> {
         self.pad.menu.wheel = [0.0; 2];
         self.pad.menu.moving = false;
         self.pad.menu.trigger = None;
+        self.pad.menu.next_category = false;
         self.pad.menu.glide = None;
         self.pad.menu.gesture = None;
         self.pad.menu.pending = None;

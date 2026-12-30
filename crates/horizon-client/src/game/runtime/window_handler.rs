@@ -361,6 +361,23 @@ impl Game<'_> {
         if self.loading_overlay_preview_takes(&event) {
             return;
         }
+        if !locked
+            && let WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } = &event
+            && let PhysicalKey::Code(key) = event.physical_key
+            && self.trackpad_shortcut(
+                key,
+                self.focused
+                    && !*is_synthetic
+                    && !event.repeat
+                    && event.state == ElementState::Pressed,
+            )
+        {
+            return;
+        }
         if let WindowEvent::KeyboardInput { event, .. } = &event
             && let PhysicalKey::Code(key) = event.physical_key
         {
@@ -485,6 +502,11 @@ impl Game<'_> {
             let mut canceled = false;
             self.native_mouse_button_pre(button, pressed, modifiers, &mut canceled);
             if canceled {
+                // Keep the raw button visible to physical queries, but a rejected
+                // press cannot share a gameplay mapping with a controller.
+                if pressed && let WindowEvent::MouseInput { button, .. } = &event {
+                    self.physical_buttons.remove(button);
+                }
                 self.note_button_cancel(origin, "mouse_button_pre", button, pressed);
                 return;
             }

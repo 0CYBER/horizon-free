@@ -918,6 +918,96 @@ impl Game<'_> {
 
     // ---- clicks ----
 
+    fn toggle_recipe_panel(&mut self, book_type: BookType) {
+        let open = !self.book_open(book_type);
+        self.level.recipe_book.open[book_type.index()] = open;
+        // The open book moves the menu beside it: the build follows now,
+        // so this click's hit tests use the new place.
+        self.build_screen();
+        self.send_book_settings(book_type);
+        if !open {
+            self.recipe_ui.overlay = None;
+        }
+        self.audio
+            .play("minecraft:ui.button.click", None, 0.25, 1.0);
+    }
+
+    fn choose_recipe_tab(&mut self, tab: Tab) {
+        if self.recipe_ui.tab.unwrap_or(Tab::Search) != tab {
+            self.recipe_ui.tab = Some(tab);
+            self.recipe_ui.page = 0;
+        }
+        self.audio
+            .play("minecraft:ui.button.click", None, 0.25, 1.0);
+    }
+
+    /// Optional keys for a trackpad layout. Leave text fields and other
+    /// screens their editing keys. Swiping must not move either pointer.
+    pub(super) fn trackpad_shortcut(&mut self, key: winit::keyboard::KeyCode, press: bool) -> bool {
+        use winit::keyboard::KeyCode::{End, Home, Insert, PageDown, PageUp};
+        if !self.settings.controller.trackpad_shortcuts
+            || !self.settings.controller.enabled
+            || !matches!(key, Home | End | PageUp | PageDown | Insert)
+            // A press that reached ordinary key handling still needs its release,
+            // even if the recipe search lost focus in the meantime.
+            || self.physical_keys.contains(&key)
+            || self.title.is_some()
+            || self.input_source.is_some()
+            || self.dialog_open()
+            || self.active_editor_overlay().is_some()
+            || self.loading_overlay_preview_active()
+            || self.reload_overlay_shown()
+            || self.pause
+            || self.spectator()
+            || self.player.is_none()
+            || self.native_screen_shown()
+            || self.recipe_search_focused()
+            || (self.screen != Screen::Playing && self.active_book().is_none())
+        {
+            return false;
+        }
+        if !press || self.pad_capture().is_some() {
+            return true;
+        }
+        if self.screen == Screen::Playing {
+            if matches!(key, Home | End) && !self.pad_in_menu() && !self.screen_over_playing() {
+                self.hotbar_step(key == End);
+            }
+            return true;
+        }
+        let Some(book) = self.active_book() else {
+            return true;
+        };
+        if self.recipe_ui.overlay.is_some()
+            || self.inv_drag.is_some()
+            || !self.physical_buttons.is_empty()
+            || self.pad.menu.held != [false; 2]
+            || self.pad.menu.craft.is_some()
+            || self.pad.menu.trigger.is_some()
+            || self.pad.menu.next_category
+        {
+            return true;
+        }
+        if key == Insert {
+            self.ensure_book();
+            self.toggle_recipe_panel(book);
+        } else if self.book_open(book) {
+            self.refresh_book_view(book);
+            if matches!(key, PageUp | PageDown) {
+                self.pad_recipe_page(key == PageDown);
+            } else {
+                let tabs = &self.recipe_ui.view.tabs;
+                if tabs.len() > 1 {
+                    let current = self.recipe_ui.tab.unwrap_or(Tab::Search);
+                    let at = tabs.iter().position(|t| *t == current).unwrap_or(0);
+                    let step = if key == End { 1 } else { tabs.len() - 1 };
+                    self.choose_recipe_tab(tabs[(at + step) % tabs.len()]);
+                }
+            }
+        }
+        true
+    }
+
     /// A click while a screen with a recipe book is open; true when the book
     /// used it.
     pub(super) fn recipe_book_click(&mut self, right: bool) -> bool {
@@ -941,17 +1031,7 @@ impl Game<'_> {
         }
         let [bx, by, bw, bh] = self.book_button_rect(book_type, &batch);
         if inside(cursor, bx, by, bw, bh) {
-            let open = !self.book_open(book_type);
-            self.level.recipe_book.open[book_type.index()] = open;
-            // The open book moves the menu beside it: the build follows now,
-            // so this click's hit tests use the new place.
-            self.build_screen();
-            self.send_book_settings(book_type);
-            if !open {
-                self.recipe_ui.overlay = None;
-            }
-            self.audio
-                .play("minecraft:ui.button.click", None, 0.25, 1.0);
+            self.toggle_recipe_panel(book_type);
             return true;
         }
         if !self.book_open(book_type) {
@@ -1059,12 +1139,7 @@ impl Game<'_> {
         for (n, tab) in self.recipe_ui.view.tabs.clone().into_iter().enumerate() {
             let (x, y) = self.tab_pos(xo, yo, n);
             if inside(cursor, x, y, 35.0, 27.0) {
-                if self.recipe_ui.tab.unwrap_or(Tab::Search) != tab {
-                    self.recipe_ui.tab = Some(tab);
-                    self.recipe_ui.page = 0;
-                }
-                self.audio
-                    .play("minecraft:ui.button.click", None, 0.25, 1.0);
+                self.choose_recipe_tab(tab);
                 return true;
             }
         }

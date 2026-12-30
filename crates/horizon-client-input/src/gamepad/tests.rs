@@ -240,6 +240,7 @@ fn settings_round_trip_and_store_only_changes() {
     s.bind("key.sneak", Some(Button::RightStick));
     s.invert_y = true;
     s.mixed_input = true;
+    s.trackpad_shortcuts = true;
     s.look_sensitivity = 0.75;
     s.glyphs = GlyphStyle::PlayStation;
     s.nintendo_letters = !s.nintendo_letters;

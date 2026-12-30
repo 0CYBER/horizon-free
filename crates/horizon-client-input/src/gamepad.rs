@@ -359,6 +359,9 @@ pub struct Activity {
     sticks: [[f32; 2]; 2],
 }
 impl Activity {
+    /// Minimum change in stick position that counts as a new input.
+    pub const STICK_CHANGE: f32 = 0.08;
+
     pub fn observe(&mut self, state: &PadState, settings: &PadSettings) -> bool {
         let mut buttons = state.buttons;
         for (i, button) in [(0, Button::LeftTrigger), (1, Button::RightTrigger)] {
@@ -382,7 +385,9 @@ impl Activity {
         {
             if length(stick) <= deadzone {
                 self.sticks[i] = [0.0; 2];
-            } else if length([stick[0] - self.sticks[i][0], stick[1] - self.sticks[i][1]]) > 0.08 {
+            } else if length([stick[0] - self.sticks[i][0], stick[1] - self.sticks[i][1]])
+                > Self::STICK_CHANGE
+            {
                 activity = true;
                 self.sticks[i] = stick;
             }
@@ -809,6 +814,8 @@ pub struct PadSettings {
     pub play_in_background: bool,
     /// Keep a held controller input while the keyboard or mouse is used in play.
     pub mixed_input: bool,
+    /// Use trackpad key bindings for the hotbar and recipe book.
+    pub trackpad_shortcuts: bool,
     /// A DualSense's triggers push back (Horizon's; docs/controllers.md).
     pub adaptive_triggers: bool,
     /// An Xbox One pad's impulse triggers buzz with the handles (docs/controllers.md).
@@ -879,6 +886,7 @@ impl Default for PadSettings {
             vibration: true,
             play_in_background: false,
             mixed_input: false,
+            trackpad_shortcuts: false,
             adaptive_triggers: true,
             impulse_triggers: true,
             block_vibration: true,
@@ -956,6 +964,7 @@ impl PadSettings {
                 "vibration" => s.vibration = flag(s.vibration),
                 "playInBackground" => s.play_in_background = flag(s.play_in_background),
                 "mixedInput" => s.mixed_input = flag(s.mixed_input),
+                "trackpadShortcuts" => s.trackpad_shortcuts = flag(s.trackpad_shortcuts),
                 "adaptiveTriggers" => s.adaptive_triggers = flag(s.adaptive_triggers),
                 "impulseTriggers" => s.impulse_triggers = flag(s.impulse_triggers),
                 "blockVibration" => s.block_vibration = flag(s.block_vibration),
@@ -1122,9 +1131,10 @@ impl PadSettings {
             ));
         }
         text.push_str(&format!(
-            "playInBackground:{}\nmixedInput:{}\n",
+            "playInBackground:{}\nmixedInput:{}\ntrackpadShortcuts:{}\n",
             bool_text(self.play_in_background),
-            bool_text(self.mixed_input)
+            bool_text(self.mixed_input),
+            bool_text(self.trackpad_shortcuts)
         ));
         text.push_str(&format!(
             "radialMode:{}\nradialStick:{}\n",

@@ -416,6 +416,31 @@ impl Game<'_> {
         {
             return true;
         }
+        // A trigger can send a left click without moving the mouse. In an
+        // inventory the visible crosshair is the target, not the hidden OS
+        // pointer. Cancel pending actions (including RT), then let the normal
+        // mouse handler press there. Actual mouse motion still takes over.
+        if self.settings.controller.mixed_input
+            && matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: MouseButton::Left,
+                    ..
+                }
+            )
+            && self.pad.in_use
+            && self.pad.menu.pos.is_some()
+            && !self.pad.menu.keyboard
+            && self.title.is_none()
+            && matches!(self.screen, Screen::Inventory | Screen::Creative)
+            && !self.prompt_open()
+            && self.pad.menu.osk.is_none()
+            && self.pad_capture().is_none()
+        {
+            self.pad_cancel_actions(event_loop);
+            return false;
+        }
         let takeover = match event {
             // Not while the pad holds the radial menu open: as for raw mouse motion in play
             // (`device_event`), a cursor that moved is a bumped mouse.
@@ -436,6 +461,10 @@ impl Game<'_> {
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
+                if self.pad.menu.real_pointer != Some(*position) {
+                    self.pad.menu.mouse_aimed =
+                        (self.screen == Screen::Inventory).then(|| self.key_screen());
+                }
                 self.pad.menu.real_pointer = Some(*position);
             }
             WindowEvent::MouseInput {

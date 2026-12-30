@@ -70,6 +70,8 @@ pub enum Item {
 pub enum Switch {
     /// Keep the pad active alongside the keyboard and mouse in play.
     MixedInput,
+    /// A trackpad can send keys to change slots, categories and pages.
+    TrackpadShortcuts,
     /// A broken block ticks the pad and a split buzzes, as in Bedrock.
     BlockVibration,
     /// An Xbox One pad's impulse triggers buzz with its handles.
@@ -81,6 +83,7 @@ impl Switch {
         match self {
             Switch::BlockVibration => "horizon.options.block_vibration",
             Switch::MixedInput => "horizon.options.mixed_input",
+            Switch::TrackpadShortcuts => "horizon.options.trackpad_shortcuts",
             Switch::ImpulseTriggers => "horizon.options.impulse_triggers",
         }
     }
@@ -88,6 +91,7 @@ impl Switch {
         match self {
             Switch::BlockVibration => s.controller.block_vibration,
             Switch::MixedInput => s.controller.mixed_input,
+            Switch::TrackpadShortcuts => s.controller.trackpad_shortcuts,
             Switch::ImpulseTriggers => s.controller.impulse_triggers,
         }
     }
@@ -95,6 +99,9 @@ impl Switch {
         match self {
             Switch::BlockVibration => s.controller.block_vibration = !s.controller.block_vibration,
             Switch::MixedInput => s.controller.mixed_input = !s.controller.mixed_input,
+            Switch::TrackpadShortcuts => {
+                s.controller.trackpad_shortcuts = !s.controller.trackpad_shortcuts
+            }
             Switch::ImpulseTriggers => {
                 s.controller.impulse_triggers = !s.controller.impulse_triggers
             }
@@ -217,6 +224,10 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             "The controller keeps playing while this window isn't focused, and losing focus won't pause.",
                         ),
                         switch(Switch::MixedInput, "horizon.options.mixed_input.tooltip"),
+                        switch(
+                            Switch::TrackpadShortcuts,
+                            "horizon.options.trackpad_shortcuts.tooltip",
+                        ),
                     ],
                 ),
                 (
@@ -800,6 +811,7 @@ mod tests {
             Switch::BlockVibration,
             Switch::ImpulseTriggers,
             Switch::MixedInput,
+            Switch::TrackpadShortcuts,
         ] {
             assert!(items.contains(&Item::Switch(setting)), "{setting:?}");
         }
@@ -829,6 +841,10 @@ mod tests {
         let at = general.point_at(&s, SIZE, Item::Switch(Switch::MixedInput));
         general.click(&mut s, at, SIZE, false, false, false);
         assert!(s.controller.mixed_input && general.changed());
+        assert!(!s.controller.trackpad_shortcuts);
+        let at = general.point_at(&s, SIZE, Item::Switch(Switch::TrackpadShortcuts));
+        general.click(&mut s, at, SIZE, false, false, false);
+        assert!(s.controller.trackpad_shortcuts);
     }
 
     /// Undo comes with a change, the game's binding of a button too, and goes when a value is

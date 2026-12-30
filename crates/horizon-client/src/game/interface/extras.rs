@@ -5,7 +5,7 @@
 #[path = "extras/reconnect.rs"]
 mod reconnect;
 
-use super::{Dim, Game, Screen};
+use super::{Dim, Game, Screen, play_input::mouse_hold_index};
 use horizon_client::{
     extras::{Corner, Cps, FpsCounter, fov_target},
     extras_hud::{self, Corners},
@@ -18,8 +18,9 @@ use winit::event::MouseButton;
 #[derive(Default)]
 pub(super) struct ExtrasState {
     fps: FpsCounter,
-    /// Left and right mouse buttons: held, and their clicks.
+    /// Raw left and right button state.
     mouse: [bool; 2],
+    /// Accepted attack and use presses.
     cps: [Cps; 2],
     minimap: Minimap,
     /// The dimension the minimap's tiles belong to.
@@ -55,16 +56,14 @@ impl Game<'_> {
     fn extras_now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
     }
-    /// Mouse buttons while playing, for mods' clicks.
     pub(super) fn extras_mouse(&mut self, button: MouseButton, pressed: bool) {
-        let i = match button {
-            MouseButton::Left => 0,
-            MouseButton::Right => 1,
-            _ => return,
-        };
-        self.extras.mouse[i] = pressed;
-        // For mods (`input.clicks-per-second`, `native_clicks`).
-        if pressed {
+        if let Some(i) = mouse_hold_index(button) {
+            self.extras.mouse[i] = pressed;
+        }
+    }
+    /// Count the same presses as the HUD, after mixed input has merged overlapping holds.
+    pub(super) fn extras_click(&mut self, button: MouseButton) {
+        if let Some(i) = mouse_hold_index(button) {
             let now = self.extras_now();
             self.extras.cps[i].click(now);
         }

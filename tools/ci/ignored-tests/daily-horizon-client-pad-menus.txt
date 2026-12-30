@@ -2,3 +2,6 @@
 horizon-client game::pad::parity_tests::the_next_pad_does_not_go_on_with_what_the_last_one_held lib daily resources
 horizon-client game::pad_menu::tests::a_press_as_a_prompt_comes_or_goes_is_not_the_old_keyboards lib daily resources
 horizon-client game::pad_menu::tests::inventory_handoff_survives_the_creative_keyboard_closing lib daily resources
+horizon-client game::pad::parity_tests::mouse_clicks_leave_both_gameplay_sticks_live lib daily resources
+horizon-client game::pad::parity_tests::inventory_pointer_handoff_keeps_the_sticks_independent lib daily resources
+horizon-client game::pad::parity_tests::overlapping_trigger_and_mouse_attack_once_until_both_release lib daily resources

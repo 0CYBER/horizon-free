@@ -48,9 +48,11 @@ impl Game {
     }
     fn settle_title_mode(&mut self) {}
     fn notify_window_resize(&mut self) {}
-    fn note_button_cancel(&mut self, origin: InputOrigin, hook: &str, button: i32, pressed: bool) {
+    fn note_button_cancel(&mut self, origin: InputOrigin, hook: &str, button: i32, _pressed: bool) {
         assert_eq!((hook, button), ("mouse_button_pre", 2));
-        assert_eq!(self.physical_buttons.contains(&button), pressed);
+        // A canceled press cannot suppress a later controller mapping.
+        // The separate raw input set, captured before this fixture, stays physical.
+        assert!(!self.physical_buttons.contains(&button));
         assert!(self.routed.replace(origin).is_none());
     }
     fn handle_window_event_inner(&mut self, event_loop: (), event: WindowEvent) {
@@ -76,12 +78,14 @@ fn dispatch_order_and_bookkeeping() {
             (true, InputOrigin::Agent, false, vec!["pre"]),
             (false, InputOrigin::User, true, vec!["pre", "mappings", "handle", "post"]),
             (true, InputOrigin::Game, false, vec!["handle", "finish"])] {
-            let mut game = Game { physical_buttons: HashSet::from([2]), modifiers: 5,
+            let held = if state == ElementState::Released { HashSet::from([2]) } else { HashSet::new() };
+            let mut game = Game { physical_buttons: held, modifiers: 5,
                 synthetic: origin == InputOrigin::Game, cancel, early, calls: vec![], routed: None };
             game.dispatch(WindowEvent::MouseInput { state, button: 2 }, origin);
             assert_eq!(game.routed, Some(origin));
             assert_eq!(game.calls, expected);
-            assert_eq!(game.physical_buttons.contains(&2), state == ElementState::Pressed);
+            let accepted = !cancel || game.synthetic;
+            assert_eq!(game.physical_buttons.contains(&2), state == ElementState::Pressed && accepted);
         }
     }
     let mut game = Game { physical_buttons: HashSet::new(), modifiers: 5, synthetic: false,

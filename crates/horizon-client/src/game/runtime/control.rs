@@ -1218,6 +1218,9 @@ impl Game<'_> {
                     // A key can also change a page without replacing the screen.
                     self.ui_wait.clicked();
                 }
+                if self.trackpad_shortcut(key, matches!(action, "down" | "tap")) {
+                    return ok();
+                }
                 if arg(2)? != "up" {
                     self.input_keyboard_used();
                     // As a window's key press: the radial menu closes, and the key goes on.
@@ -2531,6 +2534,9 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "f11" => KeyCode::F11,
         "slash" | "/" => KeyCode::Slash,
         "backspace" => KeyCode::Backspace,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "insert" => KeyCode::Insert,
         "pageup" => KeyCode::PageUp,
         "pagedown" => KeyCode::PageDown,
         "left" => KeyCode::ArrowLeft,

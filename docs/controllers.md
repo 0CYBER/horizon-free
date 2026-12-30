@@ -8,7 +8,24 @@ controller connected, or with controllers turned off, nothing changes.
 For a Steam Input layout that sends gyro or trackpad aiming as mouse movement,
 turn on **Mixed Input** under **Controller → General**. You can then hold a
 stick or button while using the mouse or keyboard in play. This is off by
-default. In menus, the mouse and keyboard still take control from the pad.
+default. Menus still have one pointer. In inventories the mouse and pad can take turns pointing at slots.
+
+### Optional trackpad shortcuts
+
+For a second trackpad, turn on **Controller → General → Trackpad Shortcuts**.
+In Steam Input, choose Directional Swipe on that pad and assign these keys.
+The other pad can still act as a mouse.
+
+| Gesture | Key | In play | In the recipe book |
+| --- | --- | --- | --- |
+| Swipe left or right | Home or End | Previous or next hotbar slot | Previous or next category |
+| Swipe up or down | Page Up or Page Down | — | Previous or next page |
+| Click | Insert | — | Open or close the book |
+
+This setting starts off. It reserves those keys, including presses on a real
+keyboard, during play and on screens with a recipe book. It leaves the recipe
+search field its editing keys. Disable it if those keys have other bindings.
+The game does not read or change your Steam Input layout.
 
 ## What vanilla has
 
@@ -70,6 +87,15 @@ The read is main-thread-only, which the game's poll already is.
   server thread) the stick moves as those keys do, in 8 directions at full
   speed, as the server only hears the keys: an anticheat predicting from them
   pulls back a player moving at the stick's own angle and speed.
+- With **Mixed Input**, mouse and keyboard input can accompany a pad. Clicking or moving the mouse in
+  play leaves both sticks and held pad actions live. When a pad and mouse hold
+  the same attack or use action, the first press starts it and the last release
+  ends it. With Toggle Attack or Toggle Use, the pair toggles only once.
+- Walking and looking share the sticks with inventory pointing and scrolling.
+  An unchanged tilt never crosses that boundary. Each stick can resume on
+  release or on a change of direction of at least a quarter turn. With a
+  very small deadzone, a fresh push after easing nearly to center also counts.
+  Losing focus or finishing a radial selection still requires a release.
 - The pad last touched is the active one. Several pads are not merged.
 - `horizon-ctl pad ...` injects a virtual pad (buttons, sticks, triggers) into
   a running game, for tests without hardware.
@@ -548,7 +574,8 @@ Approximations:
 
 ### Pointer
 
-- Left stick moves the crosshair with acceleration. Let go and it glides
+- Left stick moves the crosshair with acceleration. With **Mixed Input**, after the mouse moves,
+  the stick continues from the mouse position. Let go and it glides
   onto the nearest slot or control; a short flick toward a neighbouring slot
   lands on that slot rather than back where it started. The rules and their
   numbers live in one place (`horizon_client_input::snap`).
@@ -563,15 +590,25 @@ Approximations:
   keyboard), the first of those presses only lands the crosshair, as the D-pad's
   first step does: nothing is picked up, moved or thrown from a slot the
   crosshair wasn't shown on.
-- LB / RB switch tabs (creative, Statistics, Advancements); with the recipe book
+- **Mixed Input** (optional). Move the mouse or a trackpad acting as a mouse onto
+  a slot in a Survival inventory or container. LT quick moves the stack as Shift-click does.
+  LB swaps the slot with the selected hotbar slot, like its number key. Both require an
+  empty hand. RB right clicks once to take half a stack or place one item. The mouse
+  keeps the pointer. A trigger bound to left click still picks up, places and drags stacks.
+  These shortcuts also work with the recipe book closed. They do not apply to Creative
+  or a mod's own screen. Move the left stick or press the D-pad to use the crosshair again.
+- Away from mouse-pointed slots, LB / RB switch tabs (creative, Statistics, Advancements). With the recipe book
   open they turn its pages, stopping at the ends, and LT / RT change its
   category. Right stick scrolls.
 - Sliders: hold A on the slider and move the stick, or nudge with the D-pad.
-- **The recipe book's categories**: RT changes to the next category as it goes down. LT changes to the previous one
-  as it goes down on a furnace's, smoker's or blast furnace's book; on the crafting book (the inventory's and the
-  crafting table's), where LT + A crafts, it changes it as it's let go instead, however long it was held, unless A
-  was pressed meanwhile. A pad that goes away with LT held (unplugged, or another pad taking over) changes nothing.
-  Nor does one that goes away mid-drag: the stack stays in the hand.
+- With **Mixed Input** in an inventory, a left click without mouse motion uses the visible controller crosshair. This lets a trigger
+  mapped to left click pick up the stack you pointed at with the stick. Moving the mouse takes the pointer back.
+- **Recipe categories**. By default RT advances on press. With **Mixed Input** and the crosshair on screen, RT changes to the next category on release
+  unless the pull also clicked. While the mouse has the pointer, RT leaves the category alone. Move the left
+  stick or press the D-pad to bring back the crosshair and use RT again.
+  LT changes to the previous category as it goes down on a furnace's, smoker's or blast furnace's book.
+  In the inventory or at a crafting table, LT changes category on release unless A was pressed to craft.
+  Disconnecting or switching controllers cancels pending category changes and leaves a dragged stack in the hand.
 - **Direct crafting**: LT + A on a recipe crafts it once into the inventory.
   With both still held past the repeat delay it keeps crafting until either is
   let go, the items run out or the inventory is full. It's the recipe book's
