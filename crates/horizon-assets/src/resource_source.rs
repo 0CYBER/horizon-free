@@ -891,30 +891,41 @@ impl ResourceSource {
     /// File names from the layer root, in name order. A directory prefix ends
     /// with `/`; partial file-name prefixes are supported for archives too.
     pub fn list(&self, prefix: &str) -> Vec<String> {
+        self.list_matching(prefix, &|_| true)
+    }
+
+    /// Like [`Self::list`], but only collects names accepted by the predicate.
+    /// The predicate sees names relative to this source root.
+    pub fn list_matching(&self, prefix: &str, matches: &dyn Fn(&str) -> bool) -> Vec<String> {
         if !prefix_inside(prefix) {
             return Vec::new();
         }
         match self.0.as_ref() {
-            Storage::Directory(root, _) => directory::list(root, prefix),
+            Storage::Directory(root, _) => directory::list(root, prefix, matches),
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(archive) => archive
                 .names()
-                .filter(|name| name.starts_with(prefix) && stays_inside(name))
+                .filter(|name| name.starts_with(prefix) && stays_inside(name) && matches(name))
                 .map(str::to_owned)
                 .collect(),
             Storage::Prefix {
                 source,
                 prefix: base,
             } => source
-                .list(&format!("{base}{prefix}"))
+                .list_matching(&format!("{base}{prefix}"), &|name| {
+                    name.strip_prefix(base).is_some_and(matches)
+                })
                 .into_iter()
                 .filter_map(|name| name.strip_prefix(base).map(str::to_owned))
                 .collect(),
             Storage::Index { files, .. } => files
                 .range(prefix.to_owned()..)
-                .map_while(|(name, _)| name.starts_with(prefix).then(|| name.clone()))
+                .map(|(name, _)| name)
+                .take_while(|name| name.starts_with(prefix))
+                .filter(|name| matches(name))
+                .cloned()
                 .collect(),
-            Storage::Overlaid(stack) => merged(stack, |layer| layer.list(prefix)),
+            Storage::Overlaid(stack) => merged(stack, |layer| layer.list_matching(prefix, matches)),
         }
     }
     /// Namespace/kind listing. Folder layers visit only the requested kinds;

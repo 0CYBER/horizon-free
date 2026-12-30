@@ -535,30 +535,40 @@ impl Colormap {
 pub(crate) fn polytone_colormap_modifiers(
     pack_root: &ResourceSource,
 ) -> Vec<(bool, horizon_polytone::Targets, String)> {
+    let kinds = [
+        ("block_modifiers", "/polytone/block_modifiers/", false),
+        ("fluid_modifiers", "/polytone/fluid_modifiers/", true),
+    ];
+    // Match at any depth: a nested modifier can name its targets explicitly.
+    let files = pack_root.list_matching("assets/", &|name| {
+        name.ends_with(".json") && kinds.iter().any(|&(_, segment, _)| name.contains(segment))
+    });
     let mut out = Vec::new();
-    for relative in pack_root.list("assets/") {
-        for (kind, fluid) in [("block_modifiers", false), ("fluid_modifiers", true)] {
-            if !relative.ends_with(".json") || !relative.contains(&format!("/polytone/{kind}/")) {
+    for relative in files {
+        let Some(json) = pack_root
+            .read(&relative)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Json>(&bytes).ok())
+        else {
+            continue;
+        };
+        let Some(id) = json.get("colormap").and_then(Json::as_str) else {
+            continue;
+        };
+        for (kind, segment, fluid) in kinds {
+            if !relative.contains(segment) {
                 continue;
             }
-            let Some(json) = pack_root
-                .read(&relative)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Json>(&bytes).ok())
-            else {
-                continue;
-            };
-            let Some(id) = json.get("colormap").and_then(Json::as_str) else {
-                continue;
-            };
-            let id = if id.contains(':') {
-                id.to_owned()
-            } else {
-                format!("minecraft:{id}")
-            };
             let implicit = horizon_polytone::implicit_id(&relative, kind);
             match horizon_polytone::Targets::parse(json.get("targets"), implicit.as_deref()) {
-                Ok(targets) => out.push((fluid, targets, id)),
+                Ok(targets) => {
+                    let id = if id.contains(':') {
+                        id.to_owned()
+                    } else {
+                        format!("minecraft:{id}")
+                    };
+                    out.push((fluid, targets, id));
+                }
                 Err(e) => log::warn!("{relative}: {e}"),
             }
         }
