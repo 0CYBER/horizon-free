@@ -39,3 +39,37 @@ fn a_spawners_trident_is_thrown_down_not_dropped() {
         assert!(t.velocity.x.abs() <= off && t.velocity.z.abs() <= off);
     });
 }
+
+/// `Entity.<init>` makes a UUID from the spawner's own random whether the spawner is new or
+/// loaded with a saved one, so its trident takes the next seed's random (#31815).
+#[test]
+#[ignore = "daily"]
+fn a_spawner_takes_its_own_random_before_its_tridents() {
+    use horizon_client::items::ItemStack;
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        for loaded in [true, false] {
+            game.ominous_spawners.clear();
+            game.tridents.clear();
+            horizon_client::random_source::repeat_seeds(20775, || {
+                if loaded {
+                    let (tag, _) = horizon_core::nbt::parse_snbt(
+                        "{UUID:[I;20775,0,0,1],Pos:[0.5d,80d,0.5d],item:{id:\"minecraft:trident\",count:1},spawn_item_after_ticks:1L}",
+                    )
+                    .unwrap();
+                    game.load_ominous_item_spawner(tag);
+                    assert_eq!(game.ominous_spawners[0].uuid, [20775, 0, 0, 1]);
+                } else {
+                    let item = ItemStack::new("minecraft:trident", 1);
+                    game.add_ominous_item_spawner(item, [0.5, 80.0, 0.5], 1);
+                }
+                game.tick_ominous_item_spawners();
+            });
+            // `Projectile.shoot` drawn from `java.util.Random` of the second seed, past its UUID.
+            let expected = [-0.056435118740, -1.103688391626, -0.075176464400];
+            let v = game.tridents[0].velocity;
+            for (got, expected) in [v.x, v.y, v.z].into_iter().zip(expected) {
+                assert!((got - expected).abs() < 1e-9, "loaded {loaded}: {v:?}");
+            }
+        }
+    });
+}

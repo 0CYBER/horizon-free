@@ -246,7 +246,7 @@ impl OffLevel {
 /// The UUID an entity loads with: the saved one, else the one its constructor made.
 /// `Entity.<init>` always draws it from the entity's own random, so the draw is taken
 /// whether or not the tag has a UUID (as `load_item_transferred` and `load_mob` do).
-fn with_constructor_uuid(saved: Option<[i32; 4]>) -> Option<[i32; 4]> {
+pub(super) fn with_constructor_uuid(saved: Option<[i32; 4]>) -> Option<[i32; 4]> {
     let made = horizon_client::save::insecure_uuid(&mut random_source::entity());
     Some(saved.unwrap_or(made))
 }

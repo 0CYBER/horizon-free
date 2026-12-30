@@ -1,2 +1,3 @@
 # An ominous item spawner throws its trident down (#20775), using prepared vanilla resources.
+horizon-client game::ominous_item_spawner::projectile_tests::a_spawner_takes_its_own_random_before_its_tridents lib daily resources
 horizon-client game::ominous_item_spawner::projectile_tests::a_spawners_trident_is_thrown_down_not_dropped lib daily resources
