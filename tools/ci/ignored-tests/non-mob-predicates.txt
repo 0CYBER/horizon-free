@@ -1,4 +1,5 @@
 # Entity predicates read armor stands, vehicles, items and displays, using prepared resources.
+horizon-client game::advancements::object_view_tests::a_predicate_reads_the_fire_an_entity_keeps_itself lib daily resources
 horizon-client game::advancements::object_view_tests::a_predicate_reads_the_items_of_an_entity lib daily resources
 horizon-client game::advancements::object_view_tests::a_predicate_reads_the_vehicle_and_the_passengers lib daily resources
 horizon-client game::advancements::object_view_tests::a_predicate_reads_what_every_entity_has lib daily resources

@@ -185,3 +185,43 @@ fn a_predicate_reads_the_vehicle_and_the_passengers() {
         }
     }
 }
+
+/// A falling block and an ominous item spawner keep their saved compound on themselves: the
+/// predicate, `/data` and a write through the entity all see the one `Fire` (#31814).
+#[test]
+#[ignore = "daily"]
+fn a_predicate_reads_the_fire_an_entity_keeps_itself() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    let burning = json!({"flags": {"is_on_fire": true}});
+    for (id, kind, data) in [
+        (1, "falling_block", "BlockState:{Name:\"minecraft:sand\"}"),
+        (2, "ominous_item_spawner", "item:{id:\"minecraft:stone\"}"),
+    ] {
+        for (n, fire, expected) in [
+            (0, "200s", true),
+            (10, "0s", false),
+            (20, "-1s", false),
+            // An int past a short wraps to -32768.
+            (30, "32768", false),
+        ] {
+            let data = format!("{data},Fire:{fire}");
+            let target = summon(&mut game, id + n, kind, &data);
+            assert_eq!(holds(&game, target, &burning), expected, "{kind} {fire}");
+        }
+        let target = game.target_with_uuid([id, 0, 0, 1]).unwrap();
+        assert!(game.update_entity_base(target, |base| {
+            base.fire_ticks = 23;
+            base.silent = true;
+            base.no_gravity = false;
+        }));
+        assert!(holds(&game, target, &burning), "{kind}");
+        let saved = game.command_target_nbt(target).unwrap();
+        let number = |key: &str| horizon_client::save::number(saved.get(key));
+        assert_eq!(number("Fire"), Some(23), "{kind}");
+        assert_eq!(number("Silent"), Some(1), "{kind}");
+        assert_eq!(number("NoGravity").unwrap_or(0), 0, "{kind}");
+    }
+}

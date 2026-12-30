@@ -122,6 +122,15 @@ impl RawMask {
         no_gravity: true,
         invulnerable: true,
     };
+
+    /// Whether a masked field differs between the two.
+    fn changed(self, before: EntityBaseState, after: EntityBaseState) -> bool {
+        (self.fire && before.fire_ticks != after.fire_ticks)
+            || (self.silent && before.silent != after.silent)
+            || (self.glowing && before.glowing != after.glowing)
+            || (self.no_gravity && before.no_gravity != after.no_gravity)
+            || (self.invulnerable && before.invulnerable != after.invulnerable)
+    }
 }
 
 fn raw_keys() -> (
@@ -139,22 +148,71 @@ fn raw_keys() -> (
     (&FIRE, &SILENT, &GLOWING, &NO_GRAVITY, &INVULNERABLE)
 }
 
+/// The base state a saved compound holds.
+fn base_from_tag(tag: Option<&Tag>) -> EntityBaseState {
+    let (fire, silent, glowing, no_gravity, invulnerable) = raw_keys();
+    let Some(Tag::Compound(map)) = tag else {
+        return EntityBaseState::default();
+    };
+    let flag =
+        |key: &JavaString| horizon_client::save::number(map.get(key)).is_some_and(|v| v as i8 != 0);
+    EntityBaseState {
+        // `getShortOr`: a wider number wraps as `/data` and the save write it.
+        fire_ticks: map
+            .get(fire)
+            .and_then(horizon_client::nbt_path::short_value)
+            .map_or(0, i32::from),
+        silent: flag(silent),
+        glowing: flag(glowing),
+        no_gravity: flag(no_gravity),
+        invulnerable: flag(invulnerable),
+    }
+}
+
+/// Writes the masked fields that differ into a saved compound.
+fn write_base_diff(tag: &mut Tag, before: EntityBaseState, after: EntityBaseState, mask: RawMask) {
+    let (fire, silent, glowing, no_gravity, invulnerable) = raw_keys();
+    if !matches!(tag, Tag::Compound(_)) {
+        *tag = Tag::Compound(Default::default());
+    }
+    let Tag::Compound(compound) = tag else {
+        return;
+    };
+    if mask.fire && before.fire_ticks != after.fire_ticks {
+        let clamped = after
+            .fire_ticks
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        compound.insert(fire.clone(), Tag::Short(clamped));
+    }
+    if mask.invulnerable && before.invulnerable != after.invulnerable {
+        compound.insert(
+            invulnerable.clone(),
+            Tag::Byte(i8::from(after.invulnerable)),
+        );
+    }
+    for (enabled, key, old, new) in [
+        (mask.silent, silent, before.silent, after.silent),
+        (mask.glowing, glowing, before.glowing, after.glowing),
+        (
+            mask.no_gravity,
+            no_gravity,
+            before.no_gravity,
+            after.no_gravity,
+        ),
+    ] {
+        if enabled && old != new {
+            if new {
+                compound.insert(key.clone(), Tag::Byte(1));
+            } else {
+                compound.remove(key);
+            }
+        }
+    }
+}
+
 impl Game<'_> {
     fn read_raw_base(&self, id: u32) -> EntityBaseState {
-        let (fire, silent, glowing, no_gravity, invulnerable) = raw_keys();
-        let Some(Tag::Compound(map)) = self.persist.raw.get(&id) else {
-            return EntityBaseState::default();
-        };
-        let flag = |key: &JavaString| {
-            horizon_client::save::number(map.get(key)).is_some_and(|v| v as i8 != 0)
-        };
-        EntityBaseState {
-            fire_ticks: horizon_client::save::number(map.get(fire)).unwrap_or(0) as i32,
-            silent: flag(silent),
-            glowing: flag(glowing),
-            no_gravity: flag(no_gravity),
-            invulnerable: flag(invulnerable),
-        }
+        base_from_tag(self.persist.raw.get(&id))
     }
 
     fn write_raw_base_diff(
@@ -164,50 +222,15 @@ impl Game<'_> {
         after: EntityBaseState,
         mask: RawMask,
     ) {
-        let changed = (mask.fire && before.fire_ticks != after.fire_ticks)
-            || (mask.silent && before.silent != after.silent)
-            || (mask.glowing && before.glowing != after.glowing)
-            || (mask.no_gravity && before.no_gravity != after.no_gravity)
-            || (mask.invulnerable && before.invulnerable != after.invulnerable);
-        if !changed {
+        if !mask.changed(before, after) {
             return;
         }
-        let (fire, silent, glowing, no_gravity, invulnerable) = raw_keys();
-        let mut compound = match self.persist.raw.get(&id) {
-            Some(Tag::Compound(map)) => map.clone(),
-            _ => std::collections::BTreeMap::new(),
-        };
-        if mask.fire && before.fire_ticks != after.fire_ticks {
-            let clamped = after
-                .fire_ticks
-                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-            compound.insert(fire.clone(), Tag::Short(clamped));
-        }
-        if mask.invulnerable && before.invulnerable != after.invulnerable {
-            compound.insert(
-                invulnerable.clone(),
-                Tag::Byte(i8::from(after.invulnerable)),
-            );
-        }
-        for (enabled, key, old, new) in [
-            (mask.silent, silent, before.silent, after.silent),
-            (mask.glowing, glowing, before.glowing, after.glowing),
-            (
-                mask.no_gravity,
-                no_gravity,
-                before.no_gravity,
-                after.no_gravity,
-            ),
-        ] {
-            if enabled && old != new {
-                if new {
-                    compound.insert(key.clone(), Tag::Byte(1));
-                } else {
-                    compound.remove(key);
-                }
-            }
-        }
-        self.persist.raw.insert(id, Tag::Compound(compound));
+        let raw = self
+            .persist
+            .raw
+            .entry(id)
+            .or_insert_with(|| Tag::Compound(Default::default()));
+        write_base_diff(raw, before, after, mask);
     }
 
     /// Reads the vanilla `Entity` base state and fire rules for any live target.
@@ -321,11 +344,11 @@ impl Game<'_> {
                 })
             }
             Target::Falling(id) => {
+                // It keeps its saved compound itself, as `/data` and the chunk save read it.
                 let falling = self.falling.iter().find(|f| f.id == id)?;
-                let raw = self.read_raw_base(id);
                 normal(EntityBaseState {
                     no_gravity: falling.no_gravity,
-                    ..raw
+                    ..base_from_tag(falling.saved.as_ref().map(|saved| &saved.1))
                 })
             }
             Target::Rocket(id) => {
@@ -400,8 +423,9 @@ impl Game<'_> {
                 normal(self.read_raw_base(id))
             }
             Target::Spawner(id) => {
-                self.ominous_spawners.iter().find(|s| s.id == id)?;
-                normal(self.read_raw_base(id))
+                // Its saved compound too is its own, not `persist.raw`'s.
+                let spawner = self.ominous_spawners.iter().find(|s| s.id == id)?;
+                normal(base_from_tag(spawner.raw.as_deref()))
             }
             Target::Cloud(id) => {
                 self.breath_clouds.iter().find(|c| c.id == id)?;
@@ -664,28 +688,26 @@ impl Game<'_> {
                 true
             }
             Target::Falling(id) => {
+                let uuid = self.uuid_for(id);
                 let Some(index) = self.falling.iter().position(|f| f.id == id) else {
                     return false;
                 };
-                let raw = self.read_raw_base(id);
+                let falling = &self.falling[index];
                 let before = EntityBaseState {
-                    no_gravity: self.falling[index].no_gravity,
-                    ..raw
+                    no_gravity: falling.no_gravity,
+                    ..base_from_tag(falling.saved.as_ref().map(|saved| &saved.1))
                 };
                 let mut after = before;
                 update(&mut after);
-                self.falling.update(index, |f| {
-                    f.no_gravity = after.no_gravity;
-                });
-                self.write_raw_base_diff(
-                    id,
-                    before,
-                    after,
-                    RawMask {
-                        no_gravity: false,
-                        ..RawMask::ALL
-                    },
-                );
+                if RawMask::ALL.changed(before, after) {
+                    self.falling.update(index, |f| {
+                        f.no_gravity = after.no_gravity;
+                        let saved = f.saved.get_or_insert_with(|| {
+                            Box::new((uuid, Tag::Compound(Default::default())))
+                        });
+                        write_base_diff(&mut saved.1, before, after, RawMask::ALL);
+                    });
+                }
                 true
             }
             Target::Rocket(id) => {
@@ -825,13 +847,20 @@ impl Game<'_> {
                 true
             }
             Target::Spawner(id) => {
-                if !self.ominous_spawners.iter().any(|s| s.id == id) {
+                let Some(index) = self.ominous_spawners.iter().position(|s| s.id == id) else {
                     return false;
-                }
-                let before = self.read_raw_base(id);
+                };
+                let before = base_from_tag(self.ominous_spawners[index].raw.as_deref());
                 let mut after = before;
                 update(&mut after);
-                self.write_raw_base_diff(id, before, after, RawMask::ALL);
+                if RawMask::ALL.changed(before, after) {
+                    self.ominous_spawners.update(index, |s| {
+                        let raw = s
+                            .raw
+                            .get_or_insert_with(|| Box::new(Tag::Compound(Default::default())));
+                        write_base_diff(raw, before, after, RawMask::ALL);
+                    });
+                }
                 true
             }
             Target::Cloud(id) => {
