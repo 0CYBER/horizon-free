@@ -1,7 +1,7 @@
 //! `FileDownload`: the latest world's link fetched as the tar.gz whose root entry is
 //! `world/`, unpacked into the game's `saves` folder under a free name, then the resource
 //! pack the archive pointed at checked against its SHA-1 and saved beside the world
-//! (`resourcepacks/resources.zip`). `DownloadTask`'s prepare request lives in `realms.rs`;
+//! (`resourcepacks/resources.zip`). `DownloadTask`'s prepare request lives in `backups.rs`;
 //! this module starts at `FileDownload.download`.
 //!
 //! The tar reader handles what `TarArchiveInputStream` accepts for a Realms upload: ustar
