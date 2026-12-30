@@ -6393,17 +6393,20 @@ impl PackPost {
         self
     }
 
-    /// Whether the pack draws terrain itself.
+    /// Whether the pack draws solid terrain in the main view.
     pub fn has_terrain(&self) -> bool {
         self.terrain.is_some() || self.split_terrain()
     }
 
+    /// Whether the pack draws solid terrain into the shadow map.
+    pub(super) fn has_solid_shadow(&self) -> bool {
+        self.shadow_targets.is_some()
+            && (self.shadow_terrain.is_some() || self.split_shadow_terrain())
+    }
+
     /// Whether the pack's shadow pass draws terrain.
     pub fn has_shadow(&self) -> bool {
-        self.shadow_targets.is_some()
-            && (self.shadow_terrain.is_some()
-                || self.split_shadow_terrain()
-                || self.shadow_water.is_some())
+        self.has_solid_shadow() || (self.shadow_targets.is_some() && self.shadow_water.is_some())
     }
 
     /// Whether the pack draws solid terrain into the shadow map with a program without a
@@ -6411,8 +6414,7 @@ impl PackPost {
     /// geometry stage reads the flat list's indices itself, and its draws stay in that list, as
     /// they do where no program draws them (`gfx::pack_shadow_indirect`).
     pub fn shadow_solid_flat(&self) -> bool {
-        self.shadow_targets.is_some()
-            && (self.shadow_terrain.is_some() || self.split_shadow_terrain())
+        self.has_solid_shadow()
             && self.shadow_terrain.as_ref().is_none_or(|p| p.geometry == 0)
             && self
                 .shadow_terrain_cutout

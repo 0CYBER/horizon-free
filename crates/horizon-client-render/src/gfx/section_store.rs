@@ -1231,14 +1231,18 @@ impl Renderer {
             flat.set_translucent_page_vertices(arena.page_vertices());
         }
     }
-    /// Only opt-in greedy meshes can omit the pack's per-block solid sources, and
-    /// only when Horizon draws all the terrain. GLSL cannot decode repeated UVs.
+    /// GLSL cannot decode repeated UVs. Only opt-in greedy meshes can drop solid
+    /// sources, and only if neither camera has a pack program for the solid list.
+    /// `gbuffers_water` and `shadow_water` read the separate translucent sources.
     fn pack_needs_solid_sources(&self) -> bool {
         self.pack_post
             .as_ref()
             .and_then(|(_, post)| post.as_ref())
             .is_some_and(|post| {
-                !crate::mesher::greedy_meshing() || self.ray_scene.is_some() || post.reads_terrain()
+                !crate::mesher::greedy_meshing()
+                    || self.ray_scene.is_some()
+                    || post.has_terrain()
+                    || post.has_solid_shadow()
             })
     }
 

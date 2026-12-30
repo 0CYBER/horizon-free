@@ -607,8 +607,8 @@ fn sections_without_looks_are_dropped_when_looks_turn_on() {
     });
 }
 
-/// A post-only pack can use merged solid terrain. A pack that takes any terrain
-/// pass needs the original faces and their sources, even when replacing it in place.
+/// Only packs that draw solid terrain in the main view or the shadow map need
+/// individual solid faces. Translucent faces keep their sources through every switch.
 #[test]
 #[ignore = "daily"]
 fn iris_terrain_passes_restore_individual_faces_and_sources() {
@@ -639,10 +639,21 @@ fn iris_terrain_passes_restore_individual_faces_and_sources() {
             }
         }
         let mut translucent = None;
-        for pass in [None, Some("gbuffers_terrain"), None, Some("gbuffers_water")] {
+        for (pass, draws_solid) in [
+            (None, false),
+            (Some("gbuffers_terrain"), true),
+            (None, false),
+            (Some("shadow"), true),
+            (Some("gbuffers_water"), false),
+            (Some("gbuffers_terrain"), true),
+            (Some("shadow_water"), false),
+        ] {
             let files = tempfile::tempdir().unwrap();
             let dir = files.path().join("shaders");
             std::fs::create_dir(&dir).unwrap();
+            if matches!(pass, Some("shadow" | "shadow_water")) {
+                std::fs::write(dir.join("shaders.properties"), "shadow.enabled=true\n").unwrap();
+            }
             for program in ["composite"].into_iter().chain(pass) {
                 std::fs::write(
                     dir.join(format!("{program}.vsh")),
@@ -658,6 +669,11 @@ fn iris_terrain_passes_restore_individual_faces_and_sources() {
             let (props, _) = read_properties(&pack, &mut macros);
             let renderer = game.renderer.as_mut().unwrap();
             let post = renderer.translate_pack(&pack, "", &props, &macros).unwrap();
+            match pass {
+                Some("gbuffers_water") => assert!(post.water.is_some()),
+                Some("shadow_water") => assert!(post.shadow_water.is_some()),
+                _ => {}
+            }
             renderer
                 .set_shader_pack(0, Some(post), &[])
                 .unwrap()
@@ -680,11 +696,11 @@ fn iris_terrain_passes_restore_individual_faces_and_sources() {
                 .iter()
                 .filter(|quad| quad.iter().all(|v| v.pos[1] == 7.0))
                 .count();
-            if pass.is_some() {
+            if draws_solid {
                 assert_eq!(tops, 64, "{pass:?}");
                 assert_eq!(section.solid_sources.len(), section.solid.len() / 4);
             } else {
-                assert_eq!(tops, 1);
+                assert_eq!(tops, 1, "{pass:?}");
                 assert!(section.solid_sources.is_empty());
             }
             assert!(!section.translucent_sources.is_empty());

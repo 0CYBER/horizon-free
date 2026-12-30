@@ -85,7 +85,7 @@ pub fn packing() -> bool {
 }
 
 /// Whether every consumer can read `GREEDY`. The GLSL decoder in `gfx/pack_atlas.rs`
-/// cannot, so a pack that draws terrain keeps individual block faces.
+/// cannot, so a pack that draws solid terrain keeps individual block faces.
 static GREEDY_DECODABLE: AtomicBool = AtomicBool::new(true);
 
 pub fn greedy_decodable() -> bool {

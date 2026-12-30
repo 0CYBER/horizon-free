@@ -864,7 +864,7 @@ impl SectionMesh {
     pub(crate) fn sort_solid_for_frame(&mut self, raster_looks: bool) {
         self.solid_greedy.clear();
         if (self.merge || greedy_meshing()) && packed::packing() && packed::greedy_decodable() {
-            // A pack here leaves all terrain to Horizon. Block layer routing has
+            // A pack here leaves solid terrain to Horizon. Block layer routing has
             // already used the sources, and merged faces have no single owner.
             if narrow::sourcing() {
                 self.solid_sources.clear();
