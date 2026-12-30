@@ -3410,12 +3410,16 @@ impl Game<'_> {
         stack: ItemStack,
         thrown_from_hand: bool,
     ) -> Option<u32> {
+        let eye = self.drop_origin(&stack)?;
+        self.throw_from_eyes(stack, eye, false, thrown_from_hand)
+    }
+
+    fn drop_origin(&mut self, stack: &ItemStack) -> Option<[f64; 3]> {
         if stack.count == 0 || &*stack.item == "minecraft:air" {
             return None;
         }
         self.swing_hand(Hand::Main, SwingAnimation::DEFAULT);
-        let eye = self.eye_position()?;
-        self.throw_from_eyes(stack, eye, false, thrown_from_hand)
+        self.eye_position()
     }
     /// The UUID of the player acting: the guest whose turn it is, else the host.
     pub(super) fn acting_player_uuid(&mut self) -> [i32; 4] {

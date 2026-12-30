@@ -531,13 +531,17 @@ impl Game<'_> {
             // The game is lent to the click as the mods' `menu_slot_rules` (their read-only `Host`).
             // `self.lan` is `None` meanwhile: what a hook reads of the LAN host answers as if none
             // were open.
+            let maps = game.level_maps();
+            let crafted = std::cell::Cell::new(0);
             let rules = ItemRules(
                 world_items!(game),
                 &world_stations!(game).enchantments,
                 Some(&*game),
+                &maps,
+                &crafted,
             );
             let Some(mut prepared) = host.hub.prepare_click(conn, p, &game.world) else {
-                return (Vec::new(), None, None);
+                return (Vec::new(), None, None, 0);
             };
             let before = prepared.container().map(<[_]>::to_vec);
             // The game is whole here: `game` can be read or written while the hub clicks.
@@ -557,13 +561,25 @@ impl Game<'_> {
                 let menu = open_menu_of(host, conn).map(|(_, menu, pos)| (menu.to_owned(), pos));
                 uuid.zip(menu)
             };
+            let made = maps.finish();
             let thrown = host.hub.finish_click(prepared, p, &mut game.world, outcome);
             if let Some(observed) = &observed {
                 observed.mark_reidentified_chunks(&mut game.world);
             }
-            (thrown, heard.map(|heard| (heard, takes)), observed)
+            game.register_made_maps(made);
+            (
+                thrown,
+                heard.map(|heard| (heard, takes)),
+                observed,
+                crafted.get(),
+            )
         })
-        .map(|(thrown, heard, observed)| {
+        .map(|(thrown, heard, observed, crafted)| {
+            if crafted > 0 {
+                self.as_guest(conn, |g| {
+                    g.award_stat("crafted", "minecraft:filled_map", crafted as i32)
+                });
+            }
             if let Some(((player, (menu, pos)), takes)) = heard {
                 for (slot, taken, left) in takes {
                     self.native_menu_slot_take(player, &menu, pos, slot, &taken, left.as_ref());

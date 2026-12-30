@@ -23,9 +23,22 @@ pub fn convert_uncached(stack: &EngineStack) -> Result<ApiStack, StackReadError>
     if stack.carries_component(None, "minecraft:damage") {
         result.set_damage(stack.damage);
     }
-    if let Some(horizon_core::nbt::Tag::Compound(patch)) =
-        horizon_items::item_data::encode_extra_components(stack)
-    {
+    // A mod sees a live stack, not ItemStack.CODEC's saved form. The pending map operation
+    // travels in the existing component patch, including through a Wasm round trip.
+    let mut patch = horizon_items::item_data::encode_extra_components(stack);
+    if let Some(post) = stack.data().and_then(|d| d.map_post_processing) {
+        use horizon_core::nbt::Tag;
+        let Tag::Compound(patch) = patch.get_or_insert_with(|| Tag::Compound(Default::default()))
+        else {
+            unreachable!("component patches are compounds")
+        };
+        let operation = if post == 1 { "scale" } else { "lock" };
+        patch.insert(
+            "minecraft:map_post_processing".into(),
+            Tag::String(operation.into()),
+        );
+    }
+    if let Some(horizon_core::nbt::Tag::Compound(patch)) = patch {
         result
             .set_components(patch)
             .map_err(StackReadError::InvalidComponents)?;

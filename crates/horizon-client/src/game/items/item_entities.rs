@@ -1718,6 +1718,20 @@ impl Game<'_> {
         randomly: bool,
         thrown_from_hand: bool,
     ) -> Option<u32> {
+        let (at, v) = self.throw_path(eye, randomly);
+        let uuid = thrown_from_hand.then(|| self.acting_player_uuid());
+        // Only `drop(.., false)` tosses ask `item_toss`: a death's scatter (`randomly`) does not.
+        let id = if randomly {
+            self.spawn_item(thrown, at, v, 40)?
+        } else {
+            self.toss_item(thrown, at, v, uuid)?
+        };
+        let item = self.dropped_item_mut(id)?;
+        item.thrower = uuid;
+        Some(item.id)
+    }
+
+    pub(super) fn throw_path(&mut self, eye: [f64; 3], randomly: bool) -> ([f64; 3], [f64; 3]) {
         // `Player.drop` draws the spread from the player's own random. A throw with no player
         // in place (a `/give` remainder whose target this game doesn't hold) keeps a fresh one
         // rather than losing the item.
@@ -1735,17 +1749,7 @@ impl Game<'_> {
                 randomly,
             ),
         };
-        let at = [eye[0], eye[1] - f64::from(0.3f32), eye[2]];
-        let uuid = thrown_from_hand.then(|| self.acting_player_uuid());
-        // Only `drop(.., false)` tosses ask `item_toss`: a death's scatter (`randomly`) does not.
-        let id = if randomly {
-            self.spawn_item(thrown, at, v, 40)?
-        } else {
-            self.toss_item(thrown, at, v, uuid)?
-        };
-        let item = self.dropped_item_mut(id)?;
-        item.thrower = uuid;
-        Some(item.id)
+        ([eye[0], eye[1] - f64::from(0.3f32), eye[2]], v)
     }
 
     /// `AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience`'s first half

@@ -94,27 +94,22 @@ pub(super) fn inventory_slot(i: usize) -> (f32, f32) {
 /// `ExplorationMapFunction` in the game world: the nearest structure of the
 /// tag through the generator's `/locate`, a new map centred on it with its
 /// target decoration.
-#[derive(Clone)]
 pub(super) struct GameMaps<'a> {
     pub(super) terrain: Option<std::sync::Arc<horizon_client::vanillagen::VanillaTerrain>>,
     /// Structure tag -> its structures.
     pub(super) structure_tag: &'a dyn Fn(&str) -> Vec<String>,
-    /// Maps made, for the caller to register: (map id, centre x, z, scale, target).
-    pub(super) made: std::cell::RefCell<Vec<(i32, [i32; 3], u8, String)>>,
-    pub(super) next_id: std::cell::Cell<i32>,
-    /// Shared atomic counter across concurrent regions: when present, exploration maps reserve
-    /// globally unique ids atomically so concurrent regions can never alias.
-    pub(super) pool: Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
+    /// Exploration and hand-out maps on the same click share one allocator.
+    pub(super) made: std::cell::RefCell<Vec<(super::maps::Reservation, [i32; 3], u8)>>,
+    pub(super) reserve: &'a dyn Fn() -> super::maps::Reservation,
 }
 impl merchant::MapMaker for GameMaps<'_> {
     fn with_staged(&self, edit: &mut dyn FnMut(&dyn merchant::MapMaker) -> bool) -> bool {
-        let staged = self.clone();
-        if !edit(&staged) {
-            return false;
+        let mark = self.made.borrow().len();
+        let accepted = edit(self);
+        if !accepted {
+            self.made.borrow_mut().truncate(mark);
         }
-        self.next_id.set(staged.next_id.get());
-        self.made.replace(staged.made.into_inner());
-        true
+        accepted
     }
     fn exploration_map(
         &self,
@@ -139,17 +134,9 @@ impl merchant::MapMaker for GameMaps<'_> {
         else {
             return stack;
         };
-        let id = match &self.pool {
-            Some(pool) => pool.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
-            None => {
-                let id = self.next_id.get();
-                self.next_id.set(id + 1);
-                id
-            }
-        };
-        self.made
-            .borrow_mut()
-            .push((id, at, map.zoom, map.decoration.clone()));
+        let reservation = (self.reserve)();
+        let id = reservation.id;
+        self.made.borrow_mut().push((reservation, at, map.zoom));
         // The trade's own map item (woodland_mansion_map, ...) keeps its id.
         let mut out = stack;
         let d = out.data_mut();
@@ -240,15 +227,12 @@ impl Game<'_> {
             return Vec::new();
         };
         let mut random = self.rand_sequences.lend(&sequence, self.level.seed);
-        let next_map = self.peek_map_id();
-        let map_pool = self.map_id_pool();
         let tag = |t: &str| self.structure_tag(t);
         let maps = GameMaps {
             terrain: self.end.locator(),
             structure_tag: &tag,
             made: Default::default(),
-            next_id: std::cell::Cell::new(next_map),
-            pool: map_pool,
+            reserve: &|| self.map_id_pool().reserve(),
         };
         let ctx = TradeContext {
             items: self.items(),

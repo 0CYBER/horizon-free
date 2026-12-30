@@ -180,12 +180,16 @@ impl Game<'_> {
         let stack = stack.filter(|s| s.count > 0);
         let (mut set, mut hidden) = (false, false);
         let ran = self.native_as_player_handle(player, |game| {
-            hidden = hides_a_stack(game.slot_get(&target).as_ref(), stack.as_ref());
+            let held = game.slot_get(&target);
+            hidden = hides_a_stack(held.as_ref(), stack.as_ref());
             if hidden {
                 return;
             }
+            let mut stack = stack;
+            let (maps, count) = game.prepare_slot_handout(held.as_ref(), &mut stack);
             set = game.slot_set(&target, stack);
             if set {
+                game.accept_map_handout(player.uuid(), maps, count);
                 game.after_commit(super::transactions::After::ProvenanceModWrite(
                     player.uuid(),
                 ));
@@ -224,6 +228,8 @@ impl Game<'_> {
             if hidden {
                 return;
             }
+            let mut stack = stack;
+            let (maps, count) = game.prepare_slot_handout(held.as_ref(), &mut stack);
             let in_place = stack
                 .as_ref()
                 .is_some_and(|new| held.is_some_and(|old| old.count > 0 && old.item == new.item));
@@ -233,6 +239,7 @@ impl Game<'_> {
                 game.slot_set(&target, stack)
             };
             if set {
+                game.accept_map_handout(player.uuid(), maps, count);
                 game.after_commit(super::transactions::After::ProvenanceModWrite(
                     player.uuid(),
                 ));

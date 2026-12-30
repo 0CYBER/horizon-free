@@ -886,6 +886,61 @@ fn provenance_a_duplicating_vehicle_click_raises_count_inflation() {
     });
 }
 
+/// Creating a new map record is not a license to copy the physical stack. The click's
+/// actual before/after ledger views must still detect a listener that leaves it behind.
+#[test]
+#[ignore = "daily"]
+fn provenance_a_guest_map_handout_cannot_hide_a_duplicating_click() {
+    crate::entry::install_client_hooks();
+    with_guests(|game| {
+        let (_dir, sink) = vehicle_game_tracking(game, "alert", "all");
+        let source = game.new_map_id(crate::game::maps::MapData::fresh(
+            0.0,
+            0.0,
+            0,
+            "minecraft:overworld",
+        ));
+        let mut preview = ItemStack::new("minecraft:filled_map", 1);
+        preview.data_mut().map_id = Some(source);
+        preview.data_mut().map_post_processing = Some(1);
+        game.next_entity += 1;
+        let id = game.next_entity;
+        let mut cart = Minecart::new(
+            id,
+            CartKind::Chest,
+            horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+        );
+        cart.items[0] = Some(preview);
+        game.carts.push(cart);
+        let (window, slot) = open_vehicle(game, id);
+        let mods = vec![mod_api::ModEntry::new("copy_map", Box::new(CopyClicked))];
+        mod_platform::testing::with_mods(mods.into(), || {
+            click_vehicle(game, window, slot, 0);
+        });
+        let carried = guest_carried(game).unwrap();
+        assert_eq!(carried.data().and_then(|d| d.map_id), Some(source + 1));
+        assert_eq!(game.with_map(source + 1, |m| m.scale), Some(1));
+        let Some(BlockEntity::Chest(items)) = game.world.block_entities.get(&vehicle_key(id))
+        else {
+            panic!("the cart's container closed")
+        };
+        assert_eq!(
+            items[0].as_ref().unwrap().data().unwrap().map_id,
+            Some(source)
+        );
+        let mut alerts = Vec::new();
+        sink.alerts(&mut alerts);
+        assert!(
+            alerts.iter().any(|a| {
+                matches!(a.kind, horizon_core::provenance::AlertKind::CountInflation)
+                    && a.item.as_ref() == "minecraft:filled_map"
+                    && a.detail.ends_with("gained 1")
+            }),
+            "{alerts:#?}"
+        );
+    });
+}
+
 /// A tracked stack a guest puts in a chest or hopper minecart, which a hopper under the cart
 /// takes out before an entity census sees it there, moves with the hopper's take: the hopper
 /// is its home, and a copy seen later in another chunk collides with it.

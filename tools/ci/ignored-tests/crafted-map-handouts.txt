@@ -1,0 +1,13 @@
+# Crafted map hand-outs through the real level, transactions, server menus and guest clicks.
+horizon-client game::lan_actions::hub_click::quarantine_tests::provenance_a_guest_map_handout_cannot_hide_a_duplicating_click lib daily resources
+horizon-client game::native_item_places::map_handout_tests::accepted_maps_survive_recipient_death_before_commit lib daily resources
+horizon-client game::native_item_places::map_handout_tests::cursor_map_overflow_give_and_toss_share_only_accepted_results lib daily resources
+horizon-client game::native_item_places::map_handout_tests::guest_map_handouts_correct_the_predicted_cursor_and_slot_on_the_wire lib daily resources
+horizon-client game::native_item_places::map_handout_tests::guest_map_handouts_use_the_live_grid_equipment_and_hosted_menu lib daily resources
+horizon-client game::native_item_places::map_handout_tests::inventory_map_handouts_do_not_recraft_storage_edits_or_plain_moves lib daily resources
+horizon-client game::native_item_places::map_handout_tests::local_map_handout_distinguishes_plain_pickup_and_rejected_staged_insert lib daily resources
+horizon-client game::native_item_places::map_handout_tests::menu_map_handout_checks_final_components_equipment_and_refusals lib daily resources
+horizon-client game::native_item_places::map_handout_tests::mod_result_map_handout_reserves_only_on_a_real_take lib daily resources
+horizon-client game::native_item_places::map_handout_tests::nested_map_handouts_publish_only_at_root_and_preserve_unrelated_records lib daily resources
+horizon-client game::native_item_places::map_handout_tests::overflow_admission_keeps_only_the_delivered_quantity_and_never_exposes_a_reservation lib daily resources
+horizon-client game::native_item_places::map_handout_tests::unsupported_result_map_writes_preserve_the_output_and_cursor lib daily resources

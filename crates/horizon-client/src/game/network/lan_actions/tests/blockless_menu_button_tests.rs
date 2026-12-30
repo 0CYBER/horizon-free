@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 const BLOCKLESS_MENU: &str = "btn:portable";
 const CLOSE_MENU: &str = "btn:closer";
+const MAP_MENU: &str = "btn:map";
 
 static RECORDED: Mutex<Vec<(String, Option<[i32; 3]>, i32, bool)>> = Mutex::new(Vec::new());
 
@@ -46,12 +47,36 @@ impl MenuPart for ClosingButtons {
     }
 }
 
+struct MapButton;
+#[mod_api::horizon_part]
+impl MenuPart for MapButton {
+    fn menu_button_click(&self, host: &mut dyn ServerHost, event: &mut MenuButtonClickEvent<'_>) {
+        let item = mod_api::Identifier::parse("minecraft:filled_map").unwrap();
+        let mut map = mod_api::ItemStack::of(host.item_key(&item).unwrap());
+        let mut patch = mod_api::Compound::new();
+        patch.insert(
+            "minecraft:map_id".into(),
+            mod_api::Tag::Int(event.context.id / 2),
+        );
+        patch.insert(
+            "minecraft:map_post_processing".into(),
+            mod_api::Tag::String("lock".into()),
+        );
+        map.apply_components(&patch).unwrap();
+        *event.carried = Some(map);
+        if event.context.id % 2 == 1 {
+            host.close_menu(event.context.player);
+        }
+    }
+}
+
 struct ButtonMod;
 #[mod_api::__subscriptions]
 impl Hooks for ButtonMod {
     fn register(&self, registrar: &mut dyn Registrar, _: &RegistrationContext) {
         registrar.menu_part(BLOCKLESS_MENU, PortableButtons);
         registrar.menu_part(CLOSE_MENU, ClosingButtons);
+        registrar.menu_part(MAP_MENU, MapButton);
     }
 }
 
@@ -150,6 +175,37 @@ fn blockless_menu_button_routes_without_borrowing_block_entity_and_rejects_stale
                 guest.carried, None,
                 "stale cursor writeback must be rejected"
             );
+
+            let id = game.new_map_id(crate::game::maps::MapData::fresh(
+                0.0,
+                0.0,
+                0,
+                "minecraft:overworld",
+            ));
+            let player = game.player(12).unwrap();
+            let crafted = |game: &Game<'_>| {
+                game.player_stat(player, mod_api::StatType::Crafted, "minecraft:filled_map")
+            };
+            open_blockless(game, MAP_MENU, None);
+            game.lan_station_button(12, 1, id * 2 + 1);
+            assert_eq!(crafted(game), Some(0));
+            assert_eq!(game.known_last_map_id(), id);
+            open_blockless(game, MAP_MENU, None);
+            game.lan_station_button(12, 1, id * 2);
+            let held = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guest(12)
+                .unwrap()
+                .carried
+                .as_ref()
+                .unwrap();
+            assert_eq!(held.data().and_then(|d| d.map_id), Some(id + 1));
+            assert_eq!(held.data().and_then(|d| d.map_post_processing), None);
+            assert_eq!(game.with_map(id + 1, |m| m.locked), Some(true));
+            assert_eq!(crafted(game), Some(1));
         });
     });
 }

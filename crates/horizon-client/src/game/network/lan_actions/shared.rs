@@ -351,8 +351,13 @@ struct ItemRules<'a>(
     &'a horizon_client::items::Items,
     &'a horizon_client::enchant::Enchantments,
     Option<&'a dyn horizon_client::menu::SlotRules>,
+    &'a dyn horizon_client::menu::Maps,
+    &'a std::cell::Cell<u32>,
 );
 impl Rules for ItemRules<'_> {
+    fn map_handouts(&self) -> Option<(&dyn horizon_client::menu::Maps, &std::cell::Cell<u32>)> {
+        Some((self.3, self.4))
+    }
     fn items(&self) -> &horizon_client::items::Items {
         self.0
     }

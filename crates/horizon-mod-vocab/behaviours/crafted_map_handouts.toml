@@ -1,0 +1,11 @@
+version = 1
+doc = """\
+A pending scale or lock on a filled map a mod hands to a player is applied once to the accepted stack. \
+A supported result slot is a preview until take. A player-place overflow asks item_toss with the source \
+stack, and a veto without a refund excludes that remainder from the returned quantity. A refused write \
+or aborted transaction consumes neither the map number nor crafted credit."""
+tests = [
+  "crates/horizon-client/src/game/modding/native_item_places/map_handout_tests.rs::nested_map_handouts_publish_only_at_root_and_preserve_unrelated_records",
+  "crates/horizon-client/src/game/modding/native_item_places/map_handout_tests.rs::mod_result_map_handout_reserves_only_on_a_real_take",
+  "crates/horizon-client/src/game/modding/native_item_places/map_handout_tests.rs::overflow_admission_keeps_only_the_delivered_quantity_and_never_exposes_a_reservation",
+]

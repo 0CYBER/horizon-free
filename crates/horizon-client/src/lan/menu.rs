@@ -51,6 +51,10 @@ pub trait Rules {
     fn slot_rules(&self) -> Option<&dyn crate::menu::SlotRules> {
         None
     }
+    /// The authoritative map service and this guest click's crafted count.
+    fn map_handouts(&self) -> Option<(&dyn crate::menu::Maps, &std::cell::Cell<u32>)> {
+        None
+    }
 }
 
 /// An open block container.
@@ -798,13 +802,33 @@ impl crate::menu::SlotView for HostedSlotView<'_, '_> {
     ) -> bool {
         let initial = self.item();
         let previous = self.staged.replace(initial);
-        let accepted = edit(self);
+        let rules = self.rules;
+        let accepted = if let Some((maps, count)) = rules.map_handouts() {
+            let before = count.get();
+            let accepted = maps.with_staged(&mut |_| edit(self));
+            if !accepted {
+                count.set(before);
+            }
+            accepted
+        } else {
+            edit(self)
+        };
         let value = self.staged.take().expect("a staged slot");
         self.staged = previous;
         if accepted {
             self.set(value);
         }
         accepted
+    }
+    fn handout_maps(&self, _: bool) -> Option<&dyn crate::menu::Maps> {
+        self.rules.map_handouts().map(|(maps, _)| maps)
+    }
+    fn record_handout(&mut self, _: &ItemStack, amount: u32) {
+        let (_, count) = self
+            .rules
+            .map_handouts()
+            .expect("map service admitted the stack");
+        count.set(count.get() + amount);
     }
     fn items(&self) -> &crate::items::Items {
         self.rules.items()

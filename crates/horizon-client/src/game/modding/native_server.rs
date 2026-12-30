@@ -960,14 +960,36 @@ impl Game<'_> {
         if stack.count == 0 {
             return Some(stack);
         }
-        // `throw_from_eyes` discards a vetoed toss, as `item_toss` always has: keep a copy so
-        // the caller gets it back.
-        let copy = stack.clone();
         let mut dropped = false;
-        let ran = self.native_as_player_handle(player, |game| {
-            dropped = game.drop_stack_from_eyes(stack, thrown_by_player).is_some();
+        self.native_as_player_handle(player, |game| {
+            let Some(eye) = game.drop_origin(&stack) else {
+                return;
+            };
+            let (at, v) = game.throw_path(eye, false);
+            let thrower = thrown_by_player.then(|| game.acting_player_uuid());
+            // The caller still owns a refused stack, even if a listener requested
+            // restitution. Neither cancellation point may see a reusable derived id.
+            let Ok(id) = game.admit_item_toss(stack.clone(), at, v, thrower) else {
+                return;
+            };
+            game.join_item_entity(id, at);
+            let Some(item) = game.dropped_item_mut(id) else {
+                return;
+            };
+            dropped = true;
+            if item
+                .stack
+                .data()
+                .is_some_and(|d| d.map_post_processing.is_some())
+            {
+                let mut delivered = item.stack.clone();
+                let maps = game.prepare_map_handout(&mut delivered);
+                let count = delivered.count;
+                game.dropped_item_mut(id).unwrap().stack = delivered;
+                game.accept_map_handout(player.uuid(), maps, count);
+            }
         });
-        (!(ran && dropped)).then_some(copy)
+        (!dropped).then_some(stack)
     }
 
     /// `Player.isSpectator`; Paper `HumanEntity#getGameMode`.

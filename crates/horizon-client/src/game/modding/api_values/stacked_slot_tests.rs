@@ -35,6 +35,12 @@ impl SlotView for Slot<'_> {
         self.takes = staged.takes;
         true
     }
+    fn handout_maps(&self, _: bool) -> Option<&dyn crate::menu::Maps> {
+        None
+    }
+    fn record_handout(&mut self, _: &EngineStack, _: u32) {
+        unreachable!("no level to process a map")
+    }
     fn items(&self) -> &Items {
         self.items
     }

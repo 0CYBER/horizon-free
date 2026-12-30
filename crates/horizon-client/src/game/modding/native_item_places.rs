@@ -200,6 +200,31 @@ impl Game<'_> {
         }
         self.unscoped_game_stack(place)
     }
+    /// Make the item's actual components available for fitting without publishing a map yet.
+    pub(super) fn prepare_map_handout(
+        &self,
+        stack: &mut ItemStack,
+    ) -> Vec<super::cartography::MadeMap> {
+        let maps = self.level_maps();
+        horizon_client::menu::Menu::map_crafted(Some(&maps), stack);
+        maps.finish()
+    }
+
+    /// A slot assignment can be a no-op, a count edit, or a new hand-out.
+    pub(super) fn prepare_slot_handout(
+        &self,
+        held: Option<&ItemStack>,
+        value: &mut Option<ItemStack>,
+    ) -> (Vec<super::cartography::MadeMap>, u32) {
+        if let Some(item) = value
+            && item.data().is_some_and(|d| d.map_post_processing.is_some())
+            && !held.is_some_and(|old| old.same_item_same_components(item))
+        {
+            return (self.prepare_map_handout(item), item.count);
+        }
+        (Vec::new(), 0)
+    }
+
     /// `ItemAccess.insert` at a player's place, an item entity's or an entity's slot: up to
     /// `stack.count` of `stack`, into the place where it's empty or holds the same item and
     /// components, up to the item's stack size. The rest goes where vanilla puts an item split
@@ -241,15 +266,37 @@ impl Game<'_> {
             };
             let put = room.min(rest.count);
             if put > 0 {
-                *slot = Some(ItemStack {
-                    count: held + put,
-                    ..rest.clone()
-                });
+                if let Some(existing) = slot.as_mut().filter(|s| s.count > 0) {
+                    existing.count += put;
+                } else {
+                    *slot = Some(ItemStack {
+                        count: put,
+                        ..rest.clone()
+                    });
+                }
                 rest.count -= put;
             }
         };
         let mut rest = stack.clone();
         if let ItemPlace::MenuSlot { menu, slot } = place {
+            if &*stack.item == "minecraft:filled_map"
+                && stack
+                    .data()
+                    .is_some_and(|data| data.map_post_processing.is_some())
+            {
+                use super::api_values::TryIntoApi;
+                let maps = self.prepare_map_handout(&mut rest);
+                if maps.is_empty() {
+                    // With no source the original directive still belongs to the caller.
+                    return 0;
+                }
+                let Ok(processed) = rest.try_into_api() else {
+                    return 0;
+                };
+                let moved = place.insert(self, tx, &mod_api::ItemResource::of(&processed), amount);
+                self.accept_map_handout(menu.fields().player.uuid(), maps, moved);
+                return moved;
+            }
             // The slot alone: what doesn't fit stays out.
             if self.native_menu_storage(*menu, *slot).is_none() {
                 return 0;
@@ -329,21 +376,41 @@ impl Game<'_> {
             }
             went = stack.count;
             g.journal_player(player);
+            let maps = g.prepare_map_handout(&mut rest);
             if g.creative && matches!(place, ItemPlace::PlayerHand { .. }) {
                 let have = g.inventory.iter().flatten();
-                if !have.clone().any(|h| h.same_item_same_components(&stack)) {
-                    g.add_stack_to_inventory(ItemStack { count: 1, ..stack });
+                if !have.clone().any(|h| h.same_item_same_components(&rest)) {
+                    let one = ItemStack { count: 1, ..rest };
+                    if maps.is_empty() {
+                        g.add_stack_to_inventory(one);
+                    } else if g
+                        .add_stack_to_inventory_with_instabuild(one, false)
+                        .is_some()
+                    {
+                        went = 0;
+                    } else {
+                        g.accept_map_handout(player, maps, 1);
+                    }
                 }
                 return;
             }
             let mut written = g.player_place(place).cloned().flatten();
             fill(&mut written, &mut rest);
             g.write_player_place(place, written);
-            if let Some(rest) = (rest.count > 0)
-                .then(|| g.add_stack_to_inventory(rest))
-                .flatten()
+            // A full cursor is not a refusal: inventory and then a player drop are the
+            // remaining destinations of this same hand-out, sharing its id and credit.
+            if maps.is_empty() {
+                if rest.count > 0
+                    && let Some(rest) = g.add_stack_to_inventory(rest)
+                {
+                    g.drop_after_commit(player, rest);
+                }
+            } else if rest.count > 0
+                && let Some(rest) = g.add_stack_to_inventory_with_instabuild(rest, false)
             {
-                g.drop_after_commit(player, rest);
+                went = g.spill_map_handout(player, maps, stack.count, rest, None);
+            } else {
+                g.accept_map_handout(player, maps, stack.count);
             }
         });
         went
@@ -570,6 +637,10 @@ impl Game<'_> {
 }
 
 include!("native_item_places/tick_item_read.rs");
+
+#[cfg(test)]
+#[path = "native_item_places/map_handout_tests.rs"]
+mod map_handout_tests;
 
 #[cfg(test)]
 pub(super) mod tests {

@@ -126,6 +126,12 @@ Item-model callbacks receive the owned stack and a separate `bundle_selected` nu
 means none). Runtime selection is not a persistent component. Drawing receives the API-owned
 `ItemDisplayContext`, not the renderer's enum.
 
+A filled map's scale or lock instruction survives a hook's stack snapshot, even
+though it isn't a saved component. Return it on the result; the server [finishes
+the accepted map](../../concepts/capabilities/menu-slots.md#handing-out-a-crafted-map)
+and counts the craft. Reading the cursor or moving the finished map does not
+create another copy.
+
 ## The NBT escape
 
 `ItemStack::from_nbt(host, compound)` and `to_nbt(host)` are the NBT escape. They live on the

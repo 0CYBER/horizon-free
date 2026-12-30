@@ -231,26 +231,7 @@ impl Game<'_> {
         menu.set_container_limits(limits);
         menu.set_block_pos(pos.map(|(x, y, z)| [x, y, z]));
         self.with_own_items(gi, |host| load_player(menu, &host.hub.guests[gi]))?;
-        // Crafting and cartography read and derive this level's saved maps.
-        let maps = matches!(
-            menu.kind(),
-            Kind::Cartography | Kind::Crafting | Kind::Inventory
-        )
-        .then(|| {
-            (0..menu.slot_count())
-                .filter_map(|s| menu.slot(s).cloned())
-                .chain((0..36).filter_map(|i| menu.player_item(i).cloned()))
-                .chain(menu.carried.clone())
-                .collect::<Vec<_>>()
-        })
-        .filter(|held| {
-            menu.kind() == Kind::Cartography
-                || held
-                    .iter()
-                    .filter_map(super::maps::map_id)
-                    .any(|id| self.map(id).is_some())
-        })
-        .map(|held| self.level_maps(&held));
+        let maps = self.level_maps();
         let host = self.lan.as_ref()?;
         // `ArmorSlot.mayPlace` asks the parts with the game as `Host`: the menu is the guest's own.
         let parts = self.menu_can_equip();
@@ -259,7 +240,7 @@ impl Game<'_> {
             player: Some(host.hub.guests[gi].uuid),
             player_entity_id: Some(host.hub.guests[gi].entity_id),
             loop_context: &self.loop_context,
-            maps: maps.as_ref().map(|m| m as &dyn horizon_client::menu::Maps),
+            maps: Some(&maps),
             limited_crafting: host.hub.limited_crafting,
             can_equip: Some(&parts),
             known_recipes: Some(&host.hub.guests[gi].recipe_book),
@@ -279,10 +260,8 @@ impl Game<'_> {
         };
         let result = op(menu, &env);
         drop(parts);
+        let made = maps.finish();
         self.guest_bundle_sounds(gi, std::mem::take(&mut menu.player_sounds));
-        if let Some(maps) = maps {
-            self.register_made_maps(maps);
-        }
         // A taken anvil result waits for AnvilCraftEvent.Pre: what the click
         // dropped waits with it (lan_station_op throws it or refuses the take).
         let dropped = if menu.anvil_craft.is_some() {
@@ -295,13 +274,14 @@ impl Game<'_> {
         let brewed_potion_takes = std::mem::take(&mut menu.brewed_potion_takes);
         let crafted = std::mem::take(&mut menu.crafted);
         let item_crafted = std::mem::take(&mut menu.item_crafted);
-        let crafted_counts = std::mem::take(&mut menu.crafted_counts);
+        let crafted_counts = menu.take_crafted_counts();
         menu.drops.clear();
         self.with_own_items(gi, |host| {
             host.hub
                 .guests
                 .update(gi, |guest| store_player(menu, guest));
         })?;
+        self.register_made_maps(made);
         let guest = &self.lan.as_ref()?.hub.guests[gi];
         let (conn, uuid, entity_id) = (guest.conn, guest.uuid, guest.entity_id);
         if !brewed.is_empty() || !brewed_potion_takes.is_empty() {
@@ -524,9 +504,8 @@ impl Game<'_> {
                 .map(|s| menu.slot(s).cloned())
                 .collect();
             let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
-            transformed = !menu.crafted_counts.is_empty()
-                || !menu.item_crafted.is_empty()
-                || !menu.crafted.is_empty();
+            transformed =
+                menu.took_result() || !menu.item_crafted.is_empty() || !menu.crafted.is_empty();
             (0..menu.slot_count())
                 .filter(|&s| menu.slot(s) != before[s].as_ref())
                 .collect::<Vec<_>>()
@@ -678,7 +657,7 @@ impl Game<'_> {
                 .collect();
             let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
             transformed = matches!(kind, Kind::Mod(_))
-                && (!menu.crafted_counts.is_empty()
+                && (menu.took_result()
                     || !menu.item_crafted.is_empty()
                     || !menu.crafted.is_empty());
             (0..menu.slot_count())
@@ -1477,9 +1456,8 @@ impl Game<'_> {
                     .map(|s| menu.slot(s).cloned())
                     .collect();
                 let _ = menu.click(env, i32::from(p.slot), i32::from(p.button), input(p.input));
-                transformed = !menu.crafted_counts.is_empty()
-                    || !menu.item_crafted.is_empty()
-                    || !menu.crafted.is_empty();
+                transformed =
+                    menu.took_result() || !menu.item_crafted.is_empty() || !menu.crafted.is_empty();
                 (0..menu.slot_count())
                     .filter(|&s| menu.slot(s) != before[s].as_ref())
                     .collect::<Vec<_>>()

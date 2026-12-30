@@ -29,7 +29,32 @@ impl Game<'_> {
         v: [f64; 3],
         thrower: Option<[i32; 4]>,
     ) -> Option<u32> {
-        let (id, _) = self.try_push_item_entity(thrown, at, Some(v), 40, None)?;
+        match self.admit_item_toss(thrown, at, v, thrower) {
+            Ok(id) => {
+                self.join_item_entity(id, at);
+                self.dropped_item_mut(id).map(|item| item.id)
+            }
+            Err(back) => {
+                if let Some(stack) = back {
+                    self.give_acting_stack_untossed(stack, at, v, thrower);
+                }
+                None
+            }
+        }
+    }
+
+    /// Ask before publishing the entity. The caller owns restitution: an ordinary toss
+    /// refunds the player, whereas a refused `PlayerRef::drop_stack` returns to the mod.
+    pub(in crate::game) fn admit_item_toss(
+        &mut self,
+        thrown: ItemStack,
+        at: [f64; 3],
+        v: [f64; 3],
+        thrower: Option<[i32; 4]>,
+    ) -> Result<u32, Option<ItemStack>> {
+        let (id, _) = self
+            .try_push_item_entity(thrown, at, Some(v), 40, None)
+            .ok_or(None)?;
         if let Some(item) = self.dropped_item_mut(id) {
             item.thrower = thrower;
         }
@@ -46,30 +71,16 @@ impl Game<'_> {
                 .return_on_cancel
                 .retain(|&held| held != id);
             if canceled {
-                // A canceled toss never enters the world; what was thrown is gone, unless the
-                // listener asked for it back (`item_entity_return_on_cancel`).
-                let back = asked_back
-                    .then(|| {
-                        self.dropped
-                            .iter()
-                            .find(|d| d.id == id)
-                            .map(|d| d.stack.clone())
-                    })
-                    .flatten();
-                if let Some(at) = self.dropped.iter().rposition(|d| d.id == id) {
-                    self.remove_dropped(at);
-                }
+                // It never joined, so don't announce a leave. Preserve the listener's
+                // edited stack, but never revive the canceled entity or its handle.
+                let back = self.dropped.iter().rposition(|d| d.id == id);
+                let back = back.map(|index| self.dropped.remove(index).stack);
                 self.forget_entity(id);
-                // What the listeners spawned waited behind the toss.
                 self.native_joins_flush(false, 0);
-                if let Some(stack) = back {
-                    self.give_acting_stack_untossed(stack, at, v, thrower);
-                }
-                return None;
+                return Err(back.filter(|_| asked_back));
             }
         }
-        self.join_item_entity(id, at);
-        self.dropped.iter().rev().any(|d| d.id == id).then_some(id)
+        self.dropped_item_mut(id).map(|item| item.id).ok_or(None)
     }
 }
 

@@ -10,8 +10,8 @@ use mod_api::{PlayerDataRefusal, PlayerRef};
 const MAX_SNBT_BYTES: usize = 2 * 1024 * 1024;
 
 impl Game<'_> {
-    /// `GiveCommand.giveItem` for one stack: `Inventory.add`, the rest thrown for the player
-    /// alone to pick up, in the player's turn.
+    /// Run `give_acting_stack` in a mod's player turn: `Inventory.add`, the rest thrown for the player
+    /// alone to pick up.
     pub(super) fn player_give_stack(
         &mut self,
         player: PlayerRef,

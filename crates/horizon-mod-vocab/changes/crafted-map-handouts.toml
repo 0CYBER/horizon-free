@@ -1,0 +1,3 @@
+ids = ["behaviour:crafted_map_handouts"]
+why = "A crafted filled map handed to a player now applies its scale or lock instruction once, to the accepted stack, and credits that player. A refused write or aborted transaction no longer consumes the instruction or an id. A result preview and an ordinary move of the finished map do not craft it again."
+migrate = "Pass the source map id and minecraft:map_post_processing on the result. Do not separately make a copy or award the crafted statistic. No signature or wire format changed."

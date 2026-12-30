@@ -547,7 +547,6 @@ impl Game<'_> {
         };
         let mut menu = self.screen_menu_model(kind);
         let anvil_open = kind == Kind::Anvil;
-        let merchant_open = kind == Kind::Merchant;
         // Menu slot -> game slot, for every menu slot.
         let mut plain_map = None;
         let game_of: Vec<Option<usize>> = match kind {
@@ -655,40 +654,14 @@ impl Game<'_> {
         if let Some((s, mob)) = session.as_mut() {
             self.merchant_sync_in(s, *mob);
         }
-        // Crafting and cartography read and derive the level's maps; a
-        // server's (the client menu's ContainerLevelAccess.NULL) doesn't.
-        let level_maps = (matches!(kind, Kind::Cartography | Kind::Crafting | Kind::Inventory)
-            && self.remote.is_none())
-        .then(|| {
-            before
-                .iter()
-                .flatten()
-                .chain(self.inventory.iter().flatten())
-                .chain(self.carried.iter())
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .filter(|held| {
-            kind == Kind::Cartography
-                || held
-                    .iter()
-                    .filter_map(maps::map_id)
-                    .any(|id| self.map(id).is_some())
-        })
-        .map(|held| self.level_maps(&held));
-        let next_map = if merchant_open { self.peek_map_id() } else { 0 };
-        let map_pool = if merchant_open {
-            self.map_id_pool()
-        } else {
-            None
-        };
+        // Mods can hand a result out of any menu. Only the authoritative click makes maps.
+        let level_maps = self.remote.is_none().then(|| self.level_maps());
         let tag = |t: &str| self.structure_tag(t);
         let maps = trading::GameMaps {
             terrain: self.end.locator(),
             structure_tag: &tag,
             made: Default::default(),
-            next_id: std::cell::Cell::new(next_map),
-            pool: map_pool,
+            reserve: &|| self.map_id_pool().reserve(),
         };
         let trade_env = horizon_client::merchant::TradeEnv {
             trades: &self.stations().trades,
@@ -789,8 +762,11 @@ impl Game<'_> {
         // makes maps itself.
         let predicting = self.remote.is_some();
         if !predicting {
+            if let Some(maps) = level_maps {
+                self.register_made_maps(maps.finish());
+            }
             self.register_exploration_maps(made);
-            for (item, count) in std::mem::take(&mut menu.crafted_counts) {
+            for (item, count) in menu.take_crafted_counts() {
                 self.award_stat("crafted", &item, count);
             }
         }
@@ -952,9 +928,6 @@ impl Game<'_> {
             }
         }
         self.apply_equipment();
-        if let Some(maps) = level_maps {
-            self.register_made_maps(maps);
-        }
         true
     }
     /// `CrafterBlockEntity.setSlotState`: the menu's slot states land on the

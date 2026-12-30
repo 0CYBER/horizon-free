@@ -92,19 +92,21 @@ impl Menu {
     pub(super) fn on_take(&mut self, env: &Env, s: usize, taken: &mut ItemStack) {
         self.touch();
         if self.state.slots[s].role == Role::ModResult {
-            if self.state.mod_result_hook
-                && env.loop_context.side() == LoopSide::Server
-                && taken.count > 0
-            {
-                // ModResult is take-only and doesn't produce a new recipe stack during
-                // this click. Report a slot once, even if a click removes it in steps.
+            if env.loop_context.side() != LoopSide::Server || taken.count == 0 {
+                return;
+            }
+            // Quick move already processed the destination copy. Other takes
+            // must finish it before menu_slot_take snapshots what was handed out.
+            Self::map_crafted(env.maps, taken);
+            self.crafted_by(taken, taken.count as i32);
+            if self.state.mod_result_hook {
+                // A listener can split one preview into distinct derived maps.
                 if let Some((_, total)) = self
                     .state
                     .mod_result_takes
                     .iter_mut()
-                    .find(|(slot, _)| *slot == s)
+                    .find(|(slot, total)| *slot == s && total.same_item_same_components(taken))
                 {
-                    debug_assert!(total.same_item_same_components(taken));
                     total.count += taken.count;
                 } else {
                     self.state.mod_result_takes.push((s, taken.clone()));

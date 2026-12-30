@@ -131,7 +131,7 @@ impl Game<'_> {
         }
         let grid: Vec<Option<ItemStack>> = crafter.items.to_vec();
         // Query active world recipes with this level's saved-map context.
-        let maps = self.level_maps(grid.iter().flatten());
+        let maps = self.level_maps();
         let found = self
             .recipes()
             .find_for(
@@ -184,8 +184,9 @@ impl Game<'_> {
         );
         // ItemStack.onCraftedBySystem invokes MapItem.onCraftedPostProcess
         // before dispensing, registering the derived map under its new id.
+        let maps = self.level_maps();
         Menu::map_crafted(Some(&maps), &mut result);
-        self.register_made_maps(maps);
+        self.register_made_maps(maps.finish());
         // The remainders come from the grid as it was before anything moved.
         let remainders = self
             .recipes()

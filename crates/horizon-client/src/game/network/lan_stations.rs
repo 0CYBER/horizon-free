@@ -1119,14 +1119,20 @@ impl Game<'_> {
                                         && g.menu.as_ref().is_some_and(|m| m.window == window)
                                 })
                     });
-                    if carried != original_carried
-                        && let Some(host) = game.lan.as_mut()
-                    {
+                    if carried == original_carried {
+                        return;
+                    }
+                    // Both the block writeback and the original menu generation have
+                    // been validated. A callback that closed its menu gets no map.
+                    let (maps, count) =
+                        game.prepare_slot_handout(original_carried.as_ref(), &mut carried);
+                    if let Some(host) = game.lan.as_mut() {
                         game.carried = carried;
                         let item = host.hub.stack(&game.carried);
                         host.hub
                             .send_to(conn, &C::SetCursorItem(play::SetCursorItem { item }));
                         host.hub.note_carried_sent(conn, &game.carried);
+                        game.accept_map_handout(uuid, maps, count);
                     }
                 });
             }

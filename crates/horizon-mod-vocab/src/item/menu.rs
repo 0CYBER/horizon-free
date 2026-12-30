@@ -143,8 +143,14 @@ pub trait SlotView {
     fn may_pickup(&self) -> bool;
     fn allow_modification(&self) -> bool;
     /// Replace the slot's stack directly (`Slot.set`), without running take side effects
-    /// such as crafting ingredient consumption or merchant trade accounting.
+    /// such as crafting ingredient consumption or merchant trade accounting. Handing
+    /// out a new filled map with `minecraft:map_post_processing` finishes the map
+    /// on the server. Crafting, cartography and declared mod results keep the
+    /// directive as a preview until taken. Setting a pending map on any other
+    /// output rejects the listener's slot and cursor edits together.
     fn set(&mut self, stack: Option<ItemStack>);
+    /// Insert up to `count` under this slot's rules. Only the part accepted can
+    /// finish a crafted map. The remainder keeps its original map and directive.
     fn safe_insert(&mut self, stack: Option<ItemStack>, count: u32) -> Option<ItemStack>;
     fn safe_take(&mut self, count: u32, max: u32) -> Option<ItemStack>;
 }
@@ -156,6 +162,10 @@ impl CarriedAccess<'_> {
     pub fn get(&self) -> Option<&ItemStack> {
         self.0.as_ref()
     }
+    /// Replace the carried stack. On an accepted click the server processes a new
+    /// filled map's `minecraft:map_post_processing` (`scale` or `lock`) and credits
+    /// its crafted count. Moving an already finished map does neither. A rejected
+    /// click commits neither the map nor the statistic.
     pub fn set(&mut self, stack: Option<ItemStack>) {
         *self.0 = stack;
     }
@@ -458,7 +468,9 @@ impl MenuSlotChange {
 pub struct MenuSlotWrite {
     /// The menu container slot index to write.
     pub slot: usize,
-    /// The stack to place in the slot, or `None` to clear it.
+    /// The stack to place in the slot, or `None` to clear it. A declared
+    /// result holds a pending filled map as a preview. `menu_slot_take`
+    /// reports the finished map, with distinct map IDs reported separately.
     pub stack: Option<ItemStack>,
 }
 

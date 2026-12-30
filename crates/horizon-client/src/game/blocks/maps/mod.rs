@@ -20,8 +20,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod ids;
 mod part_color;
 mod store;
+pub(super) use ids::{MapIds, Reservation};
 
 /// What a decoration is filed under in `MapItemSavedData.decorations` (a
 /// `LinkedHashMap<String, MapDecoration>`): a player's marker by their
@@ -810,11 +812,8 @@ pub(super) struct Maps {
     pub data: store::MapStore,
     /// The highest map id handed out (`maps/last_id.dat`), loaded on first use.
     last_id: Option<i32>,
-    /// The last id handed out, shared with the region games while the server lends them its players: one
-    /// counter for every thread, so two regions never give the same id.
-    pool: Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
-    /// The last id when this region game was lent: the maps it made have higher ids.
-    lent_base: i32,
+    /// Shared by all regions. A borrowed menu needs only `&Game` to reserve a number.
+    pool: std::sync::OnceLock<MapIds>,
     /// The atlas slots holding map textures.
     pub slots: super::atlas_slots::AtlasSlots<i32>,
     pub(in crate::game) missing: HashSet<i32>,
@@ -826,8 +825,7 @@ impl Default for Maps {
         Self {
             data: store::MapStore::default(),
             last_id: None,
-            pool: None,
-            lent_base: -1,
+            pool: Default::default(),
             slots: super::atlas_slots::AtlasSlots::new(MAP_SLOTS),
             missing: Default::default(),
             bad_color_warned: HashSet::new(),
@@ -1056,6 +1054,9 @@ impl Game<'_> {
     /// `f` of map `id`'s data: the loaded map, else its `.dat` read without keeping it, so a
     /// read needs no `&mut`. None for a map id nothing made.
     pub(super) fn with_map<R>(&self, id: i32, f: impl FnOnce(&MapData) -> R) -> Option<R> {
+        if let Some(map) = self.pending_map(id) {
+            return Some(f(map));
+        }
         map_read(
             self.maps.data.get(id).as_deref(),
             || {
@@ -1168,66 +1169,43 @@ impl Game<'_> {
         }
         map.dirty = false;
     }
-    fn loaded_last_id(&mut self) -> i32 {
-        *self.maps.last_id.get_or_insert_with(|| {
-            horizon_client::save::read_saved_dat(
-                &self.world_root.join("data/minecraft/maps/last_id.dat"),
-            )
-            .and_then(|t| match t.get("data")?.get("map")? {
-                Tag::Int(v) => Some(*v),
-                _ => None,
-            })
-            .unwrap_or(-1)
+    /// Read the saved high-water mark only on the first allocation or region lend.
+    pub(super) fn map_id_pool(&self) -> &MapIds {
+        self.maps.pool.get_or_init(|| {
+            let last = self.maps.last_id.unwrap_or_else(|| {
+                horizon_client::save::read_saved_dat(
+                    &self.world_root.join("data/minecraft/maps/last_id.dat"),
+                )
+                .and_then(|t| match t.get("data")?.get("map")? {
+                    Tag::Int(v) => Some(*v),
+                    _ => None,
+                })
+                .unwrap_or(-1)
+            });
+            MapIds::new(last)
         })
     }
     fn next_map_id(&mut self) -> i32 {
-        let last = self.loaded_last_id();
-        let id = match &self.maps.pool {
-            Some(pool) => pool.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
-            None => last + 1,
-        };
-        self.maps.last_id = Some(id);
+        let reservation = self.map_id_pool().reserve();
+        self.commit_map_id(reservation)
+    }
+    fn commit_map_id(&mut self, reservation: Reservation) -> i32 {
+        let id = reservation.commit();
+        self.maps.last_id = Some(self.maps.last_id.unwrap_or(-1).max(id));
+        self.maps.missing.remove(&id);
         id
     }
-    /// The id the next new map gets, without taking it.
-    pub(super) fn peek_map_id(&mut self) -> i32 {
-        let last = self.loaded_last_id();
-        match &self.maps.pool {
-            Some(pool) => pool.load(std::sync::atomic::Ordering::SeqCst) + 1,
-            None => last + 1,
-        }
-    }
-    /// The shared atomic map-id counter when regions are active, ensuring `last_id` is loaded first.
-    pub(super) fn map_id_pool(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicI32>> {
-        let _ = self.loaded_last_id();
-        self.maps.pool.clone()
-    }
-    /// Registers map `data` under an `id` that was already atomically reserved from `self.maps.pool`.
-    pub(super) fn register_reserved_map(&mut self, id: i32, data: MapData) {
+    pub(super) fn register_reserved_map(&mut self, reservation: Reservation, data: MapData) {
+        let id = self.commit_map_id(reservation);
         self.maps.data.insert(id, data);
-        self.maps.missing.remove(&id);
-        let last = self.maps.last_id.unwrap_or(-1).max(id);
-        self.maps.last_id = Some(last);
-        if let Some(pool) = &self.maps.pool {
-            pool.fetch_max(id, std::sync::atomic::Ordering::SeqCst);
-        }
     }
     /// Lends the map id counter to region game `w`: the server owns the ids, so a map a region's player makes
     /// (`use_empty_map`) gets an id no other region and no server step hands out. [`Game::take_maps_back`]
     /// brings the new maps home.
     pub(super) fn lend_maps(&mut self, w: &mut Game<'_>) {
-        let last = self.loaded_last_id();
-        let pool = self
-            .maps
-            .pool
-            .get_or_insert_with(|| std::sync::Arc::new(std::sync::atomic::AtomicI32::new(last)))
-            .clone();
-        let base = pool
-            .fetch_max(last, std::sync::atomic::Ordering::SeqCst)
-            .max(last);
-        w.maps.pool = Some(pool);
-        w.maps.last_id = Some(base);
-        w.maps.lent_base = base;
+        let pool = self.map_id_pool();
+        w.maps.last_id = Some(pool.last());
+        w.maps.pool = std::sync::OnceLock::from(pool.clone());
         // The maps' data is one table for every game of the server: a region reads and paints the server's maps
         // under each map's own lock, and a map one of its players makes is in the table at once.
         let table = self.maps.data.table();
@@ -1239,11 +1217,6 @@ impl Game<'_> {
         // The maps it made are in the shared table already ([`Game::lend_maps`]): only its own view of them goes.
         w.maps.data.forget_local();
         self.maps.missing.clear();
-        w.maps.lent_base = w
-            .maps
-            .pool
-            .as_ref()
-            .map_or(-1, |p| p.load(std::sync::atomic::Ordering::SeqCst));
         self.sync_map_ids();
     }
     /// The highest map id this game knows was handed out, without loading it from disk:
@@ -1254,24 +1227,24 @@ impl Game<'_> {
     }
     /// The saved last id follows the shared counter.
     pub(super) fn sync_map_ids(&mut self) {
-        if let Some(pool) = &self.maps.pool {
-            let shared = pool.load(std::sync::atomic::Ordering::SeqCst);
+        if let Some(pool) = self.maps.pool.get() {
+            let shared = pool.last();
             self.maps.last_id = Some(self.maps.last_id.unwrap_or(-1).max(shared));
         }
     }
-    /// Maps made by exploration map trades: (id, target, zoom, decoration).
-    pub(super) fn register_exploration_maps(&mut self, made: Vec<(i32, [i32; 3], u8, String)>) {
-        let dimension = self.dimension_id().to_owned();
-        for (id, at, zoom, _) in made {
+    /// Maps made by exploration map trades: (reservation, target, zoom).
+    pub(super) fn register_exploration_maps(&mut self, made: Vec<(Reservation, [i32; 3], u8)>) {
+        for (reservation, at, zoom) in made {
             // MapItem.applyNewSavedData: tracking, unlimited tracking.
-            let mut data = MapData::fresh(f64::from(at[0]), f64::from(at[2]), zoom, &dimension);
+            let mut data = MapData::fresh(
+                f64::from(at[0]),
+                f64::from(at[2]),
+                zoom,
+                self.dimension_id(),
+            );
             data.unlimited = true;
-            self.maps.data.insert(id, data);
-            let last = self.maps.last_id.unwrap_or(-1).max(id);
-            self.maps.last_id = Some(last);
-            if let Some(pool) = &self.maps.pool {
-                pool.fetch_max(id, std::sync::atomic::Ordering::SeqCst);
-            }
+            let id = reservation.id;
+            self.register_reserved_map(reservation, data);
             self.render_biome_preview(id);
         }
     }

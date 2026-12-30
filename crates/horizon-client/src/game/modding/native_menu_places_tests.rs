@@ -183,6 +183,7 @@ impl mod_api::Hooks for ProcessingMod {
         let stone = r.item_key("minecraft:stone");
         let iron = r.item_key("minecraft:iron_ingot");
         let diamond = r.item_key("minecraft:diamond");
+        let _ = r.item_key("minecraft:filled_map");
         r.menu_part(
             "minecraft:generic_9x3",
             SlotChangePart {
@@ -369,6 +370,15 @@ pub(super) fn rejecting_menu(game: &mut Game<'_>) -> i32 {
 fn menu_slot_changed_rolls_back_click_on_invalid_write() {
     with_processing_game(|game| {
         let window = rejecting_menu(game);
+        use super::{api_values::TryIntoApi, maps::MapData};
+        let source = game.new_map_id(MapData::fresh(0.0, 0.0, 0, "minecraft:overworld"));
+        let mut map = horizon_client::items::ItemStack::new("minecraft:filled_map", 1);
+        map.data_mut().map_id = Some(source);
+        map.data_mut().map_post_processing = Some(1);
+        let map = ItemResource::of(&map.try_into_api().unwrap());
+        let host: &mut dyn ServerHost = game;
+        let menu = host.menu(123, window).unwrap();
+        let player = menu.fields().player;
         // Shift-click 64 stone from inventory slot 9 (menu slot 27) into input slot 0:
         // listener's bad write must roll back the entire click.
         assert!(game.place_menu_click(123, window, 27, 0, 1));
@@ -391,12 +401,25 @@ fn menu_slot_changed_rolls_back_click_on_invalid_write() {
         let resource = ItemResource::of(&mod_api::ItemStack::of(stone));
         let _: Result<(), ()> = host.transaction(|host, tx| {
             assert_eq!(held_slot(0).insert(host, tx, &resource, 1), 1);
+            assert_eq!(menu.cursor().insert(host, tx, &map, 1), 1);
+            assert_ne!(menu.cursor().resource(host).as_ref(), Some(&map));
             Ok(())
         });
         assert_eq!(
             held_slot(0).amount(host),
             0,
             "bad output undoes backing write"
+        );
+        assert!(menu.cursor().stack(host).is_none());
+        assert_eq!(
+            game.player_stat(player, mod_api::StatType::Crafted, "minecraft:filled_map"),
+            Some(0)
+        );
+        assert_eq!(game.known_last_map_id(), source);
+        assert!(game.with_map(source + 1, |_| ()).is_none());
+        assert_eq!(
+            game.new_map_id(MapData::fresh(0.0, 0.0, 2, "minecraft:overworld")),
+            source + 1
         );
     });
 }

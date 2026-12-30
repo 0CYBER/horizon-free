@@ -156,7 +156,7 @@ PlayerEnderChestContainer.stillValid	inline	crates/horizon-client/src/game/world
 PlayerEnderChestContainer.stopOpen	port	crates/horizon-client/src/game/world/storage.rs::Game::close_ender_chest
 PlayerEnderChestContainer.storeAsSlots	skip:java		saves the ender chest as slots; Horizon writes ender_items
 RecipeCraftingHolder.setRecipeUsed	port	crates/horizon-client-render/src/containers.rs::recipe_used_key	the recipe a block last crafted is kept under that key and saved (save.rs, furnace.rs)
-RemoteSlot.Synchronized.matches	skip:java		compares a slot with its last synced copy; Horizon sends the slot when it changes
+RemoteSlot.Synchronized.matches	port	crates/horizon-client/src/lan/containers.rs::Hub::claim_matches	checks the client's predicted slot or cursor against the server stack
 ResultContainer.isEmpty	port	crates/horizon-client/src/menu.rs::Menu::has_item	the result slot is empty when it has no item
 ShulkerBoxMenu.quickMoveStack	port	crates/horizon-client/src/game/world/storage.rs::Game::container_quick_move
 TransientCraftingContainer.fillStackedContents	port	crates/horizon-client/src/menu/place.rs::Menu::stacked_contents

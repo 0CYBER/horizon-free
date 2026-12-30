@@ -323,15 +323,13 @@ impl Game<'_> {
         });
         let mut session = gm.merchant.session.clone();
         self.merchant_sync_in(&mut session, gm.merchant.mob);
-        let next_map = self.peek_map_id();
-        let map_pool = self.map_id_pool();
+        let level_maps = self.level_maps();
         let tag = |t: &str| self.structure_tag(t);
         let maps = super::trading::GameMaps {
             terrain: self.end.locator(),
             structure_tag: &tag,
             made: Default::default(),
-            next_id: std::cell::Cell::new(next_map),
-            pool: map_pool,
+            reserve: &|| self.map_id_pool().reserve(),
         };
         let trade_env = merchant::TradeEnv {
             trades: &self.stations().trades,
@@ -357,7 +355,7 @@ impl Game<'_> {
             enchantments: &self.stations().enchantments,
             names: &self.pack.names,
             trade: Some(&trade_env),
-            maps: None,
+            maps: Some(&level_maps),
             limited_crafting: host.hub.limited_crafting,
             can_equip: None,
             known_recipes: Some(&g.recipe_book),
@@ -370,10 +368,11 @@ impl Game<'_> {
         menu.merchant = Some(session);
         op(&mut menu, &env);
         let made = maps.made.take();
+        self.register_made_maps(level_maps.finish());
         self.guest_bundle_sounds(gi, std::mem::take(&mut menu.player_sounds));
         let mut session = menu.merchant.take().expect("attached");
         let dropped = std::mem::take(&mut menu.dropped);
-        let crafted_counts = std::mem::take(&mut menu.crafted_counts);
+        let crafted_counts = menu.take_crafted_counts();
         gm.slots = [
             menu.slot(0).cloned(),
             menu.slot(1).cloned(),
@@ -567,7 +566,7 @@ impl Game<'_> {
         let mut transformed = false;
         let handled = self.lan_merchant_op(conn, Some(p.container), false, |menu, env| {
             let _ = menu.click(env, slot, button, input);
-            transformed = !menu.crafted_counts.is_empty();
+            transformed = menu.took_result();
         });
         if handled && let Some(mut observation) = observation {
             observation.closed = !transformed;
