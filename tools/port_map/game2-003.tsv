@@ -133,7 +133,7 @@ Hoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin.rs::hoglin_repell
 Hoglin.ageBoundaryReached	port	crates/horizon-client/src/mobs/finalize.rs::age_boundary_reached	baby or adult attack damage; the xp of 3 or 5 is in drops.rs::xp_reward
 Hoglin.checkHoglinSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	not spawned on a nether wart block
 Hoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	20 percent start as babies
-Hoglin.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_mob	takes #hoglin_food as an Animal, then stays
+Hoglin.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	takes #hoglin_food as an Animal, then stays
 Hoglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	zombification turns it into a zoglin with nausea
 Hoglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	gap: minor: CannotBeHunted is not written
 Hoglin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	IsImmuneToZombification, TimeInOverworld and CannotBeHunted (false when absent; the former CannotBeHunted gap is closed)

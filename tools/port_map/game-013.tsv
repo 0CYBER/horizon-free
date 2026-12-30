@@ -125,7 +125,7 @@ Sheep.aiStep	inline	crates/horizon-client/src/mobs/ai.rs::species_ai_step	the ea
 Sheep.handleEntityEvent	port	crates/horizon-client/src/mobs/sync.rs::entity_event	ticked in #3512; `Sheep.handleEntityEvent` is cited at crates/horizon-client/src/mobs/sync.rs:132 (in a comment, so `where` names the enclosing fn)
 Sheep.getHeadEatPositionScale	inline	crates/horizon-client/src/mobs/anim.rs::setup	Anim::Sheep arm: head drops by 9 times the scale (halved for a lamb)
 Sheep.getHeadEatAngleScale	inline	crates/horizon-client/src/mobs/anim.rs::setup	Anim::Sheep arm: head tilt of pi/5 with the nibbling wobble
-Sheep.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_mob	shears drop the shearing loot and set sheared; a dye recolours an unsheared sheep
+Sheep.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	shears drop the shearing loot and set sheared; a dye recolours an unsheared sheep
 Sheep.setColor	skip:other		stores the 4-bit wool colour in extra.color
 Sheep.get	port	crates/horizon-client/src/mobs/entity_components.rs::reported	sheep/color, for entity predicates
 Sheep.applyImplicitComponent	inline	crates/horizon-client/src/entity_nbt.rs::apply_item_components	the minecraft:sheep/color component, a dye id

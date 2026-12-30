@@ -36,7 +36,7 @@ Wolf.die	port	crates/horizon-client/src/mobs/tame.rs::die	`drops::die` asks it f
 Wolf.getHeadRollAngle	port	crates/horizon-client/src/mobs/tame.rs::anim	
 Wolf.applyTamingSideEffects	port	crates/horizon-client/src/mobs/tame.rs::set_tame	
 Wolf.hurtArmor	port	crates/horizon-client/src/mobs/wolf.rs::wears_body	when: a hit the armour did not take (doHurtEquipment on the body slot); game/mobs/creatures/mod.rs::Game::hurt_mob_armor takes max(1, damage / 4) off it, Unbreaking and the fire-resistant spare applied
-Wolf.tryToTame	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_mob	one in three tames; particles 7 or 6, sit, stop nav, clear target
+Wolf.tryToTame	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	one in three tames; particles 7 or 6, sit, stop nav, clear target
 Wolf.handleEntityEvent	inline	crates/horizon-client/src/mobs/tame.rs::ai_step	entity events 8 and 56 folded into the shake state in ai_step
 Wolf.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	(0, 0.6 times the eye height as a float product, 0.4 times the width)
 Wolf.checkWolfSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Wolf arm: wolves_spawnable_on and bright

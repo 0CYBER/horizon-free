@@ -194,7 +194,7 @@ CreativeModeTabs.registerColoredItems	skip:data		creative contents come from the
 CreativeModeTabs.tryRebuildTabContents	port	crates/horizon-client/src/creative.rs::Creative::items	contents rebuilt on demand
 DebugStickItem	home	crates/horizon-client/src/game/blocks/debug_stick.rs
 DoubleHighBlockItem.placeBlock	port	crates/horizon-world/src/level/place.rs::Sim::place	the block above is cleared to air (or water when it was water) before the placed half, as `BlockItem.place` does for a double-high item
-DyeItem.interactLivingEntity	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_mob	a dye recolours an unsheared sheep's wool and a tamed wolf's or cat's collar, consumed with `item.dye.use`
+DyeItem.interactLivingEntity	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_with_target_mob	a dye recolours an unsheared sheep's wool and a tamed wolf's or cat's collar, consumed with `item.dye.use`
 DyeItem.tryApplyToSign	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::use_sign_applicator	dye colours the sign text
 EggItem.asProjectile	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	egg kinds in throw_item
 EggItem.use	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	egg throw
