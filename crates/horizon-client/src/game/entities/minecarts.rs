@@ -2571,9 +2571,9 @@ impl Game<'_> {
         light: u32,
         diffuse: bool,
         out: &mut Vec<Vertex>,
-    ) {
+    ) -> bool {
         let tint = |index: i32| self.default_block_tint(state, index);
-        self.tinted_block_model_vertices(state, seed, m, |_| light, diffuse, tint, out);
+        self.tinted_block_model_vertices(state, seed, m, |_| light, diffuse, tint, out)
     }
     /// `block_model_vertices` with each face multiplied by `tint` of its
     /// tint index (RGB, `None` for untinted faces) and lit by `light` of
@@ -2587,15 +2587,16 @@ impl Game<'_> {
         diffuse: bool,
         tint: impl Fn(i32) -> Option<u32>,
         out: &mut Vec<Vertex>,
-    ) {
+    ) -> bool {
         let Ok(models) = self.pack.render.model_catalog.collect_seeded(state, seed) else {
-            return;
+            return false;
         };
         let models = models.into_iter().map(|(_, model)| model);
-        self.baked_model_vertices(models, m, light, diffuse, tint, out);
+        self.baked_model_vertices(models, m, light, diffuse, tint, out)
     }
     /// `tinted_block_model_vertices` for baked models given as they are (a
-    /// state's, or a standalone model).
+    /// state's, or a standalone model). Returns whether a face of theirs is translucent
+    /// (`BlockStateModel.hasMaterialFlag`), which vanilla draws the whole model by.
     pub(super) fn baked_model_vertices<'m>(
         &self,
         models: impl IntoIterator<Item = &'m horizon_client::models::catalog::BakedModel>,
@@ -2604,9 +2605,11 @@ impl Game<'_> {
         diffuse: bool,
         tint: impl Fn(i32) -> Option<u32>,
         out: &mut Vec<Vertex>,
-    ) {
+    ) -> bool {
+        let (light, translucent) = (&light, &std::cell::Cell::new(false));
         let faces = models.into_iter().flat_map(|model| {
-            model.faces.iter().filter_map(|face| {
+            model.faces.iter().filter_map(move |face| {
+                translucent.set(translucent.get() | face.translucent);
                 let sprite = self
                     .pack
                     .layer_names
@@ -2619,6 +2622,7 @@ impl Game<'_> {
             })
         });
         emit_model_faces(faces, m, diffuse, tint, out);
+        translucent.get()
     }
 
     /// The block the cart shows: `None` for air (`AbstractMinecartRenderer`

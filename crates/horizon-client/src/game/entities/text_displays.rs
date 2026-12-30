@@ -423,7 +423,13 @@ impl Game<'_> {
                 let start = out.len();
                 if let Some(state) = display.block {
                     // BlockModelResolver.update: model seed 42.
-                    self.block_model_vertices(state, 42, matrix, light, true, out);
+                    if self.block_model_vertices(state, 42, matrix, light, true, out) {
+                        // `BlockModelRenderState.setupModel`: a model with a translucent face is
+                        // drawn whole from the translucent item sheet, after every opaque entity.
+                        for vertex in &mut out[start..] {
+                            vertex.layer |= horizon_client::gfx::TRANSLUCENT_ITEM_OVERLAY;
+                        }
+                    }
                     // CompositeBlockModel.update: the special model of a chest,
                     // head, banner and the like comes on top of the block model.
                     if self
@@ -1075,6 +1081,30 @@ mod tests {
                 (posed.z + 4.0).abs() < 0.25 && posed.x.abs() < 0.5,
                 "display should sit 4 blocks along -Z for posed yaw 180, got {posed:?}"
             );
+        });
+    }
+
+    /// `BlockModelRenderState.setupModel`: a stained glass display is drawn with the translucent
+    /// items, after the opaque display behind it, whichever was added first.
+    #[test]
+    #[ignore = "daily"]
+    fn a_glass_block_display_does_not_hide_the_one_behind_it() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            for (id, name) in [
+                (1, "minecraft:blue_stained_glass"),
+                (2, "minecraft:gold_block"),
+            ] {
+                let state = game.pack.assets.registry.default_state(name).unwrap();
+                let mut d = RemoteTextDisplay::new(Shows::Block, [0.0, 64.0, -2.0], 0.0);
+                d.block = Some(state);
+                d.tick();
+                game.text_displays.insert(id, d);
+            }
+            let mut out = Vec::new();
+            game.block_item_display_geometry(glam::DVec3::new(0.0, 64.0, 0.0), 1.0, &mut out);
+            let overlays: Vec<u32> = out.iter().step_by(4).map(|v| v.layer & 0xffff).collect();
+            let glass = horizon_client::gfx::TRANSLUCENT_ITEM_OVERLAY;
+            assert_eq!(overlays, [[glass; 6], [0; 6]].concat());
         });
     }
 

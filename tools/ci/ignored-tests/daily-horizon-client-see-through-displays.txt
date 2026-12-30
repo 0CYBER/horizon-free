@@ -1,0 +1,2 @@
+# See-through block displays boot a client Game with prepared resources.
+horizon-client game::text_displays::tests::a_glass_block_display_does_not_hide_the_one_behind_it lib daily resources

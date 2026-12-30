@@ -11,7 +11,7 @@ use super::rt::scene::GEOMETRIES;
 /// energy swirls (34, `RenderPipelines.ENERGY_SWIRL`), entity shadows (14,
 /// `RenderPipelines.ENTITY_SHADOW`), translucent-layer particles (15, drawn
 /// after translucent terrain: `SubmitNodeCollection.submitQuadParticleGroup`)
-/// and translucent item quads (32, drawn without depth writes).
+/// and translucent item quads (32, sorted far to near).
 ///
 /// With improved transparency on, quads tagged `OIT_ENTITY` are a tenth
 /// material at the end: the render types vanilla gives an `OitPipelineSet`
@@ -26,6 +26,7 @@ const MATERIALS: usize = 19;
 /// translucent particle layer's.
 pub(super) const ORDINARY: usize = 0;
 pub(super) const TRANSLUCENT_PARTICLES: usize = 7;
+const TRANSLUCENT_ITEMS: usize = 8;
 /// The materials a pack's `[entity]` stage draws, its runs' quads taking their kind
 /// (`tag_kinds`): ordinary entities, translucent-layer particles, translucent items and
 /// translucent models.
@@ -555,6 +556,8 @@ pub(super) struct EntityBatch {
     // Reusable scratch for sorting fluid and world-text quads by distance
     // without moving 176-byte quads or allocating inside `slice::sort_by`.
     sort_keys: Vec<(f32, u32)>,
+    /// Reusable scratch for [`Self::sort_translucent_items`].
+    unsorted: Vec<[Vertex; 4]>,
     pub(super) combined: Vec<Vertex>,
     /// Additive quads tagged `OIT_ENTITY` that the last `update` moved into the
     /// last material (improved transparency on): the dragon's eyes, which share
@@ -827,7 +830,40 @@ impl EntityBatch {
             .map(|(first, quads)| (first as u32, quads as u32));
         self.oit = oit;
         self.tag_kinds(&counts);
+        if !oit {
+            self.sort_translucent_items(&counts);
+        }
         counts.map(|count| count as u32)
+    }
+
+    /// Translucent items write depth, so the nearer of two glass blocks would hide the other:
+    /// `TranslucentFeatureRenderPhase` and `RenderTypes.itemTranslucent`'s `sortOnUpload` draw
+    /// them far to near. After `tag_kinds`, which reads the runs in the game's order: each
+    /// quad's tags move with it.
+    fn sort_translucent_items(&mut self, counts: &[usize]) {
+        let count = counts[TRANSLUCENT_ITEMS];
+        if count < 2 {
+            return;
+        }
+        let first = counts[..TRANSLUCENT_ITEMS].iter().sum::<usize>();
+        let quads = &mut self.combined.as_chunks_mut::<4>().0[first..first + count];
+        self.sort_keys.clear();
+        self.sort_keys
+            .extend((quads.iter().zip(0..)).map(|(quad, q)| (quad_distance_sq(quad), q)));
+        self.sort_keys
+            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        self.unsorted.clear();
+        self.unsorted.extend_from_slice(quads);
+        for (quad, &(_, q)) in quads.iter_mut().zip(&self.sort_keys) {
+            *quad = self.unsorted[q as usize];
+        }
+        // Empty without a native pack's entity stage.
+        if let Some(ids) = self.quad_ids.get_mut(first..first + count) {
+            let unsorted = ids.to_vec();
+            for (id, &(_, q)) in ids.iter_mut().zip(&self.sort_keys) {
+                *id = unsorted[q as usize];
+            }
+        }
     }
 
     /// Keep a common UV origin for each cutout held-item quad in the upload copy. The low
