@@ -22,7 +22,7 @@ START = SERVER / "panel-start.sh"
 AMP = SERVER / "amp"
 INIT_RS = (ROOT / "crates/horizon-server/src/init.rs").read_text(encoding="utf-8")
 CONFIG_RS = (ROOT / "crates/horizon-server-launch/src/config.rs").read_text(encoding="utf-8")
-DEDICATED_RS = (next(ROOT.glob('crates/horizon-client/src/game/*/dedicated/mod.rs'))).read_text(encoding="utf-8")
+DEDICATED_RS = (ROOT / "crates/horizon-client/src/game/interface/dedicated/startup.rs").read_text(encoding="utf-8")
 # The leave lines are logged by the shared leave path (native_hooks/player_leave.rs).
 LAN_RS = (ROOT / "crates/horizon-client/src/game/network/lan/mod.rs").read_text(encoding="utf-8") + (
     ROOT / "crates/horizon-client/src/game/native_hooks/player_leave.rs"
