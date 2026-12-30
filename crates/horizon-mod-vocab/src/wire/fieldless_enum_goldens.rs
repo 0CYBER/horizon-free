@@ -587,7 +587,7 @@ fn existing_fieldless_enum_layouts_match_baseline() {
     );
     assert_eq!(
         <crate::content::package_side::Side as Wire>::layout(&mut vec![]),
-        0xa58ce85f7e9e9c30,
+        0x69093d864aace173,
         "Side"
     );
     assert_eq!(

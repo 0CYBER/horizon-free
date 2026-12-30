@@ -423,7 +423,41 @@ mod resource_wire_tests {
                     .is_err()
             );
         }
-        assert!(Reader::new(&[3, 0, 0, 0]).take::<crate::Side>().is_err());
+        assert_eq!(
+            Reader::new(&[3, 0, 0, 0]).take::<crate::Side>().unwrap(),
+            crate::Side::BothOptional
+        );
+        assert!(Reader::new(&[4, 0, 0, 0]).take::<crate::Side>().is_err());
+        let info = |id: &str, side| {
+            crate::PackageInfo::new(
+                id.into(),
+                "1.0.0".into(),
+                crate::PackageKind::Code,
+                side,
+                vec![id.into()],
+                Vec::new(),
+            )
+        };
+        let packages = vec![
+            info("plain", crate::Side::Both),
+            info("optional", crate::Side::BothOptional),
+        ];
+        let mut old = Writer::for_revision(8);
+        old.put(&packages);
+        assert_eq!(old.take_left_out(), Some("Side::BothOptional"));
+        let decoded: Vec<crate::PackageInfo> = Reader::for_revision(old.bytes(), 8).take().unwrap();
+        assert_eq!(
+            decoded
+                .iter()
+                .map(crate::PackageInfo::id)
+                .collect::<Vec<_>>(),
+            ["plain"]
+        );
+        let mut now = Writer::new();
+        now.put(&packages);
+        assert_eq!(now.take_left_out(), None);
+        let decoded: Vec<crate::PackageInfo> = Reader::new(now.bytes()).take().unwrap();
+        assert_eq!(decoded.len(), 2);
         assert!(
             Reader::new(&[2, 0, 0, 0])
                 .take::<crate::PackageKind>()

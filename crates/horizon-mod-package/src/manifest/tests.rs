@@ -103,24 +103,28 @@ fn refuses_bad_ids_and_retired_manifests() {
     );
     let server = Manifest::parse(&format!("{EXAMPLE}side = \"server\"\n")).unwrap();
     assert_eq!(server.side, Side::Server);
-    let id = &server.id;
-    assert_eq!(
-        server.server_only_declaration(
-            [
-                ("block", "minecraft:stone"),
-                ("item", &format!("{id}:marker")[..])
-            ]
-            .into_iter()
-        ),
-        Some(format!(
-            "{id}: a side = \"server\" mod declares the item {id}:marker, which every client \
-             must have; declare side = \"both\""
-        ))
-    );
-    assert_eq!(
-        server.server_only_declaration([("block", "minecraft:stone")].into_iter()),
-        None
-    );
+    let both_optional = Manifest::parse(&format!("{EXAMPLE}side = \"both_optional\"\n")).unwrap();
+    assert_eq!(both_optional.side, Side::BothOptional);
+    for (manifest, side) in [(&server, "server"), (&both_optional, "both_optional")] {
+        let id = &manifest.id;
+        assert_eq!(
+            manifest.server_only_declaration(
+                [
+                    ("block", "minecraft:stone"),
+                    ("item", &format!("{id}:marker")[..])
+                ]
+                .into_iter()
+            ),
+            Some(format!(
+                "{id}: a side = \"{side}\" mod declares the item {id}:marker, which every client \
+                 must have; declare side = \"both\""
+            ))
+        );
+        assert_eq!(
+            manifest.server_only_declaration([("block", "minecraft:stone")].into_iter()),
+            None
+        );
+    }
 }
 
 #[test]

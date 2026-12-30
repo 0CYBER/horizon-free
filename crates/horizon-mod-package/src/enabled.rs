@@ -37,6 +37,8 @@ impl EnabledMods {
                 .and_modify(|old| {
                     if side == Side::Both || *old == Side::Both {
                         *old = Side::Both;
+                    } else if side == Side::BothOptional || *old == Side::BothOptional {
+                        *old = Side::BothOptional;
                     } else if side == Side::Server {
                         *old = Side::Server;
                     }
@@ -50,7 +52,7 @@ impl EnabledMods {
     pub fn client_ids(&self) -> impl Iterator<Item = &str> {
         self.0
             .iter()
-            .filter(|(_, side)| matches!(side, Side::Client | Side::Both))
+            .filter(|(_, side)| matches!(side, Side::Client | Side::Both | Side::BothOptional))
             .map(|(id, _)| id.as_str())
     }
 
@@ -58,7 +60,7 @@ impl EnabledMods {
     pub fn server_ids(&self) -> impl Iterator<Item = &str> {
         self.0
             .iter()
-            .filter(|(_, side)| matches!(side, Side::Both | Side::Server))
+            .filter(|(_, side)| matches!(side, Side::Both | Side::BothOptional | Side::Server))
             .map(|(id, _)| id.as_str())
     }
 
@@ -76,16 +78,17 @@ mod tests {
     fn server_data_excludes_client_only_packages_and_serialization_keeps_sides() {
         let inventory = EnabledMods::new([
             ("integration".into(), Side::Both),
+            ("optional".into(), Side::BothOptional),
             ("client_overlay".into(), Side::Client),
             ("server_only".into(), Side::Server),
         ]);
         assert_eq!(
             inventory.client_ids().collect::<Vec<_>>(),
-            ["client_overlay", "integration"]
+            ["client_overlay", "integration", "optional"]
         );
         assert_eq!(
             inventory.server_ids().collect::<Vec<_>>(),
-            ["integration", "server_only"]
+            ["integration", "optional", "server_only"]
         );
         let restored: EnabledMods =
             serde_json::from_slice(&serde_json::to_vec(&inventory).unwrap()).unwrap();

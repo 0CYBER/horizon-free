@@ -282,8 +282,8 @@ fn a_renamed_export_is_known_changed_or_missing_by_its_wire_name() {
     let table: Vec<_> = (mod_api::call_layouts().into_iter())
         .map(|(key, hash, export)| (key.to_owned(), hash, export))
         .collect();
-    let hashing = crate::calls::of_core(*mod_api::wire::LAYOUT).unwrap();
-    let (_, game) = hashing.revision_of(&table);
+    let (hashing, newest) = crate::calls::of_core(*mod_api::wire::LAYOUT).unwrap();
+    let (_, game) = hashing.revision_of(&table, newest);
     for (owner, rust, wire) in [
         ("BlockPart", "neighbor_changed", "neighbor_changed_v1"),
         ("BlockPart", "neighbor_changed_v2", "neighbor_changed"),
@@ -399,6 +399,59 @@ fn a_mod_of_a_previous_sdk_answers_calls_with_their_codecs() {
     });
 }
 
+/// A mod of an older core is spoken to in the newest revision its core had, so a package list
+/// with a `both_optional` side leaves that package out instead of encoding a case the mod's
+/// decoder does not know.
+#[test]
+fn an_older_mod_initializes_beside_a_both_optional_package() {
+    crate::test_stack::on_guest_stack(|| {
+        let core = horizon_mod_package::manifest::WASM_COMPATIBLE_CORES
+            .iter()
+            .find(|core| core.revision == 8)
+            .unwrap()
+            .compiled;
+        let name = import(("StructureRandom", "next_long"));
+        let key = crate::calls::key(name);
+        let table = mod_api::wire::layouts_of(8, || entry(key));
+        let bytes = member_of(
+            core,
+            &[name],
+            &[table],
+            "local.get 0 i32.const -256 i32.eq if (result i64) i64.const 0 else unreachable end",
+        );
+        let module = load(&[("test", &bytes)]).unwrap().remove(0);
+        assert_eq!(module.wire_revision(), 8);
+        let inventory = vec![
+            mod_api::PackageInfo::new(
+                "plain".into(),
+                "1.0.0".into(),
+                mod_api::PackageKind::Code,
+                mod_api::Side::Both,
+                vec!["plain".into()],
+                Vec::new(),
+            ),
+            mod_api::PackageInfo::new(
+                "optional".into(),
+                "1.0.0".into(),
+                mod_api::PackageKind::Code,
+                mod_api::Side::BothOptional,
+                vec!["optional".into()],
+                Vec::new(),
+            ),
+        ];
+        let init = module.call(
+            CallClass::Load,
+            Frame::default(),
+            mod_api::wire::INIT,
+            None,
+            |w| w.put(inventory.as_slice()),
+            |_| Ok(()),
+        );
+        assert_eq!(init, Some(()));
+        assert!(!module.is_stopped());
+    });
+}
+
 /// `COMPATIBLE_CORES` holds only while the transport is what those SDKs were built with, and the
 /// core hash covers all of it: its values, its payloads, the file roots and the codecs every call
 /// shares. When this fails, the transport changed: clear the list, then put the new value here.
@@ -406,7 +459,7 @@ fn a_mod_of_a_previous_sdk_answers_calls_with_their_codecs() {
 fn compatible_cores_end_with_the_transport() {
     use crate::calls::of_core;
     let core = *mod_api::wire::LAYOUT;
-    assert_eq!(core, 0x1ec9_ef69_2f04_e811, "{core:#x}");
+    assert_eq!(core, 0x447c_9430_a9ee_3e7d, "{core:#x}");
     assert!(of_core(core).is_some());
     assert!(of_core(core ^ 1).is_none());
 }
@@ -498,8 +551,8 @@ fn a_mod_built_before_a_type_grew_loads_and_is_spoken_to_as_then() {
         };
         let first = at(0);
         assert_ne!(first, at(mod_api::wire::REVISION));
-        let load = |call: (String, u64, bool)| {
-            load(&[("test", &member_of(theirs, &[name], &[call], "unreachable"))])
+        let load = |core, call: (String, u64, bool)| {
+            load(&[("test", &member_of(core, &[name], &[call], "unreachable"))])
         };
         let revision = |mods: Vec<WasmMod>| {
             (mods[0].running.group.lock().unwrap())
@@ -507,12 +560,12 @@ fn a_mod_built_before_a_type_grew_loads_and_is_spoken_to_as_then() {
                 .data()
                 .revision
         };
-        let old = load(first.clone()).unwrap();
+        let old = load(theirs, first.clone()).unwrap();
         assert_eq!(revision(old), 0);
-        let now = load(at(mod_api::wire::REVISION)).unwrap();
+        let now = load(*mod_api::wire::LAYOUT, entry(crate::calls::key(name))).unwrap();
         assert_eq!(revision(now), mod_api::wire::REVISION);
         let (key, hash, export) = first;
-        assert!(load((key, hash ^ 1, export)).is_err());
+        assert!(load(theirs, (key, hash ^ 1, export)).is_err());
     })
 }
 
@@ -801,7 +854,6 @@ fn an_older_mod_cannot_write_blocks_in_neighbor_changed() {
         let body = "i32.const 1024 i32.const 12 i32.const 2048 i32.const 8 call $call0 drop \
                     i32.const 1024 i32.const 13 i32.const 2048 i32.const 8 call $call1 drop \
                     i64.const 0";
-        let theirs = horizon_mod_package::manifest::WASM_COMPATIBLE_CORES[0].compiled;
         mod_api::__private::resolve_block_keys(["minecraft:stone"], |_| {
             let empty = std::collections::BTreeMap::new();
             horizon_mod_runtime::block_definitions::BlockDefinition::new(&[&empty], 0)
@@ -809,6 +861,10 @@ fn an_older_mod_cannot_write_blocks_in_neighbor_changed() {
         })
         .unwrap();
         let told = |revision| {
+            let core = match revision {
+                0..=2 => horizon_mod_package::manifest::WASM_COMPATIBLE_CORES[0].compiled,
+                _ => horizon_mod_package::manifest::WASM_COMPATIBLE_CORES[1].compiled,
+            };
             let table: Vec<_> = mod_api::wire::layouts_of(revision, || {
                 (mod_api::call_layouts_before_codecs().into_iter())
                     .filter(|(call, ..)| calls.contains(call))
@@ -816,7 +872,7 @@ fn an_older_mod_cannot_write_blocks_in_neighbor_changed() {
                     .collect()
             });
             assert_eq!(table.len(), calls.len());
-            let bytes = member_of(theirs, &imports, &table, body);
+            let bytes = member_of(core, &imports, &table, body);
             let module = load(&[("test", &bytes)]).unwrap().remove(0);
             let part = WasmHandler {
                 module: module.downgrade(),

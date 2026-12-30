@@ -31,10 +31,13 @@ pub const SCHEMA: u32 = 1;
 ///
 /// The older entries' core hash covered every hand-written codec, so a codec added for a new type
 /// changed it, and their mods' call hashes leave the codecs out
-/// (`mod_api::call_layouts_before_codecs`). The recent entry's core changed only because a shared
+/// (`mod_api::call_layouts_before_codecs`). The next entry's core changed only because a shared
 /// codec changed, while the bytes and per-call hashes stayed the same, so its mods hash each call
-/// with the codecs it reaches (`with_codecs`). Since then each call's hash covers the codecs it
-/// reaches and the core only what all share, so a later SDK needs no entry.
+/// with the codecs it reaches (`with_codecs`). The newest entry's core changed only because
+/// `Side` gained a case in revision 9: its layouts at revision 8 and earlier and its call hashes
+/// are unchanged, and none of its calls reaches `Side`, so its mods are spoken to in revision 8 or
+/// earlier. Since then each call's hash covers the codecs it reaches and the core only what all
+/// share, so a later SDK needs no entry.
 /// `compatible-codecs.txt` holds these mods' codecs as they are compiled; a test refuses a change
 /// to one. Drop every entry when the transport itself changes: `PROTOCOL`, a shared helper of
 /// `wire`, the NBT limits or a prepared hook's ABI.
@@ -46,6 +49,10 @@ pub struct CompatibleCore {
     /// Whether their mods hash each call with the hand-written codecs it reaches, as this
     /// build's do, rather than without them as the SDKs before codecs in call hashes did.
     pub with_codecs: bool,
+    /// The newest revision of the wire form its mods were built with: their call hashes are
+    /// matched only against revisions up to it, so a core payload they cannot know is never
+    /// encoded as the current revision.
+    pub revision: u32,
 }
 
 /// The published SDKs whose mods this build reads and writes as its own.
@@ -64,11 +71,13 @@ pub const COMPATIBLE_CORES: &[CompatibleCore] = &[
         ],
         compiled: 0xffd4_4b2f_4c3e_f9db,
         with_codecs: false,
+        revision: 2,
     },
     CompatibleCore {
         sdks: &["c666da0ce8ba97d5542e9d321d40f9df10455e29"],
         compiled: 0x9703_7840_f6fc_704f,
         with_codecs: false,
+        revision: 3,
     },
     CompatibleCore {
         sdks: &[
@@ -79,6 +88,19 @@ pub const COMPATIBLE_CORES: &[CompatibleCore] = &[
         ],
         compiled: 0xcf60_854d_a4c8_4b29,
         with_codecs: true,
+        revision: 5,
+    },
+    CompatibleCore {
+        sdks: &[
+            "050b30414bdb49c022cc73e0bcdee6af25f6ea6a",
+            "32847fd831fbc510add5a2596e3350a8df2d0790",
+            "0ee5716f88bfaa425dfff7755b64244b5e99f17d",
+            "a397caeaceaf33013856fcc42e439022effa5edb",
+            "fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6",
+        ],
+        compiled: 0x1ec9_ef69_2f04_e811,
+        with_codecs: true,
+        revision: 8,
     },
 ];
 

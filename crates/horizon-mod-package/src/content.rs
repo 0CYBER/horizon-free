@@ -1933,14 +1933,16 @@ impl Content {
         self.files.is_empty()
     }
 
-    /// The refusal of a `side = "server"` package whose files declare registry content
-    /// (`data/<owned namespace>/horizon/`), naming the mod and the first such file: every client
-    /// must have that content. Assets and data vanilla syncs itself (recipes, loot, tags) are
-    /// allowed. None for a package of any other side.
+    /// The refusal of a `side = "server"` or `side = "both_optional"` package whose files declare
+    /// registry content (`data/<owned namespace>/horizon/`), naming the mod and the first such
+    /// file: every client must have that content. Assets and data vanilla syncs itself (recipes,
+    /// loot, tags) are allowed. None for a package of any other side.
     pub fn server_only_refusal(&self, manifest: &Manifest) -> Option<String> {
-        if manifest.side != crate::manifest::Side::Server {
-            return None;
-        }
+        let label = match manifest.side {
+            crate::manifest::Side::Server => "server",
+            crate::manifest::Side::BothOptional => "both_optional",
+            _ => return None,
+        };
         let name = self.files.iter().find(|name| {
             let mut parts = name.splitn(3, '/');
             let (top, namespace, rest) = (parts.next(), parts.next(), parts.next());
@@ -1951,7 +1953,7 @@ impl Content {
                     .any(|owned| Some(owned) == namespace)
         })?;
         Some(format!(
-            "{}: a side = \"server\" mod carries {name}, which every client must have; \
+            "{}: a side = \"{label}\" mod carries {name}, which every client must have; \
              declare side = \"both\"",
             manifest.id
         ))
@@ -2002,10 +2004,13 @@ impl Content {
             else {
                 continue;
             };
-            // A server package's registry declaration refuses the whole package by name
-            // (`server_only_refusal`), so it is not parsed: a malformed one must not turn
+            // A server or both_optional package's registry declaration refuses the whole package
+            // by name (`server_only_refusal`), so it is not parsed: a malformed one must not turn
             // that refusal into a skipped content error.
-            if manifest.side == crate::manifest::Side::Server {
+            if matches!(
+                manifest.side,
+                crate::manifest::Side::Server | crate::manifest::Side::BothOptional
+            ) {
                 continue;
             }
             let parse = |kind: &str| -> Option<String> {
@@ -4462,35 +4467,37 @@ capabilities = ["registries"]
 
     #[test]
     fn a_server_mod_is_refused_for_registry_files_but_not_for_assets() {
-        let server = MANIFEST_TEXT.replace("side = \"both\"", "side = \"server\"");
-        let manifest = Manifest::parse(&server).unwrap();
         let recipe: &[u8] = br#"{"type": "minecraft:crafting_shapeless"}"#;
-        for (file, bytes) in [
-            ("data/ruby/horizon/item/gem.json", ITEM),
-            ("data/ruby/horizon/block/ruby_block.json", BLOCK),
-        ] {
-            let content = hmod("server-refused", &server, &[(file, bytes)]).unwrap();
+        for side in ["server", "both_optional"] {
+            let text = MANIFEST_TEXT.replace("side = \"both\"", &format!("side = \"{side}\""));
+            let manifest = Manifest::parse(&text).unwrap();
+            for (file, bytes) in [
+                ("data/ruby/horizon/item/gem.json", ITEM),
+                ("data/ruby/horizon/block/ruby_block.json", BLOCK),
+            ] {
+                let content = hmod("server-refused", &text, &[(file, bytes)]).unwrap();
+                assert_eq!(
+                    content.server_only_refusal(&manifest).unwrap(),
+                    format!(
+                        "ruby: a side = \"{side}\" mod carries {file}, which every client must have; declare side = \"both\""
+                    )
+                );
+            }
+            let content = hmod(
+                "server-loads",
+                &text,
+                &[
+                    ("assets/ruby/lang/en_us.json", &b"{}"[..]),
+                    ("data/ruby/recipe/gem.json", recipe),
+                ],
+            )
+            .unwrap();
+            assert_eq!(content.server_only_refusal(&manifest), None);
             assert_eq!(
-                content.server_only_refusal(&manifest).unwrap(),
-                format!(
-                    "ruby: a side = \"server\" mod carries {file}, which every client must have; declare side = \"both\""
-                )
+                content.files,
+                ["assets/ruby/lang/en_us.json", "data/ruby/recipe/gem.json"]
             );
         }
-        let content = hmod(
-            "server-loads",
-            &server,
-            &[
-                ("assets/ruby/lang/en_us.json", &b"{}"[..]),
-                ("data/ruby/recipe/gem.json", recipe),
-            ],
-        )
-        .unwrap();
-        assert_eq!(content.server_only_refusal(&manifest), None);
-        assert_eq!(
-            content.files,
-            ["assets/ruby/lang/en_us.json", "data/ruby/recipe/gem.json"]
-        );
     }
 
     #[test]

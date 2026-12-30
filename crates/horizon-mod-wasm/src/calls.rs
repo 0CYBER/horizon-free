@@ -98,10 +98,15 @@ impl Hashing {
 
     /// The revision of the wire form the mod that answered `table` was built with, and the game's
     /// calls as its SDK had them: the one that has the most of its calls, the newest among equals.
-    /// A call that differs even then is one the game changed.
-    pub(crate) fn revision_of(self, table: &[(String, u64, bool)]) -> (u32, &'static Calls) {
-        let mut best = (0, REVISION);
-        for revision in (0..=REVISION).rev() {
+    /// A call that differs even then is one the game changed. `newest` is the newest revision its
+    /// core was built with; a mod of an older core cannot speak a later one.
+    pub(crate) fn revision_of(
+        self,
+        table: &[(String, u64, bool)],
+        newest: u32,
+    ) -> (u32, &'static Calls) {
+        let mut best = (0, newest);
+        for revision in (0..=newest).rev() {
             let calls = self.calls(revision);
             let same = (table.iter())
                 .filter(|(key, hash, export)| calls.same(key, (*hash, *export)))
@@ -213,19 +218,22 @@ fn shim_name(owner: &str, method: &str) -> &'static str {
         .unwrap_or_else(|| panic!("{owner}::{method} is no import"))
 }
 
-/// How a mod answering core `layout` hashes its calls, or `None` when it reads and
-/// writes other bytes than this build: neither its own core nor a published one's whose transport
-/// is the same.
-pub(crate) fn of_core(layout: u64) -> Option<Hashing> {
+/// How a mod answering core `layout` hashes its calls and the newest revision of the wire form it
+/// can speak, or `None` when it reads and writes other bytes than this build: neither its own core
+/// nor a published one's whose transport is the same.
+pub(crate) fn of_core(layout: u64) -> Option<(Hashing, u32)> {
     use horizon_mod_package::manifest::WASM_COMPATIBLE_CORES as COMPATIBLE_CORES;
     if layout == *mod_api::wire::LAYOUT {
-        return Some(Hashing::WithCodecs);
+        return Some((Hashing::WithCodecs, REVISION));
     }
     (COMPATIBLE_CORES.iter())
         .find(|core| core.compiled == layout)
-        .map(|core| match core.with_codecs {
-            true => Hashing::WithCodecs,
-            false => Hashing::BeforeCodecs,
+        .map(|core| {
+            let hashing = match core.with_codecs {
+                true => Hashing::WithCodecs,
+                false => Hashing::BeforeCodecs,
+            };
+            (hashing, core.revision)
         })
 }
 

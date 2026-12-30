@@ -134,7 +134,8 @@ pub fn from_manifest(
         .iter()
         .filter_map(|(id, value)| {
             let details = value.details();
-            if running != Side::Both && details.side != Side::Both && details.side != running {
+            let both_sides = |side: Side| matches!(side, Side::Both | Side::BothOptional);
+            if !both_sides(running) && !both_sides(details.side) && details.side != running {
                 return None;
             }
             Some(Dependency {
@@ -296,15 +297,16 @@ pub fn rules(manifest: &crate::Manifest, running: Side) -> Vec<Rule> {
     ) -> impl Iterator<Item = Rule> + 'a {
         table.iter().filter_map(move |(id, rule)| {
             let rule = rule.details();
-            (running == Side::Both || rule.side == Side::Both || rule.side == running).then(|| {
-                Rule {
+            (matches!(running, Side::Both | Side::BothOptional)
+                || matches!(rule.side, Side::Both | Side::BothOptional)
+                || rule.side == running)
+                .then(|| Rule {
                     kind,
                     id: id.clone(),
                     requirement: rule.version,
                     reason: rule.reason,
                     url: rule.url,
-                }
-            })
+                })
         })
     }
     declared(RuleKind::Incompatible, &manifest.incompatible, running)

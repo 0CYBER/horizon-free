@@ -1442,7 +1442,7 @@ impl WasmMod {
                 .map_err(load)?
                 .call(&mut group.store, ())
                 .map_err(load)?;
-            let hashing = crate::calls::of_core(layout).ok_or(Refusal::Layout {
+            let (hashing, newest) = crate::calls::of_core(layout).ok_or(Refusal::Layout {
                 built: layout,
                 game: *mod_api::wire::LAYOUT,
             })?;
@@ -1455,7 +1455,7 @@ impl WasmMod {
             let mut table = calls_of(&mut group.store, group.memory, &input, &hook)
                 .map_err(|e| Refusal::Runtime(format!("{name}: its calls: {e:#}")))?;
             table.sort();
-            let (revision, game) = hashing.revision_of(&table);
+            let (revision, game) = hashing.revision_of(&table, newest);
             group.store.data_mut().revision = revision;
             let older = crate::calls::check(game, &table, &calls, &unlinked, uses)?;
             for call in &older.stale {

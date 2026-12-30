@@ -288,6 +288,25 @@ pub fn client_requirement(id: &str) -> Option<String> {
     Some(format!("sends the required payload {channel} to clients"))
 }
 
+/// The first required payload channel the installed code mod `id` declares in any direction,
+/// with what it does, as the end of a sentence about the mod. The engine refuses a
+/// `side = "both_optional"` mod that has one: without the other half its required traffic fails.
+pub fn required_payload(id: &str) -> Option<String> {
+    let installed = crate::parts::installed()?;
+    let (channel, direction) = installed.keys.payloads.as_ref()?.any_required(id)?;
+    Some(match direction {
+        crate::PayloadDirection::ToClient => {
+            format!("sends the required payload {channel} to clients")
+        }
+        crate::PayloadDirection::ToServer => {
+            format!("sends the required payload {channel} to servers")
+        }
+        crate::PayloadDirection::Bidirectional => {
+            format!("sends the required payload {channel} in both directions")
+        }
+    })
+}
+
 /// Which mod registered each entry of the last `register_commands` or `register_node_commands`
 /// dispatch, by index, and cleared. Not part of the mod surface.
 pub fn take_usage_owners() -> Vec<&'static str> {

@@ -1014,11 +1014,16 @@ pub(super) fn content_overlay(
         if let Some(e) = m.server_only_declaration(declared_ids.clone()) {
             return Err(e.into());
         }
-        if m.side == horizon_mod_package::manifest::Side::Server
+        let side_label = match m.side {
+            horizon_mod_package::manifest::Side::Server => Some("server"),
+            horizon_mod_package::manifest::Side::BothOptional => Some("both_optional"),
+            _ => None,
+        };
+        if let Some(label) = side_label
             && vanilla_shapes.iter().any(|(id, _)| *id == m.id)
         {
             return Err(format!(
-                "{}: a side = \"server\" mod declares vanilla block shapes, which every client                  must have; declare side = \"both\"",
+                "{}: a side = \"{label}\" mod declares vanilla block shapes, which every client                  must have; declare side = \"both\"",
                 m.id
             )
             .into());
@@ -1028,6 +1033,15 @@ pub(super) fn content_overlay(
         {
             return Err(format!(
                 "{}: a side = \"server\" mod {requirement}; declare side = \"both\"",
+                m.id
+            )
+            .into());
+        }
+        if m.side == horizon_mod_package::manifest::Side::BothOptional
+            && let Some(requirement) = mod_api::__private::required_payload(&m.id)
+        {
+            return Err(format!(
+                "{}: a side = \"both_optional\" mod {requirement}; make the payload optional",
                 m.id
             )
             .into());
@@ -3374,8 +3388,9 @@ mod tests {
         );
     }
 
-    /// A `side = "server"` content package goes through the real loader: a registry
-    /// declaration fails the load by name even when it would not parse, and assets load.
+    /// A `side = "server"` or `side = "both_optional"` content package goes through the real
+    /// loader: a registry declaration fails the load by name even when it would not parse, and
+    /// assets load.
     #[test]
     #[ignore = "daily"]
     fn a_server_package_is_refused_at_load_for_registry_files_and_loads_with_assets() {
@@ -3388,49 +3403,55 @@ mod tests {
             return;
         }
         let f = Fixture::new("server-package");
-        let package = f.0.join("srv");
-        let write = |file: &str, text: &str| {
-            let path = package.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
-        };
-        write(
-            "horizon-mod.toml",
-            "id='srv'\nname='srv'\nversion='1'\napi='0.2'\nside='server'\ncapabilities=['registries']\n",
-        );
-        write("data/srv/horizon/item/gem.json", "{ not json");
         // Applying a content package reads the prepared items and facts.
         let base = PathBuf::from(
             std::env::var_os("HORIZON_TEST_RESOURCES")
                 .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
         );
-        let mut sources = ModsState {
-            dev: vec![package.clone()],
-            ..Default::default()
-        };
         let enabled = Default::default();
-        sources.select(&f.0, &enabled);
-        let error = content_overlay(&base, &sources, &f.0.join("jars"))
-            .err()
-            .unwrap()
-            .to_string();
-        assert_eq!(
-            error,
-            "srv: a side = \"server\" mod carries data/srv/horizon/item/gem.json, which every \
-             client must have; declare side = \"both\""
-        );
-        std::fs::remove_dir_all(package.join("data")).unwrap();
-        write("assets/srv/lang/en_us.json", "{}");
-        sources.select(&f.0, &enabled);
-        let overlay = content_overlay(&base, &sources, &f.0.join("jars")).unwrap();
-        assert_eq!(
-            overlay
-                .mods
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            ["srv"]
-        );
+        for (id, side) in [("srv", "server"), ("opt", "both_optional")] {
+            let package = f.0.join(id);
+            let write = |file: &str, text: &str| {
+                let path = package.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            write(
+                "horizon-mod.toml",
+                &format!(
+                    "id='{id}'\nname='{id}'\nversion='1'\napi='0.2'\nside='{side}'\ncapabilities=['registries']\n"
+                ),
+            );
+            write(&format!("data/{id}/horizon/item/gem.json"), "{ not json");
+            let mut sources = ModsState {
+                dev: vec![package.clone()],
+                ..Default::default()
+            };
+            sources.select(&f.0, &enabled);
+            let error = content_overlay(&base, &sources, &f.0.join("jars"))
+                .err()
+                .unwrap()
+                .to_string();
+            assert_eq!(
+                error,
+                format!(
+                    "{id}: a side = \"{side}\" mod carries data/{id}/horizon/item/gem.json, \
+                     which every client must have; declare side = \"both\""
+                )
+            );
+            std::fs::remove_dir_all(package.join("data")).unwrap();
+            write(&format!("assets/{id}/lang/en_us.json"), "{}");
+            sources.select(&f.0, &enabled);
+            let overlay = content_overlay(&base, &sources, &f.0.join("jars")).unwrap();
+            assert_eq!(
+                overlay
+                    .mods
+                    .iter()
+                    .map(|m| m.id.as_str())
+                    .collect::<Vec<_>>(),
+                [id]
+            );
+        }
     }
 
     /// A content mod whose block names an unknown sound block or template is refused with
@@ -4067,9 +4088,53 @@ mod server_side_tests {
                 .play_to_client(PayloadId("quiet:hint".into()), None);
         }
     }
+    struct Accept;
+    impl IPayloadHandler for Accept {
+        fn handle(
+            &self,
+            _: PayloadBytes,
+            _: &mut dyn IPayloadContext,
+        ) -> Result<(), PayloadHandleError> {
+            Ok(())
+        }
+    }
+    struct Asks;
+    #[mod_api::__subscriptions]
+    impl Hooks for Asks {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let mut payloads = r.payload_handlers();
+            let mut required = payloads.registrar("1");
+            required.play_to_server(PayloadId("asks:up".into()), std::sync::Arc::new(Accept));
+            required
+                .optional()
+                .play_to_server(PayloadId("asks:hint".into()), std::sync::Arc::new(Accept));
+        }
+    }
+
+    #[test]
+    fn a_both_optional_mod_stays_out_of_the_join_list_in_every_direction() {
+        use horizon_protocol::mod_list::{self, compare, encode};
+        let optional = [super::announced_entry("jade", "0.1.4", Side::BothOptional)];
+        assert_eq!(optional[0].side, mod_list::Side::Client);
+        assert!(mod_list::decode(&encode(&optional)).unwrap().is_empty());
+        assert!(compare(&optional, &[]).is_empty());
+        assert!(compare(&[], &optional).is_empty());
+        assert!(
+            compare(
+                &optional,
+                &[super::announced_entry("jade", "0.2.0", Side::BothOptional)]
+            )
+            .is_empty()
+        );
+        let both = super::announced_entry("shared", "1", Side::Both);
+        assert_eq!(both.side, mod_list::Side::Both);
+        assert_eq!(mod_list::decode(&encode(&[both])).unwrap().len(), 1);
+    }
 
     /// What a joining client must have is named for its own mod only: a client hook, a part
     /// listening to one, the first required clientbound payload. An optional payload is not.
+    /// A mod that runs on both sides with no other half is also refused for any required
+    /// payload direction.
     #[test]
     fn what_a_client_must_have_is_named_for_its_mod_only() {
         let mods: Mods = vec![
@@ -4077,6 +4142,7 @@ mod server_side_tests {
             ModEntry::new("hides_logs", Box::new(HidesLogs)),
             ModEntry::new("pings", Box::new(Pings)),
             ModEntry::new("quiet", Box::new(Quiet)),
+            ModEntry::new("asks", Box::new(Asks)),
         ]
         .into();
         mod_platform::__private::part_tests::install_parts_fixture(&mods).unwrap();
@@ -4097,6 +4163,15 @@ mod server_side_tests {
                 "sends the required payload pings:ping to clients"
             );
             assert_eq!(mod_api::__private::client_requirement("quiet"), None);
+            assert_eq!(
+                mod_api::__private::required_payload("pings").unwrap(),
+                "sends the required payload pings:ping to clients"
+            );
+            assert_eq!(
+                mod_api::__private::required_payload("asks").unwrap(),
+                "sends the required payload asks:up to servers"
+            );
+            assert_eq!(mod_api::__private::required_payload("quiet"), None);
         });
     }
 }

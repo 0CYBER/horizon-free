@@ -416,6 +416,22 @@ fn visual_shape_enums_keep_existing_tags_and_add_visual_at_two() {
 }
 
 #[test]
+fn package_side_contract_keeps_existing_tags_and_adds_both_optional_at_three() {
+    use crate::content::package_side::Side;
+    for (side, bytes) in [
+        (Side::Client, [0, 0, 0, 0]),
+        (Side::Both, [1, 0, 0, 0]),
+        (Side::Server, [2, 0, 0, 0]),
+        (Side::BothOptional, [3, 0, 0, 0]),
+    ] {
+        let mut out = Writer::new();
+        out.put(&side);
+        assert_eq!(out.bytes(), bytes);
+        assert_eq!(Reader::decode::<Side>(&bytes).unwrap(), side);
+    }
+}
+
+#[test]
 fn boxed_ingredient_metadata_preserves_its_value_encoding() {
     let rule = Some(crate::item::crafting::IngredientRule::Components {
         patch: [("minecraft:damage".into(), Tag::Int(5))].into(),

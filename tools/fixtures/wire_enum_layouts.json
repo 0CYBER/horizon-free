@@ -715,8 +715,10 @@
     {
       "name": "Side",
       "path": "crate::content::package_side::Side",
-      "hash": "a58ce85f7e9e9c30",
-      "canonical_path": "crate::content::package_side::Side"
+      "hash": "69093d864aace173",
+      "canonical_path": "crate::content::package_side::Side",
+      "baseline_hash": "a58ce85f7e9e9c30",
+      "contract_change": "#31922 appends BothOptional at ordinal 3; Client 0, Both 1 and Server 2 remain unchanged. Hash independently mixed from the four literal variant names using the original FNV layout algorithm."
     },
     {
       "name": "SleepProblem",

@@ -154,7 +154,7 @@ characters; the others are plain text. The screen has no switch: a mod runs or n
 `horizon-mods.txt` say.
 
 Unknown keys are refused, so a typo is an error, not a silently ignored permission. The shared manifest
-uses exactly `api = "0.2"` and `capabilities = ["registries"]`, with `side = "client"` (the default), `"both"` or `"server"`.
+uses exactly `api = "0.2"` and `capabilities = ["registries"]`, with `side = "client"` (the default), `"both"`, `"server"` or `"both_optional"`.
 Code mods add `[native]` for exact build pins; their id and version come only
 from this manifest, not Cargo metadata ([Native mods](native-mods/02-the-package.md)). Both content and code mods support `[dependencies]`: use `base = "^1.2"` for a required dependency or
 `extra = { version = "^2", optional = true }` for an optional one. Missing required dependencies, incompatible installed versions and cycles refuse startup. Content layers load after their dependencies; an absent optional dependency is ignored. Both kinds may include a fixed-name `icon.png` at the top level, with no
@@ -290,7 +290,13 @@ server), but it is never compared at join, so players joining need not have it. 
 load when it carries what every joining client must know: registry declarations (`data/<id>/horizon/`, or blocks,
 items, block entity types, fluids and vanilla block shapes its code declares), a listener on a client-side hook, a part that listens to one,
 or a required payload the server sends to clients. Assets, lang and data vanilla syncs itself (recipes, loot, tags)
-are allowed. Where a hook runs is still the hook's own side: the manifest says what a client must have, not where a
+are allowed. `side = "both_optional"` runs on both installations, including the integrated server's data load, but
+neither half requires the other: its id and version are never compared at join, so a missing other half or another
+version still joins. Its optional payloads are still negotiated at join: if both halves declare the same channel
+with different payload versions, the join is refused, so keep the payload version unchanged or use a new channel id
+for an incompatible format. It is refused by name at load when it declares registry content, vanilla block shapes
+or a required payload in either direction, and `powder_snow_walkable` still requires `side = "both"`; client-side
+hooks and parts are allowed. Where a hook runs is still the hook's own side: the manifest says what a client must have, not where a
 hook runs. A vanilla or other
 non-Horizon client is refused when the server needs both-side mods, with their names and versions and an English
 fallback for clients without Horizon translations.

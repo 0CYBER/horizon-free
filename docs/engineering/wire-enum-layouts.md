@@ -129,3 +129,12 @@ Issue horizon-rust/horizon#22357 adds `BlockShapeKind::Visual` at ordinal 2 (`Ou
 checks their literal bytes. Both pins record their three-variant contracts,
 independently mixing the literal variant names with the original FNV layout
 algorithm; their captured hashes remain in `baseline_hash`.
+
+## Intentional package-side contract change
+
+Issue horizon-rust/horizon#31922 appends `Side::BothOptional` at ordinal 3; `Client` (0),
+`Both` (1) and `Server` (2) retain their ordinals. The variant is marked `#[wire(since = 9)]`,
+so mods built with earlier revisions keep the three-variant layout.
+`package_side_contract_keeps_existing_tags_and_adds_both_optional_at_three` checks the literal
+bytes. The pin records the four-variant contract, independently mixing the literal variant
+names with the original FNV layout algorithm; the captured hash remains in `baseline_hash`.

@@ -23,7 +23,7 @@ capabilities = ["registries"]
 - `api` is the content API version, checked for exact equality.
 - `capabilities` names what the mod may do. `registries` lets it add blocks, items, mob effects or entity types.
   A mod without it cannot add registry entries.
-- `side` is the installation the mod runs in: `"both"`, `"client"` or `"server"`.
+- `side` is the installation the mod runs in: `"both"`, `"client"`, `"server"` or `"both_optional"`.
 - Unknown fields refuse the manifest. The game names the field, so the fix is a typo away.
 
 The whole schema is in [The manifest and the package](../reference/manifest.md).

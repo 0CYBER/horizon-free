@@ -66,4 +66,15 @@ impl Payloads {
             .map(|(channel, _)| channel.as_str())
             .min()
     }
+
+    /// The first required channel `owner` declared in any direction: a mod that runs on both
+    /// sides with no other half must not require one.
+    pub(crate) fn any_required(&self, owner: &str) -> Option<(&str, PayloadDirection)> {
+        self.phases
+            .iter()
+            .flat_map(|phase| phase.iter())
+            .filter(|(_, entry)| entry.owner == owner && !entry.declaration.optional)
+            .map(|(channel, entry)| (channel.as_str(), entry.declaration.direction))
+            .min_by_key(|(channel, _)| *channel)
+    }
 }
