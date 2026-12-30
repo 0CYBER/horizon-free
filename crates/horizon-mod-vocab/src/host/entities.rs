@@ -495,9 +495,11 @@ pub trait EntitiesBackend {
     /// `north`, `south`, `east` or `west`.
     #[access(WorldOnly)]
     fn entity_direction(&self, entity: EntityRef) -> Option<&'static str>;
-    /// Side: server.
+    /// Side: both.
     /// The entity's width and height (`Entity.getBbWidth`, `getBbHeight`):
-    /// its box's, so a baby's or a scaled entity's own.
+    /// its box's, so a baby's or a scaled entity's own. They are a difference of
+    /// the box's corners, so far from the origin even `as f32` can differ from
+    /// the dimension the box was built from.
     #[access(WorldOnly)]
     fn entity_dimensions(&self, entity: EntityRef) -> Option<[f64; 2]>;
     /// Side: server.
