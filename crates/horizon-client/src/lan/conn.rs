@@ -1377,20 +1377,20 @@ impl PlayerSender {
 /// What `bodies` do to the client's tab list, in order.
 fn tab_changes(bodies: &[Body], mut each: impl FnMut(TabChange)) {
     use horizon_protocol::ids::play::clientbound as pid;
-    for packet in bodies.iter().flat_map(Body::packets) {
+    let mut see = |packet: &[u8]| {
         let mut reader = horizon_protocol::buf::Reader::new(packet);
         let Ok(id) = reader.varint() else {
-            continue;
+            return;
         };
         let payload = &packet[reader.position()..];
         if id == pid::START_CONFIGURATION {
             each(TabChange::Clear);
-            continue;
+            return;
         }
         // Only an update that adds matters: its first action bit.
         let adds = id == pid::PLAYER_INFO_UPDATE && payload.first().is_some_and(|a| a & 1 != 0);
         if !adds && id != pid::PLAYER_INFO_REMOVE {
-            continue;
+            return;
         }
         match play::Clientbound::decode(id, payload) {
             Ok(play::Clientbound::PlayerInfoUpdate(p)) => {
@@ -1400,6 +1400,13 @@ fn tab_changes(bodies: &[Body], mut each: impl FnMut(TabChange)) {
                 p.uuids.into_iter().for_each(|u| each(TabChange::Remove(u)));
             }
             _ => {}
+        }
+    };
+    // Borrow each packet where it lies, including those in a shared run.
+    for body in bodies {
+        match body {
+            Body::Run(run) => run.packets().for_each(&mut see),
+            one => see(one),
         }
     }
 }
