@@ -194,7 +194,7 @@ impl mod_api::Hooks for ProcessingMod {
     }
 }
 
-fn with_processing_game(test: impl FnOnce(&mut Game<'_>)) {
+pub(super) fn with_processing_game(test: impl FnOnce(&mut Game<'_>)) {
     RECORDED_CHANGES.with(|log| log.borrow_mut().clear());
     FORCE_BAD_WRITE.set(false);
     let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
@@ -339,31 +339,36 @@ fn backed_result_slot_refuses_placement_allows_take_and_fires_batched_slot_chang
     });
 }
 
+pub(super) fn rejecting_menu(game: &mut Game<'_>) -> i32 {
+    let window = backpack_menu(game);
+    let host: &mut dyn ServerHost = game;
+    let menu = host.menu(123, window).unwrap();
+    let player = menu.fields().player;
+    let places = vec![
+        MenuSlotPlace::HeldItem {
+            hand: Hand::Main,
+            slot: 0,
+        },
+        MenuSlotPlace::HeldItem {
+            hand: Hand::Main,
+            slot: 1,
+        }
+        .into_result(),
+    ];
+    assert_eq!(
+        game.player_back_mod_menu_slots(player, window, places),
+        Ok(())
+    );
+    // Force the listener to return an out-of-range MenuSlotWrite (slot 99).
+    FORCE_BAD_WRITE.set(true);
+    window
+}
+
 #[test]
 #[ignore = "daily"]
 fn menu_slot_changed_rolls_back_click_on_invalid_write() {
     with_processing_game(|game| {
-        let window = backpack_menu(game);
-        let host: &mut dyn ServerHost = game;
-        let menu = host.menu(123, window).unwrap();
-        let player = menu.fields().player;
-        let places = vec![
-            MenuSlotPlace::HeldItem {
-                hand: Hand::Main,
-                slot: 0,
-            },
-            MenuSlotPlace::HeldItem {
-                hand: Hand::Main,
-                slot: 1,
-            }
-            .into_result(),
-        ];
-        assert_eq!(
-            game.player_back_mod_menu_slots(player, window, places),
-            Ok(())
-        );
-        // Force the listener to return an out-of-range MenuSlotWrite (slot 99).
-        FORCE_BAD_WRITE.set(true);
+        let window = rejecting_menu(game);
         // Shift-click 64 stone from inventory slot 9 (menu slot 27) into input slot 0:
         // listener's bad write must roll back the entire click.
         assert!(game.place_menu_click(123, window, 27, 0, 1));

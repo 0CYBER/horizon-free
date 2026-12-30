@@ -15,6 +15,11 @@ fn update(host: &mut dyn ServerHost) -> Result<(), ()> {
 }
 ```
 
+To move between two loaded levels, use the dedicated
+[paired slot transfer](../how-to/world/machine-menu-data.md#transfer-between-two-loaded-levels).
+It opens its own root transaction so the local energy charge and both inventory
+changes succeed or fail together.
+
 ## Commit and rollback
 
 - Writes apply immediately, so subsequent steps in the transaction see them.

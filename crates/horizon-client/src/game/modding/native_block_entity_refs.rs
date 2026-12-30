@@ -17,6 +17,9 @@ use mod_api::{
     BlockEntityTypeKey, LevelRef, PlayerRef, Transaction,
 };
 
+#[path = "native_block_entity_refs/transfer.rs"]
+mod transfer;
+
 /// The most chunks one `level_block_entities` read spans.
 const MAX_BLOCK_ENTITY_CHUNKS: i64 = 64;
 

@@ -250,4 +250,13 @@ pub trait BlockEntitiesBackendMut {
         slot: u32,
         stack: Option<ItemStack>,
     ) -> Result<bool, BlockEntityItemError>;
+    /// Side: server.
+    /// Finish a root transfer after its local charge. Only success consumes the seal.
+    #[access(WorldOnly)]
+    fn commit_block_item_transfer(
+        &mut self,
+        seal: &TransactionSeal,
+        local: BlockSlotChange,
+        remote: BlockSlotChange,
+    ) -> Result<(), BlockTransferError>;
 }

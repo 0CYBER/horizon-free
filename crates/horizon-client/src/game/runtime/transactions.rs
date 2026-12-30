@@ -513,6 +513,43 @@ impl Game<'_> {
         }
         commit
     }
+    /// A paired inventory transfer is the last operation of its own local transaction.
+    /// Its seal must still name the only frame here, including after the charge and menus.
+    pub(in crate::game) fn owns_transfer_root(&self, seal: &TransactionSeal) -> bool {
+        let [root] = self.transactions.as_slice() else {
+            return false;
+        };
+        self.transactions.closing.is_empty()
+            && root.dimension == Some(self.dim)
+            && (root.token, root.close_token) == mod_api::__private::seal_tokens(seal)
+    }
+
+    /// Finish the parked half only once the local half has passed every menu listener.
+    /// On failure the caller's guard still owns the seal and aborts the local journal.
+    pub(in crate::game) fn commit_transfer_root(
+        &mut self,
+        seal: &TransactionSeal,
+        finish: impl FnOnce(&mut Self) -> Result<(), mod_api::BlockTransferError>,
+    ) -> Result<(), mod_api::BlockTransferError> {
+        let mut refusal = mod_api::BlockTransferError::Refused;
+        if !self.validate_menu_changes_then(seal.transaction(), |game| {
+            if !game.owns_transfer_root(seal) {
+                refusal = mod_api::BlockTransferError::Busy;
+                return false;
+            }
+            if let Err(error) = finish(game) {
+                refusal = error;
+                return false;
+            }
+            true
+        }) {
+            return Err(refusal);
+        }
+        self.close_storage_transaction(true);
+        self.notice_entity_menu_commit();
+        Ok(())
+    }
+
     /// Runs `f` in a transaction that commits on `Some`. None when `f` gave it or the commit was
     /// refused, with everything `f` changed in the transaction put back.
     pub(in crate::game) fn commit_or_undo<T>(

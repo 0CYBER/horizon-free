@@ -706,11 +706,21 @@ impl Game<'_> {
     /// One batch per root commit, before any storage becomes final. A queued mirror
     /// update may cover several commits, so it cannot serve as the notification boundary.
     pub(in crate::game) fn validate_menu_changes(&mut self, tx: &Transaction) -> bool {
+        self.validate_menu_changes_then(tx, |_| true)
+    }
+
+    /// `accept` finishes any checks that must see listener writes before the menus acknowledge
+    /// the new contents. No handler runs between its success and closing the root transaction.
+    pub(in crate::game) fn validate_menu_changes_then(
+        &mut self,
+        tx: &Transaction,
+        accept: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
         if !mod_api::__private::has_part_hook(HookId::MenuSlotChanged) {
-            return true;
+            return accept(self);
         }
         let Some(lan) = &self.lan else {
-            return true;
+            return accept(self);
         };
         let mut menus: Vec<_> = lan
             .menus
@@ -775,8 +785,14 @@ impl Game<'_> {
         }
         // A later rejection rolls back earlier menus too. Acknowledge only after all
         // listeners succeed, including any input replacements they requested.
-        for (conn, menu, count) in accepted {
-            let stacks = self.read_backed_stacks(menu, count);
+        let snapshots: Vec<_> = accepted
+            .into_iter()
+            .map(|(conn, menu, count)| (conn, menu, self.read_backed_stacks(menu, count)))
+            .collect();
+        if !accept(self) {
+            return false;
+        }
+        for (conn, menu, stacks) in snapshots {
             if let Some(backed) = self
                 .lan
                 .as_mut()

@@ -1,7 +1,7 @@
 //! `host.transaction` ( §7): NeoForge 26.3's `Transaction`. Changes made through the
 //! capability helpers inside one are kept by the game and made final only when the outermost
 //! transaction commits; an abort puts back everything its closure changed.
-use crate::ServerHost;
+use crate::{BlockSlotChange, BlockTransferError, ServerHost};
 
 /// An open transaction, as NeoForge's `TransactionContext`: what every write of a handler or a
 /// place takes. `host.transaction` gets one from the game and lends it to its closure alone.
@@ -158,33 +158,77 @@ impl<H: ServerHost + ?Sized> HostTransaction for H {
     }
 }
 
+/// Close on return or unwind. A successful paired transfer already consumed its seal.
+struct Open<'a, H: ServerHost + ?Sized> {
+    host: &'a mut H,
+    seal: TransactionSeal,
+    close: Option<bool>,
+}
+
+impl<'a, H: ServerHost + ?Sized> Open<'a, H> {
+    fn new(host: &'a mut H) -> Self {
+        let seal = host.transaction_open();
+        Self {
+            host,
+            seal,
+            close: Some(false),
+        }
+    }
+}
+
+impl<H: ServerHost + ?Sized> Drop for Open<'_, H> {
+    fn drop(&mut self) {
+        if let Some(commit) = self.close {
+            self.host.transaction_close(&self.seal, commit);
+        }
+    }
+}
+
 /// `host.transaction` for a host of a known type, which `f` gets back: the game's own moves (a
 /// hopper's) run in one through this.
 pub fn run_transaction<H: ServerHost + ?Sized, T, E>(
     host: &mut H,
     f: impl FnOnce(&mut H, &Transaction) -> Result<T, E>,
 ) -> Result<T, E> {
-    /// Closes its transaction when dropped: committed when `f` gave `Ok`, else aborted, as on
-    /// a panic unwinding past it.
-    struct Open<'a, H: ServerHost + ?Sized> {
-        host: &'a mut H,
-        seal: TransactionSeal,
-        commit: bool,
-    }
-    impl<H: ServerHost + ?Sized> Drop for Open<'_, H> {
-        fn drop(&mut self) {
-            self.host.transaction_close(&self.seal, self.commit);
-        }
-    }
-    let seal = host.transaction_open();
-    let mut open = Open {
-        host,
-        seal,
-        commit: false,
-    };
+    let mut open = Open::new(host);
     let result = f(&mut *open.host, open.seal.transaction());
-    open.commit = result.is_ok();
+    open.close = Some(result.is_ok());
     result
+}
+
+/// Move items between two loaded mod inventories with a local energy charge. `local` is
+/// in the level in place, `remote` in another open level. Neither level is opened or loaded
+/// for the call. Both changes address internal slots, as [`BlockEntityRef::set_item_slot`](crate::BlockEntityRef::set_item_slot)
+/// does. They bypass automation rules and issue no notifications.
+///
+/// Change counts of one kind of stack by opposite amounts, or edit a single storage cell's
+/// `minecraft:custom_data` in either or both slots. The mod accounts for stock encoded in
+/// cells. Both slots must change. The game checks their identities, expected contents and
+/// limits at the transfer and publishes both changes together.
+///
+/// Call outside a transaction. `charge` runs in a new local transaction before the final
+/// checks. Use journaled writes only, for example extracting an exact amount through
+/// [`ENERGY`](crate::ENERGY). Return `true` to proceed. A refusal or a panic in `charge`
+/// rolls its writes back. Explicit notifications and other unjournaled effects survive,
+/// just as in [`HostTransaction::transaction`].
+pub fn transfer_block_items(
+    host: &mut dyn ServerHost,
+    local: BlockSlotChange,
+    remote: BlockSlotChange,
+    charge: impl FnOnce(&mut dyn ServerHost, &Transaction) -> bool,
+) -> Result<(), BlockTransferError> {
+    if host.transaction_lifecycle() != TransactionLifecycle::None {
+        return Err(BlockTransferError::Busy);
+    }
+    let mut open = Open::new(host);
+    if !charge(open.host, open.seal.transaction()) {
+        return Err(BlockTransferError::Refused);
+    }
+    crate::backend_mut_of(open.host)
+        .ok_or(BlockTransferError::Unavailable)?
+        .commit_block_item_transfer(&open.seal, local, remote)?;
+    open.close = None;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -84,10 +84,10 @@ impl Game<'_> {
         };
         if moved > 0 {
             let [x, y, z] = at.pos;
+            self.journal_chunk_mark((x >> 4, z >> 4));
             self.journal_block_entity((x, y, z));
             if let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&(x, y, z)) {
                 m.nbt.insert(JavaString::from("energy"), Tag::Int(after));
-                self.world.mark_dirty((x >> 4, z >> 4));
             }
         }
         moved.unsigned_abs()
