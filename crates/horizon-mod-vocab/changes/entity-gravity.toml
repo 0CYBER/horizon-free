@@ -1,0 +1,3 @@
+ids = ["hook:entity_gravity", "type:EntityGravityEvent"]
+why = "A mod can redirect or fade the acceleration of individual players and mobs in ordinary air travel, dropped items, falling blocks and arrows at their gravity step (#27588)."
+migrate = "Additive. In a both-side mod, use entity_gravity and edit the three components of event.gravity. Existing mods keep the original motion."

@@ -503,6 +503,7 @@ impl Game<'_> {
     /// nothing changed, for any other tick.
     fn tick_falling_in_air(&mut self, i: usize, entities: &[Aabb]) -> Result<bool> {
         if mod_api::__private::listened(mod_api::HookId::EntityMove)
+            || mod_api::__private::listened(mod_api::HookId::EntityGravity)
             || self.entity_section_scope().is_some()
         {
             return Ok(false);
@@ -530,10 +531,13 @@ impl Game<'_> {
 
     /// Each block's in-air tick, or None for one that needs [`Self::fall_step`], worked out on
     /// the frame's pool: a tick that only moves a block reads the world and that block alone, so
-    /// the blocks are independent of each other. Empty when a mod hears of every move.
+    /// the blocks are independent of each other. Run gravity and movement hooks on
+    /// the ticking thread, outside this speculative pass.
     pub(in crate::game) fn air_moves(&self, falling: &[Box<FallingBlock>]) -> Vec<Option<AirMove>> {
         let mut moves = Vec::new();
-        if !mod_api::__private::listened(mod_api::HookId::EntityMove) {
+        if !mod_api::__private::listened(mod_api::HookId::EntityMove)
+            && !mod_api::__private::listened(mod_api::HookId::EntityGravity)
+        {
             let scene = self.air_scene(&[]);
             horizon_client::par::extend_frame(
                 falling,
@@ -572,7 +576,14 @@ impl Game<'_> {
         }
         f.previous = f.position;
         f.age = f.age.wrapping_add(1);
-        f.velocity.y -= horizon_client::entity_rules::EntityRules::get_gravity(f);
+        f.velocity = horizon_client::entity_rules::velocity_with_gravity(
+            &self.loop_context,
+            f.id,
+            "minecraft:falling_block",
+            f.position,
+            f.velocity,
+            horizon_client::entity_rules::EntityRules::get_gravity(f),
+        );
         let wanted = f.velocity;
         // The falling block's Entity.move goes through the move gate (arismoko/horizon#2414),
         // armed before the stuck multiplier of the move itself; PR 1a records

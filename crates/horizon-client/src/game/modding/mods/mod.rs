@@ -997,14 +997,19 @@ pub(super) fn content_overlay(
         .chain(types.iter().map(|t| ("block entity type", t.id.as_str())))
         .chain(fluids.iter().map(|f| ("fluid", f.id.as_str())));
     for m in packages.iter().map(|s| s.manifest) {
-        if m.side != horizon_mod_package::manifest::Side::Both
-            && mod_api::__private::subscribes_to(&m.id, mod_api::HookId::PowderSnowWalkable)
-        {
-            return Err(format!(
-                "{}: powder_snow_walkable changes predicted movement and requires side = \"both\"",
-                m.id
-            )
-            .into());
+        if m.side != horizon_mod_package::manifest::Side::Both {
+            for (hook, name) in [
+                (mod_api::HookId::PowderSnowWalkable, "powder_snow_walkable"),
+                (mod_api::HookId::EntityGravity, "entity_gravity"),
+            ] {
+                if mod_api::__private::subscribes_to(&m.id, hook) {
+                    return Err(format!(
+                        "{}: {name} changes predicted movement and requires side = \"both\"",
+                        m.id
+                    )
+                    .into());
+                }
+            }
         }
         if let Some(e) = m.server_only_declaration(declared_ids.clone()) {
             return Err(e.into());

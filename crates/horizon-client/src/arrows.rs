@@ -1165,7 +1165,27 @@ impl Ticker<'_, '_, '_, '_> {
         }
         if physics && !self.st.in_ground {
             // Entity.applyGravity: AbstractArrow.getDefaultGravity, none with NoGravity.
-            self.add_velocity(-self.p.get_gravity());
+            let gravity = self.p.get_gravity();
+            if !self.trident()
+                && let Some(delta) = crate::entity_rules::gravity_override(
+                    self.scene.loop_context,
+                    self.p.id,
+                    || {
+                        // While ticking, the arrow state is here, outside the projectile.
+                        if self.st.is_spectral_type() {
+                            "minecraft:spectral_arrow"
+                        } else {
+                            self.p.entity_type()
+                        }
+                    },
+                    self.p.position,
+                    gravity,
+                )
+            {
+                self.p.velocity = self.p.velocity.add_vector(delta);
+            } else {
+                self.add_velocity(-gravity);
+            }
         }
         // Projectile.tick, then Entity.baseTick's fluid and fire phases.
         if !self.st.has_been_shot {

@@ -70,7 +70,14 @@ impl ItemEntity {
             // ItemEntity.setUnderLavaMovement: 0.95F, 5.0E-4F, 0.06F.
             self.set_fluid_movement(0.95_f32);
         } else {
-            self.velocity.y -= self.get_gravity();
+            self.velocity = crate::entity_rules::velocity_with_gravity(
+                context,
+                self.id,
+                "minecraft:item",
+                self.position,
+                self.velocity,
+                self.get_gravity(),
+            );
         }
         // ItemEntity.tick: out of a block placed on it after gravity, so the
         // escape's 0.75 scales the fallen vertical speed (#12018).

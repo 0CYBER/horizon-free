@@ -1575,7 +1575,8 @@ impl MotionWorld<'_, '_, '_> {
             return false;
         }
         if self.loop_context.prediction_epoch.is_some()
-            && mod_api::__private::listened(mod_api::HookId::PowderSnowWalkable)
+            && (mod_api::__private::listened(mod_api::HookId::PowderSnowWalkable)
+                || mod_api::__private::listened(mod_api::HookId::EntityGravity))
         {
             return false;
         }

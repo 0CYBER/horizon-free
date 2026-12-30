@@ -34,6 +34,11 @@ pub trait LivingAirWorld {
     fn is_client_side(&mut self) -> Result<bool, Self::Error>;
     fn has_chunk_at(&mut self, position: BlockPos) -> Result<bool, Self::Error>;
     fn effective_gravity(&mut self) -> Result<f64, Self::Error>;
+    /// A different acceleration for this step, after the move and before
+    /// drag. None keeps the scalar gravity applied by LivingEntity.travelInAir.
+    fn redirected_gravity(&self, _gravity: f64) -> Option<Vec3> {
+        None
+    }
     fn y(&self) -> f64;
     fn minimum_y(&mut self) -> Result<i32, Self::Error>;
     fn discard_friction(&mut self) -> Result<bool, Self::Error>;
@@ -178,8 +183,8 @@ pub fn relative_friction_movement<W: LivingAirWorld>(
     }
     Ok(velocity)
 }
-/// Ground friction is captured before movement; drag and gravity are queried
-/// afterwards. This distinction preserves movement callbacks' field changes.
+/// `LivingEntity.travelInAir` reads ground friction before movement and
+/// drag and gravity afterwards, preserving any changes made during the move.
 pub fn travel_in_air<W: LivingAirWorld>(
     world: &mut W,
     gate: &mut MoveGate,
@@ -196,7 +201,12 @@ pub fn travel_in_air<W: LivingAirWorld>(
     if let Some(amplifier) = world.levitation_amplifier()? {
         velocity.y += (0.05 * f64::from(amplifier.wrapping_add(1)) - velocity.y) * 0.2;
     } else if !world.is_client_side()? || world.has_chunk_at(support)? {
-        velocity.y -= world.effective_gravity()?;
+        let gravity = world.effective_gravity()?;
+        if let Some(delta) = world.redirected_gravity(gravity) {
+            velocity = velocity.add_vector(delta);
+        } else {
+            velocity.y -= gravity;
+        }
     } else {
         let y = world.y();
         velocity.y = if y > f64::from(world.minimum_y()?) {

@@ -2379,7 +2379,6 @@ impl Mob {
         if (self.horizontal_collision || self.ai.jumping) && self.on_climbable(w) {
             movement.y = 0.2;
         }
-        let mut y = movement.y;
         // LivingEntity.travelInAir: levitation lifts by its amplifier.
         if let Some(&super::StoredEffect { amplifier: amp, .. }) = self
             .extra
@@ -2387,9 +2386,16 @@ impl Mob {
             .iter()
             .find(|e| e.id == "minecraft:levitation")
         {
-            y += (0.05 * f64::from(amp + 1) - movement.y) * 0.2;
+            movement.y += (0.05 * f64::from(amp + 1) - movement.y) * 0.2;
         } else {
-            y -= self.effective_gravity_in(w);
+            movement = crate::entity_rules::velocity_with_gravity(
+                w.loop_context,
+                self.id,
+                &self.kind.id,
+                self.position,
+                movement,
+                self.effective_gravity_in(w),
+            );
         }
         // LivingEntity.shouldDiscardFriction (a breeze's, a frog's or a goat's
         // long jump).
@@ -2397,7 +2403,7 @@ impl Mob {
             || self.extra.frog.discard_friction
             || self.extra.goat.discard_friction
         {
-            self.velocity = Vec3::new(movement.x, y, movement.z);
+            self.velocity = movement;
             return;
         }
         let air_drag_modifier = self.air_drag_modifier();
@@ -2410,7 +2416,7 @@ impl Mob {
         };
         self.velocity = Vec3::new(
             movement.x * f64::from(f),
-            y * f64::from(vertical),
+            movement.y * f64::from(vertical),
             movement.z * f64::from(f),
         );
     }
