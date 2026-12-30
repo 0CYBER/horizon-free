@@ -7,7 +7,7 @@ use crate::game::native_entity_refs::tests::with_client_game;
 use horizon_client::{chunk::Chunk, items::ItemStack, motion::PlayerMotion};
 use horizon_core::geometry::Vec3;
 use horizon_protocol::connection::{ConnReader, ConnWriter};
-use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
+use horizon_protocol::packets::play::{Clientbound as C, Serverbound as S};
 use std::sync::Arc;
 
 /// What the window sent since the last call, as play packets.
@@ -36,30 +36,8 @@ fn uses(packets: &[S]) -> [usize; 3] {
 /// stone in its main hand and a torch in its off hand.
 pub(super) fn scene(game: &mut crate::game::Game<'_>) -> (ConnReader, ConnWriter) {
     let (mut reader, writer) = connect_menu_test(game);
-    game.handle_packet(C::Login(play::Login {
-        player_id: 7,
-        hardcore: false,
-        levels: vec!["minecraft:overworld".into()],
-        max_players: 20,
-        chunk_radius: 8,
-        simulation_distance: 8,
-        reduced_debug_info: false,
-        show_death_screen: true,
-        limited_crafting: false,
-        spawn: play::SpawnInfo {
-            dimension_type: 0,
-            dimension: "minecraft:overworld".into(),
-            game_type: 0,
-            previous_game_type: None,
-            flat: false,
-            last_death: None,
-            portal_cooldown: 0,
-            sea_level: 63,
-        },
-        online_mode: false,
-        enforces_secure_chat: false,
-    }))
-    .unwrap();
+    game.handle_packet(C::Login(crate::game::login_fixture::overworld(7)))
+        .unwrap();
     game.world
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));

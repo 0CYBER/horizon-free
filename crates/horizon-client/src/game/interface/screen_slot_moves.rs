@@ -333,34 +333,12 @@ mod tests {
         use crate::game::native_entity_refs::tests::with_client_game;
         use crate::game::remote::tests::connect_menu_test;
         use horizon_client::hud::HudBatch;
-        use horizon_protocol::packets::play::{self, Clientbound as C};
+        use horizon_protocol::packets::play::Clientbound as C;
 
         with_client_game(|game| {
             let _server = connect_menu_test(game);
-            game.handle_packet(C::Login(play::Login {
-                player_id: 7,
-                hardcore: false,
-                levels: vec!["minecraft:overworld".into()],
-                max_players: 20,
-                chunk_radius: 8,
-                simulation_distance: 8,
-                reduced_debug_info: false,
-                show_death_screen: true,
-                limited_crafting: false,
-                spawn: play::SpawnInfo {
-                    dimension_type: 0,
-                    dimension: "minecraft:overworld".into(),
-                    game_type: 0,
-                    previous_game_type: None,
-                    flat: false,
-                    last_death: None,
-                    portal_cooldown: 0,
-                    sea_level: 63,
-                },
-                online_mode: false,
-                enforces_secure_chat: false,
-            }))
-            .unwrap();
+            game.handle_packet(C::Login(crate::game::login_fixture::overworld(7)))
+                .unwrap();
             assert_eq!(game.set_screen_slot(36, Some([0.0, 0.0])), Err(NoScreen));
             assert_eq!(game.screen_slot(36), None);
             game.set_screen(Screen::Inventory);

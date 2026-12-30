@@ -34,20 +34,10 @@ fn tick_rate_reads_the_clients_tick_rate_manager() {
         assert_eq!(ClientViewClientHost::tick_rate(game), None);
 
         // After Login, before the player is placed: default 20 TPS, unfrozen, 0 frozen steps.
-        game.handle_packet(C::Login(play::Login {
-            player_id: 7,
-            hardcore: false,
-            levels: vec!["minecraft:overworld".into()],
-            max_players: 20,
-            chunk_radius: 8,
-            simulation_distance: 8,
-            reduced_debug_info: false,
-            show_death_screen: true,
-            limited_crafting: false,
-            spawn: spawn("minecraft:overworld"),
-            online_mode: false,
-            enforces_secure_chat: false,
-        }))
+        game.handle_packet(C::Login(crate::game::login_fixture::with_spawn(
+            7,
+            spawn("minecraft:overworld"),
+        )))
         .unwrap();
         assert_eq!(
             ClientViewClientHost::tick_rate(game),

@@ -67,7 +67,7 @@ fn integrated_owner_anvil_preview_reads_the_received_item_tags() {
     use horizon_client::menu::Input;
     use horizon_protocol::packets::{
         configuration::{RegistryTags, TagEntry, UpdateTags},
-        play::{self, Clientbound as C},
+        play::Clientbound as C,
     };
 
     // Even a listener which leaves the offer alone caches the result.
@@ -85,30 +85,8 @@ fn integrated_owner_anvil_preview_reads_the_received_item_tags() {
     let check = |game: &mut Game<'_>| {
         let (pipe, _server) = Pipe::pair();
         game.connect_local(pipe, "AnvilTagTest").unwrap();
-        game.handle_packet(C::Login(play::Login {
-            player_id: 7,
-            hardcore: false,
-            levels: vec!["minecraft:overworld".into()],
-            max_players: 20,
-            chunk_radius: 8,
-            simulation_distance: 8,
-            reduced_debug_info: false,
-            show_death_screen: true,
-            limited_crafting: false,
-            spawn: play::SpawnInfo {
-                dimension_type: 0,
-                dimension: "minecraft:overworld".into(),
-                game_type: 0,
-                previous_game_type: None,
-                flat: false,
-                last_death: None,
-                portal_cooldown: 0,
-                sea_level: 63,
-            },
-            online_mode: false,
-            enforces_secure_chat: false,
-        }))
-        .unwrap();
+        game.handle_packet(C::Login(crate::game::login_fixture::overworld(7)))
+            .unwrap();
         // Model the owner window's attachment to its server, as the
         // enchantment-support tag test does; the real packet handler
         // installs the tags below.
