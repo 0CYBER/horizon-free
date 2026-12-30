@@ -25,3 +25,6 @@ sha2 = "0.10"
 [[bin]]
 name = "horizon-prepare"
 path = "src/main.rs"
+
+[dev-dependencies]
+horizon-core = { path = "../horizon-core" }

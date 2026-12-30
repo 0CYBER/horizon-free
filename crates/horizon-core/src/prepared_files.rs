@@ -496,6 +496,17 @@ pub fn write(root: &Path) -> io::Result<()> {
 /// delays each file's first open, and scans several at once when several are
 /// asked for. The threads run at normal priority: not for a game being played.
 pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
+    // A background writer must not publish a snapshot across a repair, even
+    // when the new manifest is identical. A stopped repair leaves its marker.
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".horizon-prepare.lock"))?;
+    lock.try_lock()?;
+    if root.join("horizon-data.bin.preparing").try_exists()? {
+        return Err(io::Error::other("unfinished preparation"));
+    }
     let source = fs::read(root.join(SOURCE))?;
     let canonical = fs::canonicalize(root)?;
     let root_bytes = canonical.as_os_str().as_encoded_bytes();

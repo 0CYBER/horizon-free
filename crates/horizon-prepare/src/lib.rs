@@ -24,7 +24,7 @@ mod sounds;
 mod survival;
 mod worker;
 
-pub use check::{check, missing_extras, STAMP};
+pub use check::{after_prepare, before_prepare, check, missing_extras, PREPARING, STAMP};
 pub use files::{clone_link_or_copy, clone_or_copy};
 pub use sounds::{add_assets, fonts, languages, packs, panorama, sounds, BUILT_IN_PACKS};
 

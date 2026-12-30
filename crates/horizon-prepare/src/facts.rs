@@ -853,6 +853,44 @@ mod tests {
     }
 
     #[test]
+    fn preparing_again_restores_a_texture_missing_from_the_data_file() {
+        let dir = folder("repair");
+        let client = dir.join("client.jar");
+        let client_sha = client_jar(&client);
+        let resources = preparation("repair-prep", &client_sha);
+        let index = asset_index(&dir);
+        let facts = dir.join("facts.zip");
+        pack_facts(&resources, &facts, &empty_log).unwrap();
+        let out = dir.join("out");
+        let sources = Sources {
+            facts: &facts,
+            client_jar: &client,
+            asset_index: &index,
+            assets_dir: None,
+        };
+        assemble(&sources, &out, &empty_log, &empty_progress).unwrap();
+        use horizon_core::prepared_files;
+        let manifest = fs::read(out.join(MANIFEST)).unwrap();
+        let texture = out.join("assets/minecraft/textures/block/stone.png");
+        fs::remove_file(&texture).unwrap();
+        prepared_files::write(&out).unwrap();
+        assert!(prepared_files::usable(&out));
+        let cache = out.join(prepared_files::FILE_NAME);
+        let shared = dir.join("shared.bin");
+        fs::hard_link(&cache, &shared).unwrap();
+        let original = fs::read(&shared).unwrap();
+        let held = fs::File::open(&cache).unwrap();
+
+        assemble(&sources, &out, &empty_log, &empty_progress).unwrap();
+        assert_eq!(fs::read(out.join(MANIFEST)).unwrap(), manifest);
+        assert_eq!(fs::read(&texture).unwrap(), b"jar stone");
+        assert_eq!(prepared_files::read(&texture).unwrap(), b"jar stone");
+        assert_eq!(fs::read(shared).unwrap(), original);
+        drop(held);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn assemble_rebuilds_a_preparation_without_java() {
         let dir = folder("assemble");
         let client = dir.join("client.jar");

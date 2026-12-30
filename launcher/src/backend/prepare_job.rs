@@ -233,6 +233,26 @@ fn run(
         if stop.requested() {
             return Err(cancelled());
         }
+        // An older child takes the preparer's lock itself. Serialize the whole
+        // launcher job separately, including the time on either side of it.
+        let version = super::version_dir(tag);
+        let local = version.join(".local");
+        let lock = local.join(".launcher-prepare.lock");
+        let job = std::fs::create_dir_all(&local)
+            .and_then(|_| {
+                std::fs::File::options()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&lock)
+            })
+            .map_err(|e| format!("{}: {e}", lock.display()))?;
+        job.try_lock()
+            .map_err(|e| format!("{}: {e}", lock.display()))?;
+        let resources = super::resources_at(&version);
+        let say = |line: &str| log(line.to_string());
+        let id = getrandom::u64().map_err(|e| e.to_string())?;
+        super::prepare::before_prepare(&resources, id, &say)?;
         if output.is_some() {
             super::sounds(tag, &minecraft, log, stop);
         } else {
@@ -246,7 +266,11 @@ fn run(
         if let Some(warning) = runtime.warning.take() {
             log(warning);
         }
-        execute(cmd, output, stop)
+        let status = execute(cmd, output, stop)?;
+        if status.success() {
+            super::prepare::after_prepare(&resources, id, &say)?;
+        }
+        Ok(status)
     }
 }
 
