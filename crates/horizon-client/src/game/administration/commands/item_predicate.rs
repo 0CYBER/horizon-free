@@ -184,20 +184,33 @@ pub(super) fn stack_component_present(game: &Game<'_>, stack: &ItemStack, id: &s
     component_present_in(&env, stack, id)
 }
 
-fn stack_matches_in(env: &PredicateEnv<'_>, predicate: &ItemInput, stack: &ItemStack) -> bool {
-    if !env.item_matches(predicate, &stack.item) {
-        return false;
-    }
-    let Some(tests) = predicate.components.as_deref() else {
-        return true;
-    };
-    let inner = tests
-        .trim()
-        .strip_prefix('[')
-        .and_then(|t| t.strip_suffix(']'))
-        .unwrap_or("");
-    let viewed = env.view(stack.clone());
-    let test = |term: &str| -> bool {
+/// One inventory scan or items condition. Only syntax is reusable. The tag
+/// resolver, effective components and match result belong to the current stack.
+pub(super) struct StackPredicate<'a> {
+    input: &'a ItemInput,
+    groups: OnceCell<Vec<Vec<Alternative<'a>>>>,
+}
+
+struct Alternative<'a> {
+    raw: &'a str,
+    test: OnceCell<Option<ComponentTest>>,
+}
+
+enum Check {
+    Present,
+    Equal(Tag),
+    Predicate(Tag),
+    Unbounded,
+}
+
+struct ComponentTest {
+    negated: bool,
+    id: String,
+    check: Check,
+}
+
+impl ComponentTest {
+    fn parse(term: &str) -> Option<Self> {
         let term = term.trim();
         let (negated, term) = match term.strip_prefix('!') {
             Some(t) => (true, t.trim()),
@@ -205,45 +218,96 @@ fn stack_matches_in(env: &PredicateEnv<'_>, predicate: &ItemInput, stack: &ItemS
         };
         let split = term.find(['=', '~']).unwrap_or(term.len());
         let id = canonical_id(term[..split].trim());
-        let result = match term[split..].chars().next() {
-            Some('=') => {
-                let raw = term[split + 1..].trim();
-                let Some(want) = parse_snbt_arg(raw) else {
-                    return false;
-                };
-                if id == "minecraft:count" {
-                    super::item_count::matches(stack.count, &want)
-                } else {
-                    match env.component(&viewed, &id) {
-                        Some(have) => exact_component_equals(env, &id, &have, &want, 0),
-                        None => false,
-                    }
-                }
-            }
+        let check = match term[split..].chars().next() {
+            Some('=') => Check::Equal(parse_snbt_arg(term[split + 1..].trim())?),
             Some('~') => {
                 let raw = term[split + 1..].trim();
-                // A bare `~` carries no sub-predicate: vanilla's empty typed
-                // predicate imposes no bound and matches any stack.
+                // A bare ~ imposes no bound.
                 if raw.is_empty() {
-                    true
+                    Check::Unbounded
                 } else {
-                    let Some(pred) = parse_snbt_arg(raw) else {
-                        return false;
-                    };
-                    eval_sub_predicate(env, &viewed, &id, &pred, 0)
+                    Check::Predicate(parse_snbt_arg(raw)?)
                 }
             }
-            // `ItemPredicateArgument.PSEUDO_COMPONENTS`: `count` presenceChecker
-            // is always true for any stack (`lambda$static$6 -> true`).
-            _ if id == "minecraft:count" => true,
-            _ => component_present_in(env, stack, &id),
+            _ => Check::Present,
         };
-        result != negated
-    };
-    split_top_level(inner, ',')
-        .iter()
-        .filter(|t| !t.trim().is_empty())
-        .all(|term| split_top_level(term, '|').iter().any(|alt| test(alt)))
+        Some(Self { negated, id, check })
+    }
+
+    fn matches(&self, env: &PredicateEnv<'_>, viewed: &ViewedStack) -> bool {
+        let stack = &viewed.stack;
+        let id = self.id.as_str();
+        let result = match &self.check {
+            Check::Equal(want) if id == "minecraft:count" => {
+                super::item_count::matches(stack.count, want)
+            }
+            Check::Equal(want) => env
+                .component(viewed, id)
+                .is_some_and(|have| exact_component_equals(env, id, &have, want, 0)),
+            Check::Predicate(pred) => eval_sub_predicate(env, viewed, id, pred, 0),
+            Check::Unbounded => true,
+            // ItemPredicateArgument.PSEUDO_COMPONENTS: count is always present.
+            Check::Present => id == "minecraft:count" || component_present_in(env, stack, id),
+        };
+        result != self.negated
+    }
+}
+
+impl<'a> StackPredicate<'a> {
+    pub(super) fn new(input: &'a ItemInput) -> Self {
+        Self {
+            input,
+            groups: OnceCell::new(),
+        }
+    }
+
+    pub(super) fn matches(&self, game: &Game<'_>, stack: &ItemStack) -> bool {
+        let lookup = |reg: &str, tag: &str| game.tag_entries(reg, tag);
+        self.matches_in(&PredicateEnv::from_game(game, &lookup), stack)
+    }
+
+    fn matches_in(&self, env: &PredicateEnv<'_>, stack: &ItemStack) -> bool {
+        if !env.item_matches(self.input, &stack.item) {
+            return false;
+        }
+        let Some(tests) = self.input.components.as_deref() else {
+            return true;
+        };
+        let groups = self.groups.get_or_init(|| {
+            let inner = tests
+                .trim()
+                .strip_prefix('[')
+                .and_then(|t| t.strip_suffix(']'))
+                .unwrap_or("");
+            split_top_level(inner, ',')
+                .into_iter()
+                .filter(|t| !t.trim().is_empty())
+                .map(|term| {
+                    split_top_level(term, '|')
+                        .into_iter()
+                        .map(|raw| Alternative {
+                            raw,
+                            test: OnceCell::new(),
+                        })
+                        .collect()
+                })
+                .collect()
+        });
+        let viewed = env.view(stack.clone());
+        groups.iter().all(|group| {
+            group.iter().any(|alt| {
+                // Preserve short-circuiting. A failed parse never matches, even negated.
+                alt.test
+                    .get_or_init(|| ComponentTest::parse(alt.raw))
+                    .as_ref()
+                    .is_some_and(|test| test.matches(env, &viewed))
+            })
+        })
+    }
+}
+
+fn stack_matches_in(env: &PredicateEnv<'_>, predicate: &ItemInput, stack: &ItemStack) -> bool {
+    StackPredicate::new(predicate).matches_in(env, stack)
 }
 
 fn component_present_in(env: &PredicateEnv<'_>, stack: &ItemStack, id: &str) -> bool {
@@ -1927,6 +1991,68 @@ mod tests {
             tag: false,
             any: true,
             components: Some(components.into()),
+        }
+    }
+
+    #[test]
+    fn reused_tests_follow_each_stack_and_current_item_tags() {
+        let mut items = test_items();
+        let registries = Registries::default();
+        let no_tags = |_: &str, _: &str| Vec::new();
+        let plain = stack_with("minecraft:stone", 1, None);
+        let pair = stack_with("minecraft:stone", 2, None);
+        let patched = stack_with(
+            "minecraft:stone",
+            2,
+            Some(r#"{"minecraft:custom_data":{s:"a,|b",extra:1}}"#),
+        );
+        let stacks = [&plain, &pair, &patched, &plain];
+        for (text, expected) in [
+            (
+                r#"[count=1|custom_data~{s:"a,|b"},!count=3]"#,
+                [true, false, true, true],
+            ),
+            (
+                r#"[count~{min:2},!custom_data]"#,
+                [false, true, false, false],
+            ),
+            (
+                r#"[custom_data={s:"a,|b",extra:1}]"#,
+                [false, false, true, false],
+            ),
+            ("[!count=]", [false; 4]),
+        ] {
+            let input = ItemInput {
+                id: "example:rocks".into(),
+                tag: true,
+                any: false,
+                components: Some(text.into()),
+            };
+            let matcher = StackPredicate::new(&input);
+            for present in [true, false, true] {
+                items.item_tags.clear();
+                if present {
+                    items
+                        .item_tags
+                        .insert(input.id.clone(), ["minecraft:stone".to_owned()].into());
+                }
+                let env = PredicateEnv {
+                    items: &items,
+                    registries: &registries,
+                    tag_lookup: &no_tags,
+                };
+                let actual = stacks.map(|stack| matcher.matches_in(&env, stack));
+                assert_eq!(
+                    actual,
+                    if present { expected } else { [false; 4] },
+                    "{text}"
+                );
+                assert_eq!(
+                    actual,
+                    stacks.map(|stack| stack_matches_in(&env, &input, stack)),
+                    "{text}"
+                );
+            }
         }
     }
 

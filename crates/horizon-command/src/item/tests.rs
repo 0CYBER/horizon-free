@@ -1158,3 +1158,21 @@ fn item_predicate_codecs_match_vanilla_26_3_sub_predicates_and_reject_malformed(
         );
     }
 }
+
+#[test]
+fn invalid_count_alternatives_report_the_end_of_the_bad_value() {
+    use super::{Reader, Registries, parse_predicate};
+    let prefix = "clear @s ";
+    for (op, key) in [
+        ("=", "arguments.item.component.malformed"),
+        ("~", "arguments.item.predicate.malformed"),
+    ] {
+        let text = format!("{prefix}*[count=1|!count{op}{{min:4,max:2}}] 0");
+        let mut reader = Reader::new(&text);
+        reader.cursor = prefix.len();
+        let err = parse_predicate(&mut reader, &Registries::default()).unwrap_err();
+        assert_eq!(err.key, key);
+        assert_eq!(err.cursor, text.find(']').unwrap());
+        assert_eq!(err.input.as_deref(), Some(text.as_str()));
+    }
+}
