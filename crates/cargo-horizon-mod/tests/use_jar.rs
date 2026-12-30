@@ -38,6 +38,11 @@ fn use_jar_records_exact_metadata_hash_order_and_stages_jar() {
             "META-INF/neoforge.mods.toml",
             "[[mods]]\nmodId = 'original_mod'\nversion = '3'\n",
         ),
+        (
+            "third.jar",
+            "META-INF/mods.toml",
+            "[[mods]]\nmodId = 'forge_mod'\nversion = '1.19.2-4.0.8-beta'\n",
+        ),
         ("unknown.jar", "README.txt", "no mod identity"),
     ] {
         let path = root.join(name);
@@ -100,7 +105,11 @@ fn use_jar_records_exact_metadata_hash_order_and_stages_jar() {
             .iter()
             .map(|jar| (jar.id(), jar.version()))
             .collect::<Vec<_>>(),
-        [("fabric-api", "1.2"), ("original_mod", "3")]
+        [
+            ("fabric-api", "1.2"),
+            ("original_mod", "3"),
+            ("forge_mod", "1.19.2-4.0.8-beta")
+        ]
     );
     let inline = format!(
         "jar = [{{ id = 'fabric-api', version = '1.2', sha512 = '{}' }}]\n{original}",

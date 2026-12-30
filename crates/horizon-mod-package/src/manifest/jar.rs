@@ -336,7 +336,7 @@ impl JarRef {
             && (!bytes.contains(&b'-') || bytes[0].is_ascii_lowercase());
         if !valid_id {
             return Err(format!(
-                "jar id {id:?} is not a supported NeoForge or Fabric ID"
+                "jar id {id:?} is not a supported NeoForge, Fabric or Forge ID"
             ));
         }
         if version.is_empty() {

@@ -175,10 +175,12 @@ From a content or native mod's project folder:
 cargo horizon-mod use-jar /path/to/original-mod.jar
 ```
 
-The command reads NeoForge or Fabric metadata and appends a `[[jar]]` table to `horizon-mod.toml` with the original
+The command reads NeoForge, Fabric or Forge metadata and appends a `[[jar]]` table to `horizon-mod.toml` with the original
 `id`, `version` and the exact file's `sha512` (128 lowercase hexadecimal characters). It does not infer identity
 from the filename, rename the Java mod to the Horizon mod's namespace, or run Java code. An unknown jar, invalid
 identity, unresolved version or file larger than the shared 512 MiB hash limit is refused without changing the manifest.
+For older Forge metadata (`META-INF/mods.toml`), `${file.jarVersion}` is resolved only from the jar manifest's main
+`Implementation-Version` attribute, retaining its full value.
 
 The original manifest text, comments and existing list order are preserved. Listing the same hash and identity again
 leaves the file byte-for-byte unchanged; a hash already listed with another ID or version is an error to correct,

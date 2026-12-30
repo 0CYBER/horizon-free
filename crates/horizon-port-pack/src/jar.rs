@@ -46,6 +46,7 @@ const NOT_MODS: [&str; 5] = ["minecraft", "neoforge", "forge", "fabricloader", "
 pub enum JarLoader {
     NeoForge,
     Fabric,
+    Forge,
 }
 
 /// Identity read from the jar itself, never inferred from its filename.
@@ -56,7 +57,7 @@ pub struct JarIdentity {
     pub version: String,
 }
 
-/// Read a NeoForge or Fabric jar's own identity, refusing missing or invalid metadata.
+/// Read a NeoForge, Fabric or Forge jar's own identity, refusing missing or invalid metadata.
 /// Each metadata entry is limited to 1 MiB after decompression.
 pub fn read_identity(path: &Path) -> Result<JarIdentity, String> {
     let (info, loader) = read_inner(path, true)?;
@@ -70,9 +71,12 @@ pub fn read_identity(path: &Path) -> Result<JarIdentity, String> {
                         .iter()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(b))
             }
-            JarLoader::NeoForge => bytes
-                .iter()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_'),
+            JarLoader::NeoForge | JarLoader::Forge => {
+                (loader != JarLoader::Forge || bytes[0].is_ascii_lowercase())
+                    && bytes
+                        .iter()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+            }
         };
     if !valid_id || info.version.is_empty() || info.version.contains("${") {
         return Err(format!(
@@ -122,9 +126,11 @@ fn read_inner(path: &Path, strict: bool) -> Result<(JarInfo, Option<JarLoader>),
             (mods_toml(&t)?, Some(JarLoader::NeoForge))
         } else if let Some(t) = text(&mut zip, "fabric.mod.json")? {
             (fabric(&t)?, Some(JarLoader::Fabric))
+        } else if let Some(t) = text(&mut zip, "META-INF/mods.toml")? {
+            (mods_toml(&t)?, Some(JarLoader::Forge))
         } else {
             return Err(format!(
-                "{}: no NeoForge or Fabric metadata",
+                "{}: no NeoForge, Fabric or Forge metadata",
                 path.display()
             ));
         }
@@ -145,7 +151,8 @@ fn read_inner(path: &Path, strict: bool) -> Result<(JarInfo, Option<JarLoader>),
         (info, None)
     };
     // `version = "${file.jarVersion}"` is filled in from the manifest at load.
-    if (loader == Some(JarLoader::NeoForge) && info.version == "${file.jarVersion}")
+    if (matches!(loader, Some(JarLoader::NeoForge | JarLoader::Forge))
+        && info.version == "${file.jarVersion}")
         || (!strict && info.version.starts_with("${"))
     {
         info.version = text(&mut zip, "META-INF/MANIFEST.MF")?
@@ -583,6 +590,110 @@ mod tests {
             let jar = synthetic_jar(stem, &entries);
             assert!(read_identity(&jar.0).is_err(), "{stem}");
         }
+    }
+
+    #[test]
+    fn strict_forge_identity_uses_exact_version_and_manifest_placeholder() {
+        let literal = synthetic_jar(
+            "unrelated-name",
+            &[(
+                "META-INF/mods.toml",
+                "modLoader = 'javafml'\n[[mods]]\nmodId = 'old_mod'\nversion = '2.3.1'\n",
+            )],
+        );
+        assert_eq!(
+            read_identity(&literal.0).unwrap(),
+            JarIdentity {
+                loader: JarLoader::Forge,
+                id: "old_mod".into(),
+                version: "2.3.1".into(),
+            }
+        );
+        let placeholder = synthetic_jar(
+            "forge-version",
+            &[
+                (
+                    "META-INF/mods.toml",
+                    "modLoader = 'javafml'\n[[mods]]\nmodId = 'old_mod'\nversion = '${file.jarVersion}'\n",
+                ),
+                (
+                    "META-INF/MANIFEST.MF",
+                    "Manifest-Version: 1.0\r\nImplementation-Version: 1.19.2-4.0.8-\r\n beta\r\n\r\nName: extra\r\nImplementation-Version: wrong\r\n",
+                ),
+            ],
+        );
+        assert_eq!(
+            read_identity(&placeholder.0).unwrap().version,
+            "1.19.2-4.0.8-beta"
+        );
+    }
+
+    #[test]
+    fn strict_forge_identity_preserves_existing_loader_precedence_and_rejections() {
+        let forge = "[[mods]]\nmodId = 'old_mod'\nversion = '2'\n";
+        let mixed = synthetic_jar(
+            "multi-loader",
+            &[
+                ("META-INF/mods.toml", forge),
+                ("fabric.mod.json", r#"{"id":"fabric-api","version":"1"}"#),
+            ],
+        );
+        assert_eq!(read_identity(&mixed.0).unwrap().loader, JarLoader::Fabric);
+        let neo = synthetic_jar(
+            "neo-and-forge",
+            &[
+                ("META-INF/mods.toml", forge),
+                (
+                    "META-INF/neoforge.mods.toml",
+                    "[[mods]]\nmodId = 'neo_mod'\nversion = '3'\n",
+                ),
+            ],
+        );
+        assert_eq!(read_identity(&neo.0).unwrap().loader, JarLoader::NeoForge);
+        let malformed_modern = synthetic_jar(
+            "bad-modern",
+            &[
+                ("META-INF/mods.toml", forge),
+                ("fabric.mod.json", "not-json"),
+            ],
+        );
+        assert!(read_identity(&malformed_modern.0).is_err());
+        for metadata in [
+            "[[mods]]\nmodId = '9bad'\nversion = '1'\n",
+            "[[mods]]\nmodId = 'bad-id'\nversion = '1'\n",
+            "[[mods]]\nmodId = 'Uppercase'\nversion = '1'\n",
+            "[[mods]]\nmodId = 'valid'\nversion = '${unknown}'\n",
+            "[[mods]]\nmodId = 'valid'\nversion = '${file.jarVersion}'\n",
+            "[[mods]]\nmodId = 'valid'\nmodId = 'duplicate'\nversion = '1'\n",
+        ] {
+            let jar = synthetic_jar("invalid-forge", &[("META-INF/mods.toml", metadata)]);
+            assert!(read_identity(&jar.0).is_err(), "accepted {metadata:?}");
+        }
+        let named_section = synthetic_jar(
+            "forge-named-section-only",
+            &[
+                (
+                    "META-INF/mods.toml",
+                    "[[mods]]\nmodId = 'valid'\nversion = '${file.jarVersion}'\n",
+                ),
+                (
+                    "META-INF/MANIFEST.MF",
+                    "Manifest-Version: 1.0\n\nName: file\nImplementation-Version: wrong\n",
+                ),
+            ],
+        );
+        assert!(read_identity(&named_section.0).is_err());
+        let mut oversized = forge.as_bytes().to_vec();
+        oversized.resize(1_048_577, b' ');
+        let jar = synthetic_jar(
+            "forge-metadata-too-large",
+            &[("META-INF/mods.toml", oversized)],
+        );
+        let err = read_identity(&jar.0).unwrap_err();
+        assert!(
+            err.contains("META-INF/mods.toml: an entry unpacks to more than 1 MiB"),
+            "{err}"
+        );
     }
 
     #[test]
