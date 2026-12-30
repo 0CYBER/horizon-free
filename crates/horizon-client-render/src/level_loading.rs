@@ -857,6 +857,24 @@ impl ReloadOverlay {
         self.finished.is_some()
     }
 
+    /// Milliseconds elapsed since this overlay's first frame (0 before the first frame).
+    pub fn elapsed_ms(&self, now: Instant) -> f32 {
+        self.started.map_or(0.0, |start| {
+            now.duration_since(start).as_secs_f32() * 1000.0
+        })
+    }
+
+    /// Milliseconds elapsed since the underlying work completed, or `None` while still running.
+    pub fn finishing_ms(&self, now: Instant) -> Option<f32> {
+        self.finished
+            .map(|end| now.duration_since(end).as_secs_f32() * 1000.0)
+    }
+
+    /// Last vanilla-smoothed progress value in `0..=1`.
+    pub fn smoothed_progress(&self) -> f32 {
+        self.progress
+    }
+
     /// `LoadingOverlay.isReadyToFadeOut`: measured from the first draw, not worker launch.
     pub fn ready_to_finish(&self, now: Instant) -> bool {
         if !self.ready_to_finish_partial(now) {
@@ -2219,5 +2237,26 @@ mod tracker_tests {
         overlay.finish(t);
         assert!(!overlay.complete(t + Duration::from_millis(1499)));
         assert!(overlay.complete(t + Duration::from_millis(1500)));
+    }
+
+    #[test]
+    fn reload_overlay_reports_elapsed_and_finishing_ms() {
+        let mut overlay = ReloadOverlay::default();
+        let t0 = Instant::now();
+        assert_eq!(overlay.elapsed_ms(t0), 0.0);
+        assert_eq!(overlay.finishing_ms(t0), None);
+        assert_eq!(overlay.smoothed_progress(), 0.0);
+
+        let f = overlay.frame(t0, 1.0, 1.0);
+        assert_eq!(overlay.smoothed_progress(), f.progress);
+        assert!(f.progress > 0.0);
+        assert_eq!(overlay.elapsed_ms(t0 + Duration::from_millis(250)), 250.0);
+        assert_eq!(overlay.finishing_ms(t0 + Duration::from_millis(250)), None);
+
+        overlay.finish(t0 + Duration::from_millis(300));
+        assert_eq!(
+            overlay.finishing_ms(t0 + Duration::from_millis(450)),
+            Some(150.0)
+        );
     }
 }

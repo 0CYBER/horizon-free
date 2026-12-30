@@ -76,3 +76,118 @@ pub enum ReloadOverlayStage {
     /// The staged resources are being applied (`Applying resources`).
     Applying,
 }
+
+/// Maximum time, in milliseconds, that `reload_overlay_v2` may hold an overlay open via
+/// `keep_alive` after the underlying work finishes.
+pub const MAX_RELOAD_OVERLAY_KEEP_ALIVE_MS: u32 = 2_500;
+
+/// Why a `reload_overlay_v2` frame is active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum ReloadOverlayCause {
+    /// A resource-pack reload is staging, applying, or finishing.
+    ResourceReload,
+    /// A shader-pack compile or toggle is running or finishing.
+    ShaderCompile,
+    /// A mod-requested loading-overlay preview is showing.
+    Preview,
+}
+
+/// Timing and presentation state handed to `reload_overlay_v2` on each frame.
+#[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct ReloadOverlayState {
+    /// Which overlay trigger is active.
+    pub cause: ReloadOverlayCause,
+    /// Staging worker step for [`ReloadOverlayCause::ResourceReload`], if any.
+    pub stage: Option<ReloadOverlayStage>,
+    /// Raw work progress in `0..=1`.
+    pub progress: f32,
+    /// Vanilla-smoothed progress in `0..=1`.
+    pub smoothed_progress: f32,
+    /// Milliseconds since this overlay's first frame.
+    pub elapsed_ms: f32,
+    /// Frame delta in milliseconds.
+    pub delta_ms: f32,
+    /// `None` while work is still in flight; `Some(ms)` since work completed.
+    pub finishing_ms: Option<f32>,
+    /// Resolved overlay style (after Monochrome Logo and `loading_overlay_style` listeners).
+    pub style: LoadingOverlayStyle,
+}
+
+impl ReloadOverlayState {
+    /// Creates an overlay state snapshot for `reload_overlay_v2`.
+    pub const fn new(cause: ReloadOverlayCause, progress: f32, style: LoadingOverlayStyle) -> Self {
+        Self {
+            cause,
+            stage: None,
+            progress,
+            smoothed_progress: progress,
+            elapsed_ms: 0.0,
+            delta_ms: 0.0,
+            finishing_ms: None,
+            style,
+        }
+    }
+
+    /// Sets the staging stage for a resource-pack reload.
+    pub const fn with_stage(mut self, stage: Option<ReloadOverlayStage>) -> Self {
+        self.stage = stage;
+        self
+    }
+
+    /// Sets timing and smoothed progress fields for the current frame.
+    pub const fn with_timing(
+        mut self,
+        smoothed_progress: f32,
+        elapsed_ms: f32,
+        delta_ms: f32,
+        finishing_ms: Option<f32>,
+    ) -> Self {
+        self.smoothed_progress = smoothed_progress;
+        self.elapsed_ms = elapsed_ms;
+        self.delta_ms = delta_ms;
+        self.finishing_ms = finishing_ms;
+        self
+    }
+}
+
+/// Presentation and lifecycle policy returned by a `reload_overlay_v2` listener that replaces
+/// the stock overlay for the current frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct ReloadOverlayReplacement {
+    /// `true` skips rendering the world underneath and satisfies deferred shader-swap gating.
+    pub opaque: bool,
+    /// `true` consumes keyboard and mouse input as the stock overlay does.
+    pub block_input: bool,
+    /// `true` asks the client to keep calling this hook after `finishing_ms` becomes `Some`,
+    /// bounded by [`MAX_RELOAD_OVERLAY_KEEP_ALIVE_MS`].
+    pub keep_alive: bool,
+}
+
+impl ReloadOverlayReplacement {
+    /// Opaque curtain that covers the world and blocks input.
+    pub const fn opaque_curtain() -> Self {
+        Self {
+            opaque: true,
+            block_input: true,
+            keep_alive: false,
+        }
+    }
+
+    /// Transparent overlay that leaves the world visible and input live.
+    pub const fn passthrough() -> Self {
+        Self {
+            opaque: false,
+            block_input: false,
+            keep_alive: false,
+        }
+    }
+
+    /// Sets whether the overlay stays active past work completion (up to the engine cap).
+    pub const fn with_keep_alive(mut self, keep_alive: bool) -> Self {
+        self.keep_alive = keep_alive;
+        self
+    }
+}

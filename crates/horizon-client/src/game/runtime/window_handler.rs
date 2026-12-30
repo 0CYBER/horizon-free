@@ -24,7 +24,7 @@ impl Game<'_> {
     }
 
     fn loading_overlay_preview_blocks_key(&self, event: &winit::event::KeyEvent) -> bool {
-        if self.loading_overlay_preview_active() {
+        if self.loading_overlay_preview_blocks_input() {
             return true;
         }
         let keys = &self.loading_overlay_preview_input.keys;
@@ -38,7 +38,7 @@ impl Game<'_> {
 
     /// Takes input before the raw mod hooks or the screen beneath the overlay can see it.
     fn loading_overlay_preview_takes(&mut self, event: &WindowEvent) -> bool {
-        let active = self.loading_overlay_preview_active();
+        let active = self.loading_overlay_preview_blocks_input();
         if active {
             self.prepare_loading_overlay_preview_input();
         }
@@ -991,7 +991,7 @@ impl Game<'_> {
         };
         self.handle_window_event(event_loop, id, event, input_trace::InputOrigin::User);
         if let Some((event, modifiers)) = key
-            && !self.loading_overlay_preview_active()
+            && !self.loading_overlay_preview_blocks_input()
         {
             let name = match event.physical_key {
                 PhysicalKey::Code(code) => horizon_client::keybinds::key_name(code),
@@ -1041,7 +1041,7 @@ impl Game<'_> {
         // A composited view renders offscreen but its keyboard/mouse owner still
         // controls a visible native window. A headless offscreen run never does.
         if self.pending_save.is_none()
-            && !self.loading_overlay_preview_active()
+            && !self.loading_overlay_preview_blocks_input()
             && !self.scripted_run()
             && !self.unclaimed_window
             && self.captured

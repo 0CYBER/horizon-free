@@ -837,7 +837,7 @@ impl Game<'_> {
     pub(in crate::game) fn set_sign_editor_lines(&mut self, lines: [String; 4]) -> bool {
         if self.player.is_none()
             || self.active_editor_overlay() != Some(EditorOverlay::Sign)
-            || self.loading_overlay_preview_active()
+            || self.loading_overlay_preview_blocks_input()
             || self.edited_sign().is_none()
             || lines
                 .iter()

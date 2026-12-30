@@ -587,6 +587,26 @@ leave the decision to the next listener or Horizon. The first replacement
 wins. This affects only the frame: mods cannot cancel, complete, or reschedule
 the save through this hook. The default widget screen ID remains `saving`.
 
+## Replacing loading and reload overlays
+
+Native and wasm client mods can use `Hooks::reload_overlay_v2` to replace
+resource-pack reloads (`ReloadOverlayCause::ResourceReload`), in-game shader
+compiles/toggles (`ShaderCompile`), and mod-requested previews (`Preview`).
+The event carries `event.state` (`cause`, `stage`, raw `progress`,
+`smoothed_progress`, `elapsed_ms`, `delta_ms`, `finishing_ms`, and the resolved
+`LoadingOverlayStyle`), the stock status `line`, and `event.draw` in GUI pixels.
+
+Return `Some(ReloadOverlayReplacement)` to claim the frame (the first
+replacement wins, running before `reload_overlay` v1 on resource reloads). Return
+`None` without drawing to fall through to `reload_overlay` v1 for
+`ResourceReload`, or directly to Horizon's stock painter for `ShaderCompile` and
+`Preview`. `opaque` controls whether world rendering is skipped underneath and
+satisfies deferred shader-swap gating; `block_input` gates input independently;
+and `keep_alive` keeps calling the hook after `finishing_ms` becomes `Some` so a
+custom exit animation can finish, capped at `MAX_RELOAD_OVERLAY_KEEP_ALIVE_MS`.
+Existing `reload_overlay` v1 listeners continue to work unchanged on resource
+reloads when no v2 listener claims the frame.
+
 ## Taking a screenshot
 
 `ClientHost::request_screenshot()` takes a screenshot as the screenshot key (F2) does. The next

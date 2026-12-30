@@ -198,7 +198,7 @@ impl Game<'_> {
             || self.input_source.is_some()
             || self.scripted_run()
             || self.reload_overlay_shown()
-            || self.loading_overlay_preview_active()
+            || self.loading_overlay_preview_blocks_input()
         {
             self.touch_clear();
             return PadState::default();

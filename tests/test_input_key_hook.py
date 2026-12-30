@@ -104,7 +104,7 @@ struct Game { window: Option<Window>, modifiers: u32, early: bool, input: bool, 
 impl Game {
     fn scripted_run(&self) -> bool { false }
     fn loading_overlay_preview_blocks_key(&self, _: &KeyEvent) -> bool { false }
-    fn loading_overlay_preview_active(&self) -> bool { false }
+    fn loading_overlay_preview_blocks_input(&self) -> bool { false }
     fn with_user_input<R>(&mut self, input: bool, f: impl FnOnce(&mut Self) -> R) -> R {
         let was = std::mem::replace(&mut self.input, input);
         let result = f(self);

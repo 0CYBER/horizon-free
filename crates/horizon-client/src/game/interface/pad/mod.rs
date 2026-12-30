@@ -535,7 +535,7 @@ impl Game<'_> {
             self.pad.taps_kept.reset();
             self.pad.in_use = false;
             // The keyboard's menu focus follows its widget all the same.
-            if !self.loading_overlay_preview_active() {
+            if !self.loading_overlay_preview_blocks_input() {
                 self.pad_menu_frame(event_loop);
             }
             return;
@@ -603,7 +603,7 @@ impl Game<'_> {
         for button in std::mem::take(&mut self.pad.taps) {
             self.pad.injected.set(button, false);
         }
-        if self.loading_overlay_preview_active() {
+        if self.loading_overlay_preview_blocks_input() {
             self.pad.state = state;
             self.pad_cancel_inputs(event_loop);
             let edges = self.pad.edges.update(&state, threshold);
@@ -671,7 +671,7 @@ impl Game<'_> {
                 radial_play::PollStep::Edge(button, down) => (button, down),
             };
             self.pad_edge(event_loop, button, down);
-            if self.loading_overlay_preview_active() {
+            if self.loading_overlay_preview_blocks_input() {
                 self.pad_cancel_inputs(event_loop);
                 return;
             }

@@ -1,0 +1,3 @@
+ids = ["hook:reload_overlay_v2", "method:Hooks::reload_overlay_v2", "type:ReloadOverlayCause", "type:ReloadOverlayState", "type:ReloadOverlayReplacement", "type:ReloadOverlayV2Event"]
+why = "Adds an additive client reload_overlay_v2 hook (native and Wasm) covering resource reloads, shader compiles, and previews with elapsed/delta/finishing timing, resolved LoadingOverlayStyle, and independent opaque, block_input, and bounded keep_alive controls."
+migrate = "Additive. Existing reload_overlay v1 listeners (such as horizon-rrls) keep running on resource reloads whenever no reload_overlay_v2 listener claims the frame; shader compiles and previews fall through directly to the stock painter."
