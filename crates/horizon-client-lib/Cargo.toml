@@ -114,7 +114,7 @@ horizon-winit-ios = { path = "../../ios/rust/winit" }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "time", "process", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 # DirectX 12, where Vulkan has no adapter or device, or by choice (`graphicsApi`, graphics.rs).
 # Shaders compile with FXC (d3dcompiler_47.dll, part of Windows), or on integrated GPUs with DXC
 # (dxcompiler.dll beside the game, gfx/dx12_compiler.rs).
@@ -331,6 +331,10 @@ path = "../horizon-client/tests/forced_chunks.rs"
 [[test]]
 name = "generation_saves"
 path = "../horizon-client/tests/generation_saves.rs"
+
+[[test]]
+name = "guarded_resource_overlays"
+path = "../horizon-client/tests/guarded_resource_overlays.rs"
 
 [[test]]
 name = "lan_bot"

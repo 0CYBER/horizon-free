@@ -108,6 +108,39 @@ pub fn junction(target: &Path, at: &Path) -> std::io::Result<()> {
     made
 }
 
+/// A guarded launch must not reuse or replace another game's unguarded overlay.
+pub fn redirection_guard() -> bool {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessMitigationPolicy, ProcessRedirectionTrustPolicy,
+    };
+    let mut flags = 0u32;
+    // SAFETY: the current process handle is valid, and the policy is a DWORD of flags.
+    let ok = unsafe {
+        GetProcessMitigationPolicy(
+            GetCurrentProcess(),
+            ProcessRedirectionTrustPolicy,
+            (&raw mut flags).cast(),
+            size_of_val(&flags),
+        )
+    };
+    // Older versions of Windows don't support the policy. Bit 0 enforces it, bit 1 only audits.
+    ok != 0 && flags & 1 != 0
+}
+
+/// RedirectionGuard can allow making a junction but refuse to follow it (#31938).
+/// Fall back only after removing our own junction. Never write through a link left behind.
+pub fn try_overlay_link(target: &Path, at: &Path) -> std::io::Result<bool> {
+    if junction(target, at).is_err() {
+        return Ok(false);
+    }
+    if std::fs::read_dir(at).is_ok() {
+        return Ok(true);
+    }
+    std::fs::remove_dir(at)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", at.display())))?;
+    Ok(false)
+}
+
 /// Removes a junction or a link at `path`, leaving what it points to alone.
 pub fn remove_link(path: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {

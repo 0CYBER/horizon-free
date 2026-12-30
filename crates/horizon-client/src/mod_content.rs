@@ -3871,8 +3871,14 @@ impl Overlay<'_> {
         Ok(overlay)
     }
     fn link_children(&self, rel: &Path) -> Result<()> {
-        let Ok(read) = fs::read_dir(self.base.join(rel)) else {
-            return Ok(());
+        let dir = self.base.join(rel);
+        let read = match fs::read_dir(&dir) {
+            Ok(read) => read,
+            #[cfg(windows)]
+            Err(e) if e.raw_os_error() == Some(448) => {
+                return Err(format!("{}: {e}", dir.display()).into());
+            }
+            Err(_) => return Ok(()),
         };
         for entry in read.flatten() {
             let rel = rel.join(entry.file_name());
@@ -3938,19 +3944,25 @@ fn out_path(overlay: &Overlay<'_>, rel: &str) -> PathBuf {
 use std::os::unix::fs::symlink as link;
 #[cfg(not(unix))]
 fn link(target: &Path, at: &Path) -> std::io::Result<()> {
-    if target.is_dir() {
-        // A whole directory in one junction, as unix links it with one symlink.
+    let context = |e: std::io::Error| {
+        std::io::Error::new(
+            e.kind(),
+            format!("{} → {}: {e}", target.display(), at.display()),
+        )
+    };
+    if fs::metadata(target).map_err(context)?.is_dir() {
         #[cfg(windows)]
-        if !at.exists() && horizon_mod_package::junction::junction(target, at).is_ok() {
+        if horizon_mod_package::junction::try_overlay_link(target, at)? {
             return Ok(());
         }
-        fs::create_dir_all(at)?;
-        for entry in fs::read_dir(target)?.flatten() {
+        fs::create_dir_all(at).map_err(context)?;
+        for entry in fs::read_dir(target).map_err(context)? {
+            let entry = entry.map_err(context)?;
             link(&entry.path(), &at.join(entry.file_name()))?;
         }
         Ok(())
     } else {
-        link_file(target, at, |target, at| fs::hard_link(target, at))
+        link_file(target, at, |target, at| fs::hard_link(target, at)).map_err(context)
     }
 }
 /// A file of the overlay where symlinks need a privilege: a hard link to the base's file, which costs a name where
@@ -4609,6 +4621,12 @@ fn stamp(
         "horizon mod content 9".to_owned(),
         serde_json::to_string(inventory)?,
     ];
+    // Separate roots use the usual locks and pruning. A policy change isn't cache damage:
+    // another game can still be reading the root whose junctions this process can't open.
+    #[cfg(windows)]
+    if horizon_mod_package::junction::redirection_guard() {
+        parts.push("RedirectionGuard".into());
+    }
     // The path is not part of the build: the same game binary moved to another
     // path keeps the roots it built.
     let exe = std::env::current_exe()?;
@@ -4634,9 +4652,12 @@ fn stamp(
         horizon_protocol::item::custom::entries().map(|(_, name)| format!("component {name}")),
     );
     let base = std::path::absolute(base)?;
-    parts.push(
-        String::from_utf8_lossy(&fs::read(base.join("horizon-resources.json"))?).into_owned(),
-    );
+    let manifest = base.join("horizon-resources.json");
+    let bytes = fs::read(&manifest);
+    #[cfg(windows)]
+    let bytes = bytes.map_err(|e| format!("{}: {e}", manifest.display()));
+    let bytes = bytes?;
+    parts.push(String::from_utf8_lossy(&bytes).into_owned());
     for name in JSON_TABLES.iter().chain(&NBT_TABLES).chain(&TAG_BUNDLES) {
         if base.join(name).exists() {
             parts.push(meta(&base.join(name))?);
