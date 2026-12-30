@@ -1423,6 +1423,7 @@
   "{host} isn't a computer ssh can connect to.": "{host} 不是 ssh 能连接到的计算机。",
   "{id} is up to date.": "{id} 已是最新。",
   "{id} {version}\nSHA-512: {hash}": "{id} {version}\nSHA-512：{hash}",
+  "…and {count} more": "…还有 {count} 个",
   "{id}: an api listener at {library} on the other target crosses through the game, and {reason}: add #[derive(mod_api::Wire)] to it": "{id}：位于另一个目标的库 {library} 中的 API 监听器通过游戏跨越边界，并且 {reason}：请为它添加 #[derive(mod_api::Wire)]",
   "{id}: internals access to {library} needs the same target: the same binary on native, the same dependency group on wasm": "{id}：对库 {library} 的内部接口访问需要相同目标：原生时使用同一二进制，wasm 时使用同一依赖组",
   "{instance} is building: one build at a time.": "{instance} 正在构建：一次只能进行一个构建。",

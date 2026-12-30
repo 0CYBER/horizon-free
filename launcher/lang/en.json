@@ -1952,6 +1952,7 @@
   "{id} ({file}) uses [[inject]], which was removed: turn it off, or install a version that listens through a typed hook.": "{id} ({file}) uses [[inject]], which was removed: turn it off, or install a version that listens through a typed hook.",
   "{id} is up to date.": "{id} is up to date.",
   "{id} {version}\nSHA-512: {hash}": "{id} {version}\nSHA-512: {hash}",
+  "…and {count} more": "…and {count} more",
   "{instance} is building: one build at a time.": "{instance} is building: one build at a time.",
   "{instance} is running": "{instance} is running",
   "{instance} is starting": "{instance} is starting",
