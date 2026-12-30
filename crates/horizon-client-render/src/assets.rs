@@ -411,7 +411,7 @@ impl RenderAssets {
                 sprites.insert(id)?;
             }
         }
-        // A server draws no block and no item: its block models (about 24 MB
+        // A server draws no block and no item: its block models (about 16 MB
         // baked) and item model library (7 MB) stay empty.
         let parsed = match parsed {
             Some(parsed) => parsed,

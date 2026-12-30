@@ -73,7 +73,7 @@ fn close<const N: usize>(actual: [[f32; N]; 4], expected: [[f32; N]; 4]) {
         );
     }
 }
-fn face(model: &BakedModel, facing: Direction) -> &ModelQuad {
+fn face(model: &BakedModel, facing: Direction) -> &BakedQuad {
     &model
         .faces
         .iter()

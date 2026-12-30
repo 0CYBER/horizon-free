@@ -11,7 +11,8 @@ use horizon_assets::{
         bind::{Properties, PropertySchema, PropertyValues, SelectedModels},
         choice::CompiledChoices,
     },
-    model::Direction,
+    model::{Direction, Material},
+    resolve::ResolvedCuboidModel,
 };
 use horizon_core::interned_table::{Interned, InternedTable};
 use horizon_core::{
@@ -24,9 +25,9 @@ use horizon_world::{
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 /// The geometry-only part of `prepareQuadShape`, shared by every block state
@@ -95,8 +96,12 @@ impl QuadShape {
         }
     }
 }
+/// The catalog keeps one material per distinct sprite name and translucency flag.
+pub type BakedQuad = ModelQuad<Arc<Material>>;
+
+#[derive(Clone)]
 pub struct BakedFace {
-    pub quad: ModelQuad,
+    pub quad: BakedQuad,
     pub layer: u32,
     /// The texels under the quad's UVs are all opaque (`SpriteContents.computeTransparency`):
     /// drawn in the solid layer without an alpha test.
@@ -106,7 +111,7 @@ pub struct BakedFace {
     /// The Fusion connecting texture rule its sprite joins by ([`crate::fusion`]), plus one:
     /// two bytes, within the padding every face already has.
     pub fusion: Option<std::num::NonZeroU16>,
-    pub shape: QuadShape,
+    pub shape: Arc<QuadShape>,
     /// The quad's own UVs in `TerrainVertex` fixed point, which the mesh
     /// otherwise recomputes for every face of every block.
     pub uv_fixed: [[u16; 2]; 4],
@@ -119,7 +124,25 @@ impl BakedFace {
         translucent: bool,
         fusion: Option<std::num::NonZeroU16>,
     ) -> Self {
-        let shape = QuadShape::new(&quad.positions, quad.facing);
+        let shape = Arc::new(QuadShape::new(&quad.positions, quad.facing));
+        Self::with_shape(
+            quad.map_material(Arc::new),
+            shape,
+            layer,
+            opaque,
+            translucent,
+            fusion,
+        )
+    }
+
+    fn with_shape(
+        quad: BakedQuad,
+        shape: Arc<QuadShape>,
+        layer: u32,
+        opaque: bool,
+        translucent: bool,
+        fusion: Option<std::num::NonZeroU16>,
+    ) -> Self {
         let uv_fixed = crate::mesher::baked_uv(quad.uv);
         Self {
             quad,
@@ -132,6 +155,44 @@ impl BakedFace {
         }
     }
 }
+// Ordered position bits and facing determine the lighting bounds and packing hint.
+type ShapeKey = ([[u32; 3]; 4], u8);
+
+/// Temporary indices for one resource load. Sprite layers can alias, so the
+/// material key includes the original name as well as forced translucency.
+#[derive(Default)]
+struct FacePool {
+    materials: HashSet<Arc<Material>>,
+    shapes: HashMap<ShapeKey, Arc<QuadShape>>,
+}
+
+impl FacePool {
+    fn material(&mut self, material: Material) -> Arc<Material> {
+        if let Some(shared) = self.materials.get(&material) {
+            return Arc::clone(shared);
+        }
+        let shared = Arc::new(material);
+        self.materials.insert(Arc::clone(&shared));
+        shared
+    }
+
+    fn shape(&mut self, quad: &ModelQuad) -> Arc<QuadShape> {
+        let key = (
+            quad.positions.map(|p| p.map(f32::to_bits)),
+            quad.facing as u8,
+        );
+        // Vanilla uses about 5,000 keys. Bound the temporary table for packs
+        // with a different shape on nearly every face, still reusing hits.
+        const MAX_SHAPES: usize = 8192;
+        let bake = || Arc::new(QuadShape::new(&quad.positions, quad.facing));
+        if self.shapes.len() >= MAX_SHAPES {
+            self.shapes.get(&key).cloned().unwrap_or_else(bake)
+        } else {
+            Arc::clone(self.shapes.entry(key).or_insert_with(bake))
+        }
+    }
+}
+
 pub struct BakedModel {
     pub ambient_occlusion: bool,
     /// The model's particle slot also exists for models without block faces.
@@ -238,35 +299,46 @@ fn bake_variant(
     turns: [u8; 3],
     lock: bool,
 ) -> Result<BakedModel> {
+    let mut bake_resolved = model_baker();
     bake_resolved(sprites, &library.resolve(name)?, turns, lock)
 }
-/// Bakes a resolved `model`, turned and UV-locked as a variant says.
-fn bake_resolved(
-    sprites: &mut Sprites,
-    model: &horizon_assets::resolve::ResolvedCuboidModel,
-    turns: [u8; 3],
-    lock: bool,
-) -> Result<BakedModel> {
-    let particle = model
-        .material("particle")?
-        .map(|material| sprites.insert(&material.sprite))
-        .transpose()?;
-    let quads = bake_block_model(model, BlockModelTransform::new(turns, lock))?;
-    // Sized up front: collecting from `Result`s doubles past the end, and every state keeps these.
-    let mut faces = Vec::with_capacity(quads.len());
-    for quad in quads {
-        let layer = sprites.insert(&quad.material.sprite)?;
-        let (translucent, opaque) = face_transparency(sprites, &quad, layer);
-        faces.push(BakedFace::new(quad, layer, opaque, translucent, None));
+
+/// A batch of models shares immutable materials and lighting shapes. Dropping
+/// the baker after the last variant releases both lookup tables.
+fn model_baker()
+-> impl FnMut(&mut Sprites, &ResolvedCuboidModel, [u8; 3], bool) -> Result<BakedModel> {
+    let mut pool = FacePool::default();
+    move |sprites, model, turns, lock| {
+        let particle = model
+            .material("particle")?
+            .map(|material| sprites.insert(&material.sprite))
+            .transpose()?;
+        let quads = bake_block_model(model, BlockModelTransform::new(turns, lock))?;
+        // Sized up front: collecting from `Result`s doubles past the end, and every state keeps these.
+        let mut faces = Vec::with_capacity(quads.len());
+        for quad in quads {
+            let layer = sprites.insert(&quad.material.sprite)?;
+            let shape = pool.shape(&quad);
+            let quad = quad.map_material(|m| pool.material(m));
+            let (translucent, opaque) = face_transparency(sprites, &quad, layer);
+            faces.push(BakedFace::with_shape(
+                quad,
+                shape,
+                layer,
+                opaque,
+                translucent,
+                None,
+            ));
+        }
+        Ok(BakedModel {
+            ambient_occlusion: model.ambient_occlusion,
+            particle,
+            faces,
+        })
     }
-    Ok(BakedModel {
-        ambient_occlusion: model.ambient_occlusion,
-        particle,
-        faces,
-    })
 }
 
-fn face_transparency(sprites: &Sprites, quad: &ModelQuad, layer: u32) -> (bool, bool) {
+fn face_transparency(sprites: &Sprites, quad: &BakedQuad, layer: u32) -> (bool, bool) {
     // A model's `render_type` replaces the pass its sprite would pick.
     match quad.render_type {
         Some(RenderType::Translucent | RenderType::Tripwire) => (true, false),
@@ -569,6 +641,7 @@ impl StateModels {
             .collect();
         sprites.plan_within_capacity(named.iter().copied());
         sprites.prefetch(named);
+        let mut bake_resolved = model_baker();
         let mut baked = Vec::with_capacity(variants.len());
         let mut index = BTreeMap::new();
         for (name, turns, lock) in variants {
@@ -581,6 +654,7 @@ impl StateModels {
             };
             baked.push((variant, model));
         }
+        drop(bake_resolved);
         // Every variant of every definition was baked above.
         let choices: Vec<_> = choices.iter().map(|c| c.map(|v| index[&key(v)])).collect();
         drop(row_of);

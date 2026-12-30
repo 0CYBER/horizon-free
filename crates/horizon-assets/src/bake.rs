@@ -9,13 +9,13 @@ mod transform;
 pub use transform::BlockModelTransform;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ModelQuad {
+pub struct ModelQuad<M = Material> {
     pub positions: [[f32; 3]; 4],
     /// Normalized unit-atlas coordinates, before placement in a larger atlas.
     pub uv: [[f32; 2]; 4],
     pub facing: Direction,
     pub cull: Option<Direction>,
-    pub material: Material,
+    pub material: M,
     pub tint_index: i32,
     pub shade_direction_override: Option<Direction>,
     /// The face's or element's `light_emission`.
@@ -29,6 +29,27 @@ pub struct ModelQuad {
     pub render_type: Option<RenderType>,
     /// False for a loader quad that takes no directional shading.
     pub shade: bool,
+}
+
+impl<M> ModelQuad<M> {
+    /// Change how the material is held without rebaking geometry or lighting.
+    pub fn map_material<N>(self, f: impl FnOnce(M) -> N) -> ModelQuad<N> {
+        ModelQuad {
+            material: f(self.material),
+            positions: self.positions,
+            uv: self.uv,
+            facing: self.facing,
+            cull: self.cull,
+            tint_index: self.tint_index,
+            shade_direction_override: self.shade_direction_override,
+            light_emission: self.light_emission,
+            light: self.light,
+            color: self.color,
+            ambient_occlusion: self.ambient_occlusion,
+            render_type: self.render_type,
+            shade: self.shade,
+        }
+    }
 }
 
 /// NeoForge's `render_type` names.

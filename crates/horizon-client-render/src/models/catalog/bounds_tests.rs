@@ -29,9 +29,10 @@ fn catalog(definition: &str) -> StateModels {
         let library =
             horizon_assets::resolve::ModelLibrary::new(BTreeMap::from([(name.clone(), model)]))
                 .unwrap();
-        let baked = bake_resolved(
+        let baked = bake_variant(
             &mut Sprites::default(),
-            &library.resolve(&name).unwrap(),
+            &library,
+            &name,
             turns,
             false,
         )

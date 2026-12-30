@@ -1192,7 +1192,7 @@ struct FallingModel {
     /// The drawn faces' quads, in the vertices' order, which light each face of a landed
     /// block. None when such a block can't be an instance: blended, a tinted face (its colour
     /// depends on where it is), or more faces than a cube.
-    faces: Option<Vec<horizon_assets::bake::ModelQuad>>,
+    faces: Option<Vec<horizon_client::models::catalog::BakedQuad>>,
 }
 
 /// Falling models by state and selected-model slot list, with a running

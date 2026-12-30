@@ -46,7 +46,7 @@ pub enum GuiLight {
     Front,
     Side,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Material {
     pub sprite: String,
     pub force_translucent: bool,

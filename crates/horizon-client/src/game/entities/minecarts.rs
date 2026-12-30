@@ -2438,7 +2438,7 @@ impl Game<'_> {
         state: BlockStateId,
         seed: i64,
         m: glam::Mat4,
-        light: impl Fn(&horizon_assets::bake::ModelQuad) -> u32,
+        light: impl Fn(&horizon_client::models::catalog::BakedQuad) -> u32,
         diffuse: bool,
         tint: impl Fn(i32) -> Option<u32>,
         out: &mut Vec<Vertex>,
@@ -2455,7 +2455,7 @@ impl Game<'_> {
         &self,
         models: impl IntoIterator<Item = &'m horizon_client::models::catalog::BakedModel>,
         m: glam::Mat4,
-        light: impl Fn(&horizon_assets::bake::ModelQuad) -> u32,
+        light: impl Fn(&horizon_client::models::catalog::BakedQuad) -> u32,
         diffuse: bool,
         tint: impl Fn(i32) -> Option<u32>,
         out: &mut Vec<Vertex>,
@@ -2788,8 +2788,8 @@ pub(super) struct PreparedModelFace {
 }
 
 impl PreparedModelFace {
-    pub(super) fn new(
-        quad: &horizon_assets::bake::ModelQuad,
+    pub(super) fn new<M>(
+        quad: &horizon_assets::bake::ModelQuad<M>,
         sprite: horizon_client::hud::Rect,
     ) -> Self {
         Self {

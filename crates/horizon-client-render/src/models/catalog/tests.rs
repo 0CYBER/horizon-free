@@ -337,6 +337,30 @@ fn a_standalone_model_a_state_bakes_unturned_is_shared() -> Result<()> {
 }
 
 #[test]
+fn matching_geometry_and_sprite_preserve_forced_translucency() -> Result<()> {
+    let mut bake_resolved = model_baker();
+    let mut sprites = Sprites::default();
+    for forced in [false, true, false] {
+        let json = serde_json::json!({
+            "textures": {"panel": {"sprite": "minecraft:missingno", "force_translucent": forced}},
+            "elements": [{
+                "from": [0, 0, 0], "to": [16, 16, 16],
+                "faces": {"up": {"texture": "#panel"}}
+            }]
+        });
+        let model = horizon_assets::model::CuboidModel::from_json(&json.to_string())?;
+        let library = horizon_assets::resolve::ModelLibrary::new(BTreeMap::from([(
+            "test:panel".into(),
+            model,
+        )]))?;
+        let baked = bake_resolved(&mut sprites, &library.resolve("test:panel")?, [0; 3], false)?;
+        // The missing texture is opaque. Only the material can force a translucent pass.
+        assert_eq!(baked.faces[0].translucent, forced);
+    }
+    Ok(())
+}
+
+#[test]
 fn cull_flags_tracks_culled_uncullable_and_rotations() {
     assert_eq!(std::mem::size_of::<CullFlags>(), 1);
     let bake = |json: &str, turns: [u8; 3]| {
@@ -346,9 +370,10 @@ fn cull_flags_tracks_culled_uncullable_and_rotations() {
             model,
         )]))
         .unwrap();
-        bake_resolved(
+        bake_variant(
             &mut Sprites::default(),
-            &library.resolve("horizon:test").unwrap(),
+            &library,
+            "horizon:test",
             turns,
             false,
         )
@@ -532,13 +557,7 @@ fn model_slots_at_small_matches_models_at_inline_and_spilled() {
         let library =
             horizon_assets::resolve::ModelLibrary::new(BTreeMap::from([(name.to_owned(), model)]))
                 .unwrap();
-        let baked = bake_resolved(
-            &mut Sprites::default(),
-            &library.resolve(name).unwrap(),
-            [0; 3],
-            false,
-        )
-        .unwrap();
+        let baked = bake_variant(&mut Sprites::default(), &library, name, [0; 3], false).unwrap();
         (
             Variant {
                 model: name.to_owned(),
@@ -660,9 +679,10 @@ fn models_mut_invalidates_cull_flags_for_face_cull_edits() {
         model,
     )]))
     .unwrap();
-    let baked = bake_resolved(
+    let baked = bake_variant(
         &mut Sprites::default(),
-        &library.resolve("horizon:panel").unwrap(),
+        &library,
+        "horizon:panel",
         [0; 3],
         false,
     )

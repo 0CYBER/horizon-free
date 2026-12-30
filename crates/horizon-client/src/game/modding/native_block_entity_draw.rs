@@ -1893,7 +1893,8 @@ impl Game<'_> {
         let mut faces = Vec::new();
         for (_, model) in models {
             for face in &model.faces {
-                let mut quad = face.quad.clone();
+                let mut copy = face.clone();
+                let quad = &mut copy.quad;
                 if quad.tint_index >= 0
                     && let Some(rgb) = self.default_block_tint(state, quad.tint_index)
                 {
@@ -1904,13 +1905,7 @@ impl Game<'_> {
                     let a = (base >> 24) & 0xff;
                     quad.color = Some(((a << 24) | (r << 16) | (g << 8) | b) as i32);
                 }
-                faces.push(horizon_client::models::catalog::BakedFace::new(
-                    quad,
-                    face.layer,
-                    face.opaque,
-                    face.translucent,
-                    face.fusion,
-                ));
+                faces.push(copy);
             }
         }
         let translucent = faces.iter().any(|face| {

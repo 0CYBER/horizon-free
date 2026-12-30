@@ -2618,11 +2618,11 @@ impl MeshTables {
     /// drawn as the only block at `pos`, as `MovingBlockRenderState` gives
     /// it: `light` is the world's stored light (sky << 4 | block) at a
     /// position. For block models drawn outside the chunk mesh.
-    pub fn flat_light(
+    pub fn flat_light<M>(
         &self,
         state: BlockStateId,
         pos: [i32; 3],
-        quad: &horizon_assets::bake::ModelQuad,
+        quad: &horizon_assets::bake::ModelQuad<M>,
         light: impl Fn([i32; 3]) -> u8,
     ) -> u32 {
         let own = self.info.get(state.0 as usize);

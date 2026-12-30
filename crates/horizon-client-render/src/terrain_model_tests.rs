@@ -59,7 +59,7 @@ fn late_unknown_material_or_sprite_rejects_the_whole_model() {
     );
     assert!(accepted);
     assert_eq!(output.len(), 8);
-    faces[1].quad.material.sprite = "test:missing".into();
+    std::sync::Arc::make_mut(&mut faces[1].quad.material).sprite = "test:missing".into();
     let (accepted, output) = draw(&faces, Mat4::IDENTITY, Default::default());
     assert!(!accepted);
     assert!(output.is_empty());
@@ -142,7 +142,7 @@ fn invalid_shift_and_singular_pose_emit_nothing() {
 #[test]
 fn a_deduplicated_array_layer_is_not_the_same_named_source_sprite() {
     let mut alias = face();
-    alias.quad.material.sprite = "test:alias".into();
+    std::sync::Arc::make_mut(&mut alias.quad.material).sprite = "test:alias".into();
     let mut output = Vec::new();
     assert!(draw_model(
         &[face(), alias],
@@ -263,7 +263,7 @@ fn translucent_quads_and_force_translucent_route_to_translucent_material() {
 
     let mut forced = face();
     forced.quad.render_type = Some(RenderType::Solid);
-    forced.quad.material.force_translucent = true;
+    std::sync::Arc::make_mut(&mut forced.quad.material).force_translucent = true;
 
     let mut sprite_translucent = face();
     sprite_translucent.quad.render_type = None;
