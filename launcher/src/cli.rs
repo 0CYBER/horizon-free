@@ -1441,91 +1441,10 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 &mut std::io::stdout(),
             );
         }
-        Cmd::Versions { installed: true } => {
-            let installed = backend::installed();
-            let selected = instances::selected().resolve_version(None).ok();
-            if as_json {
-                json(serde_json::json!({ "installed": installed, "selected": selected }));
-            } else if installed.is_empty() {
-                println!("No version is installed.");
-            }
-            for tag in installed.iter().filter(|_| !as_json) {
-                let mark = if selected.as_ref() == Some(tag) {
-                    "*"
-                } else {
-                    " "
-                };
-                let state = if !backend::check_prepared(tag) {
-                    "not prepared"
-                } else if backend::has_sounds(tag) {
-                    "prepared"
-                } else {
-                    "prepared, no sounds (prepare again)"
-                };
-                let label =
-                    horizon_launcher::developer_install::label(tag).unwrap_or_else(|| tag.clone());
-                println!("{mark} {label}  {state}");
-            }
-        }
-        Cmd::Versions { installed: false } => {
-            let releases = backend::releases()?;
-            if as_json {
-                json(releases.iter().map(release_json).collect());
-                return Ok(0);
-            }
-            let installed = backend::installed();
-            for r in &releases {
-                let state = match (installed.contains(&r.tag), r.asset.is_some()) {
-                    (true, _) => tr("installed"),
-                    (false, true) => "",
-                    (false, false) if r.withdrawn => {
-                        tr("This version can no longer be downloaded.")
-                    }
-                    (false, false) => tr("No build for this platform"),
-                };
-                println!("{:<15} {}  {}", r.tag, r.date, state);
-            }
-        }
-        Cmd::Install { tag, download_only } => {
-            let label = format!("Installing {tag}");
-            let mode = if download_only {
-                InstallMode::DownloadOnly
-            } else {
-                InstallMode::Select
-            };
-            let tag = backend::install_tag(&tag, mode, progress(label))?;
-            if !download_only {
-                say_held();
-            }
-            if as_json {
-                json(
-                    serde_json::json!({ "installed": tag, "prepared": backend::check_prepared(&tag) }),
-                );
-            } else if backend::check_prepared(&tag) {
-                println!(
-                    "Installed {tag}. It is prepared already, from another installed version."
-                );
-            } else {
-                println!(
-                    "Installed {tag}. Prepare it next: horizon-launcher prepare --version {tag}"
-                );
-            }
-        }
-        Cmd::Storage { clear } => {
-            let storage = Storage::open().map_err(native_mods::cache_error)?;
-            let (row, all) = match clear {
-                Some(ClearStorage::Row(row)) => (Some(row), false),
-                Some(ClearStorage::All) => (None, true),
-                None => (None, false),
-            };
-            let report = storage.report(row, all).map_err(native_mods::cache_error)?;
-            println!("{}", serde_json::to_string_pretty(&report).unwrap());
-            if row.is_some() || all {
-                if let Some(kept) = report.rows.iter().flat_map(|row| &row.kept).next() {
-                    return Err(kept.reason.clone());
-                }
-            }
-        }
+        Cmd::Versions { installed: true } => versions::installed(as_json)?,
+        Cmd::Versions { installed: false } => versions::available(as_json)?,
+        Cmd::Install { tag, download_only } => versions::install(tag, download_only, as_json)?,
+        Cmd::Storage { clear } => preferences::storage(clear)?,
         Cmd::NativeLock {
             folder,
             update_lock,
@@ -1546,153 +1465,26 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             back_up_worlds,
             timings,
             verbose,
-        } => {
-            reject_native_build_json_diagnostics(as_json, timings, verbose)?;
-            native_permission(trust_native_code)?;
-            native_mods::mixins_from_source(mixins_from_source);
-            // One refreshed snapshot of the lists for the whole command, as the app's builds.
-            let _lists = native_mods::Operation::start();
-            if catalog {
-                let discovered =
-                    native_mods::pinned_catalog_with_modules(&folder.expect("required by clap"))?;
-                let destination = catalog_output.ok_or("--catalog requires --catalog-output")?;
-                let destination = discovered.snapshot(&destination)?;
-                println!("{}", destination.display());
-                return Ok(0);
-            }
-            if sync_internals {
-                let entries = native_mods::sync_internals(&folder.expect("required by clap"))?;
-                println!(
-                    "{}",
-                    serde_json::to_string(&entries).map_err(|error| error.to_string())?
-                );
-                return Ok(0);
-            }
-            if trust_native_code {
-                native_mods::trust_native_code();
-            }
-            let diagnostics = native_mods::Diagnostics { timings, verbose };
-            let progress = native_progress(std::io::stderr().is_terminal());
-            let steps = |step| {
-                if let Some(label) = progress(step) {
-                    eprintln!("{label}");
-                }
-            };
-            if let Some(output) = server_output {
-                // Export mode records approval against the required source folder.
-                // It does not read or change any instance.
-                let folder = folder.unwrap();
-                let base = match &version {
-                    Some(v) => backend::resolve_version(Some(v))?,
-                    // The instance's version is never looked at here: the newest installed
-                    // release or Nightly, or that one with `--update` (never a native build).
-                    None => native_mods::base_for(None, &backend::installed(), update)
-                        .ok_or_else(backend::no_version_installed)?,
-                };
-                let built = native_mods::build_server(
-                    &base,
-                    &folder,
-                    &output,
-                    profile,
-                    native_mods::ServerExport {
-                        allow_jar_downloads,
-                        diagnostics,
-                    },
-                    steps,
-                    registry_consent,
-                )?;
-                let built = std::path::absolute(&built).unwrap_or(built);
-                let path = built.display().to_string();
-                println!(
-                    "{}",
-                    trf("Built the server engine: {path}", &[("path", &path)])
-                );
-                println!(
-                    "{}",
-                    tr(
-                        "Point the server at it: set engine.path to this file in the server's \
-                        server.toml (docs/hosting.md); the launcher writes nothing itself."
-                    )
-                );
-                return Ok(0);
-            }
-            let target = match &instance {
-                Some(name) => instances::find(name)?,
-                None => instances::selected(),
-            };
-            let target = match profile {
-                Some(profile) => {
-                    instances::edit_id(&target.id, |meta| meta.native_profile = Some(profile))?
-                }
-                None => target,
-            };
-            let base = match version {
-                Some(v) => backend::resolve_version(Some(&v))?,
-                None => {
-                    let plays = match target.resolve_version(None) {
-                        Err(e) if !update && target.held.on.is_some() => return Err(e),
-                        resolved => resolved.ok(),
-                    };
-                    native_mods::base_for(plays.as_deref(), &backend::installed(), update)
-                        .ok_or_else(backend::no_version_installed)?
-                }
-            };
-            let explicit = folder.is_some() || profile.is_some();
-            let profile = explicit.then_some(target.native_profile);
-            let asked = native_mods::Asked {
-                caller: native_mods::Caller::CommandLine,
-                back_up: match back_up_worlds {
-                    true => native_mods::BackUp::All,
-                    false => native_mods::BackUp::Ask,
-                },
-                diagnostics,
-            };
-            // The installed mods are staged once this build has its turn: never before a wait.
-            let built = match folder {
-                Some(folder) => native_mods::build(
-                    &base,
-                    &folder,
-                    &target,
-                    profile,
-                    asked,
-                    steps,
-                    registry_consent,
-                ),
-                None => native_mods::build_installed(
-                    &base,
-                    &target,
-                    profile,
-                    asked,
-                    steps,
-                    registry_consent,
-                ),
-            };
-            let built = built.map_err(|error| {
-                    if let native_mods::Failed::Worlds(stake) = &error {
-                        return trf(
-                            "{error}\n{stay}: nothing changed. Or run again with --back-up-worlds to back them up into {backups} and build without the mods named.",
-                            &[
-                                ("error", &stake.text),
-                                ("stay", &native_mods::fit::stay(&stake.stay)),
-                                ("backups", &stake.backups.display().to_string()),
-                            ],
-                        );
-                    }
-                    if let native_mods::Failed::Mismatch(_) = error {
-                        let error = error.to_string();
-                        trf("{error} Run `cargo horizon-mod update --horizon {commit}` in each mod's folder to pin it to this game, then build again.", &[("error", &error), ("commit", &base)])
-                    } else {
-                        String::from(error)
-                    }
-                })?;
-            println!(
-                "{}",
-                trf(
-                    "{build} built and selected for its instance.",
-                    &[("build", &built)]
-                )
-            );
-        }
+        } => native_build::run(
+            native_build::Options {
+                sync_internals,
+                catalog,
+                catalog_output,
+                folder,
+                server_output,
+                allow_jar_downloads,
+                instance,
+                version,
+                update,
+                trust_native_code,
+                profile,
+                mixins_from_source,
+                back_up_worlds,
+                timings,
+                verbose,
+            },
+            as_json,
+        )?,
         Cmd::DeveloperInstall(args) => developer_builds::install(args, as_json)?,
         Cmd::Remove { tag } => {
             backend::remove_version(&tag)?;
@@ -1707,41 +1499,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             minecraft,
             download,
             version,
-        } => {
-            // What Play would start: the selected instance's version (a Java one has none).
-            let selected = instances::selected();
-            let tag = match selected.java {
-                None => selected.resolve_version(version.as_deref())?,
-                Some(_) => backend::resolve_version(version.as_deref())?,
-            };
-            let minecraft = backend::minecraft_dir(minecraft)?;
-            let from = if download {
-                backend::MinecraftFrom::Mojang
-            } else {
-                backend::MinecraftFrom::Install
-            };
-            let (tag, native) = backend::prepare_target(&tag);
-            let code = backend::prepare_job::attached(&tag, &minecraft, from)?;
-            if code != 0 {
-                return Ok(code);
-            }
-            if !backend::check_prepared(&tag) {
-                return Err(trf(
-                    "The preparation of {version} ended, but its files are still not ready, so the game can't start.",
-                    &[("version", native.as_deref().unwrap_or(tag.as_str()))],
-                ));
-            }
-            match &native {
-                Some(build) => println!(
-                    "{}",
-                    trf(
-                        "{build} is prepared: it reads the prepared files of {tag}.",
-                        &[("build", build.as_str()), ("tag", tag.as_str())],
-                    )
-                ),
-                None => println!("{tag} is prepared."),
-            }
-        }
+        } => return play::prepare(minecraft, download, version),
         Cmd::Play {
             allow_jar_downloads,
             version,
@@ -1755,171 +1513,27 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             arg,
             account,
         } => {
-            #[cfg(target_os = "linux")]
-            let instance = match &steam_instance {
-                Some(encoded) => horizon_launcher::steam::instance(encoded).map_err(|error| {
-                    trf(
-                        "Steam could not start this instance. {error}",
-                        &[("error", &error)],
-                    )
-                })?,
-                None => instances::for_launch(instance.as_deref())?,
-            };
-            #[cfg(not(target_os = "linux"))]
-            let instance = instances::for_launch(instance.as_deref())?;
-            #[cfg(not(target_os = "linux"))]
-            let steam_instance: Option<String> = None;
-            let explain = |error: String| {
-                if steam_instance.is_some() {
-                    trf(
-                        "Steam could not start “{name}”. {error}",
-                        &[("name", &instance.name), ("error", &error)],
-                    )
-                } else {
-                    error
-                }
-            };
-            let play = |cmd, recheck| {
-                let run = |cmd| attached_with_recheck(cmd, recheck);
+            return play::run(play::Options {
+                allow_jar_downloads,
+                version,
+                instance,
                 #[cfg(target_os = "linux")]
-                if steam_instance.is_some() {
-                    return horizon_launcher::steam::play(cmd, &instance.launch, run);
-                }
-                horizon_launcher::launch::wrap(cmd, &instance.launch).and_then(run)
-            };
-            if instance.java.is_some() {
-                if version.is_some()
-                    || world.is_some()
-                    || join.is_some()
-                    || creative
-                    || account.is_some()
-                {
-                    return Err(format!(
-                        "{} plays Minecraft: Java Edition: --version, --world, --creative, \
-                         --join and --account are for Horizon instances.",
-                        instance.name
-                    ));
-                }
-                let server = server.map(|server| {
-                    let list = server_list::List::load(&instance.home);
-                    server_list::find(&list, &server).map_or(server, |(_, s)| s.ip)
-                });
-                let cmd =
-                    backend::java_game(&instance, server.as_deref(), &|line| eprintln!("{line}"));
-                if let Some(e) = account::take_unsaved() {
-                    eprintln!("{e}");
-                }
-                let mut cmd = cmd.map_err(explain)?;
-                cmd.args(arg);
-                let vars = instance.vars(cmd.get_program());
-                cmd.envs(vars.iter().map(|(k, v)| (k, v)));
-                let started = std::time::Instant::now();
-                let played = play(cmd, None);
-                if let Err(e) = instances::record_play(&instance.id, started.elapsed()) {
-                    eprintln!("Play time not saved: {e}");
-                }
-                after_exit(&instance, &vars);
-                return played.map_err(explain);
-            }
-            // Who plays this launch only.
-            let who = match account {
-                Some(who) => Some(
-                    Accounts::load()
-                        .find(&who)
-                        .ok_or_else(|| {
-                            format!("No signed-in account {who}. See `horizon-launcher account`.")
-                        })?
-                        .uuid
-                        .clone(),
-                ),
-                None => None,
-            };
-            if version.is_none() {
-                held_update::start_line(&instance)
-                    .iter()
-                    .for_each(|line| eprintln!("{line}"));
-            }
-            let tag = instance
-                .resolve_version(version.as_deref())
-                .map_err(explain)?;
-            #[cfg(target_os = "linux")]
-            let (mut cmd, recheck) = if steam_instance.is_some() {
-                let result = backend::client_with_refusal(&tag, who.as_deref(), steam_refusal);
-                if let Some(e) = account::take_unsaved() {
-                    eprintln!("{e}");
-                }
-                result.map_err(explain)?
-            } else {
-                backend::client_as_with_recheck(&tag, who.as_deref())?
-            };
-            #[cfg(not(target_os = "linux"))]
-            let (mut cmd, recheck) = backend::client_as_with_recheck(&tag, who.as_deref())?;
-            instances::apply(&mut cmd, &instance).map_err(explain)?;
-            if let Some(code) = join {
-                backend::join_friend(&mut cmd, &code)?;
-            }
-            if let Some(world) = world {
-                cmd.arg("--world").arg(world);
-            }
-            if let Some(server) = server {
-                let list = server_list::List::load(&instance.home);
-                let ip = server_list::find(&list, &server).map_or(server, |(_, s)| s.ip);
-                cmd.arg("--server").arg(ip);
-            }
-            if creative {
-                cmd.arg("--creative");
-            }
-            cmd.args(arg);
-            let started = std::time::Instant::now();
-            let vars = instance.vars(cmd.get_program());
-            cmd.envs(vars.iter().map(|(k, v)| (k, v)));
-            horizon_launcher::jars::prepare_launch(
-                &mut cmd,
-                &instance.launch,
-                horizon_launcher::jars::Permission::headless(allow_jar_downloads),
-            )
-            .map_err(|error| explain(error.to_string()))?;
-            let played = play(cmd, recheck);
-            if let Err(e) = instances::record_play(&instance.id, started.elapsed()) {
-                eprintln!("Play time not saved: {e}");
-            }
-            after_exit(&instance, &vars);
-            return played.map_err(explain);
+                steam_instance,
+                world,
+                creative,
+                join,
+                server,
+                arg,
+                account,
+            })
         }
         Cmd::Server {
             dir,
             version,
             accept_eula,
             allow_jar_downloads,
-        } => {
-            let tag = backend::resolve_version(version.as_deref())?;
-            let dir = backend::server_dir(dir);
-            // The server inherits this terminal, so typed lines reach its console.
-            let mut cmd = backend::server(&tag, &dir, accept_eula)?;
-            horizon_launcher::jars::prepare_launch(
-                &mut cmd,
-                &Default::default(),
-                horizon_launcher::jars::Permission::headless(allow_jar_downloads),
-            )
-            .map_err(|error| error.to_string())?;
-            return attached(cmd);
-        }
-        Cmd::Notes { tag } => {
-            let r = backend::release_notes(tag.as_deref())?;
-            if as_json {
-                json(
-                    serde_json::json!({ "tag": r.tag, "name": r.name, "date": r.date, "notes": r.body }),
-                );
-            } else {
-                let title = if r.name.is_empty() { &r.tag } else { &r.name };
-                println!(
-                    "{title}\n{}  {}\n\n{}",
-                    r.tag,
-                    r.date,
-                    backend::markdown_to_text(&r.body)
-                );
-            }
-        }
+        } => return play::server(dir, version, accept_eula, allow_jar_downloads),
+        Cmd::Notes { tag } => versions::notes(tag, as_json)?,
         Cmd::Account { action } => account_command(action.unwrap_or(AccountCmd::List), as_json)?,
         Cmd::Data { action } => data(action.unwrap_or(DataCmd::Status), as_json)?,
         Cmd::Benchmark { repeats } => {
@@ -1945,19 +1559,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 }
             }
         }
-        Cmd::NoAi { state } => {
-            if let Some(state) = state {
-                backend::set_no_ai(state == "on")?;
-            }
-            let on = backend::no_ai();
-            if as_json {
-                json(serde_json::json!({ "no_ai": on }));
-            } else if on {
-                println!("No AI is on: every AI feature is hidden and off.");
-            } else {
-                println!("No AI is off: AI features are available.");
-            }
-        }
+        Cmd::NoAi { state } => preferences::no_ai(state, as_json)?,
         Cmd::AgentConfig { test: true, .. } => {
             let tools = horizon_launcher::agents::self_test(&backend::update_target())?;
             if as_json {
@@ -1999,108 +1601,15 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             }
             println!("Then ask your agent to say hello: it can call the links tool, or play.");
         }
-        Cmd::Settings { key, value } => {
-            let settings = if let Some(key) = key {
-                let value = value.ok_or("settings KEY VALUE: the value is missing")?;
-                if key == "selected-version" {
-                    let settings = backend::Settings::load();
-                    instances::use_version(&value)?;
-                    settings
-                } else {
-                    let settings = backend::Settings::edit(|settings| {
-                        set_setting(settings, &key, &value)?;
-                        Ok(true)
-                    })?;
-                    horizon_launcher::proxy::announce(
-                        settings.proxy.clone(),
-                        settings.custom_cert_path.clone(),
-                    );
-                    settings
-                }
-            } else {
-                backend::Settings::load()
-            };
-            let all = settings_json(&settings);
-            if as_json {
-                json(all);
-            } else {
-                for (key, value) in all.as_object().into_iter().flatten() {
-                    println!("{key}: {value}");
-                }
-            }
-        }
-        Cmd::GameArgs { args } => {
-            let settings = if let Some(line) = args {
-                backend::Settings::edit(|settings| {
-                    settings.game_args = line;
-                    Ok(true)
-                })?
-            } else {
-                backend::Settings::load()
-            };
-            let line = settings.game_args;
-            if as_json {
-                json(serde_json::json!({
-                    "game_args": line,
-                    "parsed": backend::split_args(&line),
-                }));
-            } else if line.is_empty() {
-                println!("No extra game arguments.");
-            } else {
-                println!("Game arguments: {line}");
-            }
-        }
-        Cmd::ShareLog { instance } => {
-            use horizon_launcher::game_log;
-            let i = match instance {
-                Some(name) => instances::find(&name)?,
-                None => instances::selected(),
-            };
-            let path = i.home.join("logs/latest.log");
-            let text =
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let names = game_log::names(&[&i.home, &backend::game_home()]);
-            let text = game_log::private(&text, dirs::home_dir().as_deref(), &names);
-            let shared = game_log::share(&text)?;
-            if as_json {
-                json(serde_json::json!({
-                    "url": shared.url, "delete": format!("{}:{}", shared.id, shared.token),
-                }));
-            } else {
-                println!("{}", shared.url);
-                println!(
-                    "Delete it: horizon-launcher unshare-log {}:{}",
-                    shared.id, shared.token
-                );
-            }
-        }
-        Cmd::UnshareLog { shared } => {
-            let (id, token) = shared
-                .split_once(':')
-                .ok_or("Give the \"<id>:<token>\" share-log printed.")?;
-            horizon_launcher::game_log::unshare(&horizon_launcher::game_log::Shared {
-                url: String::new(),
-                id: id.into(),
-                token: token.into(),
-            })?;
-            println!("Deleted the shared log {id}.");
-        }
+        Cmd::Settings { key, value } => preferences::settings(key, value, as_json)?,
+        Cmd::GameArgs { args } => preferences::game_args(args, as_json)?,
+        Cmd::ShareLog { instance } => reports::share(instance, as_json)?,
+        Cmd::UnshareLog { shared } => reports::unshare(shared)?,
         Cmd::Logs {
             lines,
             crash,
             launcher,
-        } => {
-            let (path, text) = if launcher {
-                backend::read_launcher_log(lines)?
-            } else {
-                backend::read_logs(lines, crash)?
-            };
-            if as_json {
-                json(serde_json::json!({ "path": path, "text": text }));
-            } else {
-                print!("{text}");
-            }
-        }
+        } => reports::logs(lines, crash, launcher, as_json)?,
         Cmd::Update { check } => update(check, as_json)?,
         Cmd::DistReset => {
             eprintln!(
@@ -2111,20 +1620,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             horizon_launcher::dist::refresh()?.snapshot.releases()?;
             println!("Horizon's update lists were fetched again.");
         }
-        Cmd::BugReport { text, log } => {
-            if let Some(note) = old_launcher_note() {
-                eprintln!("{note}");
-            }
-            let path = horizon_launcher::bug_report::write(&text, log)?;
-            if as_json {
-                json(serde_json::json!({ "path": path }));
-            } else {
-                println!(
-                    "Wrote {}: read it, then attach it to your issue.",
-                    path.display()
-                );
-            }
-        }
+        Cmd::BugReport { text, log } => reports::bug_report(text, log, as_json)?,
         Cmd::DesktopEntry { remove } => {
             backend::Settings::set_desktop_entry(!remove)?;
             if remove {
@@ -2173,7 +1669,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             action.unwrap_or(MultiplayerCmd::List { instance: None }),
             as_json,
         )?,
-        Cmd::Instance { action } => instance(action.unwrap_or(InstanceCmd::List), as_json)?,
+        Cmd::Instance { action } => instance::run(action.unwrap_or(InstanceCmd::List), as_json)?,
         Cmd::Modpack { action } => return modpack(action.unwrap_or(ModpackCmd::List), as_json),
         Cmd::Mods { action } => mods(action.unwrap_or(ModsCmd::List { instance: None }), as_json)?,
         Cmd::Servers { action } => servers(action.unwrap_or(ServersCmd::List), as_json)?,
@@ -3192,585 +2688,6 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
     }
     Ok(())
 }
-/// The other launchers' instances in `folder`, else in their default folders.
-fn other_instances(folder: Option<&Path>) -> Result<Vec<other_launchers::Found>, String> {
-    use horizon_launcher::sources::{Folders, Os};
-    Ok(match folder {
-        Some(dir) if !dir.is_dir() => return Err(format!("{} isn't a folder.", dir.display())),
-        Some(dir) => other_launchers::in_folder(dir, None),
-        None => {
-            let folders = Folders::current().ok_or("No home folder.")?;
-            other_launchers::scan(Os::current(), &folders)
-        }
-    })
-}
-/// Where `instance others` looked when it found nothing, and what it looks for.
-fn no_other_instances(folder: Option<&Path>) -> String {
-    use horizon_launcher::sources::{Folders, Os};
-    match folder {
-        Some(dir) => format!(
-            "No other launcher's instance found in {}. Name a launcher's own folder (the \
-             official launcher's .minecraft, Prism Launcher, MultiMC, ATLauncher, the Modrinth \
-             App, the CurseForge app's minecraft folder), a folder of instances (instances, or \
-             the CurseForge app's Instances), or one instance's folder.",
-            dir.display()
-        ),
-        None => {
-            let looked: String = Folders::current()
-                .map(|f| other_launchers::scanned_folders(Os::current(), &f))
-                .unwrap_or_default()
-                .iter()
-                .map(|d| format!("\n    {}", d.display()))
-                .collect();
-            format!(
-                "No other launcher's instance found. Looked in:{looked}\nKeep yours somewhere \
-                 else? Name that folder with --folder."
-            )
-        }
-    }
-}
-fn other_plays(f: &other_launchers::Found) -> String {
-    match (&f.minecraft, &f.loader) {
-        (None, _) => "Minecraft version not recorded: copy-from --minecraft <version>".into(),
-        (Some(v), Some(l)) => format!("Minecraft {v} with {} {}", l.name, l.version),
-        (Some(v), None) => format!("Minecraft {v}"),
-    }
-}
-fn other_json(f: &other_launchers::Found) -> serde_json::Value {
-    serde_json::json!({
-        "launcher": f.launcher, "name": f.name, "minecraft": f.minecraft,
-        "loader": f.loader.as_ref().map(|l| l.name),
-        "loader_version": f.loader.as_ref().map(|l| &l.version),
-        "game": f.game, "shared": f.shared,
-    })
-}
-/// Runs the instance's post-exit command in this terminal, if it has one, and waits for it.
-fn after_exit(instance: &instances::Instance, vars: &[(&'static str, std::ffi::OsString)]) {
-    let Some(mut cmd) =
-        horizon_launcher::launch::after_exit(&instance.launch, &instance.home, vars)
-    else {
-        return;
-    };
-    match cmd.status() {
-        Ok(s) if s.success() => {}
-        Ok(s) => eprintln!("The post-exit command failed ({s})."),
-        Err(e) => eprintln!("The post-exit command didn't run: {e}"),
-    }
-}
-
-/// `1280x720` (or `1280×720`), or `default` for none.
-fn parse_window(text: &str) -> Result<Option<(u32, u32)>, String> {
-    let text = text.trim();
-    if text.eq_ignore_ascii_case("default") {
-        return Ok(None);
-    }
-    let size = text
-        .split_once(['x', 'X', '×'])
-        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
-        .filter(|&(w, h): &(u32, u32)| (1..=16384).contains(&w) && (1..=16384).contains(&h));
-    match size {
-        Some(size) => Ok(Some(size)),
-        None => Err(format!(
-            "{text:?} isn't a window size: 1280x720, or default."
-        )),
-    }
-}
-
-fn instance(action: InstanceCmd, as_json: bool) -> Result<(), String> {
-    use instances::Icon;
-    let value = instance_json;
-    let line = |i: &instances::Instance, selected: bool| {
-        println!("{}", instance_line(i, selected));
-    };
-    let changed = |i: instances::Instance| {
-        let selected = i.matches_home_id(&instances::selected().id);
-        match as_json {
-            true => json(value(&i, selected)),
-            false => line(&i, selected),
-        }
-    };
-    match action {
-        InstanceCmd::List => {
-            let (all, total, _) = instances::listing();
-            let selected = &instances::selected_in(&all, &backend::Settings::load()).id;
-            if as_json {
-                json(
-                    all.iter()
-                        .map(|i| value(i, i.matches_home_id(selected)))
-                        .collect(),
-                );
-            } else {
-                all.iter()
-                    .for_each(|i| line(i, i.matches_home_id(selected)));
-                if let Some(total) = total_line(&all, total) {
-                    println!("{total}");
-                }
-            }
-        }
-        InstanceCmd::Create {
-            name,
-            copy,
-            minecraft: None,
-            ..
-        } => {
-            let copy = copy.as_deref().map(instances::find).transpose()?;
-            changed(instances::create(&name, copy.as_ref())?)
-        }
-        InstanceCmd::Create {
-            name,
-            minecraft: Some(version),
-            loader,
-            loader_version,
-            ..
-        } => {
-            let versions = horizon_launcher::minecraft_versions::load()?;
-            let id = &versions.find(&version)?.id;
-            // The loader first: a version it doesn't have makes no instance.
-            let loader = loader
-                .map(|kind| loaders::choose(&kind, id, loader_version.as_deref()))
-                .transpose()?;
-            let made = instances::create_java(&name, id)?;
-            match loader {
-                Some(loader) => changed(instances::edit_id(&made.id, |m| {
-                    m.java.get_or_insert_default().loader = Some(loader)
-                })?),
-                None => changed(made),
-            }
-        }
-        InstanceCmd::Loader {
-            instance,
-            loader,
-            version,
-            list,
-        } => {
-            let Some(java) = instances::find(&instance)?.java else {
-                return Err(format!(
-                    "{instance} is a Horizon instance: mod loaders are for Java instances."
-                ));
-            };
-            if list {
-                let kind = loaders::Kind::parse(&loader)?;
-                let listed = loaders::versions(kind, &java.minecraft, &backend::get_bytes)?;
-                if as_json {
-                    json(serde_json::json!(listed));
-                } else {
-                    for l in listed {
-                        println!("{}{}", l.version, if l.stable { "" } else { "  (beta)" });
-                    }
-                }
-                return Ok(());
-            }
-            let loader = match loader.trim() {
-                "none" => None,
-                kind => Some(loaders::choose(kind, &java.minecraft, version.as_deref())?),
-            };
-            changed(instances::edit(&instance, |m| {
-                m.java.get_or_insert_default().loader = loader
-            })?)
-        }
-        InstanceCmd::Versions { snapshots, old } => {
-            let versions = horizon_launcher::minecraft_versions::load()?;
-            let shown: Vec<_> = versions.of(snapshots, old).collect();
-            if as_json {
-                json(serde_json::json!(shown));
-            } else {
-                for v in shown {
-                    let date = v.released.get(..10).unwrap_or("");
-                    println!("{}  {date}  {:?}", v.id, v.kind);
-                }
-            }
-        }
-        InstanceCmd::Java {
-            instance,
-            home,
-            auto,
-            memory,
-            args,
-            window,
-        } => {
-            let window = window.as_deref().map(parse_window).transpose()?;
-            if instances::find(&instance)?.java.is_none() {
-                return Err(format!(
-                    "{instance} is a Horizon instance: Horizon is not a Java program."
-                ));
-            }
-            changed(instances::edit(&instance, |m| {
-                let java = m.java.get_or_insert_default();
-                if auto {
-                    java.home = None;
-                }
-                java.home = home.or(java.home.take());
-                java.memory_mb = memory.or(java.memory_mb);
-                if let Some(args) = args {
-                    java.jvm_args = args.trim().to_string();
-                }
-                if let Some(window) = window {
-                    java.window = window;
-                }
-            })?)
-        }
-        InstanceCmd::Delete { instance } => {
-            let gone = instances::delete(&instance)?;
-            let trashed = (gone.kind != instances::Kind::Default).then_some(&gone.work);
-            match as_json {
-                true => json(serde_json::json!({"deleted": gone.id, "trashed": trashed})),
-                false if gone.kind == instances::Kind::Default => {
-                    println!(
-                        "{}",
-                        trf(
-                            "{name} was removed from the launcher. Its worlds stay on disk; bring it back with {command}.",
-                            &[
-                                ("name", &gone.name),
-                                ("command", "horizon-launcher instance restore"),
-                            ],
-                        )
-                    );
-                }
-                false => println!("{} is in the Trash.", gone.name),
-            }
-        }
-        InstanceCmd::Restore => changed(instances::restore_default()?),
-        InstanceCmd::Rename { instance, name } => {
-            changed(instances::edit(&instance, |m| m.name = Some(name))?)
-        }
-        InstanceCmd::Icon { instance, icon } => {
-            let icon = (icon != "none").then(|| Icon::parse(&icon)).transpose()?;
-            changed(instances::edit(&instance, |m| m.icon = icon)?)
-        }
-        InstanceCmd::Group { instance, group } => {
-            changed(instances::edit(&instance, |m| m.group = group)?)
-        }
-        InstanceCmd::Select { instance } => changed(instances::select(&instance)?),
-        InstanceCmd::Version {
-            instance,
-            version,
-            without_failed,
-            skip_mod_check,
-        } => {
-            let pin = (version != "latest").then_some(version.as_str());
-            if skip_mod_check {
-                let i = instances::find(&instance)?;
-                if pin.is_some() {
-                    return Err(held_update::recovery_hint(&i.id));
-                }
-                let (on, to) = held_update::held_back(&i)
-                    .ok_or_else(|| tr("Already up to date.").to_owned())?;
-                eprintln!("{}", held_update::recovery_cli(&i.home, &on, &to));
-                held_update::recover_missing(&i.id, &on, &to)?;
-                changed(instances::find_id(&i.id)?);
-                return Ok(());
-            }
-            if pin.is_none() {
-                let label = tr("Updating mods").to_string();
-                let bar = progress(label);
-                let said = held_update::update_named(&instance, without_failed, &|_, f| bar(f))?;
-                said.into_iter()
-                    .flatten()
-                    .for_each(|line| eprintln!("{line}"));
-            }
-            changed(instances::pin_installed_version(&instance, pin)?)
-        }
-        InstanceCmd::Launch {
-            instance,
-            pre_launch,
-            wrapper,
-            env,
-            gamemode,
-            mangohud,
-            dedicated_gpu,
-            post_exit,
-        } => {
-            use horizon_launcher::launch;
-            let env = env.as_deref().map(launch::parse_env).transpose()?;
-            let [gamemode, mangohud, dedicated_gpu] =
-                [gamemode, mangohud, dedicated_gpu].map(|v| v.as_deref().map(on_off));
-            let [gamemode, mangohud, dedicated_gpu] = [
-                gamemode.transpose()?,
-                mangohud.transpose()?,
-                dedicated_gpu.transpose()?,
-            ];
-            let found = launch::Found::here();
-            for (on, has, name) in [
-                (gamemode, found.gamemode, "GameMode (gamemoderun)"),
-                (mangohud, found.mangohud, "MangoHud"),
-                (dedicated_gpu, found.two_gpus, "A second graphics card"),
-            ] {
-                if on == Some(true) && !has {
-                    eprintln!(
-                        "{name} isn't on this computer: the switch does nothing until it is."
-                    );
-                }
-            }
-            let changing = pre_launch.is_some()
-                || wrapper.is_some()
-                || post_exit.is_some()
-                || env.is_some()
-                || gamemode.is_some()
-                || mangohud.is_some()
-                || dedicated_gpu.is_some();
-            let i = match changing {
-                false => instances::find(&instance)?,
-                true => instances::edit(&instance, |m| {
-                    if let Some(p) = pre_launch {
-                        m.launch.pre_launch = p.trim().to_string();
-                    }
-                    if let Some(w) = wrapper {
-                        m.launch.wrapper = w.trim().to_string();
-                    }
-                    if let Some(p) = post_exit {
-                        m.launch.post_exit = p.trim().to_string();
-                    }
-                    if let Some(e) = env {
-                        m.launch.env = e;
-                    }
-                    if let Some(on) = gamemode {
-                        m.launch.gamemode = on;
-                    }
-                    if let Some(on) = mangohud {
-                        m.launch.mangohud = on;
-                    }
-                    if let Some(on) = dedicated_gpu {
-                        m.launch.dedicated_gpu = on;
-                    }
-                })?,
-            };
-            let l = &i.launch;
-            if as_json {
-                json(serde_json::json!({
-                    "instance": i.id, "pre_launch": l.pre_launch, "wrapper": l.wrapper, "env": l.env,
-                    "post_exit": l.post_exit,
-                    "gamemode": l.gamemode, "mangohud": l.mangohud, "dedicated_gpu": l.dedicated_gpu,
-                    "found": {
-                        "gamemode": found.gamemode, "mangohud": found.mangohud,
-                        "two_gpus": found.two_gpus, "nvidia": found.nvidia,
-                    },
-                }));
-            } else {
-                println!(
-                    "{}: {}",
-                    i.name,
-                    l.summary().unwrap_or("nothing around the game".into())
-                );
-                println!("  pre-launch: {}", l.pre_launch);
-                println!("  wrapper:    {}", l.wrapper);
-                println!("  env:        {}", launch::env_line(&l.env));
-                println!("  post-exit:  {}", l.post_exit);
-                let yes = |b: bool| if b { "on" } else { "off" };
-                for (name, on, has) in [
-                    ("gamemode:", l.gamemode, found.gamemode),
-                    ("mangohud:", l.mangohud, found.mangohud),
-                    ("gpu:", l.dedicated_gpu, found.two_gpus),
-                ] {
-                    let note = if has { "" } else { " (not on this computer)" };
-                    println!("  {name:<11} {}{note}", yes(on));
-                }
-            }
-        }
-        InstanceCmd::Shortcut { instance, remove } => {
-            use horizon_launcher::shortcut;
-            let i = match instance {
-                Some(name) => instances::find(&name)?,
-                None => instances::selected(),
-            };
-            let paths = match remove {
-                false => shortcut::make(&backend::update_target(), &i.id, &i.name)?,
-                true => shortcut::remove(&i.id)?,
-            };
-            if as_json {
-                json(serde_json::json!({ "instance": i.id, "paths": paths }));
-            } else if remove && paths.is_empty() {
-                println!("{} has no shortcut.", i.name);
-            } else {
-                let did = if remove { "Moved to the trash" } else { "Made" };
-                for path in paths {
-                    println!("{did}: {}", path.display());
-                }
-            }
-        }
-        InstanceCmd::Others { folder } => {
-            let found = other_instances(folder.as_deref())?;
-            if as_json {
-                json(found.iter().map(other_json).collect());
-            } else if found.is_empty() {
-                println!("{}", no_other_instances(folder.as_deref()));
-            }
-            for f in found.iter().filter(|_| !as_json) {
-                println!(
-                    "{}  ({}, {})\n    {}",
-                    f.name,
-                    f.launcher,
-                    other_plays(f),
-                    f.game.display()
-                );
-            }
-        }
-        InstanceCmd::CopyFrom {
-            name,
-            folder,
-            new_name,
-            minecraft,
-        } => {
-            let found = other_instances(folder.as_deref())?;
-            let matching: Vec<_> = found.iter().filter(|f| f.name == name).collect();
-            let f = match matching[..] {
-                [one] => one,
-                [] => {
-                    return Err(format!(
-                        "No other launcher has an instance called {name}: \
-                         horizon-launcher instance others"
-                    ));
-                }
-                _ => {
-                    return Err(format!(
-                        "More than one launcher has an instance called {name}: say which \
-                         with --folder."
-                    ));
-                }
-            };
-            let target = new_name.as_deref().unwrap_or(&f.name);
-            let made = other_launchers::import(f, target, minecraft.as_deref()).map_err(|e| {
-                if e == instances::name_taken(target.trim()) {
-                    instances::name_taken_with_flag(target.trim())
-                } else {
-                    e
-                }
-            })?;
-            let unsupported = other_launchers::loader(f).is_none();
-            if let Some(l) = f.loader.as_ref().filter(|_| unsupported && !as_json) {
-                println!(
-                    "{} {} isn't installed for it yet: its mods are copied and wait for it.",
-                    l.name, l.version
-                );
-            }
-            changed(made);
-        }
-        InstanceCmd::Import {
-            file, java: true, ..
-        } => {
-            let i =
-                horizon_launcher::instances_mrpack::import(&file, &|line, _| eprintln!("{line}"))?;
-            if as_json {
-                json(value(&i, false));
-            } else {
-                println!(
-                    "Made the Java instance {} in {}: horizon-launcher play --instance \"{}\"",
-                    i.name,
-                    i.home.display(),
-                    i.name
-                );
-            }
-        }
-        InstanceCmd::Import { file, instance, .. } => {
-            use horizon_launcher::import::{self, Dropped};
-            use horizon_launcher::modpacks;
-            match import::what(&file)? {
-                Dropped::Instance => {
-                    let i = import::import_instance(&file, &|line, _| eprintln!("{line}"))?;
-                    if as_json {
-                        json(value(&i, false));
-                    } else {
-                        println!(
-                            "Made the instance {} in {}: horizon-launcher instance select \"{}\"",
-                            i.name,
-                            i.home.display(),
-                            i.name
-                        );
-                        println!("{}", instance_line(&i, false));
-                    }
-                }
-                Dropped::Modpack => {
-                    let pack = modpacks::import(&file, &|line: String| eprintln!("{line}"))?;
-                    println!("{} ({})", modpacks::outcome(&pack), pack.summary());
-                    println!(
-                        "Port and play it: horizon-launcher modpack port {}",
-                        pack.slug
-                    );
-                }
-                // A game build is its own command: nothing signed it, so only
-                // `import-build --trust-unsigned` installs one. This command is
-                // also the agents' `instance_import` tool, which must never
-                // trust a program for the player.
-                Dropped::Build => {
-                    return Err(trf(
-                        "{file} is an unsigned game build: if you trust it, import it with horizon-launcher import-build --trust-unsigned.",
-                        &[("file", &file.display().to_string())],
-                    ));
-                }
-                Dropped::Pack(_) => {
-                    let i = match instance {
-                        Some(name) => instances::find(&name)?,
-                        None => instances::selected(),
-                    };
-                    let p = horizon_launcher::packs::add(&i.home, &file)?;
-                    println!(
-                        "Added {} to {}: turn it on with horizon-launcher packs on",
-                        p.title, i.name
-                    );
-                }
-                Dropped::DataPack => {
-                    return Err(format!(
-                        "{} is a data pack: put it into a world with horizon-launcher worlds \
-                         datapack-add <world> <file>",
-                        file.display()
-                    ));
-                }
-            }
-        }
-        InstanceCmd::Export {
-            instance,
-            format,
-            world,
-            out,
-        } => {
-            use horizon_launcher::export::{self, Format};
-            let i = match instance {
-                Some(name) => instances::find(&name)?,
-                None => instances::selected(),
-            };
-            let format = match format {
-                ExportFormat::Mrpack => Format::Mrpack,
-                ExportFormat::Zip => Format::Zip,
-            };
-            let worlds = world
-                .iter()
-                .map(|w| horizon_launcher::worlds::find(&i.home, w).map(|w| w.folder))
-                .collect::<Result<Vec<_>, _>>()?;
-            let linked = match format {
-                Format::Mrpack => export::linkable(&i.home, &export::from_modrinth),
-                Format::Zip => Vec::new(),
-            };
-            let out = match out {
-                Some(out) => out,
-                None => export::free_path(
-                    &std::env::current_dir().map_err(|e| e.to_string())?,
-                    &i.name,
-                    format,
-                ),
-            };
-            let done = export::export(&i.home, &i.name, format, &worlds, &linked, &out)?;
-            if as_json {
-                json(serde_json::json!({
-                    "path": done.path, "copied": done.copied, "linked": done.linked,
-                    "worlds": done.worlds,
-                }));
-            } else {
-                println!(
-                    "Exported {} to {}: {} files, {} listed by their Modrinth download{}.",
-                    i.name,
-                    done.path.display(),
-                    done.copied,
-                    done.linked,
-                    match done.worlds.is_empty() {
-                        true => String::new(),
-                        false => format!(", worlds: {}", done.worlds.join(", ")),
-                    }
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
 fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> {
     use horizon_launcher::packs::{self, Kind};
     let home = |instance: Option<String>| -> Result<PathBuf, String> {
@@ -4759,11 +3676,14 @@ mod tests {
 
     #[test]
     fn window_sizes() {
-        assert_eq!(parse_window("1280x720"), Ok(Some((1280, 720))));
-        assert_eq!(parse_window(" 1920 × 1080 "), Ok(Some((1920, 1080))));
-        assert_eq!(parse_window("Default"), Ok(None));
-        assert!(parse_window("0x720").is_err());
-        assert!(parse_window("big").is_err());
+        assert_eq!(instance::parse_window("1280x720"), Ok(Some((1280, 720))));
+        assert_eq!(
+            instance::parse_window(" 1920 × 1080 "),
+            Ok(Some((1920, 1080)))
+        );
+        assert_eq!(instance::parse_window("Default"), Ok(None));
+        assert!(instance::parse_window("0x720").is_err());
+        assert!(instance::parse_window("big").is_err());
     }
 
     #[test]
@@ -5113,6 +4033,12 @@ mod native_permission_impl;
 use native_permission_impl::{github_native, native_permission, registry_consent};
 
 mod developer_builds;
+mod instance;
+mod native_build;
+mod play;
+mod preferences;
+mod reports;
+mod versions;
 
 mod instance_output;
 use instance_output::{instance_json, instance_line, total_line};
