@@ -287,6 +287,191 @@ fn copies_an_instance_but_only_what_a_shared_folder_holds_for_one() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+fn shared_import_follows_filesystem_name_case() {
+    let root = scratch("shared-case");
+    let mut found = source(&root.join("game"));
+    found.shared = true;
+    let files = [
+        "Saves/World/level.dat",
+        "Mods/example.jar",
+        "Config/example.cfg",
+        "ResourcePacks/example.zip",
+        "ShaderPacks/example.zip",
+        "Screenshots/example.png",
+        "Options.txt",
+        "Servers.dat",
+        "OptionsShaders.txt",
+    ];
+    for f in files {
+        write(&found.game.join(f), f);
+    }
+    write(&found.game.join("Versions/example.jar"), "launcher data");
+    write(&found.game.join("launcher_profiles.json"), "{}");
+
+    // On a volume distinguishing the names, the separate lowercase mods
+    // folder is an instance folder, but the uppercase one is not.
+    let aliases = found.game.join("mods").is_dir();
+    if !aliases {
+        write(&found.game.join("mods/other.jar"), "other");
+    }
+    let to = root.join("to");
+    copy_game(&found, &to).unwrap();
+    for f in files {
+        if aliases {
+            assert_eq!(
+                fs::read_to_string(to.join(f)).as_deref().ok(),
+                Some(f),
+                "{f}"
+            );
+            assert_eq!(
+                fs::read_to_string(to.join(f.to_ascii_lowercase()))
+                    .as_deref()
+                    .ok(),
+                Some(f),
+                "{f} should also be accessible by its usual lowercase name",
+            );
+            let name = f.split('/').next().unwrap();
+            assert!(fs::read_dir(&to)
+                .unwrap()
+                .any(|entry| entry.unwrap().file_name() == name));
+        } else {
+            assert!(!to.join(f).exists(), "{f}");
+        }
+        assert_eq!(fs::read_to_string(found.game.join(f)).unwrap(), f);
+    }
+    if !aliases {
+        assert_eq!(
+            fs::read_to_string(to.join("mods/other.jar")).unwrap(),
+            "other"
+        );
+    }
+    assert!(!to.join("Versions").exists());
+    assert!(!to.join("launcher_profiles.json").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_import_ignores_unreadable_case_variants() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = scratch("shared-case-unreadable");
+    let mut found = source(&root.join("game"));
+    found.shared = true;
+    let alias = found.game.join("Options.txt");
+    let canonical = found.game.join("options.txt");
+    write(&alias, "unrelated");
+    if canonical.exists() {
+        // This is the actual options file, not an unrelated entry.
+        let _ = fs::remove_dir_all(&root);
+        return;
+    }
+    fs::set_permissions(&alias, fs::Permissions::from_mode(0o000)).unwrap();
+    let first = root.join("first");
+    let first_result = copy_game(&found, &first);
+
+    // Also cover a distinct lowercase entry and the existing saves lookup.
+    write(&canonical, "canonical");
+    let saves = found.game.join("Saves");
+    fs::create_dir(&saves).unwrap();
+    fs::set_permissions(&saves, fs::Permissions::from_mode(0o000)).unwrap();
+    let second = root.join("second");
+    let second_result = copy_game(&found, &second);
+
+    fs::set_permissions(&alias, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&saves, fs::Permissions::from_mode(0o700)).unwrap();
+    first_result.unwrap();
+    second_result.unwrap();
+    for to in [&first, &second] {
+        assert!(!to.join("Options.txt").exists());
+        assert!(!to.join("Saves").exists());
+    }
+    assert_eq!(
+        fs::read_to_string(second.join("options.txt")).unwrap(),
+        "canonical"
+    );
+    assert_eq!(fs::read_to_string(&alias).unwrap(), "unrelated");
+
+    // Different directory entries for the same regular file still match.
+    fs::hard_link(&canonical, found.game.join("OPTIONS.TXT")).unwrap();
+    let third = root.join("third");
+    copy_game(&found, &third).unwrap();
+    assert_eq!(
+        fs::read_to_string(third.join("OPTIONS.TXT")).unwrap(),
+        "canonical"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_import_does_not_open_case_variant_fifo() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const CHILD: &str = "HORIZON_TEST_SHARED_FIFO_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = PathBuf::from(root);
+        let mut found = source(&root.join("game"));
+        found.shared = true;
+        let to = root.join("to");
+        copy_game(&found, &to).unwrap();
+        assert!(!to.join("Mods").exists());
+        if found.game.join("mods").is_dir() {
+            assert_eq!(
+                fs::read_to_string(to.join("mods/example.jar")).unwrap(),
+                "mod"
+            );
+        }
+        write(&root.join("child-ok"), "ok");
+        return;
+    }
+
+    let root = scratch("shared-case-fifo");
+    let game = root.join("game");
+    fs::create_dir_all(&game).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(game.join("Mods"))
+        .status()
+        .unwrap()
+        .success());
+    if !game.join("mods").exists() {
+        write(&game.join("mods/example.jar"), "mod");
+    }
+
+    // Opening the pipe for reading would block with no writer. Keep the
+    // regression bounded even on a broken implementation.
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--include-ignored",
+            "--exact",
+            "other_launchers::tests::shared_import_does_not_open_case_variant_fifo",
+            "--nocapture",
+        ])
+        .env(CHILD, &root)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let child_ok = root.join("child-ok").is_file();
+    let _ = fs::remove_dir_all(&root);
+    assert!(
+        child_ok && status.is_some_and(|s| s.success()),
+        "shared import blocked or failed: {status:?}"
+    );
+}
+
 fn source(game: &Path) -> Found {
     Found {
         launcher: OFFICIAL,

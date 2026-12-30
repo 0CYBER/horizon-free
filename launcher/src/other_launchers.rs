@@ -621,7 +621,17 @@ pub fn copy_game(found: &Found, to: &Path) -> std::io::Result<()> {
         let name = name.to_string_lossy();
         let saves = named(&entry, "saves")?;
         let wanted = if found.shared {
-            saves || SHARED.contains(&name.as_ref())
+            let mut wanted = saves || SHARED.contains(&name.as_ref());
+            for shared in SHARED {
+                if wanted {
+                    break;
+                }
+                if shared != "saves" && name.eq_ignore_ascii_case(shared) {
+                    let kind = entry.file_type()?;
+                    wanted = (kind.is_file() || kind.is_dir()) && named(&entry, shared)?;
+                }
+            }
+            wanted
         } else {
             !SKIPPED.contains(&name.as_ref())
         };
@@ -651,7 +661,18 @@ fn named(entry: &fs::DirEntry, name: &str) -> std::io::Result<bool> {
         return Ok(false);
     }
     let path = entry.path();
-    match same_file::is_same_file(&path, path.with_file_name(name)) {
+    // On Unix same-file opens the entries for reading, which is not needed
+    // to compare identities and can fail on unreadable entries or block on a pipe.
+    #[cfg(unix)]
+    let same = fs::metadata(&path).and_then(|actual| {
+        use std::os::unix::fs::MetadataExt;
+        let canonical = fs::metadata(path.with_file_name(name))?;
+        Ok((actual.dev(), actual.ino()) == (canonical.dev(), canonical.ino()))
+    });
+    #[cfg(not(unix))]
+    let same = same_file::is_same_file(&path, path.with_file_name(name));
+
+    match same {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         result => result,
     }
