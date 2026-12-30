@@ -86,8 +86,7 @@ fn include(root: &ResourceSource, src: &str) -> Result<String, String> {
         for line in src.lines() {
             let t = line.trim_start();
             if let Some(rest) = t.strip_prefix("#include") {
-                let name = rest
-                    .trim()
+                let name = crate::core_shader::before_comment(rest.trim())
                     .trim_start_matches(['<', '"'])
                     .trim_end_matches(['>', '"'])
                     .trim();
