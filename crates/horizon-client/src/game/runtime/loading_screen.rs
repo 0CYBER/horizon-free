@@ -380,6 +380,11 @@ impl Loading {
         if self.window.as_ref().is_none_or(|w| w.id() != id) {
             return;
         }
+        if matches!(event, WindowEvent::Focused(false))
+            && let Some(window) = &self.window
+        {
+            horizon_client::window::minimize_on_focus_lost(window);
+        }
         follow_keymap(&mut event);
         if let Err(error) = self.menu_event(event_loop, event) {
             self.error = Some(error);

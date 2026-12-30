@@ -909,6 +909,12 @@ impl ApplicationHandler for Game<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Splitscreen's own focus events go to `window_input`: it minimizes its windows itself.
+        if matches!(event, WindowEvent::Focused(false))
+            && let Some(window) = self.window.as_ref().filter(|w| w.id() == id)
+        {
+            horizon_client::window::minimize_on_focus_lost(window);
+        }
         let Some(timing) = &mut self.profile.perf.redraw else {
             return self.window_input(event_loop, id, event);
         };
@@ -975,7 +981,12 @@ impl ApplicationHandler for Game<'_> {
 }
 
 impl Game<'_> {
-    fn window_input(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    pub(super) fn window_input(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        event: WindowEvent,
+    ) {
         // ios: fingers drive the touch controls (game/interface/touch_input.rs).
         #[cfg(target_os = "ios")]
         if let WindowEvent::Touch(touch) = event {

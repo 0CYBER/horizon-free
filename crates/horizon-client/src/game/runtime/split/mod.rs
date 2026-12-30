@@ -148,6 +148,9 @@ pub(super) struct Split<'a> {
     applied: Vec<View>,
     /// The player keyboard and mouse drive (0 = P1), and the pointer in the window.
     focus: usize,
+    /// A window lost the focus: once the pending events are handled and no other window of the
+    /// game has gained it (the loss comes first), the game's windows are minimized.
+    focus_lost: bool,
     cursor: PhysicalPosition<f64>,
     limiter: horizon_client::window::FramerateLimiter,
     clock: horizon_client::window::SystemClock,
@@ -207,6 +210,7 @@ impl<'a> Split<'a> {
                 .unwrap_or_default(),
             applied: Vec::new(),
             focus: 0,
+            focus_lost: false,
             cursor: PhysicalPosition::new(0.0, 0.0),
             limiter: horizon_client::window::FramerateLimiter::new(0),
             clock: Default::default(),
@@ -278,7 +282,7 @@ impl<'a> Split<'a> {
     }
 
     /// Player `i`'s game, in its turn, and its window's id.
-    fn player(&mut self, i: usize) -> Option<(&mut dyn ApplicationHandler, WindowId)> {
+    fn player(&mut self, i: usize) -> Option<(&mut Game<'a>, WindowId)> {
         self.turn(i);
         let focus = self.focus;
         let game = self.game_mut(i)?;
@@ -407,6 +411,7 @@ impl<'a> Split<'a> {
         self.host.apply_settings();
         self.host.clear_lod();
         self.host.all_sections_changed();
+        self.focus_lost = false;
         self.surfaces = vec![Surface {
             key: 1,
             placement: Placement::Free(None),
@@ -435,6 +440,7 @@ impl<'a> Split<'a> {
         }
         self.p1_window = 1;
         self.windows.truncate(1);
+        self.focus_lost = false;
         // Window 1 is the first surface, and the only one numbered 1.
         self.close_surfaces(|s| s.key == 1);
         let Some(main) = self.surfaces.pop() else {
@@ -716,10 +722,11 @@ impl ApplicationHandler for Split<'_> {
             // Players' pads count while any of the windows has focus.
             WindowEvent::Focused(focused) => {
                 self.surfaces[surface].focused = focused;
+                self.focus_lost = !focused;
                 let any = self.surfaces.iter().any(|s| s.focused);
                 for i in 0..self.players() {
                     if let Some((player, id)) = self.player(i) {
-                        player.window_event(event_loop, id, WindowEvent::Focused(any));
+                        player.window_input(event_loop, id, WindowEvent::Focused(any));
                     }
                 }
             }
@@ -823,6 +830,12 @@ impl ApplicationHandler for Split<'_> {
         #[cfg(target_os = "android")]
         if self.host.window.is_none() {
             return self.host.about_to_wait(event_loop);
+        }
+        if std::mem::take(&mut self.focus_lost) && !self.surfaces.iter().any(|s| s.focused) {
+            // All of them: the fullscreen one may not be the one that had the focus.
+            for surface in &self.surfaces {
+                horizon_client::window::minimize_on_focus_lost(&surface.window);
+            }
         }
         let on = self.host.settings.extras.splitscreen || self.forced;
         // Only splitscreen places windows on monitors. Listing them is a round trip to the
