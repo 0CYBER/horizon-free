@@ -788,7 +788,7 @@ impl GpuCullingOffer {
         match self {
             Self::Unsupported => Some("Your GPU or graphics API doesn't support it."),
             Self::Software => Some("Not with software rendering, which runs it on the CPU."),
-            Self::OutOfMemory => Some("Out of video memory: off until the next start."),
+            Self::OutOfMemory => Some("Out of video memory: off until the renderer restarts."),
             Self::Dx12 => Some("Not on DirectX 12 yet: try the Vulkan graphics API."),
             Self::DeviceLost => Some("The graphics device was lost: off until the next start."),
             Self::Offered => None,

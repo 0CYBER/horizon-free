@@ -26,16 +26,10 @@ pub(super) fn observe(
     graph.dynamic_scale = g
         .dynamic_resolution
         .then(|| dynamic.scale(g.resolution_scale));
-    if !settled {
-        return;
-    }
     let gpu_ms = r.gpu_times.last().copied();
-    // GPU Culling's Auto, only where it can be switched.
     if g.gpu_culling == GpuCullingMode::Auto
-        && horizon_client::graphics::gpu_culling_offer()
-            .reason()
-            .is_none()
-        && let Some(on) = culling.observe(cpu_ms, gpu_ms, frame_ms)
+        && let Some(on) =
+            culling.observe_frame(r.gpu_culling_sample(), settled, cpu_ms, gpu_ms, frame_ms)
     {
         log::info!(
             "Horizon: GPU Culling Auto turns it {} ({})",
@@ -48,7 +42,7 @@ pub(super) fn observe(
     }
     // Dynamic Resolution: gentle while a shader pack runs (its history starts over at each
     // change), quick for Horizon's own renderer.
-    if g.dynamic_resolution {
+    if settled && g.dynamic_resolution {
         let pace = if r.shader_pack_kind().is_some() {
             Pace::Gentle
         } else {

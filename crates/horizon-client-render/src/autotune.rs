@@ -129,6 +129,34 @@ impl GpuCullingAuto {
         *self = Self::with_integrated(integrated);
     }
 
+    /// Only compare eligible CPU frames with frames that actually ran GPU culling.
+    pub fn observe_frame(
+        &mut self,
+        sample: Option<bool>,
+        settled: bool,
+        cpu_ms: f32,
+        gpu_ms: Option<f32>,
+        frame_ms: f32,
+    ) -> Option<bool> {
+        if sample == Some(self.on) {
+            return settled
+                .then(|| self.observe(cpu_ms, gpu_ms, frame_ms))
+                .flatten();
+        }
+        // Restart without charging a rejection or losing retry history.
+        self.cpu.clear();
+        self.gpu.clear();
+        self.frame.clear();
+        self.streak = 0;
+        if self.state == State::Trial {
+            self.state = State::Watching;
+            self.settling = 0;
+            self.on = false;
+            return Some(false);
+        }
+        None
+    }
+
     /// One frame's CPU time, a GPU time where its timestamps have arrived, and its whole time,
     /// in milliseconds. Answers the new state when this frame completed a window that changed it.
     pub fn observe(&mut self, cpu_ms: f32, gpu_ms: Option<f32>, frame_ms: f32) -> Option<bool> {
@@ -401,6 +429,32 @@ mod tests {
             }
         }
         panic!("still running an unmeasured, slower trial after eleven minutes");
+    }
+
+    #[test]
+    fn bypassed_frames_restart_the_comparison_without_a_rejection() {
+        let mut auto = GpuCullingAuto::new();
+        let baseline =
+            |auto: &mut GpuCullingAuto| auto.observe_frame(Some(false), true, 5.0, Some(2.0), 5.0);
+        for _ in 0..2 * WINDOW - 1 {
+            assert_eq!(baseline(&mut auto), None);
+        }
+        assert_eq!(auto.observe_frame(None, true, 3.0, Some(2.0), 3.0), None);
+        for _ in 0..2 * WINDOW - 1 {
+            assert_eq!(baseline(&mut auto), None);
+        }
+        assert_eq!(baseline(&mut auto), Some(true));
+        window(&mut auto, 5.0, 2.0);
+        assert_eq!(
+            auto.observe_frame(None, true, 3.0, Some(2.0), 3.0),
+            Some(false)
+        );
+        assert_eq!(window(&mut auto, 5.0, 2.0), None);
+        assert_eq!(window(&mut auto, 5.0, 2.0), Some(true));
+        window(&mut auto, 5.0, 2.0);
+        window(&mut auto, 3.0, 2.0);
+        assert_eq!(auto.observe_frame(None, true, 3.0, Some(2.0), 3.0), None);
+        assert_eq!(auto.state(), "kept");
     }
 
     #[test]

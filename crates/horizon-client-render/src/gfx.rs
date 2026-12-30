@@ -2296,6 +2296,7 @@ pub struct Renderer {
     gpu_culling: Option<gpu_culling::GpuCulling>,
     gpu_culling_offer: crate::graphics::GpuCullingOffer,
     gpu_frame: bool,
+    gpu_baseline: bool,
     /// Whether the last frame drew its terrain flat (`flat_frame`).
     drew_flat: bool,
     /// GPU frames since GPU culling was switched on: the first and every 64th after it
@@ -6122,6 +6123,7 @@ impl Renderer {
             quad_cull,
             gpu_culling_offer,
             gpu_frame: false,
+            gpu_baseline: false,
             drew_flat: false,
             #[cfg(debug_assertions)]
             gpu_checks: 0,
@@ -7207,6 +7209,10 @@ impl Renderer {
     /// Whether the last frame drew them so.
     pub fn gpu_frame(&self) -> bool {
         self.gpu_frame
+    }
+    /// Last frame usable by Auto: eligible CPU baseline or completed GPU pass.
+    pub fn gpu_culling_sample(&self) -> Option<bool> {
+        (self.gpu_baseline || self.gpu_frame).then_some(self.gpu_frame)
     }
     /// Of the sections GPU culling keeps records of, those it leaves to the CPU
     /// while they fade (`SectionGpu::gpu_fading`); `None` while it is off.
@@ -9282,8 +9288,7 @@ impl Renderer {
         let displaced = self.executor.is_some_and(|c| c.displacement);
         // A warped world is culled on the CPU, whose tests bend each box (`Frustum::warped`);
         // GPU culling's boxes stay flat.
-        let mut gpu_frame = self.gpu_culling.is_some()
-            && self.mesh_terrain.is_none()
+        let eligible = self.mesh_terrain.is_none()
             && frame.world_warp.is_none()
             && !msaa_on
             && !frame.title
@@ -9292,6 +9297,9 @@ impl Renderer {
             && mirror_plane.is_none()
             && !displaced
             && !gpu_culling::looks_lose_base_vertex(&self.info, self.terrain_looks);
+        self.gpu_baseline =
+            eligible && self.gpu_culling.is_none() && self.gpu_culling_offer.reason().is_none();
+        let mut gpu_frame = eligible && self.gpu_culling.is_some();
         #[cfg(debug_assertions)]
         if gpu_frame {
             if self.gpu_checks.is_multiple_of(64) {
@@ -9337,7 +9345,7 @@ impl Renderer {
             gpu_frame = prepared == gpu_culling::Prepared::Gpu;
             if prepared == gpu_culling::Prepared::OutOfMemory {
                 log::warn!(
-                    "Horizon renderer: GPU culling off until the next start: its buffers do not fit in video memory"
+                    "Horizon renderer: GPU culling off until the renderer restarts: its buffers do not fit in video memory"
                 );
                 self.offer_gpu_culling(crate::graphics::GpuCullingOffer::OutOfMemory);
                 let _ = self.set_gpu_culling(false);
