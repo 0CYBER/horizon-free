@@ -399,8 +399,18 @@ impl Game<'_> {
         let (sneaking, dandelion) = self.mount_hand();
         equine::offers_food(m, item, sneaking, dandelion)
     }
-    /// `AbstractHorse.mobInteract`. Returns whether the click was used.
+    /// The mount's `mobInteract`. Returns whether the click was used, which counts for
+    /// advancements then.
     pub(super) fn interact_mount(&mut self, index: usize, item: &str) -> bool {
+        let (id, used) = (self.mobs[index].id, self.held().cloned());
+        let taken = self.click_mount(index, item);
+        if taken {
+            self.mob_took_click(id, used.as_ref());
+        }
+        taken
+    }
+    /// `AbstractHorse.mobInteract`. Returns whether the click was used.
+    fn click_mount(&mut self, index: usize, item: &str) -> bool {
         let m = &self.mobs[index];
         let species = m.species();
         let id = m.id;

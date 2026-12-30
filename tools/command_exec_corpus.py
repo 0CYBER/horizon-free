@@ -3169,6 +3169,12 @@ def advancement_reward_fixtures(group_names):
         except ImportError:
             from command_exec_groups import projectile_hurts_player
         fixtures.update(projectile_hurts_player.advancements())
+    if 'mob click advancements' in group_names:
+        try:
+            from .command_exec_groups import mob_click_advancements
+        except ImportError:
+            from command_exec_groups import mob_click_advancements
+        fixtures.update(mob_click_advancements.advancements())
     if 'inventory changed components' in group_names:
         def sword(predicates):
             return {'criteria': {'held': {'trigger': 'minecraft:inventory_changed', 'conditions': {

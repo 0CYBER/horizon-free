@@ -123,20 +123,24 @@ impl Game<'_> {
             return Ok(true);
         }
         let creative = self.creative;
+        let clicked = self.mobs[index].id;
         // The hand's slot (Player.interactOn passes the hand).
         let selected = self.held_slot();
         // Panda.mobInteract: bamboo, or a click on a panda lying on its back.
         if self.mobs[index].species() == Species::Panda && self.mobs[index].alive() {
             let taken = self.interact_panda(index, &item);
             if taken {
+                self.mob_took_click(clicked, held.as_ref());
                 self.swing_arm();
             }
             return Ok(taken);
         }
         if self.interact_zombie_villager(index, &item) {
+            self.mob_took_click(clicked, held.as_ref());
             return Ok(true);
         }
         if self.interact_trader(index, &item)? {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
@@ -159,6 +163,7 @@ impl Game<'_> {
             return Ok(true);
         }
         if self.interact_allay(index, held.as_ref()) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
@@ -179,15 +184,18 @@ impl Game<'_> {
             return Ok(true);
         }
         if self.interact_copper_golem(index, &item) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
         if self.interact_shear_mob(index, shears) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
         if let Some(sheared) = self.shear_saddle(index) {
             if sheared {
+                self.mob_took_click(clicked, held.as_ref());
                 self.swing_arm();
             }
             return Ok(sheared);
@@ -212,6 +220,7 @@ impl Game<'_> {
                     *self.stack_in_mut(selected) = None;
                 }
             }
+            self.mob_took_click(clicked, held.as_ref());
             return Ok(true);
         }
 
@@ -885,12 +894,11 @@ impl Game<'_> {
             });
         }
         // For PlayerInteractTrigger below: a mod's drops hook may take the mob away before it.
-        let used = if without_item {
-            Some(ItemStack::new("minecraft:air", 0))
-        } else {
-            held.clone()
-        };
-        let target = (!fed_mob_left && used.is_some()).then(|| self.mob_entity(&self.mobs[index]));
+        let used = held
+            .clone()
+            .filter(|_| !without_item)
+            .unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
+        let target = (!fed_mob_left).then(|| self.mob_entity(&self.mobs[index]));
         // Turtle.ageBoundaryReached: food that finishes a baby's growth.
         if baby_turtle && !self.mobs[index].is_baby() {
             self.handle_mob_events(vec![MobEvent::GiftLoot {
@@ -1029,8 +1037,8 @@ impl Game<'_> {
             }
         }
         // PlayerInteractTrigger: the item used on the mob, once the interaction took.
-        if let (Some(stack), Some(target)) = (&used, &target) {
-            self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, target);
+        if let Some(target) = &target {
+            self.trigger_item_entity("minecraft:player_interacted_with_entity", &used, target);
         }
         Ok(true)
     }

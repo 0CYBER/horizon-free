@@ -1825,8 +1825,11 @@ fn multiple_players_cannot_ride_same_mount() {
         let nautilus_index = game.mobs.iter().position(|m| m.id == 44).unwrap();
         game.riding = Some(44);
         game.as_guest(13, |game| {
-            assert!(
-                !game.interact_nautilus(nautilus_index, "minecraft:air"),
+            // The click still counts (`AbstractNautilus.mobInteract`).
+            assert!(game.interact_nautilus(nautilus_index, "minecraft:air"));
+            assert_ne!(
+                game.riding,
+                Some(44),
                 "guest cannot board nautilus host is riding"
             );
         })

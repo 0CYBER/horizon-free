@@ -56,15 +56,13 @@ impl Game<'_> {
             self.keys.held(Action::Sneak) || self.keys.raw(&winit::keyboard::KeyCode::ShiftRight);
         let tame = m.extra.tame;
         if m.is_baby() {
-            // Animal.mobInteract: food grows a baby up by a tenth.
-            if !food {
+            // Animal.mobInteract: food grows a baby up by a tenth, unless its age is locked.
+            if !food || !horizon_client::mobs::ai::can_age_up(m) {
                 return false;
             }
             let m = &mut self.mobs[index];
-            if !m.extra.age_locked {
-                let secs = ((-m.extra.age / 20) as f32 * 0.1) as i32;
-                horizon_client::mobs::ai::age_up(m, secs, true);
-            }
+            let secs = ((-m.extra.age / 20) as f32 * 0.1) as i32;
+            horizon_client::mobs::ai::age_up(m, secs, true);
             let sound = nautilus::eat_sound(m);
             self.use_nautilus_food(item);
             self.nautilus_sound(index, sound);
@@ -158,7 +156,8 @@ impl Game<'_> {
             let id = self.mobs[index].id;
             let species = self.mobs[index].species();
             if self.mount_passenger_count(id) >= Self::mount_capacity(species) {
-                return false;
+                // `SUCCESS` even when `startRiding` finds no seat.
+                return true;
             }
             if !self.native_may_board(id) {
                 return true;

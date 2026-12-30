@@ -5990,6 +5990,20 @@ impl Game<'_> {
         }
         Some(index)
     }
+    /// PlayerInteractTrigger for a click that mob `id` took, whatever it did: with the hand's
+    /// stack as it was, empty or not, and the mob as the click left it.
+    pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
+        let Some(mob) = self.mobs.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let target = self.mob_entity(mob);
+        let empty = ItemStack::new("minecraft:air", 0);
+        self.trigger_item_entity(
+            "minecraft:player_interacted_with_entity",
+            used.unwrap_or(&empty),
+            &target,
+        );
+    }
     /// Right click on a mob (Mob.interact / mobInteract), on the mob under the
     /// crosshair or on the one a guest's interact packet named: returns true
     /// when consumed.
@@ -6322,8 +6336,8 @@ impl Game<'_> {
                 horizon_client::mobs::fox::add_trusted_entity(child, spawner);
             }
         }
-        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         self.consume_held();
+        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         // `Mob.interact`: the egg's `SUCCESS_SERVER` consumes the click, so the
         // interaction posts `ENTITY_INTERACT` with the player, at the mob.
         let ctx = self.who_context(Some(Who::Player), None);

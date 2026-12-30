@@ -294,7 +294,8 @@ impl Game<'_> {
             let id = self.mobs[index].id;
             let species = self.mobs[index].species();
             if self.mount_passenger_count(id) >= Self::mount_capacity(species) {
-                return false;
+                // `SUCCESS` even when `startRiding` finds no seat.
+                return true;
             }
             if !self.native_may_board(id) {
                 return true;
