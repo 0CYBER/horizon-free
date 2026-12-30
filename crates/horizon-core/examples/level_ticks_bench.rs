@@ -174,16 +174,62 @@ fn run_mode(density: i32, repeats: usize) -> Value {
     })
 }
 
+// A large loaded area with only a small, active simulation square. Inactive
+// chunks stay overdue while each active chunk schedules its next tick.
+fn overdue(repeats: usize) -> Value {
+    const STEPS: usize = 64;
+    const RADIUS: i32 = 8;
+    const ACTIVE: usize = (2 * RADIUS + 1).pow(2) as usize;
+    let mut level = loaded_level();
+    seed(&mut level, 1);
+    let mut now = GAME_TIME;
+    let mut samples = Vec::with_capacity(repeats);
+    for batch in 0..=repeats {
+        let mut ran = 0;
+        let start = Instant::now();
+        for _ in 0..STEPS {
+            level
+                .tick(
+                    now,
+                    MAXIMUM,
+                    |chunk| chunk.x.abs() <= RADIUS && chunk.z.abs() <= RADIUS,
+                    |queue, mut tick| {
+                        tick.trigger_tick += 1;
+                        assert_eq!(queue.schedule(tick), ScheduleResult::Added);
+                        ran += 1;
+                    },
+                )
+                .unwrap();
+            now += 1;
+        }
+        let ns = start.elapsed().as_secs_f64() * 1e9;
+        assert_eq!(ran, ACTIVE * STEPS);
+        assert_eq!(level.count(), CHUNKS as usize);
+        if batch != 0 {
+            samples.push(ns / STEPS as f64);
+        }
+    }
+    json!({
+        "benchmark": "level_ticks_bench_overdue",
+        "loaded_chunks": CHUNKS,
+        "active_chunks": ACTIVE,
+        "steps_per_sample": STEPS,
+        "full_tick_ns_per_step": bench_support::stats(&samples),
+    })
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut as_json = false;
+    let mut run_overdue = false;
     let mut repeats = 7;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => as_json = true,
+            "--overdue" => run_overdue = true,
             "--repeats" => repeats = args.next().ok_or("--repeats needs a count")?.parse()?,
             "--help" | "-h" => {
-                println!("Usage: level_ticks_bench [--json] [--repeats N]");
+                println!("Usage: level_ticks_bench [--json] [--repeats N] [--overdue]");
                 return Ok(());
             }
             _ => return Err(format!("unknown argument: {arg}").into()),
@@ -193,6 +239,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("--repeats must be positive".into());
     }
 
+    if run_overdue {
+        let result = overdue(repeats);
+        if as_json {
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            println!(
+                "{CHUNKS} overdue chunks, {} active: median {:.2} ns/step",
+                result["active_chunks"],
+                result["full_tick_ns_per_step"]["median"].as_f64().unwrap(),
+            );
+        }
+        return Ok(());
+    }
     let modes = [0, 1, 50].map(|density| run_mode(density, repeats));
     if as_json {
         println!(

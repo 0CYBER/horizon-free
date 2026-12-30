@@ -976,6 +976,23 @@ mod tests {
         assert_eq!(level.already_run.capacity(), 0, "idle since the last trim");
     }
     #[test]
+    fn tied_ticks_keep_vanilla_order_when_a_collision_chain_wraps() {
+        let mut level = LevelTicks::default();
+        for x in [62, 63, 114, 124, 1, 0] {
+            level
+                .add_chunk(ChunkPos::new(x, 0), ChunkTicks::default())
+                .unwrap();
+            level.schedule(tick(0, x * 16, 1, 0, 0));
+        }
+        let mut ran = Vec::new();
+        level
+            .tick(1, 10, |_| true, |_, tick| ran.push(tick.pos.x / 16))
+            .unwrap();
+        // fastutil 8.5.19 iterator removal visits 0, 62, 1, 124, 114, 63.
+        // The JDK priority queue breaks exact ties by replacing the root with the last entry.
+        assert_eq!(ran, [0, 63, 114, 124, 1, 62]);
+    }
+    #[test]
     fn due_chunks_compete_by_priority_not_trigger_time() {
         let mut level = level();
         for tick in [

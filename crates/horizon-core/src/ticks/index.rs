@@ -4,6 +4,8 @@
 pub(super) struct DeadlineIndex {
     keys: Vec<i64>,
     values: Vec<i64>,
+    /// One bit per nonzero slot. Within each word the lowest bit is visited first.
+    occupied: Vec<u64>,
     zero: bool,
     size: usize,
     /// Conservative lower bound on all stored deadlines (`i64::MAX` when empty).
@@ -21,6 +23,7 @@ impl Default for DeadlineIndex {
         Self {
             keys: vec![0; 33],
             values: vec![0; 33],
+            occupied: vec![0],
             zero: false,
             size: 0,
             min_deadline: i64::MAX,
@@ -28,6 +31,9 @@ impl Default for DeadlineIndex {
     }
 }
 impl DeadlineIndex {
+    fn bit(slot: usize) -> u64 {
+        1 << (63 - slot % 64)
+    }
     fn capacity(&self) -> usize {
         self.keys.len() - 1
     }
@@ -57,6 +63,8 @@ impl DeadlineIndex {
         self.keys[slot] = key;
         if key == 0 {
             self.zero = true;
+        } else {
+            self.occupied[slot / 64] |= Self::bit(slot);
         }
         let old_size = self.size;
         self.size += 1;
@@ -67,6 +75,7 @@ impl DeadlineIndex {
     fn rehash(&mut self, capacity: usize) {
         let old_keys = std::mem::replace(&mut self.keys, vec![0; capacity + 1]);
         let old_values = std::mem::replace(&mut self.values, vec![0; capacity + 1]);
+        self.occupied = vec![0; capacity.div_ceil(64)];
         for slot in (0..old_keys.len() - 1).rev() {
             if old_keys[slot] == 0 {
                 continue;
@@ -74,6 +83,7 @@ impl DeadlineIndex {
             let destination = self.find(old_keys[slot]);
             self.keys[destination] = old_keys[slot];
             self.values[destination] = old_values[slot];
+            self.occupied[destination / 64] |= Self::bit(destination);
         }
         self.values[capacity] = *old_values.last().unwrap();
     }
@@ -85,6 +95,8 @@ impl DeadlineIndex {
                 let key = self.keys[slot];
                 if key == 0 {
                     self.keys[hole] = 0;
+                    // All the intermediate holes were refilled.
+                    self.occupied[hole / 64] &= !Self::bit(hole);
                     return;
                 }
                 let home = mix(key) & mask;
@@ -135,40 +147,40 @@ impl DeadlineIndex {
     /// Visit in vanilla iterator order. The callback updates the deadline and
     /// returns true to remove the entry. Regular iterator removal does not shrink.
     pub(super) fn visit(&mut self, mut action: impl FnMut(i64, &mut i64) -> bool) {
-        let mut remaining = self.size;
-        let mut position = self.capacity() as isize;
         let mut wrapped = Vec::new();
-        let mut zero = self.zero;
         let mut next_min = i64::MAX;
-        while remaining > 0 {
-            remaining -= 1;
-            let slot = if zero {
-                zero = false;
-                self.capacity()
-            } else {
-                loop {
-                    position -= 1;
-                    if position < 0 {
-                        break self.find(wrapped[(-position - 1) as usize]);
-                    }
-                    if self.keys[position as usize] != 0 {
-                        break position as usize;
-                    }
-                }
-            };
-            let key = self.keys[slot];
-            if !action(key, &mut self.values[slot]) {
-                next_min = next_min.min(self.values[slot]);
-                continue;
-            }
-            if slot == self.capacity() {
+        if self.zero {
+            let slot = self.capacity();
+            if action(0, &mut self.values[slot]) {
                 self.zero = false;
                 self.size -= 1;
-            } else if position >= 0 {
-                self.shift_keys(slot, Some(&mut wrapped));
-                self.size -= 1;
             } else {
+                next_min = self.values[slot];
+            }
+        }
+        // Descending slot order, skipping holes without branching on every key.
+        for word in (0..self.occupied.len()).rev() {
+            let mut bits = self.occupied[word];
+            while bits != 0 {
+                let slot = word * 64 + (63 - bits.trailing_zeros()) as usize;
+                bits &= bits - 1;
+                if action(self.keys[slot], &mut self.values[slot]) {
+                    self.shift_keys(slot, Some(&mut wrapped));
+                    self.size -= 1;
+                    // A shift across the end can free an unvisited slot in this word.
+                    bits &= self.occupied[word];
+                } else {
+                    next_min = next_min.min(self.values[slot]);
+                }
+            }
+        }
+        // Keys shifted from low slots into slots already visited are last, in shift order.
+        for key in wrapped {
+            let slot = self.find(key);
+            if action(key, &mut self.values[slot]) {
                 self.remove(key);
+            } else {
+                next_min = next_min.min(self.values[slot]);
             }
         }
         self.min_deadline = next_min;
