@@ -2808,6 +2808,7 @@ pub struct Renderer {
     surface_unconfigured: bool,
     /// The last `configure_surface` failed, so a resize to the same size configures it again.
     configure_failed: bool,
+    surface_retry: SurfaceRetry,
     /// The last frame's statistics, all of one frame (`show_stats`): its sections drawn
     /// (F3's `C:`, the world icon's check), section draws (face ranges and translucent
     /// sections) and the draw calls the backend issued for them. A CPU frame's are its own;
@@ -6417,6 +6418,7 @@ impl Renderer {
             acquire_validation_failures: 0,
             surface_unconfigured: false,
             configure_failed: false,
+            surface_retry: SurfaceRetry::Idle,
             drawn_sections: 0,
             section_draws: 0,
             section_draw_calls: 0,
@@ -6991,8 +6993,10 @@ impl Renderer {
             log::warn!(
                 "Horizon renderer: the new window surface did not configure ({e}); retrying"
             );
+            self.surface_unconfigured = true;
+        } else {
+            self.surface_configured();
         }
-        self.surface_unconfigured = configured.is_err();
         self.surface = Some(Arc::new(surface));
         self.surface_recreated();
         Ok(())
@@ -7084,6 +7088,9 @@ impl Renderer {
         }
         let max = self.device.limits().max_texture_dimension_2d;
         self.suspended = !drawable_size(width, height, max);
+        if self.surface_retry != SurfaceRetry::Idle && !self.surface_drawable() {
+            self.surface_retry = SurfaceRetry::Idle;
+        }
         if self.suspended {
             return;
         }
@@ -7436,8 +7443,34 @@ impl Renderer {
         surface_setup::log_configured(config, None);
         Ok(())
     }
-    /// Configures the window surface again. One that fails is still the one
-    /// wgpu configured before, which acquisition reports as a validation error.
+    /// Startup must reject a failed resize or VSync change too: DXGI can
+    /// lose the swapchain even after the initial setup succeeded (#31915).
+    pub fn surface_needs_configure(&self) -> bool {
+        self.surface_unconfigured || self.configure_failed
+    }
+
+    fn surface_drawable(&self) -> bool {
+        !self.suspended
+            && self.window.as_ref().is_some_and(|window| {
+                let size = window.inner_size();
+                size.width > 0 && size.height > 0 && window.is_minimized() != Some(true)
+            })
+    }
+
+    fn surface_configured(&mut self) {
+        self.surface_unconfigured = false;
+        if cfg!(windows) {
+            self.configure_failed = false;
+            self.surface_retry = SurfaceRetry::Idle;
+        }
+    }
+
+    pub fn surface_recovery_failed(&self) -> bool {
+        self.surface_retry == SurfaceRetry::Failed
+    }
+
+    /// Reconfigure the existing window surface. DXGI can lose the swapchain
+    /// on failure, so Windows must retry before acquiring another frame.
     fn configure_surface(&mut self) {
         self.frame_gen.stop_to_configure();
         if self.frame_gen.surface_busy() {
@@ -7462,6 +7495,8 @@ impl Renderer {
             log::warn!("Horizon renderer: the window surface did not configure ({e})");
             self.frame_gen.refused = true;
             self.surface_refused();
+        } else if cfg!(windows) {
+            self.surface_configured();
         }
     }
     /// HDR calibration's test picture (`crate::hdr_calibration`) while it runs, else None.
@@ -7518,7 +7553,7 @@ impl Renderer {
         self.active_backend()
     }
     /// The API displayed in settings, including a software adapter's backend.
-    fn active_backend(&self) -> Option<GraphicsApi> {
+    pub fn active_backend(&self) -> Option<GraphicsApi> {
         match self.info.backend {
             wgpu::Backend::Vulkan => Some(GraphicsApi::Vulkan),
             wgpu::Backend::Dx12 => Some(GraphicsApi::Dx12),
@@ -8497,7 +8532,7 @@ impl Renderer {
             startup_step(format_args!("acquiring the first frame"));
             self.first_frame = FirstFrame::Submit;
         }
-        if self.surface_unconfigured
+        if (self.surface_unconfigured || (cfg!(windows) && self.configure_failed))
             && let Some(surface) = &self.surface
         {
             // Acquiring from it would panic: configure it again, or skip the
@@ -8519,9 +8554,22 @@ impl Renderer {
             )
             .is_err()
             {
+                if cfg!(windows) && !self.device_lost() {
+                    let previous = self.surface_retry;
+                    self.surface_retry = previous.failed(Instant::now(), self.surface_drawable());
+                    if self.surface_recovery_failed() {
+                        return Err("the replacement window surface could not be configured".into());
+                    }
+                    if matches!(previous, SurfaceRetry::Original(_))
+                        && matches!(self.surface_retry, SurfaceRetry::Replacement(_))
+                    {
+                        self.recreate_surface()
+                            .inspect_err(|_| self.surface_retry = SurfaceRetry::Failed)?;
+                    }
+                }
                 return self.refuse(NotDrawn::Unconfigured);
             }
-            self.surface_unconfigured = false;
+            self.surface_configured();
         }
         laps.lap("r_prepare");
         // Frame generation: its present thread acquires and presents, this frame draws
@@ -15484,6 +15532,31 @@ fn want_packed_layout(
     packed_on: bool,
 ) -> bool {
     has_flat && (!has_pack || pack_terrain_flat) && packed_on
+}
+
+/// A Windows display change can reject both HDR and SDR for several frames.
+/// Give each surface its own interval of uninterrupted failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SurfaceRetry {
+    Idle,
+    Original(Instant),
+    Replacement(Instant),
+    Failed,
+}
+
+impl SurfaceRetry {
+    fn failed(self, now: Instant, drawable: bool) -> Self {
+        const GRACE: Duration = Duration::from_secs(2);
+        if !drawable {
+            return Self::Idle;
+        }
+        match self {
+            Self::Idle => Self::Original(now),
+            Self::Original(start) if now - start >= GRACE => Self::Replacement(now),
+            Self::Replacement(start) if now - start >= GRACE => Self::Failed,
+            _ => self,
+        }
+    }
 }
 
 /// Whether [`Renderer::resize`] has to reconfigure the surface (or rebuild the offscreen

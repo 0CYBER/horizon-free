@@ -6,6 +6,8 @@
   "horizon.graphics_api.keep": "Keep %s",
   "horizon.graphics_api.reverted_message": "The last start with %s was not confirmed, so Horizon now uses %s. You can choose %s again in Video Settings.",
   "horizon.graphics_api.reverted_title": "Back to %s",
+  "horizon.window.recovered_title": "Switched to Windowed",
+  "horizon.window.recovered_message": "Graphics stopped working in Exclusive fullscreen. You can try it again in Video Settings.",
   "horizon.storage.player_read_failed": "Your player data couldn't be read. Please try again. Your player data hasn't been changed.",
   "horizon.storage.failed": "Native chunk storage failed",
   "horizon.storage.reopen": "Reopen the world to resume saving. Player files still save on individual disconnects, but not on autosave or shutdown.",

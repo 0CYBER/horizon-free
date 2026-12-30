@@ -31,6 +31,7 @@ pub(super) struct StartupMenu {
     selection: AppendSelection,
     /// Narrator candidate, admitted only once Game can supply a ClientHost.
     pending_narrator_toast: Option<horizon_client::toasts::SystemToast>,
+    pub(super) left_exclusive: bool,
     /// The screens' narration, handed to the game with the title (which
     /// stays the screen already opened).
     narration: horizon_client::screen_narrator::ScreenNarrator,
@@ -191,6 +192,18 @@ impl StartupMenu {
                 game.show_title_with_registry(title);
             }
             None => game.title = None,
+        }
+        if self.left_exclusive {
+            use horizon_client::{text::Text, toasts::SystemToast};
+            let notice = SystemToast::new(
+                Text::tr("horizon.window.recovered_title", &[]),
+                Some(Text::tr("horizon.window.recovered_message", &[])),
+            );
+            if let Some(toast) = game.add_system_toast(notice)
+                && let Some(title) = &mut game.title
+            {
+                title.apply_toast(toast);
+            }
         }
         game.pending_entry = self.pending.take();
         // The player went elsewhere while the game loaded.
@@ -559,7 +572,7 @@ impl Loading {
         // Once `Done` arrived the generation is over: the caller may have taken
         // its result, and the finished loader's channel is closed.
         if self.loaded.is_none() && !self.delivered {
-            loop {
+            while !self.waiting_for_surface() {
                 match self.receiver.try_recv() {
                     Ok(LoaderMsg::Ui(gui, root, source)) => self.set_ui(gui, root, source),
                     Ok(LoaderMsg::Done(mut result)) => {
@@ -1228,6 +1241,18 @@ impl Loading {
         self.menu.key_synthetic = was;
     }
 
+    /// Losing focus or replacing the window can swallow key and mouse releases.
+    pub(super) fn release_menu_input(&mut self) {
+        self.menu.release_keys();
+        self.menu.dragging = false;
+        if let Some(title) = &mut self.menu.title {
+            title.release();
+            title.release_field();
+        }
+        let events = self.menu.options.release();
+        self.menu_option_events(events);
+    }
+
     pub(super) fn menu_event(
         &mut self,
         event_loop: &dyn EventLoopCtl,
@@ -1305,17 +1330,7 @@ impl Loading {
                         .drop_pack(path, &gui.atlas, (batch.width, batch.height));
                 }
             }
-            WindowEvent::Focused(false) => {
-                self.menu.modifiers = ModifiersState::empty();
-                self.menu.physical_keys.clear();
-                self.menu.dragging = false;
-                if let Some(title) = &mut self.menu.title {
-                    title.release();
-                    title.release_field();
-                }
-                let events = self.menu.options.release();
-                self.menu_option_events(events);
-            }
+            WindowEvent::Focused(false) => self.release_menu_input(),
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && self.menu.pending.is_some() =>
             {
