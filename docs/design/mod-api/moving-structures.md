@@ -1,7 +1,7 @@
 # Design: moving structures
 
-Proposed contract for horizon-rust/horizon issue arismoko/horizon#794; this document requests design
-agreement and does not claim an implemented feature. One game-owned carrier entity
+Proposed contract for moving structures; this document captures the design
+and does not claim a complete implementation (the carry/land foundation is in place; full carrier structures are not yet built). One game-owned carrier entity
 owns a sparse collection of local block cells, their block entities and attachments.
 Mods control it through typed handles and Parts, without depending on game internals.
 
@@ -26,8 +26,7 @@ and `crates/horizon-client/src/game/entities/text_displays.rs:299` (their displa
 These are integration foundations, not an existing moving-structure implementation.
 
 Vanilla 26.3 evidence: running `python3 tools/rea_vanilla.py method
-net.minecraft.world.level.block.piston.PistonMovingBlockEntity tick` from
-`/workspace/horizon` shows progress advancing by 0.5, collided/stuck entity movement,
+net.minecraft.world.level.block.piston.PistonMovingBlockEntity tick` shows progress advancing by 0.5, collided/stuck entity movement,
 and final replacement with neighbour updates; clients retain a completed piston for
 up to five death ticks. Retain ordinary stationary block semantics; do not generalize
 that short piston animation into structure lifetime. No vanilla carrier counterpart
@@ -42,7 +41,7 @@ owner per cell. Assembly transfers ownership; it never clones live block entitie
 Its world side, taking a block entity out with its attachments and none of its removal
 side effects and installing it elsewhere as a new holder, is `BlockEntities::carry` and
 `land` (`crates/horizon-client-render/src/block_entities/carry.rs`), which pistons use
-for a block whose part answers `piston_carries_block_entity` with `Some(true)` (arismoko/horizon#3184).
+for a block whose part answers `piston_carries_block_entity` with `Some(true)`.
 An in-line push-only block uses the same carry path without asking that hook;
 the live-payload guard must still allow the move.
 

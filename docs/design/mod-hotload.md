@@ -12,7 +12,7 @@ restart" to seconds. It builds on the registry v2 ([registry-v2.md](registry-v2.
 | | Install | Turn on or off | Change |
 |---|---|---|---|
 | Content mod (`.hmod`) | launcher, or by hand in `horizon-mods/` | Options > Mods, then **restart** | rebuild the `.hmod`, restart |
-| Native mod (`.hnmod`) | launcher only | off: at once, if the mod checks `on`; on: **rebuild** | **rebuild** (minutes), restart |
+| Native mod | launcher only | off: at once, if the mod checks `on`; on: **rebuild** | **rebuild** (minutes), restart |
 
 Three facts from the code shape the plan:
 
@@ -142,7 +142,7 @@ with the options screen's widgets (`options_ui`), every string through `Text::tr
   where the launcher puts it.
 - **Native mods.** Listed with the launcher's warning, word for word: they are native code with the player's rights,
   not sandboxed, and the red **Install** button asks first, as the launcher's trust notice does. The game can't
-  compile, so it installs the `.hnmod` into `horizon-native-mods/`, and the launcher builds it before the next play
+  before installing one, and installing never builds or runs it: the game installs the native mod package into `horizon-native-mods/`, and the launcher builds it before the next play
   (#9901). The registry review stays the gate for every kind.
 
 ## Native mods: the fast path
@@ -154,9 +154,9 @@ A native mod's code is in the game's binary. What can be made fast:
 | **Today**: the launcher rebuilds the game (`profile.fast`, incremental, warm `native/target`) | see measurements | off at once (if the mod checks `on`), on: rebuild | none | none |
 | **A. Every installed mod built in, on and off at run time** | rebuild only to install, update or remove | **at once**, for trait mods by dispatch | the mod's hooks stop; its state stays until restart | low: one check per dispatched mod |
 | **B. Background build while playing, then a quick swap** | build while playing, then a restart into the same world | as A | restart | low; a second process and a hand-over |
-| **C. Rust `dylib`s** (#7386 stages 3 and 4, arismoko's #797) | that mod only, under 30 s (the spike's pass mark) | restart | **never**: a Rust `dylib` can't be unloaded soundly | medium: exact-build pinning, Windows export limit |
+| **C. Rust `dylib`s** (#7386 stages 3 and 4) | that mod only, under 30 s (the spike's pass mark) | restart | **never**: a Rust `dylib` can't be unloaded soundly | medium: exact-build pinning, Windows export limit |
 | **D. A C ABI or `abi_stable` plugin layer over `native-hooks.json`** | that mod only, seconds | at run time | possible, with care | high: a second API to keep beside `mod_api`, and still not sandboxed |
-| **E. wasm mods** (arismoko's fork: `horizon-mod-wasm`, wasmtime, one API with native) | that mod only, seconds | at run time | **yes**: drop the instance | medium: performance of the hooks it covers, API coverage |
+| **E. wasm mods** (`horizon-mod-wasm`, wasmtime, one API with native) | that mod only, seconds | at run time | **yes**: drop the instance | medium: performance of the hooks it covers, API coverage |
 
 ### What each costs, and the choice
 
@@ -165,13 +165,12 @@ A native mod's code is in the game's binary. What can be made fast:
   next call jumps into unmapped memory. A sound "unload" of native code is "stop calling it, keep it mapped, free it
   at exit". Only a sandbox frees a mod's code and state at once: wasm's instance is dropped with its memory, and the
   game never holds a pointer into it because every call goes through the host's table.
-- **D is not worth a second API.** A stable C ABI over the hook catalog duplicates what arismoko's fork already
+- **D is not worth a second API.** A stable C ABI over the hook catalog duplicates what `horizon-mod-wasm` already
   generates for wasm from the same catalog (the `mod_api` crate builds for `wasm32-unknown-unknown`, and its
   interface is generated at build time). It would give native speed and run-time loading, but no sandbox and no
   sound unload. We don't build it.
-- **C and E are arismoko's work, and we build on it.** The fork has the `dylib` loader (#797), its acceptance harness
-  (#798) and the wasm runtime. They merge upstream through their own PRs; Horizon's side is to keep the hook catalog
-  and `Hooks` dispatch shaped so both can sit behind it.
+- **C and E are now in `main`.** The `dylib` loader and the wasm runtime (`horizon-mod-wasm`) sit behind the shared
+  hook catalog and `Hooks` dispatch.
 - **A is the biggest win for the least risk, now.** Turning a native mod on or off is the common case (trying a mod,
   finding a conflict, a modpack switch), and it needs no compiler at all while the mod is in the build. Step one
   (#10218): the game skips a turned-off trait mod in `Hooks` dispatch (`mod_api`), so a mod that was on at launch
@@ -229,11 +228,10 @@ the other kinds in the browser, and B.
 
 ## From the contributors' plans
 
-What this note takes from them:
+What this note builds on:
 
-- From arismoko's fork ("deslopping the mod API"): the `dylib` loader (#797, #798) and the wasm runtime are the
-  run-time loading paths; mod-defined data pack registries reloaded on `/reload` (their #811) fit the live data
-  reload above as they are; one dependency model for native and wasm.
+- The `dylib` loader and the wasm runtime (`horizon-mod-wasm`) are the run-time loading paths; mod-defined data pack
+  registries reloaded on `/reload` fit the live data reload above as they are; one dependency model for native and wasm.
 - From #7386: no unload for Rust `dylib`s, the spike's pass mark (under 30 s for a one-line mod change), and the
   static build kept for a settled mod set.
 - From levzzz5154's horizon-mixins: mixins stay for what has no hook; option A keeps every mixin mod working,
@@ -241,11 +239,8 @@ What this note takes from them:
 - From Vaspyyy's #9866: the browser says before install whether a native mod builds on the player's Horizon; the
   in-game list shows the same verdict.
 
-What we'd ask them:
+Open questions:
 
-- **arismoko:** Should option A's dispatch gate (skip a turned-off mod's `Hooks`) go in the generated dispatch
-  upstream now, or does your fork's dispatch already have a per-mod switch we should take instead? When the wasm
-  runtime lands upstream, can a wasm mod's instance be dropped while a world is open, so its switch is live too?
 - **levzzz5154:** Could horizon-mixins wrap each mixin's injected code in a generated `on(<mod id>)` check,
   so a mixin mod turns off at run time without its author writing the check?
-- **Both:** Is a content root per mod set (`mod-content/<hash>/`) in the way of anything you load from it?
+- Is a content root per mod set (`mod-content/<hash>/`) in the way of anything loaded from it?

@@ -12,7 +12,7 @@ The Paper/Bukkit references below are public Javadoc, not implementation sources
 | [Permissions](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/permissions/Permissible.html) | **Partial:** `Command::op` uses vanilla operator levels 0–4, not Bukkit attachments; typed permission nodes are a separate service (the next row). `native_player_command` can reject a player command; implement any finer policy in the mod. The command tree and dispatch are in `crates/horizon-client/src/game/modding/native_server.rs`. |
 | [World#getUID](https://jd.papermc.io/paper/26.3/org/bukkit/World.html) | **Partial:** `host.level_world_uid(level)` returns the level's stable UUID, kept in a `uid.dat` file in the level's folder under the open world and created on first use; `None` for a stale handle, on a client, with no world folder open, or when the file cannot be used. |
 | [Permissions before login](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/permissions/Permissible.html) | **Partial:** `host.pre_login_permission_level(uuid)` answers the level (0–4) a player with that UUID has or will get at login (`PlayerList.getProfilePermissions`: the operators' level, the single-player owner's 4 when commands are allowed), for a mod that decides about a login; a connected player who is not placed yet answers with the level their record holds. `None` when no server is open to players and on a client. Not a Bukkit attachment lookup. |
-| Typed permission nodes, `Permissible.hasPermission` by name | **Partial:** `permission_gather_nodes` declares typed nodes (Boolean, integer, string, text) with defaults (an operator level, `NodeDefault::Nobody` for Bukkit's `default: false`, or a value); `permission_query` and `permission_bool` ask the one handler the dedicated server's `permission-handler` setting selects, falling back to the nodes' defaults; `Command::with_node` (registered with `register_node_commands`, beside `register_commands`) gates a command path with a Boolean node; a failed setup or a configured handler no mod provides refuses such a path, and the console and command blocks run it at its operator level. `player_hide_node` hides a player from everyone a node does not grant (a vanish's `hidePlayer` with a "see vanished" permission), and `operator_level(uuid)` reads an offline player's operator level. A handler error is an explicit refusal, never a grant. No Bukkit permission strings, wildcards, parent groups or attachments; a node decision changes no operator level and fires no `permissions_changed`. See [permission nodes](modding/src/how-to/entities/permission-nodes.md). |
+| Typed permission nodes, `Permissible.hasPermission` by name | **Partial:** `permission_gather_nodes` declares typed nodes (Boolean, integer, string, text) with defaults (an operator level, `NodeDefault::Nobody` for Bukkit's `default: false`, or a value); `permission_query` and `permission_bool` ask the one handler the dedicated server's `permission-handler` setting selects, falling back to the nodes' defaults; `Command::with_node` (registered with `register_node_commands`, beside `register_commands`) gates a command path with a Boolean node; a failed setup or a configured handler no mod provides refuses such a path, and the console and command blocks run it at its operator level. `player_hide_node` hides a player from everyone a node does not grant (a vanish's `hidePlayer` with a "see vanished" permission), and `operator_level(uuid)` reads an offline player's operator level. A handler error is an explicit refusal, never a grant. `host.permission_groups` and `host.permission_set_groups` hold the groups a provider publishes (Vault's `getPrimaryGroup`/`getPlayerGroups` read side) with the chat prefix and suffix of the player and of each group (`player.permission_meta`, Vault's `getPlayerPrefix`/`getGroupPrefix` and the suffixes), `host.permission_group_add`/`permission_group_remove` ask the provider mod to change a group (`playerAddGroup`/`playerRemoveGroup`, answered through `permission_group_write`), and `host.player_set_op_level` is `Player.setOp` with levels. `host.permission_declare_node` declares a node after the start (Bukkit's `PluginManager.addPermission` at runtime), refused past 4096 late nodes. `host.permission_nodes_with_prefix` and `host.permission_query_prefix` ask the declared Boolean nodes under a segment prefix, and a node may be declared as a wildcard node (`a.b.*`, an ordinary node whose name ends in `.*`); no handler expands it. `host.permission_query_wildcard` asks a Boolean node and then the declared wildcard nodes above it (`a.b.c`, `a.b.*`, `a.*`), nearest first; the first explicit decision answers, and an undeclared wildcard is skipped. `host.permission_snapshot` reads one player's answers to a set of nodes as plain data, so a `&self` caller can use a provider's answers (Bukkit's `Permissible` is `&self`). `host.permission_query_tristate` reports an explicit decision (`TriState::True` or `False`, where the handler's answer differs from the node's default) against `Default`, as `Permissible#isPermissionSet` with `hasPermission` tells a set value from an unset one. `host.permission_grant` and `host.permission_revoke` give and take back a Boolean node for a player by source (the effect of `Permissible#addAttachment` / `removeAttachment` for one node; the grant turns a handler's `false` into `true`, never an error). A Boolean node can grant child nodes (`add_with_children`, Bukkit `plugin.yml` `children`, one level per parent, no wildcards). No Bukkit permission strings or attachments; a node decision changes no operator level and fires no `permissions_changed`. See [permission nodes](modding/src/how-to/entities/permission-nodes.md). |
 | [LivingEntity#attack(Entity)](https://jd.papermc.io/paper/org/bukkit/entity/LivingEntity.html#attack(org.bukkit.entity.Entity)) on a `Mob` | **Partial:** `mob.attack(host, target)` runs the mob's melee blow (`Mob.doHurtTarget`) against a player or another mob, with the weapon it holds, through the same combat path a melee goal uses; it returns `false` for a refused target, a stale handle, the dragon, or a guest target. Paper's `attack` also runs without a swing, cooldown or reach check, which this matches. The hit may still be refused by a shield or armour, as in vanilla. Guest targets are not supported yet. No key. |
 | [ChunkSnapshot](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/ChunkSnapshot.html) of a whole column, with biomes and light (map and LOD servers) | **Partial:** `chunk.sections(host)` returns every section of a loaded chunk as `SectionData`: blocks and biomes as palettes of canonical text with index arrays in vanilla's order, the non-air and fluid block counts, and the stored block and sky light as 2048-byte nibble arrays (None while the chunk is unlit). `level.read_saved_chunk(host, pos)` reads a chunk that is not loaded straight from its region file on a worker thread, with no ticket and no generation, and answers an id; `level.saved_chunk_state(host, id)` says `Pending`, `Ready` or `Missing`, and `level.saved_chunk_take(host, id)` hands the sections over once. The server tick never waits for the disk. Only the level in place; at most 256 reads wait, each for at most 600 seconds. A chunk saved without light counts as `Missing`. Generation on request is the existing transient chunk ticket (`chunk_set_transient_forced`) plus `chunk_loaded`. |
 | Chunky `trim` and WorldEdit `/delchunks` while the server runs (`World#regenerateChunk`, deleting region records) | **Partial:** `level.delete_chunks(host, &[(x, z)])` erases the saved chunks from the region, entity and point-of-interest files through the region writer, so reads see them gone at once, and answers how many it erased. Chunks that are loaded, forced or held by a ticket are left alone (retry once they unload), at most 4096 per call, the level in place only. |
@@ -28,7 +28,6 @@ The Paper/Bukkit references below are public Javadoc, not implementation sources
 | `World#generateTree` (WorldEdit `//forest`, `//flora`, `/tree`; Paper's `TreeType`) | **Partial:** `level.generate_tree(pos, feature)` places a configured feature by id (`minecraft:oak`, `minecraft:birch`, `minecraft:huge_red_mushroom`) with the level's random, as `/place feature` does. It returns `Result<bool, FeatureRefusal>`: `Ok(false)` when the feature placed nothing or the position is unloaded or locked, named refusals for a stale handle, a client, a level not in place and an unknown id. There is no `TreeType` enum: map a species to its feature id yourself. It fires the `structure_grow` hook with the placed blocks (Paper's `StructureGrowEvent` is not cancellable here). No key. |
 | `World#generateStructure` (WorldEdit `//structure`) | **Partial:** `level.generate_structure(pos, structure)` places a registry structure by id (`minecraft:village_plains`, `minecraft:shipwreck`) with its start in the chunk of `pos`, as `/place structure` does: the pieces, their block entities and loot, and the entities they carry. It returns `Result<bool, StructureRefusal>`: `Ok(false)` when the structure found no start there, a chunk of its box is not loaded, the position is locked, or a piece failed; named refusals for a stale handle, a client, a level not in place and an unknown id. Paper's `StructureType` and `generateStructure(Location, Random, ...)` overloads are not offered: the level's own random is used. No key. |
 | `World#useItem` (WorldEdit `/brush apply` and `paint` with an item) | **Partial:** `level.use_item_on_block(pos, item, face)` uses any item on a block through the path a player's right click takes, for a connectionless actor that exists for the call (reach, protection, the block's use, the item's `useOn`, the mods' hooks). It returns `Result<InteractionResult, UseRefusal>`: `Success` (consumed), `Pass`, or `Fail` (unloaded, locked, refused, or an effect an actor cannot take part in); named refusals for a stale handle, a client, a level not in place and an empty or unknown item. Nothing is taken from a stack: the mod decides the cost. No key. |
-| Typed permission nodes, `Permissible.hasPermission` by name | **Partial:** `permission_gather_nodes` declares typed nodes (Boolean, integer, string, text) with defaults (an operator level, `NodeDefault::Nobody` for Bukkit's `default: false`, or a value); `permission_query` and `permission_bool` ask the one handler the dedicated server's `permission-handler` setting selects, falling back to the nodes' defaults; `Command::with_node` (registered with `register_node_commands`, beside `register_commands`) gates a command path with a Boolean node; a failed setup or a configured handler no mod provides refuses such a path. A handler error is an explicit refusal, never a grant. `host.permission_groups` and `host.permission_set_groups` hold the groups a provider publishes (Vault's `getPrimaryGroup`/`getPlayerGroups` read side) with the chat prefix and suffix of the player and of each group (`player.permission_meta`, Vault's `getPlayerPrefix`/`getGroupPrefix` and the suffixes), and `host.permission_group_add`/`permission_group_remove` ask the provider mod to change a group (`playerAddGroup`/`playerRemoveGroup`, answered through `permission_group_write`), `host.player_set_op_level` is `Player.setOp` with levels. No Bukkit permission strings, wildcards, parent groups or attachments; a node decision changes no operator level and fires no `permissions_changed`. See [permission nodes](modding/src/how-to/entities/permission-nodes.md). `host.permission_query_wildcard` asks a Boolean node and then the declared wildcard nodes above it (`a.b.c`, `a.b.*`, `a.*`), nearest first; the first explicit decision answers, an undeclared wildcard is skipped (Bukkit resolves `Permissible` wildcards this way; a handler that does not expand wildcards is still asked about them). |
 | [Player#setSimulationDistance](https://jd.papermc.io/paper/26.3/org/bukkit/entity/Player.html#setSimulationDistance(int)) | **Partial:** `player.set_simulation_distance(host, chunks)` sends one player's client the simulation distance, from 2 to 32 chunks (`ClientboundSetSimulationDistancePacket`). Only that client changes; the server and the other players keep theirs. `false` for a value outside 2 to 32 or a player who is not on. No key. |
 | [Hanging#getFacing](https://jd.papermc.io/paper/26.3/org/bukkit/entity/Hanging.html) and [Hanging#setFacing](https://jd.papermc.io/paper/26.3/org/bukkit/entity/Hanging.html) on a painting or item frame | **Partial:** `entity.set_hanging_direction(host, direction)` sets the facing (horizontal only for a painting, as vanilla keeps it) and `entity.hanging_direction(host)` reads it back as a `Direction`; `None` for a stale handle or another kind. Paper's `setFacing` throws on a bad face and this API refuses with `false`, changing nothing. |
 | [BlockState](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/block/data/BlockData.html) with Paper's `BlockEntityType` lookup | **Partial:** `host.block_states().block_entity_type(state)` returns the block entity type id (`minecraft:chest`) that placing a block of this state makes, the game's own factory and the naming a saved block entity uses, so a barrel or trapped chest keeps its own id. None for an unknown state and for a block with no block entity, as `has_block_entity` answers `false`. It reads the state only and needs no world position. Vanilla's per-type list of valid blocks is not exposed. |
@@ -39,8 +38,6 @@ The Paper/Bukkit references below are public Javadoc, not implementation sources
 | [Anti-Xray](https://docs.papermc.io/paper/anti-xray/) | **Partial:** Horizon has no built-in anti-xray; a mod builds one from `server_define_terrain_view` and `player_set_terrain_view` (see `docs/mod-api/terrain-view.md`). `player.anti_xray_active(host)` reads whether such a view applies to the level the player is in now (`None` for a stale, offline or fake player and on a client), for a mod that copies blocks and has to warn that the client's terrain is not the world. |
 | [PlayerFailMoveEvent](https://jd.papermc.io/paper/org/bukkit/event/player/PlayerFailMoveEvent.html) | **Partial:** the `player_move_check` hook (`context = loop`, no host) is asked for each server move check a move fails: `MoveFail::TooQuickly` (moved too quickly), `Wrongly` (the blocks stopped it short) and `ClippedIntoBlock` (it would enter a block the player did not touch). `Flow::Cancel` is `setAllowed(true)`: the check is skipped and nothing is logged. Not heard for a move a mod's `entity_move` decision refused, nor for the single-player owner, spectators, sleepers and passengers. The unloaded-chunk and vehicle reasons of Paper's event are not asked. |
 | [Player#setPlayerWeather](https://jd.papermc.io/paper/org/bukkit/entity/Player.html#setPlayerWeather(org.bukkit.WeatherType)), `resetPlayerWeather`, [setPlayerTime](https://jd.papermc.io/paper/org/bukkit/entity/Player.html#setPlayerTime(long,boolean)), `resetPlayerTime` | **Partial:** `player.set_weather(host, rain, thunder)`, `reset_weather`, `set_time(host, ticks, relative)` and `reset_time`. Weather takes the two strengths (0 to 1; rain above 0 is raining), where Paper's `WeatherType` is clear (0, 0), downfall (1, 0) or a storm (1, 1). Time is the day clock the player's level follows: `relative` adds `ticks` to the level's and keeps it running, otherwise it is fixed with the clock stopped. The player is left out of the level's weather updates and, for a fixed time, its clock jumps. A change of level ends them. Server only; `false` for a stale, offline or fake player and for one in another level than the one in place. There are no getters. |
-| Typed permission nodes, `Permissible.hasPermission` by name | **Partial:** `permission_gather_nodes` declares typed nodes (Boolean, integer, string, text) with defaults (an operator level, `NodeDefault::Nobody` for Bukkit's `default: false`, or a value); `permission_query` and `permission_bool` ask the one handler the dedicated server's `permission-handler` setting selects, falling back to the nodes' defaults; `Command::with_node` (registered with `register_node_commands`, beside `register_commands`) gates a command path with a Boolean node; a failed setup or a configured handler no mod provides refuses such a path. A handler error is an explicit refusal, never a grant. `host.permission_declare_node` declares a node after the start (Bukkit's `PluginManager.addPermission` at runtime), refused past 4096 late nodes. `host.permission_nodes_with_prefix` and `host.permission_query_prefix` ask the declared Boolean nodes under a segment prefix, and a node may be declared as a wildcard node (`a.b.*`, an ordinary node whose name ends in `.*`); no handler expands it. `host.permission_snapshot` reads one player's answers to a set of nodes as plain data, so a `&self` caller can use a provider's answers (Bukkit's `Permissible` is `&self`). `host.permission_query_tristate` reports an explicit decision (`TriState::True` or `False`, where the handler's answer differs from the node's default) against `Default`, as `Permissible#isPermissionSet` with `hasPermission` tells a set value from an unset one. `host.permission_grant` and `host.permission_revoke` give and take back a Boolean node for a player by source (the effect of `Permissible#addAttachment` / `removeAttachment` for one node; the grant turns a handler's `false` into `true`, never an error). A Boolean node can grant child nodes (`add_with_children`, Bukkit `plugin.yml` `children`, one level per parent, no wildcards); no Bukkit permission strings or attachments; a node decision changes no operator level and fires no `permissions_changed`. See [permission nodes](modding/src/how-to/entities/permission-nodes.md). |
-| Typed permission nodes, `Permissible.hasPermission` by name | **Partial:** `permission_gather_nodes` declares typed nodes (Boolean, integer, string, text) with defaults (an operator level, `NodeDefault::Nobody` for Bukkit's `default: false`, or a value); `permission_query` and `permission_bool` ask the one handler the dedicated server's `permission-handler` setting selects, falling back to the nodes' defaults; `Command::with_node` (registered with `register_node_commands`, beside `register_commands`) gates a command path with a Boolean node; a failed setup or a configured handler no mod provides refuses such a path. A handler error is an explicit refusal, never a grant. `host.permission_declare_node` declares a node after the start (Bukkit's `PluginManager.addPermission` at runtime), refused past 4096 late nodes. `host.permission_nodes_with_prefix` and `host.permission_query_prefix` ask the declared Boolean nodes under a segment prefix, and a node may be declared as a wildcard node (`a.b.*`, an ordinary node whose name ends in `.*`); no handler expands it. `host.permission_snapshot` reads one player's answers to a set of nodes as plain data, so a `&self` caller can use a provider's answers (Bukkit's `Permissible` is `&self`). `host.permission_query_tristate` reports an explicit decision (`TriState::True` or `False`, where the handler's answer differs from the node's default) against `Default`, as `Permissible#isPermissionSet` with `hasPermission` tells a set value from an unset one. `host.permission_grant` and `host.permission_revoke` give and take back a Boolean node for a player by source (the effect of `Permissible#addAttachment` / `removeAttachment` for one node; the grant turns a handler's `false` into `true`, never an error). A Boolean node can grant child nodes (`add_with_children`, Bukkit `plugin.yml` `children`, one level per parent, no wildcards); no Bukkit permission strings or attachments; a node decision changes no operator level and fires no `permissions_changed`. See [permission nodes](modding/src/how-to/entities/permission-nodes.md). `host.permission_query_wildcard` asks a Boolean node and then the declared wildcard nodes above it (`a.b.c`, `a.b.*`, `a.*`), nearest first; the first explicit decision answers, an undeclared wildcard is skipped (Bukkit resolves `Permissible` wildcards this way; a handler that does not expand wildcards is still asked about them). |
 | [Player#setPlayerListName](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/entity/Player.html#setPlayerListName(java.lang.String)) and `playerListName` | **Partial:** `player.set_list_name(host, Some(text))` shows `text` in everyone's Tab list for that player, colours included; `None` shows the nickname or real name again. It returns `false` when the server list is unavailable, the handle is stale or the player is not online. The name is kept by UUID until a mod sets it again or the server stops, including across a leave and rejoin. The `player_tab_list_name_format` hook still has the last word. Chat, name tags and commands keep the real name. |
 | [Player#setPlayerListName](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/entity/Player.html#setPlayerListName(java.lang.String)) display score extension (no Paper method: per-viewer `DisplaySlot`) | **Partial:** `player.set_display_score(host, slot, target, Some(score))` shows `score` under `target`'s name in `viewer`'s client only (`PlayerScoreSlot::TabList` or `BelowName`); `None` removes it. Only that client receives the objective, display slot and score; `/scoreboard`, the world scoreboard and other players do not see it. Returns `false` for a stale or offline viewer or target, or a fake viewer. |
 | Entity metadata packets (Paper has no API; plugins use ProtocolLib or PacketEvents; nearest [Player#sendEquipmentChange](https://jd.papermc.io/paper/1.21.11/org/bukkit/entity/Player.html)) | **Partial:** `player.send_entity_data(host, entity, data)` sends one viewer's client a `ClientboundSetEntityDataPacket` for any entity with a custom name (or none), whether the name shows from afar, the shared flags byte or the pose. The server's state and every other client are untouched, so the entity's next data change or a re-pairing gives that viewer the real values back; a mod keeps a view by sending it again from `player_start_tracking`. Refuses with `EntityViewError` (`Client`, `Stale`, `NoConnection`, `StaleEntity`, `Empty`, `Conflict`, `Text`, `TooLarge`). Each field is replaced on its own; the server keeps no per-viewer override. Other entry indexes are not offered. |
@@ -68,7 +65,6 @@ The Paper/Bukkit references below are public Javadoc, not implementation sources
 | [Entity#setFallDistance](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/entity/Entity.html#setFallDistance(float)) | **Partial:** `entity.set_fall_distance(host, distance)` (`entity_set_fall_distance`, `WorldOnly` access) sets the blocks a server player, guest or mob has fallen, so its next landing hurts by what it reads, as Paper's `Entity#setFallDistance` does. Returns `false` for another kind, a client, a stale handle or a value that is not finite. `entity_reset_fall_distance` sets it to zero. |
 | [TNTPrimed#setFuseTicks](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/entity/TNTPrimed.html#setFuseTicks(int)) | **Partial:** `entity.set_fuse(host, ticks)` (`entity_set_fuse`, `WorldOnly` access) sets the ticks left before a primed TNT explodes, as `PrimedTnt.setFuse` does. Returns `false` for a negative count, a stale handle or an entity that is not primed TNT. A creeper's fuse (`Creeper#setMaxFuseTicks`) is not covered. |
 | [EntityDamageEvent#setDamage](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/event/entity/EntityDamageEvent.html#setDamage(double)) | **Partial:** `container.scale_original(factor)` (`DamageContainer`, in `living_incoming_damage` and `living_damage_pre`) multiplies the hit's original and new damage by `factor`, so 0.5 halves and 2.0 doubles it. The reductions already taken and `blocked` keep their amounts. It returns `Err(ScaleRefusal::NotFinite)` or `Err(ScaleRefusal::Negative)` for a NaN, infinite or negative factor and changes nothing. An absolute amount is still `set_new_damage`. |
-| [Permissions](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/permissions/Permissible.html) | **Partial:** `Command::op` uses vanilla operator levels 0–4, not named permission nodes or Bukkit attachments. `native_player_command` can reject a player command; implement any finer policy in the mod. The command tree and dispatch are in `crates/horizon-client/src/game/modding/native_server.rs`. |
 | [Scheduler](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/scheduler/BukkitScheduler.html) | **Gap:** no general delayed, repeating or asynchronous plugin task service. `native_server_tick` provides start and end callbacks for non-paused server ticks: a mod can manage its own tick deadlines there, rather than assume Bukkit task ownership or cancellation. Block/fluid tick scheduling in `crates/horizon-world/src/level/` is for world ticks, not arbitrary tasks. |
 | [PersistentDataContainer](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/persistence/PersistentDataContainer.html) | **Partial:** typed `AttachmentType<T>` with a codec persists mod-namespaced values on `Holder::Player` and `Holder::Entity`, among other holders. It is not a Bukkit data container or wire format; holders must be present, and player death copying is opt-in. See `crates/horizon-mod-runtime/src/attachments.rs` and [server attachments](modding/src/concepts/attachments.md). |
 | [ServicesManager](https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/plugin/ServicesManager.html) | **Gap:** no equivalent provider registry, priority selection or economy service contract. Native mods must arrange their own integration; the host and attachment APIs are not a service registry. |
@@ -139,7 +135,7 @@ The Paper/Bukkit references below are public Javadoc, not implementation sources
 For callback signatures, side and current limitations, use [native mods](modding/src/how-to/native-mods.md)
 and the hook declarations under `crates/horizon-mod-vocab/src/hooks/` at the revision being targeted.
 
-## Event counterparts: miscellaneous additions (arismoko/horizon#1015)
+## Event counterparts: miscellaneous additions
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function name.
 Scope: the twenty `misc-add` hooks below.
@@ -181,7 +177,7 @@ Scope: the twenty `misc-add` hooks below.
 [paper-BlockFertilizeEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/block/BlockFertilizeEvent.html
 [paper-AnvilView]: https://jd.papermc.io/paper/26.3/org/bukkit/inventory/view/AnvilView.html
 
-## Event counterparts: base-analog hooks (arismoko/horizon#1015)
+## Event counterparts: base-analog hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function name.
 Scope: the twenty `base-analog` hooks below.
@@ -226,7 +222,7 @@ Scope: the twenty `base-analog` hooks below.
 [paper-BlockDispenseArmorEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/block/BlockDispenseArmorEvent.html
 [paper-FluidLevelChangeEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/block/FluidLevelChangeEvent.html
 
-## Event counterparts: base block hooks (arismoko/horizon#1015)
+## Event counterparts: base block hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the hooks below.
 
@@ -271,7 +267,7 @@ Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cite
 [paper-BrewEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/BrewEvent.html
 [paper-BlockFromToEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/block/BlockFromToEvent.html
 
-## Event counterparts: base campfire hooks (arismoko/horizon#1015)
+## Event counterparts: base campfire hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope is the 20 base-campfire hooks below.
 A key is added only where moment, side, information and result all agree; otherwise the row records the mismatch.
@@ -316,7 +312,7 @@ A key is added only where moment, side, information and result all agree; otherw
 
 [paper-InventoryOpenEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/InventoryOpenEvent.html
 
-## Event counterparts: base world, entity and dragon server hooks (arismoko/horizon#1015)
+## Event counterparts: base world, entity and dragon server hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function
 name and scope is the base/dragon server hooks below. Rows without a key differ in moment, side, information or result.
@@ -369,7 +365,7 @@ name and scope is the base/dragon server hooks below. Rows without a key differ 
 [paper-EntityAddToWorldEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/entity/EntityAddToWorldEvent.html
 [paper-EntityRemoveFromWorldEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/entity/EntityRemoveFromWorldEvent.html
 
-## Event counterparts: base entity hooks (arismoko/horizon#1015)
+## Event counterparts: base entity hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only, cited by event name; Horizon hooks are cited by function name.
 Scope: the 20 base-entity hooks below, comparing each Javadoc moment, side, exposed facts and cancel/setter behaviour against the hook's contract.
@@ -415,7 +411,7 @@ Scope: the 20 base-entity hooks below, comparing each Javadoc moment, side, expo
 [paper-FurnaceSmeltEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/FurnaceSmeltEvent.html
 [paper-FurnaceStartSmeltEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/FurnaceStartSmeltEvent.html
 
-## Event counterparts: base hooks (hanging, hopper, inventory, item, block state) (arismoko/horizon#1015)
+## Event counterparts: base hooks (hanging, hopper, inventory, item, block state)
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function name. Scope: the 20 hooks below, 19 of them in `base.rs`.
 A key exists only where the moment, side, facts and outcome all agree; otherwise the row says which part differs.
@@ -456,7 +452,7 @@ A key exists only where the moment, side, facts and outcome all agree; otherwise
 [paper-ItemDespawnEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/entity/ItemDespawnEvent.html
 [paper-EntityPickupItemEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/entity/EntityPickupItemEvent.html
 
-## Event counterparts: base item hooks (arismoko/horizon#1015)
+## Event counterparts: base item hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only: no Paper server source is used and no Bukkit compatibility layer is proposed. Horizon hooks are cited by function name; scope is the 20 `base-item` hooks below.
 
@@ -497,7 +493,7 @@ Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only: no Pape
 [paper-PlayerStopUsingItemEvent]: https://jd.papermc.io/paper/26.3/io/papermc/paper/event/player/PlayerStopUsingItemEvent.html
 [paper-EntityRegainHealthEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/entity/EntityRegainHealthEvent.html
 
-## Event counterparts: base/living hooks (arismoko/horizon#1015)
+## Event counterparts: base/living hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the hooks below.
 Decisions follow the documented moment, side, information and result; only Covered rows get a `paper` key.
@@ -540,7 +536,7 @@ Decisions follow the documented moment, side, information and result; only Cover
 [paper-InventoryCloseEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/InventoryCloseEvent.html
 [paper-EntityAddToWorldEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/entity/EntityAddToWorldEvent.html
 
-## Event counterparts: base-on hooks (arismoko/horizon#1015)
+## Event counterparts: base-on hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the 20 `base-on` hooks below.
 Status is judged on moment, side, information and result; “No key” means no `paper` key is added.
@@ -592,7 +588,7 @@ Status is judged on moment, side, information and result; “No key” means no 
 [paper-PlayerChangedWorldEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerChangedWorldEvent.html
 
 [paper-PlayerCommandPreprocessEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerCommandPreprocessEvent.html
-## Event counterparts: base player hooks (arismoko/horizon#1015)
+## Event counterparts: base player hooks
 
 Paper API 26.3 (`26.3.build.244-stable`), public Javadoc only; Horizon cited by hook function name, not line.
 Scope: the 20 `base.rs` player hooks in this batch, each mapped by moment, side, information and result.
@@ -642,7 +638,7 @@ Scope: the 20 `base.rs` player hooks in this batch, each mapped by moment, side,
 [paper-InventoryCloseEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/InventoryCloseEvent.html
 
 [paper-PlayerKickEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerKickEvent.html
-## Event counterparts: base player hooks (arismoko/horizon#1015)
+## Event counterparts: base player hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function name, never by line, and Paper by event class only.
 Scope = the 21 `base-player` hooks below (join/quit, login, respawn, portal, lectern/loom/sign/recipe stations, map, name tag, pick, arrows, projectile, saved player data); Covered needs the same moment, side, facts and result.
@@ -697,7 +693,7 @@ Scope = the 21 `base-player` hooks below (join/quit, login, respawn, portal, lec
 [paper-PlayerPostRespawnEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/player/PlayerPostRespawnEvent.html
 
 [paper-PlayerLevelChangeEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerLevelChangeEvent.html
-## Event counterparts: base player hooks (arismoko/horizon#1015)
+## Event counterparts: base player hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the 20 `base.rs` player hooks below, and `player_start_spectating_entity` beside its mirror.
 Server side is assumed except for the two `both` tick hooks; a server-half counterpart could qualify, but Covered still requires moment, information and result to agree, and only Covered rows get a `paper` key.
@@ -752,7 +748,7 @@ Server side is assumed except for the two `both` tick hooks; a server-half count
 [paper-PlayerStatisticIncrementEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerStatisticIncrementEvent.html
 
 [paper-PlayerItemHeldEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerItemHeldEvent.html
-## Event counterparts: base player hooks (arismoko/horizon#1015)
+## Event counterparts: base player hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function
 name; scope = the hooks below.
@@ -811,7 +807,7 @@ name; scope = the hooks below.
 [paper-Commands]: https://jd.papermc.io/paper/26.3/io/papermc/paper/command/brigadier/Commands.html
 [paper-Raid]: https://jd.papermc.io/paper/26.3/org/bukkit/Raid.html
 
-## Event counterparts: base and resource hooks (arismoko/horizon#1015)
+## Event counterparts: base and resource hooks
 
 Paper API 26.3 (`26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the 20 `base.rs` hooks below.
 Paper is server-only, so only the server side of `both` hooks is comparable; no Paper server code or invented event is used.
@@ -854,7 +850,7 @@ Paper is server-only, so only the server side of `both` hooks is comparable; no 
 
 [paper-ServerTickEndEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/server/ServerTickEndEvent.html
 
-## Event counterparts: base-target hooks (arismoko/horizon#1015)
+## Event counterparts: base-target hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the base-target hooks below.
 Server-only events are compared with the hook's server half; moments with no Paper/Bukkit event are recorded as gaps.
@@ -902,7 +898,7 @@ Server-only events are compared with the hook's server half; moments with no Pap
 
 [paper-BlockDispenseLootEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/block/BlockDispenseLootEvent.html
 
-## Event counterparts: base world border, lifecycle and save hooks (arismoko/horizon#1015)
+## Event counterparts: base world border, lifecycle and save hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), cited from its public Javadoc only; Horizon hooks are cited by function name, never by line.
 Scope = the four `base.rs` hooks below: two world-border notifications, the server world lifecycle and the completed-save cycle.
@@ -919,7 +915,7 @@ Scope = the four `base.rs` hooks below: two world-border notifications, the serv
 
 [paper-WorldSaveEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/world/WorldSaveEvent.html
 
-## Event counterparts: chunk watching, spawners and misc entity hooks (arismoko/horizon#1015)
+## Event counterparts: chunk watching, spawners and misc entity hooks
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon cited by function name, never by line number.
 Scope: the twenty misc-chunk hooks below, from `chunk_unwatch` to `entity_change_block_pre`.
@@ -959,7 +955,7 @@ Scope: the twenty misc-chunk hooks below, from `chunk_unwatch` to `entity_change
 [paper-PlayerCustomClickEvent]: https://jd.papermc.io/paper/26.3/io/papermc/paper/event/player/PlayerCustomClickEvent.html
 [paper-EntityTeleportEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/entity/EntityTeleportEvent.html
 
-## Event counterparts: entity lifecycle and interaction (arismoko/horizon#1015)
+## Event counterparts: entity lifecycle and interaction
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function name, never by line.
 Scope: the 20 entity hooks below. A key is added only where moment, side, information and result all agree; everything else is Partial or Gap.
@@ -997,7 +993,7 @@ Scope: the 20 entity hooks below. A key is added only where moment, side, inform
 [paper-EntityZapEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/entity/EntityZapEvent.html
 [paper-PreCreatureSpawnEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/entity/PreCreatureSpawnEvent.html
 
-## Event counterparts: note blocks, spawning, permissions and player events (arismoko/horizon#1015)
+## Event counterparts: note blocks, spawning, permissions and player events
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon cited by function name.
 Scope = the 20 hooks below; each status applies the moment, side, information and result rule.
@@ -1033,7 +1029,7 @@ Scope = the 20 hooks below; each status applies the moment, side, information an
 [paper-SmithItemEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/inventory/SmithItemEvent.html
 
 [paper-PlayerExpChangeEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerExpChangeEvent.html
-## Event counterparts: miscellaneous portal, brewing, recipe and server hooks (arismoko/horizon#1015)
+## Event counterparts: miscellaneous portal, brewing, recipe and server hooks
 
 Paper API 26.3 (`26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the 21 hooks below.
 A key is added only where moment, server side, information and result all agree; otherwise the row records the boundary.
@@ -1073,7 +1069,7 @@ A key is added only where moment, server side, information and result all agree;
 [paper-AsyncChatEvent]: https://jd.papermc.io/paper/26.3/io/papermc/paper/event/player/AsyncChatEvent.html
 [paper-BlockRedstoneEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/block/BlockRedstoneEvent.html
 [paper-GenericGameEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/world/GenericGameEvent.html
-## Event counterparts: experience orb targeting (arismoko/horizon#1015)
+## Event counterparts: experience orb targeting
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc; Horizon cited by function name; scope = the hook below.
 The comparison is made against the Paper event's documented moment, side, exposed information and result behaviour.
@@ -1083,7 +1079,7 @@ The comparison is made against the Paper event's documented moment, side, expose
 | `xp_orb_targeting` | **Gap:** none (nearest [`ExperienceOrbMergeEvent`][paper-ExperienceOrbMergeEvent]) | Paper's nearest event fires when two experience orbs are about to merge, not when an orb chooses which player to follow on each tick. It exposes the two orbs rather than the orb, scan distance and selected player, so it cannot carry this hook's decision. No key. |
 
 [paper-ExperienceOrbMergeEvent]: https://jd.papermc.io/paper/26.3/com/destroystokyo/paper/event/entity/ExperienceOrbMergeEvent.html
-## Event counterparts: item, level and living hooks (arismoko/horizon#1015)
+## Event counterparts: item, level and living hooks
 
 Paper API 26.3 (`26.3.build.244-stable`), public Javadoc only; Horizon cited by function name, never by position. Scope: the 21 item, level/sound and living hooks below; Paper is server-only, so the client half of a `both` hook has no counterpart by construction.
 
@@ -1123,7 +1119,7 @@ Paper API 26.3 (`26.3.build.244-stable`), public Javadoc only; Horizon cited by 
 [paper-PlayerMoveEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/player/PlayerMoveEvent.html
 
 [paper-EntityLandEvent]: https://jd.papermc.io/paper/26.3/io/papermc/paper/event/entity/EntityLandEvent.html
-## Event counterparts: living entities and mob lifecycle (arismoko/horizon#1015)
+## Event counterparts: living entities and mob lifecycle
 
 Paper API 26.3 (paper-api `26.3.build.244-stable`), public Javadoc only; Horizon hooks are cited by function name.
 Scope: the 20 hooks below — living motion and projectile values, shield/totem/visibility, menus, minecarts, mob despawn/effects/spawning/splitting and mod configs.
@@ -1158,7 +1154,7 @@ Scope: the 20 hooks below — living motion and projectile values, shield/totem/
 [paper-EntityInsideBlockEvent]: https://jd.papermc.io/paper/26.3/io/papermc/paper/event/entity/EntityInsideBlockEvent.html
 [paper-EntityRemoveEvent]: https://jd.papermc.io/paper/26.3/org/bukkit/event/entity/EntityRemoveEvent.html
 
-## Event counterparts: client-only hooks (arismoko/horizon#1015)
+## Event counterparts: client-only hooks
 
 Paper and Bukkit plugins run on the server; the Paper API has no client events. Each hook below is
 declared `side = "client"`, so it has no Paper counterpart and gets no key. A plugin port that needs

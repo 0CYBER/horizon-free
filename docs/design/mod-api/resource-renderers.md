@@ -1,14 +1,13 @@
 # Design: resource-backed special item renderers
 
-Provisional answer to [arismoko/horizon#876](https://github.com/arismoko/horizon/issues/876):
+Design note for resource-backed special item renderers:
 what resource-backed baked geometry and typed stack-derived state may a special
 renderer submit? Geometry belongs in resources; callbacks select and pose baked
 parts only where ordinary item-model properties cannot express the behavior.
 
 ## Settled on the build
 
-The owner's answer to the [build plan](https://github.com/arismoko/horizon/issues/876#issuecomment-6864610602)
-settles these points against the reference. Where a later section of this page
+The following design rulings settle these points against the reference. Where a later section of this page
 says otherwise, this section wins; "ours" marks what Horizon adds.
 
 - **Registration.** `register_special_model_renderer` (singular, after the
@@ -39,7 +38,7 @@ says otherwise, this section wins; "ours" marks what Horizon adds.
   naming the id, and the item draws the missing model; a decode or bake failure
   loses only that item. The callback gets a `ClientHost` (every hook gets a host).
 - **Out of scope.** The block side is a separate reference registration that runs
-  on every reload, not part of arismoko/horizon#876.
+  on every reload, not part of this design.
 - **Matrix rows 5 and 7** each need their own test; a test that the callback never
   runs inside a lifted pass shows row 6 only.
 - **When it runs.** Preparation (the renderer's callback) and draws run on the
@@ -51,7 +50,7 @@ says otherwise, this section wins; "ours" marks what Horizon adds.
   a reload, and they are released once, when the last state holding them drops.
 - **Colour.** A part's tint is packed vanilla-space ARGB, as an item model's
   `tints` are, decoded once by the frame. A value above 1 has no input until a
-  typed HDR tint exists (the limit `WorldQuad::color` has); it is not part of arismoko/horizon#876.
+  typed HDR tint exists (the limit `WorldQuad::color` has); it is out of scope here.
 
 ## Reference and boundary
 
@@ -59,7 +58,7 @@ Vanilla 26.3 `SpecialModelRenderers.bootstrap` registers type identifiers and
 unbaked codecs. `SpecialModelWrapper.update` extracts an argument from the stack,
 creates a layer, records extents, transform and foil, and installs the special
 renderer plus argument. Verified using `tools/rea_vanilla.py method` for both
-methods from `/workspace/horizon`. The `callers` query for the wrapper's `update`
+methods. The `callers` query for the wrapper's `update`
 returned zero direct references; interface dispatch means that is not a complete
 context census. Horizon routes are listed below instead.
 
@@ -71,10 +70,6 @@ describes stack state preparation and submission, but currently labels itself
 limits remain **unverified**. Require public 26.3 documentation before adopting
 those details; the contract below is proposed Horizon policy, not asserted parity.
 No foreign renderer source was read.
-
-`level-extracted-state.md` is absent from `arismoko/main` at this worktree's base
-`ff35cdee95`. [PR arismoko/horizon#2357](https://github.com/arismoko/horizon/pull/2357) is an
-adjacent proposal only; this design neither copies it nor requires its contents.
 
 ## Proposed registration, bake and preparation
 

@@ -9,7 +9,7 @@ Rules for a coding agent making a Horizon mod. They are short on purpose; each l
 3. **Otherwise take [the native route](../modding/src/concepts/native-route.md):** a native `[[native.mixin]]` and declared
    internals, only when the API cannot express it, and file a [hook request](https://github.com/horizon-rust/horizon/issues) for what it needed. `[[inject]]` was removed
    (#19576) and is refused by name.
-4. **Names:** NeoForge 26.3 names for hooks that have a counterpart; no `on_` prefix; the event is `&mut`;
+4. **Names:** NeoForge 26.3+ names for hooks that have a counterpart; no `on_` prefix; the event is `&mut`;
    handles come from the event; writes take `host`.
 5. **Layout:** `horizon-mod.toml`, `assets/`, `data/`, `Cargo.toml` and `src/` at the top. The id and version come
    only from `horizon-mod.toml`; ids are `[a-z0-9_]`. No `native/` folder, no `horizon-native.json`.

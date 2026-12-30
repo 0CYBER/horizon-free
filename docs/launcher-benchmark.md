@@ -113,31 +113,27 @@ dirs, no `--callgrind`; the remote tar still carried run 1's callgrind
 files for the identical binaries) reproduced the same picture (all deltas
 within ±2.5 %, smallest phase again noisiest) and stopped the box cleanly.
 
-Ranking of launcher targets for future benches, honestly:
+Ranking of launcher targets for benches:
 
-1. **Download-pipeline workload** (ignored test bench in
-   `launcher/src/downloads/tests.rs`) — closest real launcher hot path;
-   port to an `--example` bench sized for callgrind.
+1. **Download-pipeline workload** (`launcher/examples/launcher_download_bench.rs`,
+   ported from the ignored test bench in `launcher/src/downloads/tests.rs`) —
+   closest real launcher hot path, sized for callgrind.
 2. **`horizon-launcher benchmark`** (`launcher/src/perf.rs`) — whole-session
    timing, needs a display; desktop smoke check only, not a testbox bench.
-3. **Sibling Phase-0/1 `--example` benches** — none exist in `launcher/`
-   yet; they land to the contract above.
+3. **Sibling `--example` benches** — `launcher/examples/` now contains
+   `launcher_download_bench.rs`, `launcher_startup_bench.rs`, and
+   `launcher_update_bench.rs`, following the contract above.
 4. `--help`/`--version` startup — excluded, not representative.
 
-Gaps, as of this helper landing:
+Notes on launcher benchmarks:
 
-- `launcher/` has no `examples/` yet: no deterministic launcher bench exists.
-  Sibling Phase-0/1 work adds them to the contract above.
+- `launcher/examples/` holds deterministic `--example` benches
+  (`launcher_download_bench.rs`, `launcher_startup_bench.rs`,
+  `launcher_update_bench.rs`) that implement the contract above.
 - `launcher/src/perf.rs` (`horizon-launcher benchmark`) is a GUI/display
   benchmark: it needs a window and measures the whole session (start to first
   frame, release-list fetch, UI/scroll frame times, RSS and idle CPU). Useful
   as a smoke check on a desktop; not usable on a headless testbox and noisy
   by design.
-- The ignored download-pipeline test bench
-  (`launcher/src/downloads/tests.rs::benchmark_download_pipeline`, env
-  `HORIZON_DOWNLOAD_BENCH_MODE`) is the closest existing launcher workload
-  (2000 artifacts × 1 KiB through a local test server): a candidate to port
-  to an `--example` bench, but as a `#[test]` it needs a ~40 min release test
-  build and is not callgrind-sized.
 - `horizon-launcher --help`/`--version` startup timing is **not**
   representative of any launcher hot path and is not used for ranking.

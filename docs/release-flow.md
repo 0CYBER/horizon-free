@@ -618,11 +618,11 @@ is out as soon as main's checks and hosted parity pass. Meanwhile a player can p
 Versions page (the last week's `nightly-<date>`, or a `vX.Y.Z`), and `horizon-server update --version <tag>` does
 the same for a server.
 
-## Prebuilt SDK retention design (horizon-rust/horizon, arismoko/horizon#3011)
+## Prebuilt SDK retention design
 
 **Proposed for review, not enabled.** This is an availability policy, not an implementation or an instruction to
 build an SDK. Automated SDK pruning stays removed until this design is reviewed. SDK signing and authentication
-of downloads or caches belong to arismoko/horizon#3009; retaining a release does not authenticate it.
+of downloads or caches are separate; retaining a release does not authenticate it.
 
 ### Current publication contract
 
@@ -1174,7 +1174,7 @@ Releases ship often, so nothing they leave behind may grow without bound.
 
 - **Artifacts:** every upload keeps 3 days (nightly parity logs 7); a release's assets live on the release itself.
 
-Guest-stack release note (arismoko/horizon#3232): game and server executables reserve 136 MiB
+Guest-stack release note: game and server executables reserve 136 MiB
 (144 MiB on macOS) for their main stack through MSVC `/STACK` or Apple `-stack_size` linker arguments;
 Linux raises RLIMIT_STACK and re-execs before initialization. Rosetta 2 ignores `-stack_size`, so an
 Intel macOS program there runs its `main` on a stack its main thread allocates (`run_main`).

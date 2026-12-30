@@ -1,12 +1,13 @@
 # Version ports: from a new Minecraft release to Horizon
 
 Goal: every Minecraft Java release is turned into Rust by Horizon with as little human work as possible. A new
-release is detected, downloaded and prepared on the Mac mini, compared with the version Horizon pins, everything
+release is detected, downloaded and prepared on a parity host (originally the Mac mini, now retired — see
+[parity-workflow.md](parity-workflow.md#other-machines)), compared with the version Horizon pins, everything
 data-driven is regenerated, every parity harness runs against it, and what is left is a ranked list of agent-sized
 work items, each a GitHub issue and a Kira card. This page is the design; `tools/version_port.py` implements it
 (status at the end).
 
-The downloads are for development only, on the Mac mini: nothing from them is ever committed, published or shipped
+The downloads are for development only, on the prepared dev host: nothing from them is ever committed, published or shipped
 to players. Players still prepare their own copy from their official launcher (`horizon-prepare`), as today.
 
 ## How Horizon pins and prepares 26.4.1 today
@@ -95,7 +96,7 @@ latest release (and, with `--snapshots`, the latest snapshot) with the pin and w
 `versions/detect-state.json`, and prints what is new; exit status 0 means "nothing new", 10 "new release",
 11 "new snapshot". It needs only the network, so it can run anywhere:
 
-- **Mac mini, launchd (chosen):** the agent `dev.horizon.version-port` (`tools/ci/dev.horizon.version-port.plist`)
+- **Mac mini, launchd (historical; the Mac mini has since been retired):** the agent `dev.horizon.version-port` (`tools/ci/dev.horizon.version-port.plist`)
   runs `tools/ci/version-port-daily.sh` daily at 16:00 Zurich time (14:00 UTC in summer, 15:00 in winter; Mojang
   publishes on weekdays around 10:00-14:00 UTC), in a dedicated worktree of `origin/main`
   (`~/code/horizon-parity/port-main`), at nice 10 with low-priority I/O (the plist's `Nice` and

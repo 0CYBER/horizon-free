@@ -23,7 +23,7 @@ and why Java mods need a port. The ATM10 inventory behind the numbers below is
    ▼
  dependency order (libraries first, then the mods that need them)
    │
-   ├─ carry-over (mechanical, no agent): assets/ + data/ upgraded to 26.3 formats,
+   ├─ carry-over (mechanical, no agent): assets/ + data/ upgraded to 26.4.1 formats,
    │    block and item registrations from the oracle's facts export  →  <mod>.hmod
    ├─ port (one agent per mod, tiers logic and up): a Rust native mod (a horizon-mixins
    │    bundle), iterating until its harness passes                  →  <mod>.hmod
@@ -155,7 +155,7 @@ with advice if needed.
 
 ## What packs need, and what runs today
 
-Content mods (`.hmod`, API 0.2) carry data: blocks, items, and everything in the 26.3 data-pack and resource-pack
+Content mods (`.hmod`, API 0.2) carry data: blocks, items, and everything in the 26.4.1 data-pack and resource-pack
 formats ([Content mods](modding/src/how-to/content-mods.md#content-mods-api-02)). Behaviour that needs code is not a content-mod feature: it is
 written as a native mod ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)), one per ported mod. What a content pack needs:
 
@@ -194,10 +194,10 @@ ruby.hmod
 ├── horizon-mod.toml          id = "ruby", api = "0.2", side = "both", capabilities = ["registries"]
 ├── data/ruby/horizon/block/ruby_block.json
 ├── data/ruby/horizon/item/ruby.json
-├── data/ruby/recipe/ruby_block.json            (26.3 data-pack formats)
+├── data/ruby/recipe/ruby_block.json            (26.4.1 data-pack formats)
 ├── data/ruby/loot_table/blocks/ruby_block.json
 ├── data/minecraft/tags/block/mineable/pickaxe.json   (adds to a vanilla tag)
-├── assets/ruby/blockstates/ruby_block.json     (26.3 resource-pack formats)
+├── assets/ruby/blockstates/ruby_block.json     (26.4.1 resource-pack formats)
 ├── assets/ruby/models/block/ruby_block.json
 ├── assets/ruby/items/ruby.json
 ├── assets/ruby/textures/block/ruby_block.png
@@ -601,7 +601,7 @@ API feature exists. Cycles (rare: optional mutual integrations) are broken at op
 Mechanical, the same for every mod, and no agent:
 
 1. Extract `assets/` and `data/` from the jar into `mods/<id>/carry/`.
-2. **Upgrade to 26.3.** ATM10 is 1.21.1 and Horizon is 26.3. Item models moved to `items/`
+2. **Upgrade to 26.4.1.** ATM10 is 1.21.1 and Horizon is 26.4.1. Item models moved to `items/`
    (1.21.4), recipe ingredients and results changed shape (1.21.2), some definitions moved to
    files of their own, and some registries and tags were renamed. The upgrader is a table of these changes generated from
    vanilla's own datafixers and pack-format notes, applied per file. A file it cannot upgrade
@@ -1049,7 +1049,7 @@ Two comparisons, both published:
 
 "10x" is claimed per metric only where the same-content ratio reaches it over the repeats'
 confidence interval. Other ratios are reported as they come out. Caveat (in every report):
-the pack runs Minecraft 1.21.1 and Horizon runs 26.3, so the vanilla parts differ by a few
+the pack runs Minecraft 1.21.1 and Horizon runs 26.4.1, so the vanilla parts differ by a few
 versions.
 
 ### Measured: six ported mods against the same mods on NeoForge

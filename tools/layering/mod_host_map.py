@@ -1,4 +1,4 @@
-"""The tables docs/layering/mod-host-map.md describes, from scan_engine_mod_edges.py's result (generated, not committed)."""
+"""Markdown tables rendered from scan_engine_mod_edges.py's result (generated, not committed)."""
 
 from collections import Counter, defaultdict
 import itertools

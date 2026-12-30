@@ -1,6 +1,6 @@
 # Paper event parity
 
-`tools/paper_parity.py` runs the same fixed-seed scenario against Paper 26.3
+`tools/paper_parity.py` runs the same fixed-seed scenario against Paper 26.4.1
 (a logging Java plugin) and Horizon (a native trace mod), driven by `horizon-bots`.
 It compares observable events, cancellation and resulting state where covered.
 Hook → event mappings come from `paper = "..."` attributes in

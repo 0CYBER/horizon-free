@@ -177,7 +177,7 @@ The game retains minimap drawing hooks (`native_minimap` in `native_hooks/`, [Mi
   listener (`relative`, or no attenuation: UI clicks, toasts) may take those 16.
   A flood of world sounds (a big explosion, `/fill … destroy`, a mod breaking
   hundreds of blocks at once) then can't stop the pause menu's clicks.
-- Vanilla 26.3 gives all 247 to whatever starts first
+- Vanilla 26.4.1 gives all 247 to whatever starts first
   (`Library.acquireChannel` returns null once the pool is full); with the
   extra off Horizon does exactly that. Below 231 sounds at once nothing
   changes either way. Streaming sounds (music, records) are untouched

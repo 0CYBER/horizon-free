@@ -58,8 +58,7 @@ Nothing else goes in: no reader, no query, no statistics, no JSON, no serde. It 
 `horizon-perf` and the web UI share its types. No size budget is set for now. If the crate grows, compile features
 can gate parts of it later.
 
-New dependencies: `prost` (runtime), `protox` and `prost-build` (build only). None of them is in `Cargo.lock` on
-`1d63e0a5a3`.
+Dependencies: `prost` (runtime), `protox` and `prost-build` (build only).
 
 ### 2.2 `crates/horizon-perf` (dev-only)
 
@@ -87,8 +86,7 @@ known to build for wasm32. A dev-dependency test checks that a report written by
 | `horizon-perf` | `horizon-perf-format` | never a dependency of anything shipped |
 | web UI (`horizon-rust/horizon-site`) | `horizon_perf.wasm`, a build artifact of this repo | draws only |
 
-The conversion from `horizon_threads::Profile` to the `samples` message lives in horizon-client-render. It replaces
-`profile/viewer.rs`, which today builds the same columnar data inside horizon-threads
+The conversion from `horizon_threads::Profile` to the `samples` message lives in `horizon-client-render` (replacing the former `profile/viewer.rs` columnar builder in `horizon-threads`).
 
 `horizon-ctl` and `horizon-server` gain no reading code. They trigger captures, and the game prints the written path
 and the web UI's address.

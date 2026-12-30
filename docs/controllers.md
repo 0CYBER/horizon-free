@@ -29,7 +29,7 @@ The game does not read or change your Steam Input layout.
 
 ## What vanilla has
 
-Nothing. Minecraft Java 26.3 never calls GLFW's gamepad or joystick API, has
+Nothing. Minecraft Java 26.4.1 never calls GLFW's gamepad or joystick API, has
 no controller options and ships no button glyphs. Its only non-mouse UI input
 is keyboard focus navigation (`InputType.KEYBOARD_ARROW` / `KEYBOARD_TAB`:
 arrows and Tab move a focus ring between widgets). So controller support is
@@ -447,7 +447,7 @@ enchantments, stonecutter recipes, the recipe book's recipes, pages and
 filter). Not every control registers yet (see "Adding a screen"). A screen that registers nothing falls back to the pointer.
 
 The step itself is **vanilla's arrow-key navigation**
-(`ContainerEventHandler.nextFocusPathInDirection`, 26.3), applied to every
+(`ContainerEventHandler.nextFocusPathInDirection`, 26.4.1), applied to every
 target of the screen at once: from a strip one pixel past the focused edge,
 the nearest target that overlaps it on the other axis wins (ties go to the
 leftmost or topmost); without one, the target whose facing edge's centre is
@@ -504,7 +504,7 @@ highlighted border).
 
 ### Keyboard
 
-Vanilla's own keyboard focus navigation (`Screen.keyPressed`, 26.3) uses the
+Vanilla's own keyboard focus navigation (`Screen.keyPressed`, 26.4.1) uses the
 same focus, so it works with no controller and with controllers turned off
 (`game/interface/key_focus.rs` decides, `game/interface/pad_menu.rs` applies it, and
 `game/interface/startup_menu.rs` on the title shown while resources load). It matters

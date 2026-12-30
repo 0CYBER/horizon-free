@@ -115,9 +115,9 @@ What that takes, and what it doesn't:
   (`pull_request_target`), so a branch cannot edit the check that judges it. Nothing else has to be set: `main` already requires the
   merge queue.
 
-A format conversion the game cannot render still passes `verify` and then reaches a player as the raw template
-([#19966](https://github.com/horizon-rust/horizon/issues/19966) tracks that check, which the import does not do yet);
-the guard above is about who wrote a string, not about how it is formatted.
+Placeholder and format-conversion checks run in both the Crowdin importer (`tools/crowdin_import.py`) and the
+bundled `lang.rs` tests, using the shared fixtures in `tests/fixtures/translation_templates.json`; the merge guard
+above additionally checks who approved each changed string.
 
 What gets imported does not change: the placeholder, untranslated and key-set guards above run before the commit
 exists, the pull request carries only the lang files and the review record, and `tools/l10n_merge_guard.py` holds it

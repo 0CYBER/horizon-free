@@ -60,7 +60,7 @@ and some are waiting for an organisation owner:
 | Launchers and servers checking signatures | **Live** (#1014): a release the launcher (for the game and for itself) or `horizon-server update` downloads is installed only when its signed checksums match, or, for a release from before signing, when its SHA-256 matches the one pinned in `legacy-releases.txt` ("Signed updates", below). `horizon-server update --archive FILE --version NAME` installs a local archive, such as the owner's own build, without checking a release signature or pinned checksum. |
 | Nightly publication | **Live**. Publishing requires a passing smoke test and no open `release-blocker` issue. See [Release flow](release-flow.md). |
 | Reports marked suspicious | **Partly**: the scan of Discord for agents does it. Kira's issues do it once its pull request merges. |
-| Code owners' review of the pipeline | **Not yet**: `.github/CODEOWNERS` and its protection (#1015) wait for the App, below. Until then pipeline changes merge like any other once `verify` passes. |
+| Code owners' review of the pipeline | **Partly**: `.github/CODEOWNERS` is live; branch protection requiring code-owner reviews waits for the App, below. |
 | Agents on their own GitHub App | **Not yet**: prepared, waiting for an organisation owner to create it. Agents still use a maintainer's account. |
 | Release runners | The [game build workflow](../.github/workflows/game-build.yml) uses hosted runners for macOS. |
 
@@ -154,7 +154,7 @@ and any host only serves the bytes. This section says what is enforced today and
   A list is accepted only if it is above the record, or equal to it with identical bytes. Dates never decide
   acceptance.
 
-**Enforced today: the mod registry's index only.** `horizon-release-sign` has the verifier
+**Enforced today:** `horizon-release-sign` has the verifier
 (`horizon_release_sign::dist`), a client's record store (`dist_store`), the root's public key (`root-keys.txt`, 1 of
 1), the published `roles-1.json` that every client builds in and starts from, and the tools to make, sign and check lists (`make-list`, `sign-list`, `verify-list`), with tests.
 - The launcher reads the registry index only as `registry.json` pins it: no verified list, no index.
@@ -163,9 +163,11 @@ and any host only serves the bytes. This section says what is enforced today and
 - The game trusts that copy as it trusts its own files: whoever can write the game folder can already replace the
   game and its mods. The launcher rewrites the copy in each game folder it starts, and removes it when its own list
   fails closed.
+- `horizon-server update`, `install.sh`, `install.ps1` and `cargo horizon-mod` also read Horizon's signed `releases.json`
+  list (details in "What this doesn't solve" below).
 
-Nothing else reads the lists yet. Other downloads are still checked as "Signed updates" describes above, and later
-pull requests switch each client over.
+Other downloads are still checked as "Signed updates" describes above, and later pull requests switch the remaining
+clients over.
 
 **What the scheme does not do, even when live:**
 - A host can withhold new lists (a freeze). Clients show how old their list is but keep using it.

@@ -46,8 +46,6 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Native mods](modding/src/how-to/native-mods.md) & [SDK contract notes](native-mods.md): how the launcher builds native mods, prebuilt SDK layout, and runtime contracts.
 - [Hook counterparts](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks): NeoForge and Fabric catalog conventions in `horizon-mod-vocab`.
 - [Writing the modding book](modding-book.md): Diátaxis structure, preprocessors, prose rules, and wasm fixture checks for contributors to `docs/modding/`.
-- [Block pick results](native-block-clone-item.md): how `BlockPart::clone_item_stack` handles creative/middle-click pick results across local and guest paths.
-- [Exact-build native dylib probe](native-dylib-probe.md): developer probe checking exact-build dynamic linking against a prebuilt SDK.
 - [Shader packs](shaders.md): Horizon's WGSL shader packs — how to author and validate one with `horizon-shader`.
 - [Upgrading a 26.2 data pack](datapack-upgrade.md): `horizon-port-pack upgrade-datapack` and how rewrites are verified against vanilla.
 - [Modpacks](modpacks.md): porting whole packs (ATM10 and smaller) — import, inventory, carry-over, and verification.
@@ -78,7 +76,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [RNG tape](rng-tape.md): recording vanilla random draws per source per tick and replaying them into Horizon.
 - [Paper event parity](paper-parity.md) & [Paper/Bukkit porting ledger](paper-ledger.md): trace comparisons against Paper and mapping Paper/Bukkit services to Horizon native-mod routes.
 - [CI runners](ci-runners.md): GitHub vs self-hosted runners, `SELF_HOSTED_CI`, and fork PR execution rules.
-- Area notes: [block behaviours and ticking](parity/blocks.md), [section meshing](parity/meshing.md), [redstone tick-by-tick diff](parity/redstone-diff.md), [seed comparison](parity/world-compare.md).
+- Area notes: [section meshing](parity/meshing.md), [redstone tick-by-tick diff](parity/redstone-diff.md), [seed comparison](parity/world-compare.md).
 - [Version ports](version-ports.md): detecting, diffing, and porting new Minecraft releases.
 - [World generation](world-generation.md): the pipeline from noise to features and per-stage parity harnesses.
 - [World height](world-height.md): dimension-type level shapes and taller data-pack worlds.

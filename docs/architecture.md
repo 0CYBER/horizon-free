@@ -81,7 +81,7 @@ paths, using the existing item-cell index and preserving the surviving entity's
 identity and age. `PrimedTnt.teleport` sets a live-only flag: its explosion ignores
 Nether portal resistance and does not destroy those blocks. Fresh TNT and TNT
 recreated from a chunk save use the ordinary calculator; `/data` updates of the
-same live TNT do not clear the flag, as in 26.3.
+same live TNT do not clear the flag, as in 26.4.1.
 Construction/join callback regressions also cover nested spawns and logically
 removed incoming or neighbouring items, before the native removal sweep.
 

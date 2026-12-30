@@ -238,7 +238,7 @@ Acceptance command (not validation of the default build, which keeps the loop se
 cargo test -p horizon-client --lib game::creatures::mob_islands:: -- --include-ignored --test-threads=1
 ```
 
-Set `HORIZON_TEST_RESOURCES` to prepared resources and isolate game homes as `CLAUDE.md`
+Set `HORIZON_TEST_RESOURCES` to prepared resources and isolate game homes as `AGENTS.md`
 requires. Do not set `HORIZON_TEST_SEEDS` when proving grouped execution: it forces fallback.
 
 ## Other ways a turn moves a mob

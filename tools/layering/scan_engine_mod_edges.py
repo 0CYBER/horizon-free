@@ -15,8 +15,7 @@ The scan reads `cargo metadata` and the Rust sources, without compiling, and fin
 
 Every edge has a strand (loading, host, slots, attachments, content_render, hooks) from the RULES table below, and
 `test` when it sits in test code (tests/, examples/, a `#[cfg(test)]` or `#[test]` item, a module declared under
-one), which the layer rule doesn't count. Name resolution is textual, so outbound and inbound counts are estimates:
-see docs/layering/mod-host-map.md for how to read them.
+one), which the layer rule doesn't count. Name resolution is textual, so outbound and inbound counts are estimates.
 
     python3 tools/layering/scan_engine_mod_edges.py --json out.json      # the full scan, deterministic
     python3 tools/layering/scan_engine_mod_edges.py --map tables.md      # write the map's tables (not committed)
@@ -475,7 +474,7 @@ def scan():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--json", help="write the full scan here")
-    parser.add_argument("--map", help="write the tables docs/layering/mod-host-map.md describes to this file")
+    parser.add_argument("--map", help="write the rendered mod-host map tables to this file")
     args = parser.parse_args(argv)
     from mod_host_map import render  # noqa: E402  (the map's tables, kept beside the scanner)
     result = scan()

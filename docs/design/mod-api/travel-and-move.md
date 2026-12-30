@@ -1,9 +1,8 @@
 # Design: travel and move hooks
 
-Proposal for [arismoko/horizon#1009](https://github.com/arismoko/horizon/issues/1009), not an implemented API.
+Design note for travel and move hooks (`entity_move` is implemented as a hostless loop-context hook; `living_travel` is not implemented yet).
 This is a clean-room Horizon design from vanilla 26.3 and the requested use cases.
 There is no NeoForge counterpart. No other project's source informs this proposal.
-Code follows agreement on this note.
 
 ## Moments and typed contract
 
@@ -11,7 +10,7 @@ Declare exactly two catalog moments: `living_travel` and `entity_move`. Travel
 uses `HostSide` with typed `ServerHost` or `ClientHost` access, never an
 unchecked side flag granting server writes. Entity reads and authoritative
 writes belong on typed entity/player handles; do not add entity-id movement
-methods to Host. `entity_move` is ruled otherwise (arismoko/horizon#2414 maintainer ruling): a
+methods to Host. `entity_move` is a
 loop-context hook **without a host**, like `ender_entity_teleport` — there is
 nothing at that point in the reference for the hook to mirror, so the listener
 only decides the delta: continue, cancel or replace.
@@ -93,7 +92,7 @@ immutable decision, the game dispatches with Host, and apply revalidates entity
 existence, level epoch, position, velocity, attributes and collision/environment
 revision in the same transaction as listener writes. A changed precondition
 refuses the decision and rolls back that transaction; never recompute against
-changed state mid-callback. `entity_move`, ruled hostless (arismoko/horizon#2414), reduces to
+changed state mid-callback. `entity_move`, which is hostless, reduces to
 result validation: the armed gate holds the requested delta, a listener result
 that passes the budget replaces it, malformed output falls back to it, and
 cancellation skips the invocation. A panic keeps the requested delta while its
@@ -146,7 +145,7 @@ cases isolate move from travel acceleration and gravity.
 
 Vanilla was inspected with `python3 tools/rea_vanilla.py method
 net.minecraft.world.entity.LivingEntity travel` and the corresponding `Entity move`
-query using the prepared jars under `/workspace/horizon`. The former selects fluid,
+query using the prepared jars. The former selects fluid,
 glide then air; the latter limits piston movement before collision and applies fall
 and emission behavior afterward. No vanilla implementation is copied here.
 

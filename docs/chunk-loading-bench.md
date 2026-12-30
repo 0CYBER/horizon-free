@@ -16,7 +16,7 @@ only; skipped rows say why.
 
 | Helper | What it does | Why it does not cover this |
 | --- | --- | --- |
-| `tools/perf_bench.py` | Whole-game Horizon vs vanilla 26.3 benchmark (`docs/benchmark.md`) | Measures the game, not a base-vs-branch `--example` binary; needs a display/GPU-class setup and prepared game data. |
+| `tools/perf_bench.py` | Whole-game Horizon vs vanilla 26.4.1 benchmark (`docs/benchmark.md`) | Measures the game, not a base-vs-branch `--example` binary; needs a display/GPU-class setup and prepared game data. |
 | `tools/server_bench.py` | Horizon server (+ vanilla/Paper/Fabric) under `horizon-bots`, MSPT/RSS per bot count | Whole-server throughput with bots on the same box; cannot isolate a chunk-load subsystem or run valgrind on a small input. |
 | `tools/bench.py` | Server load bench (Horizon/vanilla/Pumpkin) with bots | Same limitation as `server_bench.py`. |
 | `tools/graphics_bench.py`, `tools/pacing_bench.py`, `tools/far_bench.py`, `tools/entity_occlusion_bench.py`, `tools/model_library_bench.py`, `tools/antidupe_survival_bench.py` | Rendering/entity-specific benches | Not chunk-load related; none builds base+branch of an arbitrary `--example` in separate target dirs. |

@@ -1,6 +1,6 @@
 # Structs a mod builds and structs a mod receives
 
-Contract for [arismoko/horizon#2862](https://github.com/arismoko/horizon/issues/2862). Every public struct in `horizon-mod-api`
+Every public struct in `horizon-mod-api`
 and its vocabulary crate that forms the mod-authoring surface is exactly one of two kinds.
 
 1. **A type a mod builds** (definitions, options, screens, declarations). Which form it has depends on whether a

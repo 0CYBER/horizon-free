@@ -133,7 +133,7 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(json.dumps(self.result, sort_keys=True), json.dumps(scan.scan(), sort_keys=True))
 
     def test_map_writes_the_tables_to_the_given_file_and_no_committed_page(self):
-        page = self.root / "docs/layering/mod-host-map.md"
+        page = self.root / "docs/layering/example.md"
         page.parent.mkdir(parents=True)
         page.write_text("hand-written\n")
         out = self.root / "target/layering/tables.md"
