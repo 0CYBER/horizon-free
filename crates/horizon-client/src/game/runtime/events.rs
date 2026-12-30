@@ -297,6 +297,9 @@ impl Game<'_> {
     pub(super) fn loaded(&self) -> bool {
         self.title.is_none()
             && self.player.is_some()
+            // After a respawn the view can be quiet while the player's section
+            // is still fading in. Like `wait-ready`, wait for PlayerLoaded too.
+            && self.remote.as_ref().is_none_or(|remote| remote.loaded_sent)
             && world_loaded(
                 self.streaming.pending(),
                 self.pending_uploads.len(),
@@ -430,6 +433,42 @@ fn world_loaded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "daily"]
+    fn wait_for_loaded_waits_for_the_level_acknowledgement_on_a_quiet_view() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_client::{chunk::Chunk, level_loading::Reason, motion::PlayerMotion};
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::connection::Pipe;
+
+        with_client_game(|game| {
+            game.settings.render_distance = 2;
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "wait-for-loaded").unwrap();
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            for x in -2..=2 {
+                for z in -2..=2 {
+                    game.streaming
+                        .insert_remote(&mut game.world, Chunk::empty(x, z));
+                }
+            }
+            let level = &mut game.remote.as_mut().unwrap().level_load;
+            level.start_client_load(0, Reason::Other);
+            level.loading_packets_received();
+
+            let (reply, result) = std::sync::mpsc::channel();
+            game.events_command(&["wait-for", "loaded"], &reply, &Arc::default())
+                .unwrap();
+            game.watch_events();
+            assert!(result.try_recv().is_err());
+
+            game.tick_client_load();
+            game.watch_events();
+            let response: Value = serde_json::from_str(&result.try_recv().unwrap()).unwrap();
+            assert_eq!(response["ok"], true);
+        });
+    }
 
     #[test]
     fn a_world_loads_once_its_view_s_chunks_are_in_and_terrain_is_quiet() {

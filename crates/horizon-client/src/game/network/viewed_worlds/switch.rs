@@ -146,6 +146,7 @@ impl Game<'_> {
         if let Some(r) = self.remote.as_mut() {
             r.chunk_slots.rebuild(r.view_distance, &columns);
             r.level_load.finish();
+            r.loaded_sent = true;
         }
         self.send(S::PlayerLoaded(Empty));
     }
@@ -380,6 +381,7 @@ mod tests {
         let r = game.remote.as_ref().unwrap();
         assert_eq!(r.level, NETHER);
         assert!(!loading(&game), "no loading screen");
+        assert_eq!(game.remote_status().unwrap()["loaded"], true);
         assert_eq!(own(&game), vec![(5, 5), (6, 5)]);
         assert!(game.streaming.is_lit(5, 5) && game.streaming.is_lit(6, 5));
         assert_eq!(game.world.block(83, 70, 85), AIR);

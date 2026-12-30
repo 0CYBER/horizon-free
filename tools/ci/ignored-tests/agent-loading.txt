@@ -1,0 +1,1 @@
+horizon-client game::events::tests::wait_for_loaded_waits_for_the_level_acknowledgement_on_a_quiet_view lib daily resources
