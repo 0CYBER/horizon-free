@@ -1,0 +1,3 @@
+ids = ["hook:command_suggestions"]
+why = "A client mod can add to the completion list of a command being typed, the server's commands included, and give the listed completions tooltips: warp or kit names for a server's command, or what each of a server's completions means. Nothing extra is sent to the server."
+migrate = "Nothing: a command's list is as before until a mod subscribes."

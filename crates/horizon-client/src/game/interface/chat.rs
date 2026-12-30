@@ -1538,6 +1538,7 @@ impl Game<'_> {
     pub(super) fn chat_key_code(&mut self, key: KeyCode, event: Option<&KeyEvent>) {
         // Tab shows the list with what mods add to the text so far.
         self.ask_chat_suggestions();
+        self.ask_command_suggestions();
         // The live modifiers, not `self.keys`: every ModifiersChanged runs
         // sync_toggle, which drops ShiftLeft and ControlLeft from `self.keys`
         // while a screen is open.
@@ -1635,6 +1636,41 @@ impl Game<'_> {
             screen.add_chat_suggestions(&input, cursor, suggestions);
         }
     }
+    /// `command_suggestions`: mods' completions for the command list a box
+    /// just completed (`ChatScreen::take_command_query`), in the chat or the
+    /// command block's. With no mod listening nothing is asked or copied.
+    pub(super) fn ask_command_suggestions(&mut self) {
+        if !mod_api::__private::listened(mod_api::HookId::CommandSuggestions) {
+            return;
+        }
+        if let Some(mut screen) = self.ui.chat_screen.take() {
+            self.ask_command_suggestions_of(&mut screen);
+            self.ui.chat_screen = Some(screen);
+        }
+        if let Some(mut block) = self.command_block_screen.take() {
+            self.ask_command_suggestions_of(&mut block.command);
+            self.command_block_screen = Some(block);
+        }
+    }
+    fn ask_command_suggestions_of(&mut self, screen: &mut ChatScreen) {
+        let Some(query) = screen.take_command_query() else {
+            return;
+        };
+        let mut completions = Vec::new();
+        self.native_command_suggestions(
+            &query.input,
+            query.start,
+            query.cursor,
+            &query.offered,
+            &mut completions,
+        );
+        if completions.is_empty() {
+            return;
+        }
+        let m = Measure(&self.gui.atlas.font);
+        let c = chat_commands(&self.remote, &self.ui.registries);
+        screen.add_command_suggestions(&m, &c, &query.input, query.cursor, completions);
+    }
     /// The server's completions for an `ask_server` request
     /// (ClientPacketListener.handleCommandSuggestions).
     pub(super) fn chat_server_suggestions(
@@ -1648,6 +1684,7 @@ impl Game<'_> {
         if let Some(screen) = self.ui.chat_screen.as_mut() {
             screen.server_suggestions(&m, &c, id, range, list);
         }
+        self.ask_command_suggestions();
     }
     /// Text typed into the chat box (control socket `chat`).
     pub(super) fn chat_type(&mut self, text: &str) {
@@ -2112,6 +2149,7 @@ impl Game<'_> {
         // A change no key was pressed after (a click, a paste, the chat opening
         // on a draft) reaches mods by the next frame.
         self.ask_chat_suggestions();
+        self.ask_command_suggestions();
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         let chat = self.gui_layer("minecraft:chat", batch, |g, batch| g.draw_chat(batch));
         // The mod layers above the chat, under the screen's own widgets.

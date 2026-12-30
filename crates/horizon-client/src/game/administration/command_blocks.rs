@@ -759,6 +759,7 @@ impl Game<'_> {
         self.capture(true);
     }
     pub(super) fn draw_command_block(&mut self, batch: &mut HudBatch) {
+        self.ask_command_suggestions();
         let cursor = self.cursor.pixel();
         let Some(s) = self.command_block_screen.as_ref() else {
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
@@ -891,6 +892,7 @@ impl Game<'_> {
         let c = super::chat::chat_commands(&self.remote, &self.ui.registries);
         s.command.server_suggestions(&m, &c, id, range, list);
         self.command_block_screen = Some(s);
+        self.ask_command_suggestions();
     }
     pub(super) fn command_block_click(&mut self) {
         let Some(mut s) = self.command_block_screen.take() else {
@@ -969,6 +971,7 @@ impl Game<'_> {
         shortcut: Option<horizon_client::clipboard::EditShortcut>,
         text: Option<&str>,
     ) {
+        self.ask_command_suggestions();
         let ctrl = self.has_control_down_with_quirk();
         let shift = self.has_shift_down();
         // Windows' AltGr is Ctrl+Alt, and its characters still type.
