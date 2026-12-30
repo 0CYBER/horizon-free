@@ -125,6 +125,9 @@ impl Goal for RangedAttack {
     fn flags(&self) -> u8 {
         MOVE | LOOK
     }
+    fn stops_when_in_range(&self) -> Option<bool> {
+        Some(self.stop_when_in_range)
+    }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         m.target_info(cx.w).is_some_and(|t| t.alive)
     }

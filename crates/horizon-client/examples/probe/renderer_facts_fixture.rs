@@ -4,13 +4,18 @@
 //! <horizontal> <vertical>`) with `<id>\tlayer\tcustom_head` (`renderer_facts::head_transforms`),
 //! whether its renderer extends `HumanoidMobRenderer` (`<id>\tlayer\twings`,
 //! `renderer_facts::has_wings_layer`), and whether its stock layer mask names an armour layer and a
-//! held item (`<id>\tlayer\tarmor`, `<id>\tlayer\theld`).
+//! held item (`<id>\tlayer\tarmor`, `<id>\tlayer\theld`), and whether its renderer draws
+//! a second shell of the body over its own (`<id>\tlayer\touter`, the `#outer` models of
+//! `render::layers`). Then the thrown kinds the game draws as `ThrownItemRenderer`'s item
+//! billboard or by their own means (`<id>\tprojectile\t<item_billboard|other>`,
+//! `ProjectileKind::is_item_billboard`).
 //!
 //! usage: renderer_facts_fixture RESOURCES VANILLA OUTPUT
-use horizon_client::mobs::render;
+use horizon_client::mobs::render::{self, WornArmor};
 use horizon_client::mobs::renderer_facts::{self, HeadTransforms};
 use horizon_client::mobs::stock_layer_mask;
 use horizon_client::mobs::{Mob, MobTypes};
+use horizon_client::projectiles::ProjectileKind;
 use mod_api::StockLayer;
 use std::{collections::BTreeSet, fs, path::Path, sync::Arc};
 
@@ -59,6 +64,29 @@ pub fn main() -> horizon_client::Result<()> {
         if layers.iter().any(|l| matches!(l, StockLayer::HeldItem(_))) {
             out.insert(format!("{id}\tlayer\theld"));
         }
+        // The shell vanilla's `DrownedOuterLayer`, `FrostbiteOuterLayer`, `SkeletonClothingLayer`
+        // and `SlimeOuterLayer` draw over the body: the layer list names its model `#outer`.
+        let drawn = render::layers(&mob, 0.0, &WornArmor::default());
+        if drawn.iter().any(|l| l.model.ends_with("#outer")) {
+            out.insert(format!("{id}\tlayer\touter"));
+        }
+    }
+    // The thrown kinds the comparison names: the four vanilla draws as `ThrownItemRenderer`'s
+    // item billboard, and llama spit, which it draws with a model of its own. Vanilla's renderer
+    // serves the fireballs, the potions and the experience bottle as well; they are not compared.
+    for (id, kind) in [
+        ("minecraft:snowball", ProjectileKind::Snowball),
+        ("minecraft:egg", ProjectileKind::Egg),
+        ("minecraft:ender_pearl", ProjectileKind::EnderPearl),
+        ("minecraft:ice_ball", ProjectileKind::IceBall),
+        ("minecraft:llama_spit", ProjectileKind::LlamaSpit),
+    ] {
+        let fact = if kind.is_item_billboard() {
+            "item_billboard"
+        } else {
+            "other"
+        };
+        out.insert(format!("{id}\tprojectile\t{fact}"));
     }
     fs::write(
         args.get(3).ok_or("missing OUTPUT")?,

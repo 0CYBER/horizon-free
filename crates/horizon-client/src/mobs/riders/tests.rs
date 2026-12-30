@@ -674,3 +674,60 @@ fn a_mob_steering_a_strider_strolls_over_lava() {
     assert!((57.0..64.0).contains(&y), "{y}");
     assert_eq!(dismounted, None);
 }
+
+/// `Mob.getNavigation` of a mob that controls its vehicle is the vehicle's,
+/// and the frostbite's `RangedZombieRangedAttackGoal` passes
+/// `stopWhenInRange = false`: its chicken keeps walking to the rider's target
+/// inside the distance an archer keeps, ice ball or none.
+#[test]
+#[ignore = "daily"]
+fn a_chicken_carrying_a_baby_frostbite_closes_in_on_its_target() {
+    let mut vehicle = of(71, Species::Chicken);
+    let mut rider = of(72, Species::Frostbite);
+    let mut target = of(73, Species::Villager);
+    // Both on a stone floor, 5 blocks apart: inside the distance an archer keeps.
+    vehicle.position = Vec3::new(0.5, 64.0, 0.5);
+    // `GroundPathNavigation.canUpdatePath`: a path is made for a mob on the ground.
+    vehicle.on_ground = true;
+    target.position = Vec3::new(5.5, 64.0, 0.5);
+    rider.extra.mount = Some(vehicle.id);
+    rider.ai.target = Some(super::super::Who::Mob(target.id));
+    vehicle.extra.rider = Some(rider.id);
+    let retained = [rider.seen(None, &crate::items::Items::empty())];
+    let others = [target.seen(None, &crate::items::Items::empty())];
+    let root = std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources required");
+    assert!(crate::mobs::world::with_resource_test_world(
+        std::path::Path::new(&root),
+        &others,
+        true,
+        true,
+        |world, registry| {
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    world.chunks.insert(
+                        (cx, cz),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(cx, cz)),
+                    );
+                }
+            }
+            for x in -4..8 {
+                for z in -4..8 {
+                    world.set(x, 63, z, stone).unwrap();
+                }
+            }
+        },
+        |w, _| {
+            let w = MobWorld {
+                passenger_objects: &retained,
+                ..w.clone()
+            };
+            drive(&mut vehicle, &w);
+            assert_eq!(
+                vehicle.ai.nav.target_pos,
+                Some([5, 64, 0]),
+                "the chicken walks to the rider's target"
+            );
+        }
+    ));
+}

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Compare the entity type facts with vanilla: for every type in the mob table, the entity type
 tags of the prepared data, the kinds that extend `Zombie` (`doors::is_zombie`), the door goal each
-kind registers, which conversions shake a zombie kind (`undead::shivering`) and the two seat
-points of `riders`, against `VanillaEntityTypeFactsExporter` (the data pack's tags, every type's
-class chain, its door goals, `Zombie`'s conversion targets and `positionRider`'s two points)."""
+kind registers, which conversions shake a zombie kind (`undead::shivering`), the two seat
+points of `riders` and the attack goals a zombie kind registers (the attack interval of its
+`ZombieAttackGoal`, whether its `RangedAttackGoal` stops in range), against
+`VanillaEntityTypeFactsExporter` (the data pack's tags, every type's class chain, its door goals,
+`Zombie`'s conversion targets, `positionRider`'s two points and the two facts of a zombie's goals
+read from its goal selector)."""
 import argparse
 
 try:
@@ -70,6 +73,8 @@ def compare(expected, actual):
     same(kinds(in_table(expected), 'tag'), kinds(actual, 'tag'), 'tag')
     same(kinds(in_table(expected), 'goal'), kinds(actual, 'goal'), 'goal')
     same(kinds(in_table(expected), 'converts'), kinds(actual, 'converts'), 'conversion to')
+    same(kinds(in_table(expected), 'melee'), kinds(actual, 'melee'), 'melee attack interval')
+    same(kinds(in_table(expected), 'ranged'), kinds(actual, 'ranged'), 'ranged goal that')
     # A tracker shakes the mob while it runs, and only a tracker does: the shiver is the conversion.
     shivers = kinds(actual, 'shiver')
     conversions = {(entity, fact.split('\t')[0]) for entity, fact in kinds(in_table(expected), 'converts')}

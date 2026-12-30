@@ -1,0 +1,1 @@
+horizon-client-lib mobs::riders::tests::a_chicken_carrying_a_baby_frostbite_closes_in_on_its_target lib daily resources

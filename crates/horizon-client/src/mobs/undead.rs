@@ -516,6 +516,9 @@ impl Goal for FrostbiteRangedAttack {
     fn name(&self) -> &'static str {
         "FrostbiteRangedAttackGoal"
     }
+    fn stops_when_in_range(&self) -> Option<bool> {
+        self.base.stops_when_in_range()
+    }
     /// `RangedZombie.RangedZombieRangedAttackGoal.canUse`: the base goal,
     /// gated on `shouldDoRangedAttack`.
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
@@ -555,6 +558,9 @@ impl Goal for DrownedTridentAttack {
     fn name(&self) -> &'static str {
         "DrownedTridentAttackGoal"
     }
+    fn stops_when_in_range(&self) -> Option<bool> {
+        self.0.stops_when_in_range()
+    }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.0.can_use(m, cx) && m.extra.main_hand_id() == Some("minecraft:trident")
     }
@@ -590,6 +596,9 @@ impl Goal for DrownedAttack {
     }
     fn name(&self) -> &'static str {
         "DrownedAttackGoal"
+    }
+    fn zombie_attack_interval(&self) -> Option<i32> {
+        self.0.zombie_attack_interval()
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.0.can_use(m, cx) && drowned_ok_target(m, cx.w)

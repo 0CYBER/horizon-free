@@ -282,6 +282,17 @@ impl ProjectileKind {
     pub fn is_item_fireball(&self) -> bool {
         matches!(self, Self::SmallFireball | Self::LargeFireball { .. })
     }
+    /// Whether the game draws the kind as `ThrownItemRenderer`'s item billboard,
+    /// with its quad (`thrown_item_quad` of the game's projectile drawing) raised
+    /// 0.125 blocks: a snowball, an egg, an ender pearl and an ice ball. Llama spit
+    /// shares this quad but `LlamaSpitRenderer` is a model, with its own offset, and
+    /// a fireball's item is drawn as the item model that carries the lift itself.
+    pub fn is_item_billboard(&self) -> bool {
+        matches!(
+            self,
+            Self::Snowball | Self::Egg | Self::EnderPearl | Self::IceBall
+        )
+    }
     /// `EntityType.Builder.eyeHeight`: 0.13 for arrows and tridents, 0 for
     /// wind charges, else the default 0.85 of the box height.
     pub fn eye_height(&self) -> f64 {

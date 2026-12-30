@@ -186,6 +186,69 @@ fn a_zombies_melee_goal_swings_the_spear_it_holds() {
     );
 }
 
+/// `ZombieAttackGoal.tick` raises a zombie's arms once its attack cooldown is
+/// below half of the goal's attack interval (`getAttackInterval() / 2`). A
+/// frostbite strikes every 30 ticks, so its arms rise 14 ticks before the
+/// next strike, where a zombie's (every 20) rise 9.
+#[test]
+fn a_frostbites_arms_rise_half_of_its_attack_interval_before_the_strike() {
+    use crate::mobs::Who;
+    use crate::mobs::goals::{Cx, Goal, MeleeAttack};
+    use crate::mobs::world::{test_player, with_test_world};
+
+    let mut raised = None;
+    let ran = with_test_world(&[], |w, types| {
+        let kind = Arc::new(types.types["minecraft:frostbite"].clone());
+        let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+        m.ai.target = Some(Who::Player);
+        let mut world = w.clone();
+        world.player = Some(test_player(Vec3::new(0.5, 64.0, 1.5)));
+        let mut goal = MeleeAttack::new(1.0, true).zombie().interval(30);
+        let mut fixture = crate::health::TestLevel::new(0);
+        let mut events = Vec::new();
+        assert!(goal.can_use(
+            &mut m,
+            &mut Cx {
+                w: &world,
+                level: &mut fixture.level(),
+                events: &mut events,
+            }
+        ));
+        goal.start(
+            &mut m,
+            &mut Cx {
+                w: &world,
+                level: &mut fixture.level(),
+                events: &mut events,
+            },
+        );
+        // The cooldowns at which the arms are up, over one strike and the
+        // ticks to the next.
+        let mut up = Vec::new();
+        for _ in 0..31 {
+            goal.tick(
+                &mut m,
+                &mut Cx {
+                    w: &world,
+                    level: &mut fixture.level(),
+                    events: &mut events,
+                },
+            );
+            if m.ai.aggressive {
+                up.push(goal.until_attack);
+            }
+        }
+        raised = Some(up);
+    });
+    if !ran {
+        return;
+    }
+    assert_eq!(
+        raised,
+        Some(vec![14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
+    );
+}
+
 #[test]
 fn is_swinging_reflects_live_mob_and_player_model_swing_state() {
     let mut m = zombie();

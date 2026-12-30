@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Compare the renderer facts with vanilla: for every type in the mob table, the layers its vanilla
 renderer adds and the `CustomHeadLayer.Transforms` of its head layer, with `VanillaRendererFactsExporter`
-(the constructors of the client's renderer classes, read with javap). Horizon's side: `custom_head` and
+(the constructors of the client's renderer classes, read with javap), and for five thrown kinds whether
+vanilla draws them as `ThrownItemRenderer`'s item billboard. Horizon's side: `custom_head` and
 `wings` are `renderer_facts::head_transforms` and `renderer_facts::has_wings_layer`, the tables the game
 draws mobs by; `armor` and `held` are the stock layer mask a mod can hide or redraw
-(`stock_layer_mask::supported_for_species`), which names what the mod API offers, not what the game draws."""
+(`stock_layer_mask::supported_for_species`), which names what the mod API offers, not what the game draws;
+`outer` is a `#outer` model of `render::layers`; a thrown kind is drawn by `projectile_geometry` as
+`ProjectileKind::is_item_billboard` says."""
 import argparse
 
 try:
@@ -16,6 +19,10 @@ except ImportError:
 
 # Facts that stand apart for a reason of their own, reported and not compared:
 # `(entity id, fact): the reason`. Every entry has to be on at least one side, or the run reports it.
+# The thrown kinds the fixture prints a projectile fact for; a fixture that loses one compares
+# less, which must not read as agreement.
+THROWN = {'minecraft:snowball', 'minecraft:egg', 'minecraft:ender_pearl', 'minecraft:ice_ball',
+          'minecraft:llama_spit'}
 KNOWN = {
     # Vanilla's `AvatarRenderer` adds a `WingsLayer`. Horizon draws a mannequin's head layer through
     # `render::avatar`, but its wings through the mobs' table, which leaves the mannequin out: a
@@ -78,6 +85,13 @@ def compare(expected, actual):
             problems.append(f'{entity}: head transforms vanilla {fact}, Horizon {" ".join(map(str, got))}')
         else:
             compared += 1
+    # The thrown kinds of THROWN: whether vanilla's renderer of each is `ThrownItemRenderer`, as
+    # Horizon's drawing of it is the item billboard. The other projectiles compare nothing here.
+    problems.extend(f'{entity}: the fixture prints no projectile fact'
+                    for entity in sorted(THROWN - {entity for entity, _ in kinds(actual, 'projectile')}))
+    same({(entity, fact) for entity, fact in kinds(expected, 'projectile') if entity in THROWN},
+         {(entity, fact) for entity, fact in kinds(actual, 'projectile') if entity in THROWN},
+         'projectile renderer')
     vanilla_heads = {entity for entity, _ in kinds(expected, 'head')}
     problems.extend(f'{entity}: Horizon has head transforms, vanilla draws no head layer'
                     for entity in sorted(rust_heads) if entity in table and entity not in vanilla_heads)

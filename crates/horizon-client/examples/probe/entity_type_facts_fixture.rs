@@ -3,8 +3,11 @@
 //! mob table, then per type the entity type tags the game's data puts it in (`<id>\ttag\t<tag>`),
 //! the vanilla classes its kind extends (`<id>\tfact\t<class>`), the door goal it registers
 //! (`<id>\tgoal\t<goal>`), the conversions it can run (`<id>\tconverts\t<water|snow>\t<target>`),
-//! the ones it shakes on (`<id>\tshiver\t<water|snow>`) and the two
-//! seat points of `riders`, grown and baby (`<id>\tseat\t<vehicle|rider>[_baby]\t<x> <y> <z>`).
+//! the ones it shakes on (`<id>\tshiver\t<water|snow>`), the two
+//! seat points of `riders`, grown and baby (`<id>\tseat\t<vehicle|rider>[_baby]\t<x> <y> <z>`),
+//! the attack interval of a zombie kind's `ZombieAttackGoal` (`<id>\tmelee\t<ticks>`) and
+//! whether its `RangedAttackGoal` stops in range (`<id>\tranged\t<stops|closes>`), read from
+//! the goals the kind registers.
 //!
 //! usage: entity_type_facts_fixture RESOURCES VANILLA OUTPUT
 use horizon_client::mobs::{Mob, MobTypes, doors, riders, undead};
@@ -71,6 +74,16 @@ pub fn main() -> horizon_client::Result<()> {
         );
         if mob.ai.goals.has("BreakDoor") {
             out.insert(format!("{id}\tgoal\tBreakDoor"));
+        }
+        // The attack goals of the zombie kinds, as the exporter reads them from a `Zombie`.
+        if doors::is_zombie(species) {
+            for ticks in mob.ai.goals.zombie_attack_intervals() {
+                out.insert(format!("{id}\tmelee\t{ticks}"));
+            }
+            for stops in mob.ai.goals.ranged_stops_when_in_range() {
+                let fact = if stops { "stops" } else { "closes" };
+                out.insert(format!("{id}\tranged\t{fact}"));
+            }
         }
         mob.extra.counter2 = 1;
         if undead::shivering(&mob) {

@@ -29,7 +29,11 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
+import net.minecraft.world.entity.ai.goal.ZombieAttackGoal;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
@@ -41,9 +45,11 @@ import net.minecraft.world.phys.Vec3;
  * For every vanilla entity type, the facts Horizon keeps tables of: the entity type tags it is in
  * (the vanilla data pack's, as a server load resolves them), the classes it extends up to
  * {@code Entity}, its door goals once its spawn rolled {@code canBreakDoors}, the conversions a
- * {@code Zombie} can run, and the two points {@code positionRider} seats a rider with (with a pig
- * as the other party). One line per fact, sorted, for tools/test_entity_type_facts_parity.py:
- * {@code <entity id>\t<tag|class|goal|converts|seat>\t<the fact>}. A type the stand-in level cannot
+ * {@code Zombie} can run, the two points {@code positionRider} seats a rider with (with a pig
+ * as the other party), a {@code Zombie}'s attack interval ({@code ZombieAttackGoal}, a
+ * {@code MeleeAttackGoal}) and whether its ranged goal stops once it is in range
+ * ({@code RangedAttackGoal.stopWhenInRange()}). One line per fact, sorted, for tools/test_entity_type_facts_parity.py:
+ * {@code <entity id>\t<tag|class|goal|converts|seat|melee|ranged>\t<the fact>}. A type the stand-in level cannot
  * create prints {@code <entity id>\tclass\t?}.
  */
 public final class VanillaEntityTypeFactsExporter {
@@ -131,11 +137,30 @@ public final class VanillaEntityTypeFactsExporter {
      */
     private static void goals(Mob mob, String id, Set<String> lines) throws Exception {
         if (mob instanceof Zombie zombie) zombie.setCanBreakDoors(true);
-        Field selector = Mob.class.getDeclaredField("goalSelector");
-        selector.setAccessible(true);
-        for (var wrapped : ((GoalSelector) selector.get(mob)).getAvailableGoals()) {
+        for (var wrapped : selector(mob).getAvailableGoals()) {
             String goal = wrapped.getGoal().getClass().getSimpleName();
             if (goal.contains("BreakDoor")) lines.add(id + "\tgoal\t" + goal);
+        }
+    }
+
+    /** The mob's goal selector, which {@code Mob} keeps protected. */
+    private static GoalSelector selector(Mob mob) throws Exception {
+        Field field = Mob.class.getDeclaredField("goalSelector");
+        field.setAccessible(true);
+        return (GoalSelector) field.get(mob);
+    }
+
+    /** {@code ZombieAttackGoal}'s attack interval ({@code MeleeAttackGoal.attackInterval}, the ticks {@code ticksUntilNextAttack}
+     * starts at) and {@code RangedAttackGoal}'s {@code stopWhenInRange()}, read from the zombie's goals. */
+    private static void attacks(Zombie zombie, String id, Set<String> lines) throws Exception {
+        Field interval = MeleeAttackGoal.class.getDeclaredField("attackInterval");
+        interval.setAccessible(true);
+        Method stops = RangedAttackGoal.class.getDeclaredMethod("stopWhenInRange");
+        stops.setAccessible(true);
+        for (var wrapped : selector(zombie).getAvailableGoals()) {
+            Goal goal = wrapped.getGoal();
+            if (goal instanceof ZombieAttackGoal) lines.add(id + "\tmelee\t" + interval.getInt(goal));
+            if (goal instanceof RangedAttackGoal) lines.add(id + "\tranged\t" + ((boolean) stops.invoke(goal) ? "stops" : "closes"));
         }
     }
 
@@ -214,6 +239,7 @@ public final class VanillaEntityTypeFactsExporter {
                 goals(mob, id, lines);
                 conversions(entity, id, lines);
             }
+            if (entity instanceof Zombie zombie) attacks(zombie, id, lines);
         }
         Entity pig = made.get("minecraft:pig");
         if (pig != null) {

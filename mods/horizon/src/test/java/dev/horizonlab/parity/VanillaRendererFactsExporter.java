@@ -19,9 +19,11 @@ import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.debug.ServerDebugSubscribers;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.crafting.RecipeManager;
@@ -35,7 +37,8 @@ import net.minecraft.world.level.gamerules.GameRules;
  * {@code CustomHeadLayer$Transforms} field a constructor reads before it calls the super constructor or the
  * head layer's constructor is the head transforms. One line per fact, sorted, for
  * tools/test_renderer_facts_parity.py: {@code <entity id>\tlayer\t<kind>} with a kind of
- * {@code custom_head}, {@code wings}, {@code armor}, {@code held} or {@code other:<Layer>}, and
+ * {@code custom_head}, {@code wings}, {@code armor}, {@code held}, {@code outer} or {@code other:<Layer>}, and
+ * {@code <entity id>\tprojectile\t<item_billboard|other>} for a projectile,
  * {@code <entity id>\thead\t<yOffset> <skullYOffset> <horizontalScale> <verticalScale>} for a renderer with
  * a head layer, and {@code <entity id>\trenderer\t<the renderer's class>} for every type: {@code ?} for a
  * type no renderer of the client jar draws, {@code !} for one the exporter could not build.
@@ -213,6 +216,9 @@ public final class VanillaRendererFactsExporter {
         if (simple.equals("CustomHeadLayer")) return "custom_head";
         if (simple.equals("WingsLayer")) return "wings";
         if (simple.equals("HumanoidArmorLayer")) return "armor";
+        // The layers that draw a second shell of the body over its own: the drowned's, the frostbite's and the
+        // slime's outer layers, and the stray's and the bogged's overlay. Horizon names the models of these layers `#outer`.
+        if (simple.endsWith("OuterLayer") || simple.equals("SkeletonClothingLayer")) return "outer";
         // `ItemInHandLayer` and its subclasses (`PlayerItemInHandLayer` of the player's renderers), and
         // the layers a renderer adds to draw a held item of its own, which vanilla names `*ItemLayer`
         // (`FoxHeldItemLayer`, `PandaHoldsItemLayer`, `DolphinCarryingItemLayer`, `WitchItemLayer`,
@@ -299,9 +305,11 @@ public final class VanillaRendererFactsExporter {
         for (EntityType<?> type : BuiltInRegistries.ENTITY_TYPE) {
             String id = BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
             Class<?> entityClass;
+            Entity entity;
             try {
                 // The checks `create` would make want a world; the class does not.
-                entityClass = type.create(level, new EntitySpawnRequest(EntitySpawnReason.LOAD, true)).getClass();
+                entity = type.create(level, new EntitySpawnRequest(EntitySpawnReason.LOAD, true));
+                entityClass = entity.getClass();
             } catch (Throwable t) {
                 notes.append(id).append(": ").append(t).append('\n');
                 out.add(id + "\trenderer\t!");
@@ -329,6 +337,11 @@ public final class VanillaRendererFactsExporter {
                 continue;
             }
             out.add(id + "\trenderer\t" + best.name());
+            // A projectile drawn as `ThrownItemRenderer`'s item billboard; any other renderer of it is `other`.
+            if (entity instanceof Projectile) {
+                boolean billboard = best.name().equals("net.minecraft.client.renderer.entity.ThrownItemRenderer");
+                out.add(id + "\tprojectile\t" + (billboard ? "item_billboard" : "other"));
+            }
             List<String> layerClasses = new ArrayList<>();
             List<String> headFields = new ArrayList<>();
             Set<String> seen = new HashSet<>();

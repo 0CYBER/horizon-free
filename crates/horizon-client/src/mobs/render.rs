@@ -1385,6 +1385,16 @@ fn layers_into(m: &Mob, age: f32, worn: &WornArmor, v: &mut Vec<Layer>) {
                 );
             }
         }
+        // `FrostbiteOuterLayer.submit`: the frost shell of an adult, the
+        // body's boxes a quarter pixel larger (`ModelLayers.FROSTBITE_OUTER_LAYER`);
+        // vanilla registers none for a baby.
+        S::Frostbite if shown && !m.is_baby() => push(
+            v,
+            "frostbite#outer",
+            "entity/zombie/frostbite_outer_layer",
+            white,
+            false,
+        ),
         S::Stray if shown => push(
             v,
             "stray#outer",
@@ -5682,6 +5692,55 @@ mod tests {
             );
         }
     }
+    /// `FrostbiteRenderer` adds a `FrostbiteOuterLayer`: the body's model a
+    /// quarter pixel larger (`ModelLayers.FROSTBITE_OUTER_LAYER`) under
+    /// `frostbite_outer_layer.png`, for an adult only (`if (!state.isBaby)`)
+    /// and not for an invisible one (`coloredCutoutModelCopyLayerRender`).
+    /// `ModelLayers` registers no shell for a baby.
+    #[test]
+    fn an_adult_frostbite_draws_its_frost_shell_a_baby_or_an_invisible_one_none() {
+        let (mut mob, _) = humanoid_zombie();
+        let mut kind = (*mob.kind).clone();
+        kind.species = Species::Frostbite;
+        mob.kind = std::sync::Arc::new(kind);
+        let shell = |m: &Mob| {
+            layers(m, 0.0, &Default::default())
+                .into_iter()
+                .find(|l| l.model == "frostbite#outer")
+        };
+        let layer = shell(&mob).expect("an adult frostbite draws its frost shell");
+        assert_eq!(layer.texture, "entity/zombie/frostbite_outer_layer");
+        assert_eq!(layer.color, 0xFFFF_FFFF);
+        assert!(!layer.full_bright);
+        mob.extra.age = -1;
+        assert!(mob.is_baby(), "a negative age makes a frostbite a baby");
+        assert!(shell(&mob).is_none(), "a baby frostbite draws no shell");
+        mob.extra.age = 0;
+        mob.invisible = true;
+        assert!(
+            shell(&mob).is_none(),
+            "an invisible frostbite's shell is not drawn"
+        );
+    }
+
+    /// `MobTypes::load` reads every layer whose name shares the type's model
+    /// prefix, so the shell the layer list names is one the renderer can draw.
+    #[test]
+    fn the_frostbite_type_loads_its_shell_model() {
+        let Some((_, types)) = super::test_models() else {
+            return;
+        };
+        let frostbite = &types.types["minecraft:frostbite"];
+        assert!(
+            frostbite.layer("frostbite#main").is_some(),
+            "the body model"
+        );
+        assert!(
+            frostbite.layer("frostbite#outer").is_some(),
+            "the frost shell model, `ModelLayers.FROSTBITE_OUTER_LAYER`"
+        );
+    }
+
     /// PhantomRenderer.scale moves the model down into its 0.5-high box:
     /// the model's origin ends 1.501 - 1.3125 blocks above the feet (times
     /// the size's scale), not 1.501 like other mobs (#3008).

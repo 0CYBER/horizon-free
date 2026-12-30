@@ -464,6 +464,7 @@ const LAYERS: &[(&str, &str)] = &[
     ("creeper_charge", "creeper#armor"),
     ("slime_outer", "slime#outer"),
     ("drowned_outer", "drowned#outer"),
+    ("frostbite_outer", "frostbite#outer"),
     ("stray_outer", "stray#outer"),
     ("bogged_outer", "bogged#outer"),
     ("wither_armor", "wither#armor"),

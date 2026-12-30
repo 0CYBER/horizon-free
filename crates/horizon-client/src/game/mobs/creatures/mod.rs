@@ -11021,16 +11021,12 @@ fn thrown_item_quad(
     [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .map(|k| centre + right * k.0 * s + up * k.1 * s)
 }
-/// Whether vanilla draws the kind as `ThrownItemRenderer`'s item billboard, the
-/// only ones that take that lift. Llama spit shares this quad but
-/// `LlamaSpitRenderer` is a model, with its own offset, and a fireball's item
-/// is drawn as the item model that carries the lift itself.
+/// Whether vanilla draws the kind as `ThrownItemRenderer`'s item billboard; the
+/// kinds are those of `ProjectileKind::is_item_billboard`.
 fn is_item_billboard(kind: &ProjectileKind) -> bool {
-    matches!(
-        kind,
-        ProjectileKind::Snowball | ProjectileKind::Egg | ProjectileKind::EnderPearl
-    )
+    kind.is_item_billboard()
 }
+
 /// `Bucketable.getBucketItemStack` and `getPickupSound` of a mob that a water
 /// bucket picks up.
 fn bucketable(species: Species) -> Option<(&'static str, &'static str)> {
@@ -12099,6 +12095,23 @@ mod tests {
         let (lo, hi) = bounds(&thrown_item_quad(at, right, up, 1.0, lifted));
         assert_eq!((lo.x, hi.x), (-0.125, 0.375));
         assert_eq!((lo.y, hi.y), (100.0, 100.0));
+    }
+
+    /// `EntityRenderers` registers an ice ball as a snowball's `ThrownItemRenderer`,
+    /// so `item/generated`'s ground transform lifts it 0.125 blocks too.
+    #[test]
+    fn a_flying_ice_ball_is_drawn_as_high_as_a_snowball() {
+        let lifted = is_item_billboard(&ProjectileKind::IceBall);
+        assert!(lifted, "an ice ball takes the thrown item billboard's lift");
+        let at = glam::Vec3::Y * 100.0;
+        let (lo, hi) = bounds(&thrown_item_quad(
+            at,
+            glam::Vec3::X,
+            glam::Vec3::Y,
+            1.0,
+            lifted,
+        ));
+        assert_eq!((lo.y, hi.y), (99.875, 100.375));
     }
 
     #[test]

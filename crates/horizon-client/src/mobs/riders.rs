@@ -689,7 +689,11 @@ fn animal_dismount(w: &MobWorld, vehicle: &Seen, width: f32, height: f32) -> Opt
     None
 }
 
-/// Ranged riders keep this far from their target instead of closing in.
+/// Ranged riders keep this far from their target instead of closing in. A
+/// frostbite is not one of them: `RangedZombieRangedAttackGoal(..., false,
+/// false)` passes `stopWhenInRange = false`, and `Mob.getNavigation` of a
+/// rider that controls its vehicle is the vehicle's, so its chicken walks up
+/// to the target, ice ball or none.
 const RANGED_DISTANCE: f64 = 8.0;
 fn ranged(s: Species) -> bool {
     matches!(
@@ -698,7 +702,6 @@ fn ranged(s: Species) -> bool {
             | Species::Stray
             | Species::Bogged
             | Species::Parched
-            | Species::Frostbite
             | Species::Pillager
             | Species::Witch
             | Species::Piglin
