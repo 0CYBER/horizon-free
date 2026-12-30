@@ -84,6 +84,7 @@ impl Game<'_> {
         draw.set_model_cut(entities.len() as u32);
         // Seconds of game time, wrapping every hour (72,000 ticks) so f32 keeps sub-tick steps.
         draw.set_time(((self.world.game_time.rem_euclid(72_000) as f64 + alpha) / 20.0) as f32);
+        draw.set_partial(alpha as f32);
         let view = mod_api::WorldRenderView::new(camera, alpha as f32, self.world.game_time);
         // RenderLevelStageEvent's stages in frame order, so each one's output follows the
         // last's; custom geometry and the debug renderers draw with the last, AfterLevel.
@@ -573,6 +574,20 @@ impl Game<'_> {
             }
         }
         draw.clear_copies();
+        self.commit_living(draw, entities);
+    }
+
+    /// The entities mods drew (`WorldDrawContext::draw_living`), each a span of its type for a shader
+    /// pack, with no motion of its own.
+    fn commit_living(&self, draw: &mut WorldGeometry, entities: &mut Vec<Vertex>) {
+        for (vertices, kind) in draw.living() {
+            let start = entities.len();
+            self.mark_motion(start, 0);
+            self.mark_entity(start, &kind.id);
+            entities.extend_from_slice(vertices);
+            self.lit_entity(start..entities.len());
+        }
+        draw.clear_living();
     }
 }
 #[cfg(test)]

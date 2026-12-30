@@ -92,6 +92,23 @@ impl EntityRenderLayer for Layer {
     }
 }
 
+/// A layer on the pig: a quad 200 blocks up, then a zombie of its own, which is refused while the
+/// pig is one a mod draws.
+struct Keeper(Shared);
+impl EntityRenderLayer for Keeper {
+    fn submit(
+        &self,
+        _: &EntityRenderState,
+        _: Option<&PosedParts>,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        raised_quad(draw, 200.0);
+        let inner = draw.draw_living(&mod_api::GuiEntity::kind("minecraft:zombie"), None);
+        self.0.lock().unwrap().events.push(format!("{inner:?}"));
+        Ok(())
+    }
+}
+
 /// The scene's mod: the zombie's and the skeleton's renderers, a layer on the zombie, and the
 /// living render hook pair.
 struct Scene {
@@ -124,6 +141,9 @@ impl Hooks for Scene {
     ) {
         let target = LayerTarget::Entity("minecraft:zombie".into());
         let layer = Arc::new(Layer(self.heard.clone()));
+        event.layers.add(target, layer).unwrap();
+        let target = LayerTarget::Entity("minecraft:pig".into());
+        let layer = Arc::new(Keeper(self.heard.clone()));
         event.layers.add(target, layer).unwrap();
     }
     fn render_living_pre(
@@ -247,6 +267,32 @@ fn a_registered_living_type_draws_its_renderer_in_place_of_its_model() {
             assert!(!cow.is_empty(), "an unregistered type draws its model");
             assert!(cow.iter().all(|v| above(v) < 3.0), "{cow:?}");
             assert_eq!(events(heard), ["living_pre 92", "living_post 92"]);
+        },
+    );
+}
+
+/// A layer's quad on a pig a mod poses is lit by the way it ends up facing, and another entity
+/// inside it is refused.
+#[test]
+#[ignore = "daily"]
+fn a_layer_on_a_posed_mob_is_lit_where_it_faces_and_draws_no_other() {
+    in_scene(
+        "a_layer_on_a_posed_mob_is_lit_where_it_faces_and_draws_no_other",
+        |game, heard, _| {
+            let quad = |turn: f32| {
+                let at = glam::Mat4::from_rotation_y(turn);
+                let pig = mod_api::GuiEntity::kind("minecraft:pig");
+                let out = super::native_living_draw_tests::under(game, at, &pig, None);
+                assert_eq!(events(heard), ["Err(Nested)"]);
+                *out.last().unwrap()
+            };
+            let (ahead, aside) = (quad(0.0), quad(std::f32::consts::FRAC_PI_2));
+            assert_eq!(ahead.color, aside.color);
+            let ([x, _, z, w], turned) = (ahead.normal, aside.normal);
+            assert!(w.unsigned_abs() >= 126, "the shader lights it");
+            assert_eq!(turned[3], w);
+            assert!((i32::from(turned[0]) - i32::from(z)).abs() <= 1);
+            assert!((i32::from(turned[2]) + i32::from(x)).abs() <= 1);
         },
     );
 }

@@ -26,7 +26,7 @@ use horizon_client::{
 use horizon_world::registry::BlockStateId;
 #[cfg(test)]
 use mod_api::prelude::*;
-use mod_api::{Identifier, ModelError, ModelPart, ModelRef};
+use mod_api::{Identifier, LivingDrawError, ModelError, ModelPart, ModelRef};
 
 /// High bit of a `ModelRef` slot distinguishing a block-state model from a standalone slot.
 pub(super) const BLOCK_STATE_SLOT_BIT: u32 = 1 << 31;
@@ -622,6 +622,11 @@ impl BlockEntityDraw {
         self.animation = time;
         self
     }
+    /// Quads keep their normals for the shader when another pose turns this draw afterwards.
+    pub(super) fn lit_after(mut self, posed_later: bool) -> Self {
+        self.shader_lit |= posed_later;
+        self
+    }
     /// The pose of the entity this draw belongs to, for
     /// `BlockEntityDrawContext::entity_transform`.
     pub(super) fn with_entity_transform(
@@ -871,6 +876,23 @@ impl BlockEntityDraw {
             }
         }
         self.vertices.len() - start
+    }
+    /// Adds a mob's `vertices`, drawn around its feet, under the current pose
+    /// (`native_draw_living`). Refused, with nothing added, when they don't all fit or that pose
+    /// takes some of them out of all numbers.
+    pub(super) fn append_living(&mut self, vertices: &[Vertex]) -> Result<(), LivingDrawError> {
+        let room = super::draw_boundary::MAX_DRAW_VERTICES.saturating_sub(self.vertices.len());
+        if vertices.len() > room {
+            return Err(LivingDrawError::CapacityExceeded);
+        }
+        let start = self.vertices.len();
+        if self.append_posed(vertices) < vertices.len() {
+            self.vertices.truncate(start);
+            return Err(LivingDrawError::BadPose);
+        }
+        self.shade_from(start);
+        self.unlit_from(start);
+        Ok(())
     }
     pub(super) fn vertices_mut(&mut self) -> &mut Vec<Vertex> {
         &mut self.vertices

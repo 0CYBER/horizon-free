@@ -1,0 +1,9 @@
+ids = [
+    "method:BlockEntityDrawContext::draw_living",
+    "method:WorldDrawContext::draw_living",
+    "type:LivingDrawError",
+    "type:LivingPose",
+    "type:WorldLiving",
+]
+why = "A mod can draw a living entity in the world posed by the mod (#30479), the mob in a display cage or a statue: BlockEntityDrawContext::draw_living under the draw's pose stack and light, WorldDrawContext::draw_living at a place with a scale and light of its own. The entity is the GuiEntity a screen takes. LivingPose is its body and head turn, walk and age; without one an entity of the level stands as it does this frame. The type's renderer (a mod's too), its equipment and its layers draw it, as SpawnerRenderer draws a spawner's mob. LivingDrawError names each refusal, and a refused call draws nothing."
+migrate = "Additive: both calls have a default that refuses, so another implementation of either context keeps compiling."

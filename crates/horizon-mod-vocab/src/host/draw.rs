@@ -1016,6 +1016,25 @@ pub trait BlockEntityDrawContext {
     ) -> Result<(), FluidBoxError> {
         unimplemented!("BlockEntityDrawContext::draw_fluid_box")
     }
+    /// Draws living entity `entity` standing on the pose's origin under `draw`'s pose, as the
+    /// world draws one of its type: the mob in a display cage, a statue, a figure on a stand.
+    /// A mod's renderer for the type draws in place of the model, and the layers mods added
+    /// follow. It is lit by `draw.light`, or full bright and unshaded under `unlit`. The entity
+    /// is not in the level: it has no name tag, shadow, flames, outline or cosmetics, and
+    /// `render_living_pre`, `render_living_post`, `render_living_tint` and `render_worn_equipment`
+    /// don't hear of it.
+    ///
+    /// `pose` is how it stands; `None` draws an entity of the level as it is this frame, at this
+    /// draw's place, and a new one standing still facing south. With [`keep`](Self::keep) it stands
+    /// as it was drawn, so don't keep a moving one.
+    fn draw_living(
+        &mut self,
+        entity: &GuiEntity,
+        pose: Option<LivingPose>,
+    ) -> Result<(), LivingDrawError> {
+        let _ = (entity, pose);
+        Err(LivingDrawError::Entity(GuiEntityError::Unavailable))
+    }
     /// The pose of the entity being drawn this frame, when one is: its
     /// current and previous position and rotation, for a renderer that
     /// places passengers, mounted blocks or a camera relative to it
@@ -1163,6 +1182,18 @@ pub trait WorldDrawContext {
     ) -> Result<(), InstanceError> {
         let _ = (model, instances);
         unimplemented!("WorldDrawContext::draw_model_instances")
+    }
+    /// Draw living entity `entity` at a place in the world, as
+    /// [`BlockEntityDrawContext::draw_living`] draws one, once per call and view. One out of view is
+    /// accepted, draws nothing and doesn't count against [`WORLD_LIVING_LIMIT`]. A shader pack
+    /// shades it as an entity of its type. On `Err`, nothing is drawn.
+    fn draw_living(
+        &mut self,
+        entity: &GuiEntity,
+        placement: &WorldLiving,
+    ) -> Result<(), LivingDrawError> {
+        let _ = (entity, placement);
+        Err(LivingDrawError::Entity(GuiEntityError::Unavailable))
     }
     /// Supply a per-frame shader-pack uniform declared by a registered [`RenderPipeline`]'s
     /// [`PackBinding`]. True when a kept pipeline declares `name` with the type of `value`, whether

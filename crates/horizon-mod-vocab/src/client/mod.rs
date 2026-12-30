@@ -52,6 +52,7 @@ pub(crate) mod kept_models;
 pub(crate) mod key_mapping;
 pub(crate) mod keyframe_animation;
 pub(crate) mod level_loading;
+pub(crate) mod living_draw;
 pub(crate) mod loading_overlay;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]

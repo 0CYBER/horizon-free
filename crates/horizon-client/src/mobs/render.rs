@@ -64,6 +64,19 @@ pub const FULL_BRIGHT: u32 = 240 | 240 << 8;
 /// HDR output, as `mesher::hdr_tier`.
 const EYES_TIER: u8 = crate::mesher::BRIGHT;
 
+/// HDR output: mobs that are light shine by their kind, as blocks do (entity.wgsl
+/// hdr_entity_mark); a tier's window lifts only the bright texels of `body`.
+pub fn mark_glow(mob: &Mob, body: &mut [Vertex]) {
+    let tier = match mob.species() {
+        Species::Blaze => crate::mesher::BRIGHT,
+        Species::MagmaCube | Species::GlowSquid => crate::mesher::LOW,
+        _ => return,
+    };
+    for vertex in body {
+        vertex.layer |= u32::from(tier) << 16;
+    }
+}
+
 /// Tags quads as drawn by a render type vanilla gives an `OitPipelineSet`
 /// (`gfx::OIT_ENTITY`): improved transparency draws them in its stages.
 fn mark_oit(quads: &mut [Vertex]) {
@@ -99,16 +112,41 @@ fn translucent_layer(m: &Mob, layer: &Layer) -> bool {
         || layer.texture.starts_with("entity/horse/horse_markings")
 }
 
+thread_local! {
+    /// Whether this thread draws a mob around its own feet ([`away_from_camera`]).
+    static AWAY_FROM_CAMERA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the camera of this thread's draw is not where the view is ([`away_from_camera`]).
+pub fn is_away_from_camera() -> bool {
+    AWAY_FROM_CAMERA.get()
+}
+
+/// Runs `draw`, whose camera is the mob's own feet and not where the view is: the vertices are
+/// posed in the world afterwards, so no layer is moved toward the camera.
+pub fn away_from_camera<R>(draw: impl FnOnce() -> R) -> R {
+    /// Puts the previous value back, even if `draw` panics.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            AWAY_FROM_CAMERA.set(self.0);
+        }
+    }
+    let _restore = Restore(AWAY_FROM_CAMERA.replace(true));
+    draw()
+}
+
 /// The transform an `EquipmentLayerRenderer` layer draws under: `RenderTypes.armorCutoutNoCull`
 /// and `armorTrim` are `LayeringTransform.VIEW_OFFSET_Z_LAYERING`, which in the world
 /// (`ProjectionType.PERSPECTIVE`) scales by 4095/4096 about the camera, `base`'s origin. The
 /// horse armour's body is no larger than the horse's own (both inflated 0.05), so without it
 /// the markings, drawn after every opaque layer with improved transparency on, tie with the
-/// armour and cover it. A screen's preview keeps its transform: its origin is the mob's feet,
-/// and its quads are drawn in layer order.
+/// armour and cover it. A screen's preview keeps its transform, and so does a mob drawn
+/// [`away_from_camera`], whose origin is the mob's feet: with improved transparency on, such a
+/// horse's markings can still cover its armour.
 fn layer_base(layer: &Layer, base: glam::Mat4) -> glam::Mat4 {
     let equipment = layer.worn.is_some() || layer.texture.starts_with("entity/equipment/");
-    if equipment && !super::cem_anim::drawing_in_gui() {
+    if equipment && !super::cem_anim::drawing_in_gui() && !is_away_from_camera() {
         glam::Mat4::from_scale(glam::Vec3::splat(1.0 - 1.0 / 4096.0)) * base
     } else {
         base

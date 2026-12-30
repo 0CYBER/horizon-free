@@ -17,7 +17,7 @@ use horizon_client::{
     auth::AuthSession,
     hud::{HudBatch, Rect},
     mesher::Vertex,
-    mobs::Mob,
+    mobs::{Mob, Species},
     skins,
 };
 use horizon_core::{
@@ -594,6 +594,11 @@ impl Game<'_> {
         let mut copy = found.ok_or(GuiEntityError::NoEntity)?.clone();
         if is_local_player {
             copy.id = u32::try_from(self.own_entity_id()).unwrap_or(copy.id);
+            // The model knows the off hand's item alone, the inventory its whole stack.
+            let off = horizon_items::equipment::OFFHAND;
+            if copy.extra.off_hand_id() == self.offhand.as_ref().map(|s| &*s.item) {
+                copy.extra.set_slot_stack(off, self.offhand.clone());
+            }
         }
         Ok(copy)
     }
@@ -645,8 +650,47 @@ impl Game<'_> {
         camera: DVec3,
         out: &mut Vec<Vertex>,
     ) {
+        self.lone_entity_geometry(mob, partial, camera, FULL_BRIGHT, true, out);
+    }
+
+    /// `mob` as a mod draws one in the world (`WorldDrawContext::draw_living`): the same geometry lit
+    /// by `light`, with what vanilla's layers hold in its hands and on its head.
+    pub(in crate::game) fn world_living_geometry(
+        &self,
+        mob: &Mob,
+        partial: f32,
+        camera: DVec3,
+        light: u32,
+        out: &mut Vec<Vertex>,
+    ) {
+        use horizon_client::mobs::render::{EquipmentScope, ModelTintScope, away_from_camera};
+        // What a mod hid or tinted of the entity whose draw this may be inside of isn't this one's.
+        let _equipment = EquipmentScope::enter(mod_api::EquipmentRender::new());
+        let _tint = ModelTintScope::enter(u32::MAX);
+        horizon_client::item_render::posed_later(|| {
+            away_from_camera(|| {
+                self.lone_entity_geometry(mob, partial, camera, light, false, out);
+            });
+        });
+        // The state kept for this copy isn't the level's entity's.
+        if super::native_entity_render_state_modifiers::enabled() {
+            Self::clear_entity_render_state_cache();
+        }
+    }
+
+    /// `mob`'s renderer and layers alone, in a screen (`in_gui`) or in the world.
+    fn lone_entity_geometry(
+        &self,
+        mob: &Mob,
+        partial: f32,
+        camera: DVec3,
+        light: u32,
+        in_gui: bool,
+        out: &mut Vec<Vertex>,
+    ) {
         let layer_plan = self.entity_layer_plan(mob);
-        let _stock_layers = (!layer_plan.hidden.is_empty()).then(|| {
+        // A world draw may be inside another entity's, whose hidden layers aren't this one's.
+        let _stock_layers = (!in_gui || !layer_plan.hidden.is_empty()).then(|| {
             horizon_client::mobs::stock_layer_mask::StockLayerScope::enter(layer_plan.hidden)
         });
         let added = layer_plan.layers;
@@ -656,7 +700,7 @@ impl Game<'_> {
         let mut parts = None;
         // A mod's renderer for the type draws in place of the model only: the mods' layers
         // still follow, as in the world.
-        let modded = self.mod_living_renderer_geometry(mob, partial, camera, FULL_BRIGHT, out);
+        let modded = self.mod_living_renderer_geometry(mob, partial, camera, light, out);
         let atlas = &self.gui.atlas;
         let lookup = |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
         // A screen's entity: custom entity model animations see is_in_gui = 1.
@@ -676,7 +720,19 @@ impl Game<'_> {
             .skin
             .as_deref()
             .and_then(|s| self.dynamic_textures.lookup(s).map(|(h, _)| h));
-        horizon_client::mobs::cem_anim::in_gui(|| {
+        // What vanilla's own layers draw apart from the model, as `creature_geometry` does.
+        let held = !in_gui && !modded && horizon_client::mobs::render::layers_shown(mob);
+        // A sulfur cube's shell writes depth: what it swallowed is drawn before it.
+        let swallows = mob.species() == Species::SulfurCube;
+        if !in_gui && !modded && swallows {
+            let base = horizon_client::mobs::render::base_transform(mob, partial, camera);
+            self.sulfur_cube_body_geometry(mob, partial, base, light, out);
+            if held {
+                self.mob_block_geometry(mob, camera, f64::from(partial), light, true, None, out);
+            }
+        }
+        let body = out.len();
+        preview_scope(in_gui, || {
             if modded {
                 return;
             }
@@ -686,7 +742,7 @@ impl Game<'_> {
                     partial,
                     camera,
                     &lookup,
-                    FULL_BRIGHT,
+                    light,
                     self.res.mob_data(),
                     &worn,
                     &armor,
@@ -696,13 +752,26 @@ impl Game<'_> {
                 );
             });
         });
+        if !in_gui && !modded {
+            horizon_client::mobs::render::mark_glow(mob, &mut out[body..]);
+        }
+        if held {
+            if &*mob.kind.id == "minecraft:player" {
+                self.lone_player_layers(mob, camera, partial, light, out);
+            } else {
+                self.humanoid_mob_wings_geometry(mob, camera, partial, light, out);
+            }
+            if !swallows {
+                self.mob_block_geometry(mob, camera, f64::from(partial), light, true, None, out);
+            }
+        }
         let local_name = (&*mob.kind.id == "minecraft:player"
             && mob.id as i32 == self.own_entity_id())
         .then(|| self.own_profile_name());
         let stock_context = crate::game::native_entity_layers::StockLayerContext {
             hidden: layer_plan.hidden,
             modded_renderer: modded,
-            in_world: false,
+            in_world: !in_gui,
             invisible: mob.is_invisible(),
             hidden_parts: Default::default(),
             first_person: None,
@@ -710,9 +779,9 @@ impl Game<'_> {
                 .as_deref()
                 .or_else(|| self.remote_player_name(mob.id)),
             local_player: false,
-            in_gui: true,
+            in_gui,
         };
-        horizon_client::mobs::cem_anim::in_gui(|| {
+        preview_scope(in_gui, || {
             self.mod_layer_geometry(
                 mob,
                 None,
@@ -721,10 +790,46 @@ impl Game<'_> {
                 stock_context,
                 partial,
                 camera,
-                FULL_BRIGHT,
+                light,
                 out,
             );
         });
+    }
+}
+
+impl Game<'_> {
+    /// `AvatarRenderer`'s cape, ears, wings, shoulder parrot and stuck arrows of a player drawn
+    /// in the world by a mod.
+    fn lone_player_layers(
+        &self,
+        mob: &Mob,
+        camera: DVec3,
+        partial: f32,
+        light: u32,
+        out: &mut Vec<Vertex>,
+    ) {
+        let chest = mob.extra.slot_id(horizon_items::equipment::CHEST);
+        if !mob.is_invisible() {
+            if !horizon_client::mobs::render::hides_cape(mob, &Default::default()) {
+                self.player_cape_geometry(mob, chest, camera, partial, light, out);
+            }
+            if let Some(name) = self.remote_player_name(mob.id) {
+                self.player_ears_geometry(mob, name, camera, partial, light, out);
+            }
+        }
+        self.player_elytra_geometry(mob, chest, camera, partial, light, out);
+        self.shoulder_parrots_geometry(mob, camera, partial, light, out);
+        self.spin_attack_geometry(mob, camera, partial, light, out);
+        self.stuck_in_body_geometry(mob, mob.id as i32, camera, partial, light, out);
+    }
+}
+
+/// Runs `draw`, in a screen's scope of custom entity model animations when `in_gui`.
+fn preview_scope(in_gui: bool, draw: impl FnOnce()) {
+    if in_gui {
+        horizon_client::mobs::cem_anim::in_gui(draw);
+    } else {
+        draw();
     }
 }
 

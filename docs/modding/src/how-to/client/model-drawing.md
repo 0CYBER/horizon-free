@@ -310,6 +310,59 @@ if draw.block_entity(state, &entity) {
   drew (a vanilla block entity among them), and for a call from inside such a draw: a block
   entity that draws itself stops there.
 
+## A mob posed in the world
+
+A block entity, mob or player submit hook draws a living entity that is not in the level with
+`draw.draw_living(&entity, pose)`: the mob in a display cage, a statue, a figure on a stand. A world
+hook (`submit_custom_geometry`, `render_level_stage`) draws one with
+`draw.draw_living(&entity, &placement)`. `entity` is the `GuiEntity` a screen takes ([which
+entity](entities-in-screens.md#which-entity)): a new entity of a type with its data, or an entity
+of the client's level.
+
+```rust,ignore
+// in `block_entity_submit`: a zombie that turns in its cage
+let age = draw.game_time() as f32 % 24_000.0 + draw.partial();
+let pose = LivingPose::facing(age * 3.0)
+    .looking(age * 3.0 + 20.0, 10.0) // the head's own yaw and pitch
+    .walking(age * 0.4, 0.6) // how far the walk has come, and how wide the legs swing
+    .aged(age); // what idle movement follows
+draw.push();
+draw.translate([0.5, 0.1, 0.5]); // its feet
+draw.scale([0.4; 3]);
+if let Err(refused) = draw.draw_living(&GuiEntity::kind("minecraft:zombie"), Some(pose)) {
+    log::debug!("no mob drawn: {refused}");
+}
+draw.pop();
+
+// in `submit_custom_geometry`: a hologram of an entity of the level, as it moves
+let twin = WorldLiving::new([100.5, 70.0, -20.5]).scaled(2.0).lit(LightCoords::FULL_BRIGHT);
+draw.draw_living(&GuiEntity::existing(target), &twin)?;
+```
+
+- It is drawn as the world draws its type: a mod's renderer or the type's model, what it wears
+  and holds, then the layers mods added. It has no name tag, shadow, flames, outline or
+  cosmetics, and `render_living_pre`, `render_living_post`, `render_living_tint` and
+  `render_worn_equipment` are not asked about it.
+- `LivingPose` is the whole of its movement. Yaws are Minecraft's, `0` south. Without a pose an
+  entity of the level stands as it does this frame, and a new one stands still facing south.
+- Under a block entity's draw it takes the current pose stack, `set_light`, `set_shade` and
+  `unlit`. `set_glint` is for the draw's own models: give the mob enchanted armour instead. A draw
+  that called `keep` keeps the mob as it stood.
+- In the world it takes the level's light at the block of `origin` unless `lit` names another,
+  and a shader pack shades it as an entity of its type. One out of view costs no geometry. A view
+  draws up to `WORLD_LIVING_LIMIT`.
+- The game keeps the 64 entities it made last by type and data, so drawing the same ones every
+  frame makes each once. More than that with data of their own are made again each frame.
+
+A refused call draws nothing and says why:
+
+| `LivingDrawError` | When |
+|---|---|
+| `Entity(cause)` | the entity can't be made or found, by the [cause a screen names](entities-in-screens.md#refusals) |
+| `BadPose` | a number is not finite, an age is below `0`, or a scale is not above `0` |
+| `Nested` | the call is from inside such an entity, by its renderer or a layer |
+| `CapacityExceeded` | the view or the draw is full |
+
 ## Before and after a vanilla block entity draws
 
 A client mod can hide or replace a single chest and draw extra geometry on the others.

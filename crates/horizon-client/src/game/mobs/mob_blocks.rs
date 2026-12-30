@@ -268,7 +268,9 @@ impl Game<'_> {
     /// `Sheets.cutoutBlockItemSheet` or `translucentBlockItemSheet`, whose `ITEM_CUTOUT` and
     /// `ITEM_TRANSLUCENT` pipelines cull back faces. Without the cull both coplanar sides of
     /// a cross model (a flower, a mushroom) are drawn and flicker as the mob moves. `CULL_BACK`
-    /// would drop them too, but it turns off the normal lighting this model needs.
+    /// would drop them too, but it turns off the normal lighting this model needs. A mob posed in
+    /// the world afterwards keeps them all for the entity shader's own cull: which face the
+    /// eye isn't known yet.
     fn block_layer_vertices(
         &self,
         state: horizon_world::registry::BlockStateId,
@@ -279,7 +281,9 @@ impl Game<'_> {
     ) {
         let first = out.len();
         self.block_model_vertices(state, seed, t, light, true, out);
-        cull_back_quads(out, first);
+        if !render::is_away_from_camera() {
+            cull_back_quads(out, first);
+        }
     }
     /// The blocks one mob holds or carries.
     pub(super) fn mob_block_geometry(

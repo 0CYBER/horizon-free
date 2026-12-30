@@ -2281,6 +2281,31 @@ fn with_emission(light: u32, emission: u32) -> u32 {
     }
 }
 
+thread_local! {
+    /// Whether [`WorldSink`] leaves the level's shading to the shader ([`posed_later`]).
+    static POSED_LATER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread's vertices are turned by another pose afterwards ([`posed_later`]).
+pub fn is_posed_later() -> bool {
+    POSED_LATER.get()
+}
+
+/// Runs `draw`, whose vertices are turned by another pose afterwards: a [`WorldSink`]'s quad keeps
+/// its own colour and a normal the entity shader lights it by, not a shade baked for the way it
+/// faces now.
+pub fn posed_later<R>(draw: impl FnOnce() -> R) -> R {
+    /// Puts the previous value back, even if `draw` panics.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            POSED_LATER.set(self.0);
+        }
+    }
+    let _restore = Restore(POSED_LATER.replace(true));
+    draw()
+}
+
 impl ItemSink for WorldSink<'_> {
     fn quad(&mut self, q: ItemQuad) {
         let color = cutout_vertex_color(shaded(q.color, q.normal, self.lights), q.translucent);
@@ -2332,6 +2357,14 @@ impl ItemSink for WorldSink<'_> {
             normal = [n[0], n[1], n[2], w];
             layer = overlay;
             tag = Some([u0, -v0]);
+        } else if self.lights.is_some() && is_posed_later() {
+            color = cutout_vertex_color(shaded(q.color, q.normal, None), q.translucent);
+            let w = if q.cull_back {
+                crate::mesher::SHADED_CULL_W
+            } else {
+                127
+            };
+            normal = [n[0], n[1], n[2], w];
         } else if self.core.item && plain && oit == 0 && q.entity_sprite.is_none() {
             normal[..3].copy_from_slice(&n);
             let shade = self.lights.map_or(1.0, |l| diffuse(q.normal, l));

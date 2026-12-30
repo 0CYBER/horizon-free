@@ -566,6 +566,14 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
     fn partial(&self) -> f32 {
         self.game.native_draw_partial(&*self.surface)
     }
+    fn draw_living(
+        &mut self,
+        entity: &mod_api::GuiEntity,
+        pose: Option<mod_api::LivingPose>,
+    ) -> Result<(), mod_api::LivingDrawError> {
+        self.game
+            .native_draw_living(&mut *self.surface, entity, pose)
+    }
     fn entity_transform(&self) -> Option<mod_api::EntityTransform> {
         self.game.native_draw_entity_transform(&*self.surface)
     }
@@ -857,6 +865,14 @@ impl WorldDrawContext for GameWorldDrawContext<'_, '_> {
     ) -> Result<(), InstanceError> {
         self.game
             .native_world_draw_model_instances(&mut *self.surface, model, instances)
+    }
+    fn draw_living(
+        &mut self,
+        entity: &mod_api::GuiEntity,
+        placement: &mod_api::WorldLiving,
+    ) -> Result<(), mod_api::LivingDrawError> {
+        self.game
+            .native_world_draw_living(&mut *self.surface, entity, placement)
     }
     fn set_pack_uniform(&mut self, name: &str, value: PackUniformValue) -> bool {
         self.game

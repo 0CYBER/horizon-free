@@ -54,6 +54,12 @@ pub struct WorldGeometry {
     /// The bytes this view wrote into each pipeline's buffer, by slot and place.
     buffer_written: std::collections::HashMap<(u32, u32), u32>,
     copies: Vec<ModelCopy>,
+    /// The partial tick of this view.
+    partial: f32,
+    /// Entities mods drew (`WorldDrawContext::draw_living`), relative to the camera, and the type and
+    /// first vertex of each.
+    living: Vec<Vertex>,
+    living_runs: Vec<(usize, std::sync::Arc<crate::mobs::MobType>)>,
     groups: std::collections::HashSet<mod_api::InstanceGroupRef>,
     accepted_models: u32,
     model_cut: u32,
@@ -79,6 +85,9 @@ impl Default for WorldGeometry {
             buffer_written: std::collections::HashMap::new(),
             copies: Vec::with_capacity(INSTANCE_CAPACITY as usize),
             groups: std::collections::HashSet::with_capacity(INSTANCE_CAPACITY as usize),
+            partial: 0.0,
+            living: Vec::new(),
+            living_runs: Vec::new(),
             accepted_models: 0,
             model_cut: 0,
             stage: 0,
@@ -101,6 +110,8 @@ impl WorldGeometry {
         self.buffer_bytes.clear();
         self.buffer_written.clear();
         self.clear_copies();
+        self.partial = 0.0;
+        self.clear_living();
         self.model_cut = 0;
         self.groups.clear();
         self.stage = 0;
@@ -125,6 +136,43 @@ impl WorldGeometry {
     }
     pub fn time(&self) -> f32 {
         self.time
+    }
+    /// The partial tick entities of the level are drawn at.
+    pub fn set_partial(&mut self, partial: f32) {
+        self.partial = partial;
+    }
+    pub fn partial(&self) -> f32 {
+        self.partial
+    }
+    /// Whether the view takes one more entity.
+    pub fn living_room(&self) -> bool {
+        self.living_runs.len() < mod_api::WORLD_LIVING_LIMIT as usize
+    }
+    /// The entities drawn so far, to add one to. [`Self::put_living`] brings them back.
+    pub fn take_living(&mut self) -> Vec<Vertex> {
+        std::mem::take(&mut self.living)
+    }
+    /// `vertices` from [`Self::take_living`], with the first vertex and the type of the entity
+    /// added to them, if one was.
+    pub fn put_living(
+        &mut self,
+        vertices: Vec<Vertex>,
+        added: Option<(usize, std::sync::Arc<crate::mobs::MobType>)>,
+    ) {
+        self.living = vertices;
+        self.living_runs.extend(added);
+    }
+    /// Each entity's vertices and type, in the order drawn.
+    pub fn living(&self) -> impl Iterator<Item = (&[Vertex], &crate::mobs::MobType)> {
+        let ends = self.living_runs.iter().skip(1).map(|(start, _)| *start);
+        self.living_runs
+            .iter()
+            .zip(ends.chain(std::iter::once(self.living.len())))
+            .map(|((start, kind), end)| (&self.living[*start..end], &**kind))
+    }
+    pub fn clear_living(&mut self) {
+        self.living.clear();
+        self.living_runs.clear();
     }
     /// Entity-stream cut used by directly staged instances in this view.
     pub fn set_model_cut(&mut self, cut: u32) {

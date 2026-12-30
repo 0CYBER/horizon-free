@@ -1,0 +1,6 @@
+# A mob a mod poses in the world (draw.living) in a client game with resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_living_draw_tests::a_mob_that_cannot_be_drawn_leaves_the_draw_as_it_was lib daily resources
+horizon-client game::native_living_draw_tests::a_mod_poses_a_mob_in_a_block_entitys_draw_and_in_the_world lib daily resources
+horizon-client game::native_living_draw_tests::a_posed_mobs_blocks_keep_every_face lib daily resources
+horizon-client game::native_living_renderers_tests::a_layer_on_a_posed_mob_is_lit_where_it_faces_and_draws_no_other lib daily resources

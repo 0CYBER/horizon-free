@@ -5,6 +5,8 @@ page in a recipe viewer, an entity icon, the mob of a data model. This is vanill
 `InventoryScreen.renderEntityInInventoryFollowsMouse` and `renderEntityInInventory`. Draw it with
 `DrawContext::entity` from a drawing hook (`screen_draw`, `gui_render_post`). Native and wasm mods draw the same way.
 
+To draw one in the world, posed by the mod, see [a mob posed in the world](model-drawing.md#a-mob-posed-in-the-world).
+
 ```rust,ignore
 use mod_api::*;
 

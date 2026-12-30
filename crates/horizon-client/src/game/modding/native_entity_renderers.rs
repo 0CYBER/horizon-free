@@ -436,6 +436,7 @@ impl Game<'_> {
             std::mem::take(out),
         )
         .animated(self.animation_time())
+        .lit_after(horizon_client::item_render::is_posed_later())
         .with_entity_transform(transform)
         .with_model_frame(model_frame);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
