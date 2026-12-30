@@ -323,6 +323,25 @@ fn group_export(name: &str, krate: &str) -> bool {
                 .is_some_and(|receiver| receiver.contains(&format!("{krate}::"))))
 }
 
+/// A response file exporting the symbols of `module` that its group may link against. Every
+/// other symbol stays private to the member, where the linker drops what nothing reaches:
+/// exporting all of them kept the whole mod API compiled into every mod.
+fn group_export_args(module: &[u8], krate: &str) -> Result<String, String> {
+    let mut args = String::new();
+    for payload in wasmparser::Parser::new(0).parse_all(module) {
+        if let wasmparser::Payload::ExportSection(reader) = payload.map_err(|e| e.to_string())? {
+            for export in reader {
+                let name = export.map_err(|e| e.to_string())?.name;
+                if group_export(name, krate) && member_export(name) {
+                    let quoted = name.replace('\\', "\\\\").replace('"', "\\\"");
+                    args.push_str(&format!("\"--export={quoted}\"\n"));
+                }
+            }
+        }
+    }
+    Ok(args)
+}
+
 /// One argument of the response file rustc hands the linker, one per line. On Windows rustc
 /// quotes each line the Windows way (`"D:\dir\a b.rlib"`, a quote inside as `\"`, backslashes
 /// doubled only in front of a quote); elsewhere
@@ -436,26 +455,55 @@ pub fn link(role: &str, args: Vec<String>) -> Result<(), String> {
         ]
         .map(str::to_owned),
     );
-    if role == "std" || std::env::var_os("HORIZON_GROUP_PACKAGE").is_some() {
+    // A group member's symbols that others may link against are only known once it is linked,
+    // so it is linked a second time below, exporting just those.
+    let narrow = role != "std" && std::env::var_os("HORIZON_GROUP_PACKAGE").is_some();
+    if role == "std" {
         out.push("--export-all".to_owned());
     }
     if role != "std" {
         // A member's own code takes its functions' addresses as table offsets, not through
-        // `GOT.func`; with `--export-all` those functions are exported, and without local
-        // binding the linker resolves such an address to slot 0, another function.
+        // `GOT.func`; those of them that are exported would, without local binding, resolve to
+        // slot 0, another function.
         out.push("-Bsymbolic".to_owned());
         for name in GUEST_EXPORTS {
             out.push(format!("--export={name}"));
         }
     }
-    let status = Command::new(&lld)
-        .args(&out)
-        .status()
-        .map_err(|e| format!("{lld}: {e}"))?;
-    if !status.success() {
-        return Err(format!("rust-lld failed ({status})"));
-    }
+    let run = |args: &[String]| {
+        let status = Command::new(&lld)
+            .args(args)
+            .status()
+            .map_err(|e| format!("{lld}: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("rust-lld failed ({status})"))
+        }
+    };
     let output = output.ok_or("rustc gave no -o")?;
+    let krate = if role == "member" {
+        std::env::var("CARGO_CRATE_NAME").map_err(|_| "Cargo did not identify the member crate")?
+    } else {
+        String::new()
+    };
+    let mut list = None;
+    if narrow {
+        let mut all = out.clone();
+        all.push("--export-all".to_owned());
+        run(&all)?;
+        // Thousands of names can pass Windows's command line limit, so they go in a file.
+        let path = format!("{output}.exports");
+        let linked = std::fs::read(&output).map_err(|e| e.to_string())?;
+        std::fs::write(&path, group_export_args(&linked, &krate)?)
+            .map_err(|e| format!("{path}: {e}"))?;
+        out.push(format!("@{path}"));
+        list = Some(path);
+    }
+    run(&out)?;
+    if let Some(list) = list {
+        let _ = std::fs::remove_file(list);
+    }
     let bytes = std::fs::read(&output).map_err(|e| e.to_string())?;
     // Core starts execute during instantiation, before the group can fill self GOT entries.
     // Preserve the real start as an explicit initialization phase instead.
@@ -467,11 +515,6 @@ pub fn link(role: &str, args: Vec<String>) -> Result<(), String> {
         });
     let mut module = wasm_encoder::Module::new();
     let mut private_exports = Vec::new();
-    let krate = if role == "member" {
-        std::env::var("CARGO_CRATE_NAME").map_err(|_| "Cargo did not identify the member crate")?
-    } else {
-        String::new()
-    };
     for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
         let payload = payload.map_err(|e| e.to_string())?;
         if let wasmparser::Payload::CustomSection(c) = &payload
@@ -592,7 +635,25 @@ mod response_file_tests {
 
 #[cfg(test)]
 mod export_tests {
-    use super::{group_export, member_export};
+    use super::{group_export, group_export_args, member_export};
+    #[test]
+    fn a_second_link_keeps_only_what_the_group_may_link_against() {
+        let own = "_RNvCs5Y1sYENNevt_10shared_lib12shared_value";
+        let dependency = "_RNvCs4a6CCouiI8w_9mod_vocab12call_layouts";
+        let mut exports = wasm_encoder::ExportSection::new();
+        for (index, name) in [own, dependency, "horizon_hook", "ask_can_equip"]
+            .iter()
+            .enumerate()
+        {
+            exports.export(name, wasm_encoder::ExportKind::Func, index as u32);
+        }
+        let mut module = wasm_encoder::Module::new();
+        module.section(&exports);
+        assert_eq!(
+            group_export_args(&module.finish(), "shared_lib").unwrap(),
+            format!("\"--export={own}\"\n\"--export=horizon_hook\"\n")
+        );
+    }
     #[test]
     fn compiler_allocator_shims_are_private_but_library_symbols_are_public() {
         assert!(!member_export(
