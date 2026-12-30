@@ -49,6 +49,7 @@ impl Launcher {
                 ),
             );
         }
+        let rows = crate::a11y::list("language-list", rows, tr("Language"));
         // A solid backing under the glass: the plate's backdrop doesn't paint under a popover
         // whose rows scroll (seen on the desktop run), and the rows must stay legible.
         let backing = if ui::light() {

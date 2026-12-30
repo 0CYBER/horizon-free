@@ -188,6 +188,7 @@ impl Launcher {
             .child(body)
             .child(ping)
             .child(foot);
+        let card = crate::a11y::dialog("welcome-card", card, tr("Make Horizon yours"));
         div()
             .id("welcome")
             .absolute()

@@ -104,7 +104,18 @@ impl Launcher {
                     .children(self.world_packs_panel(w, cx))
             },
         );
-        Some(body.child(rows))
+        Some(
+            body.child(crate::a11y::list(
+                "worlds-list",
+                div()
+                    .id("worlds-list")
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .child(rows),
+                tr("Worlds"),
+            )),
+        )
     }
 
     fn glass_world_row(&mut self, w: &World, pictures: bool, cx: &mut Context<Self>) -> Div {
@@ -354,10 +365,11 @@ impl Launcher {
             );
         }
         let pictures = list.iter().any(|(_, icon)| icon.is_some());
+        let mut rows = div().id("servers-list").flex().flex_col().w_full();
         for (i, (server, icon)) in list.into_iter().enumerate() {
-            body = body.child(self.glass_server_row(i, server, icon, pictures, cx));
+            rows = rows.child(self.glass_server_row(i, server, icon, pictures, cx));
         }
-        Some(body)
+        Some(body.child(crate::a11y::list("servers-list", rows, tr("Servers"))))
     }
 
     fn glass_server_row(

@@ -71,6 +71,7 @@ impl Launcher {
             .max_h(px(840.))
             .child(aside)
             .child(main);
+        let card = crate::a11y::dialog("create-card", card, tr("Create a server"));
         Some(
             div()
                 .id("create-dialog")

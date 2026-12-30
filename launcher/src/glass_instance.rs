@@ -248,6 +248,15 @@ impl Launcher {
             .max_h(px(820.))
             .child(aside)
             .child(main);
+        let card = crate::a11y::dialog(
+            "instance-card",
+            card,
+            if editing.is_some() {
+                tr("Edit instance")
+            } else {
+                tr("New instance")
+            },
+        );
         Some(
             div()
                 .id("instance-dialog")

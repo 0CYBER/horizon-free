@@ -472,6 +472,7 @@ impl Launcher {
                     .child(body),
             )
             .child(div().absolute().top(px(14.)).right(px(14.)).child(close));
+        let card = crate::a11y::dialog("settings-card", card, tr("Settings"));
         div()
             .id("settings-dialog")
             .absolute()

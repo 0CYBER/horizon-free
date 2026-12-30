@@ -254,7 +254,11 @@ impl Launcher {
                 .into_any_element()
             },
         );
-        body.child(list)
+        body.child(crate::a11y::list(
+            "mods-list",
+            div().id("mods-list").flex().flex_col().w_full().child(list),
+            tr("Installed mods"),
+        ))
     }
 
     fn glass_mod_row(

@@ -354,41 +354,44 @@ impl Launcher {
             .max_h(px(h * 0.5))
             .overflow_y_scroll();
         for (i, (c, run)) in list.into_iter().zip(runs).enumerate() {
-            rows = rows.child(
-                div()
-                    .id(("palette-row", i))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .h(px(44.))
-                    .px(px(12.))
-                    .rounded(px(12.))
-                    .when(i == index, |d| d.bg(white(0.1)))
-                    .cursor_pointer()
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if let (true, Some(p)) = (*hovered, this.palette.as_mut()) {
-                            if p.index != i {
-                                p.index = i;
-                                cx.notify();
-                            }
+            let name = c.label.clone();
+            let row = div()
+                .id(("palette-row", i))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .h(px(44.))
+                .px(px(12.))
+                .rounded(px(12.))
+                .when(i == index, |d| d.bg(white(0.1)))
+                .cursor_pointer()
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if let (true, Some(p)) = (*hovered, this.palette.as_mut()) {
+                        if p.index != i {
+                            p.index = i;
+                            cx.notify();
                         }
-                    }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.palette_run(run.clone(), window, cx);
-                        cx.notify();
-                    }))
-                    .child(
-                        ui::text(14., FontWeight::NORMAL, ink::FULL)
-                            .min_w_0()
-                            .truncate()
-                            .child(c.label),
-                    )
-                    .child(
-                        ui::text(13., FontWeight::NORMAL, 0.5)
-                            .flex_none()
-                            .child(c.hint),
-                    ),
+                    }
+                }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.palette_run(run.clone(), window, cx);
+                    cx.notify();
+                }))
+                .child(
+                    ui::text(14., FontWeight::NORMAL, ink::FULL)
+                        .min_w_0()
+                        .truncate()
+                        .child(c.label),
+                )
+                .child(
+                    ui::text(13., FontWeight::NORMAL, 0.5)
+                        .flex_none()
+                        .child(c.hint),
+                );
+            rows = rows.child(
+                crate::a11y::control(format!("palette-row-{i}"), row, gpui::Role::ListItem, name)
+                    .aria_selected(i == index),
             );
         }
         if empty {
@@ -400,6 +403,7 @@ impl Launcher {
             );
         }
 
+        let rows = crate::a11y::list("palette-list", rows, tr("Search commands"));
         // The card is glass over the dimmed launcher (`hzl-glass` over the scrim): its piece of
         // the scene under the same dimming, and the plates' 6 % white.
         let card = ui::dialog_plate(20.)
@@ -416,6 +420,7 @@ impl Launcher {
                     .child(crate::pad_nav::viewport_scope(rows)),
             )
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let card = crate::a11y::dialog("palette", card, tr("Search commands"));
         Some(
             div()
                 .id("palette-scrim")

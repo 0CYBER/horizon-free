@@ -102,15 +102,14 @@ impl Launcher {
                 "The game is running: change packs in its own menus, or here once it is closed.",
             )));
         }
+        let mut rows = div().id("packs-list").flex().flex_col().w_full();
         for (pack, icon) in resource {
-            let row = self.glass_pack_row(pack, icon.map(gpui::ImageSource::from), cx);
-            body = body.child(row);
+            rows = rows.child(self.glass_pack_row(pack, icon.map(gpui::ImageSource::from), cx));
         }
         for pack in shader {
-            let row = self.glass_pack_row(pack, None, cx);
-            body = body.child(row);
+            rows = rows.child(self.glass_pack_row(pack, None, cx));
         }
-        Some(body)
+        Some(body.child(crate::a11y::list("packs-list", rows, tr("Packs"))))
     }
 
     fn glass_pack_row(

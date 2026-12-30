@@ -329,6 +329,11 @@ impl Launcher {
                     .child(note)
             }))
             .child(answers);
+        let card = crate::a11y::dialog(
+            "consent-card",
+            card.id("consent-card"),
+            tr("Data collection"),
+        );
         div()
             .id("consent")
             .absolute()

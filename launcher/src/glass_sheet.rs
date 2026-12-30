@@ -554,7 +554,8 @@ impl Launcher {
                     // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
                     .child(self.sheet_scroll.wrap(pane, &self.theme).flex_1().min_w_0()),
             )
-            .child(foot)
+            .child(foot);
+        let sheet = crate::a11y::dialog("instance-sheet", sheet, tr("Edit instance"))
             .with_animation(
                 ElementId::named_usize("sheet-in", 0),
                 motion::eased(motion::POP),
@@ -626,7 +627,8 @@ impl Launcher {
             .justify_center()
             .bg(ui::scrim().opacity(0.4))
             .occlude()
-            .child(
+            .child(crate::a11y::dialog(
+                "discard-prompt",
                 ui::dialog_plate(radius::MODAL)
                     .id("discard-prompt")
                     .occlude()
@@ -672,7 +674,8 @@ impl Launcher {
                                     })),
                             ),
                     ),
-            )
+                tr("Discard your changes?"),
+            ))
     }
 
     /// General's rows: a copy, a desktop shortcut and the folder.

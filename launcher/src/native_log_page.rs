@@ -672,6 +672,7 @@ impl Launcher {
                     .map(|step| ui::tabular(quiet_note(step.clone(), &t)).relative()),
             )
             .child(body.flex_1().min_h_0().min_w_0().relative());
+        let card = crate::a11y::dialog("native-log-card", card, tr("Build log"));
         Some(
             div()
                 .id("native-log")

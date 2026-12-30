@@ -3506,7 +3506,8 @@ impl Launcher {
             .bg(t.page)
             .child(self.servers.create_scroll.wrap(body, &t))
             .child(foot);
-        Some(
+        Some(crate::a11y::dialog(
+            "create-dialog",
             div()
                 .id("create-dialog")
                 .absolute()
@@ -3522,7 +3523,8 @@ impl Launcher {
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .occlude()
                 .child(card),
-        )
+            tr("Create a server"),
+        ))
     }
 }
 

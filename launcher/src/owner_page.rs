@@ -203,6 +203,11 @@ impl Launcher {
         .child(body)
         .child(answers)
         .children(waiting);
+        let card = crate::a11y::dialog(
+            "owner-gate-card",
+            card.id("owner-gate-card"),
+            tr("Sign in to play"),
+        );
         // The sky stays behind, dimmed: the sheet is over the launcher, not instead of it.
         div()
             .id("owner-gate")
@@ -402,6 +407,7 @@ impl Launcher {
                     .child(tr("Waiting for Microsoft… the window goes on by itself.")),
             );
         }
+        let card = crate::a11y::dialog("owner-card", card, tr("Sign in to play"));
         div()
             .id("owner-gate")
             .absolute()
