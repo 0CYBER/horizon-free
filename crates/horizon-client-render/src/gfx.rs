@@ -465,7 +465,7 @@ fn translucent_batchable(info: &wgpu::AdapterInfo, multi_draw: bool, gl_multi_dr
 
 /// The parts of a mesh's solid quads that its draws hold, each with its group: group 0's draws
 /// come first (`[..opaque_end]`), then group 1's (`[cutout_start..]`). Without `split`, one
-/// group of every quad. Metal's two solid passes (`tiled_solid_gpu`) put a fading mesh's quads
+/// group of every quad. The two solid passes (`splits_solid`) put a fading mesh's quads
 /// all in the cutout pass, whose shader fades them. A shader pack drawing solid and cutout
 /// terrain with programs of their own (`pack`, `PackPost::split_terrain`) picks a quad's part by
 /// its layer alone, fading or not, but a distant tile's lava by its sprite, which the mesh's
@@ -497,13 +497,23 @@ fn metal_solid_bounds(
     }
 }
 
-/// Whether the adapter is one of Apple's tiled GPUs: the only ones where a
-/// discard costs hidden-surface removal enough to split solid terrain into
-/// opaque and cutout passes. Metal is just the API on a Mac — Intel and AMD
+/// Whether the adapter is one of Apple's tiled GPUs, where a discard costs
+/// hidden-surface removal. Metal is just the API on a Mac — Intel and AMD
 /// Macs use it too, with no tiled-memory discard penalty. Metal reports no PCI
 /// vendor, so the name is what tells Apple's GPUs apart.
 fn tiled_solid_gpu(info: &wgpu::AdapterInfo) -> bool {
     info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
+}
+
+/// Whether solid terrain draws in two passes, opaque quads through a shader that never
+/// discards and then the cutout ones: on Apple's tiled GPUs, and on Intel's integrated GPUs
+/// under Vulkan. There the pixels, not the second pass's draws, are the dear part: on a UHD
+/// Graphics 620 a fixed scene took 15 to 25% less GPU time.
+fn splits_solid(info: &wgpu::AdapterInfo) -> bool {
+    let intel_integrated = info.backend == wgpu::Backend::Vulkan
+        && info.vendor == 0x8086
+        && info.device_type == wgpu::DeviceType::IntegratedGpu;
+    tiled_solid_gpu(info) || intel_integrated
 }
 
 /// The vertices flat draws bind for a call's page key: a page of the section arena, or of
@@ -5583,10 +5593,9 @@ impl Renderer {
         let static_entity_indices = Self::quad_indices(&device, static_entity_index_quads)
             .ok_or("the graphics device did not take the block entities' index buffer")?;
         let indirect_execution = downlevel.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION);
-        // Apple's tiled GPUs draw solid terrain in two passes (`split_solid`):
-        // meshes put all their opaque quads first, so each pass draws its part
-        // in a run or two. Other Metal devices (Intel, AMD) draw one pass.
-        crate::mesher::group_parts(tiled_solid_gpu(&info));
+        // Where solid terrain draws in two passes (`splits_solid`), meshes put all
+        // their opaque quads first, so each pass draws its part in a run or two.
+        crate::mesher::group_parts(splits_solid(&info));
         // Section draws can read the same page even without flat-list compute support.
         let mut arena = arena::Arena::new(
             &device,
@@ -9745,7 +9754,11 @@ impl Renderer {
             && self.external.is_none()
             && !pack_post
             && shadow_view.is_none();
-        let quads_able = (!want_flat || flat_quads)
+        // GPU culling's frames draw their solid quads in one pass.
+        let split_solid = splits_solid(&self.info) && !msaa_on && !gpu_frame;
+        // Quads are culled one by one in one pass only.
+        let quads_able = !split_solid
+            && (!want_flat || flat_quads)
             && self.visbuf.is_none()
             && mirror_plane.is_none()
             && (self.external.as_deref())
@@ -9802,13 +9815,12 @@ impl Renderer {
         self.phase2_pages.clear();
         self.solid_runs.clear();
         self.phase2_runs.clear();
-        // On Apple's tiled GPUs, phase 1 goes the opaque quads of every list,
+        // With `split_solid`, phase 1 goes the opaque quads of every list,
         // then the cutout ones (`Part`), each solid pass drawing its own:
         // `[..opaque_draws]`, then the rest; phase 2 likewise. A fading list's
         // quads all draw in the cutout pass. A split shader pack's two programs get the
         // same two groups on any GPU, each quad by its part alone, fading or not, and a
         // distant tile's quads in both (`solid_parts`).
-        let split_solid = tiled_solid_gpu(&self.info) && !msaa_on;
         let parts_split = split_solid || pack_split;
         // The pack's two lists end at phase 1 (`TerrainList::SolidOpaque`): its terrain is
         // never occlusion culled.
@@ -9818,10 +9830,6 @@ impl Renderer {
         );
         let parts = |fading: bool| solid_parts(parts_split, pack_split, fading, false);
         let (mut opaque_draws, mut phase2_opaque) = (0, 0);
-        debug_assert!(
-            !(split_solid && gpu_frame),
-            "GPU culling is never offered on Metal"
-        );
         // In a GPU frame the GPU draws the solid quads of the whole sections within the
         // render distance that have records (`SectionGpu::gpu_draws_solid`), and the walk
         // listed those among them with translucent quads. Here stay those fading in or out
@@ -11992,10 +12000,10 @@ impl Renderer {
             let multisampled = m.msaa.filter(|_| msaa.is_some());
             multisampled.map_or(m.solid, |(solid, _)| solid)
         });
-        // Two solid passes only where a discard costs the GPU its hidden surface
-        // removal: Apple's tiled GPUs, behind Metal. Elsewhere the second pass
-        // would double the solid draw calls and vertex work for nothing.
-        let split_solid = tiled_solid_gpu(&self.info) && !msaa_on;
+        // Two solid passes only where the shader without a discard saves more than the
+        // second pass's draw calls and vertex work cost (`splits_solid`), as the lists
+        // were laid out.
+        let split_solid = splits_solid(&self.info) && !msaa_on && !self.gpu_frame;
         let translucent_pipeline = material.map_or(&self.translucent, |m| m.translucent);
         let pack_flat = material.and_then(|m| m.flat);
         let pack_flat_msaa = material
