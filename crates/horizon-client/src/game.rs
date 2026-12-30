@@ -1329,6 +1329,9 @@ struct Game<'a> {
     /// The last update that unloaded columns while `release_when_settled` is set: the release
     /// waits for a quiet spell after it (`update_world`, #19332).
     release_last_unload: Option<Instant>,
+    /// Last time the first single-player view was waiting for columns, until its workers
+    /// give back their free pages. Armed once per join, even when the view never shrinks.
+    release_after_join: Option<Instant>,
     /// When [`Game::trim_room`] last ran.
     trimmed_at: Instant,
     /// The far terrain distance `apply_settings` last applied: a smaller one
@@ -7130,6 +7133,7 @@ impl Game<'_> {
     pub(super) fn give_back_memory_after_world_close(&mut self) {
         self.release_when_settled = false;
         self.release_last_unload = None;
+        self.release_after_join = None;
         self.applied_far_distance = 0;
         // Dropped before forgetting the cache, or the bundle outlives the world.
         self.end.set_locator(None);
@@ -12742,6 +12746,7 @@ impl<'a> Game<'a> {
             view_arriving: false,
             release_when_settled: false,
             release_last_unload: None,
+            release_after_join: None,
             trimmed_at: Instant::now(),
             applied_far_distance: 0,
             options,

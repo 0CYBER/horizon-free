@@ -12,7 +12,7 @@
 //! say which work each phase finds to do.
 use super::*;
 
-/// How long the unloads after a render distance shrink must stay over before the memory is released.
+/// How long to wait after the first view's columns arrive or a smaller view's columns leave.
 const RELEASE_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
 /// How often [`Game::trim_room`] looks for room a peak left behind.
 const TRIM_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
@@ -22,6 +22,28 @@ const TRIM_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 /// nothing is released however settled the smaller view looks.
 fn release_settled(pending: bool, last_unload: Option<Instant>, now: Instant) -> bool {
     pending && last_unload.is_some_and(|last| now.saturating_duration_since(last) >= RELEASE_QUIET)
+}
+
+/// Wait for the initial columns, then collect on an idle frame. Ordinary packet traffic
+/// and remeshing can delay that frame but must not keep restarting the quiet period.
+fn release_joined_view(
+    pending: &mut Option<Instant>,
+    waiting_for_columns: bool,
+    idle: bool,
+    now: Instant,
+) -> bool {
+    let Some(last) = pending else {
+        return false;
+    };
+    if waiting_for_columns {
+        *last = now;
+        return false;
+    }
+    if !idle || now.saturating_duration_since(*last) < RELEASE_QUIET {
+        return false;
+    }
+    *pending = None;
+    true
 }
 
 /// Whether a settled release of level `here` may drop the structure starts it keeps: not while a
@@ -1032,24 +1054,35 @@ impl Game<'_> {
             renderer.set_terrain_loading(
                 arriving || (meshing && self.view_arrival.recent(now)) || sampling,
             );
-            // The smaller view a render distance drop asked for has settled:
-            // give the peak's memory back once more, now the freed sections
-            // and meshes have left every thread's heap (#19332).
+            // A distance drop already requested a release and will do so again
+            // when the smaller view settles (#19332). It covers the join too.
+            if self.release_when_settled {
+                self.release_after_join = None;
+            }
             // Far-tile removals wait in `Lod::removed_pending` for replacement
             // meshes, then upload and fade out in `Renderer` (`lod_batch_pending`),
             // so none of those states are settled yet.
-            if release_due
+            let idle = (release_due || self.release_after_join.is_some())
                 && !arriving
                 && !meshing
                 && !sampling
                 && !lod_removals_pending
-                && !renderer.lod_batch_pending()
-            {
+                && !renderer.lod_batch_pending();
+            if release_due && idle {
                 self.release_when_settled = false;
                 self.release_last_unload = None;
                 renderer.release_settled_memory();
                 self.pending_uploads.shrink_to_fit();
                 settled = true;
+            } else if release_joined_view(
+                &mut self.release_after_join,
+                radius < 0 || view_arriving,
+                idle,
+                now,
+            ) {
+                // Workers idle with pages freed by other threads after the initial load.
+                // Collect those pages, keeping the tables and renderer sized for this view.
+                horizon_threads::release_everywhere();
             }
             if let (Some(lod), Some(player)) = (&mut self.lod, &self.player) {
                 let lod_distance = far_distance.min(horizon_client::lod::MAX_CHUNKS);
@@ -1245,8 +1278,30 @@ pub(in crate::game) fn view_center(own: (i32, i32), cache: (i32, i32)) -> (i32, 
 
 #[cfg(test)]
 mod release_settled_tests {
-    use super::{record_release_unload, release_drops_starts, release_settled};
+    use super::{
+        record_release_unload, release_drops_starts, release_joined_view, release_settled,
+    };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn first_view_releases_once_even_with_intermittent_updates() {
+        let start = Instant::now();
+        let mut pending = Some(start);
+        let mut update = |waiting, idle, secs| {
+            release_joined_view(
+                &mut pending,
+                waiting,
+                idle,
+                start + Duration::from_secs(secs),
+            )
+        };
+        assert!(!update(true, false, 3));
+        assert!(!update(false, true, 5));
+        assert!(!update(false, false, 6));
+        assert!(update(false, true, 7));
+        assert!(!update(true, false, 8));
+        assert!(!update(false, true, 20));
+    }
 
     /// A render distance shrink is released only after its unloads: a smaller view already
     /// resident, with nothing unloaded yet, is not settled; an unload arms it, and the release

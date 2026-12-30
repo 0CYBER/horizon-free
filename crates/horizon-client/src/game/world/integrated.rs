@@ -1039,6 +1039,7 @@ impl Game<'_> {
             last_attempt: None,
         });
         self.integrated = Some(handle);
+        self.release_after_join = Some(Instant::now());
         Ok(())
     }
 
