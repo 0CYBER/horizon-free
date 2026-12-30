@@ -40,6 +40,24 @@ pub trait ClientOptionsClientHost {
     /// [`Self::gui_options`], whose wire layout never changes for a new option.
     #[access(ClientSetup)]
     fn damage_tilt_strength(&self) -> f64;
+    /// The Clouds option (`Options.cloudStatus`): 0 off, 1 fast, 2 fancy.
+    /// API @API:cloud_options@.
+    #[access(ClientSetup)]
+    fn cloud_status(&self) -> i32;
+    /// Sets the Clouds option as the Options screen would, numbered as
+    /// [`Self::cloud_status`] reads it, and saves it. `false`, changing nothing, for any
+    /// other number. API @API:cloud_options@.
+    #[access(ClientSetup)]
+    fn set_cloud_status(&mut self, status: i32) -> bool;
+    /// The Texture Filtering option (`Options.textureFiltering`): 0 none, 1 RGSS,
+    /// 2 anisotropic. API @API:cloud_options@.
+    #[access(ClientSetup)]
+    fn texture_filtering(&self) -> i32;
+    /// Sets the Texture Filtering option as the Options screen would, numbered as
+    /// [`Self::texture_filtering`] reads it, and saves it. `false`, changing nothing, for
+    /// any other number. API @API:cloud_options@.
+    #[access(ClientSetup)]
+    fn set_texture_filtering(&mut self, filtering: i32) -> bool;
     /// `Options.darkMojangStudiosBackground`: the dark loading screen theme
     /// (when false, the stock branded overlay and loading screens stay bright).
     /// Read it from `level_loading_style` to match the option at render time.
