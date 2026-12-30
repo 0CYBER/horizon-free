@@ -212,6 +212,30 @@ fn net_gives_rates_per_player_over_the_time_each_was_on() {
 }
 
 #[test]
+fn net_keeps_bytes_without_inventing_a_rate_for_a_join_at_stop() {
+    let dir = TempDir::new("net-at-stop");
+    let fields = [
+        start(SERVER, Kind::Dedicated),
+        Field::Net(NetTraffic {
+            side: SERVER,
+            block_s: 5.0,
+            players: vec![PlayerTraffic {
+                index: 1,
+                joined_t: 6.0,
+                bytes_out: vec![0, 1024],
+                bytes_in: vec![0, 2048],
+                ..PlayerTraffic::default()
+            }],
+        }),
+        stop(SERVER, 6.0),
+    ];
+    let reply = query(&["net", &save(&dir, "join.hzperf", &fields)]);
+    let player = net_player(&reply, "n:p1");
+    assert_eq!((player.out_bytes, player.in_bytes), (1024, 2048));
+    assert_eq!((player.out_kib_s, player.in_kib_s), (0.0, 0.0));
+}
+
+#[test]
 fn meta_lists_each_side_with_its_start_stop_and_section_counts() {
     let dir = TempDir::new("meta");
     let reply = query(&["meta", &hand_file(&dir)]);

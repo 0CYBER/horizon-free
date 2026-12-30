@@ -22,12 +22,20 @@ pub(crate) struct PlayerRate {
 }
 
 impl PlayerRate {
+    fn average_kib_s(&self, bytes: u64) -> f64 {
+        // A whole block can contain bytes even when the player joined at the window's end.
+        if self.seconds == 0.0 {
+            return 0.0;
+        }
+        bytes as f64 / KIB / self.seconds.max(1e-9)
+    }
+
     pub fn out_kib_s(&self) -> f64 {
-        self.bytes_out as f64 / KIB / self.seconds.max(1e-9)
+        self.average_kib_s(self.bytes_out)
     }
 
     pub fn in_kib_s(&self) -> f64 {
-        self.bytes_in as f64 / KIB / self.seconds.max(1e-9)
+        self.average_kib_s(self.bytes_in)
     }
 }
 
