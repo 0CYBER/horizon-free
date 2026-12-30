@@ -1,0 +1,3 @@
+ids = ["method:ClientSession::client_player_infos", "method:ClientSession::client_player_info", "type:ClientPlayerInfo"]
+why = "A client mod can read every player-info entry at any time, listed or not and past the 80 the Tab overlay draws, and look one up by UUID."
+migrate = "Additive. No change needed."

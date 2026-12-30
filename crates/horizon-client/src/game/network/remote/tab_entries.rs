@@ -14,6 +14,11 @@ impl Remote {
             .collect()
     }
 
+    /// Whether the server lists this player in the Tab overlay.
+    pub(in crate::game) fn is_listed(&self, uuid: u128) -> bool {
+        self.listed.contains(&uuid)
+    }
+
     /// The local player's tab list entry as a recording keeps it (their name, game mode and
     /// skin under the recorder id), for the snapshot a recording starts with. `None` while the
     /// session has no name for them.

@@ -98,6 +98,20 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_player_skins()
     }
+    fn client_player_infos(&self) -> Option<Vec<ClientPlayerInfo>> {
+        mod_api::__private::check_access(
+            "client_player_infos",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_player_infos()
+    }
+    fn client_player_info(&self, uuid: u128) -> Option<ClientPlayerInfo> {
+        mod_api::__private::check_access(
+            "client_player_info",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_player_info(uuid)
+    }
     fn client_lectern(&self, pos: BlockPos) -> Option<ClientLectern> {
         mod_api::__private::check_access(
             "client_lectern",

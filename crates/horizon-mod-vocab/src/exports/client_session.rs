@@ -1,3 +1,4 @@
+pub use client::client_session::ClientPlayerInfo;
 pub use client::client_session::{
     BlockBreakingState, ClientBossBarEntry, ClientFrameStats, ClientPlayerSkin, ClientPlayerSkins,
     ClientServer, ClientTabList, ClientTabListEntry, ClientTitles, ItemUse, TabListPlayer,

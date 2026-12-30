@@ -1,0 +1,1 @@
+horizon-client game::native_client_session::tests::player_info_reads_every_entry_listed_or_not lib daily resources

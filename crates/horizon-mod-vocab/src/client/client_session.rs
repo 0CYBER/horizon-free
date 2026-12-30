@@ -143,6 +143,36 @@ impl ClientTabListEntry {
     }
 }
 
+/// One entry of the client's player-info table (`ClientPacketListener.getPlayerInfo`), listed
+/// in the Tab overlay or not, read with `ClientSession::client_player_info` and
+/// `client_player_infos`.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ClientPlayerInfo {
+    /// The player, as `client_tab_list` tells of them.
+    pub player: ClientTabListEntry,
+    /// Whether the server lists them in the Tab overlay (`getListedOnlinePlayers`).
+    pub listed: bool,
+    /// The order the server gave them in that list (`PlayerInfo.getTabListOrder`); higher
+    /// comes first.
+    pub list_order: i32,
+    /// Whether their face is drawn with the hat layer (`PlayerInfo.showHat`).
+    pub show_hat: bool,
+}
+
+impl ClientPlayerInfo {
+    /// An entry from its parts.
+    pub fn new(player: ClientTabListEntry, listed: bool, list_order: i32, show_hat: bool) -> Self {
+        Self {
+            player,
+            listed,
+            list_order,
+            show_hat,
+        }
+    }
+}
+
 /// The scoreboard sidebar as the HUD draws it (`Hud.displayScoreboardSidebar`), read with
 /// `ClientSession::client_sidebar`: what this client has been sent, changing as the server
 /// updates the scoreboard.

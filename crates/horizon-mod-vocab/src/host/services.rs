@@ -162,6 +162,29 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// Every entry of the player-info table (`ClientPacketListener.getOnlinePlayers`): all the
+    /// server has told this client of, listed or not and past the 80 the overlay draws, in the
+    /// overlay's order. At any time, whether or not the list is held up. None outside a
+    /// logged-in client world. Sends nothing.
+    fn client_player_infos(&self) -> Option<Vec<ClientPlayerInfo>> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_player_infos",
+            "client_player_infos",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
+    /// The player-info entry of one UUID, listed or not (`ClientPacketListener.getPlayerInfo`).
+    /// None when the server has told this client of no such player, or outside a logged-in
+    /// client world. Sends nothing.
+    fn client_player_info(&self, uuid: u128) -> Option<ClientPlayerInfo> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_player_info",
+            "client_player_info",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// The scoreboard sidebar as the HUD draws it: the objective's title and its lines top to
     /// bottom (at most the 15 drawn), each with its drawn name, its formatted score and its
     /// value. What this client has been sent; None when no objective is in the sidebar or
