@@ -867,6 +867,36 @@ fn has_shelter(m: &Mob, w: &MobWorld) -> bool {
     ];
     !w.can_see_sky(at[0], at[1], at[2]) && m.walk_target_value(w, at) >= 0.0
 }
+/// A trusted player never masks another player who would wake the fox.
+fn alertable_players<'a>(
+    m: &Mob,
+    peaceful: bool,
+    mut players: impl Iterator<Item = &'a super::PlayerView>,
+    visibility: impl Fn(&super::PlayerView) -> f64,
+) -> bool {
+    // Combat targeting excludes players in Peaceful.
+    if peaceful {
+        return false;
+    }
+    let area = m.bounds().inflate(Vec3::new(12.0, 6.0, 12.0));
+    players.any(|p| {
+        p.alive
+            && !p.creative
+            && !p.spectator
+            && !p.hidden
+            && !p.invulnerable
+            && !p.allies.contains(&m.id)
+            && !p.sleeping
+            && !p.sneaking
+            && p.bounds.intersects(area)
+            && !trusts(m, p.uuid)
+            && {
+                let range = (12.0 * visibility(p)).max(2.0);
+                m.distance_sqr(p.position) <= range * range
+            }
+    })
+}
+
 /// `Fox.FoxBehaviorGoal.alertable`: someone within 12 blocks the fox would
 /// keep watch over (`FoxAlertableEntitiesSelector`).
 fn alertable(m: &Mob, w: &MobWorld) -> bool {
@@ -891,18 +921,9 @@ fn alertable(m: &Mob, w: &MobWorld) -> bool {
                 _ => true,
             }
     });
-    mob || w.selected_player().is_some_and(|p| {
-        p.alive
-            && !p.creative
-            && !p.spectator
-            && !p.hidden
-            && !p.sneaking
-            && (p.position.y - y).abs() <= 6.0
-            && {
-                let range = (12.0 * w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id)))
-                    .max(2.0);
-                m.distance_sqr(p.position) <= range * range
-            }
+    let players = w.level_players().map(|(_, p)| p);
+    mob || alertable_players(m, w.difficulty.base == 0, players, |p| {
+        w.player_visibility(p, m.id, p.visibility_percent(&m.kind.id))
     })
 }
 

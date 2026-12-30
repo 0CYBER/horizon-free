@@ -483,6 +483,66 @@ mod sleep_tests {
     }
 }
 
+fn shade(world: &mut crate::world::World, registry: &horizon_world::registry::BlockRegistry) {
+    use std::sync::Arc;
+
+    for cx in -1..=1 {
+        for cz in -1..=1 {
+            world
+                .chunks
+                .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
+        }
+    }
+    let stone = registry.default_state("minecraft:stone").unwrap();
+    world.set(0, 0, 0, stone).unwrap();
+    // Skylight 14 at the fox's head block (0, 2, 0): not the full
+    // sky `canSeeSky` asks for, but bright enough that the animal
+    // walk-target value (magic brightness - 0.5) is not negative.
+    let chunk = Arc::make_mut(world.chunks.get_mut(&(0, 0)).unwrap());
+    let section = Arc::make_mut(&mut chunk.sections[4]);
+    let head = crate::chunk::index(0, 2, 0);
+    section.light =
+        crate::chunk::Light::full(&std::array::from_fn(|i| if i == head { 0xE0 } else { 0 }));
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_fox_can_sleep_and_stay_asleep_near_either_breeder() {
+    use crate::health::TestLevel;
+    use crate::mobs::sensor_scan_tests::kind;
+    use crate::mobs::world::test_player;
+    use std::sync::Arc;
+
+    let first = [1, 2, 3, 4];
+    let second = [5, 6, 7, 8];
+    let stranger = [1, 2, 3, 5];
+    let ran = with_built_test_world(&[], shade, |w, _| {
+        let mut world = w.clone();
+        let mut fox_kind = (*kind()).clone();
+        fox_kind.species = Species::Fox;
+        let mut fox = Mob::new(1, Arc::new(fox_kind), Vec3::new(0.5, 1.0, 0.5), 0.0);
+        trust_breeders(&mut fox, Some(first), Some(second));
+        for (uuid, trusted) in [(first, true), (second, true), (stranger, false)] {
+            let mut player = test_player(Vec3::new(1.5, 1.0, 0.5));
+            player.uuid = uuid;
+            world.player = Some(player);
+            let mut level = TestLevel::new(0);
+            let mut events = Vec::new();
+            let mut cx = Cx {
+                w: &world,
+                level: &mut level.level(),
+                events: &mut events,
+            };
+            let mut sleep = Sleep { countdown: 0 };
+            set_flag(&mut fox, SLEEPING, false);
+            assert_eq!(sleep.can_use(&mut fox, &mut cx), trusted, "{uuid:?}");
+            set_flag(&mut fox, SLEEPING, true);
+            assert_eq!(sleep.can_continue(&mut fox, &mut cx), trusted, "{uuid:?}");
+        }
+    });
+    assert!(ran, "requires extracted vanilla resources");
+}
+
 /// `FoxSleepGoal.canSleep` reads `Level.isBrightOutside`: a sheltered
 /// fox sleeps by overworld day, but never in a fixed-time dimension,
 /// however bright its sky.
@@ -491,26 +551,6 @@ mod sleep_tests {
 fn a_sheltered_fox_never_sleeps_in_a_fixed_time_dimension() {
     use crate::mobs::sensor_scan_tests::kind;
     use std::sync::Arc;
-    let shade = |world: &mut crate::world::World,
-                 registry: &horizon_world::registry::BlockRegistry| {
-        for cx in -1..=1 {
-            for cz in -1..=1 {
-                world
-                    .chunks
-                    .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
-            }
-        }
-        let stone = registry.default_state("minecraft:stone").unwrap();
-        world.set(0, 0, 0, stone).unwrap();
-        // Skylight 14 at the fox's head block (0, 2, 0): not the full
-        // sky `canSeeSky` asks for, but bright enough that the animal
-        // walk-target value (magic brightness - 0.5) is not negative.
-        let chunk = Arc::make_mut(world.chunks.get_mut(&(0, 0)).unwrap());
-        let section = Arc::make_mut(&mut chunk.sections[4]);
-        let head = crate::chunk::index(0, 2, 0);
-        section.light =
-            crate::chunk::Light::full(&std::array::from_fn(|i| if i == head { 0xE0 } else { 0 }));
-    };
     let mut outcomes = Vec::new();
     if !with_built_test_world(&[], shade, |w, _| {
         for end in [false, true] {

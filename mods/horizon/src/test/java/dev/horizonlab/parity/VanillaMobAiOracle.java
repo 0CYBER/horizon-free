@@ -522,6 +522,35 @@ public final class VanillaMobAiOracle {
             }
         }
 
+        // Same player and position throughout. Only the fox's two trust slots change.
+        void foxAlert(Mob fox) throws Exception {
+            var goals = ((GoalSelector) get(fox, "goalSelector")).getAvailableGoals();
+            var sleep = goals.stream().map(WrappedGoal::getGoal)
+                .filter(g -> g.getClass().getSimpleName().equals("SleepGoal")).findFirst().orElseThrow();
+            Method alert = method(sleep.getClass(), "alertable");
+            Method clear = method(fox.getClass(), "clearTrusted");
+            Method add = method(fox.getClass(), "addTrustedEntity", net.minecraft.world.entity.EntityReference.class);
+            var nearby = net.minecraft.world.entity.EntityReference.of(player.getUUID());
+            var other = net.minecraft.world.entity.EntityReference.of(new UUID(1L, 2L));
+            out.println("FOX_ALERT stranger " + alert.invoke(sleep));
+            add.invoke(fox, nearby);
+            add.invoke(fox, other);
+            out.println("FOX_ALERT first " + alert.invoke(sleep));
+            clear.invoke(fox);
+            add.invoke(fox, other);
+            add.invoke(fox, nearby);
+            out.println("FOX_ALERT second " + alert.invoke(sleep));
+            clear.invoke(fox);
+            out.println("FOX_ALERT cleared " + alert.invoke(sleep));
+            var difficulty = level().getDifficulty();
+            try {
+                setDifficulty(net.minecraft.world.Difficulty.PEACEFUL, true);
+                out.println("FOX_ALERT peaceful " + alert.invoke(sleep));
+            } finally {
+                setDifficulty(difficulty, true);
+            }
+        }
+
         void run(Scenario s, ServerLevel level) throws Exception {
             net.minecraft.world.entity.vehicle.boat.Boat boat = null;
             this.setDifficulty(net.minecraft.world.Difficulty.byId(s.difficulty), true);
@@ -608,6 +637,7 @@ public final class VanillaMobAiOracle {
                     String[] kv = flag.split("=", 2);
                     String v = kv.length > 1 ? kv[1] : "";
                     switch (kv[0]) {
+                        case "fox_alert" -> foxAlert(mob);
                         case "persistent" -> mob.setPersistenceRequired();
                         case "named" -> {
                             mob.setCustomName(net.minecraft.network.chat.Component.literal("Peaceful regression"));

@@ -1,0 +1,1 @@
+horizon-client-lib mobs::fox::consume_tests::a_fox_can_sleep_and_stay_asleep_near_either_breeder lib daily resources
