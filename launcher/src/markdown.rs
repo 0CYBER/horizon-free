@@ -3,7 +3,7 @@ use crate::cull::Cull;
 use crate::theme::Theme;
 use gpui::{
     div, img, prelude::*, px, AnyElement, Div, FontStyle, FontWeight, HighlightStyle, ObjectFit,
-    ScrollHandle, SharedString, StyledText,
+    ScrollHandle, SharedString, StrikethroughStyle, StyledText,
 };
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
@@ -39,6 +39,7 @@ enum Block {
 enum Span {
     Strong,
     Emphasis,
+    Struck,
     Code,
     Link,
 }
@@ -261,10 +262,15 @@ fn parse(source: &str) -> Vec<Block> {
             Event::Start(Tag::Emphasis) if image.is_none() => {
                 open.push((Span::Emphasis, text.len()))
             }
+            Event::Start(Tag::Strikethrough) if image.is_none() => {
+                open.push((Span::Struck, text.len()))
+            }
             Event::Start(Tag::Link { .. }) if image.is_none() => {
                 open.push((Span::Link, text.len()))
             }
-            Event::End(TagEnd::Strong | TagEnd::Emphasis | TagEnd::Link) if image.is_none() => {
+            Event::End(
+                TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough | TagEnd::Link,
+            ) if image.is_none() => {
                 if let Some((span, start)) = open.pop() {
                     if start < text.len() {
                         spans.push((start..text.len(), span));
@@ -292,11 +298,19 @@ fn parse(source: &str) -> Vec<Block> {
             Event::SoftBreak => {
                 if let Some((_, alt)) = &mut image {
                     alt.push(' ');
-                } else {
+                } else if !text.ends_with('\n') {
                     text.push(' ');
                 }
             }
             Event::HardBreak => {
+                if let Some((_, alt)) = &mut image {
+                    alt.push(' ');
+                } else {
+                    text.push('\n');
+                }
+            }
+            // A line break written as HTML, the only way to have one in a table cell.
+            Event::InlineHtml(html) if is_break(&html) => {
                 if let Some((_, alt)) = &mut image {
                     alt.push(' ');
                 } else {
@@ -493,6 +507,17 @@ fn extract_html_images(html: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Whether `html` is a `<br>` tag, in any of its spellings (`<br>`, `<br/>`, `<BR />`).
+fn is_break(html: &str) -> bool {
+    html.strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .is_some_and(|tag| {
+            tag.split(|c: char| c.is_ascii_whitespace() || c == '/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("br"))
+        })
+}
+
 fn decode_html_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -523,8 +548,10 @@ fn decode_html_entities(s: &str) -> String {
     out
 }
 
-fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
-    let highlights = spans.iter().map(|(range, span)| {
+/// The spans' styles as gpui draws them: in order and without overlap, each piece in every style that covers it
+/// (`~~old **value**~~` is struck through to its end).
+fn highlights(spans: &Spans, t: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
+    let styles = spans.iter().map(|(range, span)| {
         let style = match span {
             Span::Strong => HighlightStyle {
                 font_weight: Some(FontWeight::SEMIBOLD),
@@ -533,6 +560,13 @@ fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
             },
             Span::Emphasis => HighlightStyle {
                 font_style: Some(FontStyle::Italic),
+                ..Default::default()
+            },
+            Span::Struck => HighlightStyle {
+                strikethrough: Some(StrikethroughStyle {
+                    thickness: px(1.),
+                    color: None,
+                }),
                 ..Default::default()
             },
             Span::Code => HighlightStyle {
@@ -547,8 +581,11 @@ fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
         };
         (range.clone(), style)
     });
-    StyledText::new(SharedString::from(text.to_owned()))
-        .with_highlights(highlights.collect::<Vec<_>>())
+    gpui::combine_highlights(styles, []).collect()
+}
+
+fn styled(text: &str, spans: &Spans, t: &Theme) -> StyledText {
+    StyledText::new(SharedString::from(text.to_owned())).with_highlights(highlights(spans, t))
 }
 
 /// The space between blocks. The glass look sets notes as the mockup's: 14 px on 1.55 at 75 %,
@@ -710,6 +747,8 @@ fn block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_launcher::backend::Appearance;
+    use horizon_launcher::themes::Accent;
 
     /// Each block as a line: its kind, and its text with what a test needs.
     fn shown(blocks: &[Block]) -> Vec<String> {
@@ -725,6 +764,36 @@ mod tests {
                 Block::Image { url, alt } => format!("image {url} | {alt}"),
             })
             .collect()
+    }
+
+    /// gpui draws only styles that are in order and don't overlap: the rest it skips.
+    #[test]
+    fn styles_inside_each_other_all_show() {
+        let theme = Theme::for_appearance(
+            Appearance::Dark,
+            Accent::default(),
+            gpui::WindowAppearance::Dark,
+        );
+        let blocks = parse("~~old **bold** `code`~~ and *see [here](https://example.org)*");
+        let [Block::Paragraph(text, spans)] = &blocks[..] else {
+            panic!("{:?}", shown(&blocks));
+        };
+        let styles = highlights(spans, &theme);
+        assert!(styles.windows(2).all(|w| w[0].0.end <= w[1].0.start));
+        let of = |word: &str| {
+            let at = text.find(word).unwrap();
+            let held = styles.iter().find(|(range, _)| range.contains(&at));
+            held.map(|(_, style)| *style).unwrap_or_default()
+        };
+        for struck in ["old", "bold", "code"] {
+            assert!(of(struck).strikethrough.is_some(), "{struck}");
+        }
+        assert_eq!(of("bold").font_weight, Some(FontWeight::SEMIBOLD));
+        assert_eq!(of("code").background_color, Some(theme.plate_soft));
+        assert_eq!(of("and"), HighlightStyle::default());
+        assert_eq!(of("see").font_style, Some(FontStyle::Italic));
+        assert_eq!(of("here").font_style, Some(FontStyle::Italic));
+        assert_eq!(of("here").color, Some(theme.ink));
     }
 
     /// The items of a tight list have no paragraphs, so an item's text is still waiting when a
@@ -876,5 +945,37 @@ mod tests {
     fn image_in_table_cell_preserves_table() {
         let md = "| Mod | Preview |\n| --- | --- |\n| Foo | ![Thumb](https://cdn.modrinth.com/t.png) |\n";
         assert_eq!(shown(&parse(md)), ["table 2"]);
+    }
+
+    /// `<br>` starts a new line, in a paragraph and in a table cell, instead of joining two words.
+    #[test]
+    fn an_html_line_break_starts_a_new_line() {
+        for tag in ["<br>", "<br/>", "<BR />", "<br class=\"x\">", "<br>\n"] {
+            assert_eq!(
+                shown(&parse(&format!("One{tag}Two"))),
+                ["paragraph One\nTwo"],
+                "{tag:?}"
+            );
+        }
+        let blocks = parse("| Key | Does |\n| --- | --- |\n| Z | Zooms<br>in |\n");
+        let [Block::Table(rows)] = &blocks[..] else {
+            panic!("{:?}", shown(&blocks));
+        };
+        assert_eq!(rows[1][1].0, "Zooms\nin");
+        assert_eq!(shown(&parse("a<b>c</b>")), ["paragraph ac"]);
+    }
+
+    /// Struck-out text keeps its line through it: without one, "~~works~~" says the opposite.
+    #[test]
+    fn struck_out_text_is_marked() {
+        let blocks = parse("Works on ~~26.2~~ 26.3");
+        let [Block::Paragraph(text, spans)] = &blocks[..] else {
+            panic!("{:?}", shown(&blocks));
+        };
+        assert_eq!(text, "Works on 26.2 26.3");
+        let [(range, Span::Struck)] = &spans[..] else {
+            panic!("{} spans", spans.len());
+        };
+        assert_eq!(&text[range.clone()], "26.2");
     }
 }
