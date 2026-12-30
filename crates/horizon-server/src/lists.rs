@@ -191,12 +191,14 @@ fn edit_inner(
             let user = account(name, config.server.online_mode)?;
             let reason = reason(rest);
             let mut bans = load(BanList::new(dir.join("banned-players.json")))?;
-            if bans.add(BanEntry::new(
-                user,
-                Some("Server".into()),
-                None,
-                reason.clone(),
-            )) {
+            // `isBanned`, as `BanPlayerCommands` asks: a ban still in force stays as it is.
+            if bans.get(&user).is_none() {
+                bans.add(BanEntry::new(
+                    user,
+                    Some("Server".into()),
+                    None,
+                    reason.clone(),
+                ));
                 saved(&bans)?;
                 (
                     true,
@@ -228,12 +230,14 @@ fn edit_inner(
             }
             let reason = reason(rest);
             let mut bans = load(IpBanList::new(dir.join("banned-ips.json")))?;
-            if bans.add(BanEntry::new(
-                (*ip).to_owned(),
-                Some("Server".into()),
-                None,
-                reason.clone(),
-            )) {
+            let address = (*ip).to_owned();
+            if bans.get(&address).is_none() {
+                bans.add(BanEntry::new(
+                    address,
+                    Some("Server".into()),
+                    None,
+                    reason.clone(),
+                ));
                 saved(&bans)?;
                 (
                     true,
@@ -556,6 +560,60 @@ mod tests {
                 Err(error) => assert_eq!(error, message),
                 Ok(_) => panic!("{command} accepted an invalid address"),
             }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `BanPlayerCommands.banPlayers` and `BanIpCommands.banIp` leave a target `isBanned` finds as it is:
+    /// the first ban's reason, source, date and end stay.
+    #[test]
+    fn a_stopped_ban_keeps_the_ban_already_there() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-server-ban-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        config::update(&dir, "server", "online_mode", toml::Value::Boolean(false)).unwrap();
+        let ban = |user: &str, expires: &str| {
+            format!(
+                r#"[{{{user},"created":"2026-01-02 03:04:05 +0000","source":"Kai","expires":"{expires}","reason":"griefing"}}]"#
+            )
+        };
+        let alex = format!(
+            r#""uuid":"{}","name":"Alex""#,
+            horizon_platform::protocol::crypto::uuid_string(NameAndId::offline("Alex").id)
+        );
+        for (command, target, file, user, already) in [
+            (
+                "ban",
+                "Alex",
+                "banned-players.json",
+                alex.as_str(),
+                "Nothing changed. The player is already banned",
+            ),
+            (
+                "ban-ip",
+                "203.0.113.7",
+                "banned-ips.json",
+                r#""ip":"203.0.113.7""#,
+                "Nothing changed. That IP is already banned",
+            ),
+        ] {
+            let path = dir.join(file);
+            let first = ban(user, "forever");
+            std::fs::write(&path, &first).unwrap();
+            let again = edit_stopped(&dir, command, &[target, "spam"]).unwrap();
+            assert_eq!((again.changed, again.message.as_str()), (false, already));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+            // A ban that ran out is no ban: `StoredUserList.get` drops it first.
+            std::fs::write(&path, ban(user, "2026-01-03 03:04:05 +0000")).unwrap();
+            assert!(
+                edit_stopped(&dir, command, &[target, "spam"])
+                    .unwrap()
+                    .changed
+            );
+            let now = std::fs::read_to_string(&path).unwrap();
+            assert!(now.contains("spam") && !now.contains("griefing"), "{now}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
