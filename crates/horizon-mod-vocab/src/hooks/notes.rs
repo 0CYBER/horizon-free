@@ -969,7 +969,7 @@ handle, an entity the client doesn't track and a level it doesn't show:
   when called: players in its level, not spectators or fake players, a double chest's menu on both halves. `None` for
   a stale handle or a client.
 - `level.block_shape(host, state, pos, kind)` reads a supplied state's block-local outline or collision boxes with an empty context, without changing the world's state; pass `level.block_state(host, pos)` for the stored state.
-  `None` for a client, unknown state, stale handle or closed level; parked levels can be read.
+  A client reads the level it shows or one it views. `None` for an unknown state, stale handle or closed level; parked levels can be read.
 - `level.entities_in(host, min, max)` lists resolvable entities whose boxes intersect the given box in the active server level or the client's displayed level (other client players are omitted; arismoko/horizon#3033); see its method documentation for the kinds and tick-time visibility not yet covered.
 - `level.pop_resource(host, pos, stack)` drops a stack as a broken block does (`Block.popResource`), `spawn_item(host, x, y, z,
   stack, pickup_delay)` and `spawn_item_with_motion` spawn a plain item entity and give its handle, with the pickup delay

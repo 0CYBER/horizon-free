@@ -704,4 +704,62 @@ mod tests {
         let reopened = game.level(NETHER).unwrap();
         assert_eq!(state(&game, reopened, [3, 71, 5]), Some(1));
     }
+
+    /// `level_block_shape` on a client: the boxes of a block with no collision too, in the
+    /// shown level and a viewed one, and None for a level of another world.
+    #[test]
+    #[ignore = "daily"]
+    fn a_client_reads_a_blocks_shapes_in_the_levels_it_shows() {
+        use crate::game::api_values::TryIntoApi;
+        use mod_api::{BlockShapeKind, WorldEpoch};
+
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        let mut resources = None;
+        let mut game = client(&mut resources);
+        let (own, viewed) = viewing(&mut game);
+        let lever = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:lever")
+            .unwrap();
+        let lever: BlockState = lever.try_into_api().unwrap();
+        for level in [own, viewed] {
+            let boxes = |kind| level.block_shape(&game, lever, POCKET, kind);
+            assert_eq!(boxes(BlockShapeKind::Collision), Some(Vec::new()));
+            let outline = boxes(BlockShapeKind::Outline).expect("an outline");
+            let [[x0, y0, z0, x1, y1, z1]] = outline[..] else {
+                panic!("one box: {outline:?}");
+            };
+            assert!((x1 - x0) * (y1 - y0) * (z1 - z0) < 0.5, "{outline:?}");
+        }
+        // A viewed level's open lid grows its box's outline, as its collision shape.
+        let box_state = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:shulker_box")
+            .unwrap();
+        let viewed_level = game.remote.as_mut().unwrap().viewed.get_mut(1).unwrap();
+        viewed_level.world.shulkers.insert(
+            POCKET,
+            horizon_client::block_entity_anim::Shulker {
+                progress: 1.0,
+                ..Default::default()
+            },
+        );
+        // A ghost in the shown level leaves the viewed lid alone.
+        assert!(game.world.set_ghost(POCKET, box_state, |_| 0));
+        game.world.set_ghost_targeting(POCKET, true);
+        let box_state: BlockState = box_state.try_into_api().unwrap();
+        let top = viewed
+            .block_shape(&game, box_state, POCKET, BlockShapeKind::Outline)
+            .expect("an outline");
+        assert_eq!(top, [[0.0, 0.0, 0.0, 1.0, 1.5, 1.0]]);
+        let stale = LevelRef::new(WorldEpoch::new(own.epoch().get() + 1), own.dimension());
+        let kind = BlockShapeKind::Outline;
+        assert_eq!(stale.block_shape(&game, lever, POCKET, kind), None);
+    }
 }

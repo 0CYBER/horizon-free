@@ -134,8 +134,9 @@ outline or collision boxes with an empty context at a position in that level.
 The supplied state can differ from the world's block, without changing it;
 level-dependent shape inputs come from the actual level. To query the
 stored block, first read `level.block_state(host, pos)` and pass that state.
-This server read returns block-local boxes, or `None` for a
-stale handle, closed level or client. Parked levels are supported.
+It returns block-local boxes. A server reads its open and parked
+levels; a client reads the level it shows or one it views, with its own copy of
+the blocks. A stale handle or closed level returns `None`.
 
 ## Ambient block effects
 

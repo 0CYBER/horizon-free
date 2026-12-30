@@ -708,14 +708,15 @@ pub trait LevelsBackend {
     /// `block_state`.
     #[access(WorldOnly)]
     fn level_fluid_flow(&self, level: LevelRef, pos: [i32; 3]) -> Option<Vec3>;
-    /// Side: server.
+    /// Side: both.
     /// The supplied state's block-local outline, collision or visual boxes at `pos`,
     /// with an empty context (`BlockState.getShape` / `getCollisionShape` / `getVisualShape`).
     /// The state need not be the block stored there; level-dependent shapes
     /// still read the real level. Pass `block_state(host, pos)` to query the
     /// state at that position. Interaction, occlusion and support shapes
-    /// are not exposed. Returns None on a client, for an unknown state, a stale
-    /// handle or a closed level. Collision errors return no boxes.
+    /// are not exposed. On a client it reads the level it shows or a viewed level,
+    /// with the client's own copy of the blocks. Returns None for an unknown state,
+    /// a stale handle or a closed level. Collision errors return no boxes.
     #[access(WorldOnly)]
     fn level_block_shape(
         &self,

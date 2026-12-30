@@ -2923,6 +2923,7 @@ impl Game<'_> {
     /// grows with the lid (`ShulkerBoxBlockEntity.getBoundingBox`).
     fn context_outline(
         &self,
+        world: &World,
         pos: [i32; 3],
         state: BlockStateId,
         player_context: bool,
@@ -2937,7 +2938,7 @@ impl Game<'_> {
             return None;
         }
         // A ghost marked for targeting is drawn at rest, whatever lid the block it covers has.
-        let progress = if self.world.targeted_ghost_at(pos) == Some(state) {
+        let progress = if world.targeted_ghost_at(pos) == Some(state) {
             0.0
         } else {
             anims.shulkers.get(&pos).map_or(0.0, |s| s.progress)
@@ -3005,7 +3006,8 @@ impl Game<'_> {
             Cow::Borrowed(published.outline_shape().boxes())
         } else if let Some(shape) = shape {
             Cow::Borrowed(shape.boxes())
-        } else if let Some(b) = self.context_outline(pos, state, true, &self.be_anims) {
+        } else if let Some(b) = self.context_outline(&self.world, pos, state, true, &self.be_anims)
+        {
             Cow::Owned(vec![Aabb::new(
                 Vec3::new(b[0], b[1], b[2]),
                 Vec3::new(b[3], b[4], b[5]),
@@ -10078,7 +10080,9 @@ impl Game<'_> {
                             .map(|e| std::array::from_fn(|i| p[i % 3] + o[i % 3] + e[i]))
                             .collect();
                     }
-                    if let Some(b) = self.context_outline(h.pos, state, true, &self.be_anims) {
+                    if let Some(b) =
+                        self.context_outline(&self.world, h.pos, state, true, &self.be_anims)
+                    {
                         return horizon_client::blocks::cube_edges()
                             .iter()
                             .map(|e| {

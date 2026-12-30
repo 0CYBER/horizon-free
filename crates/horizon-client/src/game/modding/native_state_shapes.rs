@@ -77,7 +77,7 @@ impl Game<'_> {
             })
             .flatten();
         let context = (declared.is_none() && published.is_none())
-            .then(|| self.context_outline(pos, state, player_context, anims))
+            .then(|| self.context_outline(world, pos, state, player_context, anims))
             .flatten();
         let f = self.res.facts().get(state);
         let o = if published.is_some() {

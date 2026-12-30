@@ -1294,9 +1294,10 @@ impl Game<'_> {
             && self.world.shape.contains_y(pos[1])
     }
     /// The supplied state's block-local outline, collision or visual boxes at a level
-    /// position with an empty context. The world is never modified. Returns None
-    /// on a client, for a stale handle or for a closed level. Unloaded neighbors
-    /// read as air; collision errors return no boxes, like `block_collision`.
+    /// position with an empty context, on a client too: in the level it shows or a
+    /// viewed level. The world is never modified. Returns None for a stale handle or
+    /// for a closed level. Unloaded neighbors read as air; collision errors return no
+    /// boxes, like `block_collision`.
     pub(super) fn level_block_shape(
         &self,
         level: LevelRef,
@@ -1304,10 +1305,21 @@ impl Game<'_> {
         pos: [i32; 3],
         kind: BlockShapeKind,
     ) -> Option<Vec<[f64; 6]>> {
-        if !self.is_logical_server() || !self.level_handle_current(level) {
+        let shown = self.dim.key() == level.dimension();
+        if !self.is_logical_server() {
+            let world = self.client_view_world(level)?;
+            // A viewed level keeps its open lids with its world, and animates nothing else.
+            let mut viewed = horizon_client::block_entity_anim::BlockEntityAnims::default();
+            if !shown && let Some(lid) = world.shulkers.get(&pos) {
+                viewed.shulkers.insert(pos, lid.clone());
+            }
+            let anims = if shown { &self.be_anims } else { &viewed };
+            return Some(self.state_shape_boxes(world, anims, state, pos, kind));
+        }
+        if !self.level_handle_current(level) {
             return None;
         }
-        let (world, anims) = if self.dim.key() == level.dimension() {
+        let (world, anims) = if shown {
             (&self.world, &self.be_anims)
         } else {
             let dim = self

@@ -122,7 +122,7 @@ impl Game<'_> {
                 .context_outline_edges(state, self.outline_context_kind());
             let box_shape = custom
                 .is_none()
-                .then(|| self.context_outline(pos, state, true, &self.be_anims))
+                .then(|| self.context_outline(&self.world, pos, state, true, &self.be_anims))
                 .flatten();
             let cube = horizon_client::blocks::cube_edges();
             let segments = if let Some(edges) = custom {
