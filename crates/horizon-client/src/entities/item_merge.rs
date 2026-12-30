@@ -1,6 +1,5 @@
 use super::{Aabb, ItemEntity, ItemStack, Vec3};
 use horizon_items::item_data::StackData;
-use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -11,11 +10,14 @@ const CROWD: usize = 32;
 
 /// Dropped items by block cell, for `ItemEntity.mergeWithNeighbours`'s
 /// search around an item. Holds indexes into the tick's item list as a flat
-/// intrusive singly-linked list per cell, reusing backing buffers across ticks.
+/// intrusive doubly-linked list per cell, reusing backing buffers across ticks.
 #[derive(Default)]
 pub struct ItemCells {
     heads: crate::fast_hash::FxHashMap<(i32, i32, i32), u32>,
     next: Vec<u32>,
+    // Expiring items leave in join order, often from the tail of a crowded
+    // cell. Keep the predecessor so each unlink is constant time.
+    prev: Vec<u32>,
     cell_of: Vec<Option<(i32, i32, i32)>>,
     near_scratch: Vec<u32>,
     /// Each item's components and their hash, once a crowded search asked. Holding
@@ -36,6 +38,7 @@ impl ItemCells {
     pub fn reset(&mut self, items: &[ItemEntity]) {
         self.heads.clear();
         self.next.clear();
+        self.prev.clear();
         self.cell_of.clear();
         self.near_scratch.clear();
         self.prints.clear();
@@ -45,6 +48,7 @@ impl ItemCells {
             if self.next.capacity() > 4096 {
                 self.heads.shrink_to_fit();
                 self.next.shrink_to_fit();
+                self.prev.shrink_to_fit();
                 self.cell_of.shrink_to_fit();
                 self.near_scratch.shrink_to_fit();
                 self.prints.shrink_to_fit();
@@ -52,6 +56,7 @@ impl ItemCells {
             return;
         }
         self.next.resize(items.len(), NONE);
+        self.prev.resize(items.len(), NONE);
         self.cell_of.resize(items.len(), None);
         for (i, item) in items.iter().enumerate() {
             if item.size_answer.is_some() {
@@ -66,29 +71,17 @@ impl ItemCells {
         (p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32)
     }
     fn unlink(&mut self, i: usize, cell: (i32, i32, i32)) {
-        let target = i as u32;
-        if let Entry::Occupied(mut entry) = self.heads.entry(cell) {
-            let head = *entry.get();
-            if head == target {
-                let next = self.next[i];
-                self.next[i] = NONE;
-                if next == NONE {
-                    entry.remove();
-                } else {
-                    *entry.get_mut() = next;
-                }
-            } else {
-                let mut prev = head;
-                while prev != NONE {
-                    let cur = self.next[prev as usize];
-                    if cur == target {
-                        self.next[prev as usize] = self.next[i];
-                        self.next[i] = NONE;
-                        break;
-                    }
-                    prev = cur;
-                }
-            }
+        let next = std::mem::replace(&mut self.next[i], NONE);
+        let prev = std::mem::replace(&mut self.prev[i], NONE);
+        if prev != NONE {
+            self.next[prev as usize] = next;
+        } else if next == NONE {
+            self.heads.remove(&cell);
+        } else {
+            self.heads.insert(cell, next);
+        }
+        if next != NONE {
+            self.prev[next as usize] = prev;
         }
         self.cell_of[i] = None;
     }
@@ -99,6 +92,7 @@ impl ItemCells {
         );
         if i >= self.next.len() {
             self.next.resize(i + 1, NONE);
+            self.prev.resize(i + 1, NONE);
             self.cell_of.resize(i + 1, None);
         }
         let cell = Self::cell(at);
@@ -109,6 +103,9 @@ impl ItemCells {
             self.unlink(i, old_cell);
         }
         let head = self.heads.entry(cell).or_insert(NONE);
+        if *head != NONE {
+            self.prev[*head as usize] = i as u32;
+        }
         self.next[i] = *head;
         *head = i as u32;
         self.cell_of[i] = Some(cell);

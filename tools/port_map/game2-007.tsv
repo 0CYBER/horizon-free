@@ -52,7 +52,7 @@ Minecart.positionRider	port	crates/horizon-client/src/game/entities/minecarts.rs
 MinecartBehavior.setDeltaMovement	skip:other		behaviour forwarder; Horizon's Minecart struct holds the velocity directly
 MinecartBehavior.setPos	skip:other		behaviour forwarder; Horizon's Minecart struct holds the position directly
 MinecartHopper.activateMinecart	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::activate_cart	an unpowered activator rail enables the hopper cart
-MinecartHopper.tryConsumeItems	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::tick_carts	an enabled hopper cart sucks in once a tick
+MinecartHopper.tryConsumeItems	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::hopper_cart_suck
 MinecartHopper.suckInItems	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::hopper_cart_suck	container above first, then item entities at the hopper and the cart's box
 MinecartTNT.explode	port	crates/horizon-client/src/game/entities/minecarts/save_lending.rs::Game::explode_cart	power is the saved explosion_power plus speed_factor * random * 1.5 * min(speed, 5) (former saved-power gap closed), with the cart gone before the blast; with tnt_explodes off only a primed cart is discarded
 MinecartTNT.handleEntityEvent	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::remote_tnt_cart_event	event 70 sets the client's fuse to 80

@@ -296,9 +296,7 @@ fn every_walk_family_of_the_entity_lists_fires_its_case() {
             );
             log.lock().unwrap().clear();
             // One round of every family's tick, the ordered pass covering
-            // the orbs, the TNT and the falling blocks in join order.
-            let mut round = game.native_tick_round();
-            game.tick_dropped_items(&mut round);
+            // items, orbs, TNT and falling blocks in join order.
             let _ = game.tick_creatures();
             game.tick_boats();
             game.tick_carts();

@@ -2,6 +2,10 @@
 //! `tick_experience`), the stacks a destroyed container lets fall, and spawning and merging orbs.
 use super::*;
 
+#[path = "item_entities/ordered.rs"]
+mod ordered;
+pub(super) use ordered::ItemTurns;
+
 /// `saved_refuses_damage` for `$damage` on item `$id`, cached in `$saved[$idx]`:
 /// the cache entry is filled on first use, so an untried damage costs nothing.
 macro_rules! saved_refusal {
@@ -381,53 +385,98 @@ impl Game<'_> {
     pub(super) fn joined_during_entity_pass(&self, id: u32) -> bool {
         self.entity_joined_this_pass(id) || self.contact_drops.contains(&id)
     }
-    /// Return, for the hopper pass after the item tick, every item that ran its tick, with its
-    /// original physics displacement when it moved.
+
+    /// Standalone item pass for fixtures and the tick benchmark. It uses
+    /// the very same movement, merge, discard and pickup paths as the world.
     pub(super) fn tick_dropped_items(
         &mut self,
         round: &mut native_ticks::TickRound,
     ) -> FxHashMap<u32, Option<Vec3>> {
+        use horizon_client::join_seq::JoinSeq;
+        let mut items = ItemTurns::default();
+        items.start(self, JoinSeq::MAX, JoinSeq::MAX);
+        let mut work = ordered::ItemWork::default();
+        self.tick_item_run(&items.turns, round, &mut work, &mut None);
+        self.compact_item_removals(&mut work);
+        self.finish_item_moves(&mut work);
+        work.moves
+    }
+
+    /// One contiguous run in the join-order walk. Merges still see all
+    /// dropped items, including those whose own turn is in a later run.
+    fn tick_item_run(
+        &mut self,
+        turns: &[ordered::Turn],
+        round: &mut native_ticks::TickRound,
+        work: &mut ordered::ItemWork,
+        obstacles: &mut Option<horizon_client::entities::ObstacleGrid>,
+    ) {
+        let reuse_cells = work.cells_at == Some(self.dropped.stamp());
         let mut items = self.dropped.lift();
-        let mut original_moves = FxHashMap::default();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
-        let mut removed = vec![false; items.len()];
+        let mut removed = std::mem::take(&mut work.removed);
+        removed.resize(items.len(), false);
+        let mut may_remove = work.may_remove;
         let mut cells = std::mem::take(&mut self.item_cells_scratch);
-        cells.reset(&items);
+        if !reuse_cells {
+            cells.reset(&items);
+        }
         // A LAN or server guest only shows the host's items.
         let merging = self.remote.is_none();
         // `Entity.checkBelowWorld`: below `Level.getMinY() - 64`.
         let void = f64::from(self.level_min_y() - 64);
-        let mut obstacles =
-            horizon_client::entities::ObstacleGrid::new(self.item_entity_collisions());
+        let obstacles = obstacles.get_or_insert_with(|| {
+            horizon_client::entities::ObstacleGrid::new(self.item_entity_collisions())
+        });
         let mut nearby = Vec::new();
         let mut bubble_tops = Vec::new();
         let each_item = round.each("minecraft:item");
         let update_hook = each_item
             && merging
             && mod_api::__private::has_part_hook(mod_api::HookId::OnEntityItemUpdate);
-        let mut moves = ahead::Moves::work_out(self, &items, &obstacles, round, |item| {
-            !each_item
-                && !self.joined_during_entity_pass(item.id)
-                && ticking(
-                    item.position.x.floor() as i32,
-                    item.position.z.floor() as i32,
-                )
-        });
+        // Never speculate past an intervening entity's turn. A later
+        // explosion or a mod can change the world or the item in between.
+        let mut moves = if turns.len() == items.len() {
+            ahead::Moves::work_out(self, &items, obstacles, round, |item| {
+                !each_item
+                    && !self.joined_during_entity_pass(item.id)
+                    && ticking(
+                        item.position.x.floor() as i32,
+                        item.position.z.floor() as i32,
+                    )
+            })
+        } else {
+            ahead::Moves::default()
+        };
         // `ItemUtils.onContainerDestroyed`: what a destroyed item held, and
         // where it lay, for adding to the level once its own tick is done.
-        let mut destroyed: Vec<(ItemStack, Vec3)> = Vec::new();
+        let destroyed = &mut work.destroyed;
         use horizon_core::provenance::Destroy;
         let provenance = self.lan.as_ref().is_some_and(|lan| lan.hub.provenance_on());
-        let mut gone = Vec::new();
+        let gone = &mut work.gone;
         let item_type = horizon_threads::work::entity_id("minecraft:item");
         // The last prototype fire answer, for `item_hurt_by_in_fire`.
         let mut hurt_cache: Option<(std::sync::Arc<str>, bool)> = None;
-        let original_len = items.len();
-        for i in 0..original_len {
-            if removed[i] {
-                // Merged into an earlier item before its own tick: it never ticked.
-                round.not_ticked(items[i].id);
+        let mut hint = if reuse_cells { work.next_slot } else { 0 };
+        for turn in turns {
+            // An item part that ended its own turn already ran, even if it
+            // discarded the entity. Keep the batch Post queued for it.
+            if round.halted(turn.id) {
+                continue;
+            }
+            // A previous turn may have merged or removed a row. A new
+            // item at its index never inherits the vanished item's turn.
+            let Some(i) = items.locate_hinted(turn.join, hint) else {
+                round.not_ticked(turn.id);
+                continue;
+            };
+            hint = i + 1;
+            if removed[i]
+                || items[i].id != turn.id
+                || self.target_removed(&super::commands::Target::Item(turn.id))
+            {
+                round.not_ticked(turn.id);
                 continue;
             }
             // `addFreshEntity` during the entity pass: the item ticks from the
@@ -439,7 +488,12 @@ impl Game<'_> {
                 horizon_core::jmath::floor_i32(items[i].position.x),
                 horizon_core::jmath::floor_i32(items[i].position.z),
             );
-            if !ticking(bx, bz) || round.canceled(items[i].id) || round.halted(items[i].id) {
+            if !ticking(bx, bz) {
+                self.went_idle(turn.join);
+                round.not_ticked(turn.id);
+                continue;
+            }
+            if round.canceled(turn.id) {
                 continue;
             }
             horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
@@ -481,7 +535,12 @@ impl Game<'_> {
                 if items.len() > removed.len() {
                     removed.resize(items.len(), false);
                 }
-                if canceled || halted || i >= items.len() || items[i].id != tick_item_id {
+                if canceled
+                    || halted
+                    || self.target_removed(&super::commands::Target::Item(tick_item_id))
+                    || i >= items.len()
+                    || items[i].id != tick_item_id
+                {
                     continue;
                 }
             }
@@ -490,6 +549,7 @@ impl Game<'_> {
             // `ItemEntity.tick` first discards an entity whose stack has gone
             // empty, before it moves, ages or merges.
             if items[i].stack.is_empty() {
+                may_remove = true;
                 removed[i] = true;
                 cells.remove(i, items[i].position);
                 finish_each_item!();
@@ -560,6 +620,7 @@ impl Game<'_> {
             }
             if discarded && item.health <= 0 {
                 // Step damage destroyed the moving item before its inside walk.
+                may_remove = true;
                 removed[i] = true;
                 if provenance && !fake_item {
                     gone.push((Destroy::Damage, item.id, item.stack.clone()));
@@ -592,6 +653,7 @@ impl Game<'_> {
             };
             self.post_item_hits(merging, burning.events, start);
             if item.health <= 0 {
+                may_remove = true;
                 removed[i] = true;
                 if provenance && !fake_item {
                     gone.push((
@@ -606,6 +668,7 @@ impl Game<'_> {
                 continue;
             }
             if discarded {
+                may_remove = true;
                 removed[i] = true;
                 cells.remove(i, item.previous);
                 finish_each_item!();
@@ -653,6 +716,7 @@ impl Game<'_> {
                     [to.x, to.y, to.z],
                 );
                 if !live {
+                    may_remove = true;
                     removed[i] = true;
                     cells.remove(i, to);
                     finish_each_item!();
@@ -737,6 +801,7 @@ impl Game<'_> {
                     );
                 }
                 if !environment.alive {
+                    may_remove = true;
                     removed[i] = true;
                     if provenance && !fake_item {
                         gone.push((
@@ -763,6 +828,7 @@ impl Game<'_> {
                 && (alive || item.age == 6000 && item.position.y >= void)
                 && item.ticks.is_multiple_of(rate)
             {
+                may_remove = true;
                 self.merge_dropped(&mut items, &mut removed, &mut cells, i, true);
             }
             let item = &mut items[i];
@@ -791,13 +857,14 @@ impl Game<'_> {
                     };
                     gone.push((reason, item.id, item.stack.clone()));
                 }
+                may_remove = true;
                 removed[i] = true;
                 cells.remove(i, item.position);
                 finish_each_item!();
                 continue;
             }
             if merging {
-                original_moves.insert(item.id, original);
+                work.moves.insert(item.id, original);
             }
             finish_each_item!();
         }
@@ -806,34 +873,51 @@ impl Game<'_> {
         for pos in bubble_tops {
             self.bubble_column_particles(pos);
         }
-        // `ItemEntity.tick` ends an item with `discard()`: its stack and that
-        // reason are what `entity_leave_level` hears for it.
-        for (item, gone) in items.iter().zip(&removed) {
+        work.removed = removed;
+        work.may_remove = may_remove;
+        work.next_slot = hint;
+        let unchanged_slots = !each_item && self.dropped.is_empty();
+        self.put_back_dropped(items);
+        work.cells_at = unchanged_slots.then(|| self.dropped.stamp());
+    }
+
+    /// Before another turn can observe or rearrange the list, retire the
+    /// discarded rows in list order and invalidate the old slot numbers.
+    fn compact_item_removals(&mut self, work: &mut ordered::ItemWork) {
+        if !std::mem::take(&mut work.may_remove) || !work.removed.contains(&true) {
+            return;
+        }
+        let mut items = self.dropped.lift();
+        for (item, gone) in items.iter().zip(&work.removed) {
             if *gone {
                 self.note_leave(item.id, mod_api::LeaveReason::Discarded, Some(&item.stack));
             }
         }
-        let mut removed = removed.into_iter();
-        items.retain(|_| !removed.next().unwrap_or(false));
-        let Some(p) = self.player.as_ref() else {
-            self.put_back_dropped(items);
-            self.spawn_destroyed_contents_observed(destroyed, gone);
-            return original_moves;
-        };
-        if p.health.dead_or_dying() || self.spectator() {
-            self.put_back_dropped(items);
-            self.spawn_destroyed_contents_observed(destroyed, gone);
-            return original_moves;
-        }
-        let area = self.pickup_area(p);
-        let (lo, hi) = (area.min_position(), area.max_position());
-        let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
-        let feet = [p.position.x, p.position.y, p.position.z];
-        let own = self.level.ensure_player_uuid();
-        self.native_player_pickups(&mut items, (min, max), feet, own);
+        let mut mask = work.removed.iter();
+        items.retain(|_| !mask.next().copied().unwrap_or(false));
         self.put_back_dropped(items);
-        self.spawn_destroyed_contents_observed(destroyed, gone);
-        original_moves
+        work.removed.clear();
+        work.cells_at = None;
+    }
+
+    fn finish_item_moves(&mut self, work: &mut ordered::ItemWork) {
+        if let Some(p) = self.player.as_ref()
+            && !p.health.dead_or_dying()
+            && !self.spectator()
+        {
+            let area = self.pickup_area(p);
+            let (lo, hi) = (area.min_position(), area.max_position());
+            let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+            let feet = [p.position.x, p.position.y, p.position.z];
+            let own = self.level.ensure_player_uuid();
+            let mut items = self.dropped.lift();
+            self.native_player_pickups(&mut items, (min, max), feet, own);
+            self.put_back_dropped(items);
+        }
+        self.spawn_destroyed_contents_observed(
+            std::mem::take(&mut work.destroyed),
+            std::mem::take(&mut work.gone),
+        );
     }
     pub(super) fn spawn_destroyed_contents_observed(
         &mut self,

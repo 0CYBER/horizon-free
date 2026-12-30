@@ -247,6 +247,7 @@ fn ahead() -> bool {
 }
 
 /// The moves worked out ahead, by the item's place in the loop.
+#[derive(Default)]
 pub(super) struct Moves(Vec<Option<Ahead>>);
 
 impl Moves {

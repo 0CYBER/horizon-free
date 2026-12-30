@@ -1099,13 +1099,13 @@ impl Game<'_> {
     // ---- other entities ----
 
     /// Positions before the entities move this tick, and `Entity.handlePortal`
-    /// at the start of their tick: an item or mob that stayed in a portal
+    /// at the start of their tick: a mob that stayed in a portal
     /// goes through (transition time 0) and waits for its dimension.
     pub(super) fn handle_entity_portals(&mut self) {
         self.handle_portals(PortalPass::BeforeMove);
     }
-    /// `Entity.handlePortal` of the boats and minecarts and the other kinds
-    /// that move before the items and mobs: it runs before all of them, from
+    /// `Entity.handlePortal` of the boats, minecarts and ordered entities
+    /// that can move before the mobs: it runs before all of them, from
     /// the position they ended the last tick at, as the start of their own
     /// tick does.
     pub(super) fn handle_vehicle_portals(&mut self) {

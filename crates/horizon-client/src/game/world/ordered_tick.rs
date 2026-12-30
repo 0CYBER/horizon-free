@@ -1,9 +1,9 @@
-//! PURPOSE: ticks experience orbs, primed TNT and falling blocks in the order
+//! PURPOSE: ticks items, experience orbs, primed TNT and falling blocks in the order
 //! they joined the level, between the other kinds' batches.
 //! WHY: `ServerLevel.tick` ticks every entity in join order, one kind among
-//! the rest; these three used to tick as three fixed batches (orbs after the
-//! mobs, falling blocks and TNT after the gateways), so a TNT that joined
-//! before a boat blew up after the boat moved (#6509, tick order slice 2).
+//! the rest. A fixed item batch between the carts and the mobs split a
+//! cart from its rider (#31029), just as a fixed TNT batch let a boat move
+//! before an earlier TNT blew up (#6509).
 //! REFS: vanilla `ServerLevel.tick` (`entityTickList.forEach`),
 //! `EntityTickList`; `join_seq.rs`; `tools/test_tick_order_parity.py`.
 //! LOGS: none. READS-BY: `Game::tick_world`, `tick_mobs`.
@@ -15,7 +15,7 @@ use horizon_client::random_source;
 use horizon_core::geometry::Vec3;
 use horizon_core::random::RandomSource as _;
 
-/// What this tick has ticked of the three kinds.
+/// Progress through this level's ordered entity turns.
 #[derive(Default, Clone)]
 pub(super) struct OrderedTicks {
     /// Joins at or above this started after the tick began; they tick next tick.
@@ -32,6 +32,8 @@ pub(super) struct OrderedTicks {
     /// The earliest waiting armor stand's join this tick, or [`JoinSeq::MAX`]
     /// when none waits. Projectiles at or after it tick after those stands.
     late_stand_cut: Option<JoinSeq>,
+    /// Adjacent item turns share the level's merge index and movements.
+    pub(super) items: super::item_entities::ItemTurns,
     /// The orbs' lava random, made on first use.
     lava_random: Option<horizon_core::random::LegacyRandom>,
     unsimulated: Option<super::native_ticks::TickRound>,
@@ -48,8 +50,7 @@ pub(super) struct OrderedTicks {
     pub(super) falling_ticked: Vec<(u32, JoinSeq)>,
 }
 
-/// `EntityTickList` beyond the join order, for one level's orbs, primed TNT
-/// and falling blocks.
+/// Changes to one level's `EntityTickList` after the entities join.
 #[derive(Default, Clone)]
 pub(super) struct TickRestarts {
     /// The entities (by join number) in chunks that do not tick entities,
@@ -115,7 +116,6 @@ pub(super) enum Batch {
     Carts,
     Tridents,
     Rockets,
-    Items,
     Mobs,
     Projectiles,
     /// The general rows tick last of the kinds (`general/tick.rs`): a slot
@@ -126,7 +126,7 @@ pub(super) enum Batch {
 }
 
 impl Batch {
-    const COUNT: usize = 9;
+    const COUNT: usize = 8;
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +162,7 @@ impl Game<'_> {
                 .map(|i| game.tnts[i].position)
                 .or_else(|| game.falling.locate(join).map(|i| game.falling[i].position))
                 .or_else(|| game.orbs.locate(join).map(|i| game.orbs[i].position))
+                .or_else(|| game.dropped.locate(join).map(|i| game.dropped[i].position))
                 .or_else(|| game.others.locate(join).map(|i| game.others[i].position))
         };
         let idle = std::mem::take(&mut self.ordered.restarts.idle);
@@ -199,12 +200,42 @@ impl Game<'_> {
 
     /// `onTickingEnd`: the entity that joined as `join` is in a chunk that
     /// does not tick entities, out of the tick order until it ticks again.
-    fn went_idle(&mut self, join: JoinSeq) {
+    pub(super) fn went_idle(&mut self, join: JoinSeq) {
         let restarts = &mut self.ordered.restarts;
         if !restarts.idle.contains_key(&join) {
             restarts.idle_clock += 1;
             restarts.idle.insert(join, restarts.idle_clock);
         }
+    }
+
+    /// `ServerLevel.tickPassenger` runs the riders at their root's turn.
+    /// Counting a passenger's own join here can hold an earlier item behind
+    /// its vehicle, or let a later one between the vehicle and its rider.
+    fn first_mob_turn(&self) -> Option<JoinSeq> {
+        if self.dropped.is_empty() {
+            return self.mobs.min_join();
+        }
+        // Only a ride needs the parent and join lookups. Keep the lists in
+        // their original order for the actual vehicle and mob ticks.
+        let mut rides = None;
+        self.mobs
+            .iter()
+            .map(|mob| {
+                let Some(parent) = mob.extra.mount else {
+                    return mob.join;
+                };
+                let turns = rides.get_or_insert_with(|| {
+                    self.carts
+                        .iter()
+                        .map(|c| (c.id, (c.join, None)))
+                        .chain(self.boats.iter().map(|b| (b.id, (b.join, None))))
+                        .chain(self.mobs.iter().map(|m| (m.id, (m.join, m.extra.mount))))
+                        .collect::<horizon_client::fast_hash::FxHashMap<_, _>>()
+                });
+                let root = super::pick_entity::root_with_parents(parent, &|id| turns.get(&id)?.1);
+                turns.get(&root).map_or(mob.join, |&(join, _)| join)
+            })
+            .min()
     }
 
     /// A level tick starts: what has joined so far ticks this tick.
@@ -220,12 +251,11 @@ impl Game<'_> {
             self.carts.min_join(),
             self.tridents.min_join(),
             self.rockets.min_join(),
-            self.dropped.min_join(),
-            self.mobs.min_join(),
+            self.first_mob_turn(),
             self.creatures.projectiles.min_join(),
             self.resident_entities.general.rows.min_join(),
         ];
-        // A batch ticks whole, so an entity of the three kinds goes after the
+        // A batch ticks whole, so an ordered entity goes after the
         // last batch that holds anything that joined before it.
         let mut suffix_min = [JoinSeq::MAX; Batch::COUNT];
         let mut lowest = JoinSeq::MAX;
@@ -233,9 +263,13 @@ impl Game<'_> {
             lowest = lowest.min(first.unwrap_or(JoinSeq::MAX));
             *slot = lowest;
         }
+        let born = JoinSeq::upcoming();
+        let mut items = std::mem::take(&mut self.ordered.items);
+        items.start(self, born, suffix_min[Batch::Mobs as usize]);
         self.ordered = OrderedTicks {
             announced: self.ordered.announced,
-            born: JoinSeq::upcoming(),
+            born,
+            items,
             done: None,
             suffix_min,
             late_stand_cut: None,
@@ -247,8 +281,8 @@ impl Game<'_> {
         };
     }
 
-    /// Ticks, one at a time in join order, every orb, primed TNT and falling
-    /// block that joined before `cut` and has not ticked this tick.
+    /// Tick the ordered entities that joined before `cut` and have not yet
+    /// ticked this tick, in join order.
     pub(super) fn run_ordered_ticks(&mut self, cut: JoinSeq, late: bool) -> Result<()> {
         let _span = horizon_client::spans::guard("ordered_ticks");
         // A landing falling block sends each player tracking it a packet: they reach a player's
@@ -320,6 +354,9 @@ impl Game<'_> {
         // Where the next falling block stands: they tick in join order.
         let mut next_falling = 0;
         for (key, kind, join) in pending.drain(..) {
+            if !late {
+                self.tick_items_before(key, &mut obstacles);
+            }
             // The furthest join ticked: the late pass's earlier joins do not
             // move it back over an orb that ticked before them.
             self.ordered.done = Some(self.ordered.done.map_or(key, |d| d.max(key)));
@@ -581,6 +618,10 @@ impl Game<'_> {
                 }
             }
         }
+        if !late {
+            self.tick_items_before(cut, &mut obstacles);
+            self.flush_ordered_item_removals();
+        }
         self.ordered.unsimulated = unsimulated_round;
         if let Some(r) = round {
             self.native_tick_post_batch(r);
@@ -593,7 +634,7 @@ impl Game<'_> {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// Before a batch of another kind ticks: the three kinds' entities that
+    /// Before a batch of another kind ticks: the ordered entities that
     /// joined before everything still to tick in the batches from this one on.
     pub(super) fn ordered_before(&mut self, batch: Batch) -> Result<()> {
         let cut = self.ordered.suffix_min[batch as usize];
@@ -601,6 +642,27 @@ impl Game<'_> {
             return Ok(());
         }
         self.run_ordered_ticks(cut, false)
+    }
+
+    /// An item between two independent vehicles must get its turn before
+    /// the second one can collect it. Stop at any still waiting batch, which
+    /// includes a mob passenger at its vehicle's join. A vehicle that rides
+    /// another entity does not introduce a new root turn.
+    pub(super) fn advance_items_before_vehicle(
+        &mut self,
+        next: Batch,
+        id: u32,
+        join: JoinSeq,
+    ) -> Result<bool> {
+        let cut = join.min(self.ordered.suffix_min[next as usize]);
+        if !self.ordered.items.due_before(cut) || self.vehicle_rides(id) {
+            return Ok(false);
+        }
+        // Use the whole ordered walk: advancing items alone could skip an
+        // earlier explosion or landing. Either can remove or move vehicles.
+        self.run_ordered_ticks(cut, false)?;
+        self.vehicles_ticking(true);
+        Ok(true)
     }
 
     /// Drains the ordered entities that joined before `cut` and have not
@@ -612,9 +674,21 @@ impl Game<'_> {
         self.run_ordered_ticks(cut, false)
     }
 
+    /// The ordinary pickup point. If no other batch remains, finish the
+    /// items here, even when the next batch's cut would skip the walk.
+    pub(super) fn items_before_mobs(&mut self) -> Result<()> {
+        let cut = self.ordered.suffix_min[Batch::Mobs as usize];
+        if cut != JoinSeq::MAX || self.ordered.items.due_before(cut) {
+            self.run_ordered_ticks(cut, false)?;
+        }
+        self.finish_item_turns(false);
+        Ok(())
+    }
+
     /// Drains the remaining ordered ticks and fires batch hooks for unnamed unsimulated entities.
     pub(super) fn finish_ordered_ticks(&mut self) -> Result<()> {
         self.run_ordered_ticks(JoinSeq::MAX, false)?;
+        self.finish_item_turns(true);
         self.tick_unsimulated_others();
         Ok(())
     }
@@ -712,6 +786,248 @@ mod tests {
     use horizon_client::join_seq::{JoinList, JoinSeq, Joined as _};
     use horizon_core::position::ChunkPos;
     use std::sync::Arc;
+
+    /// In vanilla the first item reaches age 6000 and is discarded, the
+    /// hopper minecart runs, then the second item would reach age 6000.
+    /// The cart has already taken it by then.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_cart_gets_only_the_expiring_item_that_joined_after_it() {
+        check_hopper_order(false, false);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_waits_for_an_item_that_joined_between_carts() {
+        check_hopper_order(false, true);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_cart_can_take_an_item_before_its_gateway_turn() {
+        check_hopper_order(true, false);
+    }
+
+    fn check_hopper_order(gateway: bool, earlier_cart: bool) {
+        use super::super::minecarts::{CartKind, Minecart};
+        use horizon_client::entities::ItemEntity;
+        use horizon_client::items::ItemStack;
+        use horizon_core::geometry::Vec3;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world_root = game.save.root.clone();
+            game.build_registries();
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.streaming.forced.insert((0, 0));
+            let rail = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:rail")
+                .unwrap();
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(8, 63, 8, stone).unwrap();
+            game.world.set(8, 64, 8, rail).unwrap();
+            let item_at_cart = |id, name| {
+                let mut item = ItemEntity::new(
+                    id,
+                    ItemStack::new(name, 1),
+                    Vec3::new(8.5, 65.0, 8.5),
+                    Vec3::ZERO,
+                    0.0,
+                );
+                item.age = if gateway { 0 } else { 5999 };
+                item.no_gravity = true;
+                item
+            };
+            if earlier_cart {
+                // A cart elsewhere in this chunk ticks before the apple, but
+                // the hopper must still wait for the apple to expire.
+                game.next_entity += 1;
+                game.carts.push(Minecart::new(
+                    game.next_entity,
+                    CartKind::Rideable,
+                    Vec3::new(2.5, 64.0625, 8.5),
+                ));
+            }
+            game.next_entity += 3;
+            game.dropped
+                .push(item_at_cart(game.next_entity - 2, "minecraft:apple"));
+            let mut cart = Minecart::new(
+                game.next_entity - 1,
+                CartKind::Hopper,
+                Vec3::new(8.5, 64.0625, 8.5),
+            );
+            cart.enabled = true;
+            game.carts.push(cart);
+            game.dropped
+                .push(item_at_cart(game.next_entity, "minecraft:diamond"));
+
+            if gateway {
+                use horizon_client::containers::{BlockEntity, EndGateway};
+                use horizon_core::position::BlockPos;
+
+                // Both travellers have a loaded exit. The apple leaves first,
+                // then the cart takes the diamond before its turn.
+                let state = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:end_gateway")
+                    .unwrap();
+                game.world.set(8, 65, 8, state).unwrap();
+                game.world.block_entities.insert(
+                    (8, 65, 8),
+                    BlockEntity::EndGateway(EndGateway {
+                        exit_portal: Some([12, 65, 8]),
+                        exact_teleport: true,
+                        ..Default::default()
+                    }),
+                );
+                for id in [game.next_entity - 2, game.next_entity] {
+                    game.end
+                        .gateways
+                        .entry(id)
+                        .or_default()
+                        .enter(BlockPos::new(8, 65, 8));
+                }
+            }
+
+            game.tick_world(true).unwrap();
+
+            let cargo: Vec<_> = game
+                .carts
+                .iter()
+                .find(|cart| cart.kind == CartKind::Hopper)
+                .unwrap()
+                .items
+                .iter()
+                .flatten()
+                .map(|stack| (&*stack.item, stack.count))
+                .collect();
+            assert_eq!(cargo, [("minecraft:diamond", 1)]);
+            if gateway {
+                assert_eq!(game.dropped.len(), 1);
+                assert_eq!(&*game.dropped[0].stack.item, "minecraft:apple");
+                assert_eq!(game.dropped[0].position.x, 12.5);
+            } else {
+                assert!(game.dropped.is_empty());
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn items_and_orbs_before_a_mob_vehicle_tick_before_its_earlier_rider() {
+        use horizon_client::{
+            entities::{ExperienceOrb, ItemEntity},
+            items::ItemStack,
+            mobs::Mob,
+        };
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.build_registries();
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.tickets.update(None);
+            let at = Vec3::new(8.5, 65., 8.5);
+            let kind = game.res.mob_types()["minecraft:zombie"].clone();
+            game.next_entity += 2;
+            let root = game.next_entity;
+            let mut rider = Mob::new(root - 1, kind.clone(), at, 0.);
+            rider.extra.mount = Some(root);
+            game.mobs.push(rider);
+            for age in [5999, 7, 5999] {
+                game.next_entity += 1;
+                let mut item = ItemEntity::new(
+                    game.next_entity,
+                    ItemStack::new("minecraft:apple", 1),
+                    at,
+                    Vec3::ZERO,
+                    0.,
+                );
+                item.age = age;
+                item.no_gravity = true;
+                game.dropped.push(item);
+                game.next_entity += 1;
+                game.orbs.push(ExperienceOrb::new(
+                    game.next_entity,
+                    Vec3::new(5., 65., 5.),
+                    Vec3::ZERO,
+                    1,
+                ));
+            }
+            let mut vehicle = Mob::new(root, kind, at, 0.);
+            vehicle.extra.rider = Some(root - 1);
+            game.mobs.push(vehicle);
+            game.ticked_entities_through = game.next_entity;
+            game.begin_ordered_ticks();
+            game.ordered_before(super::Batch::Mobs).unwrap();
+
+            assert_eq!(game.dropped.len(), 1);
+            assert_eq!(game.dropped[0].age, 8);
+            assert_eq!(game.orbs.len(), 3);
+            assert!(game.orbs.iter().all(|orb| orb.age == 1));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn expiring_items_between_falling_sand_and_tnt_are_gone_by_pass_end() {
+        use horizon_client::{entities::ItemEntity, items::ItemStack};
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.tickets.update(None);
+            for (x, age) in [(4, 5999), (8, 7), (12, 5999)] {
+                game.next_entity += 1;
+                let mut item = ItemEntity::new(
+                    game.next_entity,
+                    ItemStack::new("minecraft:apple", 1),
+                    Vec3::new(f64::from(x), 65., 8.),
+                    Vec3::ZERO,
+                    0.,
+                );
+                item.age = age;
+                item.no_gravity = true;
+                game.dropped.push(item);
+                assert!(game.run_command(&format!(
+                    "summon falling_block {x} 70 8 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1}}"
+                )));
+                assert!(game.run_command(&format!("summon tnt {x} 70 4 {{fuse:80}}")));
+            }
+            game.ticked_entities_through = game.next_entity;
+            game.ordered.announced = JoinSeq::MAX;
+            game.begin_ordered_ticks();
+            game.run_ordered_ticks(JoinSeq::MAX, false).unwrap();
+            assert_eq!(game.dropped.len(), 1);
+            assert_eq!(game.dropped[0].age, 8);
+            assert_eq!(
+                game.falling.iter().map(|f| f.age).collect::<Vec<_>>(),
+                [2; 3]
+            );
+            assert_eq!(
+                game.tnts.iter().map(|t| t.fuse).collect::<Vec<_>>(),
+                [79; 3]
+            );
+        });
+    }
 
     #[test]
     #[ignore = "daily"]

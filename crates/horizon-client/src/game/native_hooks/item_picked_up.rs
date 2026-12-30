@@ -139,7 +139,10 @@ impl Game<'_> {
                 && b.min_position().z < max[2]
                 && b.max_position().z > min[2];
             // ItemEntity.playerTouch: `item_picked_up`, then vanilla's delay and target rule.
-            if !touching || !self.native_pickup_allowed(&mut items[i], own) {
+            if !touching
+                || !self.in_item_phase(&items[i])
+                || !self.native_pickup_allowed(&mut items[i], own)
+            {
                 i += 1;
                 continue;
             }

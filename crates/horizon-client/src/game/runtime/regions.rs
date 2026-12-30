@@ -3401,7 +3401,6 @@ impl Game<'_> {
         self.tick_item_frames();
         self.tick_explicit_knots();
         self.tick_summoned_eyes();
-        // Each vehicle, stand, rocket, TNT and orb handles its portal as its own tick opens, as in `tick_world`.
         self.handle_vehicle_portals();
         self.ordered_before(super::ordered_tick::Batch::ArmorStands)?;
         let late_stands = self.late_armor_stand_joins();
@@ -3409,9 +3408,9 @@ impl Game<'_> {
         self.tick_armor_stands_if(|a| !late_stands.contains(&a.join))?;
         self.tick_cushions();
         self.ordered_before(super::ordered_tick::Batch::Boats)?;
-        self.tick_boats();
+        self.tick_ordered_boats()?;
         self.ordered_before(super::ordered_tick::Batch::Carts)?;
-        self.tick_carts();
+        self.tick_ordered_carts()?;
         self.tick_vehicle_watch();
         self.tick_thunder();
         self.tick_lecterns();
@@ -3424,9 +3423,7 @@ impl Game<'_> {
         self.tick_ominous_item_spawners();
         self.handle_entity_portals();
         self.handle_end_gateway_portals();
-        self.ordered_before(super::ordered_tick::Batch::Items)?;
-        let original_item_moves = self.tick_items();
-        self.hoppers_catch_items(&original_item_moves);
+        self.items_before_mobs()?;
         self.native_leaves_flush();
         self.native_joins_flush(false, 0);
         self.touch_arrows();
@@ -9258,7 +9255,7 @@ pub(super) mod tests {
                     "minecraft:ender_pearl",
                 ));
                 a.find_end_gateway_portals();
-                a.handle_end_gateway_portals();
+                a.handle_item_gateway_portals();
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 a.keep_gateway_destinations();
@@ -9308,7 +9305,7 @@ pub(super) mod tests {
                     "minecraft:ender_pearl",
                 ));
                 a.find_end_gateway_portals();
-                a.handle_end_gateway_portals();
+                a.handle_item_gateway_portals();
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 b.run_region_tasks();
@@ -9397,7 +9394,7 @@ pub(super) mod tests {
                 ));
 
                 a.find_end_gateway_portals();
-                a.handle_end_gateway_portals();
+                a.handle_item_gateway_portals();
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 assert!(

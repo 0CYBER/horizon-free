@@ -1539,7 +1539,10 @@ impl Game<'_> {
             // entity pass, a tick a mod canceled) is left to the block tick,
             // whichever of the four ticks its count stopped on.
             let moved = item.position != item.previous;
-            if item.stack.count == 0 || !(moved || item_ticks.contains_key(&item.id)) {
+            if item.stack.count == 0
+                || !(moved || item_ticks.contains_key(&item.id))
+                || !self.in_item_phase(item)
+            {
                 i += 1;
                 continue;
             }

@@ -454,6 +454,8 @@ impl Game<'_> {
         if self.tick_falling_in_air(i, entities)? {
             return Ok(());
         }
+        // The full step can land, damage entities or create drops.
+        self.flush_ordered_item_removals();
         let entity_drops = self
             .ui
             .rules

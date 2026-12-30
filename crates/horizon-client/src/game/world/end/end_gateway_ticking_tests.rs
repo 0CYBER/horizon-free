@@ -104,7 +104,7 @@ fn items_past_the_simulation_distance_enter_no_end_gateway() {
         "the item past the simulation distance never entered its gateway"
     );
     // It waits there: the gateways' pass leaves it alone.
-    game.handle_end_gateway_portals();
+    game.handle_item_gateway_portals();
     assert!(game.dropped.iter().any(|d| d.id == 2));
 }
 

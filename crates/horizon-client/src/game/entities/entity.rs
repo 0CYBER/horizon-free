@@ -225,8 +225,8 @@ pub(super) trait Entity: EntityRules {
         f64::from((b.max_position().y - b.min_position().y) as f32 * 0.85f32)
     }
     /// Whether this kind can still be waiting for its tick when a projectile
-    /// ticks, though it joined before it (orbs, falling blocks, primed TNT: they
-    /// tick between the batches, `game/world/ordered_tick.rs`).
+    /// ticks, though it joined before it (items, orbs, falling blocks and
+    /// primed TNT tick between batches in `game/world/ordered_tick.rs`).
     fn ticks_after_projectiles(&self) -> bool {
         false
     }
@@ -2486,6 +2486,12 @@ macro_rules! nonliving_ground {
 
 impl Entity for ItemEntity {
     nonliving_ground!();
+    fn ticks_after_projectiles(&self) -> bool {
+        true
+    }
+    fn portal_opens_tick(&self) -> bool {
+        true
+    }
     fn set_position(&mut self, position: Vec3) {
         ItemEntity::set_position(self, position);
     }

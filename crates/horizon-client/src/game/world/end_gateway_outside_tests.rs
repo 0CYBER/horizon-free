@@ -52,7 +52,7 @@ fn an_item_in_a_gateway_outside_the_end_still_enters_it() {
         "the item went into the gateway outside the End and started its cooldown"
     );
     // Entity.handlePortal next tick sets the item's cooldown without an exit.
-    game.handle_end_gateway_portals();
+    game.handle_item_gateway_portals();
     assert!(
         game.end.arrivals.is_empty(),
         "no destination outside the End"

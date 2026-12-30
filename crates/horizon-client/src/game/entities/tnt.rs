@@ -227,6 +227,7 @@ impl Game<'_> {
         }
         // Entity.checkFallDamage: fallOn and HIT_GROUND after a fall, during the move.
         if let Some(fall) = landed {
+            self.flush_ordered_item_removals();
             self.non_living_fall_on(id, snow.1, snow.2, support, fall);
             self.post_landing_event(snow.1, support, false);
         }
@@ -238,6 +239,7 @@ impl Game<'_> {
             self.bubble_column_particles(pos);
         }
         if self.tnts[i].fuse <= 0 {
+            self.flush_ordered_item_removals();
             self.explode_primed_tnt(i)?;
         }
         Ok(())
