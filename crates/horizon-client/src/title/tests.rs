@@ -1316,8 +1316,7 @@ fn delete_removes_links_without_following_them() {
 #[path = "draw_cursor_tests.rs"]
 mod draw_cursor_tests;
 
-/// 26.3's en_us strings for the buttons' tooltips, standing in for the
-/// prepared resources.
+/// Test translations for title tooltips and world names without dates or version details.
 struct TooltipStrings;
 impl crate::lang::ResourceSource for TooltipStrings {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -1325,7 +1324,11 @@ impl crate::lang::ResourceSource for TooltipStrings {
             br#"{
                 "gui.friends.open.tooltip": "Friends",
                 "options.language.tooltip": "Change Language",
-                "options.accessibility.tooltip": "Accessibility Settings"
+                "options.accessibility.tooltip": "Accessibility Settings",
+                "narrator.select": "Select %s",
+                "narrator.select.world_info": "%s",
+                "selectWorld.tooltip.fromNewerVersion1": "Newer save.",
+                "selectWorld.tooltip.fromNewerVersion2": "Back up first."
             }"#
             .to_vec()
         })
@@ -1472,6 +1475,122 @@ fn world_search_hint_is_gray_and_only_shown_empty_and_unfocused() {
     f.title.click(240.0, 60.0, (480.0, 262.0));
     assert!(!f.title.search_focused);
     assert!(!has_hint(&draw(&f.title)));
+}
+
+#[test]
+fn world_rows_keep_filtered_order_and_selection_across_draws() {
+    use crate::widgets::{self, Kind, What};
+
+    let mut f = Fixture::new();
+    f.world("A", "Hidden");
+    f.world("B", "Øcho %s");
+    f.world("C-ØCHO", "Folder match");
+    f.title.enter_singleplayer();
+    let Mode::Select { worlds, .. } = &mut f.title.mode else {
+        unreachable!()
+    };
+    worlds.sort_by(|a, b| a.folder.cmp(&b.folder));
+    worlds[2].downgrade = true;
+    f.title.type_text("øChO");
+    f.title.click(240.0, 96.0, (480.0, 262.0));
+
+    let atlas = atlas();
+    let draw = |title: &Title, size, frame| {
+        widgets::end_frame(frame);
+        widgets::set_narrating(true);
+        let mut batch = HudBatch::scratch(size);
+        let english = crate::lang::Language::load(&[&TooltipStrings], "en_us");
+        crate::lang::scoped(english, || {
+            title.draw(&atlas, &mut batch, (130.0, 60.0), true, &mut |_, _| {})
+        });
+        widgets::end_frame(frame + 1);
+        let narration = widgets::take_last_narration();
+        widgets::set_narrating(false);
+        let rows = widgets::last_labelled()
+            .into_iter()
+            .filter(|w| w.kind == Kind::Row)
+            .map(|w| (w.label, w.x, w.y))
+            .collect::<Vec<_>>();
+        let spoken = |r: widgets::Row| (r.index, r.narration);
+        let list = narration
+            .items
+            .into_iter()
+            .find_map(|item| match item.what {
+                What::List {
+                    total,
+                    hovered,
+                    selected,
+                    ..
+                } => Some((total, hovered.map(spoken), selected.map(spoken))),
+                _ => None,
+            });
+        (rows, list, narration.tooltip)
+    };
+    assert_eq!(
+        draw(&f.title, [480, 262], 101),
+        (
+            vec![
+                ("Øcho %s".into(), 105.0, 51.0),
+                ("Folder match".into(), 105.0, 87.0)
+            ],
+            Some((
+                2,
+                Some((0, "Select Øcho %s".into())),
+                Some((1, "Select Folder match".into()))
+            )),
+            None,
+        )
+    );
+
+    // Scroll one row. Only the folder match has a downgrade warning.
+    f.title.scroll_worlds(-2.0, (130.0, 60.0), (480.0, 149.0));
+    assert_eq!(
+        draw(&f.title, [480, 149], 103),
+        (
+            vec![("Folder match".into(), 105.0, 51.0)],
+            Some((
+                2,
+                Some((1, "Select Folder match".into())),
+                Some((1, "Select Folder match".into()))
+            )),
+            Some("Newer save. Back up first.".into()),
+        )
+    );
+
+    // The same search after a rename and resize must use the current saves.
+    let Mode::Select { worlds, .. } = &mut f.title.mode else {
+        unreachable!()
+    };
+    worlds[1].name = "Renamed".into();
+    assert_eq!(
+        draw(&f.title, [520, 262], 105),
+        (
+            vec![("Folder match".into(), 125.0, 51.0)],
+            Some((
+                1,
+                Some((0, "Select Folder match".into())),
+                Some((0, "Select Folder match".into()))
+            )),
+            Some("Newer save. Back up first.".into()),
+        )
+    );
+    f.title.search.clear();
+    assert_eq!(
+        draw(&f.title, [520, 262], 107),
+        (
+            vec![
+                ("Hidden".into(), 125.0, 51.0),
+                ("Renamed".into(), 125.0, 87.0),
+                ("Folder match".into(), 125.0, 123.0)
+            ],
+            Some((
+                3,
+                Some((0, "Select Hidden".into())),
+                Some((2, "Select Folder match".into()))
+            )),
+            None,
+        )
+    );
 }
 
 #[test]

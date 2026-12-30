@@ -1678,9 +1678,10 @@ impl Title {
             return;
         }
         let selected = folder.and_then(|folder| {
+            let filter = self.search.to_lowercase();
             worlds
                 .iter()
-                .position(|w| w.folder == folder && self.matches_search(w))
+                .position(|w| w.folder == folder && Self::matches_search(w, &filter))
         });
         self.set_mode(Mode::Select { worlds, selected });
     }
@@ -1929,23 +1930,28 @@ impl Title {
             options.refresh_presets(&self.resources, self.preset_data.as_deref());
         }
     }
-    fn matches_search(&self, world: &WorldEntry) -> bool {
-        let filter = self.search.to_lowercase();
-        world.name.to_lowercase().contains(&filter) || world.folder.to_lowercase().contains(&filter)
+    fn matches_search(world: &WorldEntry, filter: &str) -> bool {
+        filter.is_empty()
+            || world.name.to_lowercase().contains(filter)
+            || world.folder.to_lowercase().contains(filter)
     }
     fn visible_worlds<'a>(
         &self,
         worlds: &'a [WorldEntry],
     ) -> impl Iterator<Item = (usize, &'a WorldEntry)> {
+        let filter = self.search.to_lowercase();
         worlds
             .iter()
             .enumerate()
-            .filter(|(_, w)| self.matches_search(w))
+            .filter(move |(_, w)| Self::matches_search(w, &filter))
+    }
+    fn world_list(&self, worlds: &[WorldEntry], size: (f32, f32)) -> (f32, f32, f32, f32) {
+        Self::world_list_layout(self.visible_worlds(worlds).count(), size)
     }
     /// The world list's top, bottom, rows' left edge and content height.
-    fn world_list(&self, worlds: &[WorldEntry], (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
+    fn world_list_layout(count: usize, (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
         let (w, h) = (w.ceil(), h.ceil());
-        let content = self.visible_worlds(worlds).count() as f32 * ROW_HEIGHT + 4.0;
+        let content = count as f32 * ROW_HEIGHT + 4.0;
         let left = (w / 2.0).floor() - ROW_WIDTH / 2.0;
         (LIST_TOP, h - LIST_BOTTOM, left, content)
     }
@@ -1954,16 +1960,24 @@ impl Title {
     fn world_row_at(
         &self,
         worlds: &[WorldEntry],
-        (x, y): (f32, f32),
+        cursor: (f32, f32),
         size: (f32, f32),
     ) -> Option<(usize, (f32, f32))> {
-        let (top, bottom, left, _) = self.world_list(worlds, size);
+        let count = self.visible_worlds(worlds).count();
+        self.world_row_in(count, cursor, Self::world_list_layout(count, size))
+    }
+    fn world_row_in(
+        &self,
+        count: usize,
+        (x, y): (f32, f32),
+        (top, bottom, left, _): (f32, f32, f32, f32),
+    ) -> Option<(usize, (f32, f32))> {
         if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
             return None;
         }
         let offset = self.scroll.get().amount.trunc();
         let row = ((y - top - 2.0 + offset) / ROW_HEIGHT).floor();
-        if row < 0.0 || row as usize >= self.visible_worlds(worlds).count() {
+        if row < 0.0 || row as usize >= count {
             return None;
         }
         let content_y = top + 4.0 + row * ROW_HEIGHT - offset;
@@ -3150,15 +3164,11 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         batch: &mut HudBatch,
         cursor: (f32, f32),
         size: (f32, f32),
-        worlds: &[WorldEntry],
-        selected: Option<usize>,
+        hovered_icon: Option<&WorldEntry>,
+        selected: Option<&WorldEntry>,
     ) {
         let red = |key: &str| Text::translate(key, &[]).with_color(crate::text::RED);
-        if let Some((row, (rx, ry))) = self.world_row_at(worlds, cursor, size)
-            && (0.0..32.0).contains(&rx)
-            && (0.0..32.0).contains(&ry)
-            && let Some((_, world)) = self.visible_worlds(worlds).nth(row)
-        {
+        if let Some(world) = hovered_icon {
             let lines = if world.corrupted {
                 Vec::new()
             } else if world.locked {
@@ -3182,10 +3192,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             crate::ui::tooltip(batch, atlas, &lines, cursor);
             return;
         }
-        if !selected
-            .and_then(|i| worlds.get(i))
-            .is_some_and(|w| w.file_fixing)
-        {
+        if !selected.is_some_and(|w| w.file_fixing) {
             return;
         }
         let (x, y) = cursor;

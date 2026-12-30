@@ -403,6 +403,7 @@ impl Title {
         }
         let mut fade_from = None;
         let mut row_tooltip = Vec::new();
+        let mut hovered_world_icon = None;
         if crate::widgets::narrating()
             && let Some(info) = self.narration()
         {
@@ -493,7 +494,16 @@ impl Title {
                         true,
                     );
                 }
-                let (top, bottom, left, content) = self.world_list(worlds, (w, h));
+                // Keep original save indices for selection. An empty search needs no row map.
+                let matches = (!self.search.is_empty()).then(|| {
+                    self.visible_worlds(worlds)
+                        .map(|(i, _)| i)
+                        .collect::<Vec<_>>()
+                });
+                let count = matches.as_ref().map_or(worlds.len(), Vec::len);
+                let index = |row: usize| matches.as_ref().map_or(row, |indices| indices[row]);
+                let layout = Self::world_list_layout(count, (w, h));
+                let (top, bottom, left, content) = layout;
                 let mut scroll = self.scroll.get();
                 scroll.clamp(top, bottom, content);
                 self.scroll.set(scroll);
@@ -505,31 +515,32 @@ impl Title {
                 // Entry content sits 2 pixels inside its row.
                 let x = left + 2.0;
                 let mut slot = 0;
-                let hovered = self.world_row_at(worlds, cursor, (w, h));
+                let hovered = self.world_row_in(count, cursor, layout);
+                hovered_world_icon = hovered
+                    .filter(|(_, (rx, ry))| (0.0..32.0).contains(rx) && (0.0..32.0).contains(ry))
+                    .map(|(r, _)| &worlds[index(r)]);
                 // WorldSelectionList: the row under the mouse, else the
                 // selected one.
                 crate::widgets::narratable(|| {
                     use crate::widgets::{ListKind, Narratable, Row};
-                    let rows: Vec<&WorldEntry> =
-                        self.visible_worlds(worlds).map(|(_, w)| w).collect();
-                    let row = |r: usize| Row::new(r, world_narration(rows[r]));
-                    let selected = self
-                        .visible_worlds(worlds)
-                        .position(|(i, _)| Some(i) == *selected);
+                    let row = |r: usize| Row::new(r, world_narration(&worlds[index(r)]));
+                    let selected = (0..count).find(|&r| Some(index(r)) == *selected);
                     Narratable::list(
                         ListKind::Object,
-                        rows.len(),
+                        count,
                         hovered.map(|(r, _)| row(r)),
                         selected.map(row),
                         [0.0, top, w, bottom - top],
                     )
                     .key(crate::widgets::key_of(&"select_world/worlds"))
                 });
-                for (row, (i, world)) in self.visible_worlds(worlds).enumerate() {
+                for row in 0..count {
                     let y = top + 4.0 + row as f32 * ROW_HEIGHT - offset;
                     if y + 32.0 <= top || y >= bottom {
                         continue;
                     }
+                    let i = index(row);
+                    let world = &worlds[i];
                     let mid = y - 2.0 + ROW_HEIGHT / 2.0;
                     if mid > top && mid < bottom {
                         let rect = [x - 2.0, y - 2.0, ROW_WIDTH, ROW_HEIGHT];
@@ -578,9 +589,9 @@ impl Title {
                     slot = (slot + 1) % crate::hud::WORLD_ICON_SLOTS;
                     // WorldListEntry.extractContent: a hovered row dims its
                     // icon under the join arrow, lit under the pointer.
-                    if let Some((_, (rx, ry))) = hovered.filter(|(r, _)| *r == row) {
+                    if hovered.is_some_and(|(r, _)| r == row) {
                         batch.fill(atlas, x, y, 32.0, 32.0, 0xA0909090);
-                        let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry);
+                        let on_icon = hovered_world_icon.is_some();
                         // The icon says what a click does.
                         let names: &[&str] = if world.corrupted {
                             &["error", "marked_join"]
@@ -1109,7 +1120,14 @@ impl Title {
             self.create_tooltip(atlas, batch, cursor, name, *creative, options);
         }
         if let Mode::Select { worlds, selected } = &self.mode {
-            self.select_tooltip(atlas, batch, cursor, (w, h), worlds, *selected);
+            self.select_tooltip(
+                atlas,
+                batch,
+                cursor,
+                (w, h),
+                hovered_world_icon,
+                selected.and_then(|i| worlds.get(i)),
+            );
         }
         if let Mode::Multiplayer(screen) = &self.mode {
             screen.draw_tooltip(atlas, batch, cursor, row_tooltip);
