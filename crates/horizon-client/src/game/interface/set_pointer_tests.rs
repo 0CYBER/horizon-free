@@ -1,12 +1,14 @@
 //! `ClientHost::set_pointer`, vanilla's `GLFW.glfwSetCursorPos` from a screen (Create's
 //! `ValueSettingsScreen.setCursor`), through the window's own event path.
 use super::{Game, Screen};
+use crate::game::native_client_screens::client_screen_tests::{logged_in, menu_type};
 use crate::game::{
     event_loop::EventLoopCtl, input_trace::InputOrigin, native_entity_refs::tests::with_client_game,
 };
+use horizon_protocol::packets::play::{self, Clientbound as C};
 use mod_api::{
-    ClientHost, Flow, Hooks, ModEntry, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseScrolledPreEvent,
+    ClientHost, Flow, Hooks, ModEntry, ScreenInitPostEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenPointerMotionEvent, ScreenRenderPostEvent,
 };
 use std::sync::{Arc, Mutex};
 use winit::{
@@ -245,6 +247,113 @@ fn a_screen_moves_the_pointer_at_every_gui_scale() {
             next_event(game);
             assert_eq!(game_moves(game).len(), moves, "the screen closed first");
             assert!(!host(game, [10.0, 10.0]), "no screen is open");
+        });
+    });
+}
+
+/// A mod keeping the pointer from menu to menu: it moves it from `screen_init_post`.
+struct Keeper(Arc<Mutex<Vec<String>>>);
+
+#[mod_api::__subscriptions]
+impl Hooks for Keeper {
+    fn screen_init_post(&self, host: &dyn ClientHost, event: &mut ScreenInitPostEvent<'_>) {
+        if event.screen.menu.is_some() {
+            let moved = host.set_pointer([70.0, 45.0]);
+            self.0.lock().unwrap().push(format!("init {moved}"));
+        }
+    }
+
+    fn screen_render_post(&self, _: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if event.screen.menu.is_some() {
+            let [x, y] = event.screen.mouse;
+            self.0.lock().unwrap().push(format!("drawn {x} {y}"));
+        }
+    }
+
+    fn screen_pointer_motion(&self, _: &dyn ClientHost, event: &mut ScreenPointerMotionEvent<'_>) {
+        if event.screen.menu.is_some() {
+            let [x, y] = event.screen.mouse;
+            self.0.lock().unwrap().push(format!("moved {x} {y}"));
+        }
+    }
+}
+
+/// Every menu the server opens is a new screen with its own `screen_init_post`, also one of the
+/// type already open, replaced or closed and opened before a frame; and a move asked for there
+/// shows in that menu's first frame, the move itself still made afterwards with its events.
+#[test]
+#[ignore = "daily"]
+fn a_reopened_menu_is_first_drawn_with_the_pointer_where_a_mod_put_it() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![ModEntry::new("keeper", Box::new(Keeper(seen.clone())))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let _reader = logged_in(game);
+            game.remote.as_mut().unwrap().level_load.finish();
+            let (_event_loop, window) = hidden_window(SIZE);
+            game.options.offscreen = true;
+            game.renderer = Some(game.new_renderer(window.clone()).unwrap());
+            game.window = Some(window);
+            game.title = None;
+            let menu = menu_type("minecraft:generic_9x3");
+            let open = |game: &mut Game<'_>, container: i32| {
+                game.handle_packet(C::OpenScreen(play::OpenScreen {
+                    container,
+                    menu,
+                    title: horizon_core::nbt::Tag::String("Chest".into()),
+                }))
+                .unwrap();
+            };
+            let frame = |game: &mut Game<'_>| {
+                game.render_with(|_, _| Ok(true)).unwrap();
+                std::mem::take(&mut *seen.lock().unwrap())
+            };
+            let centre_away = |game: &mut Game<'_>| {
+                send(
+                    game,
+                    WindowEvent::CursorMoved {
+                        device_id: DeviceId::dummy(),
+                        position: PhysicalPosition::new(8.0, 8.0),
+                    },
+                );
+            };
+            let first = ["init true", "drawn 70 45"];
+            open(game, 1);
+            assert_eq!(frame(game), first);
+            // Replaced by a menu of the same type.
+            centre_away(game);
+            seen.lock().unwrap().clear();
+            open(game, 2);
+            assert_eq!(frame(game), first);
+            // Closed and opened again before a frame.
+            game.handle_packet(C::ContainerClose(play::ContainerClose { container: 2 }))
+                .unwrap();
+            open(game, 3);
+            assert_eq!(frame(game), first);
+            // A workstation's menu takes another path through the packet's handler.
+            let anvil = menu_type("minecraft:anvil");
+            for container in [4, 5] {
+                centre_away(game);
+                seen.lock().unwrap().clear();
+                game.handle_packet(C::OpenScreen(play::OpenScreen {
+                    container,
+                    menu: anvil,
+                    title: horizon_core::nbt::Tag::String("Anvil".into()),
+                }))
+                .unwrap();
+                assert_eq!(frame(game), first);
+            }
+            // The frame's end put the pointer back: the move is made by the next event.
+            assert_eq!(game.screen_mouse()[0].round(), 2.0);
+            seen.lock().unwrap().clear();
+            send(
+                game,
+                WindowEvent::ModifiersChanged(winit::event::Modifiers::from(
+                    winit::keyboard::ModifiersState::empty(),
+                )),
+            );
+            assert_eq!(game.screen_mouse(), [70.0, 45.0]);
+            assert_eq!(*seen.lock().unwrap(), ["moved 70 45"]);
         });
     });
 }

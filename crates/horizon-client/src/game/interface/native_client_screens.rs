@@ -105,7 +105,7 @@ impl Game<'_> {
 mod editor_overlay_tests;
 
 #[cfg(test)]
-mod client_screen_tests {
+pub(in crate::game) mod client_screen_tests {
     use super::*;
     use crate::game::native_entity_refs::tests::with_client_game;
     use crate::game::remote::tests::connect_menu_test;
@@ -132,7 +132,7 @@ mod client_screen_tests {
 
     /// A window logged in to the overworld at (0.5, 65, 0.5), its player made
     /// by the server's position packet, with everything the login sent drained.
-    pub(super) fn logged_in(game: &mut Game<'_>) -> ConnReader {
+    pub(in crate::game) fn logged_in(game: &mut Game<'_>) -> ConnReader {
         let (mut reader, _writer) = connect_menu_test(game);
         game.handle_packet(C::Login(crate::game::login_fixture::overworld(7)))
             .unwrap();
@@ -150,7 +150,7 @@ mod client_screen_tests {
     }
 
     /// A menu's network id, from the prepared registries report.
-    fn menu_type(name: &str) -> i32 {
+    pub(in crate::game) fn menu_type(name: &str) -> i32 {
         let root = std::path::PathBuf::from(
             std::env::var_os("HORIZON_TEST_RESOURCES")
                 .expect("set HORIZON_TEST_RESOURCES to prepared resources"),

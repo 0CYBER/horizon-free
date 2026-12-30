@@ -1,0 +1,2 @@
+# The pointer a mod keeps from one server menu to the next (#31936). Prepared assets, a window and Vulkan.
+horizon-client game::set_pointer_tests::a_reopened_menu_is_first_drawn_with_the_pointer_where_a_mod_put_it lib daily resources

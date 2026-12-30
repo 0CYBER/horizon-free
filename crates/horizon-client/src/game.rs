@@ -9146,6 +9146,16 @@ impl Game<'_> {
         &mut self,
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
+        let mut pointer = None;
+        let drawn = self.render_frame_with(&mut pointer, consume);
+        self.end_pointer_for_frame(pointer);
+        drawn
+    }
+    fn render_frame_with(
+        &mut self,
+        pointer: &mut Option<[GuiPointer; 2]>,
+        consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
+    ) -> Result<bool> {
         self.shader_overlay_frame = false;
         self.reload_overlay_draw = None;
         // Every read of `hud_layer_bounds` in this frame sees the last HUD pass's boxes.
@@ -9154,6 +9164,8 @@ impl Game<'_> {
         let prepare = spans::guard("prepare");
         let mut pr = spans::laps();
         self.prepare_frame_resources();
+        // What the screen's hooks just asked of the pointer shows in this frame.
+        *pointer = self.pointer_for_frame();
         if self.integrated_starting.is_some()
             || (self.pending_entry.is_some() && !self.graphics_api_shown())
         {

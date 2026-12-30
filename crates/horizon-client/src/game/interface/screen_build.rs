@@ -308,6 +308,12 @@ pub(super) struct ScreenState {
     /// Control ids removed by `screen_init_post` listeners for the current
     /// in-game screen initialization; cleared on every re-init.
     pub(super) removed_children: std::collections::HashSet<String>,
+    /// The server opened a menu since the screen was last observed. It is a new screen, with
+    /// an init of its own, though it may look like the one before (`ScreenEvent.Init.Post`).
+    pub(super) menu_opened: bool,
+    /// A `screen_opening` listener opened the inventory in place of another screen, with
+    /// its init already raised.
+    pub(super) inventory_redirected: bool,
 }
 
 /// One frame's `RenderInventoryMobEffects` answer and what it was taken for.

@@ -2,7 +2,8 @@
 
 pub trait Hooks {
     /// A screen was observed opening or changing rectangle, at most once per frame
-    /// (`ScreenEvent.Init.Post`).
+    /// (`ScreenEvent.Init.Post`). Each menu the server opens is a new screen, also one of the
+    /// type already open.
     #[hook(
         side = "client",
         contract = "listen",

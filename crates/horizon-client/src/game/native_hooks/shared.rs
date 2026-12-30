@@ -430,6 +430,7 @@ impl Game<'_> {
             .observed_now()
             .unwrap_or_else(|| self.observe_view(self.screen_change_view(self.screen)));
         self.run_screen_init_post(&observed.view());
+        self.screen_state.inventory_redirected = target == ScreenTarget::Inventory;
         true
     }
     /// What `set_screen` does once the hooks have answered: `screen` opens,
@@ -899,8 +900,12 @@ impl Game<'_> {
     /// and in the same order, but after the change. `screen_init_post`
     /// follows for every kind, on opening and on a resize.
     fn observe_change(&mut self, current: Option<ObservedScreen>) {
+        let reopened = std::mem::take(&mut self.screen_state.menu_opened);
+        self.screen_state.inventory_redirected = false;
         let changed = match (&self.screen_state.observed, &current) {
-            (Some(old), Some(new)) => old.id != new.id || old.menu != new.menu,
+            (Some(old), Some(new)) => {
+                (reopened && !new.overlay) || old.id != new.id || old.menu != new.menu
+            }
             (None, None) => false,
             _ => true,
         };

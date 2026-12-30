@@ -34,6 +34,7 @@ impl Game<'_> {
         self.station = Some(Station::new_kind(kind, pos));
         self.set_screen(Screen::Inventory);
         self.capture(false);
+        self.note_server_menu();
     }
 
     /// Window `container` is the server's workstation menu, open here.
