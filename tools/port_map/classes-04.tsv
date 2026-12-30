@@ -159,7 +159,7 @@ PotentSulfurBlockEntity.getUnobstructedBlockCount	port	crates/horizon-client-ren
 PotentSulfurBlockEntity.geyserPositional	port	crates/horizon-client/src/game/blocks/potent_sulfur.rs::geyser_positional	ticked in arismoko/horizon#3516; `PotentSulfurBlockEntity.geyserPositional` is cited at crates/horizon-client/src/game/blocks/potent_sulfur.rs:55
 PotentSulfurBlockEntity.haveLineOfSight	port	crates/horizon-client-render/src/potent_sulfur.rs::have_line_of_sight	a clip over the collider shapes between the two points, water and passable blocks let through
 PotentSulfurBlockEntity.isGeyserPassableBlock	port	crates/horizon-client-render/src/potent_sulfur.rs::is_geyser_passable_block	air, water, or a block the gas passes through
-PotentSulfurBlockEntity.loadAdditional	port	crates/horizon-client/src/save.rs::decode_block_entity	the countdown is read back, the only field vanilla's tag carries (eruptionTick is transient, and saveAdditional writes countdown alone)
+PotentSulfurBlockEntity.loadAdditional	port	crates/horizon-client/src/save/block_entities.rs::decode_block_entity	the countdown is read back, the only field vanilla's tag carries (eruptionTick is transient, and saveAdditional writes countdown alone)
 PotentSulfurBlockEntity.setLevel	inline	crates/horizon-client/src/game/blocks/potent_sulfur.rs::client_tick_potent_sulfur	the eruption tick is set to the level's game time while it is still -1, as setLevel does when the entity learns its level
 PotentSulfurBlockEntity.spawnGeyserParticle	port	crates/horizon-client/src/game/blocks/potent_sulfur.rs::Game::spawn_geyser_particle	ticked in arismoko/horizon#3516; `PotentSulfurBlockEntity.spawnGeyserParticle` is cited at crates/horizon-client/src/game/blocks/potent_sulfur.rs:380
 PotentSulfurBlockEntity.spawnNoxiousGasCloudParticle	port	crates/horizon-client/src/game/blocks/potent_sulfur.rs::Game::spawn_noxious_gas_cloud_particle	ticked in arismoko/horizon#3516; `PotentSulfurBlockEntity.spawnNoxiousGasCloudParticle` is cited at crates/horizon-client/src/game/blocks/potent_sulfur.rs:395
@@ -225,10 +225,10 @@ ChunkStep.getAccumulatedRadiusOf	inline	crates/horizon-client-render/src/streami
 ChunkStep.Builder	skip:java		builder for chunk steps
 ChunkIOErrorReporter.createMisplacedChunkReport	skip:other		report text for a chunk saved at another position; Horizon logs its own load error
 RecreatingSimpleRegionStorage	skip:java		close: Rust closes the file on drop
-RegionFileStorage.cache	port	crates/horizon-client/src/save.rs::cached_region
+RegionFileStorage.cache	port	crates/horizon-client/src/save/region_io.rs::cached_region
 RegionFileStorage.close	skip:java		files close on drop
 RegionFileStorage.flush	port	crates/horizon-world/src/region.rs::RegionFile::sync
-RegionFileStorage.getRegionFile	port	crates/horizon-client/src/save.rs::cached_region
+RegionFileStorage.getRegionFile	port	crates/horizon-client/src/save/region_io.rs::cached_region
 RegionFileStorage.read	port	crates/horizon-world/src/region.rs::RegionFile::read
-RegionFileStorage.scanChunk	port	crates/horizon-client/src/save.rs::read_region_record
+RegionFileStorage.scanChunk	port	crates/horizon-client/src/save/region_io.rs::read_region_record
 RegionFileStorage.write	port	crates/horizon-world/src/region.rs::RegionFile::write

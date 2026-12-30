@@ -30,7 +30,7 @@ CarvingMask.visit	port	crates/horizon-core/src/carving.rs::CarvingMask::try_visi
 CarvingMask.visitSegment	port	crates/horizon-core/src/carving.rs::Cursor::next	splits runs into per-column bottom and top
 ChunkAccess.getHighestSectionPosition	port	crates/horizon-world/src/worldgen/terrain.rs::TerrainChunk::highest_section_y	-
 ChunkAccess.replaceMissingSections	skip:java	-	sections are allocated up front, so there are no null slots to fill
-ChunkAccess.getBlockEntitiesPos	inline	crates/horizon-client/src/save.rs::chunks_with_block_entities	gap: minor: block entity positions are read from the chunk's list when saving; no separate position set
+ChunkAccess.getBlockEntitiesPos	inline	crates/horizon-client/src/save/block_entities.rs::chunks_with_block_entities	gap: minor: block entity positions are read from the chunk's list when saving; no separate position set
 ChunkAccess.getOrCreateHeightmapUnprimed	port	crates/horizon-world/src/worldgen/terrain.rs::TerrainChunk::ensure_heightmap	-
 ChunkAccess.getHeight	port	crates/horizon-world/src/heightmap.rs::Heightmap::highest_taken	-
 ChunkAccess.addReferenceForStructure	inline	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::references	references are derived from the starts on each call; nothing is stored per chunk
@@ -62,7 +62,7 @@ DataLayer.isDefinitelyFilledWith	skip:java	-	homogeneity shortcut; Horizon keeps
 LevelChunk.<init>	port	crates/horizon-client-render/src/chunk.rs::Chunk::empty	gap: minor: builds an empty chunk only; loading saved data is in save.rs
 LevelChunk.setUnsavedListener	skip:java	-	save-listener hook; Horizon tracks dirty sections instead
 LevelChunk.markUnsaved	skip:other	-	save bookkeeping only; Horizon tracks dirty sections
-LevelChunk.getTicksForSerialization	port	crates/horizon-client/src/save.rs::tick_list	serializes the pending ticks
+LevelChunk.getTicksForSerialization	port	crates/horizon-client/src/save/chunk_encode.rs::tick_list	serializes the pending ticks
 LevelChunk.getListenerRegistry	skip:java	-	per-section game-event registry lookup; Horizon dispatches game events by position (update.rs game_event)
 LevelChunk.createBlockEntity	port	crates/horizon-client-render/src/containers.rs::BlockEntity::for_block	-
 LevelChunk.getBlockEntity	skip:other	-	World.block_entities is read directly by the game (game.rs:764, 4000); no lookup function
@@ -106,21 +106,21 @@ ProtoChunk.addEntity	port	crates/horizon-world/src/worldgen/generator_decoration
 ProtoChunk.setStartForStructure	missing	-	minor: unsure: no below-zero retrogen bounds check on structure starts found
 ProtoChunk.setPersistedStatus	missing	-	minor: unsure: no setter for a proto chunk's persisted status found
 ProtoChunk.packOffsetCoordinates	inline	crates/horizon-world/src/worldgen/terrain.rs::TerrainChunk::mark_postprocessing	the packed x|y|z offset is built inline
-ProtoChunk.unpackOffsetCoordinates	inline	crates/horizon-client/src/save.rs::decode_proto	the stored PostProcessing shorts are unpacked to block positions: chunk x/z, the section's Y, and the packed 4-bit offsets
+ProtoChunk.unpackOffsetCoordinates	inline	crates/horizon-client/src/save/chunk_decode.rs::decode_proto	the stored PostProcessing shorts are unpacked to block positions: chunk x/z, the section's Y, and the packed 4-bit offsets
 ProtoChunk.markPosForPostProcessing	port	crates/horizon-world/src/worldgen/terrain.rs::TerrainChunk::mark_postprocessing	-
 ProtoChunk.getBlockEntityNbtForSaving	port	crates/horizon-client/src/save/block_entity_encode.rs::encode	the tag a chunk writes per block entity: id, x, y, z, keepPacked and the components
 ProtoChunk.removeBlockEntity	inline	crates/horizon-world/src/worldgen/generator_decoration.rs::World::set_block	entry is dropped when the block at the position changes
 Strategy.getIndex	port	crates/horizon-client-render/src/chunk.rs::index	block form (y<<8 | z<<4 | x); the biome form is biome_chunk.rs::index
 ChunkStatus.register	skip:data	-	status registry entry
 ChunkStatus.getStatusList	skip:data	-	status list is the ALL constant in chunk_status.rs
-EntityStorage.storeEntities	port	crates/horizon-client/src/save.rs::SaveDir::save_entities	-
+EntityStorage.storeEntities	port	crates/horizon-client/src/save/save_dir_write.rs::SaveDir::save_entities	-
 EntityStorage.reportSaveFailureIfPresent	skip:other	-	error reporting plumbing; failures come back as Result from save_entities
 EntityStorage.reportLoadFailureIfPresent	skip:other	-	error reporting plumbing; failures come back as Result from load_entities
 IOWorker.isOldChunkAround	port	crates/horizon-client/src/old_world.rs::SavedOldWorld::is_old_chunk_around	the region files within range are scanned once each (SaveDir::old_chunk_bits) and searched for an old chunk
 IOWorker.getOrCreateOldDataForRegion	skip:java	-	cache of old-chunk data per region
 IOWorker.createOldDataForRegion	skip:java	-	cache of old-chunk data per region
-IOWorker.isOldChunk	inline	crates/horizon-client/src/save.rs::SaveDir::old_chunk_bits	the per-record test: DataVersion below 4997, or a blending_data compound
-IOWorker.store	port	crates/horizon-client/src/save.rs::write_region_batch	-
+IOWorker.isOldChunk	inline	crates/horizon-client/src/save/save_dir_read.rs::SaveDir::old_chunk_bits	the per-record test: DataVersion below 4997, or a blending_data compound
+IOWorker.store	port	crates/horizon-client/src/save/region_io.rs::write_region_batch	-
 IOWorker.loadAsync	port	crates/horizon-client-render/src/streaming/traits.rs::ChunkGenerator::load	gap: minor: the saved-chunk hook only; the disk read is in save.rs
 IOWorker.synchronize	skip:java	-	waits for queued async writes; Horizon's save takes a wait flag (streaming.rs Streaming::save)
 IOWorker.scanChunk	missing	-	minor: unsure: no chunk scan step found

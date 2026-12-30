@@ -17,7 +17,7 @@ Squid.getMovementEmission	port	crates/horizon-client/src/mobs/ai.rs::movement_so
 Squid.rotateVector	inline	crates/horizon-client/src/mobs/aquatic.rs::spawn_ink	xRot then yRot of the body angles, inside spawn_ink
 Squid.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	S::Squid arm: ageable group with 0.05 baby chance
 Turtle.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	HAS_EGG and LAYING_EGG as entity metadata 18 and 19
-Turtle.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	home_pos and has_egg written here
+Turtle.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	home_pos and has_egg written here
 Turtle.checkTurtleSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Turtle arm: below sea+4, sand, bright
 Turtle.createAttributes	skip:data		attribute values come from data tables (attr lookups in mobs.rs)
 Turtle.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::turtle_ambient_silent	silent in water, in the air and as a baby
@@ -28,7 +28,7 @@ Wolf.registerGoals	port	crates/horizon-client/src/mobs/tame.rs::register
 Wolf.getSoundSet	port	crates/horizon-client/src/mobs/finalize.rs::variant_sound
 Wolf.createAttributes	skip:data		attribute values come from data tables
 Wolf.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	flags, variant and anger metadata sent to clients
-Wolf.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	CollarColor written
+Wolf.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	CollarColor written
 Wolf.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	CollarColor, sound_variant (generic read) and anger (persistent-anger read) read, Sitting restored independently; live command writes initialize the wolf's remaining anger at the current level clock
 Wolf.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the sound variant is stored and `variant_sound` reads it for the wolf's growl, pant and whine
 Wolf.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::ambient_sound	angry reads the persistent anger timer (`tame::angry`) and plays the variant's growl, else a calm wolf plays its variant's pant or whine
@@ -101,27 +101,27 @@ ArmorStand.playBrokenSound	inline	crates/horizon-client/src/game/entities/armor_
 ArmorStand.setYBodyRot	port	crates/horizon-client/src/entities.rs::ArmorStand::set_body_yaw	writes the previous body and rotation samples and both head samples
 ArmorStand.setYHeadRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
 ArmorStand.kill	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	removes the stand; no game event
-ArmorStand.setSmall	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_from_nbt	Small tag
+ArmorStand.setSmall	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Small tag
 ArmorStand.isSmall	skip:other		accessor; reads the small field
-ArmorStand.setShowArms	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_from_nbt	ShowArms tag
+ArmorStand.setShowArms	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	ShowArms tag
 ArmorStand.showArms	skip:other		accessor; reads the show_arms field
-ArmorStand.setNoBasePlate	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_from_nbt	NoBasePlate tag
+ArmorStand.setNoBasePlate	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	NoBasePlate tag
 ArmorStand.showBasePlate	skip:other		accessor; reads the no_base_plate field
-ArmorStand.setMarker	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_from_nbt	Marker tag
+ArmorStand.setMarker	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Marker tag
 ArmorStand.isMarker	skip:other		accessor; reads the marker field
 ArmorStand.setBit	skip:other		packed-flag helper; Horizon keeps separate bools and packs them when sent
 ArmorStand.skipAttackInteraction	missing		minor: adventure-mode protection on stand hits is not checked
 ArmorStand.onSyncedDataUpdated	skip:other		client refresh when flags sync; bounds are computed on demand
 ArmorStand.getDimensionsMarker	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_hit	marker stands are skipped, so they have no box
 ArmorStand.getLightProbePosition	port	crates/horizon-client/src/entities.rs::ArmorStand::light_probe	a marker walks the cells of its non-marker box (BlockPos.betweenClosed, x fastest) for a brightness-15 cell, else the brightest; any other stand is lit from its eye (eyeHeight 1.7775, 0.9875 small)
-ArmorStand.setArmorStandPose	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_from_nbt	Pose tag read into the six pose parts
-ArmorStand.getArmorStandPose	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_to_nbt	Pose tag written from the six pose parts
+ArmorStand.setArmorStandPose	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Pose tag read into the six pose parts
+ArmorStand.getArmorStandPose	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_to_nbt	Pose tag written from the six pose parts
 BlockAttachedEntity.skipAttackInteraction	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::attack_cushion	the mayInteract gate and the break; frames and paintings keep their own copies
 BlockAttachedEntity.kill	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::break_cushion	removal and the break; no game event
 BlockAttachedEntity.ignoreExplosion	port	crates/horizon-client/src/game/entities/explosion.rs::blast_spares_decorations	a source in water spares paintings, item frames, cushions and armour stands, and so does a blast that keeps blocks without mob griefing; read when the blast picks its entities
 BlockAttachedEntity.move	missing		minor: a piston push does not break a cushion, painting or frame here
 BlockAttachedEntity.push	missing		minor: a push from a blast or piston does not break a cushion, painting or frame
-BlockAttachedEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::cushion_from_nbt	gap: minor: no 16-block check on block_pos; the stored block is used as is
+BlockAttachedEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::cushion_from_nbt	gap: minor: no 16-block check on block_pos; the stored block is used as is
 Cushion.isBreakingDeniedFor	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::attack_cushion	the may_build gate
 Cushion.isBreakingDeniedAtPosFor	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::attack_cushion	the mayInteract gate, folded into the one may_build check
 Cushion.tickAtCheckInterval	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::tick_cushions	gap: minor: fluid effects not applied; fire and survival checked every 100 ticks
@@ -131,7 +131,7 @@ Cushion.canBePlacedAt	port	crates/horizon-client/src/cushion.rs::can_place
 Cushion.wouldSurviveAt	port	crates/horizon-client/src/cushion.rs::survives
 Cushion.hasAnchorBelow	inline	crates/horizon-client/src/cushion.rs::survives	anchor scan under the box
 Cushion.isCoveredBySuffocatingBlocks	inline	crates/horizon-client/src/cushion.rs::survives	per-block suffocating test through PlacementWorld::suffocating
-Cushion.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::cushion_from_nbt	color tag read
+Cushion.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::cushion_from_nbt	color tag read
 Cushion.get	port	crates/horizon-client/src/game/entities/pick_entity.rs::Game::pick_result_of	the pick gives the cushion item in its colour
 Cushion.applyImplicitComponent	port	crates/horizon-client/src/game/entities/cushions.rs::Game::place_cushion	colour from the stack's cushion colour data
 HangingEntity.onSyncedDataUpdated	skip:other		client resync of the facing; Horizon keeps the facing as a field

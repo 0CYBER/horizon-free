@@ -29,7 +29,7 @@ SulfurCubeArchetypes.archetype	skip:data		builds the speed, bounce, friction and
 SulfurCubeArchetypes.contactDamage	skip:data		hot archetype's contact damage is a field of the table
 SulfurCubeArchetypes.register	skip:data		registry registration
 TamableAnimal.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	wolf, cat, parrot and both nautilus variants flags and owner UUID are sent to LAN guests and applied by the client (remote_mob_data.rs::apply)
-TamableAnimal.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Owner and modeled Sitting for wolf, cat, parrot and both nautili (their species codec)
+TamableAnimal.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Owner and modeled Sitting for wolf, cat, parrot and both nautili (their species codec)
 TamableAnimal.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	owner makes the mob tame (wolf health 40 on the setTame(false, true) path); Sitting restored independently of owner for wolf/cat/parrot and, via nautilus::from_nbt, both nautili; a legacy owner name converts as vanilla's EntityReference.readWithOldOwnerConversion does (a dedicated server through its user cache and profile lookup, else the offline player; single player through its known players, else the offline player), a UUID spelling as the codec reads it
 TamableAnimal.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	event 7 hearts, event 6 smoke, seven particles
 TamableAnimal.isTame	skip:other		a field: Mob.extra.tame

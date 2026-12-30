@@ -43,7 +43,7 @@ AbstractInterpolationHandler.adjustInterpolationTargetFromDeltas	port	crates/hor
 AbstractInterpolationHandler.setLastPositionAndRotation	inline	crates/horizon-client/src/game/network/remote/vehicle_interpolation.rs::Game::step_driven_mount	The driven mount and boat save their interpolated pose before local travel
 AgeableMob.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	the baby flag (baby_index) and AGE_LOCKED after it; a kind outside baby_index (sulfur cube, nautilus, happy ghast) sends neither
 AgeableMob.getAge	inline	crates/horizon-client/src/game/network/remote_mob_data.rs::apply	m.extra.age on the host; a remote client only learns baby or not (-1 or 0)
-AgeableMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	modeled Age, ForcedAge and AgeLocked for baby-capable creatures; zombie nautiluses omit ignored raw age keys
+AgeableMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	modeled Age, ForcedAge and AgeLocked for baby-capable creatures; zombie nautiluses omit ignored raw age keys
 AgeableMob.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Age/ForcedAge through int_value (entity_nbt.rs:2075); AgeLocked unchanged
 AgeableMob.canBeABaby	port	crates/horizon-client/src/mobs/species.rs::can_be_a_baby	false for the frog, parrot, zombie nautilus, camel husk, slime and magma cube, true for the rest of the ageable tree and for the zombie/piglin/zoglin synced flag
 AgeableMob.isBaby	port	crates/horizon-client/src/mobs/living.rs::Mob::is_baby	canBeABaby && getAge() < 0: a negative Age alone is not a baby, so the box, voice, breeding, growth and loot stay an adult's
@@ -59,9 +59,9 @@ AreaEffectCloud.applyImplicitComponents	inline	crates/horizon-client/src/game/it
 AreaEffectCloud.applyImplicitComponent	inline	crates/horizon-client/src/game/items/potions.rs::Game::splash	same: potion contents only
 Avatar.defineSynchedData	port	crates/horizon-client/src/lan/hub.rs::Hub::player_state	gap: minor: skin parts (entry 16) are sent, the main hand entry is not
 Avatar.isModelPartShown	port	crates/horizon-client/src/game/network/remote/skins.rs::Game::update_remote_skins_body	the Skin Customization cape option reaches the drawn player
-Bucketable.loadDefaultDataFromBucketTag	port	crates/horizon-client/src/entity_nbt.rs::apply_item_components	NoAI, Silent, NoGravity, Glowing, Invulnerable, PersistenceRequired and Health, read from the bucket's entity data
+Bucketable.loadDefaultDataFromBucketTag	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	NoAI, Silent, NoGravity, Glowing, Invulnerable, PersistenceRequired and Health, read from the bucket's entity data
 ContainerUser.getLivingEntity	skip:java		interface cast; every container user here is the player
-ConversionTracker.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Zombie-derived InWaterTime saves -1 unless cached eyes are in water; gap: supplied NBT can still shadow live counter progress
+ConversionTracker.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Zombie-derived InWaterTime saves -1 unless cached eyes are in water; gap: supplied NBT can still shadow live counter progress
 ConversionTracker.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	affliction time (0 when absent) and a conversion started from the saved time (entity_nbt.rs:2618), for drowned, stray, husk and zombie-villager mobs
 ConversionTracker.doConversion	inline	crates/horizon-client/src/mobs/undead.rs::custom_server_ai_step	gap: player: zombie to drowned, husk to zombie and skeleton to stray (and piglin to zombified piglin, hoglin to zoglin) spawn a fresh mob through SpawnKind, so the old one's armor, held items, name tag and effects are lost
 ConversionType.convertCommon	port	crates/horizon-client/src/game/mobs/zombie_villagers.rs::carry_over	gap: player: only villager and zombie villager conversions use it (dispenser.rs::Game::convert_mob copies the flags for shearing); drowned, stray, zombified piglin, zoglin, frog and witch conversions go through SpawnKind and carry only baby, yaw and persistence, so name tag, armor, held items and effects are lost; the absorption is copied by `mobs/conversion.rs::single` (the SINGLE path), tags are never copied
@@ -99,7 +99,7 @@ Display.TextDisplay.createFreshTextRenderState	inline	crates/horizon-client/src/
 Display.TextDisplay.createInterpolatedTextRenderState	port	crates/horizon-client/src/text_display.rs::TextDisplayData::blend	opacity and the four background channels interpolate linearly
 Display.TextDisplay.cacheDisplay	inline	crates/horizon-client/src/game/entities/text_displays.rs::Game::text_display_geometry	the split lines and widths are cached in RemoteTextDisplay::lines until the render state changes
 Display.TransformationInterpolator.get	port	crates/horizon-client/src/text_display.rs::TextDisplayData::blend	translation and scale lerp, both rotations slerp
-DropChances.filterDefaultValues	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	only the chances that are not the default 0.085 are written; an all-default set is dropped from the tage and reload
+DropChances.filterDefaultValues	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	only the chances that are not the default 0.085 are written; an all-default set is dropped from the tage and reload
 DropChances.toEnumMap	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	the saved drop_chances compound read back by slot name (entity_nbt.rs:2065), missing slots keeping the default
 DropChances.withEquipmentChance	port	crates/horizon-client/src/mobs/finalize.rs::set_drop_chance	stored per slot in extra.drop_chances
 ElytraAnimationState.tick	port	crates/horizon-client/src/mobs.rs::ElytraAnimation::tick

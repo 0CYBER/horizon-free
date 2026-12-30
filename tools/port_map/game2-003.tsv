@@ -18,7 +18,7 @@ Strider.StriderPathNavigation.createPathFinder	port	crates/horizon-client/src/mo
 Strider.StriderPathNavigation.isStableDestination	port	crates/horizon-client/src/mobs/nav.rs::Mob::stable_destination	lava counts as stable for lava walkers
 Vex.registerGoals	port	crates/horizon-client/src/mobs/vex.rs::register	float, charge, random move, look goals, owner and player targets
 Vex.restoreFrom	missing		no mob `restoreFrom`: a vex that changes dimension keeps no owner link
-Vex.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	owner is written as the owner's UUID, nothing when the vex has no owner; bound_pos only when bound, life_ticks only with a limited life
+Vex.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	owner is written as the owner's UUID, nothing when the vex has no owner; bound_pos only when bound, life_ticks only with a limited life
 Vex.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	vex::read_nbt in mob_from_nbt_at: bound_pos, life_ticks (absent = no limit) and owner kept as the UUID the save names
 Vex.getVexFlag	inline	crates/horizon-client/src/mobs/vex.rs::Charge::can_continue	the charging bit is the plain extra.flag; there is no flags byte
 Vex.setVexFlag	inline	crates/horizon-client/src/mobs/vex.rs::Charge::start	start sets extra.flag; stop and tick clear it
@@ -82,7 +82,7 @@ CreakingAi.initCoreActivity	port	crates/horizon-client/src/mobs/monster_brain.rs
 CreakingAi.initIdleActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	idle: attack active creakings, look sometimes, stroll, look-walk or do nothing
 CreakingAi.initFightActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	fight: walk to target, melee on a 40 tick cooldown, stop when unreachable
 AbstractCubeMob.registerGoals	port	crates/horizon-client/src/mobs/cube.rs::register	float, random direction, keep jumping, attack goal and player and golem targets
-AbstractCubeMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Size stored minus one, and wasOnGround
+AbstractCubeMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Size stored minus one, and wasOnGround
 AbstractCubeMob.refreshDimensions	skip:other		bounds are read from the size on each use, so there is no separate refresh; the position is never reset
 AbstractCubeMob.onSyncedDataUpdated	missing		no size sync from a spawn or a data update: `mobs/living.rs` takes a mob's dimensions from its own size, and `game/network/remote/mod.rs` applies no cube size
 AbstractCubeMob.setUpSplitCube	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_died	gap: minor: children get half size and the same fixed offsets, but no random yaw
@@ -135,7 +135,7 @@ Hoglin.checkHoglinSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs:
 Hoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	20 percent start as babies
 Hoglin.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	takes #hoglin_food as an Animal, then stays
 Hoglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	zombification turns it into a zoglin with nausea
-Hoglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	gap: minor: CannotBeHunted is not written
+Hoglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	gap: minor: CannotBeHunted is not written
 Hoglin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	IsImmuneToZombification, TimeInOverworld and CannotBeHunted (false when absent; the former CannotBeHunted gap is closed)
 Hoglin.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	gap: minor: the hoglin child is not made persistent
 HoglinAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them

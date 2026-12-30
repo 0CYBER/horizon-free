@@ -15,15 +15,15 @@ SpellcasterIllager.getCurrentSpell	skip:other		getter; Horizon reads extra.varia
 SpellcasterIllager.SpellcasterUseSpellGoal.canContinueToUse	port	crates/horizon-client/src/mobs/illager.rs::UseSpell::can_continue	target alive and warm-up left
 Vindicator.registerGoals	port	crates/horizon-client/src/mobs/illager.rs::register_vindicator	break door, open door, hold ground, melee, Johnny goal
 Vindicator.createAttributes	skip:data		attribute defaults (speed 0.35, follow 12, health 24, attack 5) live in data tables
-Vindicator.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Johnny: 1b is written while the latched flag is set, nothing otherwise
+Vindicator.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Johnny: 1b is written while the latched flag is set, nothing otherwise
 Vindicator.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Johnny, false when absent; a name that is Johnny latches it again on the next AI step
 Vindicator.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	raider spawn, then equipment and enchantments; the door flag it sets each tick comes from vindicator_server_ai_step
 Vindicator.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::populate	iron axe unless the mob is in a raid
 Vindicator.setCustomName	inline	crates/horizon-client/src/mobs/illager.rs::vindicator_server_ai_step	the latch, taken from the live name each AI step: once it is Johnny it stays, which is what adds `extra.johnny`
 Vindicator.VindicatorBreakDoorGoal.canContinueToUse	port	crates/horizon-client/src/mobs/doors.rs::BreakDoor::can_continue	still in a raid, plus the base break checks
-AbstractPiglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	writes IsImmuneToZombification and TimeInOverworld
+AbstractPiglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	writes IsImmuneToZombification and TimeInOverworld
 AbstractPiglin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	CanPickUpLoot (true by default for piglin and piglin brute), IsImmuneToZombification and TimeInOverworld
-Piglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	CannotHunt written from the live flag; the read is in mob_from_nbt
+Piglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	CannotHunt written from the live flag; the read is in mob_from_nbt
 AbstractPiglin.customServerAiStep	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	check the dimension's piglins_zombify flag after updating activity
 AbstractPiglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	spawns the zombified piglin with nausea and removes the old one
 Piglin.readAdditionalSaveData	port	crates/horizon-client/src/mobs/piglin.rs::read_brain	baby and inventory are read in entity_nbt::mob_from_nbt; read_brain restores CannotHunt, the anger UUID and remaining anger and hunt TTLs
@@ -110,7 +110,7 @@ Spider.isClimbing	skip:other		getter; Horizon reads the mob's climbing field
 Spider.setClimbing	inline	crates/horizon-client/src/mobs/ai.rs::ai_step	climbing set from the horizontal collision each tick
 Spider.getVehicleAttachmentPoint	port	crates/horizon-client/src/mobs/riders.rs::vehicle_attachment	0.3125 of the scale when the vehicle's box is no wider than the spider's; a wider one falls to the type's vehicle attachment, which is its feet
 Spider.SpiderEffectsGroupData.setRandomEffect	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::spider	hard-difficulty effect: speed, strength, regeneration or invisibility
-AngerManagement.codec	port	crates/horizon-client/src/entity_nbt.rs::warden_anger_to_nbt	the `anger` compound: `suspects` as {uuid, anger} pairs, read back by warden_anger_from_nbt; a warden writes no `angry_at` or `anger_end_time`, which are NeutralMob's
+AngerManagement.codec	port	crates/horizon-client/src/entity_nbt/mob_save.rs::warden_anger_to_nbt	the `anger` compound: `suspects` as {uuid, anger} pairs, read back by warden_anger_from_nbt; a warden writes no `angry_at` or `anger_end_time`, which are NeutralMob's
 AngerManagement.createUuidAngerPairs	port	crates/horizon-client/src/mobs/warden.rs::AngerManagement::unloaded	the suspects in the level by their UUID, then the ones that are away, which are kept by UUID already
 AngerManagement.convertFromUuids	port	crates/horizon-client/src/mobs/warden.rs::AngerManagement::convert_from_uuids	a suspect the level answers for rejoins the live map with the anger it kept; looked up every two anger ticks
 AngerManagement.getTopSuspect	port	crates/horizon-client/src/mobs/warden.rs::AngerManagement::active_entity	first suspect the filter accepts
@@ -122,8 +122,8 @@ Warden.createAttributes	skip:data		attribute defaults (health 500, speed 0.3, da
 Warden.handleEntityEvent	inline	crates/horizon-client/src/mobs/warden.rs::animate	gap: minor: could not confirm the attack animation (event 4) is started here; tendril and sonic boom are
 Warden.onSyncedDataUpdated	inline	crates/horizon-client/src/mobs/warden.rs::set_pose	starts the emerge, dig, roar or sniff animation on pose change
 Warden.updateDynamicGameEventListener	port	crates/horizon-client/src/mobs/warden.rs::listen	vibrations reach the warden through listen; there is no registration step
-Warden.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::warden_anger_to_nbt	the anger list and the vibration listener; `persistent_anger` still leaves the warden out, since it is no NeutralMob
-Warden.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::warden_anger_from_nbt	the saved suspects start in the UUID map; the anger ticks resolve the ones that are loaded by then
+Warden.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::warden_anger_to_nbt	the anger list and the vibration listener; `persistent_anger` still leaves the warden out, since it is no NeutralMob
+Warden.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::warden_anger_from_nbt	the saved suspects start in the UUID map; the anger ticks resolve the ones that are loaded by then
 Warden.playListeningSound	inline	crates/horizon-client/src/mobs/warden.rs::increase_anger	plays the listening sound for the anger level, unless roaring
 WardenAi.initCoreActivity	inline	crates/horizon-client/src/mobs/warden_brain.rs::activities	swim, look at target, look sink, move sink
 WardenAi.initDiggingActivity	inline	crates/horizon-client/src/mobs/warden_brain.rs::activities	force unmount and digging
@@ -163,5 +163,5 @@ Husk.convertsToWhenDrowning	port	crates/horizon-client/src/mobs/undead.rs::custo
 Husk.getConversionSound	port	crates/horizon-client/src/mobs/undead.rs::custom_server_ai_step	1041, `entity.husk.converted_to_zombie`
 ZombieVillager.convertsInWater	port	crates/horizon-client/src/mobs/undead.rs::custom_server_ai_step	false: a zombie villager never drowns into a drowned
 SpellcasterIllager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	SpellTicks binds to the existing live counter for evoker and illusioner, default zero
-SpellcasterIllager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	SpellTicks saves the live Int counter including zero and negative values
+SpellcasterIllager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	SpellTicks saves the live Int counter including zero and negative values
 Evoker.EvokerWololoSpellGoal.canUse	port	crates/horizon-client/src/mobs/illager.rs::UseSpell::can_use	wololo branch: blue sheep range scaled by `getVisibilityPercent` (the `isInvisible` flag or the effect; 0.07 of 16, floor 2)

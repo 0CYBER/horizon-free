@@ -41,7 +41,7 @@ Entity.getPosition	port	crates/horizon-core/src/geometry/mod.rs::Vec3::lerp	prev
 Entity.awardKillScore	inline	crates/horizon-client/src/game.rs::Game::tick	the player's death branch fires entity_killed_player with the killer's type
 Entity.shouldRender	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::Game::entity_sight	range (callers pass default_range: 64x the mean box edge times the view scale) then the frustum/sight test
 Entity.saveAsPassenger	port	crates/horizon-client/src/game/world/persist.rs::Game::mob_tree_nbt	a mob with its riders nested under Passengers; players and unsaved types are skipped
-Entity.getEncodeId	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	the id written is the mob type's id
+Entity.getEncodeId	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	the id written is the mob type's id
 Entity.dropAllLeashConnections	port	crates/horizon-client/src/game/entities/leads.rs::Game::drop_all_leash_connections	FireworkRocketItem.use while gliding; dispenser shears still drop through Game::shear_off_leashes
 Entity.canCollideWith	inline	crates/horizon-client/src/game/mobs/ghasts.rs::Game::player_entity_collisions	gap: player: the entities a player cannot walk through are boats and happy ghasts only; a live shulker (canBeCollidedWith) is not solid, so the player walks through it
 Entity.getDefaultPassengerAttachmentPoint	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	one point per vehicle, so the passenger index is always 0; default is the top of the box
@@ -95,8 +95,8 @@ Entity.getClientPosition	port	crates/horizon-world/src/stepped_interpolation.rs:
 Entity.shouldBeSaved	inline	crates/horizon-client/src/game/world/persist.rs::Game::put_mob_passengers	riders are saved inside their vehicle's tag, not on their own
 Entity.lerpPositionAndRotationStep	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	boats, minecarts, projectiles and orbs of a server step toward the packet's target by 1/steps each tick
 Entity.applyImplicitComponents	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_spawn	ticked in arismoko/horizon#3514; `Entity.applyImplicitComponents` is cited at crates/horizon-client/src/game/entities/armor_stands.rs:390 (in a comment, so `where` names the enclosing fn)
-Entity.applyImplicitComponent	inline	crates/horizon-client/src/entity_nbt.rs::apply_item_components	the stack's components (name, bucket data, variant, trim...) applied to the entity it spawns
-Entity.applyImplicitComponentIfPresent	inline	crates/horizon-client/src/entity_nbt.rs::apply_item_components	each component is applied only when the stack carries it
+Entity.applyImplicitComponent	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the stack's components (name, bucket data, variant, trim...) applied to the entity it spawns
+Entity.applyImplicitComponentIfPresent	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	each component is applied only when the stack carries it
 EntityAttachments.scale	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	the vehicle attachment point is multiplied by the mob's minecraft:scale and the rider's own offset by its scale (vehicle_attachment); a baby hoglin and the avatars have their own points
 EntityAttachments.getNullable	inline	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	gap: minor: only the NAME_TAG default (0.5 above the height) is used, so a sniffer's tag (offset 2.05) sits 0.2 too high
 EntityAttachments.get	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	the point is always found: the species table or the top of the box
@@ -117,8 +117,8 @@ EntityFluidInteraction.Tracker.reset	inline	crates/horizon-world/src/entity_flui
 EntityReference.of	skip:java		references are plain UUID arrays (extra.owner), looked up when used
 EntityReference.getEntity	port	crates/horizon-client/src/game/world/persist.rs::Game::mob_by_uuid	gap: minor: mobs only; the player is matched by its own UUID where it is needed
 EntityReference.resolve	skip:java		class cast check
-EntityReference.store	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Owner is written as an int array UUID
-EntityReference.readWithOldOwnerConversion	port	crates/horizon-client/src/save.rs::owner_uuid_from_tag	an owner saved as a player name converts as vanilla resolves it (dedicated user cache, else profile service when online, else offline; single player checks this session's joiners, then the loaded usercache.json, then offline)
+EntityReference.store	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Owner is written as an int array UUID
+EntityReference.readWithOldOwnerConversion	port	crates/horizon-client/src/save/nbt_helpers.rs::owner_uuid_from_tag	an owner saved as a player name converts as vanilla resolves it (dedicated user cache, else profile service when online, else offline; single player checks this session's joiners, then the loaded usercache.json, then offline)
 EntityReference.equals	skip:java		UUIDs are compared directly
 world/entity/EntitySelector.withinDistance	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::fight_has_players	the 192 block range around (0, 128, 0) for the dragon fight's valid players
 EntityType.appendCustomEntityStackConfig	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::apply_spawn_egg_entity_data	a spawn egg stack with a minecraft:entity_data component merges it over the spawned mob's own compound, from a spawn egg or a dispenser, with EntityType.updateCustomEntityTag's id and op guards
@@ -140,7 +140,7 @@ ExperienceOrb.unstuckIfPossible	port	crates/horizon-client/src/entities.rs::Expe
 ExperienceOrb.awardWithDirection	port	crates/horizon-client/src/game/items/item_entities.rs::Game::spawn_orbs	spawn_orbs_toward carries the rough direction (thrown xp bottles at potions.rs:2529); plain spawn_orbs passes zero
 ExperienceOrb.setUnderwaterMovement	port	crates/horizon-client/src/entities.rs::ExperienceOrb::set_underwater_movement	widened float arithmetic; gap: minor: caller still tests the block at the orb's feet, not its eyes
 ExperienceOrb.hurtServer	port	crates/horizon-client/src/entities.rs::ExperienceOrb::hurt	ticked in #3514; `ExperienceOrb.hurtServer` is cited at crates/horizon-client/src/entities.rs:538
-ExperienceOrb.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::orb_to_nbt	Health is written from the orb's own health field
-ExperienceOrb.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::orbs_from_nbt	Health is read back, five when the tag has none
+ExperienceOrb.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::orb_to_nbt	Health is written from the orb's own health field
+ExperienceOrb.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::orbs_from_nbt	Health is read back, five when the tag has none
 HumanoidArm.getOpposite	inline	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::hand_geometry	the main hand's side is main_hand_left; the off hand is the other side
 InsideBlockEffectApplier.StepBasedCollector.flushStep	port	crates/horizon-client/src/arrows.rs::Collector::flush	gap: minor: the arrow collector has four effects (clear freeze, fire, lava, extinguish); the player's collector sits in motion.rs check_inside_blocks

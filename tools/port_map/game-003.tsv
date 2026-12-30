@@ -74,7 +74,7 @@ SimpleContainer.moveItemToEmptySlots	inline	crates/horizon-world/src/simple_cont
 SimpleContainer.moveItemToOccupiedSlotsWithSameType	inline	crates/horizon-world/src/simple_container.rs::SimpleContainer::add	first pass of addItem
 SimpleContainer.moveItemsBetweenStacks	inline	crates/horizon-world/src/simple_container.rs::SimpleContainer::add	the grow and shrink with the per-stack limit
 SimpleContainer.fromItemList	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	piglin Inventory read via load_container cut to 8 (entity_nbt.rs:2182), villager Inventory in the same load chain; clean_saved_stacks re-reads
-SimpleContainer.storeAsItemList	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	villager and piglin Inventory written
+SimpleContainer.storeAsItemList	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	villager and piglin Inventory written
 Stopwatches.unpack	port	crates/horizon-client/src/stopwatches.rs::Stopwatches::load
 Stopwatches.pack	port	crates/horizon-client/src/stopwatches.rs::Stopwatches::save
 Stopwatches.add	port	crates/horizon-client/src/stopwatches.rs::Stopwatches::create

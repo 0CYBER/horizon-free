@@ -29,7 +29,7 @@ DragonTakeoffPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mo
 EnderDragonPhase.create	skip:data		phase registry; the ids are fixed in Phase::id
 EnderDragonPhase.createInstance	port	crates/horizon-client/src/game/mobs/dragon.rs::Phase::from_id	builds the default instance for an id
 EnderDragonPhase.getById	port	crates/horizon-client/src/game/mobs/dragon.rs::Phase::from_id	id to phase, unknown ids fall back to Holding
-Mannequin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	ticked in #3514; `Mannequin.addAdditionalSaveData` is cited at crates/horizon-client/src/entity_nbt.rs:376 (in a comment, so `where` names the enclosing fn)
+Mannequin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	ticked in #3514; `Mannequin.addAdditionalSaveData` is cited at crates/horizon-client/src/entity_nbt.rs:376 (in a comment, so `where` names the enclosing fn)
 Mannequin.applyImplicitComponent	missing		minor: the profile from a spawning item is not applied; Horizon has no mannequin item, only summon with a profile tag
 Mannequin.defineSynchedData	inline	crates/horizon-client/src/game/network/remote_mob_data.rs::apply	slots 17 to 19: the profile, DATA_IMMOVABLE and DATA_DESCRIPTION are all read now
 Mannequin.get	skip:other		data-component getter for the PROFILE component; the profile is Mob.profile, read directly
@@ -79,11 +79,11 @@ Abilities.pack	skip:java		record copy for the abilities packet; the flags are re
 PlayerSkin.with	missing		minor: skin patches (body, cape, elytra and model overrides) are not applied on top of a profile skin
 PlayerSkin.Patch.create	skip:java		record factory for the patch; the patch itself is missing (see PlayerSkin.with)
 SpectralArrow.doPostHurtEffects	port	crates/horizon-client/src/game/items/potions.rs::Game::arrow_post_hurt_effects	200-tick Glowing on any target a spectral arrow lands on (creatures.rs:3589); a bow, a crossbow and a dispenser also store the effect on the arrow
-SpectralArrow.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::arrow_to_nbt	Saved integer Duration from modeled spectral state, including constructor default 200; no hit-effect duration claim
-SpectralArrow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::arrow_from_nbt	Adopts signed integer Duration with default 200 into spectral saved state; no setter or hit-effect change
+SpectralArrow.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::arrow_to_nbt	Saved integer Duration from modeled spectral state, including constructor default 200; no hit-effect duration claim
+SpectralArrow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::arrow_from_nbt	Adopts signed integer Duration with default 200 into spectral saved state; no setter or hit-effect change
 SpectralArrow.tick	port	crates/horizon-client/src/game/network/remote_projectiles.rs::Game::arrow_effect_particles	client tick: an effect sparkle at the arrow's position while it is not stuck; the tipped arrow's colour swirls share the fn
 Fireball.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	slot 0 is the item it is drawn as; Projectile::slot_item reads it and set_slot_item sets it
-Fireball.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::fireball_from_nbt	the `Item` it is drawn as goes through `setItem`, which refuses an empty stack and keeps a single one
+Fireball.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::fireball_from_nbt	the `Item` it is drawn as goes through `setItem`, which refuses an empty stack and keeps a single one
 Fireball.setItem	port	crates/horizon-client/src/projectiles.rs::Projectile::set_item	an empty stack puts the default fire charge back, anything else is kept as one (`copyWithCount(1)`); a kind that is no `Fireball` has no item
 Fireball.shouldRenderAtSqrDistance	skip:ui		render distance rule for the first two ticks; Horizon draws the projectile as its own pass
 LargeFireball.onHit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	LargeFireball arm: explosion power and fire flag (mob_griefing), MOB block interaction, then projectile removal. Bounded fire-presence fixture includes disabled-rule and TNT controls; exact motion/counts/geometry and UUID-view serialization are separate.
@@ -98,7 +98,7 @@ Snowball.handleEntityEvent	port	crates/horizon-client/src/game/mobs/creatures/mo
 Snowball.onHit	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	Snowball arm: 3 damage to blazes, then the break burst
 ThrowableItemProjectile.setItem	port	crates/horizon-client/src/projectiles.rs::Projectile::set_thrown_item	one of the stack, kept on the projectile; `Projectile::set_thrown_stack` gives a thrown snowball or egg the stack it was thrown or dispensed as
 ThrowableItemProjectile.getItem	port	crates/horizon-client/src/projectiles.rs::Projectile::thrown_stack	the kept stack, or the kind's default item; a Horizon server syncs a snowball's or egg's that isn't the default (`DATA_ITEM_STACK`) and the client reads it
-ThrowableItemProjectile.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::throwable_from_nbt	the `Item` it flies as is read back with the rest (a potion keeps its effects); a tag without one keeps `getItem`'s default
+ThrowableItemProjectile.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::throwable_from_nbt	the `Item` it flies as is read back with the rest (a potion keeps its effects); a tag without one keeps `getItem`'s default
 Activity.equals	skip:java		value equality of a named activity; no Horizon counterpart needed
 ModelAndTexture.codec	skip:data		codec for the variant model and texture asset; Horizon reads variant data from files
 MoonBrightnessCheck.test	inline	crates/horizon-client/src/mobs/finalize.rs::VariantRegistry::select	Condition::Moon arm: moon brightness of the phase against the range
@@ -229,5 +229,5 @@ LingeringPotionItem.use	inline	crates/horizon-client/src/game/items/potions.rs::
 NameTagItem.interactLivingEntity	port	crates/horizon-client/src/game/interface/names.rs::Game::name_mob	a tag with a custom name names the mob under the crosshair, makes it persistent and is used up, in creative too
 PlaceOnFluidBlockItem.use	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	use casts a SOURCE_ONLY ray and places above its hit through BlockItem.useOn
 PlaceOnFluidBlockItem.useOn	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	the targeted block gets its turn and the item passes until use
-Pillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	modeled occupied Inventory list, including empty; inherited Raider fields separate
+Pillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	modeled occupied Inventory list, including empty; inherited Raider fields separate
 Pillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	InventoryCarrier read adopts the saved Inventory into the five-slot model for a pillager; gap: aggregation and existing pickup-flag load remain separate

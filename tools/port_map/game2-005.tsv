@@ -1,5 +1,5 @@
 ZombieVillager.defineSynchedData	skip:java		SynchedEntityData definitions; Horizon keeps the fields on Mob and sets them at spawn
-ZombieVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	zombie villager save arm; cure and gossip go through zombie_villager::write_nbt
+ZombieVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	zombie villager save arm; cure and gossip go through zombie_villager::write_nbt
 ZombieVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	VillagerData and its finalized redraw, Offers via read_villager, and Gossips plus ConversionTime/ConversionPlayer via zombie_villager::read_nbt
 ZombieVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	ZombieVillager arm: villager type, then profession, then zombie spawn
 ZombieVillager.initializeZombieVillagerData	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	profession drawn in the same arm, from a seeded fresh RNG rather than the mob random
@@ -19,7 +19,7 @@ CatSpawner.spawnInVillage	port	crates/horizon-gameplay/src/cat_spawner.rs::villa
 CatSpawner.spawnCat	port	crates/horizon-client/src/game/mobs/cat_spawner.rs::Game::spawn_cat	black variant inside cats_spawn_as_black structures; persistence flag from the caller
 InventoryCarrier.pickUpItem	port	crates/horizon-gameplay/src/villagers.rs::villager_pickups	gap: minor: villager arm only; piglins, sulfur cubes, pandas and others have their own pickup fns
 AbstractVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	villager arm: type, then the baby group
-AbstractVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	Offers; Villager inventory via villager::write_nbt, WanderingTrader inventory via extra.inventory, including empty
+AbstractVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Offers; Villager inventory via villager::write_nbt, WanderingTrader inventory via extra.inventory, including empty
 AbstractVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Offers, Xp and LastRestock via read_villager; Villager inventory via villager::read_nbt, WanderingTrader inventory via the eight-slot carrier read; aggregation gap retained
 AbstractVillager.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	mob.inventory.N is id 300 + N, below the eight slots villager::inventory_size gives it
 AbstractVillager.addOffersFromItemListings	port	crates/horizon-client/src/merchant.rs::Trades::offers_from_set	the allow_duplicates path: a picked trade stays in the pool
@@ -34,8 +34,8 @@ Villager.allowedToRestock	inline	crates/horizon-client/src/merchant.rs::Trader::
 Villager.catchUpDemand	inline	crates/horizon-client/src/merchant.rs::Trader::should_restock	missed demand updates on a new day
 Villager.defineSynchedData	skip:java		synched data definitions; Horizon keeps the fields on Mob
 Villager.createDefaultVillagerData	skip:data		default type, profession and level; the spawn defaults of the Horizon mob fields
-Villager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	villager arm: data, xp, restocks, offers; food, gossip and decay via villager::write_nbt
-Villager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::read_villager	data and offers here; food, gossip, decay and inventory via villager::read_nbt
+Villager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	villager arm: data, xp, restocks, offers; food, gossip and decay via villager::write_nbt
+Villager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/villager_and_memories.rs::read_villager	data and offers here; food, gossip, decay and inventory via villager::read_nbt
 Villager.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::play_ambient	gap: minor: the trade ambient sound is not played while trading
 Villager.rewardTradeXp	port	crates/horizon-client/src/merchant.rs::Session::notify_trade	gap: minor: no 10 second Regeneration on the villager at level-up; accepted Game::merchant_traded records the actual trader for the next eligible mob AI phase
 Villager.customServerAiStep	port	crates/horizon-client/src/mobs/ai.rs::server_ai_step	Villager branch: Brain tick, then the retained trader event; Game::villager_traded_by applies reputation and current prices; existing NoAI gate
@@ -61,8 +61,8 @@ VillagerProfession.bootstrap	skip:data		registry bootstrap of professions; Horiz
 VillagerType.bootstrap	skip:data		registry bootstrap of villager types; Horizon reads them from data tables
 WanderingTrader.registerGoals	port	crates/horizon-client/src/mobs/trader.rs::register	the trader goal set; the shared register in mobs/ai.rs is not repeated here
 WanderingTrader.updateTrades	port	crates/horizon-client/src/game/items/trading.rs::Game::ensure_offers	the buying, uncommon and common sets of the wandering branch
-WanderingTrader.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	DespawnDelay and wander_target are written with the trader
-WanderingTrader.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::read_villager	DespawnDelay and wander_target are read back
+WanderingTrader.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	DespawnDelay and wander_target are written with the trader
+WanderingTrader.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/villager_and_memories.rs::read_villager	DespawnDelay and wander_target are read back
 WanderingTrader.rewardTradeXp	port	crates/horizon-client/src/merchant.rs::Session::notify_trade	the orb for offers that reward experience; the trader gets no villager XP
 WanderingTrader.getConsumeSound	port	crates/horizon-client/src/mobs/trader.rs::trader_consume_sound	OverrideConsumeSound: milk or potion drinking sound for each gulp of Consumable.emitParticlesAndSounds
 WanderingTrader.WanderToPositionGoal.isTooFarAway	port	crates/horizon-client/src/mobs/trader.rs::too_far
@@ -82,7 +82,7 @@ Inventory.getSuitableHotbarSlot	port	crates/horizon-world/src/player_inventory.r
 Inventory.removeItem	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::remove	slots past the main inventory address equipment
 Inventory.removeItemNoUpdate	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::remove_no_update
 Inventory.setItem	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::set	slots past the main inventory address equipment
-Inventory.save	port	crates/horizon-client/src/save.rs::Level::player_tag	writes the non-empty slots of the Inventory list
+Inventory.save	port	crates/horizon-client/src/save/level_player.rs::Level::player_tag	writes the non-empty slots of the Inventory list
 Inventory.isEmpty	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::is_empty
 Inventory.getItem	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::get	slots past the main inventory address equipment
 Inventory.replaceWith	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::replace_with
@@ -97,8 +97,8 @@ Player.getWeaponItem	missing		the riptide spin attack keeps only `auto_spin_atta
 Player.destroyVanishingCursedItems	port	crates/horizon-client/src/game/items/item_entities.rs::Game::drop_inventory	inventory stacks with prevent_equipment_drop are removed before the death drops
 Player.hasCorrectToolForDrops	port	crates/horizon-client/src/game.rs::Game::tick_mining	the correct-tool test for harvest drops
 Player.canDropItems	inline	crates/horizon-client/src/lan/menu.rs::click	THROW is not acted on while the client has dropped items too fast
-Player.readAdditionalSaveData	port	crates/horizon-client/src/save.rs::Level::read_player
-Player.addAdditionalSaveData	port	crates/horizon-client/src/save.rs::Level::player_tag
+Player.readAdditionalSaveData	port	crates/horizon-client/src/save/level_player.rs::Level::read_player
+Player.addAdditionalSaveData	port	crates/horizon-client/src/save/level_player.rs::Level::player_tag
 Player.hurtHelmet	port	crates/horizon-client/src/game/items/item_durability.rs::Game::hurt_helmet	the head slot alone wears, through hurt_equipment with slot 0
 Player.isAboveGround	inline	crates/horizon-world/src/edge_backoff.rs::back_off_from_edge	the on-the-edge test before backing off
 Player.canFallAtLeast	inline	crates/horizon-world/src/edge_backoff.rs::back_off_from_edge	the no-collision drop test at the edge
@@ -139,7 +139,7 @@ StackedContents.RecipePicker.getVisitiedItemIndex	skip:java		bitset index arithm
 StackedContents.RecipePicker.clearAllVisited	port	crates/horizon-client/src/menu/place/picker.rs::Picker::clear_visited	visited_item and visited_ingredient are both cleared
 StackedItemContents.getBiggestCraftableStack	port	crates/horizon-client/src/menu/place.rs::Stacked::try_pick_all	the largest craftable count, found by a bounded search
 EvokerFangs.readAdditionalSaveData	port	crates/horizon-client/src/game/world/persist/loaded_pass.rs::Game::spawn_loaded_entities	Warmup defaults to 0 and enters insert_fangs through load_unlisted_transferred; gap: Owner resolution only finds already-loaded mobs (by UUID, else 0)
-EvokerFangs.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::evoker_fangs_to_nbt	live Warmup, known owner UUID, unresolved Owner retained from raw NBT
+EvokerFangs.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::evoker_fangs_to_nbt	live Warmup, known owner UUID, unresolved Owner retained from raw NBT
 EvokerFangs.getAnimationProgress	port	crates/horizon-client/src/game/mobs/fangs.rs::Game::fangs_geometry	the bite progress that positions the fang model
 EyeOfEnder.setItem	skip:ui		the item sprite a flying eye shows; Horizon draws the eye itself
 EyeOfEnder.shouldRenderAtSqrDistance	skip:ui		render distance culling only

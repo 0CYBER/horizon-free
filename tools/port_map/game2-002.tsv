@@ -8,7 +8,7 @@ ItemFrame.removeFramedMap	port	crates/horizon-client/src/game/blocks/maps/mod.rs
 ItemFrame.getSlot	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_get	slots_named maps container.0 and contents on a frame to Slot::Frame; slot_get reads the frame's item and slot_set writes it
 ItemFrame.onSyncedDataUpdated	skip:other		network data-sync hook; the item is read from the frame field on demand
 ItemFrame.setRotation	inline	crates/horizon-client/src/game/entities/frames.rs::Game::interact_frame	the rotate-by-one step; the neighbour update is in frame_output_changed
-ItemFrame.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::item_frame_from_nbt	Facing wraps a data value with absent defaulting to Direction.DOWN (0), Item, ItemRotation (byte, remainder 8), ItemDropChance, Fixed and Invisible read (moved from entity_nbt/hanging.rs)
+ItemFrame.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::item_frame_from_nbt	Facing wraps a data value with absent defaulting to Direction.DOWN (0), Item, ItemRotation (byte, remainder 8), ItemDropChance, Fixed and Invisible read (moved from entity_nbt/hanging.rs)
 ItemFrame.getFrameItemStackWithData	port	crates/horizon-client/src/entities.rs::ItemFrame::item_stack_with_data	drop_frame_items spawns that stack, so a broken item frame or glow item frame keeps its custom name
 ItemFrame.getVisualRotationYInDegrees	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	the 45 degree step per rotation step is drawn in frame_geometry
 LeashFenceKnotEntity.recalculateBoundingBox	port	crates/horizon-client/src/mobs/leash.rs::knot_state	position and box from the block position
@@ -25,8 +25,8 @@ PaintingVariants.register	skip:data		registry bootstrap; variants load from the 
 FallingBlockEntity.tick	inline	crates/horizon-client/src/game/entities/falling_damage.rs::Game::finish_falling_block	successful landing creates the block entity and loads carried TileEntityData over its saved defaults; movement and placement are in Game::fall_step and Behaviours::falling_block_landed
 FallingBlockEntity.callOnBrokenAfterFall	inline	crates/horizon-client/src/game/entities/falling_damage.rs::Game::finish_falling_block	anvil 1029 and brushable 2001 events are here; gap: minor: no dripstone landing sound on a broken landing
 FallingBlockEntity.causeFallDamage	port	crates/horizon-client/src/game/entities/falling_damage.rs::Game::falling_block_impact	impact damage and anvil wear run before block effects and portal handling
-FallingBlockEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::falling_block_to_nbt	gap: minor: TileEntityData of the carried block is not written
-FallingBlockEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::falling_block_from_nbt	gap: minor: TileEntityData is not read; damage settings come from falling_block::Damage::from_nbt
+FallingBlockEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::falling_block_to_nbt	gap: minor: TileEntityData of the carried block is not written
+FallingBlockEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::falling_block_from_nbt	gap: minor: TileEntityData is not read; damage settings come from falling_block::Damage::from_nbt
 FallingBlockEntity.fillCrashReportCategory	skip:debug		crash report detail
 FallingBlockEntity.getTypeName	skip:data	-	the anvil death text is its damage type's message id (death.attack.anvil), which takes no block-name argument; game/entities/falling_damage.rs picks falling_anvil, falling_stalactite or falling_block
 FallingBlockEntity.teleport	inline	crates/horizon-client/src/game/blocks/falling_blocks.rs::Game::fall_step	the portal move itself is falling_through_portal; the End-crossing duplicate tick (forceTickAfterTeleportToDuplicate) keeps the source's final placement/drop branch in fall_step (moved from game.rs)
@@ -35,15 +35,15 @@ ItemEntity.setFluidMovement	inline	crates/horizon-client/src/entities.rs::ItemEn
 ItemEntity.fireImmune	inline	crates/horizon-client/src/entities/item_environment.rs::ItemEntity::environment_tick	fire immunity via resists_fire in environment_tick
 ItemEntity.hurtClient	skip:other		client-side hurt prediction; items are not attackable, so there is no client-side hurt path
 ItemEntity.hurtServer	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	gap: minor: explosions destroy items at damage 5 without subtracting health; fire and lava hurt are in environment_tick
-ItemEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::item_entity_to_nbt
-ItemEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::item_entity_from_nbt	a missing Item returns None, which matches the discard
+ItemEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::item_entity_to_nbt
+ItemEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::item_entity_from_nbt	a missing Item returns None, which matches the discard
 ItemEntity.getName	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::target_name	the command target's name for a dropped item: its saved CustomName, else the stack's `item_name` (minecraft:item_name), else the item's display name
 ItemEntity.teleport	port	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::spawn_teleported_entity	the recreated item immediately calls merge_with_neighbours after either portal arrival or an explicit cross-level teleport, before its first tick
 ItemEntity.getVisualRotationYInDegrees	inline	crates/horizon-client/src/game/interface/item_draw.rs::Game::item_entity_geometry	spin is applied in radians there; no degree conversion
 ItemEntity.getSlot	missing		a dropped item is not addressable as an entity slot: `game/administration/commands/mod.rs` has no item entity case
 PrimedTnt.defineSynchedData	skip:other		fuse and block state are struct fields; spawn sets fuse 80; the block is always TNT
 PrimedTnt.explode	inline	crates/horizon-client/src/game/entities/tnt.rs::Game::tick_one_tnt	the power is the tnt's own field (explosion_power, 4 by default); usedPortal selects the existing calculator that spares Nether portal blocks and gives them no blast resistance
-PrimedTnt.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::tnt_to_nbt	the fuse and the block state are saved
+PrimedTnt.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::tnt_to_nbt	the fuse and the block state are saved
 PrimedTnt.restoreFrom	missing		`PrimedTnt` has no owner field, so the igniter is not kept through a dimension change
 PrimedTnt.teleport	port	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::spawn_teleported_entity	both portal arrivals and explicit cross-level teleports mark the recreated TNT's transient used_portal state; it is not saved
 Blaze.registerGoals	port	crates/horizon-client/src/mobs/nether.rs::register_blaze	gap: minor: MoveTowardsRestriction goal (priority 5) is not registered
@@ -53,7 +53,7 @@ Blaze.setCharged	inline	crates/horizon-client/src/mobs/nether.rs::BlazeAttack::t
 Creeper.registerGoals	port	crates/horizon-client/src/mobs/hostile.rs::register
 Creeper.getMaxFallDistance	port	crates/horizon-client/src/mobs/nav.rs::comfortable_fall_distance	the creeper's own override, comfortable_fall_distance(health - 1.0)
 Creeper.defineSynchedData	skip:other		swell, powered and ignited are Mob fields
-Creeper.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	gap: minor: Fuse and ExplosionRadius are written as constants 30 and 3, not the creeper's values
+Creeper.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	gap: minor: Fuse and ExplosionRadius are written as constants 30 and 3, not the creeper's values
 Creeper.thunderHit	port	crates/horizon-client/src/game/entities/lightning.rs::Game::thunder_hit
 Creeper.spawnLingeringCloud	port	crates/horizon-client/src/mobs/hostile.rs::creeper_tick	MobEvent::LingeringCloud after the Explode: radius 2.5, wait 10, 300 ticks, -radius/duration a tick, the creeper's effects at 0.25 of their duration with their ambient and visible flags (game/items/potions.rs::spawn_creeper_cloud); a mob keeps ambient_effects now (NBT, /effect, expiry, conversion, the synchronized particles)
 ElderGuardian.createAttributes	skip:data		attribute defaults come from data tables
@@ -63,7 +63,7 @@ Enderman.setTarget	inline	crates/horizon-client/src/mobs/enderman.rs::custom_ser
 Enderman.defineSynchedData	skip:other		carried block, creepy and stared-at state are Mob extra fields
 Enderman.playStareSound	inline	crates/horizon-client/src/mobs/enderman.rs::LookForPlayer::tick	gap: minor: the 400-tick throttle of the stare sound is not seen
 Enderman.onSyncedDataUpdated	skip:other		client sync hook; the stare sound is played server-side from LookForPlayer
-Enderman.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	the carried block is written as carriedBlockState and removed when there is none
+Enderman.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	the carried block is written as carriedBlockState and removed when there is none
 Enderman.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	carriedBlockState is read through the block registry when one is given, an air state as no block; the same state round-trips through the registry
 Enderman.canRandomlyTeleportTo	port	crates/horizon-client/src/mobs/enderman.rs::teleport_to	the water check on the ground block
 Enderman.repeatedlyTryToTeleport	port	crates/horizon-client/src/mobs/enderman.rs::ai_step	pending teleports retry up to 64 times
@@ -99,7 +99,7 @@ Phantom.registerGoals	port	crates/horizon-client/src/mobs/phantom.rs::register
 Phantom.updatePhantomSizeInfo	port	crates/horizon-client/src/mobs/phantom.rs::set_size	the size clamps to 0..64, sets the attack damage base to 6 plus the size, and the box is scaled by it (mobs/living.rs::Mob::dims)
 Phantom.finalizeSpawn	inline	crates/horizon-client/src/mobs/phantom.rs::register	the anchor 5 blocks above is set at creation; size 0
 Phantom.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	size is read as setPhantomSize; anchor_pos is read as the circling anchor (extra.home), absent or unreadable is none
-Phantom.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	size is written, and anchor_pos only for a phantom that has an anchor (storeNullable)
+Phantom.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	size is written, and anchor_pos only for a phantom that has an anchor (storeNullable)
 Phantom.getDefaultDimensions	inline	crates/horizon-client/src/mobs/living.rs::Mob::dims	the box, height and eye height scale by 1 + 0.15 per size
 Phantom.PhantomBodyRotationControl.clientTick	inline	crates/horizon-client/src/mobs/phantom.rs::move_control	the head yaw follows the body yaw there
 Phantom.PhantomMoveTargetGoal.touchingTarget	inline	crates/horizon-client/src/mobs/phantom.rs::CircleAroundAnchor::tick	the squared distance under 4 check near the move target
@@ -107,7 +107,7 @@ Phantom.PhantomSweepAttackGoal.canContinueToUse	port	crates/horizon-client/src/m
 Ravager.registerGoals	port	crates/horizon-client/src/mobs/ravager.rs::register
 Ravager.updateControlFlags	inline	crates/horizon-client/src/mobs/riders.rs::drive	raider controllers permit MOVE/JUMP/LOOK/TARGET; other mob controllers disable them; gap: minor: a ravager in a boat keeps its JUMP goals
 Ravager.createAttributes	skip:data		attribute defaults come from data tables
-Ravager.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	AttackTick, StunTick and RoarTick are written there
+Ravager.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	AttackTick, StunTick and RoarTick are written there
 Ravager.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	AttackTick, StunTick and RoarTick are read there
 Ravager.stunEffect	port	crates/horizon-client/src/mobs/ravager.rs::ai_step	the stun particle is emitted from ai_step
 Ravager.hasLineOfSight	missing		`ravager::immobile` knows the biting, stunned and roaring states, but no target goal is gated on it, so an immobile ravager still sees and takes targets
@@ -117,7 +117,7 @@ Ravager.addRoarParticleEffects	inline	crates/horizon-client/src/mobs/ravager.rs:
 Shulker.registerGoals	port	crates/horizon-client/src/mobs/shulker.rs::register
 Shulker.defineSynchedData	skip:other		attach face, peek and colour are Mob extra fields
 Shulker.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	AttachFace wraps modulo 6, Peek and Color are read as bytes (Color absent is 16)
-Shulker.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	AttachFace, Peek and Color are written there
+Shulker.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	AttachFace, Peek and Color are written there
 Shulker.findNewAttachment	inline	crates/horizon-client/src/mobs/shulker.rs::tick	keeps its face or teleports in tick, through attachable and teleport
 Shulker.makeBoundingBox	port	crates/horizon-client/src/mobs/shulker.rs::progress_aabb
 Shulker.getDefaultDimensions	port	crates/horizon-client/src/mobs/shulker.rs::peek_height_scale	a shell on Direction.DOWN grows `(1, 1 + currentPeekAmount)` tall as its lid opens, applied last in Mob::awake_dims_in
@@ -131,7 +131,7 @@ Shulker.getRenderPosition	missing		no render slide: `client_tick` eases the lid 
 Shulker.setVariant	inline	crates/horizon-client/src/mobs/shulker.rs::register	colour comes from spawn data; NO_COLOR when unset
 Shulker.getColor	inline	crates/horizon-client/src/mobs/shulker.rs::texture	colour is read from extra.color for the texture
 Shulker.get	port	crates/horizon-client/src/mobs/entity_components.rs::reported	shulker/color, none on an undyed one, for entity predicates
-Shulker.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt.rs::apply_item_components
+Shulker.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components
 Shulker.ShulkerDefenseAttackGoal.getTargetSearchArea	port	crates/horizon-client/src/mobs/shulker.rs::defense_area	the goal is `defense_goal`, gated on a team by `on_team`; `NearestTarget` tests mob candidates against the box
 Shulker.ShulkerNearestAttackGoal.getTargetSearchArea	inline	crates/horizon-client/src/mobs/shulker.rs::register	the 4-deep search box is the when filter in register
 Shulker.ShulkerPeekGoal.canContinueToUse	port	crates/horizon-client/src/mobs/shulker.rs::Peek::can_continue

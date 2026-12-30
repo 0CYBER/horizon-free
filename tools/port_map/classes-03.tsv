@@ -10,7 +10,7 @@ ColorMapColorUtil.get	port	crates/horizon-client-render/src/biome.rs::sample	col
 EntityBasedExplosionDamageCalculator.getBlockExplosionResistance	port	crates/horizon-client/src/game/entities/explosion.rs::Game::exploded_positions	the blast source's own override: one block's resistance is passed in (the respawn anchor's water-like block), a dangerous wither skull caps a destroyable block at 0.8 and a TNT minecart spares rails
 ExplosionDamageCalculator.getEntityDamageAmount	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	damage formula inline; the player copy is in explosion_hurt_player
 LevelSettings.copy	skip:java		immutable record copy; Horizon keeps level fields on its own struct
-LevelSettings.parse	port	crates/horizon-client/src/save.rs::Level::read	reads difficulty, lock, allowCommands and game type from level.dat
+LevelSettings.parse	port	crates/horizon-client/src/save/level.rs::Level::read	reads difficulty, lock, allowCommands and game type from level.dat
 LevelSettings.withAllowCommands	skip:java		immutable record builder
 LevelSettings.withDataConfiguration	skip:java		immutable record builder
 LevelSettings.withDifficulty	skip:java		immutable record builder
@@ -25,7 +25,7 @@ TicketStorage.addTicketWithRadius	inline	crates/horizon-client/src/ticket_levels
 TicketStorage.canTicketExpire	port	crates/horizon-client/src/game.rs::portal_ticket_can_expire	PORTAL tickets count down only while canTicketExpire holds (ticket_levels::ChunkTickets::tick_portal): the chunk is lit and its neighbours loaded out to a radius from the ticket's level (2 at entity-ticking, 1 at block-ticking, 0 otherwise)
 TicketStorage.deactivateTicketsOnClosing	skip:other		chunk-unload bookkeeping; no per-ticket state
 TicketStorage.forEachTicket	skip:other		iteration over stored tickets; ticket_levels.rs walks its own sources
-TicketStorage.fromPacked	port	crates/horizon-client/src/save.rs::SaveDir::load_portal_tickets	saved chunk tickets are read from data/minecraft/chunk_tickets.dat, the forced ones into the forced set and the PORTAL ones back with their level and ticks_left
+TicketStorage.fromPacked	port	crates/horizon-client/src/save/save_dir_meta.rs::SaveDir::load_portal_tickets	saved chunk tickets are read from data/minecraft/chunk_tickets.dat, the forced ones into the forced set and the PORTAL ones back with their level and ticks_left
 TicketStorage.getAllChunksWithTicketThat	skip:other		query over stored tickets; ticket_levels.rs answers per chunk
 TicketStorage.getLowestTicket	port	crates/horizon-client/src/ticket_levels.rs::Map::get	lowest level from the player, forced, PORTAL (saved ones included) and dragon-fight arena sources
 TicketStorage.getOrCreateTickets	skip:java		per-chunk cache of tickets
@@ -40,7 +40,7 @@ TicketStorage.removeTicketWithRadius	port	crates/horizon-client/src/ticket_level
 TicketStorage.replaceTicketLevelOfType	skip:other		re-levels stored tickets; ticket_levels.rs computes levels from positions
 TicketStorage.shouldKeepDimensionActive	port	crates/horizon-client/src/game/world/levels.rs::Game::levels_to_tick	a dimension with a portal ticket keeps ticking with no player in it
 TicketStorage.updateChunkForced	inline	crates/horizon-gameplay/src/commands/forceload.rs::forceload	the per-chunk add or remove of a forced chunk
-TicketStorage.updateForcedChunks	inline	crates/horizon-client/src/save.rs::SaveDir::load_forced_chunks	gap: minor: restores the saved forced set on load; no forced-chunk packet is sent here
+TicketStorage.updateForcedChunks	inline	crates/horizon-client/src/save/save_dir_meta.rs::SaveDir::load_forced_chunks	gap: minor: restores the saved forced set on load; no forced-chunk packet is sent here
 BiomeSpecialEffects.Builder.build	skip:java		builder for biome effects; Horizon reads the effects from biome data (biome.rs)
 CheckerboardColumnBiomeSource.getNoiseBiome	port	crates/horizon-world/src/worldgen/biome_source.rs::CheckerboardBiomeSource::noise_biome	checkerboard column pick
 FeatureSorter.buildFeaturesPerStep	port	crates/horizon-world/src/worldgen/feature_sort.rs::build_features_per_step

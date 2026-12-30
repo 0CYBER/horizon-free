@@ -8,16 +8,16 @@ SectionStorage.tryRead	missing		minor: POI region files are never read back; POI
 SectionStorage.writeChunk	port	crates/horizon-client/src/save/writes.rs::SaveDir::queue_with_poi	queues POI snapshots with their terrain; the writer resolves claims in resolve_poi and writes only the POI of chunks saved to disk
 SectionStorage.setDirty	port	crates/horizon-client-render/src/world.rs::World::mark_dirty	dirty-set insert plus eager-save queue order through mark_dirty: loaded columns are marked, a column with no data loaded is dropped with the no-data warning, as vanilla
 SectionStorage.PackedChunk.parse	missing		minor: POI region files are never read back, so POI ticket claims are not restored on load
-SerializableChunkData.parse	port	crates/horizon-client/src/save.rs::decode_column	gap: minor: entity tags are read by Persistent::load (load_entities), not here
+SerializableChunkData.parse	port	crates/horizon-client/src/save/far_summaries.rs::decode_column	gap: minor: entity tags are read by Persistent::load (load_entities), not here
 SerializableChunkData.logErrors	skip:debug		logs load problems; Horizon warns with log::warn where a problem is found
 SerializableChunkData.copyOf	skip:java		snapshot copy for the async writer; Horizon shares the chunk as Arc<Chunk> in Record::Chunk
-SerializableChunkData.saveTicks	port	crates/horizon-client/src/save.rs::tick_list	builds the block_ticks and fluid_ticks tags
-SerializableChunkData.getChunkStatusFromTag	inline	crates/horizon-client/src/save.rs::decode_with	gap: minor: decode_with only checks that Status is full and does not return the status; partial statuses go to decode_proto
-SerializableChunkData.postLoadChunk	inline	crates/horizon-client/src/save.rs::decode_column	gap: minor: decodes the block entities here; entity tags are attached by Persistent::load
-SerializableChunkData.packStructureData	inline	crates/horizon-client/src/save.rs::encode_with	writes structures.starts and structures.References
+SerializableChunkData.saveTicks	port	crates/horizon-client/src/save/chunk_encode.rs::tick_list	builds the block_ticks and fluid_ticks tags
+SerializableChunkData.getChunkStatusFromTag	inline	crates/horizon-client/src/save/chunk_decode.rs::decode_with	gap: minor: decode_with only checks that Status is full and does not return the status; partial statuses go to decode_proto
+SerializableChunkData.postLoadChunk	inline	crates/horizon-client/src/save/far_summaries.rs::decode_column	gap: minor: decodes the block entities here; entity tags are attached by Persistent::load
+SerializableChunkData.packStructureData	inline	crates/horizon-client/src/save/chunk_encode.rs::encode_with	writes structures.starts and structures.References
 SerializableChunkData.unpackStructureStart	skip:other		starts are written but not read back; worldgen regenerates them from the seed (vanillagen.rs)
-SerializableChunkData.unpackStructureReferences	inline	crates/horizon-client/src/save.rs::decode_column	gap: minor: reads the references but does not drop ones more than 8 chunks away
-SerializableChunkData.packOffsets	inline	crates/horizon-client/src/save.rs::encode_proto	packs the PostProcessing marks per section
+SerializableChunkData.unpackStructureReferences	inline	crates/horizon-client/src/save/far_summaries.rs::decode_column	gap: minor: reads the references but does not drop ones more than 8 chunks away
+SerializableChunkData.packOffsets	inline	crates/horizon-client/src/save/chunk_encode.rs::encode_proto	packs the PostProcessing marks per section
 SimpleRegionStorage.write	port	crates/horizon-client/src/save/writes.rs::SaveDir::queue	queues Tag/Delete records for the writer thread, which writes region files in submission order; wait=true flushes (vanilla's returned future)
 DimensionType.<init>	skip:data		validates a dimension type's numbers when datapack data loads; Horizon uses fixed dimension data
 DimensionType.createDirectCodec	skip:java		codec for the dimension type JSON

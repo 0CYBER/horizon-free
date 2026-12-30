@@ -1,7 +1,7 @@
 RegionFileVersion.configure	port	crates/horizon-world/src/compression.rs::Compression::configure	read from server.properties by the dedicated server (game/interface/dedicated/mod.rs), every chunk region written with it (save.rs compress_records); an unknown name is logged and the default kept
 RegionFileVersion.register	skip:data		static version table; Horizon's codecs are the Compression enum (compression.rs)
 RegionFileVersion.wrap	port	crates/horizon-world/src/compression.rs::Compression::encode	whole-buffer codec; output side (input side is Compression::decode)
-RegionStorageInfo.withTypeSuffix	port	crates/horizon-client/src/save.rs::Folder::name	folder name per region kind; only the fixed region, entities and poi folders exist, none is suffixed
+RegionStorageInfo.withTypeSuffix	port	crates/horizon-client/src/save/backend.rs::Folder::name	folder name per region kind; only the fixed region, entities and poi folders exist, none is suffixed
 EntityLookup.add	skip:java		index insert; Horizon keeps entities in per-kind Vecs (game.rs) and a uuid map (game/world/persist.rs)
 EntityLookup.getEntities	port	crates/horizon-client/src/mobs/seen_grid.rs::SeenGrid::candidates	returns the candidates of the snapshot the grid indexed (mobs for the entity lookup, minecart carts and boats for their collisions); callers test the boxes exactly
 EntityLookup.getEntity	skip:java		lookup by id or uuid over Horizon's per-kind lists and the uuid map
@@ -21,7 +21,7 @@ PersistentEntitySectionManager.gatherStats	skip:debug		statistics string
 PersistentEntitySectionManager.getAllChunksToSave	inline	crates/horizon-client/src/game/world/persist.rs::Game::save_entities	the resident chunk keys that save_entities writes
 PersistentEntitySectionManager.processChunkUnload	port	crates/horizon-client/src/game/world/persist.rs::Game::unload_entities	saves and removes the entities of an unloaded chunk
 PersistentEntitySectionManager.processUnloads	inline	crates/horizon-client/src/game/world/persist.rs::Game::unload_entities	the batch of unloaded chunks handed over by the tick
-PersistentEntitySectionManager.requestChunkLoad	port	crates/horizon-client/src/save.rs::SaveDir::load_entities	reads the saved entity record of the chunk; the chunk load itself is streaming
+PersistentEntitySectionManager.requestChunkLoad	port	crates/horizon-client/src/save/save_dir_read.rs::SaveDir::load_entities	reads the saved entity record of the chunk; the chunk load itself is streaming
 PersistentEntitySectionManager.saveAll	port	crates/horizon-client/src/game/world/persist.rs::Game::save_entities	the waiting form (quit path) writes every resident chunk and flushes
 PersistentEntitySectionManager.storeChunkSections	port	crates/horizon-client/src/game/world/persist.rs::Game::entity_chunks	the saved entity tags of a chunk; with remove the entities leave the world
 PersistentEntitySectionManager.updateChunkStatus	skip:other		visibility per chunk status; Horizon derives entity ticking from ticket levels (ticket_levels.rs) instead of storing it
