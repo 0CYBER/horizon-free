@@ -4,10 +4,7 @@
 //! offline; every stream of the session then derives its own
 //! ChaCha20-Poly1305 keys from it and two fresh randoms, and starts with a
 //! key confirmation so a wrong code or a changed byte ends it.
-use chacha20poly1305::{
-    ChaCha20Poly1305, KeyInit,
-    aead::{Aead, Payload},
-};
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit, aead::AeadInPlace};
 use hkdf::Hkdf;
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
@@ -96,33 +93,32 @@ pub struct SecureWriter<W> {
     inner: W,
     cipher: ChaCha20Poly1305,
     counter: u64,
+    out: Vec<u8>,
 }
 impl<W: Write> SecureWriter<W> {
     fn frame(&mut self, kind: u8, payload: &[u8]) -> io::Result<()> {
         debug_assert!(payload.len() <= MAX_PAYLOAD);
-        let mut plain = Vec::with_capacity(1 + payload.len());
-        plain.push(kind);
-        plain.extend_from_slice(payload);
-        let len = (plain.len() + TAG) as u16;
-        let header = len.to_be_bytes();
-        let sealed = self
+        let len = 1 + payload.len() + TAG;
+        let header = (len as u16).to_be_bytes();
+        self.out.clear();
+        self.out.reserve(header.len() + len);
+        self.out.extend_from_slice(&header);
+        self.out.push(kind);
+        self.out.extend_from_slice(payload);
+        let tag = self
             .cipher
-            .encrypt(
+            .encrypt_in_place_detached(
                 &nonce(self.counter).into(),
-                Payload {
-                    msg: &plain,
-                    aad: &header,
-                },
+                &header,
+                &mut self.out[header.len()..],
             )
             .map_err(|_| io::Error::other("encryption failed"))?;
         self.counter = self
             .counter
             .checked_add(1)
             .ok_or_else(|| io::Error::other("frame counter exhausted"))?;
-        let mut out = Vec::with_capacity(2 + sealed.len());
-        out.extend_from_slice(&header);
-        out.extend_from_slice(&sealed);
-        self.inner.write_all(&out)
+        self.out.extend_from_slice(&tag);
+        self.inner.write_all(&self.out)
     }
     /// Game bytes, split into frames.
     pub fn write_data(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -173,20 +169,13 @@ impl<R: Read> SecureReader<R> {
                 "bad frame length",
             ));
         }
-        let mut sealed = vec![0u8; len];
-        self.inner.read_exact(&mut sealed)?;
-        let plain = self
-            .cipher
-            .decrypt(
-                &nonce(self.counter).into(),
-                Payload {
-                    msg: &sealed,
-                    aad: &header,
-                },
-            )
+        let mut frame = vec![0u8; len];
+        self.inner.read_exact(&mut frame)?;
+        self.cipher
+            .decrypt_in_place(&nonce(self.counter).into(), &header, &mut frame)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "frame failed to open"))?;
         self.counter += 1;
-        Ok(Some((plain[0], plain[1..].to_vec())))
+        Ok(Some((frame.remove(0), frame)))
     }
     pub fn read_frame(&mut self) -> io::Result<Option<Frame>> {
         match self.open()? {
@@ -235,6 +224,7 @@ pub fn secure<R: Read, W: Write>(
     let mut writer = SecureWriter {
         inner: write,
         cipher: send,
+        out: Vec::new(),
         counter: 0,
     };
     let mut reader = SecureReader {
@@ -358,6 +348,7 @@ mod tests {
         let seal = |frames: &[&[u8]]| {
             let mut w = SecureWriter {
                 inner: Vec::new(),
+                out: Vec::new(),
                 cipher: cipher(&key, &[1; 32], b"horizon-friends v1 guest->host"),
                 counter: 0,
             };
