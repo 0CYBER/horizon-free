@@ -928,16 +928,24 @@ fn saved_validation_matches_entrywise_reference() {
     }
     fn compare(strategy: Strategy, palette: &[u32], data: Option<&[u64]>) {
         let expected = reference(strategy, palette.to_vec(), data);
-        let actual = PalettedContainer::from_packed(strategy, palette.to_vec(), data);
-        match (actual, expected) {
-            (Ok(a), Ok(b)) => {
-                assert_eq!(a.strategy, b.strategy);
-                assert_eq!(a.bits, b.bits);
-                assert_eq!(a.palette, b.palette);
-                assert_eq!(a.words, b.words);
+        for actual in [
+            PalettedContainer::from_packed(strategy, palette.to_vec(), data),
+            PalettedContainer::from_packed_owned(
+                strategy,
+                palette.to_vec(),
+                data.map(<[_]>::to_vec),
+            ),
+        ] {
+            match (&actual, &expected) {
+                (Ok(a), Ok(b)) => {
+                    assert_eq!(a.strategy, b.strategy);
+                    assert_eq!(a.bits, b.bits);
+                    assert_eq!(a.palette, b.palette);
+                    assert_eq!(a.words, b.words);
+                }
+                (Err(a), Err(b)) => assert_eq!(a, b),
+                (a, b) => panic!("loader disagreement: {a:?} vs {b:?}"),
             }
-            (Err(a), Err(b)) => assert_eq!(a, b),
-            (a, b) => panic!("loader disagreement: {a:?} vs {b:?}"),
         }
     }
     for strategy in [BLOCKS, BIOMES] {

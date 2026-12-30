@@ -58,7 +58,7 @@ use crate::{
     streaming::ChunkGenerator,
 };
 use horizon_core::{
-    paletted::{PalettedContainer, SavedPaletteBudget},
+    paletted::{PalettedContainer, SavedPaletteBudget, ceil_log2, storage_len},
     position::{BlockPos, ChunkPos},
     ticks::{SavedTick, TickPriority, TickTypeId},
 };
@@ -2395,7 +2395,7 @@ fn decode_column(
                 _ => None,
             };
             if let Ok(blocks) =
-                PalettedContainer::from_packed(block_strategy(), palette, data.as_deref())
+                PalettedContainer::from_packed_owned(block_strategy(), palette, data)
             {
                 target.blocks = blocks;
             }
@@ -2431,14 +2431,19 @@ fn biome_palette(b: &Tag, biomes: &Biomes, per_block: bool) -> Option<PalettedCo
         Some(Tag::LongArray(data)) => Some(data.iter().map(|&w| w as u64).collect::<Vec<_>>()),
         _ => None,
     };
-    if per_block
-        && let Ok(container) =
-            PalettedContainer::from_packed(BLOCK_BIOME_STRATEGY, palette.clone(), data.as_deref())
-    {
-        return Some(container);
-    }
-    // Early Horizon 26.4 builds stamped quart palettes as 5136.
-    PalettedContainer::from_packed(BIOME_STRATEGY, palette, data.as_deref()).ok()
+    // Early Horizon 26.4 builds stamped quart palettes as 5136. Both layouts
+    // use the same saved width, so only one can match a non-singleton's length.
+    // Singletons ignore data and keep the version's layout.
+    let quart = palette.len() > 1
+        && data.as_ref().is_some_and(|words| {
+            words.len() == storage_len(ceil_log2(palette.len()), BIOME_STRATEGY.entries())
+        });
+    let strategy = if per_block && !quart {
+        BLOCK_BIOME_STRATEGY
+    } else {
+        BIOME_STRATEGY
+    };
+    PalettedContainer::from_packed_owned(strategy, palette, data).ok()
 }
 
 fn decode_structure_refs(tag: &Tag, chunk: &mut Chunk) {

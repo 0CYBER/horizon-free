@@ -1839,6 +1839,23 @@ impl PalettedContainer {
         palette: Vec<u32>,
         data: Option<&[u64]>,
     ) -> Result<Self, PaletteError> {
+        Self::unpack_saved(strategy, palette, data.map(Cow::Borrowed))
+    }
+
+    /// Like [`Self::from_packed`], reusing owned words for list palettes.
+    pub fn from_packed_owned(
+        strategy: Strategy,
+        palette: Vec<u32>,
+        data: Option<Vec<u64>>,
+    ) -> Result<Self, PaletteError> {
+        Self::unpack_saved(strategy, palette, data.map(Cow::Owned))
+    }
+
+    fn unpack_saved(
+        strategy: Strategy,
+        palette: Vec<u32>,
+        data: Option<Cow<'_, [u64]>>,
+    ) -> Result<Self, PaletteError> {
         if palette.is_empty() {
             return Err(PaletteError::BadPalette { len: 0 });
         }
@@ -1864,7 +1881,7 @@ impl PalettedContainer {
             // List palettes already use the saved indices as resident storage.
             // Validate them without allocating an unpacked copy that is unused.
             let container =
-                Self::from_storage(strategy, bits, Palette::List(palette), data.to_vec());
+                Self::from_storage(strategy, bits, Palette::List(palette), data.into_owned());
             container.check_indices()?;
             return Ok(container);
         }
