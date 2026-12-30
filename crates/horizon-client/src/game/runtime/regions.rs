@@ -27,6 +27,8 @@
 //! reported (the night skip's sleep counts, `/tps`' numbers, the players they hold), leaves work for their next
 //! ticks, and takes home only the games that are between two ticks. A region whose tick panics or hangs is let go
 //! alone by the watchdog ([`Game::let_region_go`]).
+#[path = "regions/animations.rs"]
+mod animations;
 #[cfg(test)]
 #[path = "regions/legacy_combat_tests.rs"]
 mod legacy_combat_tests;
@@ -674,17 +676,7 @@ impl Spares {
         game.persist.leaves_full_at = None;
         game.persist.score_destroyed.clear();
         game.persist.removals.clear();
-        let a = &mut game.be_anims;
-        a.chests.clear();
-        a.books.clear();
-        a.shulkers.clear();
-        a.bells.clear();
-        a.conduits.clear();
-        a.skulls.clear();
-        a.pots.clear();
-        a.gateways.clear();
-        a.gateway_servers.clear();
-        a.conduit_servers.clear();
+        animations::clear_spare(&mut game.be_anims);
         let excess = {
             let mut games = self.lock();
             if games.len() < self.cap() {
@@ -1672,16 +1664,7 @@ impl Game<'_> {
         w.lid_openers = part.lid_openers;
         w.knot_ids = part.knot_ids;
         w.lectern_pulses = part.lectern_pulses;
-        let a = &mut w.be_anims;
-        a.chests = std::mem::take(&mut part.anims.chests);
-        a.books = std::mem::take(&mut part.anims.books);
-        a.shulkers = std::mem::take(&mut part.anims.shulkers);
-        a.bells = std::mem::take(&mut part.anims.bells);
-        a.conduits = std::mem::take(&mut part.anims.conduits);
-        a.skulls = std::mem::take(&mut part.anims.skulls);
-        a.pots = std::mem::take(&mut part.anims.pots);
-        a.gateway_servers = std::mem::take(&mut part.anims.gateway_servers);
-        a.conduit_servers = std::mem::take(&mut part.anims.conduit_servers);
+        animations::install(&mut w.be_anims, &mut part.anims);
         // The ids of the region's entities: what is remembered of each goes with them.
         let mut ids: Vec<u32> = w.mobs.iter().map(|m| m.id).collect();
         ids.extend(w.dropped.iter().map(|d| d.id));
@@ -1946,16 +1929,7 @@ impl Game<'_> {
         self.lid_openers.extend(w.lid_openers.drain());
         self.knot_ids.extend(w.knot_ids.drain());
         self.lectern_pulses.append(&mut w.lectern_pulses);
-        let (a, b) = (&mut self.be_anims, &mut w.be_anims);
-        a.chests.extend(b.chests.drain());
-        a.books.extend(b.books.drain());
-        a.shulkers.extend(b.shulkers.drain());
-        a.bells.extend(b.bells.drain());
-        a.conduits.extend(b.conduits.drain());
-        a.skulls.extend(b.skulls.drain());
-        a.pots.extend(b.pots.drain());
-        a.gateway_servers.extend(b.gateway_servers.drain());
-        a.conduit_servers.extend(b.conduit_servers.drain());
+        animations::absorb(&mut self.be_anims, &mut w.be_anims);
         self.persist.uuids.append(&mut w.persist.uuids);
         (self.persist.stored_items).absorb(&mut w.persist.stored_items);
         self.persist.raw.extend(w.persist.raw.drain());
@@ -4818,16 +4792,7 @@ impl Game<'_> {
                     }
                     None => true,
                 });
-            let a = &mut self.be_anims;
-            let mut chests = fx_split(&mut a.chests, regions, array_chunk);
-            let mut books = fx_split(&mut a.books, regions, array_chunk);
-            let mut shulkers = fx_split(&mut a.shulkers, regions, array_chunk);
-            let mut bells = fx_split(&mut a.bells, regions, array_chunk);
-            let mut conduits = fx_split(&mut a.conduits, regions, array_chunk);
-            let mut skulls = fx_split(&mut a.skulls, regions, array_chunk);
-            let mut pots = fx_split(&mut a.pots, regions, array_chunk);
-            let mut gateway_servers = fx_split(&mut a.gateway_servers, regions, array_chunk);
-            let mut conduit_servers = fx_split(&mut a.conduit_servers, regions, array_chunk);
+            let mut animations = animations::split(&mut self.be_anims, regions);
             let (worlds, ticks, sections) = match (worlds.join(), ticks.join(), sections.join()) {
                 (Ok(w), Ok(t), Ok(s)) => (w, t, s),
                 (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => std::panic::resume_unwind(e),
@@ -4871,18 +4836,7 @@ impl Game<'_> {
                     knot_ids: std::mem::take(&mut knot_ids[r]),
                     lectern_pulses: std::mem::take(&mut lectern_pulses[r]),
                     scanned: std::mem::take(&mut scanned[r]),
-                    anims: horizon_client::block_entity_anim::BlockEntityAnims {
-                        chests: std::mem::take(&mut chests[r]),
-                        books: std::mem::take(&mut books[r]),
-                        shulkers: std::mem::take(&mut shulkers[r]),
-                        bells: std::mem::take(&mut bells[r]),
-                        conduits: std::mem::take(&mut conduits[r]),
-                        skulls: std::mem::take(&mut skulls[r]),
-                        pots: std::mem::take(&mut pots[r]),
-                        gateway_servers: std::mem::take(&mut gateway_servers[r]),
-                        conduit_servers: std::mem::take(&mut conduit_servers[r]),
-                        ..Default::default()
-                    },
+                    anims: animations(r),
                 });
             }
             parts
