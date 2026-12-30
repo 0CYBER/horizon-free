@@ -1,2 +1,3 @@
 horizon-client game::autosave::tests::a_blocked_sequence_file_does_not_skip_the_level_and_players lib daily resources
+horizon-client game::autosave::tests::a_blocked_sequence_file_still_closes_the_world lib daily resources
 horizon-client game::regions::tests::a_cartographers_roll_survives_region_merges_and_a_save_while_away lib daily resources

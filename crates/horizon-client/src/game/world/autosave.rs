@@ -108,7 +108,7 @@ impl Game<'_> {
         }
         self.save.check_storage()?;
         self.check_player_saves()?;
-        self.notify_game_saved(false)?;
+        self.notify_game_saved(false);
         Ok(true)
     }
 
@@ -163,11 +163,7 @@ impl Game<'_> {
         // The writer reports failures as it collects them. A retry can still replace the file.
         let _ = self.world_writes.flush();
         self.save_maps();
-        // Keep saving the level and players if only this file failed. The
-        // dirty data is retried before we report the save as complete.
-        if let Err(error) = self.save_random_sequences() {
-            log::warn!("could not save random sequences, will retry: {error}");
-        }
+        self.save_random_sequences();
         self.save_fight();
         self.save_wandering_trader();
         self.save_portal_arrivals(wait);
@@ -408,7 +404,7 @@ impl Game<'_> {
                 return Err(error);
             }
             self.check_portal_arrivals_saved()?;
-            self.notify_game_saved(true)?;
+            self.notify_game_saved(true);
         } else {
             if let Some(error) = limbo_error {
                 return Err(error);
@@ -427,10 +423,10 @@ impl Game<'_> {
         }
     }
 
-    fn notify_game_saved(&mut self, wait: bool) -> Result<()> {
+    fn notify_game_saved(&mut self, wait: bool) {
         // A worker can roll and save offers after the initial metadata snapshot.
         // Both explicit saves and autosaves have the region reports by now.
-        self.save_random_sequences()?;
+        self.save_random_sequences();
         self.autosave_failures = 0;
         // Only a successful world save can checkpoint the ledger.
         if let Some(sink) = self.lan.as_ref().and_then(|host| host.hub.provenance()) {
@@ -441,7 +437,6 @@ impl Game<'_> {
         if self.is_dedicated_server() {
             dedicated::events::record_server("saved", serde_json::json!({}));
         }
-        Ok(())
     }
 
     pub(super) fn save_game_if_storage_healthy(&mut self, wait: bool) -> Result<bool> {
@@ -619,7 +614,7 @@ mod tests {
             let blocked = root.join("data/minecraft/random_sequences.dat_new");
             std::fs::create_dir_all(&blocked).unwrap();
             game.rand_sequences.get("minecraft:test", 42).next_long();
-            assert!(game.save_game().is_err());
+            game.save_game().unwrap();
             assert!(root.join("level.dat").is_file());
             assert!(horizon_client::lan::playerdata::path(root, 12).is_file());
 
@@ -627,6 +622,55 @@ mod tests {
             game.save_game().unwrap();
             let saved = trading::read_random_sequences(root);
             assert_eq!(saved.to_nbt(), game.rand_sequences.to_nbt());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_blocked_sequence_file_still_closes_the_world() {
+        use horizon_core::random::RandomSource;
+
+        struct CloseProbe(Arc<std::sync::atomic::AtomicBool>);
+        #[mod_api::__subscriptions]
+        impl Hooks for CloseProbe {
+            fn world_lifecycle(
+                &self,
+                _: &mut dyn ServerHost,
+                event: &mut mod_api::WorldLifecycleEvent<'_>,
+            ) {
+                if event.phase == mod_api::WorldPhase::WorldCloseFinal {
+                    self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        visibility_unwind_tests::with_save_game(root, |game| {
+            game.world_adopted = true;
+            game.session_lock = Some(horizon_client::save::SessionLock::acquire(root).unwrap());
+            game.native_lifecycle_open_started();
+            game.native_lifecycle_world_ready();
+            game.rand_sequences.get("minecraft:test", 42).next_long();
+            std::fs::create_dir_all(root.join("data/minecraft/random_sequences.dat_new")).unwrap();
+            let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let mods: Mods = vec![ModEntry::new(
+                "close-probe",
+                Box::new(CloseProbe(closed.clone())),
+            )]
+            .into();
+            mod_platform::testing::with_mods(mods, || {
+                mod_api::__private::mark_game_thread();
+                let result = game.run_server_lifecycle(true, |_, started| {
+                    *started = true;
+                    Ok(())
+                });
+                assert!(
+                    closed.load(std::sync::atomic::Ordering::Relaxed),
+                    "{result:?}"
+                );
+                result.unwrap();
+            });
         });
     }
 

@@ -218,12 +218,16 @@ pub(super) fn write_random_sequences(
 
 impl Game<'_> {
     /// `RandomSequences` as `random_sequences.dat` (not on a server's guest).
-    pub(super) fn save_random_sequences(&mut self) -> horizon_client::Result<()> {
-        if self.remote.is_none() {
-            write_random_sequences(&self.world_root, &mut self.rand_sequences)?;
+    pub(super) fn save_random_sequences(&mut self) {
+        if self.remote.is_none()
+            && let Err(error) = write_random_sequences(&self.world_root, &mut self.rand_sequences)
+        {
+            // Like SavedDataStorage.tryWrite, let the rest of the save finish.
+            // The writer keeps the sequences dirty for the next attempt.
+            log::warn!("could not save random_sequences.dat: {error}");
         }
-        Ok(())
     }
+
     /// `AbstractVillager.addOffersFromTradeSet` with the world's random
     /// sequence of the set, at the merchant's position.
     fn offers_from_set(
