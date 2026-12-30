@@ -1,11 +1,13 @@
 """The mod port readiness tool: parse the hook/host/Parts catalogs and match."""
 import contextlib
 import io
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from tests.symlinks import symlink_or_skip
 from tools.mod_port_readiness import (
     PART_KINDS,
     check,
@@ -316,6 +318,55 @@ class ScanSymbols(unittest.TestCase):
         self.assertIn("AnimalTameEvent", symbols)
         self.assertTrue(skipped, "expected the unreadable entry to be reported")
         self.assertTrue(any(p.endswith("b.java") for p in skipped))
+
+
+    def test_follows_a_symlinked_source_dir(self):
+        # A monorepo/shared-source layout: src is a symlink. Scanning must
+        # find the symbols behind it, not report a clean empty tree.
+        with TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            real.mkdir()
+            (real / "E.java").write_text(
+                "class E { NoSuchEvent e; }", encoding="utf-8")
+            root = Path(tmp) / "mod"
+            root.mkdir()
+            symlink_or_skip(root / "src", real, target_is_directory=True)
+            symbols, skipped = scan_symbols(root)
+        self.assertIn("NoSuchEvent", symbols)
+        self.assertEqual(skipped, [])
+
+    def test_a_symlink_cycle_terminates_and_a_broken_link_is_reported(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.java").write_text(
+                "class A { AnimalTameEvent e; }", encoding="utf-8")
+            symlink_or_skip(root / "loop", root, target_is_directory=True)
+            symlink_or_skip(root / "gone", root / "missing", target_is_directory=True)
+            symbols, skipped = scan_symbols(root)
+        self.assertIn("AnimalTameEvent", symbols)
+        self.assertEqual(skipped, [str(root / "gone")])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs os.mkfifo")
+    def test_a_fifo_is_not_read_but_a_symlinked_file_is(self):
+        # os.walk lists FIFOs (and symlinks to them) as filenames; opening
+        # one would block the scan forever, so only regular files may be
+        # queued. A symlink to a regular file must still be scanned.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "mod"
+            root.mkdir()
+            (root / "a.java").write_text(
+                "class A { AnimalTameEvent e; }", encoding="utf-8")
+            shared = Path(tmp) / "Shared.java"
+            shared.write_text(
+                "class S { LivingDropsEvent e; }", encoding="utf-8")
+            (root / "Shared.java").symlink_to(shared)
+            os.mkfifo(root / "Pipe.java")
+            os.mkfifo(root / "pipe")
+            (root / "Link.java").symlink_to(root / "pipe")
+            symbols, skipped = scan_symbols(root)
+        self.assertIn("AnimalTameEvent", symbols)
+        self.assertIn("LivingDropsEvent", symbols)
+        self.assertEqual(skipped, [])
 
 
 class StripProse(unittest.TestCase):

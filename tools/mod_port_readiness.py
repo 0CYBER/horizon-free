@@ -64,6 +64,7 @@ import zipfile
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass, field
+from os import walk
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -434,9 +435,50 @@ def scan_symbols(root: Path) -> tuple[set[str], list[str]]:
     """
     symbols: set[str] = set()
     skipped: list[str] = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
+    # Follow symlinked directories (a monorepo/shared-source layout puts the
+    # sources behind one; rglob would silently scan nothing and report
+    # clean), pruning directories already visited by identity so a symlink
+    # cycle terminates and a shared subtree is scanned once. A directory
+    # that cannot be listed, and a broken symlink, are reported in
+    # `skipped` like an unreadable file.
+    paths: list[Path] = []
+    visited: set[tuple[int, int]] = set()
+    try:
+        root_stat = root.stat()
+        visited.add((root_stat.st_dev, root_stat.st_ino))
+    except OSError:
+        skipped.append(str(root))
+
+    def _onerror(error: OSError) -> None:
+        skipped.append(str(error.filename or root))
+
+    for dirpath, dirnames, filenames in walk(
+            root, followlinks=True, onerror=_onerror):
+        dirnames.sort()
+        kept = []
+        for name in dirnames:
+            entry = Path(dirpath) / name
+            try:
+                stat = entry.stat()
+            except OSError:
+                skipped.append(str(entry))
+                continue
+            identity = (stat.st_dev, stat.st_ino)
+            if identity not in visited:
+                visited.add(identity)
+                kept.append(name)
+        dirnames[:] = kept
+        for name in sorted(filenames):
+            entry = Path(dirpath) / name
+            if entry.is_symlink() and not entry.exists():
+                skipped.append(str(entry))
+            elif entry.is_file():
+                # Only regular files are queued: os.walk also lists FIFOs,
+                # sockets and devices (and symlinks to them), and opening
+                # one to read would block. is_file() follows symlinks, so a
+                # link to a regular source file still scans.
+                paths.append(entry)
+    for path in paths:
         if path.suffix not in {".java", ".kt", ".rs", ".toml"}:
             continue
         try:
