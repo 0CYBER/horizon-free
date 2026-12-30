@@ -253,7 +253,8 @@ Horizon recognizes 26.4, 26.3, 26.2, 26.1.x, 1.21.11, 1.21.9/1.21.10,
 
 **Troubleshooting proxies.** Horizon selects an adapter from the server's
 status reply. If a proxy echoes the client's protocol, Horizon can still
-recognize an exact release name like `26.3` in the reply. A log entry like
+recognize an exact release name like `26.3` in the reply, or a range like
+`Velocity 1.21-26.3`, which it joins as the newest release named. A log entry like
 `Joining <address> as a 26.3 server` confirms which adapter Horizon selected.
 
 If detection fails and you know the server runs 26.3, open the launch
