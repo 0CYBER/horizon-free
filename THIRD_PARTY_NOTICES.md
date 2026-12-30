@@ -146,6 +146,8 @@ bound it cannot wrap past.
 The SPIR-V backend preserves unordered float inequality and switch fall-through past shared case
 labels. GLSL image atomics carry the previous texel value through the IR so writers can use the
 atomic result.
+The SPIR-V writer keeps explicit layouts on buffer types and their members, leaving offsets
+and strides off aggregates used only inside the shader.
 
 ## pp-rs
 

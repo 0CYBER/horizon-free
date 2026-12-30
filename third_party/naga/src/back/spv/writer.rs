@@ -14,7 +14,7 @@ use super::{
     BITS_PER_BYTE,
 };
 use crate::{
-    arena::{Handle, HandleVec, UniqueArena},
+    arena::{Handle, HandleSet, HandleVec, UniqueArena},
     back::spv::{
         helpers::{is_uniform_matcx2_struct_member_access, BindingDecorations},
         BindingInfo, Std140CompatTypeInfo, WrappedFunction,
@@ -30,6 +30,40 @@ pub struct FunctionInterface<'a> {
     pub task_payload: Option<Handle<crate::GlobalVariable>>,
     pub mesh_info: Option<crate::MeshStageInfo>,
     pub workgroup_size: [u32; 3],
+}
+
+/// Vulkan forbids explicit layouts on workgroup variables, and on function
+/// and private variables from SPIR-V 1.5 (VUID-StandaloneSpirv-None-10684).
+/// Keep layouts for buffers and their members, including descriptor arrays.
+fn buffer_types(module: &crate::Module) -> HandleSet<crate::Type> {
+    use crate::{AddressSpace, TypeInner};
+
+    let mut types = HandleSet::for_arena(&module.types);
+    for (_, var) in module.global_variables.iter() {
+        if matches!(
+            var.space,
+            AddressSpace::Uniform | AddressSpace::Storage { .. } | AddressSpace::Immediate
+        ) {
+            types.insert(var.ty);
+        }
+    }
+    // A type follows the types it contains in the arena. One reverse pass
+    // reaches every nested element without recursing on shader input.
+    for (handle, ty) in module.types.iter().rev() {
+        if !types.contains(handle) {
+            continue;
+        }
+        match ty.inner {
+            TypeInner::Array { base, .. } | TypeInner::BindingArray { base, .. } => {
+                types.insert(base);
+            }
+            TypeInner::Struct { ref members, .. } => {
+                types.insert_iter(members.iter().map(|member| member.ty));
+            }
+            _ => {}
+        }
+    }
+    types
 }
 
 impl Function {
@@ -2302,6 +2336,7 @@ impl Writer {
         &mut self,
         module: &crate::Module,
         handle: Handle<crate::Type>,
+        explicit_layout: bool,
     ) -> Result<Word, Error> {
         let ty = &module.types[handle];
         // If it's a type that needs SPIR-V capabilities, request them now.
@@ -2333,7 +2368,9 @@ impl Writer {
             let id = self.id_gen.next();
             let instruction = match ty.inner {
                 crate::TypeInner::Array { base, size, stride } => {
-                    self.decorate(id, Decoration::ArrayStride, &[stride]);
+                    if explicit_layout {
+                        self.decorate(id, Decoration::ArrayStride, &[stride]);
+                    }
 
                     let type_id = self.get_handle_type_id(base);
                     match size.resolve(module.to_ctx())? {
@@ -2376,7 +2413,13 @@ impl Writer {
                             }
                             _ => (),
                         }
-                        self.decorate_struct_member(id, index, member, &module.types)?;
+                        self.decorate_struct_member(
+                            id,
+                            index,
+                            member,
+                            &module.types,
+                            explicit_layout,
+                        )?;
                         let member_id = self.get_handle_type_id(member.ty);
                         member_ids.push(member_id);
                     }
@@ -2623,6 +2666,7 @@ impl Writer {
                                                 next_index as usize,
                                                 member,
                                                 &module.types,
+                                                true,
                                             )?;
                                             self.get_handle_type_id(member.ty)
                                         }
@@ -3708,7 +3752,13 @@ impl Writer {
                         binding: None,
                         offset: 0,
                     };
-                    self.decorate_struct_member(wrapper_type_id, 0, &member, &ir_module.types)?;
+                    self.decorate_struct_member(
+                        wrapper_type_id,
+                        0,
+                        &member,
+                        &ir_module.types,
+                        true,
+                    )?;
 
                     Instruction::type_struct(wrapper_type_id, &[inner_type_id])
                         .to_words(&mut self.logical_layout.declarations);
@@ -3784,15 +3834,9 @@ impl Writer {
         index: usize,
         member: &crate::StructMember,
         arena: &UniqueArena<crate::Type>,
+        explicit_layout: bool,
     ) -> Result<(), Error> {
         use spirv::Decoration;
-
-        self.annotations.push(Instruction::member_decorate(
-            struct_id,
-            index as u32,
-            Decoration::Offset,
-            &[member.offset],
-        ));
 
         if self.flags.contains(WriterFlags::DEBUG) {
             if let Some(ref name) = member.name {
@@ -3800,6 +3844,16 @@ impl Writer {
                     .push(Instruction::member_name(struct_id, index as u32, name));
             }
         }
+        if !explicit_layout {
+            return Ok(());
+        }
+
+        self.annotations.push(Instruction::member_decorate(
+            struct_id,
+            index as u32,
+            Decoration::Offset,
+            &[member.offset],
+        ));
 
         // Matrices and (potentially nested) arrays of matrices both require decorations,
         // so "see through" any arrays to determine if they're needed.
@@ -3967,8 +4021,9 @@ impl Writer {
         }
 
         // write all types
+        let buffers = buffer_types(ir_module);
         for (handle, _) in ir_module.types.iter() {
-            self.write_type_declaration_arena(ir_module, handle)?;
+            self.write_type_declaration_arena(ir_module, handle, buffers.contains(handle))?;
         }
 
         // write std140 layout compatible types required by uniforms

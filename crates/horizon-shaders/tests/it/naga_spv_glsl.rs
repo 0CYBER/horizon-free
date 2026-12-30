@@ -195,6 +195,81 @@ fn member_decoration(words: &[u32], ty: u32, member: u32, kind: Decoration) -> u
         .1[3]
 }
 
+#[test]
+fn spirv_layouts_belong_to_nested_buffer_members_and_not_shader_scratch() {
+    use spirv::StorageClass;
+
+    let source = r#"#version 450
+        layout(local_size_x=1) in;
+        struct Item { mat4 basis; uint value; };
+        layout(set=0, binding=0, std430) buffer Output { Item items[2]; };
+        shared uint scratch[32];
+        uint cache[4];
+        struct Local { mat2 transform; };
+        void main() {
+            Local local;
+            local.transform = mat2(items[0].basis);
+            cache[0] = uint(local.transform[0][0]);
+            scratch[0] = cache[0];
+            items[1].value = scratch[0];
+        }
+    "#;
+    let module = parse_glsl(&naga::ShaderStage::Compute.into(), source).unwrap();
+    let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap();
+    for lang_version in [(1, 3), (1, 6)] {
+        let options = spv::Options {
+            lang_version,
+            ..Default::default()
+        };
+        let words = spv::write_vec(&module, &info, &options, None).unwrap();
+        let ty = |op, id| {
+            instructions(&words)
+                .find(|(kind, args)| *kind == op && args[0] == id)
+                .unwrap()
+                .1
+        };
+        for space in [
+            StorageClass::Function,
+            StorageClass::Private,
+            StorageClass::Workgroup,
+        ] {
+            let mut vars = instructions(&words)
+                .filter(|(op, args)| *op == Op::Variable && args[2] == space as u32)
+                .peekable();
+            assert!(vars.peek().is_some(), "expected a {space:?} variable");
+            for (_, var) in vars {
+                let id = ty(Op::TypePointer, var[0])[2];
+                assert!(
+                    !instructions(&words).any(|(op, args)| {
+                        (op == Op::Decorate
+                            && args.starts_with(&[id, Decoration::ArrayStride as u32]))
+                            || (op == Op::MemberDecorate
+                                && args[0] == id
+                                && matches!(
+                                    Decoration::from_u32(args[2]),
+                                    Some(Decoration::Offset | Decoration::MatrixStride)
+                                ))
+                    }),
+                    "{space:?} variable type %{id} has explicit layout"
+                );
+            }
+        }
+        // In std430 each Item has a 64-byte mat4, a uint and padding to the next 16 bytes.
+        let (_, stride) = instructions(&words)
+            .find(|(op, args)| *op == Op::Decorate && args[1] == Decoration::ArrayStride as u32)
+            .unwrap();
+        assert_eq!(stride[2], 80);
+        let item = ty(Op::TypeArray, stride[0])[1];
+        assert_eq!(
+            member_decoration(&words, item, 0, Decoration::MatrixStride),
+            16
+        );
+        assert_eq!(member_decoration(&words, item, 1, Decoration::Offset), 64);
+    }
+}
+
 /// Trace the matrix operand of each product to the uniform indices loaded for each column.
 /// Multiplying by an all-ones vector alone cannot distinguish a permutation of the columns.
 fn assert_matrix_columns(words: &[u32], columns: usize) {
