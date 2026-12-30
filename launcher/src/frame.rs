@@ -683,13 +683,9 @@ impl Launcher {
             .pt(px(4.))
             .child(rule());
         // The launcher's own update: the card while open; a dot on Settings while narrow.
-        let updating = match self.self_update {
-            SelfUpdate::Downloading(..) | SelfUpdate::Ready(_) => true,
-            SelfUpdate::Stuck(_) => !self.self_update_hidden,
-            _ => false,
-        };
+        let notice = self.launcher_update().sidebar();
         if open {
-            foot = foot.children(self.rail_update_card(soft, cx));
+            foot = foot.children(notice.map(|notice| self.rail_update_card(notice, soft, cx)));
         }
 
         // Discord keeps its own blurple in every theme, as the icon at rest and the fill under the
@@ -789,7 +785,7 @@ impl Launcher {
                     .absolute()
                     .top(px(9.))
                     .left(px(27.))
-                    .when(!(updating && !open), |d| d.invisible())
+                    .when(open || notice.is_none(), |d| d.invisible())
                     .child(ui::dot(Tone::Accent(soft))),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -854,7 +850,7 @@ impl Launcher {
 
     /// The launcher's own update, as a card at the open rail's foot (while one downloads, waits,
     /// or could not be applied).
-    fn rail_update_card(&mut self, soft: u32, cx: &mut Context<Self>) -> Option<Div> {
+    fn rail_update_card(&self, notice: UpdateNotice<'_>, soft: u32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let card = |title: String, right: Option<String>| {
             div()
@@ -880,15 +876,13 @@ impl Launcher {
                         })),
                 )
         };
-        match &self.self_update {
-            SelfUpdate::Downloading(version, f) => Some(
-                card(
-                    trf("Launcher {version}", &[("version", version)]),
-                    Some(format!("{:.0}%", f * 100.)),
-                )
-                .child(div().mt(px(10.)).child(ui::bar(*f, soft))),
-            ),
-            SelfUpdate::Ready(version) => Some(
+        match notice {
+            UpdateNotice::Downloading(version, f) => card(
+                trf("Launcher {version}", &[("version", version)]),
+                Some(format!("{:.0}%", f * 100.)),
+            )
+            .child(div().mt(px(10.)).child(ui::bar(f, soft))),
+            UpdateNotice::Ready(version) => {
                 card(tr("A new version is available").to_string(), None)
                     .child(
                         ui::text(12.5, FontWeight::NORMAL, ink::NOTE)
@@ -896,64 +890,53 @@ impl Launcher {
                             .child(self.launcher_ready_note(version)),
                     )
                     .child(
-                        ui::solid("update-launcher", tr("Update now"), 32., 13., &t)
-                            .mt(px(10.))
-                            .w_full()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.apply_launcher_update(cx);
-                                cx.notify();
-                            })),
-                    ),
-            ),
-            SelfUpdate::Stuck(error) if !self.self_update_hidden => {
-                let why = self.launcher_update_help(error.as_deref());
-                let url = backend::download_page(&self.links.website);
-                Some(
-                    card(tr("A new version is available").to_string(), None)
-                        .child(
-                            ui::text(12.5, FontWeight::NORMAL, ink::NOTE)
-                                .mt(px(6.))
-                                .child(why),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
+                        self.update_button(
+                            ui::solid("update-launcher", tr("Update now"), 32., 13., &t)
                                 .mt(px(10.))
-                                .when(self.launcher_download_available(), |actions| {
-                                    actions.child(
-                                        ui::solid(
-                                            "download-launcher",
-                                            tr("Download again"),
-                                            32.,
-                                            13.,
-                                            &t,
-                                        )
-                                        .w_full()
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                                    )
-                                })
-                                .child(
+                                .w_full(),
+                            UpdateAction::Apply,
+                            cx,
+                        ),
+                    )
+            }
+            UpdateNotice::Recovery {
+                error, download, ..
+            } => card(tr("A new version is available").to_string(), None)
+                .child(
+                    ui::text(12.5, FontWeight::NORMAL, ink::NOTE)
+                        .mt(px(6.))
+                        .child(self.launcher_update_help(error)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .mt(px(10.))
+                        .when_some(download, |actions, action| {
+                            actions.child(
+                                self.update_button(
                                     ui::solid(
-                                        "dismiss-launcher-update",
-                                        tr("Dismiss"),
+                                        "download-launcher",
+                                        tr("Download again"),
                                         32.,
                                         13.,
                                         &t,
                                     )
-                                    .w_full()
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _, cx| {
-                                            this.self_update_hidden = true;
-                                            cx.notify();
-                                        },
-                                    )),
+                                    .w_full(),
+                                    action,
+                                    cx,
                                 ),
+                            )
+                        })
+                        .child(
+                            self.dismiss_update_button(
+                                ui::solid("dismiss-launcher-update", tr("Dismiss"), 32., 13., &t)
+                                    .w_full(),
+                                cx,
+                            ),
                         ),
-                )
-            }
-            _ => None,
+                ),
         }
     }
 

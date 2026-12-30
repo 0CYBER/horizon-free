@@ -4,7 +4,7 @@ use super::*;
 
 /// Whether a launcher download page may be offered: a package-managed copy updates through
 /// its package manager, and a blank website is "hide the link" (see `Links`): no page.
-fn download_page_offered(website: &str, package_managed: bool) -> bool {
+pub(super) fn download_page_offered(website: &str, package_managed: bool) -> bool {
     !package_managed && !website.trim().is_empty()
 }
 
@@ -732,10 +732,6 @@ impl Launcher {
             "Close this launcher, move it to {folder}, and open it there to enable updates.",
             &[("folder", &folder.display().to_string())],
         )
-    }
-
-    pub(crate) fn launcher_download_available(&self) -> bool {
-        download_page_offered(&self.links.website, backend::package_managed_launcher())
     }
 
     pub(crate) fn update_launcher(&mut self, release: Release) {

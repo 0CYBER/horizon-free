@@ -328,8 +328,8 @@ impl Launcher {
                         .child(line),
                 )
         };
-        match &self.self_update {
-            SelfUpdate::Downloading(version, f) => {
+        match self.launcher_update().sidebar() {
+            Some(UpdateNotice::Downloading(version, f)) => {
                 foot = foot.child(
                     crate::glass_ui::tabular(update(trf(
                         "Launcher {version}  {percent}%",
@@ -342,11 +342,11 @@ impl Launcher {
                         div()
                             .relative()
                             .flex()
-                            .child(progress_bar(Some((*f, *f)), &t)),
+                            .child(progress_bar(Some((f, f)), &t)),
                     ),
                 )
             }
-            SelfUpdate::Ready(version) => {
+            Some(UpdateNotice::Ready(version)) => {
                 foot = foot.child(
                     update(tr("A new version is available").to_string())
                         .child(
@@ -354,19 +354,17 @@ impl Launcher {
                                 .relative()
                                 .child(self.launcher_ready_note(version)),
                         )
-                        .child(div().relative().flex().child(
-                            button("update-launcher", "Update now", Kind::Primary, &t).on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.apply_launcher_update(cx);
-                                    cx.notify();
-                                }),
-                            ),
-                        )),
+                        .child(div().relative().flex().child(self.update_button(
+                            button("update-launcher", "Update now", Kind::Primary, &t),
+                            UpdateAction::Apply,
+                            cx,
+                        ))),
                 )
             }
-            SelfUpdate::Stuck(error) if !self.self_update_hidden => {
-                let why = self.launcher_update_help(error.as_deref());
-                let url = backend::download_page(&self.links.website);
+            Some(UpdateNotice::Recovery {
+                error, download, ..
+            }) => {
+                let why = self.launcher_update_help(error);
                 foot = foot.child(
                     update(tr("A new version is available").to_string())
                         .child(
@@ -380,28 +378,26 @@ impl Launcher {
                                 .flex()
                                 .flex_wrap()
                                 .gap(px(6.))
-                                .when(self.launcher_download_available(), |actions| {
-                                    actions.child(
+                                .when_some(download, |actions, action| {
+                                    actions.child(self.update_button(
                                         button(
                                             "download-launcher",
                                             "Download again",
                                             Kind::Primary,
                                             &t,
-                                        )
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                                    )
+                                        ),
+                                        action,
+                                        cx,
+                                    ))
                                 })
-                                .child(
-                                    button("dismiss-launcher-update", "Dismiss", Kind::Ghost, &t)
-                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.self_update_hidden = true;
-                                            cx.notify();
-                                        })),
-                                ),
+                                .child(self.dismiss_update_button(
+                                    button("dismiss-launcher-update", "Dismiss", Kind::Ghost, &t),
+                                    cx,
+                                )),
                         ),
                 )
             }
-            _ => {}
+            None => {}
         }
         if !self.links.discord.is_empty() {
             foot = foot.child(link(

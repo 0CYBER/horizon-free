@@ -88,8 +88,10 @@ impl Launcher {
                     }))
                     .into_any_element()
             });
-        let launcher = match &self.self_update {
-            SelfUpdate::Downloading(v, p) => {
+        use launcher_update::UpdatePresentation::*;
+        let update = self.launcher_update();
+        let launcher = match update {
+            Notice(UpdateNotice::Downloading(v, p)) => {
                 let done = format!("{:.0}", p * 100.);
                 let said = trf(
                     "downloading {version}, {percent}%",
@@ -97,7 +99,7 @@ impl Launcher {
                 );
                 format!("{}  ·  {said}", backend::VERSION)
             }
-            SelfUpdate::Ready(v) => format!(
+            Notice(UpdateNotice::Ready(v)) => format!(
                 "{}  ·  {}",
                 backend::VERSION,
                 if horizon_launcher::update_handoff::installs_on_close() {
@@ -109,22 +111,19 @@ impl Launcher {
                     trf("{version} available", &[("version", v)])
                 }
             ),
-            SelfUpdate::Stuck(Some(e)) => format!(
+            Notice(UpdateNotice::Recovery { error, .. }) => {
+                format!(
+                    "{}  ·  {}",
+                    backend::VERSION,
+                    self.launcher_update_help(error)
+                )
+            }
+            Failed(e) => format!(
                 "{}  ·  {}",
                 backend::VERSION,
                 trf("the update failed: {error}", &[("error", e)])
             ),
-            SelfUpdate::Stuck(None) => format!(
-                "{}  ·  {}",
-                backend::VERSION,
-                self.launcher_update_help(None)
-            ),
-            SelfUpdate::Failed(e) => format!(
-                "{}  ·  {}",
-                backend::VERSION,
-                trf("the update failed: {error}", &[("error", e)])
-            ),
-            SelfUpdate::Idle => launcher_idle_status(
+            Idle(_) => launcher_idle_status(
                 self.updates
                     .launcher
                     .as_ref()
@@ -134,52 +133,23 @@ impl Launcher {
                 self.update_error.is_some(),
             ),
         };
-        let launcher_action = match &self.self_update {
-            SelfUpdate::Ready(_) => Some(
-                button("update-settings", "Update now", Kind::Secondary, &t)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.apply_launcher_update(cx);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ),
-            SelfUpdate::Stuck(_) if self.launcher_download_available() => {
-                let url = backend::download_page(&self.links.website);
-                Some(
+        let launcher_action = update.settings_action().map(|action| {
+            let control = match action {
+                UpdateAction::Apply => button("update-settings", "Update now", Kind::Secondary, &t),
+                UpdateAction::DownloadAgain => {
                     button("download-settings", "Download again", Kind::Secondary, &t)
-                        .on_click(move |_, _, cx| cx.open_url(&url))
-                        .into_any_element(),
-                )
-            }
-            SelfUpdate::Downloading(..) | SelfUpdate::Stuck(_) => None,
-            // A newer launcher is known: the button gets it, rather than checking again.
-            SelfUpdate::Idle if self.updates.launcher.is_some() => {
-                let release = self.updates.launcher.clone();
-                let version = release
-                    .as_ref()
-                    .and_then(|r| backend::launcher_version(&r.tag))
-                    .unwrap_or_default();
-                let label = trf("Update to {version}", &[("version", version)]);
-                let get = button("update-launcher", label, Kind::Secondary, &t);
-                Some(if backend::self_update_allowed() {
-                    get.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(release) = release.clone() {
-                            this.update_launcher(release);
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element()
-                } else {
-                    // This copy doesn't replace itself (a development build, or updates
-                    // switched off): the download page has the new one.
-                    let url = backend::download_page(&self.links.website);
-                    get.on_click(move |_, _, cx| cx.open_url(&url))
-                        .into_any_element()
-                })
-            }
-            _ => Some(
-                // The glass look's Updates tile has the mockup's filled button.
-                button(
+                }
+                UpdateAction::Download | UpdateAction::Fetch => {
+                    let version = self
+                        .updates
+                        .launcher
+                        .as_ref()
+                        .and_then(|r| backend::launcher_version(&r.tag))
+                        .unwrap_or_default();
+                    let label = trf("Update to {version}", &[("version", version)]);
+                    button("update-launcher", label, Kind::Secondary, &t)
+                }
+                UpdateAction::Check => button(
                     "check",
                     if self.checking_updates {
                         "Checking…"
@@ -192,14 +162,10 @@ impl Launcher {
                         Kind::Ghost
                     },
                     &t,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.check_updates(ReleaseCheck::Refresh);
-                    cx.notify();
-                }))
-                .into_any_element(),
-            ),
-        };
+                ),
+            };
+            self.update_button(control, action, cx).into_any_element()
+        });
         let mono = |s: String| div().font_family(theme::MONO).child(s).into_any_element();
         let plain = |s: &str| div().child(tr(s).to_string()).into_any_element();
         if t.glass {
