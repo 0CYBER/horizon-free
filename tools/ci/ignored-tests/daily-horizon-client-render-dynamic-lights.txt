@@ -1,0 +1,1 @@
+horizon-client-render gfx::entity_pixel_test::core_item_receives_dynamic_block_light_in_uv2 lib daily resources # Software Vulkan required.

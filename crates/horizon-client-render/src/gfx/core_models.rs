@@ -47,20 +47,39 @@ const ITEM_PICTURE_COLOR: FragmentGlue = FragmentGlue {
     bottom_up: true,
 };
 
+// Both world pipelines use ENTITY_ATTRIBUTES. Match entity.wgsl before a pack reads
+// UV2, including in global initializers. Positions and lights are camera-relative.
+const WORLD_INPUTS: &str = r#"
+layout(location=0) in vec3 hz_pos;
+layout(location=1) in vec2 hz_uv;
+layout(location=2) in uint hz_layer;
+layout(location=3) in vec4 hz_tint;
+layout(location=4) in uvec4 hz_light;
+layout(location=5) in vec4 hz_normal;
+layout(location=6) in vec2 hz_item;
+layout(std140,set=0,binding=10) uniform HorizonModelFrame {
+    vec4 hz_frame;
+    vec4 hz_lights[16];
+};
+layout(std140,set=0,binding=11) uniform HorizonTextureBounds { vec4 hz_rect; };
+ivec2 hz_light_coords() {
+    float block = float(hz_light.y);
+    for (int i = 0; i < int(hz_frame.y); ++i) {
+        vec4 source = hz_lights[i];
+        block = max(block, 16.0 * (source.w - distance(hz_pos, source.xyz)));
+    }
+    return ivec2(round(block), hz_light.x);
+}
+"#;
+
 /// `ModelFeatureRenderer.prepareModel`: pose and colour before the cardinal shade, and
 /// coordinates relative to the actual `RenderType` entity image rather than to our packing.
 const ENTITY: Glue = Glue {
     inputs: INPUTS,
-    prelude: "layout(location=0) in vec3 hz_pos;
-              layout(location=1) in vec2 hz_uv;
-              layout(location=2) in uint hz_layer;
-              layout(location=3) in vec4 hz_tint;
-              layout(location=4) in uvec4 hz_light;
-              layout(location=5) in vec4 hz_normal;
-              layout(std140,set=0,binding=11) uniform HorizonTextureBounds { vec4 hz_rect; };",
+    prelude: WORLD_INPUTS,
     setup: "Position = hz_pos; Color = hz_tint; Normal = hz_normal.xyz;
             UV0 = (hz_uv - hz_rect.xy) / hz_rect.zw;
-            UV2 = ivec2(hz_light.y, hz_light.x);
+            UV2 = hz_light_coords();
             uint overlay = hz_layer & 65535u;
             UV1 = overlay == 1u ? ivec2(0, 3) : ivec2(overlay == 5u ? 15 :
                   (overlay >= 16u && overlay < 32u ? int(overlay) - 16 : 0), 10);",
@@ -73,16 +92,10 @@ const ENTITY: Glue = Glue {
 /// samples. `WorldSink` keeps the shade it baked into the colour in `glint_uv.x`.
 const ITEM_WORLD: Glue = Glue {
     inputs: INPUTS,
-    prelude: "layout(location=0) in vec3 hz_pos;
-              layout(location=1) in vec2 hz_uv;
-              layout(location=2) in uint hz_layer;
-              layout(location=3) in vec4 hz_tint;
-              layout(location=4) in uvec4 hz_light;
-              layout(location=5) in vec4 hz_normal;
-              layout(location=6) in vec2 hz_item;",
+    prelude: WORLD_INPUTS,
     setup: "Position = hz_pos; Normal = hz_normal.xyz; UV0 = hz_uv;
             Color = vec4(min(hz_tint.rgb / max(hz_item.x, 1.0 / 255.0), vec3(1.0)), hz_tint.a);
-            UV1 = ivec2(0, 10); UV2 = ivec2(hz_light.y, hz_light.x);",
+            UV1 = ivec2(0, 10); UV2 = hz_light_coords();",
     finish: "",
     vertex_id: "int(gl_VertexIndex)",
 };
@@ -230,8 +243,8 @@ pub(crate) fn load(
 }
 
 const OFFSETS: [u64; 6] = [0, 256, 512, 768, 1024, 1280];
-const SIZES: [u64; 6] = [48, 64, 160, 48, 32, 16];
-const WORDS: usize = 324;
+const SIZES: [u64; 6] = [48, 64, 160, 48, 32, ((WORDS - 320) * 4) as u64];
+const WORDS: usize = 324 + 4 * crate::dynamic_light::MAX;
 
 /// `DynamicUniforms.writeTransform`, `FogRenderer` and `Lighting` as std140 slices.
 pub(crate) struct Uniforms([f32; WORDS]);
@@ -258,6 +271,13 @@ impl Uniforms {
         data[260..263].copy_from_slice(&lights[1].to_array());
         data[320] = u8::from(linear).into();
         Self(data)
+    }
+
+    pub(super) fn with_dynamic_lights(mut self, lights: &[[f32; 4]]) -> Self {
+        let lights = &lights[..lights.len().min(crate::dynamic_light::MAX)];
+        self.0[321] = lights.len() as f32;
+        self.0[324..324 + lights.len() * 4].copy_from_slice(lights.as_flattened());
+        self
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
@@ -1288,7 +1308,8 @@ impl Gui {
             encoder,
             &self.variant.resources.uniform,
             light as u64 * GUI_LIGHT_STRIDE,
-            uniforms.bytes(),
+            // The GUI has no world frame block and fits two sets at GUI_LIGHT_STRIDE.
+            &uniforms.bytes()[..OFFSETS[5] as usize],
         );
     }
 

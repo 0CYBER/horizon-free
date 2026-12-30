@@ -250,7 +250,7 @@ pub fn render(
 ) -> std::result::Result<Vec<u8>, String> {
     // The HDR mark pass is gone. Keep the existing fixture signature.
     let _ = hdr;
-    render_with_core(vertices, atlas_size, atlas, view_proj, 0.0, None)
+    render_with_core(vertices, atlas_size, atlas, view_proj, 0.0, None, &[])
 }
 
 /// As `render`, with a half-strength blue armour glint.
@@ -260,7 +260,7 @@ pub fn render_with_armor_glint(
     atlas: &[u8],
     view_proj: Mat4,
 ) -> std::result::Result<Vec<u8>, String> {
-    render_with_core(vertices, atlas_size, atlas, view_proj, 0.5, None)
+    render_with_core(vertices, atlas_size, atlas, view_proj, 0.5, None, &[])
 }
 
 fn render_with_core(
@@ -270,6 +270,7 @@ fn render_with_core(
     view_proj: Mat4,
     glint: f32,
     core: Option<(&crate::hud::HudAtlas, bool, bool)>,
+    dynamic_lights: &[[f32; 4]],
 ) -> std::result::Result<Vec<u8>, String> {
     let _gpu = crate::gfx::test_gpu::lock();
     let frame = software_frame(atlas_size, atlas, view_proj, 0.0, [SIZE, SIZE], glint)?;
@@ -363,7 +364,8 @@ fn render_with_core(
             [1000.0; 6],
             [glam::Vec3::Y, glam::Vec3::Y],
             linear,
-        );
+        )
+        .with_dynamic_lights(dynamic_lights);
         let skin = posed.then(|| entity_skin::SkinFrame {
             jobs: vec![entity_skin::SkinJob {
                 dst: 0,
@@ -512,7 +514,8 @@ void main() {
         1, 2, 3, 255, 1, 2, 3, 255, 90, 160, 230, 255, 40, 20, 10, 255,
     ];
     let check = |core, expected: [u8; 4]| {
-        let out = render_with_core(&vertices, [4, 1], &pixels, Mat4::IDENTITY, 0.0, core).unwrap();
+        let out =
+            render_with_core(&vertices, [4, 1], &pixels, Mat4::IDENTITY, 0.0, core, &[]).unwrap();
         let at = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
         let got = &out[at..at + 4];
         for (got, want) in got.iter().zip(expected) {
@@ -528,6 +531,69 @@ void main() {
     check(Some((&atlas, true, false)), [160, 128, 128, 255]);
     // The same colours in a linear frame; alpha remains coverage.
     check(Some((&atlas, false, true)), [91, 56, 56, 255]);
+}
+
+#[test]
+#[ignore = "daily"]
+fn core_item_receives_dynamic_block_light_in_uv2() {
+    use horizon_assets::resource_source::{Resource, ResourceSource};
+    let vertex = r#"
+in vec3 Position;
+in ivec2 UV2;
+out vec2 light;
+void main() {
+    gl_Position = vec4(Position, 1.0);
+    light = vec2(UV2) / 255.0;
+}
+"#;
+    let fragment = r#"
+in vec2 light;
+out vec4 fragColor;
+void main() { fragColor = vec4(light, 0.0, 1.0); }
+"#;
+    let pack = ResourceSource::indexed(
+        [("item.vsh", vertex), ("item.fsh", fragment)]
+            .map(|(name, source)| {
+                (
+                    format!("assets/minecraft/shaders/core/{name}"),
+                    Resource::bytes(source.as_bytes().to_vec()),
+                )
+            })
+            .into_iter()
+            .collect(),
+    );
+    let mut atlas = crate::hud::HudAtlas::boot();
+    atlas.model_shaders =
+        core_models::ModelShaders::load(&pack, &ResourceSource::indexed(Default::default()));
+    // All four corners are one block from the source. Blue distinguishes a native fallback.
+    let mut vertices = [[-0.6, -0.8], [0.6, -0.8], [0.6, 0.8], [-0.6, 0.8]].map(|[x, y]| Vertex {
+        pos: [x, y, 0.5],
+        light: 0x2030,
+        color: u32::MAX,
+        glint_uv: [1.0, CORE_ITEM_QUAD],
+        ..Vertex::zeroed()
+    });
+    let pixel = |vertices: &[Vertex], lights: &[[f32; 4]]| {
+        let pixels = render_with_core(
+            vertices,
+            [1, 1],
+            &[0, 0, 255, 255],
+            Mat4::IDENTITY,
+            0.0,
+            Some((&atlas, false, false)),
+            lights,
+        )
+        .unwrap();
+        let at = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
+        pixels[at..at + 4].to_vec()
+    };
+    let torch = [[0.0, 0.0, 0.5, 14.0]];
+    assert_eq!(pixel(&vertices, &[]), [32, 48, 0, 255]);
+    assert_eq!(pixel(&vertices, &torch), [208, 48, 0, 255]);
+    for v in &mut vertices {
+        v.light = 0xf030;
+    }
+    assert_eq!(pixel(&vertices, &torch), [240, 48, 0, 255]);
 }
 
 /// Inputs for one offscreen prepared instance. Fields stay named so the draw is not a long argument list.
