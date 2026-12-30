@@ -766,6 +766,9 @@ pub fn takes_effect_modifier(m: &Mob, a: Attr) -> bool {
 /// `/attribute` finds and a save keeps. An effect loaded from `active_effects` does not
 /// come here: its modifiers are in the saved `attributes`, or nowhere.
 pub fn add_effect_modifiers(m: &mut Mob, effect: &str, amplifier: i32) {
+    if effect == "minecraft:absorption" {
+        super::armor::absorption::set_modifier(m, Some(amplifier));
+    }
     for (a, id, amount, op) in effect_modifiers(effect, amplifier) {
         if !takes_effect_modifier(m, a) {
             continue;
@@ -785,11 +788,17 @@ pub fn add_effect_modifiers(m: &mut Mob, effect: &str, amplifier: i32) {
 }
 /// Whether the mob stores a modifier of `effect`.
 pub fn has_effect_modifier(m: &Mob, effect: &str) -> bool {
+    if effect == "minecraft:absorption" {
+        return super::armor::absorption::has_modifier(m);
+    }
     effect_modifiers(effect, 0).any(|(a, id, _, _)| has_modifier(m, a, id))
 }
 /// `MobEffect.removeAttributeModifiers`, for `LivingEntity.onEffectsRemoved`. The
 /// attribute's instance stays, as `AttributeMap.getInstance` made it.
 pub fn remove_effect_modifiers(m: &mut Mob, effect: &str) {
+    if effect == "minecraft:absorption" {
+        super::armor::absorption::set_modifier(m, None);
+    }
     for (a, id, _, _) in effect_modifiers(effect, 0) {
         if !takes_effect_modifier(m, a) {
             continue;
@@ -1251,6 +1260,14 @@ pub fn refresh_dirty_attributes(m: &mut Mob) {
     {
         clamp_health(m);
     }
+    // LivingEntity collects worn modifiers before clamping absorption.
+    // Mobs with gear finish the clamp in the server equipment pass.
+    if m.extra.equipment.is_empty() && !m.extra.live.has_worn() {
+        refresh_dirty_absorption(m);
+    }
+}
+
+pub fn refresh_dirty_absorption(m: &mut Mob) {
     if let Some(s) = m.extra.attributes.as_mut()
         && std::mem::take(&mut s.max_absorption_dirty)
     {

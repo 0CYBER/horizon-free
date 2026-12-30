@@ -575,12 +575,8 @@ impl Game<'_> {
     /// modifiers. A map already there (commands, armor) is kept.
     fn init_sulfur_attribute_maps(&mut self) {
         for m in &mut self.mobs {
-            if m.species() == horizon_client::mobs::Species::SulfurCube
-                && m.extra.armor_attributes.is_none()
-                && let Some(mut map) = self.motion.attributes.create(&m.kind.id)
-            {
-                horizon_client::mobs::sulfur_cube::seed_saved_attributes(&mut map, m);
-                m.extra.armor_attributes = Some(Box::new(map));
+            if m.species() == horizon_client::mobs::Species::SulfurCube {
+                horizon_client::mobs::armor::ensure_map(m, &self.motion.attributes);
             }
         }
     }

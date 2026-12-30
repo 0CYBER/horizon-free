@@ -33,6 +33,7 @@ pub(in crate::game) fn collect_equipment(
     enchantments: &Enchantments,
     m: &mut Mob,
 ) {
+    horizon_client::mobs::armor::restore_operations(m);
     horizon_client::mobs::armor::prepare(m, catalog);
     // A loot-equipped piece's enchantments are in the gear store only.
     let worn = finalize::worn_equipment(m);
@@ -51,8 +52,13 @@ pub(in crate::game) fn collect_equipment(
         enchantments,
         seed,
     );
-    warn_failed(m.id, &m.kind.id, changed);
     m.extra.live = live;
+    if let Ok(change) = &changed
+        && change.changed
+    {
+        horizon_client::mobs::armor::equipment_changed(m, catalog, change.absorption);
+    }
+    warn_failed(m.id, &m.kind.id, changed);
 }
 
 /// What a read of a mob's attribute with its gear needs from the level.
@@ -243,6 +249,7 @@ impl Game<'_> {
                 continue;
             }
             collect_equipment(&catalog, items, enchantments, m);
+            finalize::refresh_dirty_absorption(m);
         }
         for d in self.dragon.iter_mut() {
             if d.equipment.is_empty() && !d.live.has_worn() {
@@ -310,7 +317,11 @@ impl Game<'_> {
 
 /// An item modifier the map refused (a bad modifier id) is logged, naming the
 /// entity, instead of being lost.
-fn warn_failed(id: u32, kind: &str, result: horizon_client::Result<()>) {
+fn warn_failed(
+    id: u32,
+    kind: &str,
+    result: horizon_client::Result<horizon_client::living_attributes::EquipmentChanges>,
+) {
     if let Err(error) = result {
         log::warn!("equipment attributes of {kind} {id}: {error}");
     }

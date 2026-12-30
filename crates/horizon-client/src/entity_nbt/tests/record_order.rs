@@ -72,7 +72,7 @@ fn chunk_bytes(payload: &[u8]) -> Vec<u8> {
     bytes.extend([0; 8]);
     bytes.extend(b"\x03\0\x0bDataVersion");
     bytes.extend(DATA_VERSION.to_be_bytes());
-    bytes.extend(b"\x01\0\x1ehorizon:effect_modifiers_saved\x01");
+    bytes.extend(b"\x01\0\x1ehorizon:effect_modifiers_saved\x02");
     bytes.extend(b"\x09\0\x08Entities\x0a\0\0\0\x01");
     bytes.extend(payload);
     bytes.push(0);

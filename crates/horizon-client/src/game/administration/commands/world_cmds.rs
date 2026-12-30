@@ -1883,21 +1883,11 @@ impl Game<'_> {
         attribute: &str,
     ) -> Option<&mut horizon_world::attributes::entity::EntityAttributes> {
         if let Target::Mob(id) = t
-            && (matches!(
-                attribute,
-                "minecraft:armor"
-                    | "minecraft:armor_toughness"
-                    | "minecraft:max_absorption"
-                    // `LivingEntity.travelInAir` reads it every tick.
-                    | "minecraft:friction_modifier"
-            ) || self.sulfur_archetype_attribute(t, attribute))
+            && (horizon_client::mobs::armor::ATTRIBUTES.contains(&attribute)
+                || self.sulfur_archetype_attribute(t, attribute))
         {
             let mob = self.mobs.iter_mut().find(|m| m.id == id)?;
-            if mob.extra.armor_attributes.is_none() {
-                mob.extra.armor_attributes =
-                    self.motion.attributes.create(&mob.kind.id).map(Box::new);
-            }
-            return mob.extra.armor_attributes.as_deref_mut();
+            return horizon_client::mobs::armor::ensure_map(mob, &self.motion.attributes);
         }
         if !self.cmds.attributes.contains_key(&t) {
             let ty = self.target_type(t);
@@ -1995,15 +1985,6 @@ impl Game<'_> {
         };
         let catalog = self.motion.attributes.clone();
         let key = catalog.id(attribute).ok_or_else(no_attribute)?;
-        // A mob's max_absorption counts its Absorption effect's modifier.
-        let absorption_bonus = match target {
-            Target::Mob(mob) if attribute == "minecraft:max_absorption" => self
-                .mobs
-                .iter()
-                .find(|m| m.id == mob)
-                .map(|m| horizon_client::mobs::armor::absorption_bonus(&m.extra.effects)),
-            _ => None,
-        };
         let gear = match target {
             Target::Mob(mob) => self.mobs.iter().find(|m| m.id == mob).map(|m| {
                 let enchantments = &self.stations().enchantments;
@@ -2066,12 +2047,7 @@ impl Game<'_> {
         let (message, args, result) = match id {
             "attribute.get" | "attribute.base.get" => {
                 let seen = worn.as_mut().unwrap_or(map);
-                let v = if id == "attribute.get"
-                    && let Some(bonus) = absorption_bonus
-                {
-                    horizon_client::mobs::armor::max_absorption_of(&*seen, 0.0, bonus)
-                        .ok_or_else(no_attribute)?
-                } else if let Some(v) = if id == "attribute.get" {
+                let v = if let Some(v) = if id == "attribute.get" {
                     live_value
                 } else {
                     live_base

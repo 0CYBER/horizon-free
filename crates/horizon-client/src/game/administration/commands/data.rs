@@ -645,6 +645,7 @@ impl Game<'_> {
                     // Runtime identity and lifetime stay on the resident owner.
                     new.join = slot.join;
                     new.random = slot.random.clone();
+                    horizon_client::mobs::armor::ensure_pending(slot, &self.motion.attributes);
                     let old = horizon_client::join_seq::store_back(slot, new);
                     slot.needs_sync = old.needs_sync || old.no_gravity != slot.no_gravity;
                     // Entity.load does not replace the live passenger graph or
@@ -728,6 +729,7 @@ impl Game<'_> {
                     // while retaining the rest of the live AI/runtime state.
                     entity_nbt::read_mob_home(slot, &tag);
                     slot.extra.armor_attributes = old.extra.armor_attributes;
+                    horizon_client::mobs::armor::load_live(slot, &self.motion.attributes, &mut tag);
                     // LivingEntity.lastEquipmentItems is runtime state Entity.load
                     // keeps: the next tick swaps the archetype modifiers.
                     slot.extra.adopted_body = old.extra.adopted_body;

@@ -7523,6 +7523,77 @@ fn try_load_entities_distinguishes_missing_from_read_failure() {
     assert_eq!(save.try_load_entities(0, 0).unwrap(), vec![cow]);
 }
 
+/// A record from before effect modifiers were saved needs the +4 of
+/// Absorption I. On a current record, the attributes alone supply the bonus.
+#[test]
+fn max_absorption_only_repairs_the_missing_modifier_in_legacy_records() {
+    use crate::{
+        entity_nbt,
+        mobs::{armor, sensor_scan_tests},
+    };
+    use horizon_world::attributes::entity::Catalog;
+
+    let bits = |v: f64| format!("{:016x}", v.to_bits());
+    let name = "minecraft:max_absorption";
+    let catalog = Arc::new(Catalog::from_json(&serde_json::json!({
+        "data_version": horizon_world::DATA_VERSION,
+        "attributes": [
+            {"id":name, "default":bits(0.0), "min":bits(0.0), "max":bits(2048.0), "syncable":true}
+        ],
+        "entities":{"minecraft:cow":{(name):bits(0.0)}}
+    })).unwrap());
+    let mut cow = sensor_scan_tests::kind();
+    let attributes = Arc::make_mut(&mut Arc::make_mut(&mut cow).attributes);
+    attributes.insert(name.to_owned(), 0.0);
+    attributes.insert("minecraft:movement_speed".to_owned(), 0.2);
+    let types = [(cow.id.clone(), cow)].into_iter().collect();
+    let read = |record: Tag| {
+        let mut tag = record_entities(&record).unwrap().remove(0);
+        let mut mob = entity_nbt::mob_from_nbt(&tag, &types, 1, None).unwrap();
+        armor::load(&mut mob, &catalog, &mut tag);
+        mob
+    };
+    for (version, explicit, expected) in [
+        (None, false, 6.0),
+        (Some(1), false, 6.0),
+        (Some(2), false, 2.0),
+        (Some(3), false, 2.0),
+        (None, true, 9.0),
+        (Some(1), true, 9.0),
+        (Some(2), true, 9.0),
+        (Some(3), true, 9.0),
+    ] {
+        let extra = if explicit {
+            r#",modifiers:[{id:"minecraft:effect.absorption",amount:7d,operation:"add_value"}]"#
+        } else {
+            ""
+        };
+        let snbt = format!(
+            r#"{{id:"minecraft:cow",Pos:[1d,80d,1d],
+            active_effects:[{{id:"minecraft:absorption",duration:600}},{{id:"minecraft:speed",duration:600}}],
+            attributes:[{{id:"minecraft:max_absorption",base:2d{extra}}}]}}"#
+        );
+        let tag = horizon_core::nbt::parse_snbt(&snbt).unwrap().0;
+        let mut record = entity_record((0, 0), vec![tag]).tag;
+        let Tag::Compound(root) = &mut record else {
+            unreachable!()
+        };
+        if let Some(version) = version {
+            root.insert(EFFECT_MODIFIERS_SAVED.into(), Tag::Byte(version));
+        } else {
+            root.remove(&EFFECT_MODIFIERS_SAVED.into()).unwrap();
+        }
+        let mob = read(record);
+        assert_eq!(mob.movement_speed() > 0.2, version.is_none());
+        assert_eq!(armor::max_absorption(&mob), expected);
+        let saved = entity_nbt::mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+        let mut reopened = read(entity_record((0, 0), vec![saved]).tag);
+        assert_eq!(armor::max_absorption(&reopened), expected);
+        reopened.retain_effects(|_| false);
+        assert_eq!(armor::max_absorption(&reopened), 2.0);
+    }
+}
+
 /// Only a record that an earlier build wrote marks its mobs' effects for the load to repair.
 #[test]
 fn effects_are_marked_in_an_entity_record_an_earlier_build_wrote() {

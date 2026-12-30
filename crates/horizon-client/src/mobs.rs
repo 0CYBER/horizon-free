@@ -1237,7 +1237,7 @@ pub struct Extra {
     /// `UnspawnedMobEdits`): the level keeps a joined entity's tags with its
     /// saved data, so they move there when the mob joins.
     pub spawn_tags: Vec<String>,
-    /// Command-created armor instances, shared by commands and runtime damage.
+    /// Loaded and command-created attributes for damage, absorption and travel.
     pub armor_attributes: Option<Box<horizon_world::attributes::entity::EntityAttributes>>,
     /// `Mob.lootTable`: the table its death rolls instead of its type's
     /// (saved as `DeathLootTable`).
@@ -5641,15 +5641,15 @@ impl Mob {
             self.extra.effects.push(stored);
             self.bump_effects_revision();
         }
+        if changed {
+            // LivingEntity.onEffectAdded, onEffectUpdated.
+            finalize::add_effect_modifiers(self, effect, stored.amplifier);
+        }
         if effect == "minecraft:absorption" {
             self.absorption = self
                 .absorption
                 .max(4.0 * (amplifier + 1) as f32)
                 .clamp(0.0, armor::max_absorption(self));
-        }
-        if changed {
-            // LivingEntity.onEffectAdded, onEffectUpdated.
-            finalize::add_effect_modifiers(self, effect, stored.amplifier);
         }
         if changed && effect == "minecraft:health_boost" {
             finalize::health_boost_changed(self);

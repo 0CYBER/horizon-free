@@ -208,6 +208,36 @@ fn a_base_write_preserves_covered_for_damage_and_attribute_sync() {
     });
 }
 
+/// A transient modifier contributes to a hit, including after a data
+/// reload and unrelated base write. Only the base goes to disk.
+#[test]
+#[ignore = "daily"]
+fn transient_armor_outlives_a_data_reload_but_is_not_saved() {
+    use horizon_client::{entity_nbt, mobs::armor};
+    with_game(|game| {
+        spawn(game);
+        let zombie = living(game, 12);
+        let name = "minecraft:armor";
+        assert!(zombie.add_attribute_modifier(
+            game,
+            name,
+            modifier("test:extra", 8.0, AttributeOperation::AddValue),
+            ModifierLifetime::Transient
+        ));
+        let save =
+            |game: &Game<'_>| entity_nbt::mob_to_nbt(&game.mobs[0], [0; 4], None, None, |_| None);
+        game.apply_entity_nbt(Target::Mob(12), save(game)).unwrap();
+        assert!(living(game, 12).set_attribute_base(game, "minecraft:movement_speed", 0.1));
+        assert_eq!(armor::values(&game.mobs[0]), (10.0, 0.0));
+        assert_eq!(read(game, 12, name), (Some(10.0), Some(2.0)));
+        let saved = save(game);
+        let Some(Tag::List(list)) = saved.get("attributes") else {
+            panic!("missing attributes");
+        };
+        assert!(!saved_ids(list).iter().any(|id| id == "test:extra"));
+    });
+}
+
 /// The armor a hit reads follows the live map at once (arismoko/horizon#941): a stack a
 /// mod or `/item` changed protects by its own `attribute_modifiers`, a
 /// `/attribute` write takes effect without a tick, a horse's body piece

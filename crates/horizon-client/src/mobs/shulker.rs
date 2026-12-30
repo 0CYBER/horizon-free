@@ -479,6 +479,24 @@ fn teleport(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) -> bool {
     }
     false
 }
+/// The `minecraft:covered` modifier follows shell transitions on both
+/// the live and command attribute maps.
+fn set_covered_modifier<O: horizon_world::attributes::Observer>(
+    value: &mut horizon_world::attributes::Instance,
+    observer: &mut O,
+    closed: bool,
+) -> Result<(), horizon_world::attributes::AttributeError<O::Error>> {
+    use horizon_world::attributes::{Modifier, Operation};
+    value.remove("minecraft:covered", observer)?;
+    if closed {
+        value.add_permanent(
+            Modifier::new("minecraft:covered", 20.0, Operation::AddValue).unwrap(),
+            observer,
+        )?;
+    }
+    Ok(())
+}
+
 /// `Shulker.setRawPeekAmount`: the shell opens or closes with a sound.
 fn set_peek(
     m: &mut Mob,
@@ -486,7 +504,6 @@ fn set_peek(
     events: &mut Vec<MobEvent>,
     catalog: &std::sync::Arc<horizon_world::attributes::entity::Catalog>,
 ) {
-    use horizon_world::attributes::{Modifier, Operation};
     let seed = if m.extra.live.built().is_none() {
         crate::entity_nbt::attribute_entries(m)
             .into_iter()
@@ -503,21 +520,19 @@ fn set_peek(
             "minecraft:armor",
             true,
             || seed,
-            |value, observer| {
-                value.remove("minecraft:covered", observer)?;
-                if amount == 0 {
-                    value.add_permanent(
-                        Modifier::new("minecraft:covered", 20.0, Operation::AddValue).unwrap(),
-                        observer,
-                    )?;
-                }
-                Ok(())
-            },
+            |value, observer| set_covered_modifier(value, observer, amount == 0),
         )
         .expect("a shulker has an armor attribute");
     m.extra
         .live
         .keep_transient("minecraft:armor", "minecraft:covered", None);
+    if let Some(map) = m.extra.armor_attributes.as_mut()
+        && let Some(key) = catalog.id("minecraft:armor")
+    {
+        map.edit(key, |value, observer| {
+            set_covered_modifier(value, observer, amount == 0)
+        });
+    }
     let sound = if amount == 0 {
         "entity.shulker.close"
     } else {

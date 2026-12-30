@@ -765,7 +765,7 @@ fn an_edit_marks_the_effects_that_an_earlier_build_left_in_the_record() {
     queue_job(&save, HashMap::from([((0, 0), edit)]), false);
     save.flush().unwrap();
     let record = save.read_record("entities", 0, 0).unwrap();
-    assert_eq!(record.tag.get(EFFECT_MODIFIERS_SAVED), Some(&Tag::Byte(1)));
+    assert_eq!(record.tag.get(EFFECT_MODIFIERS_SAVED), Some(&Tag::Byte(2)));
     assert_eq!(
         sorted(save.load_entities(0, 0)),
         vec![pig(true), cart(2, 5)]

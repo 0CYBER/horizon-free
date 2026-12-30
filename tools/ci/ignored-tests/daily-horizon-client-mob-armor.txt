@@ -1,0 +1,2 @@
+# Mob armor across reloads and rebuilds (#31736), using prepared vanilla resources.
+horizon-client game::living_attributes::tests::transient_armor_outlives_a_data_reload_but_is_not_saved lib daily resources
