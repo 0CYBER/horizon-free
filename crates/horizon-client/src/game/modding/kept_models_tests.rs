@@ -2,7 +2,8 @@
 use super::kept_models::{KeptModels, KeptTree};
 use mod_api::{
     Identifier, KEPT_MODEL_MAX_PARTS, KEPT_MODEL_MAX_POLYGONS, KEPT_MODEL_MOD_MODELS,
-    KEPT_MODEL_MOD_POLYGONS, KeptModelError, ModelPart, ModelPolygon, ModelVertex, PartPose,
+    KEPT_MODEL_MOD_POLYGONS, KeptModelError, KeptModelPart, KeptModelPartsError, ModelPart,
+    ModelPolygon, ModelVertex, PartPose,
 };
 
 fn id(text: &str) -> Identifier {
@@ -37,6 +38,95 @@ fn faces(n: usize) -> ModelPart {
         left -= take;
     }
     part(0, children)
+}
+
+/// A list part under `parent` with `faces` faces.
+fn listed(parent: Option<u32>, faces: usize) -> KeptModelPart {
+    let faces = (0..faces).map(|i| face(i as f32)).collect();
+    KeptModelPart::new(parent, PartPose::offset(1.0, 2.0, 3.0), faces)
+}
+
+#[test]
+fn a_part_list_keeps_the_tree_it_lists_in_any_parent_first_order() {
+    let arm = part(2, vec![("hand".into(), part(3, Vec::new()))]);
+    let tree = part(
+        1,
+        vec![("arm".into(), arm), ("head".into(), part(4, Vec::new()))],
+    );
+    let flat = KeptTree::flatten(&tree).unwrap();
+    assert_eq!(
+        KeptTree::from_parts(&KeptModelPart::from_tree(&tree)),
+        Ok(flat.clone())
+    );
+    // Level by level (root, arm, head, hand) is the same tree, each index at its own part.
+    let levels = [
+        listed(None, 1),
+        listed(Some(0), 2),
+        listed(Some(0), 4),
+        listed(Some(1), 3),
+    ];
+    let kept = KeptTree::from_parts(&levels).unwrap();
+    assert_eq!((kept.parts, kept.polygons), (flat.parts, flat.polygons));
+    assert_eq!(kept.slots, [0, 1, 3, 2]);
+}
+
+#[test]
+fn a_part_list_that_is_not_one_tree_is_refused() {
+    let bad = |list: &[KeptModelPart], part| {
+        assert_eq!(
+            KeptTree::from_parts(list),
+            Err(KeptModelPartsError::BadParent { part })
+        );
+    };
+    bad(&[], 0);
+    bad(&[listed(Some(0), 0)], 0);
+    bad(&[listed(None, 0), listed(None, 0)], 1);
+    bad(&[listed(None, 0), listed(Some(1), 0)], 1);
+    // A cycle of two has a parent that comes after its part.
+    bad(
+        &[listed(None, 0), listed(Some(2), 0), listed(Some(1), 0)],
+        1,
+    );
+    bad(&[listed(None, 0), listed(Some(u32::MAX), 0)], 1);
+}
+
+#[test]
+fn a_part_list_keeps_the_limits_of_a_tree() {
+    let chain =
+        |n: u32| -> Vec<KeptModelPart> { (0..n).map(|i| listed(i.checked_sub(1), 0)).collect() };
+    let longest = KeptTree::from_parts(&chain(KEPT_MODEL_MAX_PARTS)).unwrap();
+    assert_eq!(
+        longest.parts.last().unwrap().depth,
+        KEPT_MODEL_MAX_PARTS - 1
+    );
+    let mut nan = vec![listed(None, 0)];
+    nan[0].pose.y_rot = f32::NAN;
+    let over_faces = [listed(None, KEPT_MODEL_MAX_POLYGONS as usize + 1)];
+    for (list, error) in [
+        (
+            chain(KEPT_MODEL_MAX_PARTS + 1),
+            KeptModelError::TooManyParts,
+        ),
+        (over_faces.to_vec(), KeptModelError::TooManyPolygons),
+        (nan, KeptModelError::NotFinite),
+    ] {
+        assert_eq!(
+            KeptTree::from_parts(&list),
+            Err(KeptModelPartsError::Kept(error))
+        );
+    }
+    let mut store = KeptModels::default();
+    assert_eq!(
+        store.keep_parts(Some("a"), &id("b:body"), &chain(1)),
+        Err(KeptModelPartsError::Kept(KeptModelError::NotOwned))
+    );
+    assert_eq!(
+        store
+            .keep_parts(Some("a"), &id("a:body"), &chain(20))
+            .unwrap()
+            .parts,
+        20
+    );
 }
 
 #[test]

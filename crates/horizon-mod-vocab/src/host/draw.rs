@@ -44,6 +44,26 @@ pub trait DrawClientHost {
         part: &ModelPart,
     ) -> Result<KeptModel, KeptModelError>;
     /// Side: client.
+    /// [`keep_model`](Self::keep_model) for a tree given as a flat list, each part naming its
+    /// parent by place in the list: a parent comes before its parts, and the first part is the
+    /// only root. A `ModelPart` crosses to the game as JSON with a depth limit that about a
+    /// dozen joints in a chain reach; a list has no depth limit but
+    /// [`KEPT_MODEL_MAX_PARTS`] parts. [`KeptModelPart::from_tree`] makes one from a
+    /// `ModelPart`. A [`PartOverride`]'s index is a part's place in `parts`, and parts under
+    /// one parent draw in the list's order. It shares ids, handles and budgets with
+    /// `keep_model`, so either replaces a model the other kept.
+    ///
+    /// Refused by name, with nothing kept, as [`KeptModelPartsError`] lists: `BadParent` for
+    /// a list that is not one tree, and `Kept` with what `keep_model` would answer. An engine
+    /// without this call refuses a wasm mod that imports it, whole, when it loads. API
+    /// @API:model_layers@.
+    #[access(WorldOnly)]
+    fn keep_model_parts(
+        &mut self,
+        id: &Identifier,
+        parts: &[KeptModelPart],
+    ) -> Result<KeptModel, KeptModelPartsError>;
+    /// Side: client.
     /// Frees the calling mod's kept model `id`: draws by its handle draw nothing from now on,
     /// and the handle never comes back. Refused, with nothing changed: `NotOwned` for an id
     /// outside the mod's namespaces or another mod's model, `Unknown` for an id that names no

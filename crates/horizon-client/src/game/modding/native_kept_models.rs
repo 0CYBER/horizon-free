@@ -1,14 +1,16 @@
-//! `DrawClientHost::keep_model` and `free_model`, and `BlockEntityDrawContext::kept_model`: a
-//! client mod's `ModelPart` tree kept by the game (`kept_models`) for the mod whose hook is
-//! running (`crash::current_native_mod`, as dynamic textures are owned), drawn by its handle with
-//! a pose for each part, as `native_draw_model_part` draws a tree (`ModelPart.render`).
+//! `DrawClientHost::keep_model`, `keep_model_parts` and `free_model`, and
+//! `BlockEntityDrawContext::kept_model`: a client mod's `ModelPart` tree kept by the game
+//! (`kept_models`) for the mod whose hook is running (`crash::current_native_mod`, as dynamic
+//! textures are owned), drawn by its handle with a pose for each part, as
+//! `native_draw_model_part` draws a tree (`ModelPart.render`).
 use super::Game;
 use super::kept_models::{KeptTree, pose_finite};
 use super::native_block_entity_draw::BlockEntityDraw;
 use glam::{Mat4, Quat, Vec3};
 use horizon_client::hud::Rect;
 use mod_api::{
-    Identifier, KEPT_MODEL_MAX_PARTS, KeptModel, KeptModelError, ModelPart, PartOverride, PartPose,
+    Identifier, KEPT_MODEL_MAX_PARTS, KeptModel, KeptModelError, KeptModelPart,
+    KeptModelPartsError, ModelPart, PartOverride, PartPose,
 };
 
 impl Game<'_> {
@@ -20,6 +22,15 @@ impl Game<'_> {
     ) -> Result<KeptModel, KeptModelError> {
         let owner = mod_api::content::crash::current_native_mod();
         self.kept_models.keep(owner, id, part)
+    }
+    /// The calling mod keeps the list `parts` under `id`: the handle that draws it.
+    pub(in crate::game) fn keep_model_parts(
+        &mut self,
+        id: &Identifier,
+        parts: &[KeptModelPart],
+    ) -> Result<KeptModel, KeptModelPartsError> {
+        let owner = mod_api::content::crash::current_native_mod();
+        self.kept_models.keep_parts(owner, id, parts)
     }
     /// The calling mod frees its kept model `id`.
     pub(in crate::game) fn free_model(&mut self, id: &Identifier) -> Result<(), KeptModelError> {
@@ -73,7 +84,8 @@ pub(super) fn overrides(
         if part.index >= model_parts || !pose_finite(&part.pose) {
             return None;
         }
-        *out.get_mut(part.index as usize)? = (part.pose, part.visible);
+        let slot = *tree.slots.get(part.index as usize)?;
+        *out.get_mut(slot as usize)? = (part.pose, part.visible);
     }
     Some(out)
 }

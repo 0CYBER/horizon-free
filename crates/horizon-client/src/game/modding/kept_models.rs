@@ -1,13 +1,15 @@
-//! The models the game keeps for client mods (`DrawClientHost::keep_model` and `free_model`):
-//! each a `ModelPart` tree in a flat form, a part before the parts under it, owned by the mod
-//! that kept it, within the limits of `mod_api::KEPT_MODEL_*`. Pure: no texture and no GPU data,
-//! so a resource reload, a new renderer, or leaving a world does not touch it
+//! The models the game keeps for client mods (`DrawClientHost::keep_model`, `keep_model_parts`
+//! and `free_model`): each a `ModelPart` tree in a flat form, a part before the parts under it,
+//! owned by the mod that kept it, within the limits of `mod_api::KEPT_MODEL_*`. Pure: no texture
+//! and no GPU data, so a resource reload, a new renderer, or leaving a world does not touch it
 //! (`native_kept_models` draws them).
 use mod_api::{
     Identifier, KEPT_MODEL_MAX_PARTS, KEPT_MODEL_MAX_POLYGONS, KEPT_MODEL_MOD_MODELS,
-    KEPT_MODEL_MOD_POLYGONS, KeptModel, KeptModelError, ModelPart, PartPose,
+    KEPT_MODEL_MOD_POLYGONS, KeptModel, KeptModelError, KeptModelPart, KeptModelPartsError,
+    ModelPart, ModelPolygon, PartPose,
 };
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// One part of a kept tree.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +39,9 @@ pub(crate) struct KeptPolygon {
 pub(crate) struct KeptTree {
     pub(crate) parts: Vec<KeptPart>,
     pub(crate) polygons: Vec<KeptPolygon>,
+    /// Where in `parts` the part a mod calls by each index is: the same place for a tree kept
+    /// as a `ModelPart`, the list's order mapped to depth first for one kept as a list.
+    pub(crate) slots: Vec<u32>,
 }
 
 impl KeptTree {
@@ -47,6 +52,64 @@ impl KeptTree {
         }
         let mut tree = Self::default();
         tree.add(part, 0)?;
+        tree.slots = (0..tree.parts.len() as u32).collect();
+        Ok(tree)
+    }
+
+    /// A list of parts naming their parents put depth first; refused for a list that is not
+    /// one tree, past the limits of one tree, or for a number that is not finite. No step
+    /// recurses, so no chain of joints is too deep.
+    pub(crate) fn from_parts(list: &[KeptModelPart]) -> Result<Self, KeptModelPartsError> {
+        if list.len() > KEPT_MODEL_MAX_PARTS as usize {
+            return Err(KeptModelError::TooManyParts.into());
+        }
+        if list.is_empty() {
+            return Err(KeptModelPartsError::BadParent { part: 0 });
+        }
+        // A parent before its part also rules out every cycle.
+        let mut children = vec![Vec::new(); list.len()];
+        for (index, part) in list.iter().enumerate() {
+            match part.parent {
+                None if index == 0 => {}
+                Some(parent) if (parent as usize) < index => children[parent as usize].push(index),
+                _ => return Err(KeptModelPartsError::BadParent { part: index as u32 }),
+            }
+        }
+        // How many parts each one's subtree has, itself included.
+        let mut sizes = vec![1u32; list.len()];
+        for (index, part) in list.iter().enumerate().rev() {
+            if let Some(parent) = part.parent {
+                sizes[parent as usize] += sizes[index];
+            }
+        }
+        let mut tree = Self {
+            slots: vec![0; list.len()],
+            ..Self::default()
+        };
+        let mut pending = vec![(0, 0)];
+        while let Some((index, depth)) = pending.pop() {
+            let part = &list[index];
+            if !pose_finite(&part.pose) {
+                return Err(KeptModelError::NotFinite.into());
+            }
+            let polygons = tree.add_polygons(&part.polygons)?;
+            let slot = tree.parts.len() as u32;
+            tree.slots[index] = slot;
+            tree.parts.push(KeptPart {
+                pose: part.pose,
+                visible: part.visible,
+                skip_draw: part.skip_draw,
+                polygons,
+                end: slot + sizes[index],
+                depth,
+            });
+            pending.extend(
+                children[index]
+                    .iter()
+                    .rev()
+                    .map(|&child| (child, depth + 1)),
+            );
+        }
         Ok(tree)
     }
 
@@ -55,11 +118,30 @@ impl KeptTree {
         if !pose_finite(&pose) {
             return Err(KeptModelError::NotFinite);
         }
-        if self.polygons.len() + part.polygons.len() > KEPT_MODEL_MAX_POLYGONS as usize {
+        let polygons = self.add_polygons(&part.polygons)?;
+        let index = self.parts.len();
+        self.parts.push(KeptPart {
+            pose,
+            visible: part.visible,
+            skip_draw: part.skip_draw,
+            polygons,
+            end: 0,
+            depth,
+        });
+        for (_, child) in part.children() {
+            self.add(child, depth + 1)?;
+        }
+        self.parts[index].end = self.parts.len() as u32;
+        Ok(())
+    }
+
+    /// One part's faces added to the tree's: where they are.
+    fn add_polygons(&mut self, faces: &[ModelPolygon]) -> Result<Range<u32>, KeptModelError> {
+        if self.polygons.len() + faces.len() > KEPT_MODEL_MAX_POLYGONS as usize {
             return Err(KeptModelError::TooManyPolygons);
         }
         let first = self.polygons.len() as u32;
-        for polygon in &part.polygons {
+        for polygon in faces {
             let corners = polygon.vertices.map(|v| v.pos.map(|c| c / 16.0));
             let uv = polygon.vertices.map(|v| [v.u, v.v]);
             if !corners
@@ -72,20 +154,7 @@ impl KeptTree {
             }
             self.polygons.push(KeptPolygon { corners, uv });
         }
-        let index = self.parts.len();
-        self.parts.push(KeptPart {
-            pose,
-            visible: part.visible,
-            skip_draw: part.skip_draw,
-            polygons: first..self.polygons.len() as u32,
-            end: 0,
-            depth,
-        });
-        for (_, child) in part.children() {
-            self.add(child, depth + 1)?;
-        }
-        self.parts[index].end = self.parts.len() as u32;
-        Ok(())
+        Ok(first..self.polygons.len() as u32)
     }
 }
 
@@ -148,20 +217,40 @@ impl KeptModels {
         id: &Identifier,
         part: &ModelPart,
     ) -> Result<KeptModel, KeptModelError> {
+        self.insert(owner, id, || KeptTree::flatten(part))
+    }
+
+    /// `keep` for a tree given as a list of parts naming their parents.
+    pub(crate) fn keep_parts(
+        &mut self,
+        owner: Option<&str>,
+        id: &Identifier,
+        parts: &[KeptModelPart],
+    ) -> Result<KeptModel, KeptModelPartsError> {
+        self.insert(owner, id, || KeptTree::from_parts(parts))
+    }
+
+    /// Keeps the tree `build` makes, once `owner` may keep `id`.
+    fn insert<E: From<KeptModelError>>(
+        &mut self,
+        owner: Option<&str>,
+        id: &Identifier,
+        build: impl FnOnce() -> Result<KeptTree, E>,
+    ) -> Result<KeptModel, E> {
         let owner = owned(owner, id)?;
         let key = id.to_string();
         let old = self.by_id.get(&key).copied();
         if let Some(handle) = old
             && self.by_handle[&handle].owner.as_ref() != owner
         {
-            return Err(KeptModelError::NotOwned);
+            return Err(KeptModelError::NotOwned.into());
         }
-        let tree = KeptTree::flatten(part)?;
+        let tree = build()?;
         let (models, polygons) = self.held(owner, old);
         if models + 1 > KEPT_MODEL_MOD_MODELS as usize
             || polygons + tree.polygons.len() > KEPT_MODEL_MOD_POLYGONS as usize
         {
-            return Err(KeptModelError::OverBudget);
+            return Err(KeptModelError::OverBudget.into());
         }
         let parts = tree.parts.len() as u32;
         let handle = match old {

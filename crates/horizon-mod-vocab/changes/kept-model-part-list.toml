@@ -1,0 +1,3 @@
+ids = ["method:prelude::DrawClientHost::keep_model_parts", "type:KeptModelPart", "type:KeptModelPartsError"]
+why = "Additive client call keep_model_parts(id, &[KeptModelPart]): a kept model given as a flat list of parts naming their parents, so a rig with more joints than a ModelPart's JSON depth allows can still be kept and drawn by handle (#31203). keep_model, ModelPart and KeptModelError are unchanged."
+migrate = "Additive. Where keep_model fails for a deeply jointed tree, call keep_model_parts(id, &KeptModelPart::from_tree(&tree)); PartOverride indices stay ModelPart::part_index."

@@ -457,6 +457,15 @@ if let (Some(model), Some(tree)) = (BODY.get(), BODY_TREE.get()) {
   `model.parts`, more than 256 overrides, or a pose that is not finite. Keeping the same id
   again replaces the tree under the same handle, so an earlier `KeptModel` can carry a stale
   part count: draw with the handle the latest `keep_model` answered.
+- A `ModelPart` crosses to the game as JSON nested at most 32 containers deep, which about a
+  dozen joints in a chain reach (a wasm mod's `keep_model` then faults, which stops the mod;
+  it does not answer an error). For such a rig use
+  `host.keep_model_parts(id, &KeptModelPart::from_tree(&tree))`: the same tree as a flat list,
+  each part naming its parent, with the same `part_index` numbers in a `PartOverride`. You can
+  also build the list yourself (`KeptModelPart::new(parent, pose, polygons)`): the first part
+  is the root, every other part's parent comes before it, and an override's index is the
+  part's place in your list. It refuses with `KeptModelPartsError` (`BadParent`, or `Kept`
+  with a `KeptModelError`).
 - Lifetime: until `free_model` or the game's end. A resource reload, a new renderer, and leaving
   or joining a world keep the model: it holds no texture, and the sprite is looked up by name
   at each draw.

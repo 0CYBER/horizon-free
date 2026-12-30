@@ -6,8 +6,8 @@ use glam::{Mat4, Vec3};
 use horizon_client::hud::Rect;
 use horizon_core::geometry::Direction as Face;
 use mod_api::{
-    CubeListBuilder, KEPT_MODEL_MAX_PARTS, LayerDefinition, MeshDefinition, ModelPart,
-    PartOverride, PartPose,
+    CubeListBuilder, KEPT_MODEL_MAX_PARTS, KeptModelPart, LayerDefinition, MeshDefinition,
+    ModelPart, PartOverride, PartPose,
 };
 
 fn sprite() -> Rect {
@@ -147,6 +147,28 @@ fn a_hidden_part_hides_its_children_in_that_draw_only() {
         0xC0_FFEE,
     );
     assert_eq!(bytes(d), by_model_part(&model));
+}
+
+/// A list in an order other than depth first: an override's index is the part's place in the
+/// list, and the draw is the tree's.
+#[test]
+fn a_part_list_draws_and_poses_by_its_own_indices() {
+    let model = model();
+    let mut list = KeptModelPart::from_tree(&model);
+    // Depth first is root, body, arm, hand, head, hat, empty: move `head` before `arm`,
+    // still after its own parent, and keep `hand` naming `arm` and `hat` naming `head`.
+    let head = list.remove(4);
+    list.insert(2, head);
+    list[4].parent = Some(3);
+    list[5].parent = Some(2);
+    let tree = KeptTree::from_parts(&list).unwrap();
+    let pose = PartPose::rotation(0.3, -0.5, 0.2);
+    let poses = overrides(&tree, 7, &[PartOverride::new(2, pose, true)]).unwrap();
+    let mut d = draw();
+    draw_kept_tree(&mut d, &tree, &poses, sprite(), 0xC0_FFEE);
+    let mut posed = model.clone();
+    posed.get_child_mut("head").unwrap().load_pose(pose);
+    assert_eq!(bytes(d), by_model_part(&posed));
 }
 
 #[test]
