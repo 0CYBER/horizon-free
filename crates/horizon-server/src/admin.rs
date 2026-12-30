@@ -139,6 +139,11 @@ pub fn act(shared: &Shared, action: Action, body: &[u8]) -> Response {
         Err(response) => return response,
     };
     let _one = ACTING.lock().unwrap_or_else(|e| e.into_inner());
+    if action == Action::WhitelistAdd
+        && config::Config::load(&shared.dir).is_ok_and(|config| !config.server.online_mode)
+    {
+        return whitelist_offline(shared, &mut game, &line, &body);
+    }
     let read = |file: &str| std::fs::read(shared.dir.join(file)).ok();
     let before = match action.file() {
         Some(file) => read(file),
@@ -168,6 +173,31 @@ pub fn act(shared: &Shared, action: Action, body: &[u8]) -> Response {
     Response::json(
         200,
         &json!({ "changed": changed, "output": reply["output"] }),
+    )
+}
+
+/// `whitelist add` on a running offline server, as `horizon-server whitelist add` does it: the console's own
+/// lower-cases the name and takes the UUID of the account that owns it, and the offline player would be refused.
+fn whitelist_offline(
+    shared: &Shared,
+    game: &mut engine::Control,
+    line: &str,
+    body: &Value,
+) -> Response {
+    let name = body["name"].as_str().unwrap_or_default();
+    let edit = match crate::lists::add_offline_entry(&shared.dir, name) {
+        Ok(edit) => edit,
+        Err(e) => return Response::error(409, &e),
+    };
+    if edit.changed
+        && let Err(e) = game.ask("console whitelist reload")
+    {
+        return Response::error(409, &format!("the game didn't answer: {e}"));
+    }
+    crate::supervisor::note(shared, "INFO", &format!("Control API: {line}"));
+    Response::json(
+        200,
+        &json!({ "changed": edit.changed, "output": [edit.message] }),
     )
 }
 
@@ -694,6 +724,58 @@ mod tests {
         );
         check("bad_ip", "/api/v1/players/pardon-ip", br#"{"ip":"Alex"}"#);
         check("bad_whitelist", "/api/v1/whitelist", br#"{}"#);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The game's own `whitelist add` lower-cases the name and asks Mojang even in offline mode, as vanilla's
+    /// does, so its entry has another UUID than the offline player joins with.
+    #[test]
+    fn a_running_offline_server_whitelists_the_offline_profile() {
+        use std::io::{BufRead, BufReader, Write};
+
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-admin-offline-add-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        config::update(&dir, "server", "online_mode", toml::Value::Boolean(false)).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let path = launch::control_path(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            json!({ "port": listener.local_addr().unwrap().port(), "token": "t" }).to_string(),
+        )
+        .unwrap();
+        let game = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+            assert_eq!(lines.next().unwrap().unwrap(), "auth t");
+            writeln!(socket, "{{\"ok\":true}}").unwrap();
+            let asked = lines.next().unwrap().unwrap();
+            writeln!(
+                socket,
+                "{}",
+                json!({ "output": ["Reloaded the whitelist"] })
+            )
+            .unwrap();
+            asked
+        });
+        let shared = Shared::with_install(&dir, None);
+        shared.set_phase(Phase::Running);
+
+        let response = act(&shared, Action::WhitelistAdd, br#"{"name":"Alex"}"#);
+        assert_eq!(game.join().unwrap(), "console whitelist reload");
+        assert_eq!(response.status, 200, "{}", response.body);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response.body).unwrap(),
+            json!({ "changed": true, "output": ["Added Alex to the whitelist"] })
+        );
+        let mut white = WhiteList::new(dir.join("whitelist.json"));
+        white.load().unwrap();
+        assert!(white.contains(&crate::lists::account("Alex", false).unwrap()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

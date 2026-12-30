@@ -17,7 +17,8 @@ plan are in [server.md](server.md). For a home server on Proxmox VE, see the
   does: players already seen (kept in `usercache.json`), then Mojang's profile service. In online mode a name
   with no account is refused. So you can whitelist friends before they first join. On an offline server,
   `horizon-server whitelist add` always writes the offline UUID, the one the player joins with, also while
-  the server runs (it writes the entry and the game reloads the list): the console's own `whitelist add`
+  the server runs (it writes the entry and the game reloads the list), and so does the control API's
+  `whitelist/add`: the console's own `whitelist add`
   takes the account's UUID when someone owns that name, as vanilla does, and that player is then refused.
 - **An offline server** (`online_mode = false`) never checks accounts: anyone who reaches it can join under
   any name. Keep it on your LAN or a tailnet (Tailscale, ZeroTier), or share it only with friends you trust.

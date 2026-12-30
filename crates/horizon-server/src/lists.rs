@@ -134,13 +134,7 @@ fn edit_inner(
         ("whitelist", ["add", name]) => {
             let mut white = load(WhiteList::new(white_path))?;
             let user = account(name, config.server.online_mode)?;
-            if white.contains(&user) {
-                (false, "Player is already whitelisted".to_owned())
-            } else {
-                white.add(WhiteEntry { user });
-                saved(&white)?;
-                (true, format!("Added {name} to the whitelist"))
-            }
+            return whitelist(&mut white, user, name);
         }
         ("whitelist", ["remove", name]) => {
             let mut white = load(WhiteList::new(white_path))?;
@@ -288,19 +282,31 @@ fn add_offline(dir: &Path, name: &str) -> Result<(), String> {
     // find it already listed: refuse before the write, so starting the game and
     // running the command again saves and reloads together.
     crate::cli::game_running(&client)?;
-    let user = account(name, false)?;
-    let mut white = load(WhiteList::new(dir.join("whitelist.json")))?;
-    if white.contains(&user) {
-        println!("Player is already whitelisted");
-        return Ok(());
+    let edit = add_offline_entry(dir, name)?;
+    if edit.changed {
+        crate::cli::command(dir, &["whitelist".to_owned(), "reload".to_owned()])?;
     }
-    white.add(WhiteEntry { user });
-    white
-        .save()
-        .map_err(|e| format!("{}: {e}", white.file.display()))?;
-    crate::cli::command(dir, &["whitelist".to_owned(), "reload".to_owned()])?;
-    println!("Added {name} to the whitelist");
+    println!("{}", edit.message);
     Ok(())
+}
+
+/// Writes `name`'s offline entry to whitelist.json, one edit at a time; a running game must then reload it.
+pub fn add_offline_entry(dir: &Path, name: &str) -> Result<Edit, String> {
+    let _guard = lists_guard(dir)?;
+    let mut white = load(WhiteList::new(dir.join("whitelist.json")))?;
+    whitelist(&mut white, account(name, false)?, name)
+}
+
+fn whitelist(white: &mut WhiteList, user: NameAndId, name: &str) -> Result<Edit, String> {
+    let changed = !white.contains(&user);
+    let message = if changed {
+        white.add(WhiteEntry { user });
+        saved(white)?;
+        format!("Added {name} to the whitelist")
+    } else {
+        "Player is already whitelisted".to_owned()
+    };
+    Ok(Edit { changed, message })
 }
 
 /// The profile a running server would store for `name`: the offline one, or in online mode the account the
@@ -653,6 +659,27 @@ mod tests {
         let ops = std::fs::read_to_string(dir.join("ops.json")).unwrap();
         assert!(ops.contains("Alex") && ops.contains("Steve"), "{ops}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The offline adds a running server takes (two CLIs, or a CLI beside the control API) all land.
+    #[test]
+    fn concurrent_offline_whitelist_adds_do_not_lose_each_other() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-offline-concurrent-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names: Vec<String> = (0..16).map(|i| format!("Player{i}")).collect();
+        std::thread::scope(|scope| {
+            for name in &names {
+                let dir = &dir;
+                scope.spawn(move || add_offline_entry(dir, name).map(|e| assert!(e.changed)));
+            }
+        });
+        let white = load(WhiteList::new(dir.join("whitelist.json"))).unwrap();
+        assert_eq!(white.entries().len(), names.len());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
