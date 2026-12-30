@@ -12,8 +12,8 @@ use horizon_shader_api::{
     check::CheckedStage,
     stages::{
         GROUP, MOTION_BINDING, POST_ALBEDO_BINDING, POST_HAND_MASK_BINDING,
-        POST_OPAQUE_COLOR_BINDING, POST_OPAQUE_DEPTH_BINDING, POST_SHADOW_SPRITE_BINDING,
-        POST_TRANSLUCENT_SURFACE_BINDING,
+        POST_OPAQUE_COLOR_BINDING, POST_OPAQUE_DEPTH_BINDING, POST_SHADOW_EXTRA_BINDING,
+        POST_SHADOW_SPRITE_BINDING, POST_TRANSLUCENT_SURFACE_BINDING,
     },
 };
 
@@ -383,6 +383,7 @@ pub struct NativePost {
         wgpu::TextureView,
         wgpu::TextureView,
     ),
+    shadow_extras: Vec<wgpu::TextureView>,
     shadow_sprite: Option<wgpu::TextureView>,
     /// A black 1×1, in place of the pack's target a pass writes.
     blank: wgpu::Texture,
@@ -1728,6 +1729,18 @@ impl NativePost {
             texture_entry(10, float),
             texture_entry(11, wgpu::TextureSampleType::Uint),
         ];
+        let shadow_extras = (0..manifest.shadow.as_ref().map_or(0, |s| s.extra_outputs))
+            .map(|index| {
+                entries.push(texture_entry(POST_SHADOW_EXTRA_BINDING + index, float));
+                // The shadow option may be off while the binding is still declared.
+                frame
+                    .shadow_map
+                    .extras
+                    .get(index as usize)
+                    .unwrap_or(&frame.shadow_map.color_view)
+                    .clone()
+            })
+            .collect();
         let shadow_sprite = manifest.shadow.as_ref().filter(|s| s.sprite).map(|_| {
             entries.push(texture_entry(POST_SHADOW_SPRITE_BINDING, float));
             // An option can turn the map off while the stage still declares the binding.
@@ -1870,6 +1883,7 @@ impl NativePost {
                 frame.shadow_map.translucent_view.clone(),
                 frame.shadow_map.color_view.clone(),
             ),
+            shadow_extras,
             shadow_sprite,
             linear: sampler("Native shader pack linear", wgpu::FilterMode::Linear),
             nearest: sampler("Native shader pack nearest", wgpu::FilterMode::Nearest),
@@ -2177,6 +2191,12 @@ impl NativePost {
                     resource: wgpu::BindingResource::TextureView(&self.shadow.3),
                 },
             ];
+            for (index, view) in self.shadow_extras.iter().enumerate() {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: POST_SHADOW_EXTRA_BINDING + index as u32,
+                    resource: wgpu::BindingResource::TextureView(view),
+                });
+            }
             if let Some(sprite) = &self.shadow_sprite {
                 entries.push(wgpu::BindGroupEntry {
                     binding: POST_SHADOW_SPRITE_BINDING,

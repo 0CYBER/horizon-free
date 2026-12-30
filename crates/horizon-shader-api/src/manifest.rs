@@ -431,6 +431,9 @@ pub const DISPLACEMENT_CELLS: std::ops::RangeInclusive<u32> = 4..=64;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Shadow {
+    /// Pack-written RGBA16Float attachments after transmission.
+    #[serde(default)]
+    pub extra_outputs: u32,
     /// Standalone terrain shadow fragment function. Absent keeps engine coverage.
     #[serde(default)]
     pub file: Option<String>,
@@ -472,6 +475,7 @@ impl Default for Shadow {
     /// `[shadow]` with no keys.
     fn default() -> Self {
         Shadow {
+            extra_outputs: 0,
             file: None,
             entity_file: None,
             resolution: default_shadow_resolution(),
@@ -1358,6 +1362,11 @@ impl Manifest {
                 .map_err(err)?;
         }
         if let Some(s) = &raw.shadow {
+            if s.extra_outputs > 2 || (s.extra_outputs != 0 && s.file.is_none()) {
+                return Err(err(
+                    "shadow.extra_outputs needs shadow.file and accepts 0..=2".into(),
+                ));
+            }
             if unlit && raw.post.is_empty() {
                 return Err(err("[shadow] needs [material], [entity] or [[post]]".into()));
             }

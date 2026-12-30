@@ -25,9 +25,23 @@ const ENTRY: &str = "
 
 pub(super) fn checked(
     source: &str,
+    count: u32,
     options: &[PackOption],
 ) -> Result<(String, Vec<String>), String> {
-    let text = format!("{INPUT}{source}\n{ENTRY}");
+    let mut output = String::new();
+    let mut entry = ENTRY.to_owned();
+    if count > 0 {
+        output.push_str("struct ShadowOutput { @location(0) transmission: vec4<f32>,");
+        for index in 0..count {
+            output.push_str(&format!(
+                "@location({}) extra_{index}: vec4<f32>,",
+                index + 1
+            ));
+        }
+        output.push_str("}\n");
+        entry = entry.replace("@location(0) vec4<f32>", "ShadowOutput");
+    }
+    let text = format!("{output}{INPUT}{source}\n{entry}");
     let module = naga::front::wgsl::parse_str(&text).map_err(|e| e.emit_to_string(&text))?;
     // Check before lowering can fold a zero constructor into a constant.
     for (at, name) in crate::stages::scan_identifiers(source, false) {
@@ -43,10 +57,11 @@ pub(super) fn checked(
         || !module.global_variables.is_empty()
         || module.overrides.iter().any(|(_, o)| o.id.is_some())
         || !module.constants.is_empty()
-        || module
-            .types
-            .iter()
-            .any(|(_, t)| t.name.as_deref().is_some_and(|n| n != "ShadowInput"))
+        || module.types.iter().any(|(_, t)| {
+            t.name
+                .as_deref()
+                .is_some_and(|n| n != "ShadowInput" && !(count > 0 && n == "ShadowOutput"))
+        })
     {
         return Err("a shadow file may only add functions and named option overrides".into());
     }
@@ -81,7 +96,7 @@ pub(super) fn checked(
     }
     // Vertex and caster helpers and options may have identical names.
     let names = super::names(&module);
-    let original = format!("{INPUT}{source}\n");
+    let original = format!("{output}{INPUT}{source}\n");
     let mut joined = String::with_capacity(original.len());
     let mut start = 0;
     for (at, name) in crate::stages::scan_identifiers(&original, false) {
@@ -93,7 +108,9 @@ pub(super) fn checked(
         if name.starts_with("horizon_") {
             return Err("names starting with horizon_ are Horizon's".into());
         }
-        if (at >= INPUT.len() || name == "ShadowInput") && names.contains(name) {
+        if (at >= output.len() + INPUT.len() || matches!(name, "ShadowInput" | "ShadowOutput"))
+            && names.contains(name)
+        {
             joined.push_str(&original[start..at]);
             joined.push_str("horizon_caster_");
             start = at;

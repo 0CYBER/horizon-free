@@ -116,6 +116,37 @@ fn horizon_shadow_sample(in: HorizonShadowOut) -> HorizonShadowSample {
 }
 ";
 
+// Keep the pack's output locations stable. The optional sprite attachment follows them.
+fn caster_sprite_entry(count: usize) -> String {
+    let mut fields = String::from("@location(0) transmission: vec4<f32>,");
+    let mut values = String::from(if count == 0 {
+        "result"
+    } else {
+        "result.transmission"
+    });
+    for index in 0..count {
+        fields.push_str(&format!(
+            "@location({}) extra_{index}: vec4<f32>,",
+            index + 1
+        ));
+        values.push_str(&format!(", result.extra_{index}"));
+    }
+    let location = count + 1;
+    format!(
+        "
+struct HorizonShadowSample {{
+    {fields}
+    @location({location}) sprite: vec4<f32>,
+}}
+@fragment fn horizon_shadow_fs_sprite(in: HorizonShadowOut) -> HorizonShadowSample {{
+    let input = horizon_shadow_caster_input(in, true);
+    let result = horizon_caster_shadow(input);
+    return HorizonShadowSample({values}, input.sprite);
+}}
+"
+    )
+}
+
 const PACK_COVERAGE: &str = "
 fn horizon_shadow_caster_input(in: HorizonShadowOut, translucent: bool) -> horizon_caster_ShadowInput {
     let layer = in.layer & 0x7fffu;
@@ -132,14 +163,6 @@ fn horizon_shadow_cutout(in: HorizonShadowOut) {
 }
 @fragment fn horizon_shadow_fs_translucent(in: HorizonShadowOut) -> @location(0) vec4<f32> {
     return horizon_caster_shadow(horizon_shadow_caster_input(in, true));
-}
-struct HorizonShadowSample {
-    @location(0) transmission: vec4<f32>,
-    @location(1) sprite: vec4<f32>,
-}
-@fragment fn horizon_shadow_fs_sprite(in: HorizonShadowOut) -> HorizonShadowSample {
-    let input = horizon_shadow_caster_input(in, true);
-    return HorizonShadowSample(horizon_caster_shadow(input), input.sprite);
 }
 ";
 
@@ -313,6 +336,7 @@ pub struct ShadowMap {
     translucent: wgpu::Texture,
     pub translucent_view: wgpu::TextureView,
     pub color_view: wgpu::TextureView,
+    pub extras: Vec<wgpu::TextureView>,
     pub sprite_view: Option<wgpu::TextureView>,
     pub sampler: wgpu::Sampler,
     /// The 1×1 map still holds the zeroes it was made with.
@@ -371,6 +395,16 @@ impl ShadowMap {
             translucent_view: translucent.create_view(&Default::default()),
             translucent,
             color_view: color.create_view(&Default::default()),
+            extras: (0..settings.map_or(0, |s| s.extra_outputs))
+                .map(|_| {
+                    texture(
+                        "Native shadow output",
+                        SHADOW_COLOR,
+                        wgpu::TextureUsages::empty(),
+                    )
+                    .create_view(&Default::default())
+                })
+                .collect(),
             sprite_view: settings.filter(|s| s.sprite).map(|_| {
                 texture(
                     "Native shader pack shadow sprite",
@@ -482,16 +516,24 @@ impl ShadowMap {
                 },
             })
         };
-        let colors = [
+        let mut colors = [
             attachment(&self.color_view, wgpu::Color::WHITE),
-            self.sprite_view
-                .as_ref()
-                .and_then(|v| attachment(v, wgpu::Color::TRANSPARENT)),
+            None,
+            None,
+            None,
         ];
+        for (slot, view) in colors[1..].iter_mut().zip(&self.extras) {
+            *slot = attachment(view, wgpu::Color::TRANSPARENT);
+        }
+        let mut count = 1 + self.extras.len();
+        if let Some(view) = &self.sprite_view {
+            colors[count] = attachment(view, wgpu::Color::TRANSPARENT);
+            count += 1;
+        }
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
             timestamp_writes: timing.and_then(|t| t.writes(label)),
-            color_attachments: &colors[..1 + usize::from(self.sprite_view.is_some())],
+            color_attachments: &colors[..count],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.translucent_view,
                 depth_ops: Some(wgpu::Operations {
@@ -652,7 +694,7 @@ fn shader_source(
     vertex: Option<&str>,
     materials: &[(u32, u32)],
     grid: Option<&str>,
-    caster: Option<&str>,
+    caster: Option<(&str, usize)>,
 ) -> String {
     let table = super::native_material::layer_table("horizon_sprite_material", materials);
     let (head, displace) = match (grid, vertex) {
@@ -686,13 +728,21 @@ fn shader_source(
     };
     let displace = super::native_material::quad_uv_entries(&head, displace);
     let coverage = match caster {
-        Some(source) => {
+        Some((source, extra_outputs)) => {
             let ids = if grid.is_none() && vertex.is_none() {
                 table.as_str()
             } else {
                 ""
             };
-            format!("{ids}{source}{PACK_COVERAGE}")
+            let output = if extra_outputs != 0 {
+                "horizon_caster_ShadowOutput"
+            } else {
+                "@location(0) vec4<f32>"
+            };
+            let entries = PACK_COVERAGE.replace("@location(0) vec4<f32>", output);
+            let mut text = format!("{ids}{source}{entries}");
+            text.push_str(&caster_sprite_entry(extra_outputs));
+            text
         }
         None => ENGINE_COVERAGE.to_owned(),
     };
@@ -724,7 +774,7 @@ impl NativeShadow {
             vertex.map(|s| s.source.as_str()),
             shape.sprite_materials,
             grid.as_ref().map(|g| g.material.source.as_str()),
-            terrain,
+            terrain.map(|source| (source, frame.shadow_map.extras.len())),
         );
         // The vertex stage's call (`DISPLACE_PACK`) passes `shaded_tint` where its input has it.
         let shaded = vertex.is_some_and(horizon_shader_api::check::CheckedStage::shaded_tint);
@@ -832,7 +882,9 @@ impl NativeShadow {
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 });
-                let targets = [target.clone(), target];
+                let targets = [target.clone(), target.clone(), target.clone(), target];
+                let color_target =
+                    &targets[..1 + frame.shadow_map.extras.len() + usize::from(sprite)];
                 let pipeline_with = |layout: &wgpu::PipelineLayout,
                                      vertex: &str,
                                      buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
@@ -886,11 +938,7 @@ impl NativeShadow {
                             module: &module,
                             entry_point: Some(fragment),
                             compilation_options: options,
-                            targets: if translucent {
-                                &targets[..1 + usize::from(sprite)]
-                            } else {
-                                &[]
-                            },
+                            targets: if translucent { color_target } else { &[] },
                         }),
                         multiview_mask: None,
                         cache: None,
@@ -1295,45 +1343,64 @@ mod tests {
                 return Surface(input.albedo);\n}\n\
             fn displacement(input: DisplacementInput) -> f32 {\n    \
                 return (1.0 - input.height) * 0.125;\n}\n";
-        let files = [
-            (MANIFEST, manifest),
-            ("material.wgsl", material),
-            ("caster.wgsl", caster),
-        ]
-        .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
-        .into();
-        let report = check(&Pack::from_files(files).unwrap()).unwrap();
-        let stage = report
-            .stages
-            .iter()
-            .find(|s| s.kind == StageKind::Material)
-            .unwrap();
-        let materials = [(3, 7)];
-        for source in [None, Some(report.shadow_source.as_deref().unwrap())] {
-            let text = shader_source(
-                &(shadow_solid(&materials, &[7]) + crate::gfx::looks::NO_LOOK_WGSL),
-                None,
-                &materials,
-                Some(&stage.source),
-                source,
+        for (count, fields) in [(0, ""), (1, ", v.sprite"), (2, ", v.sprite, v.tint.xyzz")] {
+            let manifest = manifest.replace(
+                "[shadow]",
+                &format!("[shadow]\nsprite = true\nextra_outputs = {count}"),
             );
-            let module = naga::front::wgsl::parse_str(&text)
-                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-            naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
-            )
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-            for entry in [
-                "horizon_shadow_vs_displaced",
-                "horizon_shadow_fs_displaced",
-                "horizon_shadow_fs_sprite",
-            ] {
-                assert!(
-                    module.entry_points.iter().any(|e| e.name == entry),
-                    "{entry}"
+            let caster = if count == 0 {
+                caster.to_owned()
+            } else {
+                caster
+                    .replace(
+                        "fn shadow(v: ShadowInput) -> vec4<f32>",
+                        "fn shadow(v: ShadowInput) -> ShadowOutput",
+                    )
+                    .replace(
+                        "return input(v);",
+                        &format!("return ShadowOutput(input(v){fields});"),
+                    )
+            };
+            let files = [
+                (MANIFEST, manifest.as_str()),
+                ("material.wgsl", material),
+                ("caster.wgsl", caster.as_str()),
+            ]
+            .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
+            .into();
+            let report = check(&Pack::from_files(files).unwrap()).unwrap();
+            let stage = report
+                .stages
+                .iter()
+                .find(|s| s.kind == StageKind::Material)
+                .unwrap();
+            let materials = [(3, 7)];
+            for source in [None, Some(report.shadow_source.as_deref().unwrap())] {
+                let text = shader_source(
+                    &(shadow_solid(&materials, &[7]) + crate::gfx::looks::NO_LOOK_WGSL),
+                    None,
+                    &materials,
+                    Some(&stage.source),
+                    source.map(|source| (source, count)),
                 );
+                let module = naga::front::wgsl::parse_str(&text)
+                    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+                naga::valid::Validator::new(
+                    naga::valid::ValidationFlags::all(),
+                    naga::valid::Capabilities::all(),
+                )
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+                for entry in [
+                    "horizon_shadow_vs_displaced",
+                    "horizon_shadow_fs_displaced",
+                    "horizon_shadow_fs_sprite",
+                ] {
+                    assert!(
+                        module.entry_points.iter().any(|e| e.name == entry),
+                        "{entry}"
+                    );
+                }
             }
         }
     }

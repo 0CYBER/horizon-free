@@ -2301,6 +2301,8 @@ pub const POST_ALBEDO_BINDING: u32 = 12;
 pub const POST_TRANSLUCENT_SURFACE_BINDING: u32 = 84;
 /// The nearest translucent caster's untinted sprite under `[shadow] sprite`.
 pub const POST_SHADOW_SPRITE_BINDING: u32 = 87;
+/// First pack-written extra translucent shadow output.
+pub const POST_SHADOW_EXTRA_BINDING: u32 = 88;
 /// Where the first-person hand drew in post and compute stages under `[entity] hand = "scene"`.
 pub const POST_HAND_MASK_BINDING: u32 = 64;
 
@@ -3077,6 +3079,12 @@ pub(crate) fn compose_traced(
     ) + &texture_declarations(&pack.manifest.textures);
     if matches!(kind, StageKind::Post | StageKind::Compute) {
         prelude += &post_target_declarations(&pack.manifest);
+        for index in 0..m.shadow.as_ref().map_or(0, |s| s.extra_outputs) {
+            let binding = POST_SHADOW_EXTRA_BINDING + index;
+            prelude += &format!(
+                "@group({GROUP}) @binding({binding}) var horizon_shadow_extra_{index}: texture_2d<f32>;\n"
+            );
+        }
         if m.shadow.as_ref().is_some_and(|s| s.sprite) {
             prelude += &format!(
                 "@group({GROUP}) @binding({POST_SHADOW_SPRITE_BINDING}) var horizon_shadow_sprite: texture_2d<f32>;\n"
