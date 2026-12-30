@@ -39,11 +39,11 @@ ChunkAccess.setBlockEntityNbt	port	crates/horizon-world/src/worldgen/generator_d
 ChunkAccess.findBlockLightSources	port	crates/horizon-client-render/src/light.rs::light_chunk	light emitters are seeded from the palette in one pass over the region
 ChunkAccess.findBlocks	inline	crates/horizon-client-render/src/light.rs::light_chunk	gap: minor: only the light-emitter predicate; no generic predicate and consumer
 ChunkAccess.collectBiomesInPalette	port	crates/horizon-world/src/worldgen/biome_chunk.rs::BiomeRegion::present_in_chunk	one chunk at a time, sorted; the caller gathers the region
-ChunkAccess.carverBiome	port	crates/horizon-world/src/worldgen/generator.rs::Pipeline::carver_biome	-
+ChunkAccess.carverBiome	port	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::carver_biome	-
 ChunkAccess.fillBiomesFromNoise	port	crates/horizon-world/src/worldgen/biome_chunk.rs::BiomeChunk::fill	-
 ChunkAccess.getOrCreateOffsetList	inline	crates/horizon-world/src/worldgen/terrain.rs::TerrainChunk::mark_postprocessing	lists exist for every section up front
 ChunkGenerator.createBiomes	skip:java	-	async wrapper around doCreateBiomes (CompletableFuture)
-ChunkGenerator.doCreateBiomes	port	crates/horizon-world/src/worldgen/generator.rs::Pipeline::biome_chunk	biomes come from the cached per-chunk biome build
+ChunkGenerator.doCreateBiomes	port	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::biome_chunk	biomes come from the cached per-chunk biome build
 ChunkGenerator.getStructureGeneratingAt	port	crates/horizon-client/src/vanillagen.rs::VanillaTerrain::locate	nearest start search for /locate, via the generator worker
 ChunkGenerator.applyBiomeDecoration	port	crates/horizon-world/src/worldgen/generator_decoration.rs::Decoration::decorate	biome feature placement; structure starts are placed in structure/start.rs
 ChunkGenerator.tryGenerateStructure	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	-

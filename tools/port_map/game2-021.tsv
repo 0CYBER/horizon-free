@@ -29,8 +29,8 @@ Structure.getLowestY	inline	crates/horizon-world/src/worldgen/structure/start.rs
 Structure.getLowestYIn5by5Box	inline	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	5x5 rotation offsets and corner min in the mansion and end city branches
 Structure.GenerationContext.makeRandom	inline	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	random seeded with set_large_feature_seed for the chunk
 Structure.GenerationContext.isValidBiome	inline	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	start position quart checked against the structure's biomes
-Structure.GenerationContext.couldStructureExistInColumn	port	crates/horizon-world/src/worldgen/generator.rs::StructureQueries::column_has_valid_biome	scans quart y from min to max for a valid biome
-Structure.GenerationContext.couldValidBiomeExistInTerrainColumn	port	crates/horizon-world/src/worldgen/generator.rs::StructureQueries::column_has_valid_biome	column from min_y minus 1 to max_y
+Structure.GenerationContext.couldStructureExistInColumn	port	crates/horizon-world/src/worldgen/generator/structure_queries.rs::StructureQueries::column_has_valid_biome	scans quart y from min to max for a valid biome
+Structure.GenerationContext.couldValidBiomeExistInTerrainColumn	port	crates/horizon-world/src/worldgen/generator/structure_queries.rs::StructureQueries::column_has_valid_biome	column from min_y minus 1 to max_y
 Structure.GenerationStub.getPiecesBuilder	skip:java		builder over a plain Vec of pieces
 Structure.StructureSettings.Builder.build	skip:java		settings builder
 StructurePiece.getBlock	port	crates/horizon-world/src/worldgen/structure/legacy.rs::PieceFrame::get	air outside the chunk box, else the world block

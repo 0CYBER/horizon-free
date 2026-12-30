@@ -209,10 +209,10 @@ SingleValuePalette	skip:java		palette storage; Horizon's chunk.rs keeps block id
 UpgradeData	port	crates/horizon-world/src/level/upgrade_data.rs::Behaviours::upgrade_chunk	run from game/world/postprocess.rs with the chunk's marks
 ChunkDependencies.getRadiusOf	inline	crates/horizon-client-render/src/streaming/ranges.rs::Ranges::margins	fixed margins instead of a per-status radius
 ChunkPyramid.Builder	skip:java		builder for the status pyramid; Horizon uses fixed margins
-ChunkStatusTasks.buildTerrain	inline	crates/horizon-world/src/worldgen/generator.rs::Pipeline::generate_with_context	terrain pass
-ChunkStatusTasks.collectPossibleBiomes	inline	crates/horizon-world/src/worldgen/generator.rs::Pipeline::biome_chunk	biome set folded into the biome pass
+ChunkStatusTasks.buildTerrain	inline	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::generate_with_context	terrain pass
+ChunkStatusTasks.collectPossibleBiomes	inline	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::biome_chunk	biome set folded into the biome pass
 ChunkStatusTasks.full	skip:other		turns the proto into the finished chunk; the generator returns the finished chunk
-ChunkStatusTasks.generateBiomes	port	crates/horizon-world/src/worldgen/generator.rs::Pipeline::biome_chunk
+ChunkStatusTasks.generateBiomes	port	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::biome_chunk
 ChunkStatusTasks.generateFeatures	port	crates/horizon-world/src/worldgen/generator_decoration.rs::Decoration::decorate
 ChunkStatusTasks.generateSpawn	port	crates/horizon-world/src/worldgen/spawn_finder.rs::find_spawn_position
 ChunkStatusTasks.generateStructureReferences	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::references

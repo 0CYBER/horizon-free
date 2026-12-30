@@ -72,9 +72,9 @@ MapItemSavedData.addClientSideDecorations	port	crates/horizon-client/src/game/bl
 MapItemSavedData.HoldingPlayer.createPatch	port	crates/horizon-client/src/game/blocks/maps/mod.rs::MapData::update_packet	the dirty rectangle is copied into the patch
 MapItemSavedData.HoldingPlayer.markColorsDirty	inline	crates/horizon-client/src/game/blocks/maps/mod.rs::MapData::update_color	the holder dirty rectangle is widened in update_color
 MapItemSavedData.MapPatch.applyToMap	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::remote_map_item_data	the patch loop writes each colour through update_color
-LootContext.createVisitedEntry	inline	crates/horizon-world/src/loot.rs::Context::table_raw	gap: minor: only the loot-table cycle guard (visited list); predicates and modifiers are not tracked
-LootContext.EntityTarget.getByName	port	crates/horizon-world/src/loot.rs::Context::target	-
-LootPool.addRandomItems	inline	crates/horizon-world/src/loot.rs::Context::table_raw	pool condition, bonus rolls, the rolls loop and the pool modifier are in table_raw
+LootContext.createVisitedEntry	inline	crates/horizon-world/src/loot/eval.rs::Context::table_raw	gap: minor: only the loot-table cycle guard (visited list); predicates and modifiers are not tracked
+LootContext.EntityTarget.getByName	port	crates/horizon-world/src/loot/eval.rs::Context::target	-
+LootPool.addRandomItems	inline	crates/horizon-world/src/loot/eval.rs::Context::table_raw	pool condition, bonus rolls, the rolls loop and the pool modifier are in table_raw
 LootPool.validate	skip:data	-	validation of references in datagen tables
 LootPool.Builder.addAll	skip:java	-	builder
 LootPool.Builder.build	skip:java	-	builder
@@ -84,12 +84,12 @@ LootTable.Builder.build	skip:java	-	builder
 LootItem.lootTableItem	skip:java	-	builder factory for a loot entry
 LootPoolEntryContainer.commonFields	skip:java	-	codec field group
 LootPoolEntryContainer.validate	skip:data	-	validation of references in datagen tables
-LootPoolEntryContainer.adjustOutput	inline	crates/horizon-world/src/loot.rs::Context::create	the entry modifier is applied to each created stack
-LootPoolEntryContainer.canRun	inline	crates/horizon-world/src/loot.rs::Context::expand	the entry condition check is the first step of expand
+LootPoolEntryContainer.adjustOutput	inline	crates/horizon-world/src/loot/eval.rs::Context::create	the entry modifier is applied to each created stack
+LootPoolEntryContainer.canRun	inline	crates/horizon-world/src/loot/eval.rs::Context::expand	the entry condition check is the first step of expand
 LootPoolEntryContainer.Builder.otherwise	skip:java	-	builder
 LootPoolEntryContainer.Builder.append	skip:java	-	builder, no vanilla caller
 LootPoolEntryContainer.Builder.then	skip:java	-	builder, no vanilla caller
-entries/TagEntry.addExpandedEntries	port	crates/horizon-world/src/loot.rs::Context::expand	one choice per tag member when expand is set
+entries/TagEntry.addExpandedEntries	port	crates/horizon-world/src/loot/eval.rs::Context::expand	one choice per tag member when expand is set
 entries/TagEntry.tagContents	skip:java	-	builder
 entries/TagEntry.expandTag	skip:java	-	builder
 EnchantRandomlyFunction.run	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	gap: minor: no ADDITIONAL_TRADE_COST component when includeAdditionalCostComponent is set

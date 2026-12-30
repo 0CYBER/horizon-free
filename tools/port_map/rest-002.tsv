@@ -20,8 +20,8 @@ MobEffectsPredicate.Builder.and	skip:java		builder for effect predicates in code
 MobEffectsPredicate.MobEffectInstancePredicate.matches	inline	crates/horizon-client/src/advancements.rs::entity	gap: minor: ambient and visible flags are not checked; amplifier and duration are
 NbtPredicate.matches	port	crates/horizon-world/src/item_predicate.rs::eval_sub_predicate	the commands and loot filters test it; minor: advancements read neither custom_data nor entity NBT predicates; no vanilla advancement uses them
 SingleComponentItemPredicate.matches	inline	crates/horizon-client/src/advancements.rs::item	gap: minor: enchantments, damage and potion contents are read from components and predicates; adventure/play_jukebox_in_meadows asks for minecraft:jukebox_playable, which is ignored, so any tool passes that match_tool test
-SlotsPredicate.matches	port	crates/horizon-world/src/loot.rs::LootData::entity_matches	the loot reader's minecraft:slots arm: every range needs a matching item, over the equipment ranges; container and inventory ranges have no slot source here
-SlotsPredicate.matchSlots	inline	crates/horizon-world/src/loot.rs::LootData::entity_matches	the any-slot-of-the-range test inside the minecraft:slots arm
+SlotsPredicate.matches	port	crates/horizon-world/src/loot/location.rs::LootData::entity_matches	the loot reader's minecraft:slots arm: every range needs a matching item, over the equipment ranges; container and inventory ranges have no slot source here
+SlotsPredicate.matchSlots	inline	crates/horizon-world/src/loot/location.rs::LootData::entity_matches	the any-slot-of-the-range test inside the minecraft:slots arm
 StatePropertiesPredicate.matches	port	crates/horizon-client/src/advancements.rs::block	the state property test of block()
 StatePropertiesPredicate.checkState	skip:data		load-time check that property names exist
 StatePropertiesPredicate.Builder.hasProperty	skip:java		builder
@@ -33,7 +33,7 @@ TagPredicate.codec	skip:java		codec
 TagPredicate.is	skip:java		builder
 TagPredicate.isNot	skip:java		builder
 TagPredicate.matches	inline	crates/horizon-client/src/advancements.rs::damage_source	each of the damage type's tags compared against the predicate's expected flag; DamageSourcePredicate.matches is the only caller (adventure/blowback asks for #minecraft:is_projectile with expected true)
-CubeMobPredicate.matches	inline	crates/horizon-world/src/loot.rs::Context::entity_matches	the loot reader's minecraft:type_specific/cube_mob arm, the size bounds against the mob's own size; entity() in advancements.rs has no arm for it and answers false, so an advancement asking for one never matches
+CubeMobPredicate.matches	inline	crates/horizon-world/src/loot/eval.rs::Context::entity_matches	the loot reader's minecraft:type_specific/cube_mob arm, the size bounds against the mob's own size; entity() in advancements.rs has no arm for it and answers false, so an advancement asking for one never matches
 DistanceToPlayerPredicate.matches	port	crates/horizon-client/src/advancements.rs::distance	the distance key of entity(): from the player to the entity
 EntityEquipmentPredicate.captainPredicate	skip:data		datagen builder for the raid captain predicate (VanillaAdventureAdvancements)
 EntityEquipmentPredicate.matches	inline	crates/horizon-client/src/advancements.rs::entity	the equipment key: the seven slots
@@ -66,8 +66,8 @@ PlayerPredicate.Builder.checkAdvancementDone	skip:java		builder
 PlayerPredicate.Builder.checkAdvancementCriterions	skip:java		builder
 PlayerPredicate.Builder.build	skip:java		builder
 PlayerPredicate.StatMatcher.createTypedCodec	skip:java		codec
-RaiderPredicate.matches	inline	crates/horizon-world/src/loot.rs::Context::entity_matches	the loot reader's minecraft:type_specific/raider arm: captain matches, and has_raid matches no raid running here; the advancement reader answers false for the key
-SheepPredicate.matches	inline	crates/horizon-world/src/loot.rs::Context::entity_matches	the loot reader's minecraft:type_specific/sheep arm, the sheared flag; the advancement reader answers false for the key
+RaiderPredicate.matches	inline	crates/horizon-world/src/loot/eval.rs::Context::entity_matches	the loot reader's minecraft:type_specific/raider arm: captain matches, and has_raid matches no raid running here; the advancement reader answers false for the key
+SheepPredicate.matches	inline	crates/horizon-world/src/loot/eval.rs::Context::entity_matches	the loot reader's minecraft:type_specific/sheep arm, the sheared flag; the advancement reader answers false for the key
 SteppingOnPredicate.matches	inline	crates/horizon-client/src/advancements.rs::entity	gap: minor: no on-ground test; the block is read 0.5 below the feet
 TargetedEntityPredicate.matches	missing		minor: targeted_entity key is not read; no vanilla advancement uses it
 TeamPredicate.matches	inline	crates/horizon-client/src/advancements.rs::entity	the minecraft:team arm compares the requested name exactly against the effective team name

@@ -12,7 +12,7 @@ PistonMovingBlockEntity.loadAdditional	port	crates/horizon-client/src/game/world
 SideChainPart.whenConnectedToTheRight	port	crates/horizon-world/src/level/shelf.rs::Part::connected_to_the_right	same arms as vanilla
 SideChainPart.whenConnectedToTheLeft	port	crates/horizon-world/src/level/shelf.rs::Part::connected_to_the_left	same arms as vanilla
 ProtoChunk.getFluidState	port	crates/horizon-world/src/worldgen/feature_region.rs::TerrainRegion::fluid_state	gap: minor: read through the region's block queries; no chunk-level accessor, fluid comes from the block state
-ProtoChunk.getNoiseBiome	port	crates/horizon-world/src/worldgen/generator.rs::ProtoChunk::biome_id_at	gap: minor: takes block coordinates (quart shift inside); no check that the BIOMES status was reached, vanilla throws before it
+ProtoChunk.getNoiseBiome	port	crates/horizon-world/src/worldgen/generator/proto_chunk.rs::ProtoChunk::biome_id_at	gap: minor: takes block coordinates (quart shift inside); no check that the BIOMES status was reached, vanilla throws before it
 StructureTemplate.Palette.jigsaws	port	crates/horizon-world/src/worldgen/structure/template.rs::StructureTemplate::jigsaws	per-palette OnceLock stands in for cachedJigsaws
 SkyLightEngine.updateSourcesInColumn	inline	crates/horizon-client-render/src/light.rs::relight_region	column loop finds the lowest sky source and reseeds cells above and below it
 FlyNodeEvaluator.findAcceptedNode	port	crates/horizon-client/src/mobs/path.rs::Finder::fly_accepted	cost, walkable +1 and node update match vanilla

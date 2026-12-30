@@ -16,10 +16,10 @@ Enchantment.applyEffects	inline	crates/horizon-items/src/enchant.rs::Enchantment
 Enchantment.stopLocationBasedEffects	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	gap: minor: only Soul Speed; the boots-changed branch removes its modifiers
 Enchantment.FloatAction.asGeneric	skip:java		lambda adapter for float effects
 Enchantment.Builder	skip:data		datagen builder; Horizon reads enchantment JSON
-LevelBasedValue.Exponent.calculate	port	crates/horizon-world/src/loot.rs::level_value	minecraft:exponent: base to the power
-LevelBasedValue.Fraction.calculate	port	crates/horizon-world/src/loot.rs::level_value	minecraft:fraction; zero denominator gives 0
-LevelBasedValue.Linear.calculate	port	crates/horizon-world/src/loot.rs::level_value	minecraft:linear
-LevelBasedValue.Lookup.calculate	port	crates/horizon-world/src/loot.rs::level_value	minecraft:lookup with fallback
+LevelBasedValue.Exponent.calculate	port	crates/horizon-world/src/loot/item_helpers.rs::level_value	minecraft:exponent: base to the power
+LevelBasedValue.Fraction.calculate	port	crates/horizon-world/src/loot/item_helpers.rs::level_value	minecraft:fraction; zero denominator gives 0
+LevelBasedValue.Linear.calculate	port	crates/horizon-world/src/loot/item_helpers.rs::level_value	minecraft:linear
+LevelBasedValue.Lookup.calculate	port	crates/horizon-world/src/loot/item_helpers.rs::level_value	minecraft:lookup with fallback
 ChangeItemDamage.apply	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::thorns_effect	level_value amount hurtAndBreaks the worn piece via wear_player_piece; the held-item path is apply_piercing_effect (damage_held), a mob's piece victim_effect (wear_mob_piece), Soul Speed boots wear_boots
 EnchantmentAttributeEffect.getModifier	port	crates/horizon-items/src/enchant.rs::Enchantments::attributes	slot suffix on the id is added in apply_enchantment_attributes
 EnchantmentAttributeEffect.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	modifiers switch on there (Soul Speed only)

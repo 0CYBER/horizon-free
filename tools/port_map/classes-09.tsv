@@ -1,10 +1,10 @@
 SetStewEffectFunction.Builder	skip:java		builder for the stew effect list; Horizon keeps the effects in loot.rs Context::run (set_stew_effect)
 SetWritableBookPagesFunction	home	crates/horizon-world/src/loot.rs	run and apply are the set_writable_book_pages arm of Context::run (apply recorded inline below); the constructor only stores pages/operation and codec is trivial; the content is read into writable_pages by item_data decode
 SetWrittenBookPagesFunction	home	crates/horizon-world/src/loot.rs,crates/horizon-items/src/item_data.rs	the set_written_book_pages arm applies the page operation to the written_book_content component; written_book_from_tag reads the content into the book's pages
-SmeltItemFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	furnace_smelt arm: smelting recipe, use_input_count and stack cap
+SmeltItemFunction.run	port	crates/horizon-world/src/loot/functions.rs::Context::run	furnace_smelt arm: smelting recipe, use_input_count and stack cap
 SmeltItemFunction.smelted	skip:java		static builder factory
 ToggleTooltips	home	crates/horizon-client/src/game/administration/commands/items.rs,crates/horizon-world/src/loot.rs	run already mapped at base (classes-09) to the toggle_tooltips arm of loot.rs Context::run; the /item modify toggle_tooltips arm in administration/commands/items.rs (moved from game/commands/items.rs) updates tooltip_display hidden_components the same way, keeping hide_tooltip and namespacing bare ids; codec and constructor trivial
-ToggleTooltips.run	port	crates/horizon-world/src/loot.rs::Context::run	the arm keeps a hide_tooltip an earlier function set, removes a shown component from hidden_components and adds a hidden one
+ToggleTooltips.run	port	crates/horizon-world/src/loot/functions.rs::Context::run	the arm keeps a hide_tooltip an earlier function set, removes a shown component from hidden_components and adds a hidden one
 LootContextParamSets	skip:data		loot parameter set registry and validation; Horizon reads its loot tables
 AllOfCondition.allOf	skip:java		static builder
 AllOfCondition.combine	inline	crates/horizon-items/src/items.rs::LootContext::condition	all_of arm: every term must hold
@@ -15,10 +15,10 @@ BonusLevelTableCondition.test	port	crates/horizon-items/src/items.rs::LootContex
 CompositeLootItemCondition	skip:java		codec only
 CompositeLootItemCondition.Builder	skip:java		builder (addTerm)
 ConditionUserBuilder	skip:java		builder interface for loot conditions
-DamageSourceCondition.test	port	crates/horizon-world/src/loot.rs::Context::condition	damage_source_properties arm (mob death loot)
+DamageSourceCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	damage_source_properties arm (mob death loot)
 EnchantmentActiveCheck.test	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	the soul speed modifiers switch on and off here; the ENCHANTMENT_ACTIVE flag itself is not read as a condition
-EntityHasScoreCondition.hasScore	port	crates/horizon-world/src/loot.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
-EntityHasScoreCondition.test	port	crates/horizon-world/src/loot.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
+EntityHasScoreCondition.hasScore	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
+EntityHasScoreCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
 EntityHasScoreCondition.validate	skip:data		datapack validation
 EnvironmentAttributeCheck.createCodec	skip:java		codec
 EnvironmentAttributeCheck.test	missing		no `environment_attribute_check` arm in `loot.rs::condition`; no vanilla data uses it
@@ -26,15 +26,15 @@ ExplosionCondition.test	port	crates/horizon-items/src/items.rs::LootContext::con
 FloatValueCheck.validate	skip:data		datapack validation
 IntValueCheck.validate	skip:data		datapack validation
 InvertedLootItemCondition.invert	skip:java		static builder
-InvertedLootItemCondition.test	port	crates/horizon-world/src/loot.rs::Context::condition	inverted arm
+InvertedLootItemCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	inverted arm
 LocationCheck.checkLocation	skip:java		static builder
-LocationCheck.test	port	crates/horizon-world/src/loot.rs::Context::location_matches	position (with offset), dimension, biomes, block (blocks/state/nbt/components), light, fluid, can_see_sky, structures (start with piece) and smokey read the place captured around the roll; custom predicates, fluid-state properties and non-zero-offset block/light/fluid/sky/smokey/structures fail because the place has no live world; block loot (items.rs) reads the captured place too, keeping its historical true for a roll with no place or a non-zero offset
+LocationCheck.test	port	crates/horizon-world/src/loot/eval.rs::Context::location_matches	position (with offset), dimension, biomes, block (blocks/state/nbt/components), light, fluid, can_see_sky, structures (start with piece) and smokey read the place captured around the roll; custom predicates, fluid-state properties and non-zero-offset block/light/fluid/sky/smokey/structures fail because the place has no live world; block loot (items.rs) reads the captured place too, keeping its historical true for a roll with no place or a non-zero offset
 LootItemCondition.Builder	skip:java		builders (and, or)
 LootItemEntityPropertyCondition.hasProperties	skip:java		static builder
-LootItemEntityPropertyCondition.test	port	crates/horizon-world/src/loot.rs::Context::condition	entity_properties arm (mob loot); the block-loot arm covers only a bare 'this' check
-LootItemRandomChanceCondition.test	port	crates/horizon-world/src/loot.rs::Context::condition	random_chance arm
+LootItemEntityPropertyCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity_properties arm (mob loot); the block-loot arm covers only a bare 'this' check
+LootItemRandomChanceCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	random_chance arm
 LootItemRandomChanceWithEnchantedBonusCondition.randomChanceAndLootingBoost	skip:java		static builder
-LootItemRandomChanceWithEnchantedBonusCondition.test	port	crates/horizon-world/src/loot.rs::Context::condition	random_chance_with_enchanted_bonus arm: living attacker's enchantment level
+LootItemRandomChanceWithEnchantedBonusCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	random_chance_with_enchanted_bonus arm: living attacker's enchantment level
 LootPredicates	skip:data		registry bootstrap; loot conditions are matched in loot.rs and items.rs
 MatchBlock.blockMatches	skip:java		static builder
 MatchBlock.getReferencedContextParams	skip:data		validation metadata for context params
@@ -80,10 +80,10 @@ ResolvableFloat.wrap	skip:java		codec helper
 floats/StorageValue	missing		no `storage` provider in `loot.rs::level_value`
 floats/Sum.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	add arm
 floats/Truncate.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	truncate arm
-floats/UniformGenerator.getFloatUnsafe	port	crates/horizon-world/src/loot.rs::Context::float	uniform arm: min + random * (max - min)
+floats/UniformGenerator.getFloatUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::float	uniform arm: min + random * (max - min)
 floats/WeightedListValue.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	weighted list pick (the default branch)
 ints/Average.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	avg arm
-ints/BinomialDistributionGenerator.getIntUnsafe	port	crates/horizon-world/src/loot.rs::Context::int	binomial arm
+ints/BinomialDistributionGenerator.getIntUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::int	binomial arm
 ints/BinomialDistributionGenerator.validate	skip:data		datapack validation
 ints/ContextIntProviders.bootstrap	skip:data		registry bootstrap
 ints/ContextIntProviders.compostable	port	crates/horizon-client/src/game/blocks/composter.rs::Game::compostable	the item's compostable layer provider; evaluated when the composter takes it (Game::composter_add)
@@ -106,7 +106,7 @@ ints/ScoreboardValue.getScoreInfo	missing		no `score` provider in `loot.rs::int`
 ints/ScoreboardValue.validate	skip:data		datapack validation
 ints/StorageValue	missing		no `storage` provider in `loot.rs::int`
 ints/Sum.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	add arm
-ints/UniformGenerator.getIntUnsafe	port	crates/horizon-world/src/loot.rs::Context::int	uniform arm: inclusive random int between min and max
+ints/UniformGenerator.getIntUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::int	uniform arm: inclusive random int between min and max
 ints/WeightedListValue.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	weighted list pick (the default branch)
 ScoreboardNameProviders	skip:data		registry bootstrap
 FunctionCallback.handle	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_function_by_id	runs the function by id when its time comes

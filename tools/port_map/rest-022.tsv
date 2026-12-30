@@ -93,7 +93,7 @@ MemoryReserve.release	skip:other		frees a JVM heap reserve for OutOfMemoryError;
 ModCheck.identify	skip:other		brand and jar-signature check for crash reports; Horizon has no such check
 ModCheck.merge	skip:other		brand and jar-signature check for crash reports; Horizon has no such check
 Mth.absMax	skip:java		pure math helper; Rust abs and max at each use
-Mth.nextFloat	inline	crates/horizon-world/src/loot.rs::Context::float	the float range formula; one copy inlined here, others may inline it too
+Mth.nextFloat	inline	crates/horizon-world/src/loot/eval.rs::Context::float	the float range formula; one copy inlined here, others may inline it too
 Mth.smallestEncompassingPowerOfTwo	skip:java		Rust next_power_of_two at each use; differs only for 0 (vanilla 0, Rust 1)
 Mth.smallestSquareSide	port	crates/horizon-client-render/src/gfx/pack_atlas.rs::PackAtlas::new	gap: minor: the shader-pack block atlas grid; vanilla's caller is the GUI item atlas, with no Horizon counterpart found
 Mth.isPowerOfTwo	skip:java		Rust is_power_of_two at each use

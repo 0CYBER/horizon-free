@@ -155,7 +155,9 @@ def main():
     oracle = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaEntityDeathLootOracle.java'
     sources = [oracle, Path(__file__), lab.ROOT / 'crates/horizon-client/examples/probe/entity_death_loot_fixture.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/drops.rs', lab.ROOT / 'crates/horizon-client/src/mobs/enderman.rs',
-               lab.ROOT / 'crates/horizon-world/src/loot.rs']
+               lab.ROOT / 'crates/horizon-world/src/loot.rs', lab.ROOT / 'crates/horizon-world/src/loot/eval.rs',
+               lab.ROOT / 'crates/horizon-world/src/loot/functions.rs', lab.ROOT / 'crates/horizon-world/src/loot/location.rs',
+               lab.ROOT / 'crates/horizon-world/src/loot/item_helpers.rs', lab.ROOT / 'crates/horizon-world/src/loot/nbt_path.rs']
     tested = base.source_hashes(sources)
     inputs = build / 'inputs.txt'
     cases = corpus(types)
