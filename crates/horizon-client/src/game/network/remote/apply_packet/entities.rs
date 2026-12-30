@@ -59,6 +59,16 @@ impl Game<'_> {
         // ClientLevel.addEntity removes the entity that had the id.
         self.tell_client_entities_leave(&[p.id], ClientEntityLeaveReason::Replaced);
         self.audio.remove_sound_entity(p.id as u32);
+        // Retire the old holder before overwriting its player mapping. Repeating
+        // the same spawn packet does not start another entity lifetime.
+        if self
+            .remote
+            .as_ref()
+            .and_then(|r| r.entities.get(&p.id))
+            .is_some_and(|old| old.uuid != p.uuid || old.kind != kind)
+        {
+            self.forget_remote_holder(p.id);
+        }
         let rotation = [p.yaw, p.pitch, p.head_yaw].map(horizon_protocol::buf::unpack_degrees);
         if let Some(r) = self.remote.as_mut() {
             r.entity_mirror.apply(&C::AddEntity(p.clone()));

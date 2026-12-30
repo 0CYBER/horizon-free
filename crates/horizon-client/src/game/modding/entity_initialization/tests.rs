@@ -447,11 +447,22 @@ fn client_construction_callbacks_resolve_the_packet_kind() {
             game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![20] }))
                 .unwrap();
             game.handle_packet(add(20, 21, "minecraft:cow")).unwrap();
+            // An accepted replacement can arrive without RemoveEntities. Changing
+            // either the UUID or the type constructs a new copy, a repeat does not.
+            game.handle_packet(add(20, 22, "minecraft:cow")).unwrap();
+            game.handle_packet(add(20, 22, "minecraft:sheep")).unwrap();
+            game.handle_packet(add(20, 22, "minecraft:sheep")).unwrap();
             assert_eq!(
                 seen.lock().unwrap().as_slice(),
                 &[
                     (Holder::Entity(20), true, Some("minecraft:pig".to_string()),),
                     (Holder::Entity(20), true, Some("minecraft:cow".to_string()),),
+                    (Holder::Entity(20), true, Some("minecraft:cow".to_string()),),
+                    (
+                        Holder::Entity(20),
+                        true,
+                        Some("minecraft:sheep".to_string()),
+                    ),
                 ]
             );
             // The pending type is not retained after dispatch/removal.

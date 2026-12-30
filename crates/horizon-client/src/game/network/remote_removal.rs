@@ -51,6 +51,18 @@ impl Game<'_> {
         self.tell_client_entities_leave(&ids, ClientEntityLeaveReason::LevelClosed);
     }
 
+    pub(super) fn forget_remote_holder(&mut self, id: i32) {
+        self.forget_remote_entity_construction(id);
+        if let Some(r) = self.remote.as_mut() {
+            if let Some(uuid) = r.level_players.remove(&id) {
+                r.attachments.remove(&Holder::Player(uuid));
+            }
+            r.level_player_names.remove(&id);
+            r.level_player_textures.remove(&id);
+            r.attachments.remove(&Holder::Entity(id as u32));
+        }
+    }
+
     /// `ClientPacketListener.handleRemoveEntities`.
     pub(super) fn drop_remote_entities(&mut self, ids: &[i32]) {
         if let Some(r) = self.remote.as_mut() {
@@ -59,15 +71,7 @@ impl Game<'_> {
         for &id in ids {
             // ClientLevel.removeEntity: ClientDebugSubscriber.dropEntity.
             self.debug_subscriber.drop_entity(id);
-            self.forget_remote_entity_construction(id);
-            if let Some(r) = self.remote.as_mut() {
-                if let Some(uuid) = r.level_players.remove(&id) {
-                    r.attachments.remove(&Holder::Player(uuid));
-                }
-                r.level_player_names.remove(&id);
-                r.level_player_textures.remove(&id);
-                r.attachments.remove(&Holder::Entity(id as u32));
-            }
+            self.forget_remote_holder(id);
         }
         self.remove_entities(ids);
     }
