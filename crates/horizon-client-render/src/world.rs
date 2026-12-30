@@ -66,7 +66,11 @@ impl DirtySections {
     }
     /// Keep the columns `keep` accepts.
     pub fn retain_columns(&mut self, mut keep: impl FnMut(i32, i32) -> bool) {
-        self.columns.retain(|&(x, z), _| keep(x, z));
+        self.retain_masks(|(x, z), _| keep(x, z));
+    }
+    /// Visit each dirty column with its sections, removing those no longer queued.
+    pub(crate) fn retain_masks(&mut self, mut keep: impl FnMut((i32, i32), SectionMask) -> bool) {
+        self.columns.retain(|&key, mask| keep(key, *mask));
     }
     /// The columns holding dirty sections, with their section indexes.
     pub fn columns(&self) -> impl Iterator<Item = ((i32, i32), SectionMask)> + '_ {

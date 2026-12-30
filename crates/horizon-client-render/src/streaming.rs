@@ -1016,6 +1016,14 @@ struct DecorationWait<'a> {
 }
 
 impl DecorationWait<'_> {
+    // Generation requests the full 3x3 of a decoration target. Tickets
+    // and bands have an extra ring, and near_finished(_, _, 2) includes
+    // the corners of the player view. Keep the explicit checks across
+    // alias seams and wherever a final or failed neighbour could block.
+    fn needs_neighbour_checks(&self) -> bool {
+        self.ranges.alias.is_some() || !self.saves_beside_final || !self.failed.is_empty()
+    }
+
     fn wants(&self, x: i32, z: i32) -> bool {
         !self.decorated.contains(&(x, z))
             && !self.world.chunks.contains_key(&(x, z))
@@ -1023,6 +1031,9 @@ impl DecorationWait<'_> {
     }
 
     fn waits_for(&self, x: i32, z: i32) -> bool {
+        if !self.needs_neighbour_checks() {
+            return self.wants(x, z);
+        }
         let (x, z) = self.ranges.stored(x, z);
         self.wants(x, z)
             && (-1..=1).all(|dz| {
@@ -1409,7 +1420,7 @@ pub struct Streaming {
     /// (`CompiledSectionMesh.compileTaskStartTimeNs`).
     compile_started: FxHashMap<(i32, i32, i32), u64>,
     /// Chunks whose light is current.
-    lit: FxHashSet<(i32, i32)>,
+    lit: LitColumns,
     /// Columns whose sections have been meshed at least once.
     meshed: FxHashSet<(i32, i32)>,
     deferral: deferred::Deferral,
@@ -1431,7 +1442,6 @@ pub struct Streaming {
     light_scratch: Vec<(i64, i32, i32)>,
     gone_scratch: Vec<(i32, i32)>,
     mesh_candidates_scratch: Vec<(i64, i32, i32, SectionMask)>,
-    mesh_columns_scratch: Vec<((i32, i32), SectionMask)>,
     /// The mesh jobs an update makes, queued together (`submit_mesh_candidates`).
     mesh_jobs_scratch: Vec<Queued>,
     /// The last ghost region split over the section budget. At most one is kept between batches.
@@ -2196,6 +2206,7 @@ pub use deferred::NEAR_CHUNKS;
 mod job_order;
 mod light_backlog;
 mod light_four;
+mod lit_columns;
 mod mesh_job;
 mod ready_columns;
 mod regenerate;
@@ -2207,6 +2218,7 @@ use dynamic_emission::light_region_ready;
 use forced_cover::ForcedCover;
 pub use immediate_mesh::IMMEDIATE_MESH_LIMIT;
 use job_order::{AFTER_PLAYERS, queued_priority};
+use lit_columns::LitColumns;
 use mesh_job::{Faces, mesh_section};
 use ready_columns::{ReadyColumns, present_protos};
 pub use viewed_meshing::{
@@ -2370,7 +2382,6 @@ impl Streaming {
             light_scratch: Vec::new(),
             gone_scratch: Vec::new(),
             mesh_candidates_scratch: Vec::new(),
-            mesh_columns_scratch: Vec::new(),
             mesh_jobs_scratch: Vec::new(),
             split_mesh_region: None,
             sequence: 0,
@@ -2595,7 +2606,7 @@ impl Streaming {
             .retain(|job| !matches!(job.job, Job::Mesh(..)));
         self.meshing.clear();
         self.compile_started.clear();
-        Self::mark_loaded_sections_dirty(world, &self.lit);
+        Self::mark_loaded_sections_dirty(world, self.lit.columns());
     }
     /// The resident sections `LevelExtractor.allChanged` queues again. An
     /// unlit column will queue itself when its light job completes.
@@ -3710,8 +3721,6 @@ impl Streaming {
         gone.clear();
         let mut candidates = std::mem::take(&mut self.mesh_candidates_scratch);
         candidates.clear();
-        let mut columns = std::mem::take(&mut self.mesh_columns_scratch);
-        columns.clear();
         let mut hz_laps = crate::spans::laps();
         // The marks only lose a column when what keeps it (a proto, a finishing job, a resident or lent
         // chunk) goes: while those only come, the pass finds nothing.
@@ -3824,29 +3833,6 @@ impl Streaming {
             && !self.protos.is_empty()
             && (needed.is_some() || self.decoration_order.settled(&self.alias))
         {
-            // A wanted chunk holds back higher-ranked ones only if it can be
-            // decorated: its 3x3 neighbourhood is (or will be) generated as
-            // protos, none of them already final. A failed neighbour is none
-            // of those: still requested, it is not retried until the sweep
-            // drops its mark, so it can never come — counting it as
-            // forthcoming held every higher-ranked chunk back forever
-            // (#18403). A sweep may still drop the mark and the column
-            // generate on the retry: its decoration then goes out of
-            // vanilla's order, a path vanilla never reaches (a failed
-            // generation throws there).
-            let waits_for = |s: &Self, x: i32, z: i32| {
-                let ranges = s.ranges();
-                DecorationWait {
-                    ranges: &ranges,
-                    world,
-                    decorated: &s.decorated,
-                    protos: &s.protos,
-                    generating: &s.generating,
-                    failed: &s.failed,
-                    saves_beside_final: s.saves_beside_final,
-                }
-                .waits_for(x, z)
-            };
             let columns = needed.as_ref().or(self.ready.columns());
             // Out for the call: ranking reads the streamer's ranges.
             let mut order = std::mem::take(&mut self.decoration_order);
@@ -3876,11 +3862,8 @@ impl Streaming {
                 self.ready.looked_at();
             }
             if !wanted.is_empty() {
-                // Most wanted chunks are blocked, and the same neighbours are
-                // asked about for each of them: what `waits_for` says is kept for
-                // the pass (nothing it reads changes in it but `decorated`, which
-                // updates the entry). Without it, scheduling at render distance 32
-                // took most of the thread that runs it while the world loaded.
+                // Cache expensive neighbourhood checks for this pass (#18403).
+                // For ordinary terrain the target check is cheaper than filling a map.
                 let waiting: std::cell::RefCell<FxHashMap<(i32, i32), bool>> = Default::default();
                 while let Some(std::cmp::Reverse((_, x, z))) = wanted.pop() {
                     if self.decorating >= workers * 2 * scale {
@@ -3892,16 +3875,28 @@ impl Streaming {
                     }
                     let alias = self.alias.clone();
                     let stored = move |x: i32, z: i32| alias.chunk(x, z);
+                    let wait = DecorationWait {
+                        ranges: &self.ranges(),
+                        world,
+                        decorated: &self.decorated,
+                        protos: &self.protos,
+                        generating: &self.generating,
+                        failed: &self.failed,
+                        saves_beside_final: self.saves_beside_final,
+                    };
                     if self
                         .decoration_order
                         .blocked_stored(x, z, stored, |nx, nz| {
-                            if let Some(&known) = waiting.borrow().get(&(nx, nz)) {
-                                return known;
+                            if needed.as_ref().is_some_and(|n| !n.contains(&(nx, nz))) {
+                                return false;
                             }
-                            let known = needed.as_ref().is_none_or(|n| n.contains(&(nx, nz)))
-                                && waits_for(self, nx, nz);
-                            waiting.borrow_mut().insert((nx, nz), known);
-                            known
+                            if wait.needs_neighbour_checks() {
+                                return *waiting
+                                    .borrow_mut()
+                                    .entry((nx, nz))
+                                    .or_insert_with(|| wait.waits_for(nx, nz));
+                            }
+                            wait.waits_for(nx, nz)
                         })
                     {
                         continue;
@@ -4035,7 +4030,6 @@ impl Streaming {
             self.light_scratch = light;
             self.gone_scratch = gone;
             self.mesh_candidates_scratch = candidates;
-            self.mesh_columns_scratch = columns;
             return (uploads, removed);
         }
         // Meshing once the column and its neighbours are lit, and the column
@@ -4103,7 +4097,6 @@ impl Streaming {
         // Column by column: skip scanning dirty columns entirely when no mesh
         // room is available or nothing is dirty.
         if room > 0 && !world.dirty_sections.is_empty() {
-            columns.extend(world.dirty_sections.columns());
             let ranges = Ranges {
                 center: self.center,
                 radius: self.radius,
@@ -4114,15 +4107,14 @@ impl Streaming {
                 band: self.band.as_ref(),
                 alias: &self.alias,
             };
-            for ((x, z), sections) in columns.iter().copied() {
+            let ready = self.lit.mesh_ready(&self.lighting, world.chunks.alias());
+            world.dirty_sections.retain_masks(|(x, z), sections| {
                 if !world.chunks.contains_key(&(x, z)) {
-                    world.dirty_sections.take_column(x, z);
-                    continue;
+                    return false;
                 }
                 if !ranges.in_view(x, z) {
-                    world.dirty_sections.take_column(x, z);
                     *self.waiting.entry((x, z)).or_default() |= sections;
-                    continue;
+                    return false;
                 }
                 // A neighbour being lit dirties this column again when its light
                 // job finishes (new chunks relight their eight neighbours), so
@@ -4130,22 +4122,13 @@ impl Streaming {
                 // in `dirty_light` here can't be lit yet (a neighbour of theirs is
                 // missing): waiting for them could last until the player comes
                 // back.
-                // Nor mesh light that block changes left for a later frame will
-                // still move (`relight_arrivals`).
-                if self.light_backlog.holds((x, z)) {
-                    continue;
+                // Block edits may also have deferred light changes (relight_arrivals).
+                if !self.light_backlog.holds((x, z)) && ready((x, z)) {
+                    candidates.push((ranges.priority(x, z), x, z, sections));
                 }
-                let ready = (-1..=1).all(|dz| {
-                    (-1..=1).all(|dx| {
-                        let n = world.chunks.canonical((x + dx, z + dz));
-                        self.lit.contains(&n) && !self.lighting.contains_key(&n)
-                    })
-                });
-                if !ready {
-                    continue;
-                }
-                candidates.push((ranges.priority(x, z), x, z, sections));
-            }
+                // Only submission consumes a ready column's dirty sections.
+                true
+            });
         }
         hz_laps.lap("st_candidates");
         let edge_since = if room > 0 || world.dirty_sections.is_empty() {
@@ -4244,7 +4227,6 @@ impl Streaming {
         self.light_scratch = light;
         self.gone_scratch = gone;
         self.mesh_candidates_scratch = candidates;
-        self.mesh_columns_scratch = columns;
         (uploads, removed)
     }
     /// Generation, closest first, up to `capacity` jobs in flight.
@@ -4480,7 +4462,6 @@ impl Streaming {
         self.light_scratch.shrink_to_fit();
         self.gone_scratch.shrink_to_fit();
         self.mesh_candidates_scratch.shrink_to_fit();
-        self.mesh_columns_scratch.shrink_to_fit();
         self.mesh_jobs_scratch.shrink_to_fit();
         self.light_log.shrink_to_fit();
         self.foreign.shrink_to_fit();
@@ -6612,6 +6593,16 @@ mod tests {
         };
         assert!(wait_with.waits_for(-33, -3));
         assert!(order.blocked(-32, -3, |nx, nz| wait_with.waits_for(nx, nz)));
+
+        // A failed neighbour cannot arrive until the next sweep. A failed
+        // column that has since become resident no longer blocks decoration.
+        let failures = FxHashSet::from_iter([(-32, -3), (-33, -2)]);
+        let wait_failed = DecorationWait {
+            failed: &failures,
+            ..wait_with
+        };
+        assert!(!wait_failed.waits_for(-33, -3));
+        assert!(wait_failed.waits_for(-33, -1));
 
         // Deadlock-freedom: every remaining wanted chunk (including all chunks beside
         // the final seam) makes progress to completion in strictly non-decreasing rank order.
@@ -8894,6 +8885,58 @@ mod tests {
             let result = gate.candidates(self.input(), capacity);
             assert_eq!(result.as_deref().unwrap_or(&[]), expected);
             result.is_some()
+        }
+    }
+
+    /// A decoration that holds back another must have its whole region
+    /// scheduled for generation even at the outer corners of the view.
+    #[test]
+    fn generation_covers_every_pending_decoration_region() {
+        let band = Band {
+            x0: -9,
+            x1: 9,
+            z0: 42,
+            z1: 44,
+            circle: Some(((0, 40), 6)),
+        };
+        for radius in [-1, 2, 8, 16, 32] {
+            let mut f = GenerationFixture::new(radius, true);
+            f.extra.push(((-43, 0), 3));
+            f.forced.insert((43, 0));
+            let input = || {
+                let mut input = f.input();
+                input.ranges.band = Some(&band);
+                input
+            };
+            let generated: FxHashSet<_> = GenerationScan::default()
+                .candidates(input(), usize::MAX)
+                .unwrap()
+                .into_iter()
+                .map(|(_, x, z)| (x, z))
+                .collect();
+            let wait = DecorationWait {
+                ranges: &input().ranges,
+                world: &f.world,
+                decorated: &FxHashSet::default(),
+                protos: &f.protos,
+                generating: &f.generating,
+                failed: &f.failed,
+                saves_beside_final: true,
+            };
+            for z in -36..=48 {
+                for x in -50..=50 {
+                    if wait.waits_for(x, z) {
+                        for dz in -1..=1 {
+                            for dx in -1..=1 {
+                                assert!(
+                                    generated.contains(&(x + dx, z + dz)),
+                                    "incomplete decoration at ({x}, {z}), radius {radius}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

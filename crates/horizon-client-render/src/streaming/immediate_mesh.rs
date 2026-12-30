@@ -276,7 +276,7 @@ impl Streaming {
                 prioritize_chunk_updates,
                 &mut world.immediate_sections,
                 &mut world.dirty_sections,
-                &self.lit,
+                self.lit.columns(),
                 &self.lighting,
                 |x, z| ranges.in_view(x, z),
                 |x, z| chunks.contains_key(&(x, z)),
@@ -318,7 +318,7 @@ impl Streaming {
                     if let Some(&(_, lit)) = lit_cache.iter().find(|&&(c, _)| c == (x, z)) {
                         return lit;
                     }
-                    let lit = neighbours_lit(&self.lit, &self.lighting, x, z);
+                    let lit = neighbours_lit(self.lit.columns(), &self.lighting, x, z);
                     lit_cache.push(((x, z), lit));
                     lit
                 })
