@@ -26,14 +26,14 @@ ChatListener.flushQueue	port	crates/horizon-client/src/game/network/remote/chat_
 ChatListener.acceptNextDelayedMessage	port	crates/horizon-client/src/game/network/remote/chat_queue.rs::Game::accept_next_delayed_message	the chat.queue row's click shows one held message, without moving the delay timer
 ChatListener.removeFromDelayedMessageQueue	inline	crates/horizon-client/src/game/network/remote/chat.rs::Game::handle_delete_chat_body
 ChatListener.handleMessage	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::handle_player_chat_body	a delayed line goes into remote.chat_queue while Chat Delay is set, otherwise accept_chat runs it at once
-ChatListener.handlePlayerChatMessage	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body
+ChatListener.handlePlayerChatMessage	port	crates/horizon-client/src/game/network/remote/apply_packet/chat.rs::Game::apply_player_chat_packet
 ChatListener.handleChatMessageError	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::handle_chat_message_error_body	the red italic chat.validation_error in the message's chat type, tagged chatError
-ChatListener.handleDisguisedChatMessage	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	gap: minor: no narration and no chat log entry
+ChatListener.handleDisguisedChatMessage	port	crates/horizon-client/src/game/network/remote/apply_packet/chat.rs::Game::apply_disguised_chat_packet	gap: minor: no narration and no chat log entry
 ChatListener.showMessageToPlayer	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::player_chat_line_body	Only Show Secure Chat drop, the chat_received hook, then signed_chat_line and narration
 ChatListener.evaluateTrustLevel	port	crates/horizon-client/src/game/network/remote/chat.rs::Game::chat_trust_body
 ChatListener.logPlayerMessage	skip:service		feeds the chat log that chat reports read
 ChatListener.logSystemMessage	skip:service		feeds the chat log that chat reports read
-ChatListener.handleSystemMessage	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	gap: minor: hide-matched-names and friend filtering are not applied to system lines
+ChatListener.handleSystemMessage	port	crates/horizon-client/src/game/network/remote/apply_packet/chat.rs::Game::apply_system_chat_packet	gap: minor: hide-matched-names and friend filtering are not applied to system lines
 ChatListener.guessChatUUID	skip:service		social lookup of a name in a system line, used only for blocking and hiding
 ChatListener.isSenderLocalPlayer	inline	crates/horizon-client/src/game/network/remote/chat.rs::Game::chat_trust_body	the local player's own message on their own server is secure
 ChatLog.codec	skip:java		serializer of the chat log
