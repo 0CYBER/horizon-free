@@ -75,10 +75,10 @@ struct HorizonMaterialOut {
 }@lit_fn@
 // `slot`: the look address of the quad (`horizon_look`).
 fn horizon_material_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
-    light: vec2<u32>, origin: vec4<f32>, slot: u32, corner: u32) -> HorizonMaterialOut {
+    light: vec2<u32>, origin: vec4<f32>, slot: u32, corner: u32, center: vec3<f32>) -> HorizonMaterialOut {
     let look = horizon_look(slot);
     let ao = horizon_look_ao(look, corner);
-    let pos = horizon_material_displace(position + origin.xyz, uv, layer, color, light, look, ao, origin.w);
+    let pos = horizon_material_displace(position + origin.xyz, uv, layer, color, light, look, ao, origin.w, center);
     var out = horizon_material_out(pos, uv, layer, color, vec2<f32>(light), look, ao);
     // The section's fade-in (`RenderSection.getVisibility`), as how far it is from whole: 0
     // (whole) where nothing fades. It is the same for the whole section, so the flat varying
@@ -135,7 +135,7 @@ fn horizon_material_out(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f
     @location(2) layer: u32, @location(3) color: vec4<f32>, @location(4) light: vec2<u32>,
     @location(5) origin: vec4<f32>) -> HorizonMaterialOut {
     return horizon_material_vertex(position, horizon_terrain_terrain_uv(uv, origin.w), layer,
-        color, light, origin, vertex, vertex & 3u);
+        color, light, origin, vertex, vertex & 3u, vec3<f32>(0.0));
 }
 @vertex fn horizon_material_vs_flat(
     @builtin(vertex_index) vertex: u32,
@@ -144,14 +144,15 @@ fn horizon_material_out(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f
 ) -> HorizonMaterialOut {
     let origin = horizon_terrain_slot_origins[horizon_terrain_block_slots[vertex >> 6u]];
     return horizon_material_vertex(position, horizon_terrain_terrain_uv(uv, origin.w), layer,
-        color, light, origin, vertex, vertex & 3u);
+        color, light, origin, vertex, vertex & 3u, vec3<f32>(0.0));
 }
 // Solid draws reading the arena page (`SECTION_CORNER`), in either layout of the solid quads.
 fn horizon_material_corner(s: horizon_terrain_SectionCorner, vertex: u32, origin: vec4<f32>)
     -> HorizonMaterialOut {
     let c = horizon_terrain_corner_inputs(s.c);
     return horizon_material_vertex(c.position, horizon_terrain_terrain_uv(c.uv, origin.w), c.layer,
-        c.color, c.light, origin, horizon_look_address(s, vertex), vertex & 3u);
+        c.color, c.light, origin, horizon_look_address(s, vertex), vertex & 3u,
+        horizon_quad_center(vertex, origin.w, c.uv));
 }
 @vertex fn horizon_material_vs_section(@builtin(vertex_index) vertex: u32,
     @location(5) origin: vec4<f32>) -> HorizonMaterialOut {
@@ -655,10 +656,30 @@ pub(super) fn layer_table(name: &str, table: &[(u32, u32)]) -> String {
     out + "        default: { return 0u; }\n    }\n}\n"
 }
 
+/// Use the page's own decoder for all layouts. Only a pack that reads the field
+/// gets the three extra corner reads. Vertex-buffer draws have no page binding.
+pub(super) fn quad_uv_entries(source: &str, call: &str) -> String {
+    let known = call.contains("@quad_uv@") && horizon_shader_api::stages::has_quad_uv_input(source);
+    let body = if known {
+        "var sum = horizon_terrain_terrain_uv(current, w);
+    for (var i = 1u; i < 4u; i++) {
+        let c = horizon_terrain_corner_inputs(horizon_terrain_section_corner(v ^ i).c);
+        sum += horizon_terrain_terrain_uv(c.uv, w);
+    }
+    return vec3<f32>(sum * 0.25, 1.0);"
+    } else {
+        "return vec3<f32>(0.0);"
+    };
+    let call = call.replace("@quad_uv@", if known { ", center" } else { "" });
+    format!(
+        "{call}\nfn horizon_quad_center(v: u32, w: f32, current: vec2<u32>) -> vec3<f32> {{\n    {body}\n}}\n"
+    )
+}
+
 /// Where a corner of terrain is drawn without a vertex stage.
 pub(super) const DISPLACE_VANILLA: &str = "
 fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
-    light: vec2<u32>, look: vec2<u32>, ao: f32, section_w: f32) -> vec3<f32> {
+    light: vec2<u32>, look: vec2<u32>, ao: f32, section_w: f32, center: vec3<f32>) -> vec3<f32> {
     return pos;
 }
 ";
@@ -670,7 +691,7 @@ fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: v
 pub(super) const DISPLACE_PACK: &str = "
 override horizon_material_translucent: bool = false;
 fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
-    light: vec2<u32>, look: vec2<u32>, ao: f32, section_w: f32) -> vec3<f32> {
+    light: vec2<u32>, look: vec2<u32>, ao: f32, section_w: f32, center: vec3<f32>) -> vec3<f32> {
     let fluid = (u32(round(color.a * 255.0)) & 8u) == 0u;
     let lit = min(vec2(f32(light.y), f32(light.x)) / 240.0, vec2(1.0));
     let code = (look.x >> 24u) & 7u;
@@ -681,7 +702,7 @@ fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: v
     return vertex(VertexInput(pos, uv, horizon_sprite_material(layer & 0x7fffu), lit,
         vec4(horizon_line_in(tint), 1.0), horizon_line_in(vec3(horizon_look_shade(code))).x,
         horizon_line_in(vec3(ao)).x, face, kind@shaded_tint@, horizon_material_translucent,
-        horizon_terrain_instance_visibility(section_w)));
+        horizon_terrain_instance_visibility(section_w)@quad_uv@));
 }
 ";
 
@@ -913,11 +934,14 @@ fn shader_source_with(
         "{source}\n// Horizon's terrain (terrain.wgsl)\n{}{}{}{}{}{}{}{pbr}{}{}",
         vanilla_terrain(),
         super::native_post::line_helpers(linear),
-        if vertex {
-            shaded(DISPLACE_PACK)
-        } else {
-            DISPLACE_VANILLA.to_owned()
-        },
+        quad_uv_entries(
+            source,
+            &shaded(if vertex {
+                DISPLACE_PACK
+            } else {
+                DISPLACE_VANILLA
+            })
+        ),
         layer_table("horizon_sprite_tags", tags),
         layer_table("horizon_sprite_material", materials),
         section_corner(),

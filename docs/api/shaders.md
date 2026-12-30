@@ -77,6 +77,9 @@ files = ["pbr.wgsl"]       # optional, on any stage: WGSL put after `shared`, be
 
 [vertex]                   # needs [material]: where corners of terrain are drawn, for the world and the shadow map; shares the material's module
 file = "vertex.wgsl"
+# VertexInput.quad_uv_center.xy is the mean of the four original UVs where .z is 1
+# (solid section pages and displacement grids). Direct vertex buffers, including
+# translucent terrain, have .z = 0. Keep the original position or use a fallback there.
 
 [frame]                    # optional
 fog = "pack"               # optional: the pack fogs what its stages draw itself (Horizon does under "engine", the default)
