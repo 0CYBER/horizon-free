@@ -198,8 +198,19 @@ impl Game<'_> {
         if self.spectator() {
             return false;
         }
+        // Painting and frame candidates fire client_targeting on every query,
+        // even off the ray. A listener can change its answer between picks.
+        // Otherwise only membership checks separate these picks, and a match returns.
+        let mut cached = None;
+        let mut pick = || {
+            if self.paintings.is_empty() && self.item_frames.is_empty() {
+                *cached.get_or_insert_with(|| self.pick_entity_hit_at())
+            } else {
+                self.pick_entity_hit_at()
+            }
+        };
         if !self.tnts.is_empty()
-            && let Some((distance, Some(id))) = self.pick_entity_hit_at()
+            && let Some((distance, Some(id))) = pick()
             && self.tnts.iter().any(|tnt| tnt.id as i32 == id)
         {
             if !self.held_range_allows(distance) {
@@ -213,7 +224,7 @@ impl Game<'_> {
         // crosshair takes the click, as primed TNT does: a mob behind it is
         // not attacked through it.
         if !self.falling.is_empty()
-            && let Some((distance, Some(id))) = self.pick_entity_hit_at()
+            && let Some((distance, Some(id))) = pick()
             && self.falling.iter().any(|f| f.id as i32 == id)
         {
             if !self.held_range_allows(distance) {
@@ -223,7 +234,7 @@ impl Game<'_> {
             return true;
         }
         if !self.resident_entities.general.rows.is_empty()
-            && let Some((distance, Some(id))) = self.pick_entity_hit_at()
+            && let Some((distance, Some(id))) = pick()
             && let Some(target @ super::commands::Target::General(_)) = self.level_entity(id)
         {
             if !self.held_range_allows(distance) {

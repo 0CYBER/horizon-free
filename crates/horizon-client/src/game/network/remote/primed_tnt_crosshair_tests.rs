@@ -686,12 +686,20 @@ fn check_falling_blocks_and_camera_vehicle_chain() {
                 Some(falling_id as i32),
                 "nearer falling block wins over farther primed TNT"
             );
+            // A falling block consumes the click without resetting attack charge.
+            game.attack_ticks = 20;
+            assert!(game.attack());
+            assert_eq!(game.attack_ticks, 20);
+
+            // The next click must see the moved TNT and reset the charge.
             game.tnts[0].position.z = 4.8;
             assert_eq!(
                 game.pick_entity_hit_at().and_then(|(_, target)| target),
                 Some(tnt_id as i32),
                 "nearer primed TNT wins over farther falling block"
             );
+            assert!(game.attack());
+            assert_eq!(game.attack_ticks, 0);
             game.remove_entity(tnt_id as i32);
 
             // A block a size answer made wider than the reach is picked by its box,
