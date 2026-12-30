@@ -1348,3 +1348,72 @@ fn non_sticky_physics_particles_roll_bounce_and_climb_while_sticky_ones_stop() {
     assert_eq!(custom_order.roll, 1.0);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn packed_rgb_integer_colormaps_tint_custom_particles() {
+    let blocks = blocks();
+    let root = pack(&[
+        (
+            "assets/test/polytone/custom_particles/spruce_leaf.json",
+            serde_json::json!({
+                "has_physics": false,
+                "render_type": "invisible",
+                "colormap": 6396257,
+                "initializer": {"lifetime": "10", "red": "1", "green": "0.5", "blue": "1"}
+            }),
+        ),
+        (
+            "assets/test/polytone/custom_particles/wrapped_leaf.json",
+            serde_json::json!({
+                "has_physics": false,
+                "render_type": "invisible",
+                "colormap": {"colormap": -10_380_959},
+                "initializer": {"lifetime": "10"}
+            }),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/player.json",
+            serde_json::json!({"emitters": [{"particle": "test:spruce_leaf", "chance": "1"}]}),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/zombie.json",
+            serde_json::json!({"emitters": [{"particle": "test:wrapped_leaf", "chance": "1"}]}),
+        ),
+    ]);
+    let scene = scene(blocks);
+    let level = ParticleLevel {
+        world: &scene.world,
+        facts: &scene.facts,
+        collision: &scene.collision,
+        player: None,
+        cached_chunk: std::cell::Cell::new(None),
+    };
+    let mut engine = engine(Registry::read(
+        &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
+        Default::default(),
+        blocks,
+    ));
+    // 6396257 == 0x619961 (spruce foliage green); -10380959 == 0xFF619961 as signed i32.
+    let rgb = [
+        0x61 as f32 / 255.0,
+        0x99 as f32 / 255.0,
+        0x61 as f32 / 255.0,
+    ];
+
+    engine.polytone_entity(&level, "minecraft:player", [1.5, 65.0, 1.5]);
+    let PendingParticle::Ordinary(mut p) = engine.pending.pop().unwrap() else {
+        panic!("expected ordinary particle");
+    };
+    for _ in 0..2 {
+        engine.tick_particle(&mut p, &level);
+        assert_eq!(&p.rgba[..3], &[rgb[0], 0.5 * rgb[1], rgb[2]]);
+    }
+
+    engine.polytone_entity(&level, "minecraft:zombie", [1.5, 65.0, 1.5]);
+    let PendingParticle::Ordinary(mut q) = engine.pending.pop().unwrap() else {
+        panic!("expected ordinary particle");
+    };
+    engine.tick_particle(&mut q, &level);
+    assert_eq!(&q.rgba[..3], &rgb);
+    std::fs::remove_dir_all(root).unwrap();
+}

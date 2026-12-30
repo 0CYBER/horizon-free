@@ -62,6 +62,8 @@ enum TintSource {
     Biome(fn(&crate::biome::BiomeInfo) -> u32),
     /// A pack's colormap (`polytone/colormaps`), its axes run against the particle.
     Pack(crate::environment::Colormap),
+    /// A constant packed RGB integer (`"colormap": 6396257`).
+    Constant(u32),
 }
 
 /// When a particle's colormap is sampled again (`cache`).
@@ -79,15 +81,15 @@ struct Tint {
 }
 
 impl Tint {
-    /// `colormap`: an id, or `{"colormap": id, "cache": ...}`. Inline colormaps aren't read.
+    /// `colormap`: an id, a packed RGB integer, or `{"colormap": id | rgb, "cache": ...}`.
     fn read(
         pack_root: &horizon_assets::resource_source::ResourceSource,
         json: &Json,
     ) -> Option<Self> {
-        let (id, cache) = match json {
-            Json::String(id) => (id.as_str(), TintCache::EveryTick),
+        let (target, cache) = match json {
+            Json::String(_) | Json::Number(_) => (json, TintCache::EveryTick),
             Json::Object(o) => (
-                o.get("colormap")?.as_str()?,
+                o.get("colormap")?,
                 match o.get("cache").and_then(Json::as_str) {
                     Some("per_position") => TintCache::PerPosition,
                     Some("on_spawn") => TintCache::OnSpawn,
@@ -96,6 +98,17 @@ impl Tint {
             ),
             _ => return None,
         };
+        if let Json::Number(n) = target {
+            let raw = n.as_i64()?;
+            if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&raw) {
+                return None;
+            }
+            return Some(Self {
+                source: TintSource::Constant((raw as u32) & 0x00ff_ffff),
+                cache: TintCache::OnSpawn,
+            });
+        }
+        let id = target.as_str()?;
         let id = if id.contains(':') {
             id.to_owned()
         } else {
@@ -120,6 +133,7 @@ impl Tint {
                 colour(&info)
             }
             TintSource::Pack(colormap) => colormap.sample(ctx)?,
+            TintSource::Constant(rgb) => *rgb,
         };
         Some([16, 8, 0].map(|shift| ((rgb >> shift) & 0xff) as f32 / 255.0))
     }
