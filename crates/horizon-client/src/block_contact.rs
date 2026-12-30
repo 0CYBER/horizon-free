@@ -869,6 +869,38 @@ pub struct FallBreak {
     pub water: bool,
 }
 impl FallBreak {
+    /// The water part of [`Self::along`] for an item or primed TNT. Water
+    /// counts even if the entity ends the move in air.
+    pub fn touches_water(
+        world: &crate::world::World,
+        facts: &crate::blocks::BlockFacts,
+        movement: horizon_world::entity_move::MovementRecord,
+        bounds_at: impl Fn(Vec3) -> horizon_core::geometry::Aabb,
+    ) -> bool {
+        use crate::blocks::Fluid;
+        let (lo, hi) = moving_cells(bounds_at(movement.from), bounds_at(movement.to));
+        if !may_hold_near(world, lo, hi, |s| facts.get(s).fluid == Fluid::Water) {
+            return false;
+        }
+        Self::along(movement, bounds_at, |at| {
+            let state = facts.get(world.block(at.x, at.y, at.z));
+            if state.fluid != Fluid::Water {
+                return FallCell::default();
+            }
+            let above = facts.get(world.block(at.x, at.y.wrapping_add(1), at.z));
+            let height = if above.fluid == Fluid::Water {
+                1.0
+            } else {
+                f32::from(state.fluid_level) / 9.0
+            };
+            FallCell {
+                resets: false,
+                water: Some(FallCell::fluid_box(at, height)),
+            }
+        })
+        .water
+    }
+
     /// `Entity.checkInsideBlocks` over `movement`, for the fall alone.
     pub fn along(
         movement: horizon_world::entity_move::MovementRecord,

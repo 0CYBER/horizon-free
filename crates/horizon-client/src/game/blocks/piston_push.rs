@@ -1340,6 +1340,9 @@ impl Game<'_> {
                 let from = self.tnts[i].position;
                 self.tnt_piston_block_effects(i, from);
             }
+            if let MoveWho::Entity(EntityHandle::Falling(i)) = target {
+                self.finish_falling_piston_move(i, before.min_position().y);
+            }
             if let MoveWho::Entity(EntityHandle::Projectile(i)) = target {
                 let at = self.creatures.projectiles[i].position;
                 self.projectile_piston_block_effects(i, at);
@@ -1435,10 +1438,10 @@ impl Game<'_> {
             self.restitute_piston(target, limited, resolved);
         }
         if let Some((i, from)) = tnt_from {
-            self.finish_tnt_piston_move(i, from, resolved);
+            self.finish_tnt_piston_move(i, from);
         }
         if let MoveWho::Entity(EntityHandle::Falling(i)) = target {
-            self.finish_falling_piston_move(i, resolved);
+            self.finish_falling_piston_move(i, before.min_position().y);
         }
         if let Some((i, from)) = projectile_from {
             self.projectile_piston_block_effects(i, from);

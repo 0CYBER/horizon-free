@@ -342,9 +342,8 @@ pub(super) struct Crystal {
     pub invulnerable: bool,
     /// `Entity.remainingFireTicks`, saved as `Fire` (`Tag::Short`).
     pub fire_ticks: i32,
-    /// `onGround` and `fallDistance`: a crystal never moves itself, so they stay
-    /// as loaded until `/tp` grounds it or a cobweb or powder snow resets the
-    /// fall (`crystal.rs`).
+    /// `onGround` and `fallDistance`: a crystal never moves itself. Its block
+    /// effects can still reset its fall on landing or inside a block.
     pub fall: (bool, f64),
     /// `Motion` and `Rotation`, as loaded: `EndCrystal.tick` never moves or turns it.
     pub motion: Vec3,

@@ -102,8 +102,7 @@ impl Game<'_> {
     /// moves: a cobweb or powder snow in its box (2 x 2 x 2, deflated by
     /// `1.0E-5F`) calls `makeStuckInBlock`, which resets its fall distance.
     /// Powder snow's inside shape for a fall over 2.5 is only 0.9 tall
-    /// (`FALLING_COLLISION_SHAPE`). A bubble column's reset and `stepOn` for a
-    /// grounded crystal are not ported.
+    /// (`FALLING_COLLISION_SHAPE`). Water in its box also zeroes the fall.
     pub(super) fn crystal_block_effects(&mut self, i: usize) {
         let (p, fall) = (self.crystals[i].position, self.crystals[i].fall.1);
         let e = f64::from(1.0e-5_f32);
@@ -119,9 +118,30 @@ impl Game<'_> {
                 })
             })
         });
-        if stuck {
-            self.crystals[i].fall.1 = 0.0;
+        // Even with no movement, a grounded crystal lands on its first tick
+        // with a saved fall unless an inside block already reset it.
+        let crystal = &self.crystals[i];
+        let (id, bounds, grounded) = (crystal.id, crystal.bounds(), crystal.fall.0);
+        let fall = if stuck {
+            0.0
+        } else {
+            self.fall_after_move(
+                fall,
+                horizon_world::entity_move::MovementRecord {
+                    from: p,
+                    to: p,
+                    original: None,
+                },
+                |_| bounds,
+                false,
+                false,
+            )
+        };
+        if grounded && fall > 0.0 {
+            self.non_living_fall_on(id, p, bounds, None, fall);
+            self.post_non_living_landing(id, p, None, None);
         }
+        self.crystals[i].fall.1 = if grounded { 0.0 } else { fall };
         // A fire-immune entity never counts as burning, so its `Fire` is reset to
         // `-getFireImmuneTicks()`, which is 0.
         self.crystals[i].fire_ticks = 0;

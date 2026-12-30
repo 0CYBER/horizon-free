@@ -2562,6 +2562,50 @@ def entity_landing_sensors():
         ops += [cmd('/data get entity @e[tag=landing_pushed,limit=1] fall_distance'),
                 cmd('/data get entity @e[tag=landing_pushed,limit=1] Pos[1]'),
                 cmd('/execute if entity @e[tag=landing_pushed,nbt={OnGround:1b}]')]
+    # A saved fall can land at the current height. A web clears the old fall,
+    # but the current drop still counts. Water zeroes both, even if the box
+    # crosses it without ending inside. SPLASH and HIT_GROUND both have
+    # frequency 2, so the selected event is an independent control.
+    item = 'Item:{id:"minecraft:stone",count:1},PickupDelay:32767'
+    cases = [('end_crystal', 'OnGround:1b', 200, 200, 'air', 2),
+             ('end_crystal', 'OnGround:1b', 200, 200, 'cobweb', 0),
+             ('end_crystal', 'OnGround:1b', 200, 200, 'water', 0),
+             ('end_crystal', 'OnGround:0b', 200, 200, 'water', 0),
+             ('item', item, 200, 200, 'air', 2),
+             ('item', item, 200, 200, 'cobweb', 0),
+             ('item', item + ',OnGround:1b', 200, 200, 'air', 2),
+             ('item', item, 202.125, 200, 'cobweb', 2),
+             ('item', item, 202.125, 200, 'water', 2),
+             ('item', item, 202.125, 201, 'water', 0),
+             ('item', item.replace('stone', 'white_wool'), 202.125, 200, 'air', 0),
+             ('item', item.replace('stone', 'white_carpet'), 202.125, 200, 'water', 0),
+             ('falling_block', 'BlockState:{Name:"minecraft:sand"},Time:1', 200, 200, 'air', 2),
+             ('tnt', 'fuse:120', 200, 200, 'air', 2),
+             ('tnt', 'fuse:120', 202.125, 200, 'water[level=6]', 0),
+             ('tnt', 'fuse:120', 202.125, 201, 'water', 0)]
+    for kind, fields, y, block_y, block, frequency in cases:
+        ops += setup('/fill 0 200 0 31 206 31 air', '/kill @e[tag=landing_actor]', '/tick step 25')
+        ops += [{'op': 'tick', 'n': 25}]
+        ops += setup('/setblock 9 200 10 sculk_sensor strict', '/tick step 2')
+        ops += [{'op': 'tick', 'n': 2}]
+        ops.append(cmd('/execute if block 9 200 10 sculk_sensor[sculk_sensor_phase=inactive,power=0]', expect_result=1))
+        ops += setup(f'/setblock 6 {block_y} 10 {block} strict')
+        motion = ',Motion:[0d,-2.5d,0d]' if y > 200 else ''
+        ops.append(cmd(f'/summon {kind} 6.5 {y} 10.5 {{UUID:[I;111,222,333,444],Tags:["landing_actor"],'
+                       f'fall_distance:4d,{fields}{motion}}}',
+                       expect_result=1))
+        ops += setup('/tick step 1')
+        ops += [{'op': 'tick', 'n': 1}]
+        if kind == 'falling_block':
+            ops.append(cmd('/execute if block 6 200 10 sand', expect_result=1))
+        else:
+            ops.append(cmd('/data get entity @e[tag=landing_actor,limit=1] fall_distance', expect_result=0))
+        ops.append(cmd('/data get block 9 200 10 listener.selector.event.game_event'))
+        if frequency:
+            ops.append(cmd('/data get block 9 200 10 listener.selector.event.source'))
+        ops += setup('/tick step 4')
+        ops += [{'op': 'tick', 'n': 4}, cmd('/data get block 9 200 10 last_vibration_frequency',
+                                            expect_result=frequency)]
     ops += setup('/fill 0 200 0 31 206 31 air', '/tp @s 6.5 200 7.5')
     return ops + setup('/setblock 9 200 10 air strict', '/kill @e[tag=landing_actor]',
                        '/scoreboard objectives remove landing_probe',
@@ -7958,8 +8002,8 @@ def piston_tnt_effects():
 
 
 def primed_tnt_fall():
-    """#12021: primed TNT is an `Entity`: `checkFallDamage` adds each step down,
-    narrowed to a float, to its double `fall_distance`, which it saves and
+    """#12021: primed TNT adds each recorded drop in double after block effects
+    to its `fall_distance`, which it saves and
     `/data` reads and writes. `PowderSnowBlock` holds it on a top 0.9 high
     once that is over 2.5 (`getCollisionShape`), and otherwise makes it stuck
     (`entityInside` -> `makeStuckInBlock`, 0.9F/1.5/0.9F), so it sinks; a
@@ -8065,8 +8109,8 @@ def armor_stand_air_refills():
 
 def end_crystal_saved_fall():
     """#14671: `Entity.load` reads `OnGround` (`getBooleanOr`) and `fall_distance`, and `saveWithoutId` writes them
-    back; `EndCrystal.tick` never moves the crystal nor runs `baseTick`, so both keep what was loaded, through a save
-    and a reload of the chunk too. Its `applyEffectsFromBlocks` still runs: a cobweb in its box makes it stuck
+    back. `EndCrystal.tick` never moves the crystal or runs `baseTick`. Its `applyEffectsFromBlocks` still clears
+    a grounded crystal's fall before a save and reload, and a cobweb in its box makes it stuck
     (`makeStuckInBlock`), which resets the fall distance; so does powder snow, whose inside shape is 0.9 tall for a
     fall over 2.5. A crystal summoned where a loaded one was killed starts from nothing, and `/tp` grounds one."""
     # Entities tick once the forced chunk's 2-column neighbourhood is loaded (ChunkMap.prepareEntityTickingChunk).
@@ -8111,10 +8155,9 @@ def end_crystal_saved_fall():
 
 
 def item_fall_distance():
-    """#13203: a dropped item is an `Entity`: `checkFallDamage` adds each step down,
-    narrowed to a float, to its double `fall_distance` outside water, the ground and water
-    reset it, and `Entity.save` / `load` keep it. A fast fall past a vine on a wall resets it
-    (`Entity.move`'s FALLDAMAGE_RESETTING cast) and a cobweb makes it stuck, which resets it."""
+    """#13203: a dropped item adds the drop between recorded positions to its double
+    `fall_distance`. Ground and water reset it, and `Entity.save` / `load` keep it.
+    A vine or a cobweb clears the previous fall before this move's drop is added."""
     sel = '@e[type=minecraft:item,tag=item_fall,limit=1]'
     ops = [cmd('/forceload add 32 32', False), {'op': 'wait_chunks', 'chunks': [[2, 2]]}]
 
@@ -8389,8 +8432,8 @@ def loaded_dead_mob():
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air',
                        f'/forceload remove {x0} {z0}')
 def falling_block_fall_float():
-    """#13701: `Entity.checkFallDamage` adds each step down narrowed to a float (`fallDistance -= (float)ya`);
-    a falling block never runs `baseTick`, so it is never in water and every step counts."""
+    """#13701: since 26.4 each falling block adds the double difference between recorded
+    heights, including the rounding from adding a small movement high above the ground."""
     x0, y0, z0 = 4096 - 64, 260, 3648
     ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': [[x0 >> 4, z0 >> 4]]},
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', False)]

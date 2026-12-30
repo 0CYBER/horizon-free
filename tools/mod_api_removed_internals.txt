@@ -831,6 +831,9 @@ horizon_client_lib::lan::far::Key  kind=type  #25993
 horizon_client_lib::lan::far::ReadBody  kind=type  #25993
 horizon_client_lib::lan::far::Reader  kind=type  #25993
 
+# ItemEntity's landing now posts HIT_GROUND directly after fallOn.
+horizon_client::game::sculk::Game<'_>::item_landing_event  kind=method  #31747
+horizon_client::game::sculk::SculkState::falling_items  kind=field  #31747
 # An item's crash details are kept by reference and formatted only when a report is written.
 horizon_client::game::item_draw::ITEM_CRASH_KEYS  kind=const  #27090
 horizon_client::game::item_draw::ItemCrashGuard  kind=struct  #27090

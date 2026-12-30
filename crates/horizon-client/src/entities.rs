@@ -551,10 +551,11 @@ pub struct ItemStep {
     movement: Option<Vec3>,
     pub vertical_contact: Option<BlockPos>,
     /// `Entity.move` with physics: where it started, what it moved, and
-    /// whether the move was applied. `None` while idle or without physics,
-    /// where `checkFallDamage` does not run.
+    /// whether the move was applied. `None` while idle or without physics.
     pub fall_move: Option<(Vec3, Vec3, bool)>,
     prior_fall: f64,
+    /// The movement touched water before the final immersion sample.
+    touched_water: bool,
 }
 impl ItemStep {
     /// The landing position and accumulated fall distance, before block contact.
@@ -5042,6 +5043,7 @@ mod slime_bounce_tests {
                 landed: None,
                 prior_fall: item.fall_distance,
                 fall_move: None,
+                touched_water: false,
             },
             None,
             crate::test_resources::server_loop_context(),

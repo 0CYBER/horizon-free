@@ -170,16 +170,34 @@ impl PrimedTnt {
             false,
         )
     }
-    /// `Entity.updateFallDistanceAndCheckFallDamage` after a move that
-    /// stepped `moved_y`: a step down adds to the fall in double, the whole
-    /// fall then scales by the fluids multiplier (water zeroes it); landing
-    /// forgets it. Returns the fall it landed with, when the caller runs the
-    /// block's fallOn and posts HIT_GROUND.
-    pub fn check_fall_damage(&mut self, moved_y: f64) -> Option<f64> {
+    /// `Entity.updateFallDistanceAndCheckFallDamage` after inside effects.
+    /// Water visited along the move also zeroes the current drop.
+    pub fn check_fall_damage(
+        &mut self,
+        world: &horizon_client::world::World,
+        facts: &horizon_client::blocks::BlockFacts,
+        from: Vec3,
+        original: Option<Vec3>,
+    ) -> Option<f64> {
+        let moved_y = self.position.y - from.y;
         if moved_y < 0.0 {
             self.fall_distance -= moved_y;
         }
-        if self.in_water {
+        let movement = horizon_world::entity_move::MovementRecord {
+            from,
+            to: self.position,
+            original,
+        };
+        let dims = horizon_client::pose::Dimensions::from_array(self.dims());
+        if self.in_water
+            || self.fall_distance != 0.0
+                && horizon_client::block_contact::FallBreak::touches_water(
+                    world,
+                    facts,
+                    movement,
+                    |at| dims.bounds(at),
+                )
+        {
             self.fall_distance *= 0.0;
         }
         let landed = (self.on_ground && self.fall_distance > 0.0).then_some(self.fall_distance);
@@ -378,11 +396,6 @@ impl PrimedTnt {
                 &mut self.support,
             );
         }
-        let landed = if gate.skipped() {
-            None
-        } else {
-            self.check_fall_damage(moved.y)
-        };
         if moved.x != wanted.x {
             self.velocity.x = 0.0;
         }
@@ -421,15 +434,16 @@ impl PrimedTnt {
             );
             self.velocity = horizon_world::entity_move::scale_by_block_speed(self.velocity, factor);
         }
-        let tops = self.apply_effects_from_blocks(
-            world,
-            assets,
-            facts,
-            collision,
-            from,
-            recorded.then_some(wanted),
-            blocks,
-        );
+        let original = recorded.then_some(wanted);
+        let tops =
+            self.apply_effects_from_blocks(world, assets, facts, collision, from, original, blocks);
+        // Entity.applyEffectsFromBlocks lets inside blocks clear the old fall,
+        // then adds the difference between the recorded positions in double.
+        let landed = if gate.skipped() {
+            None
+        } else {
+            self.check_fall_damage(world, facts, from, original)
+        };
         // Entity.scale(getAirDrag()): 0.98F, widened before it scales motion.
         self.velocity = horizon_client::entity_rules::scale_air_drag(self.velocity);
         if self.on_ground {

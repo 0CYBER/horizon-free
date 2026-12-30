@@ -367,6 +367,18 @@ impl Game<'_> {
             self.item_damage_event(at, None);
         }
     }
+    /// `Entity.doWaterSplashEffect` posts SPLASH once per entry. Only the
+    /// sound is played on the server, alongside the game event.
+    fn dropped_item_splash(
+        &mut self,
+        item: &ItemEntity,
+        splash: horizon_client::entities::ItemSplash,
+    ) {
+        self.apply_item_splash(splash);
+        if let horizon_client::entities::ItemSplash::Sound { at, .. } = splash {
+            self.post_non_living_move_event(item.id, Some(item), "minecraft:splash", at, None);
+        }
+    }
     /// Whether `id` was allocated by this game during the current entity pass, so it
     /// must wait until the next tick (`EntityTickList`).
     ///
@@ -610,13 +622,15 @@ impl Game<'_> {
             let before_landing = landed.map_or(entered.len(), |l| l.3);
             let mut entered = entered.into_iter();
             for splash in entered.by_ref().take(before_landing) {
-                self.apply_item_splash(splash);
+                self.dropped_item_splash(item, splash);
             }
             if let Some((fall, at, bounds, _)) = landed {
-                self.non_living_fall_on(item.id, at, bounds, item.support.supporting_block, fall);
+                let support = item.support.supporting_block;
+                self.non_living_fall_on(item.id, at, bounds, support, fall);
+                self.post_non_living_landing(item.id, at, support, Some(item));
             }
             for splash in entered {
-                self.apply_item_splash(splash);
+                self.dropped_item_splash(item, splash);
             }
             if discarded && item.health <= 0 {
                 // Step damage destroyed the moving item before its inside walk.
@@ -675,7 +689,6 @@ impl Game<'_> {
                 continue;
             }
             if merging && !no_physics {
-                self.item_landing_event(item);
                 self.entity_powder_snow_particles(
                     item.previous,
                     item.position,

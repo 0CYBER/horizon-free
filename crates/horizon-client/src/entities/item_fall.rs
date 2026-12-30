@@ -3,6 +3,17 @@ use super::{ItemEntity, ItemStep};
 use crate::items::ItemStack;
 use horizon_core::geometry::Vec3;
 
+impl ItemStep {
+    /// `applyEffectsFromBlocks` sums the recorded `to.y - from.y` in double.
+    /// Rounding happens at the item's height. An unapplied move adds nothing.
+    pub(super) fn fall_dy(&self) -> f64 {
+        match self.fall_move {
+            Some((from, moved, true)) => (from.y + moved.y) - from.y,
+            _ => 0.0,
+        }
+    }
+}
+
 impl ItemEntity {
     /// A fresh `ItemEntity` at `position` moving at `velocity`: full health,
     /// no age, delay or owner, not yet ticked.
@@ -41,7 +52,7 @@ impl ItemEntity {
             size_answer: None,
         }
     }
-    /// The fall bookkeeping after the item's move: `reset_clip` is the cast
+    /// `Entity.updateFallDistanceAndCheckFallDamage` after the item's move: `reset_clip` is the cast
     /// of a move of a block or more over fall-resetting blocks and water
     /// (the fall it leaves), then the drop adds to the fall in double and
     /// the whole fall scales by the fluids multiplier (water zeroes it),
@@ -52,31 +63,27 @@ impl ItemEntity {
         step: &mut ItemStep,
         reset_clip: impl FnOnce(f64, Vec3, Vec3) -> f64,
     ) -> Option<f64> {
-        let (from, moved, applied) = step.fall_move?;
+        let Some((from, moved, applied)) = step.fall_move else {
+            // An idle item can have landed with a saved fall and no move.
+            return step.landed.map(|(_, distance)| distance);
+        };
         self.fall_distance = if applied {
             reset_clip(step.prior_fall, from, moved)
         } else {
             step.prior_fall
         };
-        // `applyEffectsFromBlocks` sums `to.y - from.y` of the move's
-        // `Entity.Movement`: the positions' difference, which rounds at their
-        // height, not the movement itself. A move not applied records none.
-        let fall_dy = if applied {
-            (from.y + moved.y) - from.y
-        } else {
-            0.0
-        };
+        let fall_dy = step.fall_dy();
         if fall_dy < 0.0 {
             self.fall_distance -= fall_dy;
         }
-        if self.was_touching_water {
+        if self.was_touching_water || step.touched_water {
             self.fall_distance *= 0.0;
         }
         let landed = (self.on_ground && self.fall_distance > 0.0).then_some(self.fall_distance);
         if self.on_ground {
-            if let Some((_, distance)) = &mut step.landed {
-                *distance = self.fall_distance;
-            }
+            step.landed = step
+                .landed
+                .and_then(|(at, _)| landed.map(|fall| (at, fall)));
             self.fall_distance = 0.0;
         }
         landed
@@ -111,6 +118,7 @@ mod tests {
             vertical_contact: None,
             fall_move: Some((Vec3::new(0.5, 3.0, 0.5), Vec3::new(0.0, -2.0, 0.0), true)),
             prior_fall: 10.0,
+            touched_water: false,
         };
         item.check_fall(&mut step, |fall, _, _| {
             assert_eq!(fall, 10.0);
@@ -142,6 +150,7 @@ mod tests {
                 vertical_contact: None,
                 fall_move: Some((Vec3::new(0.5, y, 0.5), moved, true)),
                 prior_fall: item.fall_distance,
+                touched_water: false,
             };
             item.check_fall(&mut step, |fall, _, _| fall);
             y += velocity;
