@@ -91,9 +91,10 @@ pub trait OldChunk {
     /// `BlendingData.isGround`: not air, leaves, logs or a huge mushroom, and
     /// with a collision shape.
     fn is_ground(&self, x: i32, y: i32, z: i32) -> bool;
-    /// `getNoiseBiome` at the quart column `(qx, qz)` of the chunk (0..4)
-    /// and absolute quart height `qy`.
-    fn noise_biome(&self, qx: i32, qy: i32, qz: i32) -> BiomeId;
+    /// `getBiomeColumn`'s biome for the block column `(x, z)` of the chunk
+    /// (0..16) at absolute quart height `qy`: the noise biome of a chunk that
+    /// still has them, else the block biome at `(x + 2, z + 2)`.
+    fn column_biome(&self, x: i32, qy: i32, z: i32) -> BiomeId;
 }
 
 /// `BlendingData`: an old chunk's border heights, densities and biomes.
@@ -299,7 +300,7 @@ impl BlendingData {
     fn biome_column(&self, chunk: &dyn OldChunk, x: i32, z: i32) -> Vec<BiomeId> {
         let min_quart = self.min_y() >> 2;
         (0..self.quart_count_per_column())
-            .map(|i| chunk.noise_biome(x >> 2, i as i32 + min_quart, z >> 2))
+            .map(|i| chunk.column_biome(x, i as i32 + min_quart, z))
             .collect()
     }
 
@@ -421,8 +422,10 @@ pub trait OldWorld: Send + Sync {
     /// The blending data of the old chunk at `x, z`, its border columns
     /// calculated, or None for a chunk that is not old.
     fn blending(&self, x: i32, z: i32) -> Option<Arc<BlendingData>>;
-    /// The biomes an old chunk keeps (what the chunk stores, not what the
-    /// generator would make there), which its neighbours' surfaces read.
+    /// The noise biomes an old chunk, or a part-generated one beside it,
+    /// keeps (what the chunk stores, not what the generator would make there):
+    /// its own, which are never sampled again, and what its neighbours' biomes
+    /// and surfaces read.
     fn old_biomes(&self, x: i32, z: i32) -> Option<Arc<super::biome_chunk::BiomeChunk<BiomeId>>>;
     /// The noise biomes saved in an old chunk whose upgrade has yet to sample those below y 0,
     /// by section; `None` for one the generator doesn't know. A chunk with no upgrade to do

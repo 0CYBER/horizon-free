@@ -217,9 +217,9 @@ impl OldChunk for OldView<'_> {
                 | "minecraft:lava"
         )
     }
-    fn noise_biome(&self, qx: i32, qy: i32, qz: i32) -> BiomeId {
+    fn column_biome(&self, x: i32, qy: i32, z: i32) -> BiomeId {
         self.0
-            .biome_id_at(self.1.x * 16 + qx * 4, qy * 4, self.1.z * 16 + qz * 4)
+            .biome_id_at(self.1.x * 16 + (x & !3), qy * 4, self.1.z * 16 + (z & !3))
     }
 }
 impl OldWorld for OldChunks {
