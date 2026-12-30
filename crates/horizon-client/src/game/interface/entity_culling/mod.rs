@@ -46,6 +46,19 @@ impl Game<'_> {
         culling_with_views(self.settings.horizon.entity_culling, views)
     }
 
+    /// Whether the mesh culler can use posed bounds this frame. Without an async
+    /// worker the mesh checks still fall back to the synchronous culler.
+    pub(super) fn needs_skinned_bounds(&self) -> bool {
+        match self.entity_culling_mode() {
+            EntityCullingMode::Off => false,
+            EntityCullingMode::Synchronous => true,
+            EntityCullingMode::Asynchronous => self
+                .occlusion
+                .asynchronous()
+                .is_none_or(|culler| culler.camera_is_stationary()),
+        }
+    }
+
     pub(super) fn prepare_entity_culling(&mut self, camera: glam::DVec3) {
         // The ray scene's entity layer reads the stream's vertices: GPU-posed models have none.
         let reach = self.renderer.as_ref().filter(|_| !self.skinning());

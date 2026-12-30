@@ -170,6 +170,7 @@ pub struct Skin<'a> {
     pub frame: &'a mut SkinFrame,
     /// Camera-relative bounds of what this mob drew here (for culling).
     pub bounds: Option<(glam::Vec3, glam::Vec3)>,
+    collect_bounds: bool,
     /// The last walk, for a draw that repeats it.
     last: Option<Walked>,
 }
@@ -245,6 +246,17 @@ impl Retained {
         frame: &mut SkinFrame,
         base: glam::Mat4,
     ) -> Option<(glam::Vec3, glam::Vec3)> {
+        self.push_with_bounds(frame, base, true)
+    }
+
+    /// Pushes the kept pose, collecting its bounds only if mesh culling uses them.
+    pub fn push_with_bounds(
+        &self,
+        frame: &mut SkinFrame,
+        base: glam::Mat4,
+        collect_bounds: bool,
+    ) -> Option<(glam::Vec3, glam::Vec3)> {
+        let bounds = self.bounds.filter(|_| collect_bounds);
         let part = frame.parts.len() as u32;
         let dst = frame.vertices;
         frame.jobs.extend(self.jobs.iter().map(|job| SkinJob {
@@ -259,7 +271,7 @@ impl Retained {
             frame
                 .parts
                 .extend(self.parts.iter().map(|p| p.translated(by)));
-            return self.bounds.map(|(lo, hi)| (lo + by, hi + by));
+            return bounds.map(|(lo, hi)| (lo + by, hi + by));
         }
         let moved = base * self.base.inverse();
         // Normals only turn: a change of size (a slime's squish) keeps them unit.
@@ -279,7 +291,7 @@ impl Retained {
                 turn * glam::Mat3::from_cols_array(&p.normal),
             )
         }));
-        self.bounds.map(|(lo, hi)| {
+        bounds.map(|(lo, hi)| {
             let center = moved.transform_point3((lo + hi) * 0.5);
             let half = (hi - lo) * 0.5;
             let extent = turned.x_axis.abs() * half.x
@@ -320,12 +332,23 @@ impl<'a> Skin<'a> {
             missed: false,
             frame,
             bounds: None,
+            collect_bounds: true,
             last: None,
         }
     }
 
+    /// Controls whether these draws accumulate a camera-relative culling box.
+    pub fn with_bounds(mut self, collect_bounds: bool) -> Self {
+        self.collect_bounds = collect_bounds;
+        self
+    }
+
     /// Grows the bounds of what this entity drew here by `lo..hi` posed by `m`.
+    #[inline]
     pub fn grow_bounds(&mut self, m: glam::Mat4, (lo, hi): (glam::Vec3, glam::Vec3)) {
+        if !self.collect_bounds {
+            return;
+        }
         let center = m.transform_point3((lo + hi) * 0.5);
         let half = (hi - lo) * 0.5;
         let r = glam::Mat3::from_mat4(m);
@@ -349,7 +372,10 @@ impl<'a> Skin<'a> {
     pub fn record(&mut self, draw: impl FnOnce(&mut Self)) -> Retained {
         let mark = self.frame.mark();
         let bounds = self.bounds.take();
+        // These draws can be replayed in a frame that does need their bounds.
+        let collect_bounds = std::mem::replace(&mut self.collect_bounds, true);
         draw(self);
+        self.collect_bounds = collect_bounds;
         let (jobs, parts, vertices) = mark;
         let retained = Retained {
             parts: self.frame.parts[parts..].to_vec(),
@@ -386,7 +412,9 @@ impl<'a> Skin<'a> {
                 ..*job
             }));
         self.frame.vertices += retained.vertices;
-        if let Some((lo, hi)) = retained.bounds {
+        if self.collect_bounds
+            && let Some((lo, hi)) = retained.bounds
+        {
             let (lo, hi) = (lo + at, hi + at);
             self.bounds = Some(match self.bounds {
                 Some((l, h)) => (l.min(lo), h.max(hi)),
@@ -497,7 +525,7 @@ impl<'a> Skin<'a> {
             parts: &mut self.frame.parts[first_part as usize..],
             jobs: &mut self.frame.jobs,
             vertices: &mut self.frame.vertices,
-            bounds: &mut self.bounds,
+            bounds: self.collect_bounds.then_some(&mut self.bounds),
             first_part,
             paint,
             index: 0,
@@ -591,7 +619,7 @@ struct Walk<'a> {
     parts: &'a mut [SkinPart],
     jobs: &'a mut Vec<SkinJob>,
     vertices: &'a mut u32,
-    bounds: &'a mut Option<(glam::Vec3, glam::Vec3)>,
+    bounds: Option<&'a mut Option<(glam::Vec3, glam::Vec3)>>,
     first_part: u32,
     paint: Paint,
     /// The pre-order index of the part being walked.
@@ -652,13 +680,15 @@ impl Walk<'_> {
         };
         if !skipped && stored.count > 0 {
             self.emit(stored);
-            if let Some((center_local, half)) = self.stored.bounds[index as usize] {
+            if let Some(bounds) = self.bounds.as_deref_mut()
+                && let Some((center_local, half)) = self.stored.bounds[index as usize]
+            {
                 let center = m.transform_point3(center_local);
                 let r = glam::Mat3::from_mat4(m);
                 let extent =
                     r.x_axis.abs() * half.x + r.y_axis.abs() * half.y + r.z_axis.abs() * half.z;
                 let (a, b) = (center - extent, center + extent);
-                *self.bounds = Some(match *self.bounds {
+                *bounds = Some(match *bounds {
                     Some((l, h)) => (l.min(a), h.max(b)),
                     None => (a, b),
                 });
@@ -826,7 +856,7 @@ mod tests {
         // Squashed: the normals keep their length.
         let squashed = stands(3.0, 0.4) * glam::Mat4::from_scale(glam::Vec3::new(1.3, 0.7, 1.3));
         let mut frame = SkinFrame::default();
-        kept.push(&mut frame, squashed);
+        assert!(kept.push_with_bounds(&mut frame, squashed, false).is_none());
         for part in &frame.parts {
             for column in glam::Mat3::from_cols_array(&part.normal).to_cols_array_2d() {
                 assert!((glam::Vec3::from_array(column).length() - 1.0).abs() < 1.0e-5);

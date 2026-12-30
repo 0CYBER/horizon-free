@@ -367,7 +367,8 @@ impl PlayerDraw for DrawPlayer<'_, '_> {
         if self.gpu {
             let mut models = self.game.skin_models.borrow_mut();
             let mut frame = self.game.skin_frame.borrow_mut();
-            let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
+            let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame)
+                .with_bounds(self.game.needs_skinned_bounds());
             skin.bounds = self.bounds;
             let paint = horizon_client::mobs::skin::Paint {
                 uv,

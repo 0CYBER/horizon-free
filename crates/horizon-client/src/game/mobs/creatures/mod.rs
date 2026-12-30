@@ -10421,6 +10421,12 @@ impl Game<'_> {
         entity_start: usize,
         skinned: Skinned,
     ) {
+        if !self.needs_skinned_bounds() {
+            if skinned.is_some() && out.len() > entity_start {
+                self.clamp_entity_spans(out.len());
+            }
+            return;
+        }
         let corners = skinned.and_then(|(_, bounds)| bounds);
         if out.len() == entity_start {
             if let Some((lo, hi)) = corners
@@ -10466,12 +10472,16 @@ impl Game<'_> {
             out.truncate(len - 2);
             // The temporary bounds are not real geometry. Keep the culling end marker
             // at the true CPU end before the next entity appends a span there.
-            for span in self.entity_spans.borrow_mut().iter_mut().rev() {
-                if span.start as usize <= out.len() {
-                    break;
-                }
-                span.start = out.len() as u32;
+            self.clamp_entity_spans(out.len());
+        }
+    }
+
+    fn clamp_entity_spans(&self, end: usize) {
+        for span in self.entity_spans.borrow_mut().iter_mut().rev() {
+            if span.start as usize <= end {
+                break;
             }
+            span.start = end as u32;
         }
     }
 
@@ -10510,6 +10520,7 @@ impl Game<'_> {
             .borrow_mut()
             .begin(self.skin_models.borrow().generation());
         let (skinning, hooks) = (self.skinning(), self.mob_render_listened());
+        let needs_bounds = self.needs_skinned_bounds();
         let separate_skins = skinning
             && self.pack_ids.is_none()
             && self.native_shaders.picked.is_empty()
@@ -10562,7 +10573,7 @@ impl Game<'_> {
         let mut ahead = (skinning && !mob_packs.has_cem() && mod_api::__private::mods().is_empty())
             .then(|| {
                 horizon_client::spans::time("eg_mob_pose", || {
-                    self.pose_mob_bodies(&view, &mob_packs)
+                    self.pose_mob_bodies(&view, &mob_packs, needs_bounds)
                 })
             })
             .flatten();
@@ -10749,7 +10760,8 @@ impl Game<'_> {
                     });
                     if let Some((draws, base)) = distant_mobs.kept(mob.id).zip(base) {
                         frame.has_cutouts |= dynamic_skin.is_some();
-                        skinned = Some((mark, draws.push(&mut frame, base)));
+                        skinned =
+                            Some((mark, draws.push_with_bounds(&mut frame, base, needs_bounds)));
                         return;
                     }
                     let from = out.len();
@@ -10773,7 +10785,9 @@ impl Game<'_> {
                         skinned = Some((mark, body.bounds));
                         return;
                     }
-                    let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
+                    // A kept pose needs its bounds even if this frame does not.
+                    let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame)
+                        .with_bounds(needs_bounds || base.is_some());
                     horizon_client::mobs::render::render_skinned_with_packs(
                         mob,
                         alpha as f32,
@@ -10895,13 +10909,21 @@ impl Game<'_> {
                 let mark = self.skin_frame.borrow().mark();
                 let base = horizon_client::mobs::render::base_transform(mob, alpha as f32, camera);
                 let gpu = skinning;
-                if let Some((lo, hi)) =
-                    self.player_layers_geometry(mob, base, camera, alpha as f32, packed, gpu, out)
+                let bounds =
+                    self.player_layers_geometry(mob, base, camera, alpha as f32, packed, gpu, out);
+                // GPU cosmetics still need their draw mark for outlines without bounds.
+                if bounds.is_some()
+                    || (!needs_bounds && gpu && self.skin_frame.borrow().jobs.len() > mark.0)
                 {
                     skinned = Some(match skinned {
-                        Some((first, Some((l, h)))) => (first, Some((l.min(lo), h.max(hi)))),
-                        Some((first, None)) => (first, Some((lo, hi))),
-                        None => (mark, Some((lo, hi))),
+                        Some((first, before)) => (
+                            first,
+                            match (before, bounds) {
+                                (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+                                (one, other) => one.or(other),
+                            },
+                        ),
+                        None => (mark, bounds),
                     });
                 }
             }

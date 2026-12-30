@@ -875,7 +875,8 @@ impl Game<'_> {
         let mut models = self.skin_models.borrow_mut();
         let mut frame = self.skin_frame.borrow_mut();
         let mark = frame.mark();
-        let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
+        let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame)
+            .with_bounds(self.needs_skinned_bounds());
         let sink = horizon_client::mobs::held::sink((hdr_tier, hdr_light), light, lights);
         if !state.submit_skinned_poses(
             &self.pack.item_renderer,
@@ -926,7 +927,8 @@ impl Game<'_> {
         let mut models = self.skin_models.borrow_mut();
         let mut frame = self.skin_frame.borrow_mut();
         let mark = frame.mark();
-        let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
+        let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame)
+            .with_bounds(self.needs_skinned_bounds());
         let (hdr_tier, hdr_light) = hdr;
         let plan = plan.get_or_insert_with(|| {
             state.skin_plan(&self.pack.item_renderer, &self.gui.atlas.sprites, &mut skin)

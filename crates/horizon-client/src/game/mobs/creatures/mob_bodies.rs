@@ -204,6 +204,7 @@ impl Game<'_> {
         &self,
         view: &View<'_>,
         packs: &RenderPacks<'_>,
+        needs_bounds: bool,
     ) -> Option<Ahead> {
         // Where frames don't share, four threads still share a large crowd while nothing loads.
         let few = horizon_client::parallel::frame_lanes() < 2;
@@ -256,6 +257,7 @@ impl Game<'_> {
                     mob,
                     light,
                     worn,
+                    collect_bounds: needs_bounds || (distant && reuses_pose(mob)),
                     held: !distant
                         && held::only_hands(mob)
                         && horizon_client::mobs::render::layers_shown(mob),

@@ -24,6 +24,8 @@ pub struct Body<'a> {
     pub mob: &'a Mob,
     pub light: u32,
     pub worn: WornArmor<'a>,
+    /// This frame or a later replay uses the posed bounds.
+    pub collect_bounds: bool,
     /// Its hands are drawn after it, if they can be ([`held::only_hands`]).
     pub held: bool,
 }
@@ -103,7 +105,8 @@ pub fn pose(
                 let (jobs, parts, vertices) = chunk.frame.mark();
                 let start = chunk.out.len();
                 let mut hands = HeldTransforms::default();
-                let mut skin = Skin::shared(models, rotations, &mut chunk.frame);
+                let mut skin = Skin::shared(models, rotations, &mut chunk.frame)
+                    .with_bounds(body.collect_bounds);
                 render::render_skinned_with_packs(
                     body.mob,
                     alpha,
@@ -273,6 +276,7 @@ mod tests {
                 mob,
                 light: 0x50a0,
                 worn: Default::default(),
+                collect_bounds: true,
                 held: false,
             })
             .collect();

@@ -480,8 +480,8 @@ impl SkinPlan {
             return self.emit(poses, sink, skin);
         };
         let (light, lights, tier) = sink;
-        let frame = &mut *skin.frame;
         for &pose in poses {
+            let frame = &mut *skin.frame;
             let m = pose * layer.matrix;
             if let Some(copy) = &self.instance
                 && copy.matches(frame, m, lights)
@@ -498,7 +498,7 @@ impl SkinPlan {
                     colors: std::array::from_fn(|i| frame.parts[part].normal[i].to_bits()),
                 });
             }
-            grow_skin_bounds(&mut skin.bounds, m, layer.bounds);
+            skin.grow_bounds(m, layer.bounds);
         }
     }
 
@@ -513,7 +513,7 @@ impl SkinPlan {
             for layer in &self.layers {
                 let m = pose * layer.matrix;
                 emit_skinned_layer(&self.runs[layer.runs.clone()], m, sink, skin.frame);
-                grow_skin_bounds(&mut skin.bounds, m, layer.bounds);
+                skin.grow_bounds(m, layer.bounds);
             }
         }
     }
@@ -549,18 +549,6 @@ fn resolve_run_rects(
         prev = Some((sprite, rect));
         *dst = rect;
     }
-}
-
-fn grow_skin_bounds(bounds: &mut Option<(Vec3, Vec3)>, m: Mat4, (lo, hi): (Vec3, Vec3)) {
-    let center = m.transform_point3((lo + hi) * 0.5);
-    let half = (hi - lo) * 0.5;
-    let r = Mat3::from_mat4(m);
-    let extent = r.x_axis.abs() * half.x + r.y_axis.abs() * half.y + r.z_axis.abs() * half.z;
-    let (a, b) = (center - extent, center + extent);
-    *bounds = Some(match *bounds {
-        Some((l, h)) => (l.min(a), h.max(b)),
-        None => (a, b),
-    });
 }
 
 /// [`diffuse`] of each facing under `m`, in a stored vertex's axis order
