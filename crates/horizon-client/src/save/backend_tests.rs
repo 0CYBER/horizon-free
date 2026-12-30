@@ -552,6 +552,80 @@ fn loaded_columns_share_uniform_sections_without_relighting() {
     assert_eq!(snapshot.get(0, 64, 0), 1);
 }
 
+/// `SerializableChunkData.read`: a record that names another chunk is that slot's chunk, so the
+/// area around it still loads.
+#[test]
+fn a_record_naming_another_chunk_loads_in_its_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut other = Chunk::empty(5, 3);
+    other.set(1, 64, 2, 1);
+    let bytes = nbt::write_named(&encode(&other, registry(), biomes()), Limits::chunks()).unwrap();
+    let record = ChunkRecord::from_bytes(&bytes, Compression::Zlib, 1).unwrap();
+    fs::create_dir_all(dir.path().join("region")).unwrap();
+    let mut region =
+        RegionFile::open_writable(region_path(dir.path(), "region", 0, 0), true).unwrap();
+    region.write(ChunkPos::new(0, 0), &record).unwrap();
+    region.sync().unwrap();
+    drop(region);
+
+    let save = Arc::new(SaveDir::new(
+        dir.path().to_path_buf(),
+        LevelShape::OVERWORLD,
+    ));
+    assert!(save.tables.set(Arc::new(tables())).is_ok());
+    let mut world = crate::world::World::new(BlockStateId(0), 0);
+    let mut streaming = streaming(save);
+    streaming.mesh = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !(-1..=1).all(|z| (-1..=1).all(|x| streaming.is_lit(x, z))) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the area never loaded"
+        );
+        let _ = streaming.update(&mut world);
+        streaming.wait(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(world.block(1, 64, 2), BlockStateId(1));
+}
+
+/// `SerializableChunkData.parse` filters the ticks by the position in the record, before `read`
+/// moves the chunk: a tick inside the slot is dropped, and one in the named chunk isn't in the slot.
+#[test]
+fn a_record_naming_another_chunk_schedules_no_ticks_in_its_slot() {
+    let tick = |id: &str, x: i32, z: i32| {
+        let mut tick = Tag::Compound(Default::default());
+        put(&mut tick, "i", Tag::String(id.into()));
+        for (key, value) in [("x", x), ("y", 64), ("z", z), ("t", 7), ("p", 0)] {
+            put(&mut tick, key, Tag::Int(value));
+        }
+        tick
+    };
+    // One tick in chunk (0, 0), the slot, and one in chunk (5, 3).
+    let ticks = |id: &str| Tag::List(vec![tick(id, 3, 4), tick(id, 81, 50)]);
+    let loaded = |x: i32, z: i32| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut root = encode(&Chunk::empty(x, z), registry(), biomes());
+        put(&mut root.tag, "block_ticks", ticks("minecraft:bell"));
+        put(&mut root.tag, "fluid_ticks", ticks("minecraft:water"));
+        let bytes = nbt::write_named(&root, Limits::chunks()).unwrap();
+        let record = ChunkRecord::from_bytes(&bytes, Compression::Zlib, 1).unwrap();
+        fs::create_dir_all(dir.path().join("region")).unwrap();
+        let mut region =
+            RegionFile::open_writable(region_path(dir.path(), "region", 0, 0), true).unwrap();
+        region.write(ChunkPos::new(0, 0), &record).unwrap();
+        region.sync().unwrap();
+        drop(region);
+        let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+        assert!(save.tables.set(Arc::new(tables())).is_ok());
+        let chunk = save.load(0, 0, registry(), biomes()).unwrap();
+        assert_eq!((chunk.x, chunk.z), (0, 0));
+        let extras = chunk.saved.unwrap();
+        (extras.block_ticks.len(), extras.fluid_ticks.len())
+    };
+    assert_eq!(loaded(0, 0), (1, 1), "the slot's own record keeps its tick");
+    assert_eq!(loaded(5, 3), (0, 0));
+}
+
 /// The chunks a pregeneration is past reach the generator of a saved world.
 #[test]
 fn a_saved_world_forgets_what_its_generator_keeps() {

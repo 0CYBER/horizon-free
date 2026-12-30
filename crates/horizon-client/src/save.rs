@@ -4011,6 +4011,32 @@ fn is_damaged(error: &(dyn std::error::Error + 'static)) -> bool {
             && !e.to_string().ends_with("limit exceeded")
     })
 }
+/// `SerializableChunkData.read`: a chunk saved in another chunk's slot (a copied region file, or a
+/// header left stale by a power cut) belongs to the slot it was read from. Under its own position
+/// the streamer would wait for the slot's chunk for ever.
+///
+/// Its scheduled ticks go: `parse` has kept only those in the chunk it names, and none of them is
+/// in this one.
+fn relocate_chunk(record: &mut NamedTag, x: i32, z: i32) {
+    let (Some(&Tag::Int(saved_x)), Some(&Tag::Int(saved_z))) =
+        (record.tag.get("xPos"), record.tag.get("zPos"))
+    else {
+        return;
+    };
+    if (saved_x, saved_z) == (x, z) {
+        return;
+    }
+    log::error!(
+        "Chunk file at [{x}, {z}] is in the wrong location; relocating. (Expected [{x}, {z}], got [{saved_x}, {saved_z}])"
+    );
+    if let Tag::Compound(fields) = &mut record.tag {
+        fields.insert("xPos".into(), Tag::Int(x));
+        fields.insert("zPos".into(), Tag::Int(z));
+        for ticks in ["block_ticks", "fluid_ticks"] {
+            fields.remove(&ticks.into());
+        }
+    }
+}
 fn read_entity_record(
     root: &Path,
     cache: &RegionCache,
@@ -5331,7 +5357,13 @@ impl SaveDir {
             return Ok(None);
         };
         match self.upgrade_record(Folder::of(folder), &mut record) {
-            Ok(()) => Ok(Some(record)),
+            Ok(()) => {
+                // A native backend refuses such a record instead (`try_load`).
+                if self.backend.is_none() && folder == "region" {
+                    relocate_chunk(&mut record, x, z);
+                }
+                Ok(Some(record))
+            }
             Err(e) => {
                 self.report_read_failure(folder, x, z, &e);
                 Err(Unread { whole: true })
