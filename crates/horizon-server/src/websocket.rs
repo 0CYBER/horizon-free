@@ -118,8 +118,19 @@ impl Link {
             }
             Self::Tls(tls) => {
                 let mut connection = tls.connection.lock().unwrap();
-                connection.writer().write_all(data)?;
-                tls.send(&mut connection)
+                // The connection holds back only so much that isn't sent yet, 64 KiB by default.
+                let mut rest = data;
+                loop {
+                    let taken = connection.writer().write(rest)?;
+                    tls.send(&mut connection)?;
+                    rest = &rest[taken..];
+                    if rest.is_empty() {
+                        return Ok(());
+                    }
+                    if taken == 0 {
+                        return Err(io::ErrorKind::WriteZero.into());
+                    }
+                }
             }
         }
     }
@@ -455,6 +466,51 @@ mod tests {
         f.extend_from_slice(&mask);
         f.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
         f
+    }
+
+    /// Longer than the 64 KiB rustls holds back for a connection by default.
+    #[test]
+    fn a_long_message_goes_whole_over_tls() {
+        use crate::management_tls as tls;
+        let dir = std::env::temp_dir().join(format!("horizon-wss-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let password = tls::generate(&dir, "").unwrap();
+        let server = tls::load(&dir, tls::GENERATED, &password).unwrap();
+        let store = std::fs::read(dir.join(tls::GENERATED)).unwrap();
+        let store = p12_keystore::KeyStore::from_pkcs12(&store, &password).unwrap();
+        let certificate = &store.private_key_chain().unwrap().1.chain()[0];
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificate.as_der().to_vec().into()).unwrap();
+        let client = rustls::ClientConfig::builder_with_provider(Arc::new(tls::ring_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let long = "x".repeat(300_000);
+        let sent = long.clone();
+        let sending = std::thread::spawn(move || {
+            let link = Link::tls(&listener.accept().unwrap().0, server.config).unwrap();
+            let socket = Socket::new(link).unwrap();
+            assert_eq!(socket.read_text().unwrap().as_deref(), Some("list"));
+            socket.send_text(&sent)
+        });
+        let client =
+            rustls::ClientConnection::new(Arc::new(client), "localhost".try_into().unwrap())
+                .unwrap();
+        let mut stream = rustls::StreamOwned::new(client, stream);
+        stream.write_all(&frame(true, TEXT, b"list")).unwrap();
+        let mut head = [0; 10];
+        stream.read_exact(&mut head).unwrap();
+        assert_eq!(head[..2], [0x80 | TEXT, 127]);
+        assert_eq!(head[2..], (long.len() as u64).to_be_bytes());
+        let mut body = vec![0; long.len()];
+        let whole = stream.read_exact(&mut body);
+        sending.join().unwrap().unwrap();
+        whole.unwrap();
+        assert!(body == long.as_bytes());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
