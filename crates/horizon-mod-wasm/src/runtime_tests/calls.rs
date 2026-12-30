@@ -938,6 +938,44 @@ fn an_export_added_after_the_mod_was_built_is_answered_as_absent() {
     })
 }
 
+/// A call whose arguments hold a case added after the mod was built is skipped before it
+/// reaches the mod, without counting as a failed dispatch; another argument that can't be
+/// written, and the guest's own refusal, still count.
+#[test]
+fn a_call_with_a_value_newer_than_the_mod_is_skipped_without_a_failure() {
+    crate::test_stack::on_guest_stack(|| {
+        let refusal = (512u64 << 32) | u64::from(u32::MAX);
+        let bytes = member(&[], &[], &format!("i64.const {refusal}"));
+        let module = load(&[("test", &bytes)]).unwrap().remove(0);
+        let call = |fail: Option<WireError>| {
+            let answer = module.call(
+                CallClass::Hook,
+                Frame::default(),
+                7,
+                None,
+                |w| {
+                    if let Some(error) = fail {
+                        w.fail(error);
+                    }
+                },
+                |r| r.take::<()>(),
+            );
+            assert_eq!(answer, None);
+        };
+        let failures = failure_counter();
+        let before = failures.get();
+        call(Some(WireError::Newer("Draw::Texture")));
+        assert_eq!(failures.get(), before);
+        assert!(crate::runtime::take_refusal().contains("`Draw::Texture` is newer than the mod"));
+        call(Some(WireError::Depth));
+        assert_eq!(failures.get(), before + 1);
+        // The guest itself refuses: its export was never reached by the calls above.
+        call(None);
+        assert_eq!(failures.get(), before + 2);
+        assert!(!module.is_stopped());
+    })
+}
+
 #[test]
 fn a_linked_group_built_against_different_apis_is_refused() {
     crate::test_stack::on_guest_stack(|| {
