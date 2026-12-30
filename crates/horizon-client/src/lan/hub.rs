@@ -1172,28 +1172,6 @@ impl Hub {
 
     /// What a region's hub reads of the server's each tick: the rules and settings the game set on it.
     pub fn copy_region_settings(&mut self, from: &Hub) {
-        self.ticks = self.ticks.max(from.ticks);
-        self.movement_checks = from.movement_checks;
-        self.immediate_respawn = from.immediate_respawn;
-        self.reduced_debug_info = from.reduced_debug_info;
-        self.limited_crafting = from.limited_crafting;
-        self.singleplayer_owner = from.singleplayer_owner;
-        self.flat_world = from.flat_world;
-        self.debug_world = from.debug_world;
-        self.teams = from.teams.clone();
-        // Nicknames, Tab list names and hides come through the shared names (`sync_shared_names`): a copy here
-        // would leave that sync nothing to tell this hub's players.
-        self.ops = from.ops.clone();
-        self.entity_range_percent = from.entity_range_percent;
-        self.spawn_protection = from.spawn_protection;
-        self.admin_feedback_to_ops = from.admin_feedback_to_ops;
-        self.weather = from.weather;
-        self.ticking = from.ticking;
-        self.stepping = from.stepping;
-        self.last_clock = from.last_clock;
-        self.last_rate = from.last_rate;
-        self.mods_loaded = from.mods_loaded;
-        self.encoder.mod_level = from.encoder.mod_level;
         // The far ring (`max_view_distance`) reaches the players of every region: each region's hub sends
         // its own players' chunks, so it needs a ring of its own.
         match (&self.far, &from.far) {
@@ -1202,15 +1180,7 @@ impl Hub {
             (Some(own), Some(ring)) if own.max != ring.max => self.far = Some(ring.sibling()),
             _ => {}
         }
-        // The distances a running server was given (`config set`, the management protocol, a mod): the
-        // region's players are told, as `PlayerList.setViewDistance` tells every player.
-        if self.config.view_distance != from.config.view_distance {
-            self.set_view_distance(from.config.view_distance);
-        }
-        if self.config.simulation_distance != from.config.simulation_distance {
-            self.set_simulation_distance(from.config.simulation_distance);
-        }
-        self.tell_missed_distances();
+        from.region_update()(self);
         // A proxy's hand-overs: the server's settings and stop, and the same table of expected players, so a
         // region exports and releases the players it holds (`player-export`, `player-release`).
         match (&mut self.transfers, &from.transfers) {
@@ -1228,29 +1198,100 @@ impl Hub {
                 });
             }
         }
-        // The chat filter is the server's: words and hits are shared, not copied.
-        if self.chat_filter.is_some() != from.chat_filter.is_some()
-            || self
-                .chat_filter
-                .as_ref()
-                .zip(from.chat_filter.as_ref())
-                .is_some_and(|(a, b)| !std::sync::Arc::ptr_eq(a, b))
-        {
-            self.chat_filter = from.chat_filter.clone();
+        self.copy_region_anticheat(from.anticheat.as_deref());
+    }
+
+    /// The same update for a region still in its tick. A live far ring or proxy transfer
+    /// stays on the direct path, where the server can see what the region already holds.
+    pub fn queued_region_settings(&self) -> Option<impl FnOnce(&mut Self) + Send + use<>> {
+        if self.far.is_some() || self.transfers.is_some() {
+            return None;
         }
-        // The item ledger is the server's, shared: a region books its clicks and turns in it and
-        // mints from its counter, exactly as the server hub does (main's antidupe host).
-        self.provenance.clone_from(&from.provenance);
-        self.was_disguised.clone_from(&from.was_disguised);
-        // Terrain view definitions and per-player assignments live in `lan.shared.terrain`, which
-        // every region shell already shares via `Lan::detached`; each hub keeps its own
-        // `terrain_resident` encoder cache.
+        let update = self.region_update();
+        let anticheat = self.anticheat.as_ref().map(|a| Box::new(a.for_region()));
+        Some(move |region: &mut Self| {
+            region.far = None;
+            region.transfers = None;
+            update(region);
+            region.copy_region_anticheat(anticheat.as_deref());
+        })
+    }
+
+    /// Capture only the settings to apply, so they can travel in the region's inbox without
+    /// lending its game to the server thread or building another hub.
+    fn region_update(&self) -> impl FnOnce(&mut Self) + Send + use<> {
+        let Self {
+            ticks,
+            movement_checks,
+            immediate_respawn,
+            reduced_debug_info,
+            limited_crafting,
+            singleplayer_owner,
+            flat_world,
+            debug_world,
+            entity_range_percent,
+            spawn_protection,
+            admin_feedback_to_ops,
+            weather,
+            ticking,
+            stepping,
+            last_clock,
+            last_rate,
+            mods_loaded,
+            ..
+        } = *self;
+        let teams = self.teams.clone();
+        let ops = self.ops.clone();
+        let mod_level = self.encoder.mod_level;
+        let view = self.config.view_distance;
+        let simulation = self.config.simulation_distance;
+        let chat_filter = self.chat_filter.clone();
+        let provenance = self.provenance.clone();
+        let was_disguised = Arc::clone(&self.was_disguised);
+        move |region| {
+            region.ticks = region.ticks.max(ticks);
+            region.movement_checks = movement_checks;
+            region.immediate_respawn = immediate_respawn;
+            region.reduced_debug_info = reduced_debug_info;
+            region.limited_crafting = limited_crafting;
+            region.singleplayer_owner = singleplayer_owner;
+            region.flat_world = flat_world;
+            region.debug_world = debug_world;
+            region.teams = teams;
+            // Nicknames, Tab list names and hides come through the shared names (`sync_shared_names`):
+            // a copy here would leave that sync nothing to tell this hub's players.
+            region.ops = ops;
+            region.entity_range_percent = entity_range_percent;
+            region.spawn_protection = spawn_protection;
+            region.admin_feedback_to_ops = admin_feedback_to_ops;
+            region.weather = weather;
+            region.ticking = ticking;
+            region.stepping = stepping;
+            region.last_clock = last_clock;
+            region.last_rate = last_rate;
+            region.mods_loaded = mods_loaded;
+            region.encoder.mod_level = mod_level;
+            // A running server can change distances through the console, management protocol or a mod.
+            if region.config.view_distance != view {
+                region.set_view_distance(view);
+            }
+            if region.config.simulation_distance != simulation {
+                region.set_simulation_distance(simulation);
+            }
+            region.tell_missed_distances();
+            // Share the server's chat filter and item ledger. Terrain view assignments live in
+            // `lan.shared.terrain`, and each hub keeps its own terrain encoder cache.
+            region.chat_filter = chat_filter;
+            region.provenance = provenance;
+            region.was_disguised = was_disguised;
+        }
+    }
+
+    fn copy_region_anticheat(&mut self, server: Option<&super::anticheat::Anticheat>) {
         // The region's players are checked on its thread, with the server's settings, flag log and kicks.
-        if self.anticheat.is_some() != from.anticheat.is_some() {
-            self.anticheat = from.anticheat.as_ref().map(|a| Box::new(a.for_region()));
-        } else if let (Some(own), Some(server)) =
-            (self.anticheat.as_deref_mut(), from.anticheat.as_deref())
-        {
+        if self.anticheat.is_some() != server.is_some() {
+            self.anticheat = server.map(|a| Box::new(a.for_region()));
+        } else if let (Some(own), Some(server)) = (self.anticheat.as_deref_mut(), server) {
             #[cfg(any(test, feature = "test-anticheat-clock"))]
             {
                 own.test_now_ms = server.test_now_ms;

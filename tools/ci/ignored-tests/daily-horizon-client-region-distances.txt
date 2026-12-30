@@ -1,2 +1,3 @@
 # A running server's new view and simulation distance reach the players its regions hold.
+horizon-client game::region_teleport_tests::a_busy_region_gets_changed_distances_without_waiting_for_another_server_tick lib daily resources
 horizon-client game::region_teleport_tests::players_in_regions_follow_the_distances_a_running_server_is_given lib daily resources

@@ -973,7 +973,7 @@ pub(super) struct Slot {
     /// Where its game lives while it is the region's own (region_cell.rs).
     pub(super) cell: Arc<RegionCell>,
     /// Server ticks in a row the region was in its tick when the server's thread looked: past
-    /// [`MISSED_LOOKS`] it is asked to park after its tick, so the server's settings reach it.
+    /// [`MISSED_LOOKS`] the server sends a settings update or asks it to park for work needing its game.
     pub(super) missed: u32,
     /// Where its players stood, as it last reported: the areas the server keeps loaded for them.
     pub(super) places: Vec<(i32, i32)>,
@@ -1034,7 +1034,7 @@ pub(super) struct AwayPlayer {
     pub sender: horizon_client::lan::PlayerSender,
 }
 
-/// Server ticks a region may be found in its tick before it is asked to park for the server's thread.
+/// Server ticks a region may be found in its tick before it must be given a settings update.
 const MISSED_LOOKS: u32 = 10;
 
 impl Slot {
@@ -2459,8 +2459,11 @@ impl Game<'_> {
             if !held {
                 slot.missed += 1;
                 if slot.missed >= MISSED_LOOKS {
-                    // Always found in its tick: it parks after the one it is in, for the next turn.
-                    slot.cell.want();
+                    if !first && self.post_region_settings(slot, &pool) {
+                        slot.missed = 0;
+                    } else {
+                        slot.cell.want();
+                    }
                 }
                 continue;
             }
@@ -2522,6 +2525,45 @@ impl Game<'_> {
         }
         self.record_region_health(&set);
         Some(set)
+    }
+
+    /// A busy worker can finish just after the server asks it to park, losing almost a whole tick
+    /// waiting for the next turn. Send the routine work through its inbox instead. Things that move
+    /// between games or need the server to read the region's ground still have to park.
+    fn post_region_settings(&self, slot: &mut Slot, pool: &Arc<AtomicU32>) -> bool {
+        if slot.fresh
+            || slot.keep
+            || slot.wants.is_some()
+            || slot.cell.hangs()
+            || !self.streaming.forced.is_empty()
+            || !self.tickets.portal_tickets().is_empty()
+            || !self.pending_spawns.is_empty()
+        {
+            return false;
+        }
+        let Some(settings) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.queued_region_settings())
+        else {
+            return false;
+        };
+        let pool = Arc::clone(pool);
+        let view = self.settings.render_distance;
+        let simulation = self.settings.simulation_distance;
+        slot.post(move |w| {
+            w.refill_entity_ids(&pool);
+            // The server has no forced chunks or joins. Drop any left from its last update.
+            w.streaming.forced.clear();
+            w.streaming.compact_forced.clear();
+            w.regions.join_load.clear();
+            w.settings.render_distance = view;
+            w.settings.simulation_distance = simulation;
+            if let Some(shell) = w.lan.as_mut() {
+                settings(&mut shell.hub);
+            }
+        });
+        true
     }
 
     /// What the waiting joins need of region `uid`, asked while its game `w` is between two ticks: it goes on

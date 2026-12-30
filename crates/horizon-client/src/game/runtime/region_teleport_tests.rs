@@ -912,6 +912,49 @@ fn players_in_regions_follow_the_distances_a_running_server_is_given() {
     });
 }
 
+/// The worker is busy throughout a server settings change. Once that tick ends it must be able
+/// to use the new distances on its next turn without another server tick to let it go.
+#[test]
+#[ignore = "daily"]
+fn a_busy_region_gets_changed_distances_without_waiting_for_another_server_tick() {
+    use std::sync::mpsc::channel;
+
+    on_server_stack(|| {
+        let mut resources = None;
+        let (mut game, _bots, _) =
+            regions_apart(&mut resources, "busy-region-distances", &["Alpha", "Bravo"]);
+        let bravo = cell_of(&mut game, "Bravo");
+        game.tick_server(false).unwrap();
+        let (started, busy) = channel();
+        let (release, resume) = channel();
+        let timeout = Duration::from_secs(5);
+        bravo.post(move |_| {
+            started.send(()).unwrap();
+            let _ = resume.recv_timeout(timeout);
+        });
+        busy.recv_timeout(timeout).expect("Bravo began its tick");
+        assert!(game.server_set_view_distance(6) && game.server_set_simulation_distance(5));
+        for _ in 0..16 {
+            game.tick_server(false).unwrap();
+        }
+
+        let (send, distances) = channel();
+        bravo.post(move |w| {
+            let _ = send.send((
+                w.server_view_distance(),
+                w.server_simulation_distance(),
+                w.settings.render_distance,
+                w.settings.simulation_distance,
+            ));
+        });
+        release.send(()).unwrap();
+        assert_eq!(
+            distances.recv_timeout(timeout).expect("Bravo ticked again"),
+            (Some(6), Some(5), 6, 5)
+        );
+    });
+}
+
 /// Whether the region that holds the player `name` ticks the blocks of the chunk `east` chunks east of them.
 fn region_ticks(game: &mut Game<'_>, name: &str, east: i32) -> bool {
     game.regions
