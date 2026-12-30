@@ -2,6 +2,10 @@
 use super::*;
 
 const MAX_ASYNC_CHUNK_WRITES: usize = 512;
+/// Soft ceiling on total queued chunk submissions (checked before admitting the
+/// next batch, matching `MAX_ASYNC_CHUNK_WRITES`) so hot chunks never stall the
+/// tick thread on autosave bursts while slow disks still apply backpressure.
+const MAX_QUEUED_CHUNK_WRITES: usize = MAX_ASYNC_CHUNK_WRITES * 4;
 
 impl SaveDir {
     pub(super) fn encoding_for_save_later(
@@ -12,7 +16,7 @@ impl SaveDir {
     ) -> Result<Arc<Encoding>> {
         biomes.ensure_saveable()?;
         if !chunks.is_empty() && self.active_chunk_writes() >= MAX_ASYNC_CHUNK_WRITES {
-            self.wait_for_chunk_writes_below(MAX_ASYNC_CHUNK_WRITES)?;
+            self.wait_for_chunk_writes_below(MAX_ASYNC_CHUNK_WRITES, MAX_QUEUED_CHUNK_WRITES)?;
         }
         Ok(Arc::new(Encoding {
             registry,

@@ -918,14 +918,36 @@ impl SaveDir {
         }
         section_nbt::report_final(&self.section_palettes);
     }
-    /// Wait until queued chunk writes drop below `limit` (or all writes finish).
-    pub(super) fn wait_for_chunk_writes_below(&self, limit: usize) -> Result<()> {
+    /// Wait until queued chunk writes drop below `unique_limit` (or until unique
+    /// pending region keys are below `unique_limit` while total queued submissions
+    /// remain below `total_limit`), or until all writes finish.
+    pub(super) fn wait_for_chunk_writes_below(
+        &self,
+        unique_limit: usize,
+        total_limit: usize,
+    ) -> Result<()> {
         let mut count = self
             .outstanding
             .count
             .lock()
             .map_err(|_| "writer poisoned")?;
-        while *count > 0 && self.outstanding.chunks.load(Ordering::Acquire) >= limit {
+        loop {
+            let total = self.outstanding.chunks.load(Ordering::Acquire);
+            if *count == 0 || total < unique_limit {
+                break;
+            }
+            if total < total_limit {
+                let unique = self
+                    .pending
+                    .lock()
+                    .map_err(|_| "pending writes poisoned")?
+                    .keys()
+                    .filter(|(folder, ..)| *folder == Folder::Region)
+                    .count();
+                if unique < unique_limit {
+                    break;
+                }
+            }
             count = self
                 .outstanding
                 .done
