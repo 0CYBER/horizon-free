@@ -66,14 +66,18 @@ const HOST_FUNCTIONS: [&str; 11] = [
 /// Deepest nesting of brackets, unary operators, arguments and blocks, so that no pack can
 /// overflow the thread's stack while it parses.
 const NESTING: usize = 64;
-/// Most tokens a program may have. A run like `1+1+1+...` builds a tree as deep as it is long
-/// without nesting, and evaluating or dropping that tree recurses once per level.
-const TOKENS: usize = 512;
+/// Most binary, ternary, or postfix chain operations in a single expression, so a flat run like
+/// `1+1+1+...` or `o.a().b()...` stays shallow when evaluated or dropped.
+const CHAIN: usize = 256;
+/// Most tokens a program may have. Flat multi-statement scripts stay shallow because `NESTING`
+/// and `CHAIN` bound AST depth independently of total program length.
+const TOKENS: usize = 4096;
 
 struct Parser {
     tokens: Vec<(Token, usize)>,
     pos: usize,
     nesting: usize,
+    expr_steps: usize,
     locals: Vec<String>,
     /// A legacy math expression: `lerp`, `smoothstep` and `color` take their old argument order.
     legacy: bool,
@@ -87,6 +91,7 @@ pub(super) fn parse(src: &str) -> Result<(Vec<Stmt>, usize), String> {
         tokens,
         pos: 0,
         nesting: 0,
+        expr_steps: 0,
         locals: Vec::new(),
     };
     let body = p.statements(false)?;
@@ -180,6 +185,19 @@ impl Parser {
         Ok(())
     }
 
+    fn root_expr(&mut self) -> Result<Expr, String> {
+        self.expr_steps = 0;
+        self.expr(0)
+    }
+
+    fn step_chain(&mut self) -> Result<(), String> {
+        self.expr_steps += 1;
+        if self.expr_steps > CHAIN {
+            return Err(self.error("expression nested too deeply"));
+        }
+        Ok(())
+    }
+
     fn statement(&mut self) -> Result<Stmt, String> {
         if matches!(self.peek(), Some(Token::Ident(s)) if s == "if") {
             let mut branches = Vec::new();
@@ -187,7 +205,7 @@ impl Parser {
             loop {
                 self.pos += 1;
                 self.expect("(")?;
-                let condition = self.expr(0)?;
+                let condition = self.root_expr()?;
                 self.expect(")")?;
                 branches.push((condition, self.block()?));
                 if !matches!(self.peek(), Some(Token::Ident(s)) if s == "else") {
@@ -215,7 +233,7 @@ impl Parser {
             if let Some(op) = op {
                 let name = name.clone();
                 self.pos += 2;
-                let value = self.expr(0)?;
+                let value = self.root_expr()?;
                 let slot = match self.locals.iter().position(|l| *l == name) {
                     Some(slot) => slot,
                     None if op.is_none() => {
@@ -227,7 +245,7 @@ impl Parser {
                 return Ok(Stmt::Assign(slot, op, value));
             }
         }
-        Ok(Stmt::Expr(self.expr(0)?))
+        Ok(Stmt::Expr(self.root_expr()?))
     }
 
     /// Precedence climbing: ternary 1, `||` 2, `&&` 3, equality 4, comparison 5, `+ -` 6,
@@ -246,18 +264,22 @@ impl Parser {
                 return Ok(left);
             };
             if op == "?" && min <= 1 {
+                self.step_chain()?;
                 self.pos += 1;
                 let then = self.expr(1)?;
                 self.expect(":")?;
                 let otherwise = self.expr(1)?;
                 left = Expr::Cond(Box::new(left), Box::new(then), Box::new(otherwise));
             } else if op == "||" && min <= 2 {
+                self.step_chain()?;
                 self.pos += 1;
                 left = Expr::Or(Box::new(left), Box::new(self.expr(3)?));
             } else if op == "&&" && min <= 3 {
+                self.step_chain()?;
                 self.pos += 1;
                 left = Expr::And(Box::new(left), Box::new(self.expr(4)?));
             } else if let Some((bin, prec)) = binary(op).filter(|b| b.1 >= min) {
+                self.step_chain()?;
                 self.pos += 1;
                 left = Expr::Binary(bin, Box::new(left), Box::new(self.expr(prec + 1)?));
             } else {
@@ -306,6 +328,7 @@ impl Parser {
     fn postfix(&mut self) -> Result<Expr, String> {
         let mut e = self.primary()?;
         while self.eat(".") {
+            self.step_chain()?;
             let Some(Token::Ident(name)) = self.peek().cloned() else {
                 return Err(self.error("expected a method name"));
             };

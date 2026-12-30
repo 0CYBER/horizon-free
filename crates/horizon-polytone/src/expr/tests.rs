@@ -360,6 +360,10 @@ fn long_runs_of_unary_operators_are_an_error() {
 fn long_operator_chains_are_capped_so_evaluation_and_drop_stay_shallow() {
     let chain = |terms: usize| vec!["1"; terms].join("+");
     assert!(Program::compile(&chain(100_000)).is_err());
+    // Even well below the token limit, a single deep operator chain is rejected.
+    assert!(Program::compile(&chain(300)).is_err());
+    // Chained method calls are capped the same way.
+    assert!(Program::compile(&format!("o{}", ".age()".repeat(300))).is_err());
     // The longest chain the cap allows must not overflow a small stack, in debug builds too.
     let ok = std::thread::Builder::new()
         .stack_size(1 << 20)
@@ -376,14 +380,37 @@ fn long_operator_chains_are_capped_so_evaluation_and_drop_stay_shallow() {
 }
 
 #[test]
+fn flat_multi_statement_scripts_over_512_tokens_compile_and_run_on_small_stack() {
+    // Mirrors unrolled raycast/ground-scan scripts in resource packs (~2,300 tokens) with shallow
+    // per-statement AST depth.
+    let mut script = String::from("n = 0; ");
+    for _ in 0..160 {
+        script.push_str("if (n < 100) { n = n + 1; }; ");
+    }
+    script.push('n');
+    let ok = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let program = Program::compile(&script).unwrap();
+            let result = program.interpret(&mut World::default());
+            drop(program);
+            result
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(ok, Ok(Value::Num(100.0)));
+}
+
+#[test]
 fn a_source_with_too_many_tokens_is_not_read_to_its_end() {
-    // 512 tokens, then spaces. What comes after them isn't looked at, so no other error is told.
-    let most = format!("{};  ", vec!["1"; 256].join("+"));
+    // 4096 tokens, then spaces. What comes after them isn't looked at, so no other error is told.
+    let most = format!("{};  ", vec!["1"; 2048].join(";"));
     assert!(Program::compile(&most).is_ok());
     for past in [";", "1", "'unclosed", "#"] {
         assert_eq!(
             Program::compile(&format!("{most}{past}")).err().as_deref(),
-            Some("expression too long: over 512 tokens"),
+            Some("expression too long: over 4096 tokens"),
             "{past}"
         );
     }
