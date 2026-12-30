@@ -73,10 +73,9 @@ pub trait EntityAttributesRegistrar {
     /// Add attributes to an existing entity type's default set (NeoForge's
     /// `EntityAttributeModificationEvent`): `entity` is any type with an
     /// attribute row (`minecraft:zombie`; a bare name is in `minecraft`): a
-    /// vanilla type, or a mod's type with a declared set. A living type that
-    /// only a content file defines has no row of its own yet; declare its set
-    /// with [`declare_entity_attributes`](Self::declare_entity_attributes)
-    /// first, and the additions apply on top of it. Each attribute's id
+    /// vanilla type, a mod's type with a declared set, or a living type defined
+    /// only by a content file (its row is supplied by the template and content
+    /// overrides, so no code declaration is required). Each attribute's id
     /// (`minecraft:luck`) takes its base, or with none the attribute's own
     /// default, as the event's one-argument `add`. An attribute the type
     /// already has takes the new base. The change is the type's default:

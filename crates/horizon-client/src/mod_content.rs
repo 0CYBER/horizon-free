@@ -1444,6 +1444,35 @@ impl Plan<'_> {
         Ok(out)
     }
 
+    /// `attributes.json` with the default attribute supplier of each living
+    /// content type (horizon-rust/horizon#32017). The live attribute map reads
+    /// this table, not the type's spawn fields in `entity-types.json`.
+    fn entity_attribute_rows(&self, doc: &mut J) -> Result<()> {
+        let rows = doc.at("entities").ok_or("attributes.json: no entities")?;
+        if !matches!(rows, J::Obj(_)) {
+            return Err("attributes.json: entities is not an object".into());
+        }
+        for t in self.entity_types.iter().filter(|t| t.is_living()) {
+            if rows.get(&t.id).is_some() {
+                continue;
+            }
+            let mut row = rows
+                .get(&t.template)
+                .filter(|row| matches!(row, J::Obj(_)))
+                .cloned()
+                .ok_or_else(|| format!("{}: no attribute supplier for {}", t.id, t.template))?;
+            for (id, value) in &t.attributes {
+                // The export stores the exact double bits, not JSON numbers.
+                let base = row.get_mut(id).ok_or_else(|| {
+                    format!("{}: attribute {id} is not one of {}'s", t.id, t.template)
+                })?;
+                *base = J::Str(format!("{:016x}", value.to_bits()));
+            }
+            rows.set(&t.id, row);
+        }
+        Ok(())
+    }
+
     /// Which of the base's generated tables this plan changes. A table left
     /// out keeps the base root's link instead of being parsed and written.
     fn table_mask(&self, base: &Path) -> Result<TableMask> {
@@ -1512,6 +1541,9 @@ impl Plan<'_> {
             mask.insert("entity-types.json");
             mask.insert("registries.json");
             mask.insert("command-registries.json");
+        }
+        if self.entity_types.iter().any(|t| t.is_living()) {
+            mask.insert("attributes.json");
         }
         if !self.vanilla_contexts.is_empty() {
             for name in [
@@ -2504,6 +2536,7 @@ impl<'a> Plan<'a> {
             }
         };
         match name {
+            "attributes.json" => self.entity_attribute_rows(doc)?,
             "facts.json" => {
                 states(doc, "states", false, false)?;
                 block_rules::patch_facts(&self.blocks, doc);
@@ -3117,9 +3150,10 @@ impl<'a> Plan<'a> {
 }
 
 /// The JSON and NBT tables rewritten for new blocks and items.
-const JSON_TABLES: [&str; 17] = [
+const JSON_TABLES: [&str; 18] = [
     "facts.json",
     "entity-types.json",
+    "attributes.json",
     "creative-inventory.json",
     "registries.json",
     "gameplay-facts.json",
@@ -4618,7 +4652,7 @@ fn stamp(
         ))
     };
     let mut parts = vec![
-        "horizon mod content 9".to_owned(),
+        "horizon mod content 10".to_owned(),
         serde_json::to_string(inventory)?,
     ];
     // Separate roots use the usual locks and pruning. A policy change isn't cache damage:

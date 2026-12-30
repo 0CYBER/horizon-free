@@ -3170,6 +3170,157 @@ fn content_root_registers_a_mod_entity_type() {
     fs::remove_dir_all(&scratch).unwrap();
 }
 
+/// A content-defined living type has its own DefaultAttributes supplier,
+/// even with no code declaration (horizon-rust/horizon#32017). Equipment
+/// builds the live map on its first changed stack, keeps the unchanged slot,
+/// and takes the modifier off without losing the type's custom base.
+#[test]
+fn content_living_type_collects_equipment_with_its_own_attribute_bases() {
+    use crate::living_attributes::LivingAttributes;
+    use horizon_items::{
+        enchant::Enchantments,
+        equipment::{Equipment, HEAD},
+        items::{ItemStack, Items},
+    };
+    use horizon_world::{attribute_map::ValueKind, attributes::entity::Catalog};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let base = scratch.path().join("base");
+    fs::create_dir_all(&base).unwrap();
+    let bits = |v: f64| format!("{:016x}", v.to_bits());
+    let speed = 0.23000000417232513f64;
+    let json = serde_json::json!({
+        "data_version": horizon_world::DATA_VERSION,
+        "attributes": [
+            {"id":"minecraft:max_health", "default":bits(20.), "min":bits(1.), "max":bits(1024.), "syncable":true},
+            {"id":"minecraft:armor", "default":bits(0.), "min":bits(0.), "max":bits(30.), "syncable":true},
+            {"id":"minecraft:attack_damage", "default":bits(2.), "min":bits(0.), "max":bits(2048.), "syncable":true},
+            {"id":"minecraft:movement_speed", "default":bits(0.7), "min":bits(0.), "max":bits(1024.), "syncable":true},
+        ],
+        "entities": {"minecraft:zombie": {
+            "minecraft:max_health":bits(20.), "minecraft:armor":bits(2.),
+            "minecraft:attack_damage":bits(3.), "minecraft:movement_speed":bits(speed),
+        }},
+    });
+    let originals = serde_json::to_vec(&json).unwrap();
+    fs::write(base.join("attributes.json"), &originals).unwrap();
+    fs::write(
+        base.join("entity-types.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "minecraft:zombie":{"attributes":{"minecraft:max_health":20., "minecraft:armor":2.,
+                "minecraft:attack_damage":3., "minecraft:movement_speed":speed}},
+            "minecraft:snowball":{},
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mods = [folder_mod(
+        &scratch.path().join("example"),
+        &[
+            ("horizon-mod.toml", &manifest("example", "")),
+            (
+                "data/example/horizon/entity_type/armored.json",
+                r#"{"template":"minecraft:zombie","attributes":{"minecraft:armor":5,"minecraft:max_health":28,"minecraft:attack_damage":6}}"#,
+            ),
+            (
+                "data/example/horizon/entity_type/plain.json",
+                r#"{"template":"minecraft:zombie"}"#,
+            ),
+            (
+                "data/example/horizon/item/gem.json",
+                r#"{"template":"minecraft:snowball"}"#,
+            ),
+            (
+                "data/example/horizon/entity_type/bolt.json",
+                r#"{"template":"minecraft:snowball","item":"example:gem","damage":2}"#,
+            ),
+        ],
+    )];
+    let plan = Plan::new(&base, &mods).unwrap();
+    let root = scratch.path().join("root");
+    let overlay = Overlay::new(&base, &root).unwrap();
+    let jobs = table_jobs(&base, &overlay, plan.table_mask(&base).unwrap()).unwrap();
+    tables(&base, &plan, &overlay, &jobs).unwrap();
+
+    let doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("attributes.json")).unwrap()).unwrap();
+    let catalog = Arc::new(Catalog::from_json(&doc).unwrap());
+    let vanilla = Catalog::from_json(&json).unwrap();
+    let entity = "example:armored";
+    let armor = "minecraft:armor";
+    assert_eq!(catalog.type_default(entity, armor), Some(5.));
+    assert_eq!(
+        catalog.type_default(entity, "minecraft:max_health"),
+        Some(28.)
+    );
+    assert_eq!(
+        catalog.type_default(entity, "minecraft:attack_damage"),
+        Some(6.)
+    );
+    assert_eq!(
+        catalog
+            .type_default(entity, "minecraft:movement_speed")
+            .unwrap()
+            .to_bits(),
+        speed.to_bits(),
+    );
+    assert_eq!(
+        catalog.entity_row("example:plain"),
+        vanilla.entity_row("minecraft:zombie")
+    );
+    assert_eq!(
+        catalog.entity_row("minecraft:zombie"),
+        vanilla.entity_row("minecraft:zombie")
+    );
+    assert_eq!(catalog.entity_row("example:bolt"), None);
+    assert_eq!(
+        doc["attributes"], json["attributes"],
+        "no attribute registry ids moved"
+    );
+    assert_eq!(fs::read(base.join("attributes.json")).unwrap(), originals);
+    // The live supplier answers the same bases the spawn-fields loader reads.
+    let spawn_rows =
+        crate::mobs::exact_attributes(&fs::read(root.join("entity-types.json")).unwrap());
+    assert_eq!(catalog.entity_row(entity).unwrap(), spawn_rows[entity]);
+
+    // No earlier attribute read built a map. Putting an iron helmet's armor
+    // modifier on the actual stack exercises the equipment collector without
+    // needing a Minecraft resource export in this test.
+    let mut helmet = ItemStack::new("minecraft:iron_helmet", 1);
+    helmet.data_mut().set_other(
+        "minecraft:attribute_modifiers",
+        Some(Tag::List(vec![Tag::compound([
+            ("type", Tag::String(armor.into())),
+            ("id", Tag::String("example:helmet".into())),
+            ("amount", Tag::Double(2.0f64.to_bits())),
+            ("operation", Tag::String("add_value".into())),
+            ("slot", Tag::String("head".into())),
+        ])])),
+    );
+    let items = Items::empty();
+    let enchantments = Enchantments::default();
+    let mut equipment = Equipment::default();
+    let mut live = LivingAttributes::default();
+    assert!(live.built().is_none());
+    assert!(equipment.set(HEAD, Some(helmet)));
+    let collect = |live: &mut LivingAttributes, equipment: &Equipment| {
+        live.collect_equipment_changes(&catalog, entity, equipment, &items, &enchantments, Vec::new)
+            .unwrap()
+            .changed
+    };
+    let value =
+        |live: &LivingAttributes| live.read(&catalog, entity, armor, ValueKind::Computed, Vec::new);
+    assert!(collect(&mut live, &equipment));
+    assert_eq!(value(&live), Some(7.));
+    assert!(!collect(&mut live, &equipment));
+    assert_eq!(value(&live), Some(7.));
+    assert!(equipment.set(HEAD, None));
+    assert!(collect(&mut live, &equipment));
+    assert_eq!(value(&live), Some(5.));
+    assert!(!collect(&mut live, &equipment));
+}
+
 /// a mod's menu type gets the menu network id after vanilla's last, and it
 /// changes the content identity.
 #[test]
