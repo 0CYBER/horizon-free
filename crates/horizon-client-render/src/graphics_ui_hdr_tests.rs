@@ -174,9 +174,10 @@ fn hdr_auto_can_be_selected_before_querying_and_brightness_waits_for_output() {
     s.horizon.hdr = HdrMode::Off;
     ui.screen.output = offering(true, None);
     let (tx, _) = Columns::of(SIZE.0, SIZE.1).track();
-    let peak = row(&mut ui, &s, Item::Horizon(H::HdrPeak));
-    assert!(press(&mut ui, &mut s, (tx + 2.0, peak[1] + 4.0)).is_empty());
-    // The choice turns it on, and the sliders below it work.
+    // Off, only its own row is on the page.
+    ui.show(Page::Hdr);
+    assert_eq!(ui.listed(&s, SIZE), [(Page::Hdr, Item::Horizon(H::Hdr))]);
+    // The choice turns it on, and the sliders below it show and work.
     let hdr = row(&mut ui, &s, Item::Horizon(H::Hdr));
     assert_eq!(press(&mut ui, &mut s, at(hdr)), [CLICK, CHANGED]);
     assert!(ui.screen.output.requests_hdr(s.horizon.hdr));

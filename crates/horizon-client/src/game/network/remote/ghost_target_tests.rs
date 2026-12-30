@@ -275,8 +275,7 @@ fn a_marked_ghosts_new_state_is_picked_and_filled_by_its_shape() {
         game.pick_tick_targets();
         assert!(game.client_set_block(NEAR, slab));
         assert_eq!(picked(game), Some(NEAR), "still marked");
-        let outline = &mut game.settings.extras.pvp.outline;
-        (outline.custom, outline.fill) = (true, Some(Colour::Red));
+        game.settings.extras.pvp.outline.fill = Some(Colour::Red);
         let mut fill = Vec::new();
         game.outline_fill(&[[0.0; 6]], glam::DVec3::ZERO, &mut fill);
         let lowest = fill.iter().map(|v| v.pos[1]).reduce(f32::min).unwrap();

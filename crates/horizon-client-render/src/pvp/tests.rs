@@ -1,5 +1,10 @@
 use super::*;
 
+fn options() -> impl Iterator<Item = Opt> {
+    let groups = pages().into_iter().flat_map(|page| page.groups);
+    groups.flat_map(|(_, opts)| opts)
+}
+
 /// The mask drawn as rows of `#` and `.` over `-r..=r`.
 fn picture(m: &Mask, r: i32) -> Vec<String> {
     (-r..=r)
@@ -122,10 +127,10 @@ fn options_round_trip_and_cycle_both_ways() {
     }
     assert_eq!(back, d);
     let mut p = Pvp::default();
-    for opt in rows().into_iter().flatten() {
+    for opt in options() {
         opt.cycle(&mut p, false);
     }
-    assert!(p.crosshair.custom && p.crosshair.outline && p.crosshair.dot);
+    assert!(p.crosshair.changed() && p.crosshair.outline && p.crosshair.dot);
     assert_eq!(p.crosshair.shape, Shape::T);
     assert_eq!(p.crosshair.size, 8);
     assert_eq!(p.crosshair.hover, Some(Colour::Inverted));
@@ -218,8 +223,8 @@ fn the_pvp_preset_turns_its_options_on_and_keeps_their_settings() {
     s.mods.disabled.insert("fps_overlay".into());
     apply_preset(&mut s);
     let p = &s.extras.pvp;
-    assert!(p.crosshair.custom && p.hud.armour && p.hud.effects);
-    assert!(s.toggle_sprint && s.toggle_crouch);
+    assert!(p.hud.armour && p.hud.effects);
+    assert!(s.toggle_sprint && !s.toggle_crouch);
     // What the player had chosen stays: the crosshair's colour, a lower fire already set.
     assert_eq!(p.crosshair.colour, Colour::Green);
     assert_eq!(p.tweaks.fire_lower, 60);
@@ -244,31 +249,28 @@ fn the_glint_colour_reaches_the_shaders_as_rgb_bytes() {
 fn outline_and_hit_colours_default_to_vanillas() {
     // Turned on with their first settings, they give vanilla's colours: the outline's
     // 0x66000000 (LevelRenderer) and OverlayTexture's hurt texel 0xB2FF0000.
-    let o = Outline {
-        custom: true,
-        ..Default::default()
-    };
-    assert_eq!(o.stroke(), Some((0x6600_0000, 1.0)));
+    let o = Outline::default();
+    assert_eq!(o.colour.with_opacity(o.opacity), 0x6600_0000);
     assert_eq!(o.fill(), None);
     let [r, g, b, a] = crate::overlay::HURT_TEXEL;
     let hit = Hit {
-        custom: true,
+        opacity: 31,
         ..Default::default()
     };
-    assert_eq!(hit.texel(), u32::from_le_bytes([r, g, b, a]));
+    let [hit_r, hit_g, hit_b, hit_a] = hit.texel().to_le_bytes();
+    assert_eq!((hit_r, hit_g, hit_b), (r, g, b));
+    assert!((1..=3).contains(&(a - hit_a)), "a percent over vanilla's");
     assert_eq!(
         (Outline::default().stroke(), Hit::default().texel()),
         (None, 0)
     );
     // Fully opaque cyan covers the entity entirely: none of its own colour stays.
     let cyan = Hit {
-        custom: true,
         colour: Colour::Cyan,
         opacity: 100,
     };
     assert_eq!(cyan.texel().to_le_bytes(), [0x40, 0xFF, 0xFF, 0]);
     let mut p = Pvp::default();
-    Opt::Outline.cycle(&mut p, false);
     Opt::OutlineFill.cycle(&mut p, false);
     assert_eq!(p.outline.fill(), Some(0x40FF_FFFF), "white at 25%");
     Opt::OutlineOpacity.cycle(&mut p, true);
@@ -299,8 +301,10 @@ fn every_option_and_value_has_its_english_text() {
             "{opt:?}"
         );
     }
-    for header in rows().into_iter().filter_map(Result::err) {
-        assert!(en.get(header).is_some(), "{header}");
+    for page in pages() {
+        for name in page.groups.iter().map(|g| g.0).chain([page.name]) {
+            assert!(en.get(name).is_some(), "{name}");
+        }
     }
     for c in Corner::ALL {
         let key = format!("horizon.pvp.corner.{}", c.name());
@@ -381,16 +385,67 @@ fn shield_chat_fluids_and_frame_colours_reach_the_look() {
     pvp.chat.copy = true;
     pvp.chat.search = true;
     pvp.hud.effects = true;
-    pvp.outline.custom = true;
-    pvp.hit.custom = true;
+    pvp.outline.thickness = 2;
+    pvp.hit.colour = Colour::White;
     let look = pvp.look();
     assert_eq!(look.shield_size, 60);
     assert!(look.clear_lava && look.clear_water);
     assert_eq!(look.frame.glint.to_le_bytes(), [255, 0, 0, 255]);
-    // Vanilla's colours at 40% and 30%, turned on with their first settings.
-    assert_eq!(look.frame.outline, Some((0x6600_0000, 1.0)));
-    let [r, g, b, a] = crate::overlay::HURT_TEXEL;
-    assert_eq!(look.frame.hurt_texel, u32::from_le_bytes([r, g, b, a]));
+    // What isn't changed stays vanilla's: black at 40%, and a hurt entity covered 30%.
+    assert_eq!(look.frame.outline, Some((0x6600_0000, 2.0)));
+    let [_, _, _, a] = crate::overlay::HURT_TEXEL;
+    let white = u32::from_le_bytes([255, 255, 255, a]);
+    assert_eq!(look.frame.hurt_texel, white);
     assert!(look.chat.timestamps && look.chat.compact && look.chat.copy && look.chat.search);
     assert!(look.hide_effect_icons);
+}
+
+/// A mixed colour is kept as `#rrggbb`; one the palette has keeps its name, so a settings file
+/// reads the same in a version without the picker.
+#[test]
+fn mixed_colours_round_trip_and_bad_ones_change_nothing() {
+    let mut p = Pvp::default();
+    assert!(p.parse_line("hitboxColour", "#12aBef"));
+    assert_eq!(p.hitboxes.colour, Colour::Rgb([0x12, 0xAB, 0xEF]));
+    assert_eq!(p.look().hitboxes.colour, 0xFF12_ABEF);
+    assert_eq!(p.hitboxes.colour.label(), "#12ABEF");
+    let mut text = String::new();
+    p.serialize(&mut text);
+    assert!(text.lines().any(|l| l == "hitboxColour:#12abef"), "{text}");
+    for bad in ["#12abe", "#12abeff", "#+2abef", "#12ab\u{e9}", "#"] {
+        assert!(p.parse_line("hitboxColour", bad));
+        assert_eq!(p.hitboxes.colour, Colour::Rgb([0x12, 0xAB, 0xEF]), "{bad}");
+    }
+    assert!(p.parse_line("hitboxColour", "#ff0000"));
+    assert_eq!(p.hitboxes.colour, Colour::Red);
+}
+
+/// Older files have a switch for the crosshair, the outline and the hit colour. One that was off
+/// keeps what was set under it from showing.
+#[test]
+fn a_switch_an_older_file_has_off_leaves_vanillas_look() {
+    let read = |switch: bool| {
+        crate::extras::Extras::parse(&format!(
+            "crosshair:{switch}\ncrosshairShape:x\noutline:{switch}\noutlineFill:red\nhit:{switch}\nhitColour:blue\n"
+        ))
+        .pvp
+    };
+    assert_eq!(read(false), Pvp::default());
+    let on = read(true);
+    assert_eq!(on.crosshair.shape, Shape::X);
+    assert_eq!(on.outline.fill, Some(Colour::Red));
+    assert_eq!(on.hit.colour, Colour::Blue);
+    // The last of a repeated switch counts.
+    let repeated = |first: bool| {
+        let last = !first;
+        crate::extras::Extras::parse(&format!(
+            "crosshair:{first}\ncrosshair:{last}\ncrosshairShape:x\n"
+        ))
+        .pvp
+    };
+    assert_eq!(repeated(false).crosshair.shape, Shape::X);
+    assert_eq!(repeated(true), Pvp::default());
+    // Spaces round a key don't matter, as for every other line.
+    let spaced = crate::extras::Extras::parse(" crosshair : false\n crosshairShape : x\n");
+    assert_eq!(spaced.pvp, Pvp::default());
 }

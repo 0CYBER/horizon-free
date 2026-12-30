@@ -501,6 +501,7 @@ impl Extras {
                 }
             }
         }
+        e.pvp.switched_off(text);
         e
     }
     pub fn serialize(&self) -> String {

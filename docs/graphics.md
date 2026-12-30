@@ -6,10 +6,12 @@ Horizon's graphics settings are one screen, and **Options → Video Settings...*
 
 The screen holds vanilla's video options and Horizon's own together, built from Minecraft's own screen patterns in the design system's Blocks palette (`docs/design-system.md`), on see-through panels so the world stays in view:
 
-- Down the left, under the Horizon mark: the search field, the pages (General, Display, Quality, Performance, Shaders, Advanced and HDR) as a column of names, and **Done** at the foot. Advanced shows how many of its editable settings differ from their defaults.
-- On the right, a plate shows the open page alone, under its name: its settings in titled groups (Distance, Screen, Culling...), each group on a panel of its own. A row has the setting's name on the left and its control on the right: a tick box for on and off, a value between arrows that a press steps through, a slider's thin track with the value beside it, or every choice side by side (the presets, the GUI scales, the window). The strip says a setting's default. A setting that can't be used now is greyed.
+- Down the left, under the Horizon mark: the search field, the pages (General, Display, Quality, Performance, Shaders, Advanced, HDR and Graphics Benchmark) as a column of names, and **Done** at the foot. Advanced shows how many of its editable settings differ from their defaults.
+- On the right, a plate shows the open page alone, under its name: its settings in titled groups (Distance, Screen, Culling...), each group on a panel of its own. A row has the setting's name on the left and its control on the right: a tick box for on and off, a value between arrows that a press steps through, a slider's thin track with the value beside it, or every choice side by side (the presets, the GUI scales, the window). The strip says a setting's default. A setting that can't be used now is greyed. One that only matters while another is on (Weather Radius, Target FPS, Max Anisotropy...) shows under it then and is folded away otherwise (`parent_on`); the search still finds it.
 - The search field shows the settings of every page whose name or description has the words typed, under their page's name; picking a page then scrolls to its matches.
 - A strip under the plate holds the hovered or focused setting's name, its cost in frame time (no cost, low, medium, high, or saves time for culling that makes frames faster) and what it does; with none, what the open page holds.
+
+For PvP and HUD settings, open **Options → Horizon Settings… → PvP & HUD…**. Choose **Edit HUD** there to open the in-game HUD editor.
 
 Tab, the arrows, Enter and Space work it from the keyboard (Left and Right step a focused slider, Space lets go of it), a controller moves between its rows and its bumpers between the pages, and the narrator reads each row as a tick box, a slider or a button.
 
@@ -79,8 +81,10 @@ Every preset also turns on the optimizations that leave the picture as it is: as
 | Performance | battery mode, far detail, Simplify Chunks Past ([below](#simplify-chunks-past)), Simplify Lighting Past, Simplify Decorations Past and Simplify Mobs Past, entity, particle and leaf culling, opaque ice, greedy meshing | `horizon-graphics.txt` |
 | | LOD zoom detail | `horizon-extras.txt` |
 | Shaders | **Shader Packs...**: the list of shader packs, [Horizon's `.hshader` ones](shaders.md) and classic `shaders/` folder ones, and the picked pack's options; shadow cache; ray tracing (Auto, On, Off) | `horizon-graphics.txt`, the pack's own options file |
-| Advanced | chunk builder | `options.txt` |
-| | chunk updates and upload budget per frame, worker threads, LOD disk cache, entity culling precheck (requires Asynchronous under Performance → Entity Culling), graphics API, terrain pipeline | `horizon-graphics.txt` |
+| Advanced → Chunk loading | chunk builder | `options.txt` |
+| | chunk updates and upload budget per frame, worker threads, LOD disk cache | `horizon-graphics.txt` |
+| Advanced → Culling | entity culling precheck (requires Asynchronous under Performance → Entity Culling) | `horizon-graphics.txt` |
+| Advanced → Renderer | graphics API, terrain pipeline | `horizon-graphics.txt` |
 | HDR | HDR, calibration, black level, peak brightness, paper white, UI brightness, look | `horizon-graphics.txt` |
 
 Classic `shaders/` packs use GLSL. The translator allows up to 64 active nesting steps while parsing

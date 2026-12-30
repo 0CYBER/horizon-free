@@ -1,7 +1,7 @@
 # PvP & HUD
 
 Settings PvP players expect from a client, on **Options → Horizon Settings... → PvP & HUD...**. Every one is
-off by default (the hitbox options start at vanilla's look): a fresh install looks exactly like vanilla 26.4.1, and
+off by default (the crosshair, block outline, hit colour and hitbox options start at vanilla's look): a fresh install looks exactly like vanilla 26.4.1, and
 turning one off restores vanilla.
 
 ## Fair play
@@ -22,32 +22,52 @@ Each feature is built from what it visibly does, never from another client's or 
 | Part | Code |
 |---|---|
 | Settings, parsing, the page's rows | `crates/horizon-client-render/src/pvp.rs` (stored in `horizon-extras.txt`, see [extras.md](extras.md)) |
-| The page | `pvp_ui.rs` (`Page::Pvp`) on the settings shell: a page for each header of `pvp::rows()`, HUD widgets first, with a search over all of them |
+| The page | `pvp_ui.rs` (`Page::Pvp`) on the settings shell: the pages and groups of `pvp::pages()`, HUD widgets first, with a search over all of them |
 | Game glue | `crates/horizon-client/src/game/entities/pvp.rs` |
 | What the engine draws differently | `horizon_hooks::look` (`Look`, PvP & HUD's fields set each frame from the options by `Pvp::apply`); the engine reads it only in `game/interface/look.rs`, under the `Game::pvp_*` names in `game/entities/pvp.rs` |
 
-## Crosshair (`crosshair`, default off)
+A build without `horizon-extras` ([forking.md](forking.md)) has no page to change these, so it plays by their
+defaults whatever a copied settings file says (`Game::pvp_options`).
+
+## The page
+
+- A switch's own settings (`Opt::parent`) show under it while it is on. The search finds them either way.
+- A number is a slider (`Opt::range`).
+- A colour's row shows a sample of it. A press opens its picker under the row and another closes it: the palette
+  (with Off and Inverted where the option has them), a field of saturation and brightness, and a slider each for
+  hue, saturation and brightness, which the keyboard and a controller use.
+- A colour's code (`#RRGGBB`) is beside its sample. A press on it, or typing while the row has the focus, writes
+  or pastes another, with or without the `#`; it counts once all six digits are in. Only Inverted and Off, which
+  have no code, are named.
+- **Reset**, under the preset, puts every option here back to its default, widget corners included. **Undo** takes
+  back what changed since the page opened.
+- The settings file keeps a palette colour by its name and any other as `#rrggbb`.
+
+## Crosshair (default vanilla's)
 
 - Shape (cross, T, X, circle, square, dot only), arm size 1-12, gap 0-8, thickness 1-4 GUI pixels, a
   colour (Inverted, as vanilla's crosshair blends, or a solid one), a black outline and a centre dot.
-- Its first settings draw vanilla's crosshair: a 15-pixel cross, one pixel thick, inverting what is under it.
+- The defaults are vanilla's crosshair: a 15-pixel cross, one pixel thick, inverting what is under it. While
+  nothing is changed, vanilla's own sprite draws, a resource pack's included (`Crosshair::changed`).
+- There is no switch: a change alone is enough, here and for the block outline and hit colour. Older settings files
+  have one for each; where it was off, that part starts at vanilla's (`Pvp::switched_off`).
 - Colour on entities: another colour while the crosshair is on a living entity, the same target vanilla's
   attack indicator reads (`crosshairPickEntity`).
 - The attack indicator, the F3 axes and the spectator rules stay vanilla's; only the sprite is replaced.
 - Cost: the pixels are worked out once per settings change (`CrosshairCache`); a frame adds a few quads.
 
-## Block outline (`outline`, default off)
+## Block outline (default vanilla's)
 
 - Colour (solid), opacity 10-100%, thickness 1-4 times vanilla's width, and an optional fill that tints the
-  targeted block's faces at 25%. Turned on, its first settings are vanilla's: black at 40%, vanilla's width.
+  targeted block's faces at 25%. The defaults are vanilla's: black at 40%, vanilla's width.
 - With Accessibility's high contrast outline, the colour replaces the bright stroke and the black one stays.
 - The fill draws each box of the block's shape (`getShape`, the boxes the outline's edges come from) as
   translucent faces after translucent terrain, 0.002 out from the block. Only while the outline shows.
 - Cost: the stroke is vanilla's draw with another colour and width; the fill adds at most a few dozen quads.
 
-## Hit colour (`hit`, default off)
+## Hit colour (default vanilla's)
 
-- The colour hurt mobs and players flash, and how much of it covers them (0-100%). Its first settings are
+- The colour hurt mobs and players flash, and how much of it covers them (0-100%). The defaults are
   vanilla's: `OverlayTexture`'s red over 30%.
 - The texel rides in the frame's uniforms (`colored_count.y`, 0 for vanilla's), so changing it costs nothing.
 - Shader packs keep vanilla's red (`pack_entities::entity_color`).
@@ -74,7 +94,8 @@ its own, with an optional dark background (on by default). F3's debug screen tak
 mods' boxes. Code: `crates/horizon-pvp-hud/src/pvp_hud.rs` (lines, cache, layout) and `game/entities/pvp.rs`.
 
 - **Armour** (bottom right): each piece worn, head first, with the uses left as a number or a percent, coloured
-  like the item's durability bar (green to red). Only what the inventory already shows.
+  like the item's durability bar (green to red). Only what the inventory already shows. **Gap between pieces**
+  (`hudArmourGap`, 0 to 16 GUI pixels, default 2) spreads them.
 - **Effects** (top right): icon, name and level, time left, for every active effect; in place of vanilla's
   icons there (`Hud.extractEffects`), as the inventory's effect panels show them.
 - **Held item count** (bottom right): how many of the held item the inventory and off hand hold; with a bow or
@@ -214,8 +235,7 @@ block-hit packets), so vanilla servers and their anticheats see nothing new. Cod
 
 ## PvP preset
 
-The **PvP preset** button (first on the PvP & HUD page and on Horizon Extras) turns on, in one click: the custom
-crosshair, the armour and effects widgets, vanilla's Toggle Sprint and Toggle Sneak (Controls), lower fire (40% unless
+The **PvP preset** button (first on the PvP & HUD page and on Horizon Extras) turns on, in one click: the armour and effects widgets, vanilla's Toggle Sprint (Controls), lower fire (40% unless
 already set), and the official FPS counter and keystrokes (with CPS) native mods when they are installed
 (`pvp::PRESET_MODS`). It only turns things on and keeps each option's own settings, so any of them can be turned
 back off by hand. Code: `pvp::apply_preset`.

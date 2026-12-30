@@ -34,10 +34,14 @@ pub struct Line {
     /// The widest of its texts, in GUI pixels.
     pub text_width: f32,
     pub colour: u32,
+    /// The space under it before the next line, in GUI pixels.
+    pub gap: u8,
 }
 /// Padding inside a widget's box.
 pub const PAD: f32 = 2.0;
 const TEXT_HEIGHT: f32 = 8.0;
+/// The space between two lines unless a widget sets its own.
+pub const LINE_GAP: u8 = 2;
 /// Space between an icon and its text.
 const ICON_GAP: f32 = 2.0;
 impl Line {
@@ -48,6 +52,7 @@ impl Line {
             text: Text::literal(text),
             detail: None,
             colour: 0xFFFF_FFFF,
+            gap: LINE_GAP,
         }
     }
     pub fn with_detail(mut self, detail: String, width: &dyn Fn(&str) -> f32) -> Self {
@@ -55,13 +60,18 @@ impl Line {
         self.detail = Some(Text::literal(detail));
         self
     }
-    pub fn height(&self) -> f32 {
+    /// Its height without the gap under it.
+    pub fn inner_height(&self) -> f32 {
         let text = if self.detail.is_some() {
             2.0 * TEXT_HEIGHT + 2.0
         } else {
             TEXT_HEIGHT
         };
-        text.max(self.icon.size()) + 2.0
+        text.max(self.icon.size())
+    }
+    /// From its top to the next line's.
+    pub fn height(&self) -> f32 {
+        self.inner_height() + f32::from(self.gap)
     }
     /// Where the text starts, from the line's left.
     pub fn text_x(&self, icon_column: f32) -> f32 {
@@ -120,7 +130,8 @@ pub fn size(lines: &[Line]) -> (f32, f32) {
         .map(|l| l.text_x(icons) + l.text_width)
         .fold(0.0, f32::max);
     let height = lines.iter().map(Line::height).sum::<f32>();
-    (width + 2.0 * PAD, height + 2.0 * PAD - 2.0)
+    let last_gap = lines.last().map_or(0.0, |l| f32::from(l.gap));
+    (width + 2.0 * PAD, height + 2.0 * PAD - last_gap)
 }
 
 /// How armour durability shows.
@@ -571,6 +582,18 @@ mod tests {
         assert_eq!(durability_colour(0, 100), 0xFF00_FF00);
         assert_eq!(durability_colour(100, 100), 0xFFFF_0000);
         assert_eq!(durability_colour(50, 100), 0xFFFF_FF00);
+    }
+
+    #[test]
+    fn a_gap_opens_between_lines_and_not_under_the_last() {
+        let line = |gap| Line {
+            gap,
+            ..Line::new(Icon::Armour(0), "9".into(), &width)
+        };
+        let height = |gap| size(&[line(gap), line(gap), line(gap)]).1;
+        // Three 16-pixel icons and the box's padding.
+        assert_eq!(height(0), 3.0 * 16.0 + 2.0 * PAD);
+        assert_eq!(height(5) - height(0), 2.0 * 5.0);
     }
 
     #[test]

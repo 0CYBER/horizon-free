@@ -91,7 +91,7 @@ impl Game<'_> {
     /// The editor key, from the game.
     pub(super) fn hud_editor_key_press(&mut self, name: &str) -> bool {
         if self.screen != Screen::Playing
-            || self.settings.extras.pvp.editor_key != name
+            || self.pvp_options().editor_key != name
             || name == "key.keyboard.unknown"
         {
             return false;

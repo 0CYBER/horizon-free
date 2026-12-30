@@ -1842,6 +1842,38 @@ fn shown(item: Item, s: &Settings) -> bool {
         _ => true,
     }
 }
+/// Whether the setting `item` belongs to, the one over it, is on: `None` for one that belongs to
+/// none. While it is off its row is folded away, and the search still finds it.
+fn parent_on(item: Item, s: &Settings) -> Option<bool> {
+    let g = &s.horizon;
+    Some(match item {
+        // Both are listed only while they apply (`shown`).
+        Item::Vanilla(Opt::ExclusiveMode) | Item::Horizon(H::Upscaling) => true,
+        Item::Horizon(H::UpscalingSharpness) => g.taa && g.upscaling != Upscaling::Native,
+        Item::Horizon(H::TargetFps) => g.dynamic_resolution,
+        Item::Vanilla(Opt::CloudRange) => s.clouds != "false",
+        Item::Vanilla(Opt::WeatherRadius) => g.weather,
+        // VideoSettingsScreen.tick's rule, as `Item::blocked` has it.
+        Item::Vanilla(Opt::MaxAnisotropy) => s.file.int("textureFiltering") == 2,
+        Item::Horizon(H::HdrCalibrate) => g.hdr != HdrMode::Off,
+        _ if hdr_brightness(item) => g.hdr != HdrMode::Off,
+        _ => return None,
+    })
+}
+/// HDR's settings with a group of their own, which don't sit under its row.
+fn hdr_brightness(item: Item) -> bool {
+    matches!(
+        item,
+        Item::Horizon(
+            H::HdrBlackLevel
+                | H::HdrPeak
+                | H::HdrPaperWhite
+                | H::HdrUiBrightness
+                | H::HdrColorBoost
+                | H::HdrLook
+        )
+    )
+}
 /// A control's label as its name and its value ("Render Distance" and "12 chunks").
 fn parts(item: Item, s: &Settings, out: &EffectiveOutput) -> (String, Option<String>) {
     shell::name_and_value(&item.label(s, out).plain())
@@ -1884,7 +1916,10 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
     } else {
         lang::get(description(item, s, out, setting.text))
     };
+    let parent = parent_on(item, s);
     let mut row = Row {
+        sub: parent.is_some() && !hdr_brightness(item),
+        folded: parent == Some(false),
         agent_id: match item {
             Item::Vanilla(opt) => opt.agent_id(),
             _ => None,
@@ -2362,14 +2397,16 @@ mod tests {
             );
             ui.listed(s, SIZE)
         };
-        // Upscaling shows only with TAA, off by default, and the exclusive mode only in exclusive
-        // fullscreen.
+        // Upscaling shows only with TAA, off by default, the exclusive mode only in exclusive
+        // fullscreen, and Target FPS and Upscaling Sharpness only with what they belong to.
         let on = |page| -> Vec<(Page, Item)> {
             items()
                 .into_iter()
                 .filter(|(p, i)| {
                     let hidden = [
                         Item::Horizon(H::Upscaling),
+                        Item::Horizon(H::UpscalingSharpness),
+                        Item::Horizon(H::TargetFps),
                         Item::Vanilla(Opt::ExclusiveMode),
                     ];
                     *p == page && !hidden.contains(i)
@@ -2398,6 +2435,7 @@ mod tests {
         // Opened at a page (Advanced..., the HDR key), it shows that page.
         let mut ui = Ui::default();
         ui.show(Page::Hdr);
+        s.horizon.hdr = HdrMode::On;
         assert_eq!(settings(&mut ui, &s), on(Page::Hdr));
     }
 
@@ -2569,6 +2607,31 @@ mod tests {
         lights.cycle(&mut s, false, FB, &NONE);
         assert!(s.extras.dynamic_lights);
         assert_eq!(lights.switch(&s), Some(true));
+    }
+
+    /// A setting shows under the one it belongs to while that is on; a search finds it either way.
+    #[test]
+    fn a_settings_own_settings_show_while_it_is_on_or_searched_for() {
+        let mut s = Settings::default();
+        let mut ui = ui();
+        let mut listed = |s: &Settings, page, item, search: &str| {
+            ui.show(page);
+            ui.set_search(search);
+            ui.listed(s, SIZE).contains(&(page, item))
+        };
+        let radius = Item::Vanilla(Opt::WeatherRadius);
+        let target = Item::Horizon(H::TargetFps);
+        let peak = Item::Horizon(H::HdrPeak);
+        assert!(listed(&s, Page::Quality, radius, ""));
+        assert!(!listed(&s, Page::Display, target, ""));
+        assert!(!listed(&s, Page::Hdr, peak, ""));
+        s.horizon.weather = false;
+        s.horizon.dynamic_resolution = true;
+        s.horizon.hdr = HdrMode::Auto;
+        assert!(!listed(&s, Page::Quality, radius, ""));
+        assert!(listed(&s, Page::Quality, radius, "rain"));
+        assert!(listed(&s, Page::Display, target, ""));
+        assert!(listed(&s, Page::Hdr, peak, ""));
     }
 
     /// One row steps through vanilla's two fullscreen switches, and shows the exclusive mode only

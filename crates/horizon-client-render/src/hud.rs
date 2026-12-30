@@ -3640,31 +3640,26 @@ impl HudBatch {
         top: u32,
         bottom: u32,
     ) {
+        self.fill_corners(atlas, [x, y, w, h], [top, top, bottom, bottom]);
+    }
+    /// A rectangle blended between its corners' colours: top left, top right, bottom right,
+    /// bottom left.
+    pub fn fill_corners(&mut self, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], colours: [u32; 4]) {
         let r = atlas.white;
         let uv = [(r.u0 + r.u1) / 2.0, (r.v0 + r.v1) / 2.0];
+        let [top_left, top_right, bottom_right, bottom_left] = colours;
         if atlas.gui_shader.is_some() {
             let start = self.vertices.len();
             self.core_quad(
                 [[x, y], [x, y + h], [x + w, y + h], [x + w, y]],
                 [uv; 4],
-                [top, bottom, bottom, top],
+                [top_left, bottom_left, bottom_right, top_right],
             );
             self.blend_since(start, Blend::GuiFill(GuiFill::Alpha, None));
             return;
         }
         let p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-        let c = [top, top, bottom, bottom];
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
-                pos: p[i],
-                uv,
-                color: c[i],
-                depth: 0.0,
-                glint_uv: [0.0, 0.0],
-                cit_tint: u32::MAX,
-                text: 0,
-            });
-        }
+        self.core_quad(p, [uv; 4], colours);
     }
     pub fn text_width(atlas: &HudAtlas, text: &str) -> f32 {
         atlas.font.width(text)

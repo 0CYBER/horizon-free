@@ -370,7 +370,7 @@ pub struct Chat {
     /// The smooth chat extra: a new line slides in from the left while it
     /// fades in, instead of appearing whole.
     pub smooth: bool,
-    /// The smooth chat extra: no indicator bar at the left of a line.
+    /// The message indicator extra, off: no indicator bar at the left of a line.
     pub hide_indicator: bool,
     /// Messages printed to stdout as `[CHAT]` (vanilla logs them).
     pub log: bool,

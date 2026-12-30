@@ -121,18 +121,18 @@ fn build_all_keybinds(settings: &crate::game::Settings) -> Vec<mod_api::Register
             b.context = mod_api::KeyConflictContext::InGame;
             b
         });
+        out.push({
+            let mut b = mod_api::RegisteredKeyBind::default();
+            b.owner_title = horizon_client::lang::get(HORIZON_TITLE);
+            b.id = horizon_client::pvp::HUD_EDITOR_KEY.to_owned();
+            b.label = horizon_client::lang::get("horizon.pvp.hud_editor_key");
+            b.category = horizon_client::lang::get(HORIZON_TITLE);
+            b.key = settings.extras.pvp.editor_key.clone();
+            b.default_key = "key.keyboard.unknown".to_owned();
+            b.context = mod_api::KeyConflictContext::InGame;
+            b
+        });
     }
-    out.push({
-        let mut b = mod_api::RegisteredKeyBind::default();
-        b.owner_title = horizon_client::lang::get(HORIZON_TITLE);
-        b.id = horizon_client::pvp::HUD_EDITOR_KEY.to_owned();
-        b.label = horizon_client::lang::get("horizon.pvp.hud_editor_key");
-        b.category = horizon_client::lang::get(HORIZON_TITLE);
-        b.key = settings.extras.pvp.editor_key.clone();
-        b.default_key = "key.keyboard.unknown".to_owned();
-        b.context = mod_api::KeyConflictContext::InGame;
-        b
-    });
     for installed in &settings.mods.installed {
         if settings.mods.is_native_disabled(&installed.id) {
             continue;
