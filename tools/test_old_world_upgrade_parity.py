@@ -90,7 +90,6 @@ SAVED_TOTAL_LIMIT = 100
 SAVED_SHAPE_LIMIT = 150
 SAVED_SHAPE_TOTAL_LIMIT = 600
 KNOWN_LOSS_UUID = (24576, 0, 0, 9)  # the sample scene's dropped book (tools/datafix_scene.py)
-ALL = ('1.12.2', '1.16.5', '1.17.1')
 OLDEST = ('1.12.2',)
 # name: (versions it applies to, what differs). `excuse_entity`, `excuse_block_entity` and `known_item` say
 # exactly when.
@@ -99,14 +98,6 @@ KNOWN = {
                   '(28.5, 100, 25.5) once the world ticks (item_hurt.rs looks like the cause); vanilla keeps it'),
     'numeric item': (OLDEST, 'Horizon keeps numeric-id item records inside nested shulker boxes unconverted; '
                      'vanilla drops them'),
-    'Dimension': (OLDEST, 'Horizon keeps `Dimension: 0` on armor stands, end crystals, items, item frames, '
-                  'paintings, minecarts and boats'),
-    'Riches, Willing': (OLDEST, "Horizon keeps a villager's Riches and Willing"),
-    'TransferCooldown': (OLDEST, "Horizon keeps a hopper minecart's TransferCooldown"),
-    'DisplayTile': (OLDEST, "Horizon keeps a minecart's old DisplayTile and CustomDisplayTile beside the same "
-                    'DisplayState as vanilla'),
-    'body_armor_item': (ALL, "Horizon keeps a horse's or llama's body_armor_item beside the same equipment.body"),
-    'boat Type': (ALL, 'Horizon keeps `Type` on a boat whose entity type already names the wood'),
     'armor_toughness': (('1.16.5',), "Horizon omits a horse's armor_toughness attribute of 0, the default, which "
                         'the original does not have either'),
 }
@@ -362,28 +353,7 @@ def excuse(version, seen, name, when):
 
 def excuse_entity(version, kind, vanilla, horizon, original, seen):
     """The two normalised entities without their KNOWN differences."""
-    vanilla, horizon = dict(vanilla), dict(horizon)
-
-    def drop(name, field, when):
-        if field in horizon and field not in vanilla and excuse(version, seen, name, when):
-            del horizon[field]
-
-    def kept(field):  # Horizon still has what the original saved
-        return field in original and horizon.get(field) == original[field]
-
-    boat = kind.endswith('_boat')
-    drop('Dimension', 'Dimension', horizon.get('Dimension') == 0 and kept('Dimension') and (
-        kind in ('armor_stand', 'end_crystal', 'item', 'item_frame', 'painting', 'minecart') or boat
-        or kind.endswith('_minecart')))
-    for field in ('Riches', 'Willing'):
-        drop('Riches, Willing', field, kind == 'villager' and kept(field))
-    drop('TransferCooldown', 'TransferCooldown', kind == 'hopper_minecart' and kept('TransferCooldown'))
-    for field in ('DisplayTile', 'CustomDisplayTile'):
-        drop('DisplayTile', field, kind == 'minecart' and kept(field) and 'DisplayState' in vanilla
-             and vanilla['DisplayState'] == horizon.get('DisplayState'))
-    drop('body_armor_item', 'body_armor_item', kind in ('horse', 'llama')
-         and horizon.get('body_armor_item') == vanilla.get('equipment', {}).get('body'))
-    drop('boat Type', 'Type', boat and horizon.get('Type') == kind.removesuffix('_boat'))
+    vanilla = dict(vanilla)
     toughness = {'id': 'minecraft:armor_toughness', 'base': 0.0}
     if (kind == 'horse' and toughness in vanilla.get('attributes', [])
             and all(a.get('id') != toughness['id'] for a in horizon.get('attributes', []))

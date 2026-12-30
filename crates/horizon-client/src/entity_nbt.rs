@@ -387,6 +387,8 @@ fn legacy_keys(id: &str) -> &'static [&'static str] {
             &["AngerTime", "AngryAt"]
         }
         "bee" => &["AngerTime", "AngryAt", "HivePos", "FlowerPos"],
+        "villager" => &["Riches", "Willing"],
+        "hopper_minecart" => &["TransferCooldown"],
         "wandering_trader" => &["WanderTarget"],
         "witch" | "ravager" | "pillager" | "illusioner" | "evoker" | "vindicator" => {
             &["PatrolTarget"]
@@ -419,6 +421,57 @@ pub fn strip_legacy_entity_keys(tag: &mut Tag) {
     for key in legacy_keys(&id) {
         remove_map(map, key);
     }
+    // A mod's entity keeps all of the following.
+    let Some(path) = id.strip_prefix("minecraft:") else {
+        return;
+    };
+    // Before 1.9.
+    remove_map(map, "AttackTime");
+    if old_equipment_is_held(map) {
+        remove_map(map, "Equipment");
+    }
+    // The numeric dimension id every entity saved before 1.16.
+    if matches!(
+        get_map(map, "Dimension"),
+        Some(Tag::Byte(_) | Tag::Short(_) | Tag::Int(_))
+    ) {
+        remove_map(map, "Dimension");
+    }
+    if path.ends_with("minecart") {
+        // `DisplayState` took their place.
+        remove_map(map, "DisplayTile");
+        remove_map(map, "CustomDisplayTile");
+    }
+    // `BoatSplitFix` moves the wood into the id and leaves `Type` behind.
+    if path.ends_with("_boat") || path.ends_with("_raft") {
+        remove_map(map, "Type");
+    }
+    // Only beside the slot that holds the armor now: never the only copy.
+    if matches!(path, "horse" | "llama" | "trader_llama") && slot_is_filled(map, "body") {
+        remove_map(map, "body_armor_item");
+    }
+}
+
+/// Whether `equipment` holds an item in `slot`. `ItemIdFix` makes an unknown id air, which is no
+/// item. One that differs from an old field's is newer.
+fn slot_is_filled(map: &Compound, slot: &str) -> bool {
+    get_map(map, "equipment")
+        .and_then(|equipment| item_from_nbt(equipment.get(slot)?))
+        .is_some()
+}
+
+/// Whether every item of the `Equipment` list from before 1.9 has its slot of `equipment` filled
+/// (`EntityEquipmentToArmorAndHandFix`, then `EquipmentFormatFix`). Otherwise the list may be
+/// the only copy of an item.
+fn old_equipment_is_held(map: &Compound) -> bool {
+    let Some(Tag::List(items)) = get_map(map, "Equipment") else {
+        return false;
+    };
+    let slots = ["mainhand", "feet", "legs", "chest", "head"];
+    items.iter().enumerate().all(|(i, item)| {
+        matches!(item, Tag::Compound(c) if c.is_empty())
+            || slots.get(i).is_some_and(|slot| slot_is_filled(map, slot))
+    })
 }
 
 /// `Entity.saveWithoutId` fields every entity has, over the loaded compound.

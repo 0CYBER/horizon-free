@@ -241,3 +241,76 @@ fn canonical_keys_are_not_stripped_from_their_own_kinds() {
     );
     kept(&axolotl, &["Variant"]);
 }
+
+/// Fields vanilla's entity classes never save, on the entities a pre-1.16 world carries them on.
+#[test]
+fn old_world_leftovers_are_not_saved_again() {
+    let strip = |snbt: &str| {
+        let mut tag = parse_snbt(snbt).unwrap().0;
+        strip_legacy_entity_keys(&mut tag);
+        tag
+    };
+    for (snbt, keys) in [
+        (
+            r#"{id:"minecraft:armor_stand",Dimension:0}"#,
+            &["Dimension"][..],
+        ),
+        (
+            r#"{id:"minecraft:villager",Riches:1,Willing:1b}"#,
+            &["Riches", "Willing"],
+        ),
+        (
+            r#"{id:"minecraft:hopper_minecart",TransferCooldown:4}"#,
+            &["TransferCooldown"],
+        ),
+        (
+            r#"{id:"minecraft:minecart",DisplayTile:1,CustomDisplayTile:1b}"#,
+            &["DisplayTile", "CustomDisplayTile"],
+        ),
+        (
+            r#"{id:"minecraft:llama",body_armor_item:{id:"a"},equipment:{body:{id:"a"}}}"#,
+            &["body_armor_item"],
+        ),
+        (r#"{id:"minecraft:oak_chest_boat",Type:"oak"}"#, &["Type"]),
+        (
+            r#"{id:"minecraft:sheep",AttackTime:0s,Equipment:[{},{},{},{},{}]}"#,
+            &["AttackTime", "Equipment"],
+        ),
+        (
+            r#"{id:"minecraft:pig",Equipment:[{},{id:301s},{},{},{}],equipment:{feet:{id:"a"}}}"#,
+            &["Equipment"],
+        ),
+    ] {
+        gone(&strip(snbt), keys);
+    }
+    // Never the only copy of the armor, and never a mod's entity.
+    kept(
+        &strip(
+            r#"{id:"minecraft:sheep",Equipment:[{id:"a"},{id:"b"},{},{},{}],equipment:{mainhand:{id:"a"}}}"#,
+        ),
+        &["Equipment"],
+    );
+    for held in ["{}", r#"{id:"minecraft:air",count:1}"#] {
+        kept(
+            &strip(&format!(
+                r#"{{id:"minecraft:pig",Equipment:[{{}},{{id:9999s}},{{}},{{}},{{}}],equipment:{{feet:{held}}}}}"#
+            )),
+            &["Equipment"],
+        );
+        kept(
+            &strip(&format!(
+                r#"{{id:"minecraft:horse",body_armor_item:{{id:"a"}},equipment:{{body:{held}}}}}"#
+            )),
+            &["body_armor_item"],
+        );
+    }
+    kept(
+        &strip(r#"{id:"minecraft:horse",body_armor_item:{id:"a"}}"#),
+        &["body_armor_item"],
+    );
+    kept(
+        &strip(r#"{id:"mod:ship_boat",Type:"oak",Dimension:0}"#),
+        &["Type", "Dimension"],
+    );
+    kept(&strip(r#"{id:"minecraft:fox",Type:"snow"}"#), &["Type"]);
+}
