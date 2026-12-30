@@ -91,7 +91,23 @@ pub(in crate::gfx) fn terrain_shader() -> String {
         true => more_sprite_arrays(terrain),
         false => terrain.to_owned(),
     };
+    let terrain = match WITHOUT_EMISSIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        true => without_emissive(&terrain),
+        false => terrain,
+    };
     world_warp::with_warp(&(wgsl_prefix::HDR_LIGHT.to_owned() + &terrain))
+}
+
+/// Whether the renderer's terrain shaders look for no emissive overlays (terrain.wgsl's
+/// `EMISSIVE_LAYERS`): on OpenGL, until there are some (`native_emissive::wanted`).
+static WITHOUT_EMISSIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn without_emissive(terrain: &str) -> String {
+    terrain.replacen(
+        "override EMISSIVE_LAYERS: bool = true;",
+        "override EMISSIVE_LAYERS: bool = false;",
+        1,
+    )
 }
 
 /// terrain.wgsl with [`MORE_SPRITE_ARRAYS`] arrays: `sprites_8`... at bindings 13 and up,
@@ -2174,6 +2190,10 @@ pub struct Renderer {
     /// (see `startup_step`).
     first_frame: FirstFrame,
     gpu_timer: Option<timing::GpuTimer>,
+    /// Its terrain looks for no emissive overlays (`WITHOUT_EMISSIVE`).
+    without_emissive: bool,
+    /// A frame brought the first overlays: it is to be made again to draw them.
+    emissive_rebuild: bool,
     /// GPU frame times (ms) read back since the caller last drained them.
     pub gpu_times: Vec<f32>,
     /// The last lightmap written, RGBA rows of sky level by block level
@@ -3908,7 +3928,14 @@ impl Renderer {
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
         let shown_panorama = previous.map(|renderer| &renderer.panorama);
         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
-        let gpu_timer = timing::GpuTimer::new(&device, &queue);
+        let gpu_timer = timing::GpuTimer::new(
+            &device,
+            &queue,
+            downlevel.contains(wgpu::DownlevelFlags::NONBLOCKING_QUERY_RESOLVE),
+        );
+        let without_emissive =
+            info.backend == wgpu::Backend::Gl && !crate::native_emissive::wanted();
+        WITHOUT_EMISSIVE.store(without_emissive, std::sync::atomic::Ordering::Relaxed);
         let shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon terrain"),
             source: wgpu::ShaderSource::Wgsl(terrain_shader().into()),
@@ -6057,6 +6084,8 @@ impl Renderer {
                 FirstFrame::Drawn
             },
             gpu_timer,
+            without_emissive,
+            emissive_rebuild: false,
             gpu_times: Vec::new(),
             lightmap_pixels: [0; 16 * 16 * 4],
             section_view: None,
@@ -8241,8 +8270,22 @@ impl Renderer {
             );
         }
     }
+    /// Whether the renderer is to be made again to draw emissive overlays; true once. Packs and
+    /// mods with an `emissive/` texture have it made with them, so this is only for a mod that
+    /// lays another sprite over a block.
+    pub fn take_emissive_rebuild(&mut self) -> bool {
+        std::mem::take(&mut self.emissive_rebuild)
+    }
+
     #[horizon_mod_api_macros::replaceable]
     pub fn render(&mut self, frame: &Frame) -> Result<bool> {
+        if self.without_emissive
+            && !frame.emissive_layers.is_empty()
+            && !crate::native_emissive::wanted()
+        {
+            crate::native_emissive::want();
+            self.emissive_rebuild = true;
+        }
         self.world_warp = frame.world_warp.filter(WorldWarp::is_valid);
         // A lost device cannot accept uploads either. Leave recovery to the
         // owner instead of submitting atlas patches to the invalid device.

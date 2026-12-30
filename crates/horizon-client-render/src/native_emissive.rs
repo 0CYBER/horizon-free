@@ -4,11 +4,22 @@
 use crate::resource_source::ResourceSource;
 use crate::sprites::Sprites;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Overlay pairs the terrain shader reads (`Globals.emissive_layers`, terrain.wgsl).
 pub const MAX: usize = 128;
 /// Native mods' own `emissive/` textures, as their API documents.
 const NATIVE: usize = 32;
+
+/// Whether a pack or a mod has had overlays since the game started ([`want`]).
+static WANTED: AtomicBool = AtomicBool::new(false);
+/// Overlays are here or on their way: from now on every terrain shader looks for them.
+pub(crate) fn want() {
+    WANTED.store(true, Ordering::Relaxed);
+}
+pub(crate) fn wanted() -> bool {
+    WANTED.load(Ordering::Relaxed)
+}
 
 /// Load only bounded, explicitly named emissive textures from the active pack.
 pub fn load(root: &ResourceSource, sprites: &mut Sprites) {
@@ -21,6 +32,9 @@ pub fn load(root: &ResourceSource, sprites: &mut Sprites) {
         .take(NATIVE)
         .collect();
     names.sort();
+    if !names.is_empty() {
+        want();
+    }
     for name in names {
         let _ = sprites.insert_limited(&name, 1 << 20);
     }
@@ -91,6 +105,9 @@ pub fn load_optifine(root: &ResourceSource, sprites: &mut Sprites) -> Vec<(Strin
             Ok(_) => pairs.push((base, overlay)),
             Err(e) => log::warn!("Horizon: emissive overlay {overlay} skipped: {e}"),
         }
+    }
+    if !pairs.is_empty() {
+        want();
     }
     pairs
 }

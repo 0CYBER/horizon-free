@@ -397,6 +397,48 @@ fn a_failed_renderer_puts_the_bound_arrays_back() {
     assert_eq!(count.into_inner(), MORE_SPRITE_ARRAYS);
 }
 
+/// OpenGL's terrain without emissive overlays compiles their loop out, which old Intel
+/// drivers run very slowly even with an empty table (#31760).
+#[test]
+fn terrain_without_emissive_overlays_translates_to_glsl() {
+    let source = super::without_emissive(&super::terrain_shader());
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
+    let stage = naga::ShaderStage::Vertex;
+    let (module, info) = naga::back::pipeline_constants::process_overrides(
+        &module,
+        &info,
+        Some((stage, "vs_terrain")),
+        &Default::default(),
+    )
+    .unwrap();
+    let mut glsl = String::new();
+    naga::back::glsl::Writer::new(
+        &mut glsl,
+        &module,
+        &info,
+        &naga::back::glsl::Options {
+            version: naga::back::glsl::Version::Desktop(400),
+            ..Default::default()
+        },
+        &naga::back::glsl::PipelineOptions {
+            shader_stage: stage,
+            entry_point: "vs_terrain".into(),
+            multiview: None,
+        },
+        naga::proc::BoundsCheckPolicies::default(),
+    )
+    .unwrap()
+    .write()
+    .unwrap();
+    assert!(glsl.contains("const bool EMISSIVE_LAYERS = false;"));
+}
+
 #[test]
 fn plain_solid_shaders_translate_for_every_backend() {
     // `SolidPipeline::plain` builds terrain.wgsl's solid entries with `HDR_LIGHTING`

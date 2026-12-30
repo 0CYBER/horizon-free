@@ -84,6 +84,10 @@ override SPRITE_SPLIT: u32 = 2048u;
 // branch never taken costs Apple GPUs ~15% of a solid pixel's time (gfx.rs's
 // `SolidPipeline`).
 override HDR_LIGHTING: bool = true;
+// Whether the vertex shaders look for emissive overlays: OpenGL's go without until a pack or a
+// mod has some, since old Intel drivers run the loop very slowly even with an empty table
+// (native_emissive.rs's `wanted`).
+override EMISSIVE_LAYERS: bool = true;
 // A sprite sampled with the given gradients, from whichever array holds its layer.
 fn sprite_grad(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let l = i32(layer % SPRITE_SPLIT);
@@ -996,17 +1000,19 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
     }
     // Let the whole draw skip loop setup when there are no overlays or dynamic lights.
     var emissive_layer = 0xffffffffu;
-    if globals.emissive_count.x != 0u {
-        // The pairs are sorted by base layer: stop at the first past this one.
-        let sprite_layer = layer & 0x7fffu;
-        for (var i = 0u; i < min(globals.emissive_count.x, 128u); i++) {
-            let pair = globals.emissive_layers[i];
-            if pair.x == sprite_layer {
-                emissive_layer = pair.y;
-                break;
-            }
-            if pair.x > sprite_layer {
-                break;
+    if EMISSIVE_LAYERS {
+        if globals.emissive_count.x != 0u {
+            // The pairs are sorted by base layer: stop at the first past this one.
+            let sprite_layer = layer & 0x7fffu;
+            for (var i = 0u; i < min(globals.emissive_count.x, 128u); i++) {
+                let pair = globals.emissive_layers[i];
+                if pair.x == sprite_layer {
+                    emissive_layer = pair.y;
+                    break;
+                }
+                if pair.x > sprite_layer {
+                    break;
+                }
             }
         }
     }

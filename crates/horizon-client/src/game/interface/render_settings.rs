@@ -87,6 +87,17 @@ impl Game<'_> {
             }
             return;
         }
+        // OpenGL's terrain is made without emissive overlays until there are some.
+        if self
+            .renderer
+            .as_mut()
+            .is_some_and(Renderer::take_emissive_rebuild)
+        {
+            if let Err(e) = self.rebuild_renderer() {
+                log::warn!("Horizon: the renderer for emissive overlays could not be made: {e}");
+            }
+            return;
+        }
         let picked = shader_packs::picked_pack(&self.settings);
         if picked.is_empty() {
             self.native_shaders.forget_selection();
