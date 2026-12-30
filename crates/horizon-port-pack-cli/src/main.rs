@@ -57,6 +57,19 @@ fn main() -> ExitCode {
         let config = option(&mut args, "--config")?;
         let hooks = option(&mut args, "--hooks")?;
         let offline = take_flag(&mut args, "--offline");
+        let given: Vec<&str> = [
+            ("--from", from.is_some()),
+            ("--resources", resources.is_some()),
+            ("--world", world.is_some()),
+            ("--resourcepack", resourcepack.is_some()),
+            ("--config", config.is_some()),
+            ("--hooks", hooks.is_some()),
+            ("--offline", offline),
+        ]
+        .into_iter()
+        .filter_map(|(name, given)| given.then_some(name))
+        .collect();
+        check_words(&args, &given)?;
         let config = config
             .as_deref()
             .map(|path| {
@@ -75,6 +88,7 @@ fn main() -> ExitCode {
                 let work = path(1)?;
                 let records: Vec<Record> = pipeline::read_json(&work.join("inventory.json"))?;
                 let only = rest();
+                pipeline::check_named(&records, &only)?;
                 let want = |r: &Record| {
                     if only.is_empty() {
                         pipeline::portable(r)
@@ -193,4 +207,84 @@ fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
     let before = args.len();
     args.retain(|a| a != name);
     args.len() != before
+}
+
+/// Refuses what the command doesn't take, with the options already out of `args` and named in `given`: a
+/// mistyped option, another command's option, or a word too many.
+fn check_words(args: &[String], given: &[&str]) -> Result<(), String> {
+    if let Some(option) = args.iter().find(|a| a.starts_with("--")) {
+        return Err(format!("unknown option {option}\n{USAGE}"));
+    }
+    // `fetch` and `carry` take any number of mod ids.
+    let (most, takes): (usize, &[&str]) = match args.first().map(String::as_str) {
+        Some("import" | "check") => (2, &[]),
+        Some("inventory") => (1, &["--offline"]),
+        Some("fetch") => (usize::MAX - 1, &["--from"]),
+        Some("carry") => (usize::MAX - 1, &["--resources"]),
+        Some("report") => (1, &[]),
+        Some("port") => (2, &["--from", "--resources", "--offline"]),
+        // The world is where it goes, instead of `<out>`.
+        Some("upgrade-datapack") => (
+            if given.contains(&"--world") { 1 } else { 2 },
+            &["--world", "--resourcepack", "--config"],
+        ),
+        Some("events") => (1, &["--hooks"]),
+        // An unknown command has its own answer.
+        _ => return Ok(()),
+    };
+    if let Some(option) = given.iter().find(|option| !takes.contains(option)) {
+        return Err(format!("{} takes no {option}\n{USAGE}", args[0]));
+    }
+    match args.get(1 + most) {
+        Some(word) => Err(format!("unknown argument {word}\n{USAGE}")),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_a_command_does_not_take_are_refused() {
+        let given = |args: &[&str], given: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            check_words(&args, given).map_err(|e| e.lines().next().unwrap().to_owned())
+        };
+        let check = |args: &[&str]| given(args, &[]);
+        assert_eq!(
+            check(&["inventory", "work", "--ofline"]),
+            Err("unknown option --ofline".into())
+        );
+        assert_eq!(
+            check(&["import", "pack.zip", "work", "more"]),
+            Err("unknown argument more".into())
+        );
+        for fine in [
+            &["import", "pack.zip", "work"][..],
+            &["inventory", "work"],
+            &["fetch", "work", "jei", "create"],
+            &["upgrade-datapack", "pack.zip"],
+            &["import"],
+            &[],
+        ] {
+            assert_eq!(check(fine), Ok(()), "{fine:?}");
+        }
+        for (args, option) in [
+            (&["carry", "work"][..], "--from"),
+            (&["fetch", "work"], "--resources"),
+            (&["import", "pack.zip", "work"], "--offline"),
+        ] {
+            let refused = format!("{} takes no {option}", args[0]);
+            assert_eq!(given(args, &[option]), Err(refused));
+        }
+        let port = ["--from", "--resources", "--offline"];
+        assert_eq!(given(&["port", "pack.zip", "work"], &port), Ok(()));
+        let world = ["--world", "--config"];
+        assert_eq!(given(&["upgrade-datapack", "pack.zip"], &world), Ok(()));
+        assert_eq!(
+            given(&["upgrade-datapack", "pack.zip", "out"], &world),
+            Err("unknown argument out".into())
+        );
+    }
 }

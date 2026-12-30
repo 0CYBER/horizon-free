@@ -21,6 +21,17 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Strin
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Refuses a mod id of `only` that the inventory doesn't have, so a mistyped one isn't passed over.
+pub fn check_named(records: &[inventory::Record], only: &[String]) -> Result<(), String> {
+    match only
+        .iter()
+        .find(|id| !records.iter().any(|r| r.key == **id))
+    {
+        Some(id) => Err(format!("no mod {id} in the pack's inventory")),
+        None => Ok(()),
+    }
+}
+
 /// Step 1: the pack at `pack` to `<work>/pack.json`.
 pub fn import(source: &Path, work: &Path, log: Log) -> Result<import::Pack, String> {
     let mut pack = import::import_with_jars(source, Some(work))?;
@@ -115,6 +126,7 @@ pub fn carry(
     log: Log,
 ) -> Result<usize, String> {
     let records: Vec<inventory::Record> = read_json(&work.join("inventory.json"))?;
+    check_named(&records, only)?;
     let facts_path = work.join("oracle/facts.json");
     let facts = if facts_path.exists() {
         let mut f = oracle::Facts::read(&facts_path)?;
@@ -381,6 +393,21 @@ pub fn port(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mistyped mod id carried nothing and still passed.
+    #[test]
+    fn a_mod_the_inventory_does_not_have_is_refused() {
+        let work = std::env::temp_dir().join(format!("port-pack-no-mod-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("inventory.json"), "[]").unwrap();
+        assert_eq!(
+            carry(&work, None, &["farmersdelihgt".into()], &|_| {}),
+            Err("no mod farmersdelihgt in the pack's inventory".into())
+        );
+        assert_eq!(carry(&work, None, &[], &|_| {}), Ok(0));
+        let _ = fs::remove_dir_all(&work);
+    }
 
     #[test]
     fn prepared_resources_without_items_json_still_carry() {

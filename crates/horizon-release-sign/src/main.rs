@@ -54,22 +54,22 @@ fn main() -> ExitCode {
 }
 
 /// The values of every `--name value` in `args`, and the other arguments.
-fn options(args: &[String], name: &str) -> (Vec<String>, Vec<String>) {
+fn options(args: &[String], name: &str) -> Result<(Vec<String>, Vec<String>), String> {
     let mut values = Vec::new();
     let mut rest = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         if arg == name {
-            values.extend(it.next().cloned());
+            values.push(it.next().ok_or(format!("{name} needs a value"))?.clone());
         } else {
             rest.push(arg.clone());
         }
     }
-    (values, rest)
+    Ok((values, rest))
 }
 
 fn tag_of(args: &[String]) -> Result<(String, Vec<String>), String> {
-    let (tags, rest) = options(args, "--tag");
+    let (tags, rest) = options(args, "--tag")?;
     let tag = tags.into_iter().next().ok_or("--tag <tag> is needed")?;
     Ok((tag, rest))
 }
@@ -92,14 +92,14 @@ fn file_hash(path: &Path) -> Result<String, String> {
 /// Checks a folder holding a release's assets, as the launcher does.
 fn check_folder(args: &[String]) -> Result<(), String> {
     let (tag, rest) = tag_of(args)?;
-    let (keys, rest) = options(&rest, "--key");
-    let (repositories, rest) = options(&rest, "--repository");
+    let (keys, rest) = options(&rest, "--key")?;
+    let (repositories, rest) = options(&rest, "--repository")?;
     let repository = repositories
         .first()
         .map(String::as_str)
         .unwrap_or("horizon-rust/horizon");
-    let (only, rest) = options(&rest, "--only");
-    let (signature_file, rest) = options(&rest, "--signature");
+    let (only, rest) = options(&rest, "--only")?;
+    let (signature_file, rest) = options(&rest, "--signature")?;
     let signature_file = signature_file
         .into_iter()
         .next()
@@ -109,12 +109,10 @@ fn check_folder(args: &[String]) -> Result<(), String> {
             "--signature names a file of the folder, not {signature_file:?}"
         ));
     }
-    let publishing = rest.iter().any(|a| a == "--publishing");
-    let folder = PathBuf::from(
-        rest.iter()
-            .find(|a| *a != "--publishing")
-            .ok_or("verify needs the release's folder")?,
-    );
+    let (flags, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|a| a == "--publishing");
+    let publishing = !flags.is_empty();
+    // A second name is refused: after `--only a.zip b.zip`, b.zip would go unchecked.
+    let folder = path_arg(&rest, "release folder")?;
     let keys = if keys.is_empty() {
         horizon_release_sign::trusted_keys_for(repository)
     } else {
@@ -163,7 +161,10 @@ fn check_folder(args: &[String]) -> Result<(), String> {
 /// Prints a new private key to stdout, which must be a pipe (into `gh secret set`), never a
 /// terminal, and writes its public key to `--public-out`.
 fn keygen(args: &[String]) -> Result<(), String> {
-    let (public_out, _) = options(args, "--public-out");
+    let (public_out, rest) = options(args, "--public-out")?;
+    if let Some(word) = rest.first() {
+        return Err(format!("keygen: unknown argument {word}"));
+    }
     let public_out = public_out
         .into_iter()
         .next()
@@ -183,7 +184,7 @@ fn keygen(args: &[String]) -> Result<(), String> {
 
 /// The one value of `--name`, and the other arguments.
 fn one(args: &[String], name: &str) -> Result<(String, Vec<String>), String> {
-    let (values, rest) = options(args, name);
+    let (values, rest) = options(args, name)?;
     match values.as_slice() {
         [value] => Ok((value.clone(), rest)),
         _ => Err(format!("{name} <value> is needed once")),
@@ -297,4 +298,40 @@ fn verify_list(args: &[String]) -> Result<(), String> {
         return Err(format!("{} has no list", folder.display()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keygen_writes_no_key_when_it_is_asked_for_more() {
+        let file = std::env::temp_dir().join(format!("horizon-keygen-{}", std::process::id()));
+        for word in ["--typo", "extra"] {
+            let args = ["--public-out", file.to_str().unwrap(), word].map(str::to_owned);
+            let error = keygen(&args).unwrap_err();
+            assert_eq!(error, format!("keygen: unknown argument {word}"));
+            assert!(!file.exists());
+        }
+    }
+
+    /// `verify --tag T --only a.zip b.zip DIR` checked a.zip alone, in the folder b.zip.
+    #[test]
+    fn verify_refuses_a_second_name_and_an_option_without_its_value() {
+        for (args, expected) in [
+            (
+                &["--tag", "v1", "--only", "a.zip", "dir", "b.zip"][..],
+                r#"one release folder is needed, not ["dir", "b.zip"]"#,
+            ),
+            (&["--tag", "v1", "dir", "--only"], "--only needs a value"),
+            (&["dir", "--tag"], "--tag needs a value"),
+            (
+                &["--tag", "v1", "--publishing"],
+                "one release folder is needed, not []",
+            ),
+        ] {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            assert_eq!(check_folder(&args).unwrap_err(), expected);
+        }
+    }
 }
