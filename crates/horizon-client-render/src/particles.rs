@@ -34,12 +34,18 @@ use std::{
 
 pub use horizon_client_core::particle_type::ParticleType;
 pub use horizon_items::firework::{DYE_FIREWORK_COLORS, FireworkExplosion, FireworkShape};
+mod atmosphere;
+mod bursts;
 mod collide;
+mod debris;
+mod effects;
 mod explosions;
+mod fluids;
 pub use explosions::ExplosionParticle;
 mod groups;
 pub mod hooks;
 mod mod_behaviour;
+mod motion;
 mod native;
 mod spawn;
 pub use groups::register_particle_groups;
@@ -837,13 +843,34 @@ impl Particle {
             self.velocity[2] = 0.0;
         }
     }
-    /// `Particle.tick`.
-    fn base_tick(&mut self, level: &ParticleLevel) {
+    /// Remember the last position and test the pre-increment age, without
+    /// advancing roll (unlike the public controller's `advance_age`).
+    fn tick_age(&mut self) -> bool {
         self.previous = self.position;
         let age = self.age;
         self.age += 1;
         if age >= self.lifetime {
             self.removed = true;
+            return false;
+        }
+        true
+    }
+
+    /// Countdown particles consume lifetime instead of advancing age.
+    fn tick_countdown(&mut self) -> bool {
+        self.previous = self.position;
+        let lifetime = self.lifetime;
+        self.lifetime -= 1;
+        if lifetime <= 0 {
+            self.removed = true;
+            return false;
+        }
+        true
+    }
+
+    /// `Particle.tick`.
+    fn base_tick(&mut self, level: &ParticleLevel) {
+        if !self.tick_age() {
             return;
         }
         self.velocity[1] -= 0.04 * f64::from(self.gravity);
@@ -2025,6 +2052,59 @@ impl ParticleEngine {
     fn sprite_from_age(&self, p: &mut Particle) {
         sprite_from_age_in(&self.set_sprites, p);
     }
+
+    /// A native mod's SimpleParticleType: vanilla's TextureSheetParticle with
+    /// the sprite set its `particles/<name>.json` names, no tint, 20..40 ticks.
+    fn make_native(
+        &self,
+        name: &str,
+        o: &ParticleOptions,
+        p: [f64; 3],
+        v: [f64; 3],
+        seed: i64,
+    ) -> Option<Particle> {
+        let entry = self.mod_sets.get(name)?;
+        let (set, behaviour, provider, group) = (
+            entry.set,
+            entry.behaviour,
+            entry.provider.clone(),
+            entry.group,
+        );
+        let mut r = LegacyRandom::new(seed);
+        let mut q = Particle::moving(&mut r, ParticleType::Smoke, p, v);
+        q.ty = ParticleType::Smoke;
+        q.gravity = 0.0;
+        q.rgba = [1.0; 4];
+        q.lifetime = 20 + r.next_int_bound(20).unwrap_or(0);
+        q.set = Some(set);
+        q.group = group;
+        let sprites = &self.set_sprites[set as usize];
+        q.sprite =
+            Sprite::Index(sprites[r.next_int_bound(sprites.len() as i32).unwrap_or(0) as usize]);
+        if let Some(behaviour) = behaviour {
+            behaviour.apply(&mut q, v, &mut r);
+            if behaviour.starts_on_first_sprite() {
+                q.sprite = Sprite::Index(sprites[0]);
+            }
+        }
+        if let Some(provider) = provider {
+            // The declared values seed the particle; the provider owns its tick from here.
+            // Its sprite is chosen by frame, so the set stays attached.
+            let frame = sprites
+                .iter()
+                .position(|&s| matches!(q.sprite, Sprite::Index(i) if i == s))
+                .unwrap_or(0);
+            q.set = Some(set);
+            q.behaviour = Behaviour::Controlled { translucent: true };
+            q.controller = Some(Box::new(native::Provided::new(
+                provider,
+                frame as u32,
+                o.data,
+            )));
+        }
+        Some(q)
+    }
+
     #[allow(clippy::too_many_lines)]
     /// `ParticleProvider.createParticle`: provider draws use the engine's
     /// random, constructor and tick draws the particle's own (seeded `seed`).
@@ -2037,8 +2117,6 @@ impl ParticleEngine {
     ) -> Option<Particle> {
         use ParticleType as T;
         let ty = o.ty;
-        // A native mod's SimpleParticleType: vanilla's TextureSheetParticle with
-        // the sprite set its particles/<name>.json names, no tint, 20..40 ticks.
         // A pack's custom particle: a new type, or one replacing the vanilla type of its id.
         if let Some(registry) = &self.polytone {
             let custom = match &o.mod_particle {
@@ -2067,47 +2145,7 @@ impl ParticleEngine {
             }
         }
         if let Some(name) = &o.mod_particle {
-            let entry = self.mod_sets.get(name.as_ref())?;
-            let (set, behaviour, provider, group) = (
-                entry.set,
-                entry.behaviour,
-                entry.provider.clone(),
-                entry.group,
-            );
-            let mut r = LegacyRandom::new(seed);
-            let mut q = Particle::moving(&mut r, ParticleType::Smoke, p, v);
-            q.ty = ParticleType::Smoke;
-            q.gravity = 0.0;
-            q.rgba = [1.0; 4];
-            q.lifetime = 20 + r.next_int_bound(20).unwrap_or(0);
-            q.set = Some(set);
-            q.group = group;
-            let sprites = &self.set_sprites[set as usize];
-            q.sprite = Sprite::Index(
-                sprites[r.next_int_bound(sprites.len() as i32).unwrap_or(0) as usize],
-            );
-            if let Some(behaviour) = behaviour {
-                behaviour.apply(&mut q, v, &mut r);
-                if behaviour.starts_on_first_sprite() {
-                    q.sprite = Sprite::Index(sprites[0]);
-                }
-            }
-            if let Some(provider) = provider {
-                // The declared values seed the particle; the provider owns its tick from here.
-                // Its sprite is chosen by frame, so the set stays attached.
-                let frame = sprites
-                    .iter()
-                    .position(|&s| matches!(q.sprite, Sprite::Index(i) if i == s))
-                    .unwrap_or(0);
-                q.set = Some(set);
-                q.behaviour = Behaviour::Controlled { translucent: true };
-                q.controller = Some(Box::new(native::Provided::new(
-                    provider,
-                    frame as u32,
-                    o.data,
-                )));
-            }
-            return Some(q);
+            return self.make_native(name.as_ref(), o, p, v, seed);
         }
         // `ElderGuardianParticle$Provider`: a model apparition in the
         // ELDER_GUARDIANS group, not a sprite quad, so it queues like the
@@ -2121,41 +2159,9 @@ impl ParticleEngine {
         let r = &mut local;
         let mut particle = match ty {
             T::Block | T::BlockCrumble | T::DustPillar => {
-                let (sprite, tint) = o.block.clone()?;
-                let mut q = Particle::terrain(r, p, v, sprite, tint);
-                q.ty = ty;
-                let pr = &mut self.random;
-                if ty == T::BlockCrumble {
-                    q.velocity = [0.0; 3];
-                    q.lifetime = pr.next_int_bound(10).unwrap_or(0) + 1;
-                } else if ty == T::DustPillar {
-                    q.velocity = [
-                        pr.next_gaussian() / 30.0,
-                        v[1] + pr.next_gaussian() / 2.0,
-                        pr.next_gaussian() / 30.0,
-                    ];
-                    q.lifetime = pr.next_int_bound(20).unwrap_or(0) + 20;
-                }
-                q
+                debris::terrain(&mut self.random, r, o, p, v)?
             }
-            T::FallingDust => {
-                let &(_, tint) = o.block.as_ref()?;
-                let mut q = Particle::at(r, ty, p);
-                q.set_color(
-                    ((tint >> 16) & 255) as f32 / 255.0,
-                    ((tint >> 8) & 255) as f32 / 255.0,
-                    (tint & 255) as f32 / 255.0,
-                );
-                q.size *= 0.674_999_95;
-                let base = (32.0 / (r.next_float() * 0.8 + 0.2)) as i32;
-                q.lifetime = ((base as f32 * 0.9) as i32).max(1);
-                let rot_speed = (r.next_float() - 0.5) * 0.1;
-                q.roll = r.next_float() * std::f32::consts::TAU;
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::FallingDust { rot_speed };
-                q.set = set;
-                q
-            }
+            T::FallingDust => debris::falling_dust(r, o, p, set)?,
             T::Smoke
             | T::LargeSmoke
             | T::WhiteSmoke
@@ -2164,227 +2170,17 @@ impl ParticleEngine {
             | T::DustPlume
             | T::NoxiousGas
             | T::GeyserBase
-            | T::GeyserPoof => {
-                // BaseAshSmokeParticle(dir, xa, scale, colorRandom, maxLifetime, gravity, hasPhysics).
-                let (dir, scale, color_random, max_lifetime, gravity, physics, vel) = match ty {
-                    T::Smoke | T::WhiteSmoke => ([0.1, 0.1, 0.1], 1.0, 0.3, 8, -0.1, true, v),
-                    T::LargeSmoke => ([0.1, 0.1, 0.1], 2.5, 0.3, 8, -0.1, true, v),
-                    T::Ash => ([0.1, -0.1, 0.1], 1.0, 0.5, 20, 0.1, false, [0.0; 3]),
-                    // DustPlumeParticle: ya + 0.15F.
-                    T::DustPlume => (
-                        [0.7, 0.6, 0.7],
-                        1.0,
-                        0.5,
-                        7,
-                        0.5,
-                        false,
-                        [v[0], v[1] + f64::from(0.15f32), v[2]],
-                    ),
-                    // NoxiousGasParticle.Provider: scale 3.
-                    T::NoxiousGas => ([0.1, 0.1, 0.1], 3.0, 0.3, 5, -0.02, true, v),
-                    // GeyserBaseParticle: the burst impulse scales every axis.
-                    T::GeyserBase | T::GeyserPoof => {
-                        let (water_blocks, burst_impulse_base) = o.geyser?;
-                        let burst_impulse = burst_impulse_base + 0.25 * water_blocks as f32;
-                        (
-                            [f64::from(burst_impulse); 3],
-                            3.0 + 0.125 * water_blocks as f32,
-                            0.0,
-                            0,
-                            0.0,
-                            true,
-                            v,
-                        )
-                    }
-                    _ => {
-                        // WhiteAshParticle.Provider draws the motion; since 26.4
-                        // the x/z draws are `randomDirection` (2F * nextFloat - 1F).
-                        let pr = &mut self.random;
-                        let dir = |pr: &mut LegacyRandom| f64::from(2.0 * pr.next_float() - 1.0);
-                        let xa = dir(pr) * -1.9 * dir(pr) * 0.1;
-                        let ya = f64::from(pr.next_float())
-                            * -0.5
-                            * f64::from(pr.next_float())
-                            * 0.1
-                            * 5.0;
-                        let za = dir(pr) * -1.9 * dir(pr) * 0.1;
-                        ([0.1, -0.1, 0.1], 1.0, 0.0, 20, 0.0125, false, [xa, ya, za])
-                    }
-                };
-                // GeyserBaseParticle.Provider: a random spot half a block
-                // around the point, a fifth of a block up (the provider's
-                // random, as float arithmetic added to the double position).
-                let p = if matches!(ty, T::GeyserBase | T::GeyserPoof) {
-                    let pr = &mut self.random;
-                    let x = p[0] + f64::from((pr.next_float() - 0.5) * 0.5);
-                    let y = p[1] + f64::from((pr.next_float() - 0.5) * 0.5) + f64::from(0.2f32);
-                    let z = p[2] + f64::from((pr.next_float() - 0.5) * 0.5);
-                    [x, y, z]
-                } else {
-                    p
-                };
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.friction = 0.96;
-                q.gravity = gravity;
-                q.speed_up_when_y_blocked = true;
-                for i in 0..3 {
-                    q.velocity[i] = q.velocity[i] * f64::from(dir[i] as f32) + vel[i];
-                }
-                let col = r.next_float() * color_random;
-                q.set_color(col, col, col);
-                q.size *= 0.75 * scale;
-                q.lifetime = ((f64::from(max_lifetime) / (f64::from(r.next_float()) * 0.8 + 0.2)
-                    * f64::from(scale)) as i32)
-                    .max(1);
-                q.has_physics = physics;
-                if matches!(ty, T::WhiteSmoke | T::WhiteAsh) {
-                    q.set_color(186.0 / 255.0, 177.0 / 255.0, 194.0 / 255.0);
-                }
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::Animated;
-                if ty == T::DustPlume {
-                    let shift = r.next_float() * 0.2;
-                    q.set_color(
-                        186.0 / 255.0 - shift,
-                        177.0 / 255.0 - shift,
-                        194.0 / 255.0 - shift,
-                    );
-                    q.behaviour = Behaviour::DustPlume;
-                }
-                match ty {
-                    // NoxiousGasParticle: white, living `6 / (0.5 to 1) * 3`
-                    // ticks, fading out over its second half.
-                    T::NoxiousGas => {
-                        q.set_color(1.0, 1.0, 1.0);
-                        q.lifetime = (6.0 / (f64::from(r.next_float()) * 0.5 + 0.5)
-                            * f64::from(3.0f32)) as i32;
-                        q.behaviour = Behaviour::NoxiousGas {
-                            fade_start: q.lifetime as f32 / 2.0,
-                        };
-                    }
-                    // GeyserBaseParticle: white, only ever rising, 20 to 25 ticks.
-                    T::GeyserBase | T::GeyserPoof => {
-                        q.friction = 0.725;
-                        q.set_color(1.0, 1.0, 1.0);
-                        q.velocity[1] = q.velocity[1].abs();
-                        let lifetime_factor = 0.8 + 0.2 * self.level_random.next_float();
-                        q.lifetime = (25.0 * lifetime_factor) as i32;
-                    }
-                    _ => {}
-                }
-                q.set = set;
-                q
-            }
-            // NoxiousGasCloudParticle: lives 20 ticks, draws nothing itself.
-            T::NoxiousGasCloud => {
-                let mut q = Particle::base_at(r, ty, p);
-                q.lifetime = 20;
-                q.no_render = true;
-                q.behaviour = Behaviour::NoxiousGasCloud;
-                q
-            }
-            // GeyserEruptionParticle: lives 20 ticks, draws nothing itself.
-            T::Geyser => {
-                let (water_blocks, _) = o.geyser?;
-                let mut q = Particle::base_at(r, ty, p);
-                q.lifetime = 20;
-                q.no_render = true;
-                q.behaviour = Behaviour::GeyserEruption {
-                    water_blocks,
-                    aux: v,
-                };
-                q
-            }
-            // GeyserPlumeParticle, after its provider's random placement.
-            T::GeyserPlume => {
-                let (water_blocks, _) = o.geyser?;
-                let pr = &mut self.random;
-                let at = [
-                    p[0] + f64::from((pr.next_float() - 0.5) * 0.2),
-                    p[1] + f64::from(pr.next_float()),
-                    p[2] + f64::from((pr.next_float() - 0.5) * 0.2),
-                ];
-                let plume_height = 5 * water_blocks.max(1);
-                let mut q = Particle::moving(r, ty, at, v);
-                q.has_physics = true;
-                q.speed_up_when_y_blocked = true;
-                q.lifetime = plume_height * 5;
-                q.velocity[1] = 0.0;
-                let level = &mut self.level_random;
-                let spray = [
-                    (level.next_float() - 0.5) * 0.2,
-                    (level.next_float() - 0.5) * 0.2,
-                ];
-                q.friction = 1.0;
-                let propulsion =
-                    (if water_blocks == 1 { 1.5 } else { 1.0 }) * plume_height as f32 * 1.45;
-                q.gravity = -propulsion;
-                let initial_size = q.size * 0.75;
-                let min_size = initial_size * (2.0 + plume_height as f32 / 8.0);
-                let max_size = initial_size * (3.0 + plume_height as f32 / 8.0);
-                q.size = min_size;
-                q.behaviour = Behaviour::GeyserPlume {
-                    start_y: at[1],
-                    max_y: at[1] + f64::from(plume_height) - 1.0,
-                    propulsion,
-                    spray,
-                    min_size,
-                    max_size,
-                    done: false,
-                };
-                q.set = set;
-                q
-            }
+            | T::GeyserPoof => atmosphere::smoke(self, r, o, p, v, set)?,
+            T::NoxiousGasCloud => atmosphere::gas_cloud(r, ty, p),
+            T::Geyser => atmosphere::eruption(r, o, p, v)?,
+            T::GeyserPlume => atmosphere::plume(self, r, o, p, v, set)?,
             T::Flame
             | T::SoulFireFlame
             | T::CopperFireFlame
             | T::SmallFlame
             | T::Soul
-            | T::SculkSoul => {
-                // RisingParticle.
-                let mut q = Particle::moving(r, ty, p, v);
-                q.friction = 0.96;
-                for i in 0..3 {
-                    q.velocity[i] = q.velocity[i] * f64::from(0.01f32) + v[i];
-                }
-                for i in 0..3 {
-                    q.position[i] += f64::from((r.next_float() - r.next_float()) * 0.05);
-                }
-                // RisingParticle moves x/y/z but not the bounding box.
-                q.previous = p;
-                q.lifetime = (8.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32 + 4;
-                if matches!(ty, T::Soul | T::SculkSoul) {
-                    q.scale(1.5);
-                    q.behaviour = Behaviour::Animated;
-                    q.set = set;
-                    if ty == T::SculkSoul {
-                        q.light = Light::Block15;
-                    }
-                } else {
-                    q.free_move = true;
-                    q.size_curve = Size::Flame;
-                    q.light = Light::AgeEmission;
-                    if ty == T::SmallFlame {
-                        q.scale(0.5);
-                    }
-                }
-                q
-            }
-            T::Lava => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.gravity = 0.75;
-                q.friction = 0.999;
-                q.velocity[0] *= f64::from(0.8f32);
-                q.velocity[1] *= f64::from(0.8f32);
-                q.velocity[2] *= f64::from(0.8f32);
-                q.velocity[1] = f64::from(r.next_float() * 0.4 + 0.05);
-                q.size *= r.next_float() * 2.0 + 0.2;
-                q.lifetime = (16.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.size_curve = Size::Lava;
-                q.light = Light::Block15;
-                q.behaviour = Behaviour::Lava;
-                q
-            }
+            | T::SculkSoul => atmosphere::rising(r, ty, p, v, set),
+            T::Lava => fluids::lava(r, ty, p),
             T::DrippingWater
             | T::FallingWater
             | T::DrippingLava
@@ -2401,1133 +2197,73 @@ impl ParticleEngine {
             | T::DrippingDripstoneWater
             | T::FallingDripstoneWater
             | T::DrippingDripstoneLava
-            | T::FallingDripstoneLava => {
-                // The provider picks the sprite first (`sprite.get(random)`).
-                let sprite = self.sprite_from_set_index(set);
-                let mut q = Particle::at(r, ty, p);
-                q.sprite = sprite;
-                q.set_size(0.01, 0.01);
-                q.gravity = 0.06;
-                let water = [0.2, 0.3, 1.0];
-                let lava = [1.0, 0.285_714_3, 0.083_333_336];
-                let tear = [0.511_718_75, 0.031_25, 0.890_625];
-                let (fluid, stage, next, color, sound) = match ty {
-                    T::DrippingWater => (
-                        Fluid::Water,
-                        DripStage::Hang,
-                        Some(T::FallingWater),
-                        Some(water),
-                        None,
-                    ),
-                    T::FallingWater => (
-                        Fluid::Water,
-                        DripStage::FallAndLand,
-                        Some(T::Splash),
-                        Some(water),
-                        None,
-                    ),
-                    T::DrippingLava => (
-                        Fluid::Lava,
-                        DripStage::CoolingHang,
-                        Some(T::FallingLava),
-                        None,
-                        None,
-                    ),
-                    T::FallingLava => (
-                        Fluid::Lava,
-                        DripStage::FallAndLand,
-                        Some(T::LandingLava),
-                        Some(lava),
-                        None,
-                    ),
-                    T::LandingLava => (Fluid::Lava, DripStage::Land, None, Some(lava), None),
-                    T::DrippingHoney => (
-                        Fluid::None,
-                        DripStage::Hang,
-                        Some(T::FallingHoney),
-                        Some([0.622, 0.508, 0.082]),
-                        None,
-                    ),
-                    T::FallingHoney => (
-                        Fluid::None,
-                        DripStage::FallAndLand,
-                        Some(T::LandingHoney),
-                        Some([0.582, 0.448, 0.082]),
-                        Some("minecraft:block.beehive.drip"),
-                    ),
-                    T::LandingHoney => (
-                        Fluid::None,
-                        DripStage::Land,
-                        None,
-                        Some([0.522, 0.408, 0.082]),
-                        None,
-                    ),
-                    T::FallingNectar => (
-                        Fluid::None,
-                        DripStage::Fall,
-                        None,
-                        Some([0.92, 0.782, 0.72]),
-                        None,
-                    ),
-                    T::FallingSporeBlossom => (
-                        Fluid::None,
-                        DripStage::Fall,
-                        None,
-                        Some([0.32, 0.5, 0.22]),
-                        None,
-                    ),
-                    T::DrippingObsidianTear => (
-                        Fluid::None,
-                        DripStage::Hang,
-                        Some(T::FallingObsidianTear),
-                        Some(tear),
-                        None,
-                    ),
-                    T::FallingObsidianTear => (
-                        Fluid::None,
-                        DripStage::FallAndLand,
-                        Some(T::LandingObsidianTear),
-                        Some(tear),
-                        None,
-                    ),
-                    T::LandingObsidianTear => {
-                        (Fluid::None, DripStage::Land, None, Some(tear), None)
-                    }
-                    T::DrippingDripstoneWater => (
-                        Fluid::Water,
-                        DripStage::Hang,
-                        Some(T::FallingDripstoneWater),
-                        Some(water),
-                        None,
-                    ),
-                    T::FallingDripstoneWater => (
-                        Fluid::Water,
-                        DripStage::FallAndLand,
-                        Some(T::Splash),
-                        Some(water),
-                        Some("minecraft:block.pointed_dripstone.drip_water"),
-                    ),
-                    T::DrippingDripstoneLava => (
-                        Fluid::Lava,
-                        DripStage::CoolingHang,
-                        Some(T::FallingDripstoneLava),
-                        None,
-                        None,
-                    ),
-                    _ => (
-                        Fluid::Lava,
-                        DripStage::FallAndLand,
-                        Some(T::LandingLava),
-                        Some(lava),
-                        Some("minecraft:block.pointed_dripstone.drip_lava"),
-                    ),
-                };
-                match stage {
-                    DripStage::Hang | DripStage::CoolingHang => {
-                        q.gravity *= 0.02;
-                        q.lifetime = 40;
-                    }
-                    DripStage::FallAndLand => {
-                        q.lifetime = (64.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32
-                    }
-                    DripStage::Land => {
-                        q.lifetime = (16.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32
-                    }
-                    DripStage::Fall => {}
-                }
-                match ty {
-                    T::FallingHoney | T::FallingObsidianTear => q.gravity = 0.01,
-                    T::DrippingHoney | T::DrippingObsidianTear => {
-                        q.gravity *= 0.01;
-                        q.lifetime = 100;
-                    }
-                    // Lifetimes the providers draw from their own random.
-                    T::LandingHoney => {
-                        q.lifetime =
-                            (128.0 / (f64::from(self.random.next_float()) * 0.8 + 0.2)) as i32
-                    }
-                    T::LandingObsidianTear => {
-                        q.lifetime =
-                            (28.0 / (f64::from(self.random.next_float()) * 0.8 + 0.2)) as i32
-                    }
-                    T::FallingNectar => {
-                        q.lifetime =
-                            (16.0 / (f64::from(self.random.next_float()) * 0.8 + 0.2)) as i32;
-                        q.gravity = 0.007;
-                    }
-                    T::FallingSporeBlossom => {
-                        q.lifetime = (64.0 / (r.next_float() * (0.9 - 0.1) + 0.1)) as i32;
-                        q.gravity = 0.005;
-                    }
-                    _ => {}
-                }
-                // Since 26.4 the lava providers set `isGlowing`, like the tears.
-                if fluid == Fluid::Lava
-                    || matches!(
-                        ty,
-                        T::DrippingObsidianTear | T::FallingObsidianTear | T::LandingObsidianTear
-                    )
-                {
-                    q.light = Light::Block15;
-                }
-                if let Some(c) = color {
-                    q.set_color(c[0], c[1], c[2]);
-                }
-                q.behaviour = Behaviour::Drip {
-                    fluid,
-                    stage,
-                    next,
-                    sound,
-                };
-                q
-            }
-            T::Rain | T::Splash => {
-                // WaterDropParticle.
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.velocity[0] *= f64::from(0.3f32);
-                q.velocity[1] = f64::from(r.next_float() * 0.2 + 0.1);
-                q.velocity[2] *= f64::from(0.3f32);
-                q.set_size(0.01, 0.01);
-                q.gravity = 0.06;
-                q.lifetime = (8.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                if ty == T::Splash {
-                    q.gravity = 0.04;
-                    if v[1] == 0.0 && (v[0] != 0.0 || v[2] != 0.0) {
-                        q.velocity = [v[0], 0.1, v[2]];
-                    }
-                }
-                q.behaviour = Behaviour::WaterDrop;
-                q
-            }
-            T::Bubble | T::BubbleColumnUp => {
-                let mut q = Particle::at(r, ty, p);
-                q.set_size(0.02, 0.02);
-                q.size *= r.next_float() * 0.6 + 0.2;
-                for i in 0..3 {
-                    q.velocity[i] =
-                        v[i] * f64::from(0.2f32) + f64::from((r.next_float() * 2.0 - 1.0) * 0.02);
-                }
-                if ty == T::Bubble {
-                    q.lifetime = (8.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                    q.behaviour = Behaviour::Bubble;
-                } else {
-                    q.gravity = -0.125;
-                    q.friction = 0.85;
-                    q.lifetime = (40.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                    q.behaviour = Behaviour::BubbleColumnUp {
-                        pop_chance: o.scale,
-                    };
-                }
-                q
-            }
-            T::SulfurBubbles => {
-                let mut q = Particle::at(r, ty, p);
-                q.gravity = -0.04;
-                q.friction = 0.85;
-                q.set_size(0.02, 0.02);
-                q.velocity[0] =
-                    v[0] * f64::from(0.2f32) + f64::from((r.next_float() * 2.0 - 1.0) * 0.02);
-                // The provider passes `yAux` as `za`, so the Z speed comes from Y.
-                q.velocity[2] =
-                    v[1] * f64::from(0.2f32) + f64::from((r.next_float() * 2.0 - 1.0) * 0.02);
-                let size_start = 0.02 + 0.02 * r.next_float();
-                q.size = size_start;
-                q.lifetime = i32::MAX;
-                q.behaviour = Behaviour::SulfurBubble {
-                    y_start: p[1],
-                    y_end: p[1] + 4.0 - 1.0,
-                    size_start,
-                    y_prev: p[1],
-                };
-                q
-            }
-            T::BubblePop => {
-                let mut q = Particle::at(r, ty, p);
-                q.lifetime = 4;
-                q.gravity = 0.008;
-                q.velocity = v;
-                q.behaviour = Behaviour::BubblePop;
-                q.set = set;
-                q
-            }
-            T::CurrentDown => {
-                let mut q = Particle::at(r, ty, p);
-                q.lifetime = (r.next_float() * 60.0) as i32 + 30;
-                q.has_physics = false;
-                q.velocity = [0.0, -0.05, 0.0];
-                q.set_size(0.02, 0.02);
-                q.size *= r.next_float() * 0.6 + 0.2;
-                q.gravity = 0.002;
-                q.behaviour = Behaviour::CurrentDown {
-                    angle: 0.0,
-                    radius: o.scale,
-                };
-                q
-            }
+            | T::FallingDripstoneLava => fluids::drip(self, r, ty, p, set),
+            T::Rain | T::Splash => fluids::water_drop(r, ty, p, v),
+            T::Bubble | T::BubbleColumnUp => fluids::bubble(r, o, p, v),
+            T::SulfurBubbles => fluids::sulfur_bubble(r, ty, p, v),
+            T::BubblePop => fluids::bubble_pop(r, ty, p, v, set),
+            T::CurrentDown => fluids::current_down(r, o, p),
             T::Underwater | T::CrimsonSpore | T::WarpedSpore | T::SporeBlossomAir => {
-                // SuspendedParticle; the providers draw motion, then the sprite.
-                let below = [p[0], p[1] - 0.125, p[2]];
-                let pr = &mut self.random;
-                let vel = match ty {
-                    T::CrimsonSpore => [
-                        pr.next_gaussian() * f64::from(1.0e-6f32),
-                        pr.next_gaussian() * f64::from(1.0e-4f32),
-                        pr.next_gaussian() * f64::from(1.0e-6f32),
-                    ],
-                    T::WarpedSpore => [
-                        0.0,
-                        f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1,
-                        0.0,
-                    ],
-                    _ => [0.0, f64::from(-0.8f32), 0.0],
-                };
-                let sprite = self.sprite_from_set_index(set);
-                let mut q = if ty == T::Underwater {
-                    let mut q = Particle::at(r, ty, below);
-                    q.set_size(0.01, 0.01);
-                    q.size *= r.next_float() * 0.6 + 0.2;
-                    q
-                } else {
-                    let mut q = Particle::moving(r, ty, below, vel);
-                    q.set_size(0.01, 0.01);
-                    q.size *= r.next_float() * 0.6 + 0.6;
-                    q
-                };
-                q.lifetime = (16.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.has_physics = false;
-                q.friction = 1.0;
-                q.gravity = 0.0;
-                match ty {
-                    T::Underwater => q.set_color(0.4, 0.4, 0.7),
-                    T::CrimsonSpore => q.set_color(0.9, 0.4, 0.5),
-                    T::WarpedSpore => {
-                        q.set_color(0.1, 0.1, 0.3);
-                        q.set_size(0.001, 0.001);
-                    }
-                    _ => {
-                        q.lifetime = self.random.next_int_bound(501).unwrap_or(0) + 500;
-                        q.gravity = 0.01;
-                        q.set_color(0.32, 0.5, 0.22);
-                    }
-                }
-                q.sprite = sprite;
-                q
+                motion::suspended(self, r, ty, p, set)
             }
-            T::Portal | T::ReversePortal => {
-                let mut q = Particle::at(r, ty, p);
-                q.velocity = v;
-                q.size = 0.1 * (r.next_float() * 0.2 + 0.5);
-                let br = r.next_float() * 0.6 + 0.4;
-                q.set_color(br * 0.9, br * 0.3, br);
-                q.lifetime = (r.next_float() * 10.0) as i32 + 40;
-                q.free_move = true;
-                q.light = Light::AgeEmission4;
-                if ty == T::Portal {
-                    q.size_curve = Size::Portal;
-                    q.behaviour = Behaviour::Portal { start: p };
-                } else {
-                    q.size *= 1.5;
-                    q.lifetime = (r.next_float() * 2.0) as i32 + 60;
-                    q.size_curve = Size::ReversePortal;
-                    q.behaviour = Behaviour::ReversePortal;
-                }
-                q
-            }
-            T::Enchant | T::Nautilus | T::VaultConnection => {
-                let mut q = Particle::at(r, ty, p);
-                let alpha = if ty == T::VaultConnection {
-                    [0.0, 0.6, 0.25, 1.0]
-                } else {
-                    [1.0, 1.0, 0.0, 1.0]
-                };
-                q.rgba[3] = alpha[0];
-                q.velocity = v;
-                let start = [p[0] + v[0], p[1] + v[1], p[2] + v[2]];
-                q.previous = start;
-                q.set_pos(start);
-                q.position = start;
-                q.size = 0.1 * (r.next_float() * 0.5 + 0.2);
-                let br = r.next_float() * 0.6 + 0.4;
-                q.set_color(0.9 * br, 0.9 * br, br);
-                q.has_physics = false;
-                q.lifetime = (r.next_float() * 10.0) as i32 + 30;
-                q.free_move = true;
-                q.light = if ty == T::VaultConnection {
-                    Light::Block15
-                } else {
-                    Light::AgeEmission4
-                };
-                q.behaviour = Behaviour::FlyTowards { start: p, alpha };
-                if ty == T::VaultConnection {
-                    q.scale(1.5);
-                }
-                q
-            }
-            T::Crit | T::EnchantedHit | T::DamageIndicator => {
-                let vel = if ty == T::DamageIndicator {
-                    [v[0], v[1] + 1.0, v[2]]
-                } else {
-                    v
-                };
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.friction = 0.7;
-                q.gravity = 0.5;
-                for i in 0..3 {
-                    q.velocity[i] = q.velocity[i] * f64::from(0.1f32) + vel[i] * 0.4;
-                }
-                let col = r.next_float() * 0.3 + 0.6;
-                q.set_color(col, col, col);
-                q.size *= 0.75;
-                q.lifetime = ((6.0 / (f64::from(r.next_float()) * 0.8 + 0.6)) as i32).max(1);
-                q.has_physics = false;
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::Crit;
-                q.pre_tick = true;
-                q
-            }
-            T::Heart | T::AngryVillager => {
-                let at = if ty == T::AngryVillager {
-                    [p[0], p[1] + 0.5, p[2]]
-                } else {
-                    p
-                };
-                let mut q = Particle::moving(r, ty, at, [0.0; 3]);
-                q.speed_up_when_y_blocked = true;
-                q.friction = 0.86;
-                for c in &mut q.velocity {
-                    *c *= f64::from(0.01f32);
-                }
-                q.velocity[1] += 0.1;
-                q.size *= 1.5;
-                q.lifetime = 16;
-                q.has_physics = false;
-                q.size_curve = Size::GrowIn;
-                q
-            }
+            T::Portal | T::ReversePortal => motion::portal(r, ty, p, v),
+            T::Enchant | T::Nautilus | T::VaultConnection => motion::fly_towards(r, ty, p, v),
+            T::Crit | T::EnchantedHit | T::DamageIndicator => bursts::crit(r, ty, p, v),
+            T::Heart | T::AngryVillager => effects::heart(r, ty, p),
             T::HappyVillager | T::Composter | T::Mycelium | T::Dolphin | T::EggCrack => {
-                // SuspendedTownParticle; the provider picks the sprite first.
-                let sprite = self.sprite_from_set_index(set);
-                let mut q = Particle::moving(r, ty, p, v);
-                q.sprite = sprite;
-                let br = r.next_float() * 0.1 + 0.2;
-                q.set_color(br, br, br);
-                q.set_size(0.02, 0.02);
-                q.size *= r.next_float() * 0.6 + 0.5;
-                for c in &mut q.velocity {
-                    *c *= f64::from(0.02f32);
-                }
-                q.lifetime = (20.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.free_move = true;
-                q.behaviour = Behaviour::SuspendedTown;
-                match ty {
-                    T::HappyVillager | T::EggCrack => q.set_color(1.0, 1.0, 1.0),
-                    T::Composter => {
-                        q.set_color(1.0, 1.0, 1.0);
-                        q.lifetime = 3 + self.level_random.next_int_bound(5).unwrap_or(0);
-                    }
-                    T::Dolphin => {
-                        q.set_color(0.3, 0.5, 1.0);
-                        q.rgba[3] = 1.0 - self.random.next_float() * 0.7;
-                        q.lifetime /= 2;
-                    }
-                    _ => {}
-                }
-                q
+                motion::suspended_town(self, r, ty, p, v, set)
             }
-            T::Freezing => {
-                // FreezingParticle calls the moving SingleQuadParticle constructor
-                // before replacing the initial velocity. Its random draws still
-                // determine the quad size and the particle's subsequent drift.
-                let mut q = Particle::moving(r, ty, p, v);
-                for (i, scale) in [1.0, 0.25, 1.0].into_iter().enumerate() {
-                    q.velocity[i] = f64::from((r.next_float() * 2.0 - 1.0) * 0.01 * scale);
-                }
-                q.gravity = 0.125;
-                q.friction = 1.0;
-                q.size *= 0.809_999_94;
-                let base = (32.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.lifetime = ((base as f32 * 0.9) as i32).max(10);
-                let rot_speed = (r.next_float() - 0.5) * 0.1;
-                q.roll = rot_speed * 5.0;
-                q.sprite = self.sprite_from_set_index(set);
-                q.behaviour = Behaviour::Freezing {
-                    rot_speed,
-                    landed: false,
-                };
-                // FreezingParticle.Provider picks one sprite at birth (`sprites.get(random)`) and keeps it: no
-                // set, so the age-based pick below doesn't replace it.
-                q
-            }
-            T::Poof | T::Snowflake | T::Spit => {
-                let mut q = Particle::at(r, ty, p);
-                if ty != T::Snowflake {
-                    q.gravity = -0.1;
-                    q.friction = 0.9;
-                } else {
-                    q.gravity = 0.225;
-                    q.friction = 1.0;
-                }
-                for i in 0..3 {
-                    q.velocity[i] = v[i] + f64::from((r.next_float() * 2.0 - 1.0) * 0.05);
-                }
-                if ty != T::Snowflake {
-                    let col = r.next_float() * 0.3 + 0.7;
-                    q.set_color(col, col, col);
-                    q.size = 0.1 * (r.next_float() * r.next_float() * 6.0 + 1.0);
-                } else {
-                    q.size = 0.1 * (r.next_float() * r.next_float() + 1.0);
-                }
-                q.lifetime = (16.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32 + 2;
-                q.behaviour = if ty == T::Snowflake {
-                    Behaviour::Snowflake
-                } else {
-                    Behaviour::Animated
-                };
-                // SpitParticle: ExplodeParticle falling at gravity 0.5.
-                if ty == T::Spit {
-                    q.gravity = 0.5;
-                }
-                if ty == T::Snowflake {
-                    q.set_color(0.923, 0.964, 0.999);
-                }
-                q.set = set;
-                q
-            }
-            T::Explosion | T::SonicBoom => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.lifetime = 6 + r.next_int_bound(4).unwrap_or(0);
-                let col = r.next_float() * 0.6 + 0.4;
-                q.set_color(col, col, col);
-                q.size = 2.0 * (1.0 - v[0] as f32 * 0.5);
-                if ty == T::SonicBoom {
-                    // SonicBoomParticle.
-                    q.lifetime = 16;
-                    q.size = 1.5;
-                }
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::HugeExplosion;
-                q.set = set;
-                q
-            }
-            T::ExplosionEmitter => {
-                let mut q = Particle::base_moving(r, ty, p, [0.0; 3]);
-                q.lifetime = 8;
-                q.no_render = true;
-                q.behaviour = Behaviour::ExplosionSeed;
-                q
-            }
-            // GustParticle: a still, bright, opaque quad that animates over
-            // its 12 to 15 ticks; the small one is scaled to 15%.
-            T::Gust | T::SmallGust => {
-                let mut q = Particle::at(r, ty, p);
-                q.lifetime = 12 + r.next_int_bound(4).unwrap_or(0);
-                q.size = 1.0;
-                q.set_size(1.0, 1.0);
-                if ty == T::SmallGust {
-                    q.scale(0.15);
-                }
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::HugeExplosion;
-                q.set = set;
-                q
-            }
-            T::GustEmitterLarge | T::GustEmitterSmall => {
-                let mut q = Particle::base_moving(r, ty, p, [0.0; 3]);
-                let (scale, lifetime, delay) = if ty == T::GustEmitterLarge {
-                    (3.0, 7, 0)
-                } else {
-                    (1.0, 3, 2)
-                };
-                q.lifetime = lifetime;
-                q.no_render = true;
-                q.behaviour = Behaviour::GustSeed { scale, delay };
-                q
-            }
-            T::CampfireCosySmoke | T::CampfireSignalSmoke => {
-                let mut q = Particle::at(r, ty, p);
-                q.scale(3.0);
-                q.set_size(0.25, 0.25);
-                q.lifetime = r.next_int_bound(50).unwrap_or(0)
-                    + if ty == T::CampfireSignalSmoke {
-                        280
-                    } else {
-                        80
-                    };
-                q.gravity = 3.0e-6;
-                q.velocity = [v[0], v[1] + f64::from(r.next_float() / 500.0), v[2]];
-                q.rgba[3] = if ty == T::CampfireSignalSmoke {
-                    0.95
-                } else {
-                    0.9
-                };
-                q.behaviour = Behaviour::Campfire;
-                q
-            }
-            T::Note => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.friction = 0.66;
-                q.speed_up_when_y_blocked = true;
-                for c in &mut q.velocity {
-                    *c *= f64::from(0.01f32);
-                }
-                q.velocity[1] += 0.2;
-                let color = v[0] as f32;
-                // `Mth.sin` (the quantized table) of a float angle.
-                let channel = |offset: f32| {
-                    (trig::sin(f64::from((color + offset) * std::f64::consts::TAU as f32)) * 0.65
-                        + 0.35)
-                        .max(0.0)
-                };
-                q.set_color(channel(0.0), channel(0.333_333_34), channel(0.666_666_7));
-                q.size *= 1.5;
-                q.lifetime = 6;
-                q.size_curve = Size::GrowIn;
-                q
-            }
-            T::Dust | T::DustColorTransition => {
-                let mut q = Particle::moving(r, ty, p, v);
-                q.friction = 0.96;
-                q.speed_up_when_y_blocked = true;
-                for c in &mut q.velocity {
-                    *c *= f64::from(0.1f32);
-                }
-                q.size *= 0.75 * o.scale;
-                let base = (8.0 / (r.next_double() * 0.8 + 0.2)) as i32;
-                q.lifetime = ((base as f32 * o.scale).max(1.0)) as i32;
-                let factor = r.next_float() * 0.4 + 0.6;
-                let mut randomize = |c: f32| (r.next_float() * 0.2 + 0.8) * c * factor;
-                let [red, green, blue, _] = o.color;
-                let from = [red, green, blue].map(&mut randomize);
-                q.behaviour = if ty == T::DustColorTransition {
-                    Behaviour::Transition {
-                        from,
-                        to: o.to_color.map(randomize),
-                    }
-                } else {
-                    q.set_color(from[0], from[1], from[2]);
-                    Behaviour::Animated
-                };
-                q.size_curve = Size::GrowIn;
-                q.set = set;
-                q
-            }
-            // SculkChargeParticle / SculkChargePopParticle.
+            T::Freezing => debris::freezing(self, r, ty, p, v, set),
+            T::Poof | T::Snowflake | T::Spit => atmosphere::poof(r, ty, p, v, set),
+            T::Explosion | T::SonicBoom => bursts::explosion(r, ty, p, v, set),
+            T::ExplosionEmitter => bursts::explosion_seed(r, ty, p),
+            T::Gust | T::SmallGust => bursts::gust(r, ty, p, set),
+            T::GustEmitterLarge | T::GustEmitterSmall => bursts::gust_seed(r, ty, p),
+            T::CampfireCosySmoke | T::CampfireSignalSmoke => atmosphere::campfire(r, ty, p, v),
+            T::Note => effects::note(r, ty, p, v),
+            T::Dust | T::DustColorTransition => effects::dust(r, o, p, v, set),
             T::SculkCharge | T::SculkChargePop => {
-                let mut q = Particle::moving(r, ty, p, v);
-                q.friction = 0.96;
-                q.scale(if ty == T::SculkCharge { 1.5 } else { 1.0 });
-                q.has_physics = false;
-                q.velocity = v;
-                q.light = Light::Block15;
-                q.behaviour = Behaviour::Animated;
-                q.set = set;
-                if ty == T::SculkCharge {
-                    q.roll = o.scale;
-                    q.o_roll = o.scale;
-                    q.lifetime = self.random.next_int_bound(12).unwrap_or(0) + 8;
-                } else {
-                    q.lifetime = self.random.next_int_bound(4).unwrap_or(0) + 6;
-                }
-                q
+                effects::sculk_charge(&mut self.random, r, o, p, v, set)
             }
-            // VibrationSignalParticle.Provider: `VibrationParticleOption` carries
-            // the listener the signal flies to and its arrival time; the sprite
-            // is the set's own draw from the engine's random.
-            T::Vibration => {
-                let (_, dest, ticks) = o.vibration.as_ref()?;
-                let mut q = Self::vibration_particle(p, *dest, *ticks);
-                q.set = set;
-                q.sprite = self.sprite_from_set_index(set);
-                q
-            }
-            // ShriekParticle.
-            T::Shriek => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.size = 0.85;
-                q.lifetime = 30;
-                q.gravity = 0.0;
-                q.velocity = [0.0, 0.1, 0.0];
-                q.light = Light::Block15;
-                q.size_curve = Size::Shriek;
-                q.behaviour = Behaviour::Shriek {
-                    delay: o.scale as i32,
-                };
-                q
-            }
-            // FireworkParticles.SparkProvider (a rocket's trail).
-            T::Firework => {
-                let mut q = Particle::at(r, ty, p);
-                q.velocity = v;
-                q.gravity = 0.1;
-                q.friction = 0.91;
-                q.size *= 0.75;
-                q.lifetime = 48 + r.next_int_bound(12).unwrap_or(0);
-                q.rgba[3] = 0.99;
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::Spark {
-                    fade: None,
-                    trail: false,
-                    twinkle: false,
-                };
-                q.set = set;
-                q
-            }
-            T::TotemOfUndying | T::EndRod => {
-                let mut q = Particle::at(r, ty, p);
-                q.friction = 0.91;
-                q.gravity = if ty == T::TotemOfUndying {
-                    1.25
-                } else {
-                    0.0125
-                };
-                q.velocity = v;
-                q.size *= 0.75;
-                q.lifetime = 60 + r.next_int_bound(12).unwrap_or(0);
-                let mut fade = None;
-                if ty == T::TotemOfUndying {
-                    q.friction = 0.6;
-                    if r.next_int_bound(4).unwrap_or(1) == 0 {
-                        q.set_color(
-                            0.6 + r.next_float() * 0.2,
-                            0.6 + r.next_float() * 0.3,
-                            r.next_float() * 0.2,
-                        );
-                    } else {
-                        q.set_color(
-                            0.1 + r.next_float() * 0.2,
-                            0.4 + r.next_float() * 0.3,
-                            r.next_float() * 0.2,
-                        );
-                    }
-                } else {
-                    fade = Some([
-                        0xF2 as f32 / 255.0,
-                        0xDE as f32 / 255.0,
-                        0xC9 as f32 / 255.0,
-                    ]);
-                    q.free_move = true;
-                }
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::SimpleAnimated { fade };
-                q.set = set;
-                q
-            }
+            T::Vibration => motion::vibration(self, o, p, set)?,
+            T::Shriek => effects::shriek(r, o, p),
+            T::Firework => bursts::spark(r, ty, p, v, set),
+            T::TotemOfUndying | T::EndRod => bursts::simple_animated(r, ty, p, v, set),
             T::CherryLeaves
             | T::PaleOakLeaves
             | T::TintedLeaves
             | T::RedPoplarLeaves
             | T::OrangePoplarLeaves
-            | T::YellowPoplarLeaves => {
-                let (fall, side, swirl, flow, scale, start) = if ty == T::CherryLeaves {
-                    (0.25f32, 2.0f32, false, true, 1.0f32, 0.0f32)
-                } else {
-                    (0.07, 10.0, true, false, 2.0, 0.021)
-                };
-                let mut q = Particle::at(r, ty, p);
-                let rot_speed = (if r.next_boolean() { -30.0f32 } else { 30.0 }).to_radians();
-                let spin = (if r.next_boolean() { -5.0f32 } else { 5.0 }).to_radians();
-                q.lifetime = 300;
-                q.gravity = fall * 1.2 * 0.0025;
-                let s = scale * if r.next_boolean() { 0.05 } else { 0.075 };
-                q.size = s;
-                q.set_size(s, s);
-                q.friction = 1.0;
-                q.velocity[1] = -f64::from(start);
-                let pr = r.next_float();
-                let flow_scale = [
-                    f64::from(pr * 60.0).to_radians().cos() * f64::from(side),
-                    f64::from(pr * 60.0).to_radians().sin() * f64::from(side),
-                ];
-                let swirl_period = f64::from(1000.0 + pr * 3000.0).to_radians();
-                if ty == T::TintedLeaves {
-                    q.set_color(o.color[0], o.color[1], o.color[2]);
-                }
-                q.behaviour = Behaviour::Leaves {
-                    rot_speed,
-                    spin,
-                    wind: side,
-                    swirl,
-                    flow,
-                    flow_scale,
-                    swirl_period,
-                };
-                q
-            }
+            | T::YellowPoplarLeaves => debris::leaves(r, o, p),
             T::Effect
             | T::InstantEffect
             | T::EntityEffect
             | T::Witch
             | T::Infested
             | T::TrialOmen
-            | T::RaidOmen => {
-                // SpellParticle: x/z velocity from `SpellParticle.RANDOM`, y from the option.
-                let xa = 0.5 - self.spell_random.next_double();
-                let za = 0.5 - self.spell_random.next_double();
-                let mut q = Particle::moving(r, ty, p, [xa, v[1], za]);
-                q.friction = 0.96;
-                q.gravity = -0.1;
-                q.speed_up_when_y_blocked = true;
-                q.velocity[1] *= f64::from(0.2f32);
-                if v[0] == 0.0 && v[2] == 0.0 {
-                    q.velocity[0] *= f64::from(0.1f32);
-                    q.velocity[2] *= f64::from(0.1f32);
-                }
-                q.size *= 0.75;
-                q.lifetime = (8.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.has_physics = false;
-                // SpellParticle's constructor: setAlpha(0.0F), which also sets originalAlpha.
-                // MobEffectProvider sets the option's alpha after it, so an entity
-                // effect starts visible and the first tick hides it.
-                if self.close_to_scoping_player(q.position) {
-                    q.rgba[3] = 0.0;
-                }
-                match ty {
-                    T::Witch => {
-                        let b = self.random.next_float() * 0.5 + 0.35;
-                        q.set_color(b, 0.0, b);
-                    }
-                    T::EntityEffect => {
-                        if let Some(ambient) = o.legacy_entity_effect {
-                            q.set_color(v[0] as f32, v[1] as f32, v[2] as f32);
-                            // AmbientMobProvider overrides constructor alpha; MobProvider only sets RGB.
-                            if ambient {
-                                q.rgba[3] = 0.15;
-                            }
-                        } else {
-                            q.set_color(o.color[0], o.color[1], o.color[2]);
-                            q.rgba[3] = o.color[3];
-                        }
-                    }
-                    T::Effect | T::InstantEffect => {
-                        q.set_color(o.color[0], o.color[1], o.color[2]);
-                        q.set_power(o.scale);
-                    }
-                    _ => {}
-                }
-                q.behaviour = Behaviour::Spell {
-                    // The old SpellParticle.tick always eased back to 1, including ambient effects.
-                    original_alpha: if o.legacy_entity_effect.is_some() {
-                        1.0
-                    } else {
-                        q.rgba[3]
-                    },
-                };
-                q.set = set;
-                q
-            }
-            T::Cloud | T::Sneeze => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.friction = 0.96;
-                for i in 0..3 {
-                    q.velocity[i] = q.velocity[i] * f64::from(0.1f32) + v[i];
-                }
-                let col = 1.0 - r.next_float() * 0.3;
-                q.set_color(col, col, col);
-                q.size *= 1.875;
-                let base = (8.0 / (f64::from(r.next_float()) * 0.8 + 0.3)) as i32;
-                q.lifetime = ((base as f32 * 2.5).max(1.0)) as i32;
-                q.has_physics = false;
-                if ty == T::Sneeze {
-                    q.set_color(0.22, 1.0, 0.53);
-                    q.rgba[3] = 0.4;
-                }
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::Cloud;
-                q.set = set;
-                q
-            }
-            T::DragonBreath => {
-                let mut q = Particle::at(r, ty, p);
-                q.friction = 0.96;
-                q.velocity = v;
-                q.set_color(
-                    r.next_float() * (0.874_509_8 - 0.717_647_1) + 0.717_647_1,
-                    0.0,
-                    r.next_float() * (0.976_470_6 - 0.823_529_4) + 0.823_529_4,
-                );
-                q.size *= 0.75;
-                q.lifetime = (20.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.has_physics = false;
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::DragonBreath { hit_ground: false };
-                q.set = set;
-                q.set_power(o.scale);
-                q
-            }
-            // AttackSweepParticle: `xAux` shrinks it; still, bright, animated over 4 ticks.
-            T::SweepAttack => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.lifetime = 4;
-                let col = r.next_float() * 0.6 + 0.4;
-                q.set_color(col, col, col);
-                q.size = 1.0 - v[0] as f32 * 0.5;
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::HugeExplosion;
-                q.set = set;
-                q
-            }
-            // GlowParticle and its providers.
+            | T::RaidOmen => effects::spell(self, r, o, p, v, set),
+            T::Cloud | T::Sneeze => atmosphere::cloud(r, ty, p, v, set),
+            T::DragonBreath => effects::dragon_breath(r, o, p, v, set),
+            T::SweepAttack => bursts::sweep(r, ty, p, v, set),
             T::Glow | T::WaxOn | T::WaxOff | T::ElectricSpark | T::Scrape => {
-                let pr = &mut self.random;
-                let start = if ty == T::Glow {
-                    let xa = 0.5 - pr.next_double();
-                    [xa, v[1], 0.5 - pr.next_double()]
-                } else {
-                    [0.0; 3]
-                };
-                let mut q = Particle::moving(r, ty, p, start);
-                q.friction = 0.96;
-                q.speed_up_when_y_blocked = true;
-                q.size *= 0.75;
-                q.has_physics = false;
-                q.light = Light::AgeEmission;
-                q.behaviour = Behaviour::Animated;
-                q.set = set;
-                match ty {
-                    T::ElectricSpark => {
-                        q.set_color(1.0, 0.9, 1.0);
-                        q.velocity = [v[0] * 0.25, v[1] * 0.25, v[2] * 0.25];
-                        q.lifetime = pr.next_int_bound(2).unwrap_or(0) + 2;
-                    }
-                    T::Glow => {
-                        if pr.next_boolean() {
-                            q.set_color(0.6, 1.0, 0.8);
-                        } else {
-                            q.set_color(0.08, 0.4, 0.4);
-                        }
-                        q.velocity[1] *= f64::from(0.2f32);
-                        if v[0] == 0.0 && v[2] == 0.0 {
-                            q.velocity[0] *= f64::from(0.1f32);
-                            q.velocity[2] *= f64::from(0.1f32);
-                        }
-                        q.lifetime = (8.0 / (pr.next_double() * 0.8 + 0.2)) as i32;
-                    }
-                    T::Scrape => {
-                        if pr.next_boolean() {
-                            q.set_color(0.29, 0.58, 0.51);
-                        } else {
-                            q.set_color(0.43, 0.77, 0.62);
-                        }
-                        q.velocity = [v[0] * 0.01, v[1] * 0.01, v[2] * 0.01];
-                        q.lifetime = pr.next_int_bound(30).unwrap_or(0) + 10;
-                    }
-                    _ => {
-                        if ty == T::WaxOn {
-                            q.set_color(0.91, 0.55, 0.08);
-                        } else {
-                            q.set_color(1.0, 0.9, 1.0);
-                        }
-                        q.velocity = [v[0] * 0.01 / 2.0, v[1] * 0.01, v[2] * 0.01 / 2.0];
-                        q.lifetime = pr.next_int_bound(30).unwrap_or(0) + 10;
-                    }
-                }
-                q
+                effects::glow(&mut self.random, r, ty, p, v, set)
             }
-            // SquidInkParticle (SimpleAnimatedParticle, gravity 0).
-            T::SquidInk | T::GlowSquidInk => {
-                let mut q = Particle::at(r, ty, p);
-                q.friction = 0.92;
-                q.size = 0.5;
-                if ty == T::GlowSquidInk {
-                    // ARGB.colorFromFloat(1, 0.2, 0.8, 0.6), back to floats.
-                    q.set_color(51.0 / 255.0, 204.0 / 255.0, 153.0 / 255.0);
-                } else {
-                    q.set_color(0.0, 0.0, 0.0);
-                }
-                q.lifetime = (q.size * 12.0 / (r.next_float() * 0.8 + 0.2)) as i32;
-                q.has_physics = false;
-                q.velocity = v;
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::SquidInk;
-                q.set = set;
-                q
-            }
-            // BreakingItemParticle: a crumb of the item's sprite.
+            T::SquidInk | T::GlowSquidInk => effects::squid_ink(r, ty, p, v, set),
             T::Item | T::ItemSlime | T::ItemSnowball | T::ItemCobweb | T::SulfurCubeGoo => {
-                let sprite = if ty == T::SulfurCubeGoo {
-                    set.map_or(Sprite::Index(u32::MAX), |s| {
-                        Sprite::Index(self.set_sprites[s as usize][0])
-                    })
-                } else {
-                    // ItemStackRenderState.pickParticleMaterial.
-                    let layers: &[String] = match ty {
-                        T::Item => o.item.as_deref().unwrap_or(&[]),
-                        _ => self.item_sprites.get(&ty).map_or(&[], Vec::as_slice),
-                    };
-                    if layers.is_empty() {
-                        Sprite::Index(u32::MAX)
-                    } else {
-                        let i = self.random.next_int_bound(layers.len() as i32).unwrap_or(0);
-                        Sprite::Named(layers[i as usize].clone())
-                    }
-                };
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.sprite = sprite;
-                q.gravity = 1.0;
-                q.size /= 2.0;
-                let uo = r.next_float() * 3.0;
-                let vo = r.next_float() * 3.0;
-                q.uv = [(uo + 1.0) / 4.0, vo / 4.0, uo / 4.0, (vo + 1.0) / 4.0];
-                // A supplied RGB tint multiplies the crumb's colour, like the
-                // coloured providers' `o.color`; the default white leaves
-                // ordinary crumbs unchanged, and a colour outside `0.0..=1.0`
-                // (NaN included) is not applied at all.
-                if o.color[..3].iter().all(|c| (0.0..=1.0).contains(c)) {
-                    for i in 0..3 {
-                        q.rgba[i] *= o.color[i];
-                    }
-                }
-                if ty == T::Item {
-                    for i in 0..3 {
-                        q.velocity[i] = q.velocity[i] * f64::from(0.1f32) + v[i];
-                    }
-                }
-                q
+                debris::item(self, r, o, p, v, set)
             }
-            // FireworkParticles.OverlayParticle: the flash of an explosion.
-            T::Flash => {
-                let mut q = Particle::at(r, ty, p);
-                q.lifetime = 4;
-                q.set_color(o.color[0], o.color[1], o.color[2]);
-                q.rgba[3] = o.color[3];
-                q.size_curve = Size::Flash;
-                q
-            }
-            // FireflyParticle; the provider draws its motion, sprite and lifetime.
-            T::Firefly => {
-                let pr = &mut self.random;
-                let xa = 0.5 - pr.next_double();
-                let ya = if pr.next_boolean() { v[1] } else { -v[1] };
-                let za = 0.5 - pr.next_double();
-                let sprite = self.sprite_from_set_index(set);
-                let mut q = Particle::moving(r, ty, p, [xa, ya, za]);
-                q.sprite = sprite;
-                q.speed_up_when_y_blocked = true;
-                q.friction = 0.96;
-                q.size *= 0.75;
-                q.velocity[1] *= f64::from(0.8f32);
-                q.velocity[0] *= f64::from(0.8f32);
-                q.velocity[2] *= f64::from(0.8f32);
-                q.lifetime = self
-                    .random
-                    .next_int_between_inclusive(200, 300)
-                    .unwrap_or(200);
-                q.scale(1.5);
-                q.rgba[3] = 0.0;
-                q.light = Light::Firefly;
-                q.behaviour = Behaviour::Firefly;
-                q
-            }
-            // TrialSpawnerDetectionParticle (scale 1.5 from the provider).
+            T::Flash => bursts::flash(r, o, p),
+            T::Firefly => motion::firefly(self, r, ty, p, v, set),
             T::TrialSpawnerDetection | T::TrialSpawnerDetectionOminous => {
-                let scale = 1.5f32;
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.friction = 0.96;
-                q.gravity = -0.1;
-                q.speed_up_when_y_blocked = true;
-                q.velocity[0] *= 0.0;
-                q.velocity[1] *= 0.9;
-                q.velocity[2] *= 0.0;
-                for i in 0..3 {
-                    q.velocity[i] += v[i];
-                }
-                q.size *= 0.75 * scale;
-                // Mth.randomBetween(random, 0.5, 1.0).
-                q.lifetime = ((8.0 / (r.next_float() * (1.0 - 0.5) + 0.5) * scale) as i32).max(1);
-                q.light = Light::Block15;
-                q.size_curve = Size::GrowIn;
-                q.behaviour = Behaviour::Animated;
-                q.set = set;
-                q
+                effects::trial_detection(r, ty, p, v, set)
             }
-            // FlyStraightTowardsParticle.OminousSpawnProvider.
-            T::OminousSpawning => {
-                let sprite = self.sprite_from_set_index(set);
-                let mut q = Particle::at(r, ty, p);
-                q.sprite = sprite;
-                q.velocity = v;
-                let start = [p[0] + v[0], p[1] + v[1], p[2] + v[2]];
-                q.previous = start;
-                q.position = start;
-                q.size = 0.1 * (r.next_float() * 0.5 + 0.2);
-                q.has_physics = false;
-                q.free_move = true;
-                q.lifetime = (r.next_float() * 5.0) as i32 + 25;
-                q.light = Light::Block15;
-                q.behaviour = Behaviour::FlyStraight {
-                    start: p,
-                    colors: [0xFF45_AEFE, 0xFFFF_FFFF],
-                };
-                // Mth.randomBetween(level.getRandom(), 3, 5).
-                let s = self.level_random.next_float() * (5.0 - 3.0) + 3.0;
-                q.scale(s);
-                q
-            }
-            // WakeParticle.
-            T::Fishing => {
-                let mut q = Particle::moving(r, ty, p, [0.0; 3]);
-                q.velocity[0] *= f64::from(0.3f32);
-                q.velocity[1] = f64::from(r.next_float() * 0.2 + 0.1);
-                q.velocity[2] *= f64::from(0.3f32);
-                q.set_size(0.01, 0.01);
-                q.lifetime = (8.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                q.gravity = 0.0;
-                q.velocity = v;
-                q.behaviour = Behaviour::Wake;
-                q.set = set;
-                q
-            }
-            // SimpleVerticalParticle.
-            T::PauseMobGrowth | T::ResetMobGrowth => {
-                let mut q = Particle::moving(r, ty, p, v);
-                q.velocity = v;
-                q.gravity = 0.0;
-                q.velocity[1] += if ty == T::ResetMobGrowth { 0.03 } else { -0.03 };
-                q.size *= r.next_float() * 0.6 + 0.5;
-                q.lifetime = 8;
-                q
-            }
-            // BlockMarker: the block's particle sprite, half a block wide, 80 ticks.
-            T::BlockMarker => {
-                let (sprite, _) = o.block.clone()?;
-                let mut q = Particle::at(r, ty, p);
-                q.sprite = Sprite::Named(sprite);
-                q.gravity = 0.0;
-                q.lifetime = 80;
-                q.has_physics = false;
-                q.size = 0.5;
-                q
-            }
+            T::OminousSpawning => motion::ominous_spawning(self, r, ty, p, v, set),
+            T::Fishing => fluids::wake(r, ty, p, v, set),
+            T::PauseMobGrowth | T::ResetMobGrowth => motion::vertical(r, ty, p, v),
+            T::BlockMarker => debris::block_marker(r, o, p)?,
             // Queued as `PendingParticle::ElderGuardian` above.
             T::ElderGuardian => return None,
-            T::Trail => {
-                let (target, duration) = o.trail?;
-                let mut q = Particle::moving(r, ty, p, v);
-                let jitter = |r: &mut LegacyRandom| 0.875 + r.next_float() * 0.25;
-                let (jr, jg, jb) = (jitter(r), jitter(r), jitter(r));
-                // `ARGB.scaleRGB` on the 8-bit channels.
-                let scaled = |c: f32, s: f32| {
-                    ((crate::fast_round::round_f32_to_i32(c * 255.0) as f32 * s) as i32)
-                        .clamp(0, 255) as f32
-                        / 255.0
-                };
-                q.set_color(
-                    scaled(o.color[0], jr),
-                    scaled(o.color[1], jg),
-                    scaled(o.color[2], jb),
-                );
-                q.size = 0.26;
-                q.lifetime = if o.legacy_trail_lifetime {
-                    self.level_random.next_int_bound(40).unwrap_or(0) + 10
-                } else {
-                    duration
-                };
-                q.has_physics = false;
-                q.free_move = true;
-                q.light = Light::FullBright;
-                q.behaviour = Behaviour::Trail { target };
-                q
-            }
+            T::Trail => motion::trail(&mut self.level_random, r, o, p, v)?,
         };
         if particle.set.is_some() {
             self.sprite_from_age(&mut particle);
@@ -3902,7 +2638,26 @@ impl ParticleEngine {
         }
         true
     }
-    #[allow(clippy::too_many_lines)]
+
+    fn tick_controlled(&mut self, p: &mut Particle, level: &ParticleLevel) {
+        if let Some(mut controller) = p.controller.take() {
+            let update = controller.tick(p, level);
+            p.controller = Some(controller);
+            if let Some(frame) = update.frame {
+                self.set_sprite_frame(p, frame);
+            }
+            if let Some(later) = &mut self.spawned_in_tick {
+                later.extend(update.spawned);
+            } else {
+                for (options, pos, velocity) in update.spawned {
+                    self.add(&options, pos, velocity);
+                }
+            }
+        } else {
+            p.remove();
+        }
+    }
+
     fn tick_particle(&mut self, p: &mut Particle, level: &ParticleLevel) {
         match p.behaviour {
             Behaviour::Base
@@ -3914,218 +2669,28 @@ impl ParticleEngine {
                 let simple = tick_simple(&self.set_sprites, p, level);
                 self.finish_simple(p, simple);
             }
-            Behaviour::Controlled { .. } => {
-                if let Some(mut controller) = p.controller.take() {
-                    let update = controller.tick(p, level);
-                    p.controller = Some(controller);
-                    if let Some(frame) = update.frame {
-                        self.set_sprite_frame(p, frame);
-                    }
-                    if let Some(later) = &mut self.spawned_in_tick {
-                        later.extend(update.spawned);
-                    } else {
-                        for (options, pos, velocity) in update.spawned {
-                            self.add(&options, pos, velocity);
-                        }
-                    }
-                } else {
-                    p.remove();
-                }
-            }
-            Behaviour::Lava => {
-                p.base_tick(level);
-                if !p.removed && p.random.next_float() > p.age as f32 / p.lifetime as f32 {
-                    self.add(
-                        &ParticleOptions::simple(ParticleType::Smoke),
-                        p.position,
-                        p.velocity,
-                    );
-                }
-            }
+            Behaviour::Controlled { .. } => self.tick_controlled(p, level),
+            Behaviour::Lava => fluids::tick_lava(self, p, level),
             Behaviour::Drip {
                 fluid,
                 stage,
                 next,
                 sound,
-            } => {
-                p.previous = p.position;
-                // preMoveUpdate
-                if stage == DripStage::CoolingHang {
-                    p.rgba[0] = 1.0;
-                    p.rgba[1] = 16.0 / (40 - p.lifetime + 16) as f32;
-                    p.rgba[2] = 4.0 / (40 - p.lifetime + 8) as f32;
-                }
-                let lifetime = p.lifetime;
-                p.lifetime -= 1;
-                if lifetime <= 0 {
-                    p.removed = true;
-                    if matches!(stage, DripStage::Hang | DripStage::CoolingHang)
-                        && let Some(next) = next
-                    {
-                        self.add(&ParticleOptions::simple(next), p.position, p.velocity);
-                    }
-                }
-                if p.removed {
-                    return;
-                }
-                p.velocity[1] -= f64::from(p.gravity);
-                p.move_by(level, p.velocity);
-                // postMoveUpdate
-                match stage {
-                    DripStage::Hang | DripStage::CoolingHang => {
-                        for c in &mut p.velocity {
-                            *c *= 0.02;
-                        }
-                    }
-                    DripStage::Fall if p.on_ground => p.removed = true,
-                    DripStage::FallAndLand if p.on_ground => {
-                        p.removed = true;
-                        if let Some(next) = next {
-                            self.add(&ParticleOptions::simple(next), p.position, [0.0; 3]);
-                        }
-                        if let Some(sound) = sound {
-                            let volume = p.random.next_float() * 0.7 + 0.3;
-                            self.sounds.push((sound, p.position, volume, 1.0, false));
-                        }
-                    }
-                    _ => {}
-                }
-                if p.removed {
-                    return;
-                }
-                for c in &mut p.velocity {
-                    *c *= f64::from(0.98f32);
-                }
-                if fluid != Fluid::None {
-                    let b = ParticleLevel::block_at(p.position);
-                    let (f, height) = level.fluid(b);
-                    if f == fluid && p.position[1] < f64::from(b[1]) + height {
-                        p.removed = true;
-                    }
-                }
-            }
-            Behaviour::WaterDrop => {
-                p.previous = p.position;
-                let lifetime = p.lifetime;
-                p.lifetime -= 1;
-                if lifetime <= 0 {
-                    p.removed = true;
-                    return;
-                }
-                p.velocity[1] -= f64::from(p.gravity);
-                p.move_by(level, p.velocity);
-                for c in &mut p.velocity {
-                    *c *= f64::from(0.98f32);
-                }
-                if p.on_ground {
-                    p.removed |= p.random.next_float() < 0.5;
-                    p.velocity[0] *= f64::from(0.7f32);
-                    p.velocity[2] *= f64::from(0.7f32);
-                }
-                let b = ParticleLevel::block_at(p.position);
-                let state = level.block(b[0], b[1], b[2]);
-                if state != level.world.air {
-                    let top = level.collision_top_of(
-                        state,
-                        p.position[0] - f64::from(b[0]),
-                        p.position[2] - f64::from(b[2]),
-                    );
-                    let offset = if top >= 1.0 {
-                        top
-                    } else {
-                        top.max(level.fluid_of(state, b).1)
-                    };
-                    if offset > 0.0 && p.position[1] < f64::from(b[1]) + offset {
-                        p.removed = true;
-                    }
-                }
-            }
-            Behaviour::Bubble => {
-                p.previous = p.position;
-                let lifetime = p.lifetime;
-                p.lifetime -= 1;
-                if lifetime <= 0 {
-                    p.removed = true;
-                    return;
-                }
-                p.velocity[1] += 0.002;
-                p.move_by(level, p.velocity);
-                for c in &mut p.velocity {
-                    *c *= f64::from(0.85f32);
-                }
-                if level.fluid_kind(ParticleLevel::block_at(p.position)) != Fluid::Water {
-                    p.removed = true;
-                }
-            }
+            } => fluids::tick_drip(self, p, level, fluid, stage, next, sound),
+            Behaviour::WaterDrop => fluids::tick_water_drop(p, level),
+            Behaviour::Bubble => fluids::tick_bubble(p, level),
             Behaviour::SulfurBubble {
                 y_start,
                 y_end,
                 size_start,
                 y_prev,
-            } => {
-                p.base_tick(level);
-                let (fluid, source) = level.fluid_source(ParticleLevel::block_at(p.position));
-                if !(fluid == Fluid::Water && source)
-                    || p.position[1] >= y_end
-                    || p.position[1] <= y_prev
-                {
-                    p.removed = true;
-                }
-                // randomHorizontalWiggling, then a second, horizontal move.
-                let wiggle = |r: &mut LegacyRandom| {
-                    let f = r.next_float() * 0.003;
-                    f64::from(if r.next_boolean() { f } else { -f }) * 0.5
-                };
-                p.velocity[0] += wiggle(&mut p.random);
-                p.velocity[2] += wiggle(&mut p.random);
-                p.move_by(level, [p.velocity[0], 0.0, p.velocity[2]]);
-                let progress = ((p.position[1] - y_start) / (y_end - y_start)) as f32;
-                p.size = size_start + progress * (0.15 - size_start);
-                p.behaviour = Behaviour::SulfurBubble {
-                    y_start,
-                    y_end,
-                    size_start,
-                    y_prev: p.position[1],
-                };
-            }
+            } => fluids::tick_sulfur_bubble(p, level, y_start, y_end, size_start, y_prev),
             Behaviour::NoxiousGas { fade_start } => {
-                p.base_tick(level);
-                self.sprite_from_age(p);
-                if p.age as f32 > fade_start {
-                    p.rgba[3] =
-                        (p.lifetime as f32 - (p.age as f32 - fade_start)) / p.lifetime as f32;
-                }
+                atmosphere::tick_noxious_gas(&self.set_sprites, p, level, fade_start)
             }
-            Behaviour::NoxiousGasCloud => {
-                p.base_tick(level);
-                if p.age % 2 == 0 {
-                    let source = ParticleLevel::block_at(p.position);
-                    let spawn = pick_random_particle_spawn_point(&mut self.level_random, source);
-                    if crate::potent_sulfur::can_be_reached_by_noxious_gas(level, source, spawn) {
-                        self.spawn_noxious_gas_particle(spawn);
-                    }
-                }
-            }
+            Behaviour::NoxiousGasCloud => atmosphere::tick_gas_cloud(self, p, level),
             Behaviour::GeyserEruption { water_blocks, aux } => {
-                p.base_tick(level);
-                if p.age % 2 == 0 {
-                    let base =
-                        ParticleOptions::geyser_base(ParticleType::GeyserBase, water_blocks, 1.5);
-                    for _ in 0..2 {
-                        self.add(&base, p.position, aux);
-                    }
-                }
-                let plume = ParticleOptions::geyser(ParticleType::GeyserPlume, water_blocks);
-                for _ in 0..water_blocks + 2 {
-                    self.add(&plume, p.position, aux);
-                }
-                if p.age % 10 == 0 {
-                    let poof =
-                        ParticleOptions::geyser_base(ParticleType::GeyserPoof, water_blocks, 2.0);
-                    for _ in 0..20 {
-                        self.add(&poof, p.position, aux);
-                    }
-                }
+                atmosphere::tick_eruption(self, p, level, water_blocks, aux)
             }
             Behaviour::GeyserPlume {
                 start_y,
@@ -4134,155 +2699,30 @@ impl ParticleEngine {
                 spray,
                 min_size,
                 max_size,
-                mut done,
-            } => {
-                p.base_tick(level);
-                if !done
-                    && (p.velocity[1] < 0.0
-                        || p.position[1] > max_y
-                        || p.position[1] == p.previous[1])
-                {
-                    p.lifetime = p.lifetime.min(p.age + 5);
-                    p.friction = 0.0;
-                    done = true;
-                }
-                let y_progress_linear =
-                    ((p.position[1] - start_y) / (max_y - start_y)).clamp(0.0, 1.0);
-                let y_progress_exponential = horizon_core::jmath::pow(y_progress_linear, 3.0);
-                p.gravity = propulsion * y_progress_exponential as f32 * 0.12;
-                p.velocity[0] = y_progress_linear * f64::from(spray[0]);
-                p.velocity[2] = y_progress_linear * f64::from(spray[1]);
-                self.sprite_from_age(p);
-                p.size = min_size + (y_progress_linear * f64::from(max_size - min_size)) as f32;
-                p.behaviour = Behaviour::GeyserPlume {
-                    start_y,
-                    max_y,
-                    propulsion,
-                    spray,
-                    min_size,
-                    max_size,
-                    done,
-                };
-            }
+                done,
+            } => atmosphere::tick_plume(
+                &self.set_sprites,
+                p,
+                level,
+                start_y,
+                max_y,
+                propulsion,
+                spray,
+                min_size,
+                max_size,
+                done,
+            ),
             Behaviour::BubbleColumnUp { pop_chance } => {
-                p.base_tick(level);
-                if !p.removed
-                    && level.fluid_kind(ParticleLevel::block_at(p.position)) != Fluid::Water
-                {
-                    p.removed = true;
-                    if self.level_random.next_float() < pop_chance {
-                        self.add_with(
-                            &ParticleOptions::simple(ParticleType::BubblePop),
-                            p.position,
-                            [0.0; 3],
-                            false,
-                            true,
-                        );
-                        self.sounds.push((
-                            "minecraft:block.bubble_column.bubble_pop",
-                            p.position,
-                            1.0,
-                            1.0,
-                            false,
-                        ));
-                    }
-                }
+                fluids::tick_bubble_column(self, p, level, pop_chance)
             }
-            Behaviour::BubblePop => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                p.velocity[1] -= f64::from(p.gravity);
-                p.move_by(level, p.velocity);
-                self.sprite_from_age(p);
-            }
+            Behaviour::BubblePop => fluids::tick_bubble_pop(&self.set_sprites, p, level),
             Behaviour::CurrentDown { angle, radius } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                p.velocity[0] += f64::from(radius * angle.cos());
-                p.velocity[2] += f64::from(radius * angle.sin());
-                p.velocity[0] *= 0.07;
-                p.velocity[2] *= 0.07;
-                p.move_by(level, p.velocity);
-                if level.fluid_kind(ParticleLevel::block_at(p.position)) != Fluid::Water
-                    || p.on_ground
-                {
-                    p.removed = true;
-                }
-                p.behaviour = Behaviour::CurrentDown {
-                    angle: angle + 0.08,
-                    radius,
-                };
+                fluids::tick_current_down(p, level, angle, radius)
             }
-            Behaviour::SuspendedTown => {
-                p.previous = p.position;
-                let lifetime = p.lifetime;
-                p.lifetime -= 1;
-                if lifetime <= 0 {
-                    p.removed = true;
-                    return;
-                }
-                p.move_by(level, p.velocity);
-                for c in &mut p.velocity {
-                    *c *= 0.99;
-                }
-            }
-            Behaviour::Portal { start } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                let a = p.age as f32 / p.lifetime as f32;
-                let pos = 1.0 - (-a + a * a * 2.0);
-                p.position = [
-                    start[0] + p.velocity[0] * f64::from(pos),
-                    start[1] + p.velocity[1] * f64::from(pos) + f64::from(1.0 - a),
-                    start[2] + p.velocity[2] * f64::from(pos),
-                ];
-            }
-            Behaviour::ReversePortal => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                let m = f64::from(p.age as f32 / p.lifetime as f32);
-                for i in 0..3 {
-                    p.position[i] += p.velocity[i] * m;
-                }
-            }
-            Behaviour::FlyTowards { start, .. } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                let pos = 1.0 - p.age as f32 / p.lifetime as f32;
-                let mut pp = 1.0 - pos;
-                pp *= pp;
-                pp *= pp;
-                p.position = [
-                    start[0] + p.velocity[0] * f64::from(pos),
-                    start[1] + p.velocity[1] * f64::from(pos) - f64::from(pp * 1.2),
-                    start[2] + p.velocity[2] * f64::from(pos),
-                ];
-            }
+            Behaviour::SuspendedTown => motion::tick_suspended_town(p, level),
+            Behaviour::Portal { start } => motion::tick_portal(p, start),
+            Behaviour::ReversePortal => motion::tick_reverse_portal(p),
+            Behaviour::FlyTowards { start, .. } => motion::tick_fly_towards(p, start),
             Behaviour::Transition { .. } => {
                 p.base_tick(level);
                 self.sprite_from_age(p);
@@ -4296,374 +2736,60 @@ impl ParticleEngine {
             }
             Behaviour::Vibration {
                 dest, rot, pitch, ..
-            } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                let remaining = p.lifetime - p.age;
-                if remaining > 0 {
-                    let alpha = 1.0 / f64::from(remaining);
-                    for i in 0..3 {
-                        p.position[i] += (dest[i] - p.position[i]) * alpha;
-                    }
-                }
-                let d = [
-                    p.position[0] - dest[0],
-                    p.position[1] - dest[1],
-                    p.position[2] - dest[2],
-                ];
-                p.behaviour = Behaviour::Vibration {
-                    dest,
-                    rot: d[0].atan2(d[2]) as f32,
-                    rot_o: rot,
-                    pitch: d[1].atan2((d[0] * d[0] + d[2] * d[2]).sqrt()) as f32,
-                    pitch_o: pitch,
-                };
-                self.sprite_from_age(p);
-            }
-            Behaviour::Trail { target } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                // `Mth.lerp(1.0 / ticksRemaining, x, target)`, infinite on the last tick.
-                let alpha = 1.0 / f64::from(p.lifetime - p.age);
-                for i in 0..3 {
-                    p.position[i] += alpha * (target[i] - p.position[i]);
-                }
-            }
+            } => motion::tick_vibration(&self.set_sprites, p, dest, rot, pitch),
+            Behaviour::Trail { target } => motion::tick_trail(p, target),
             Behaviour::HugeExplosion => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                self.sprite_from_age(p);
-            }
-            Behaviour::GustSeed { scale, delay } => {
-                if p.age % (delay + 1) == 0 {
-                    let gust = ParticleOptions::simple(ParticleType::Gust);
-                    for _ in 0..3 {
-                        let r = &mut p.random;
-                        let at = [
-                            p.position[0] + (r.next_double() - r.next_double()) * scale,
-                            p.position[1] + (r.next_double() - r.next_double()) * scale,
-                            p.position[2] + (r.next_double() - r.next_double()) * scale,
-                        ];
-                        let f = f64::from(p.age as f32 / p.lifetime as f32);
-                        self.add(&gust, at, [f, 0.0, 0.0]);
-                    }
-                }
-                let age = p.age;
-                p.age += 1;
-                if age == p.lifetime {
-                    p.removed = true;
+                if p.tick_age() {
+                    self.sprite_from_age(p);
                 }
             }
-            Behaviour::ExplosionSeed => {
-                let explosion = ParticleOptions::simple(ParticleType::Explosion);
-                for _ in 0..6 {
-                    let r = &mut p.random;
-                    let at = [
-                        p.position[0] + (r.next_double() - r.next_double()) * 4.0,
-                        p.position[1] + (r.next_double() - r.next_double()) * 4.0,
-                        p.position[2] + (r.next_double() - r.next_double()) * 4.0,
-                    ];
-                    let f = f64::from(p.age as f32 / p.lifetime as f32);
-                    self.add(&explosion, at, [f, 0.0, 0.0]);
-                }
-                p.age += 1;
-                if p.age == p.lifetime {
-                    p.removed = true;
-                }
-            }
-            Behaviour::Campfire => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age < p.lifetime && p.rgba[3] > 0.0 {
-                    let r = &mut p.random;
-                    let dx = r.next_float() / 5000.0 * if r.next_boolean() { 1.0 } else { -1.0 };
-                    p.velocity[0] += f64::from(dx);
-                    let dz = r.next_float() / 5000.0 * if r.next_boolean() { 1.0 } else { -1.0 };
-                    p.velocity[2] += f64::from(dz);
-                    p.velocity[1] -= f64::from(p.gravity);
-                    p.move_by(level, p.velocity);
-                    if p.age >= p.lifetime - 60 && p.rgba[3] > 0.01 {
-                        p.rgba[3] -= 0.015;
-                    }
-                } else {
-                    p.removed = true;
-                }
-            }
+            Behaviour::GustSeed { scale, delay } => bursts::tick_gust_seed(self, p, scale, delay),
+            Behaviour::ExplosionSeed => bursts::tick_explosion_seed(self, p),
+            Behaviour::Campfire => atmosphere::tick_campfire(p, level),
             Behaviour::SimpleAnimated { fade } => {
-                p.base_tick(level);
-                self.sprite_from_age(p);
-                if p.age > p.lifetime / 2 {
-                    p.rgba[3] = 1.0 - (p.age as f32 - (p.lifetime / 2) as f32) / p.lifetime as f32;
-                    if let Some(f) = fade {
-                        for i in 0..3 {
-                            p.rgba[i] += (f[i] - p.rgba[i]) * 0.2;
-                        }
-                    }
-                }
+                bursts::tick_simple_animated(&self.set_sprites, p, level, fade)
             }
             Behaviour::Spell { original_alpha } => {
-                p.base_tick(level);
-                self.sprite_from_age(p);
-                // SpellParticle.tick: alpha 0 while close, else eased back to originalAlpha.
-                if self.close_to_scoping_player(p.position) {
-                    p.rgba[3] = 0.0;
-                } else {
-                    p.rgba[3] += (original_alpha - p.rgba[3]) * 0.05;
-                }
+                effects::tick_spell(self, p, level, original_alpha)
             }
-            Behaviour::Cloud => {
-                p.base_tick(level);
-                if !p.removed {
-                    self.sprite_from_age(p);
-                    if let Some((player, vy)) = level.player {
-                        let d2 = (player[0] - p.position[0]).powi(2)
-                            + (player[1] - p.position[1]).powi(2)
-                            + (player[2] - p.position[2]).powi(2);
-                        if d2 < 4.0 && p.position[1] > player[1] {
-                            let y = p.position[1] + (player[1] - p.position[1]) * 0.2;
-                            p.velocity[1] += (vy - p.velocity[1]) * 0.2;
-                            p.set_pos([p.position[0], y, p.position[2]]);
-                        }
-                    }
-                }
-            }
+            Behaviour::Cloud => atmosphere::tick_cloud(&self.set_sprites, p, level),
             Behaviour::Leaves {
-                mut rot_speed,
+                rot_speed,
                 spin,
                 wind,
                 swirl,
                 flow,
                 flow_scale,
                 swirl_period,
-            } => {
-                p.previous = p.position;
-                let lifetime = p.lifetime;
-                p.lifetime -= 1;
-                if lifetime <= 0 {
-                    p.removed = true;
-                }
-                if !p.removed {
-                    let alive = (300 - p.lifetime) as f32;
-                    let relative = (alive / 300.0).min(1.0);
-                    let (mut xa, mut za) = (0.0f64, 0.0f64);
-                    if flow {
-                        let factor = f64::from(relative).powf(1.25);
-                        xa += flow_scale[0] * factor;
-                        za += flow_scale[1] * factor;
-                    }
-                    if swirl {
-                        let rel = f64::from(relative);
-                        let (sin, cos) = (rel * swirl_period).sin_cos();
-                        xa += rel * cos * f64::from(wind);
-                        za += rel * sin * f64::from(wind);
-                    }
-                    p.velocity[0] += xa * f64::from(0.0025f32);
-                    p.velocity[2] += za * f64::from(0.0025f32);
-                    p.velocity[1] -= f64::from(p.gravity);
-                    rot_speed += spin / 20.0;
-                    p.o_roll = p.roll;
-                    p.roll += rot_speed / 20.0;
-                    p.move_by(level, p.velocity);
-                    if p.on_ground
-                        || p.lifetime < 299 && (p.velocity[0] == 0.0 || p.velocity[2] == 0.0)
-                    {
-                        p.removed = true;
-                    }
-                    if !p.removed {
-                        let f = f64::from(p.friction);
-                        for c in &mut p.velocity {
-                            *c *= f;
-                        }
-                        // FallingParticle.tick increments age at the end (26.4).
-                        p.age += 1;
-                    }
-                }
-                p.behaviour = Behaviour::Leaves {
-                    rot_speed,
-                    spin,
-                    wind,
-                    swirl,
-                    flow,
-                    flow_scale,
-                    swirl_period,
-                };
-            }
+            } => debris::tick_leaves(
+                p,
+                level,
+                rot_speed,
+                spin,
+                wind,
+                swirl,
+                flow,
+                flow_scale,
+                swirl_period,
+            ),
             Behaviour::FallingDust { rot_speed } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                self.sprite_from_age(p);
-                p.o_roll = p.roll;
-                p.roll += std::f32::consts::PI * rot_speed * 2.0;
-                if p.on_ground {
-                    p.o_roll = 0.0;
-                    p.roll = 0.0;
-                }
-                p.move_by(level, p.velocity);
-                p.velocity[1] -= f64::from(0.003f32);
-                p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
+                debris::tick_falling_dust(&self.set_sprites, p, level, rot_speed)
             }
-            Behaviour::SquidInk => {
-                // SimpleAnimatedParticle.tick, then SquidInkParticle's.
-                p.base_tick(level);
-                self.sprite_from_age(p);
-                let half = |p: &mut Particle| {
-                    if p.age > p.lifetime / 2 {
-                        p.rgba[3] =
-                            1.0 - (p.age as f32 - (p.lifetime / 2) as f32) / p.lifetime as f32;
-                    }
-                };
-                half(p);
-                if !p.removed {
-                    self.sprite_from_age(p);
-                    half(p);
-                    let b = ParticleLevel::block_at(p.position);
-                    if level.facts.is_air(level.block(b[0], b[1], b[2])) {
-                        p.velocity[1] -= f64::from(0.0074f32);
-                    }
-                }
-            }
-            Behaviour::Firefly => {
-                p.base_tick(level);
-                let b = ParticleLevel::block_at(p.position);
-                if !level.facts.is_air(level.block(b[0], b[1], b[2])) {
-                    p.removed = true;
-                } else {
-                    p.rgba[3] = fade_amount(p.lifetime_progress(p.age as f32), 0.3, 0.5);
-                    if p.random.next_float() > 0.95 || p.age == 1 {
-                        let r = &mut p.random;
-                        let mut speed = || f64::from(-0.05f32 + 0.1 * r.next_float());
-                        p.velocity = [speed(), speed(), speed()];
-                    }
-                }
-            }
-            Behaviour::Wake => {
-                p.previous = p.position;
-                let life = 60 - p.lifetime;
-                let lifetime = p.lifetime;
-                p.lifetime -= 1;
-                if lifetime <= 0 {
-                    p.removed = true;
-                    return;
-                }
-                p.velocity[1] -= f64::from(p.gravity);
-                p.move_by(level, p.velocity);
-                for c in &mut p.velocity {
-                    *c *= f64::from(0.98f32);
-                }
-                let size = life as f32 * 0.001;
-                p.set_size(size, size);
-                // SpriteSet.get(life % 4, 4).
-                if let Some(set) = p.set {
-                    let sprites = &self.set_sprites[set as usize];
-                    let index = (life % 4) as usize * (sprites.len() - 1) / 4;
-                    p.sprite = Sprite::Index(sprites[index]);
-                }
-            }
+            Behaviour::SquidInk => effects::tick_squid_ink(&self.set_sprites, p, level),
+            Behaviour::Firefly => motion::tick_firefly(p, level),
+            Behaviour::Wake => fluids::tick_wake(&self.set_sprites, p, level),
             Behaviour::DustPlume => {
                 p.gravity *= 0.88;
                 p.friction *= 0.92;
                 p.base_tick(level);
                 self.sprite_from_age(p);
             }
-            Behaviour::FlyStraight { start, colors } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                let normalized = p.age as f32 / p.lifetime as f32;
-                let along = 1.0 - normalized;
-                for i in 0..3 {
-                    p.position[i] = start[i] + p.velocity[i] * f64::from(along);
-                }
-                // ARGB.srgbLerp: Mth.lerpInt on each 8-bit channel.
-                let lerp = |shift: u32| {
-                    let (a, b) = (
-                        (colors[0] >> shift & 255) as i32,
-                        (colors[1] >> shift & 255) as i32,
-                    );
-                    (a + crate::fast_round::floor_f32_to_i32(normalized * (b - a) as f32)) as f32
-                        / 255.0
-                };
-                p.set_color(lerp(16), lerp(8), lerp(0));
-                p.rgba[3] = lerp(24);
+            Behaviour::FlyStraight { start, colors } => motion::tick_fly_straight(p, start, colors),
+            Behaviour::Freezing { landed, rot_speed } => {
+                debris::tick_freezing(p, level, landed, rot_speed)
             }
-            Behaviour::Freezing {
-                mut landed,
-                rot_speed,
-            } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                p.o_roll = p.roll;
-                p.roll += std::f32::consts::PI
-                    * rot_speed
-                    * 2.0
-                    * ((f64::from(p.age) / -8.0).exp() as f32);
-                if p.on_ground && !landed {
-                    p.lifetime = p.age + 20;
-                    landed = true;
-                }
-                p.move_by(level, p.velocity);
-                p.velocity[1] -= f64::from(0.003f32);
-                p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
-                p.behaviour = Behaviour::Freezing { rot_speed, landed };
-            }
-            Behaviour::DragonBreath { mut hit_ground } => {
-                p.previous = p.position;
-                let age = p.age;
-                p.age += 1;
-                if age >= p.lifetime {
-                    p.removed = true;
-                    return;
-                }
-                self.sprite_from_age(p);
-                if p.on_ground {
-                    p.velocity[1] = 0.0;
-                    hit_ground = true;
-                }
-                if hit_ground {
-                    p.velocity[1] += 0.002;
-                }
-                p.move_by(level, p.velocity);
-                if p.position[1] == p.previous[1] {
-                    p.velocity[0] *= 1.1;
-                    p.velocity[2] *= 1.1;
-                }
-                let f = f64::from(p.friction);
-                p.velocity[0] *= f;
-                p.velocity[2] *= f;
-                if hit_ground {
-                    p.velocity[1] *= f;
-                }
-                p.behaviour = Behaviour::DragonBreath { hit_ground };
+            Behaviour::DragonBreath { hit_ground } => {
+                effects::tick_dragon_breath(&self.set_sprites, p, level, hit_ground)
             }
         }
     }

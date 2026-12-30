@@ -217,6 +217,7 @@ def main():
         f'mods/horizon/src/test/java/dev/horizonlab/parity/{oracle}.java', 'Cargo.toml', 'Cargo.lock',
         'crates/horizon-client/Cargo.toml', 'crates/horizon-client-render/src/particles.rs',
         f'crates/horizon-client/examples/probe/{probe}.rs', 'crates/horizon-core/src/random.rs']]
+    sources.extend(sorted((lab.ROOT / 'crates/horizon-client-render/src/particles').rglob('*.rs')))
     tested = base.source_hashes(sources)
     cases_path, units = make_cases(build)
     classes, dependencies, _ = harness.compile_oracle(build, oracle, jars, libraries, lock['minecraft']['java_major'])
