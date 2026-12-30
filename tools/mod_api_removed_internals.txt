@@ -5,6 +5,8 @@
 # One line per path: the path as internals.json writes it, then the issue, as `path  #issue`. A line for some of a
 # path's entries names their kind, their cfg or both: `path  kind=field  #issue`, `path  kind=fn  cfg=unix  #issue`
 # (`cfg=` alone: the unconditional ones). Lines starting with # are comments.
+# Display frames now use the entity view angles so only yaw wraps.
+horizon_client::game::text_displays::angle  kind=fn  #31633
 # Runtime layout combinations are now owned snapshots, not permanently leaked tables.
 horizon_client::game::runtime_levels::Leaked::tables  kind=field  #30298
 horizon_client::game::runtime_levels::leaked_table  kind=fn  #30298

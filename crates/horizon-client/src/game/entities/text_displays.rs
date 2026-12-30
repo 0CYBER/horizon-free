@@ -132,6 +132,11 @@ impl RemoteTextDisplay {
             mount: None,
         }
     }
+    /// `DisplayRenderer` uses `Entity.getYRot(partial)` and `getXRot(partial)`. Only yaw wraps.
+    fn render_rotation(&self, partial: f32) -> [f32; 2] {
+        let view = self.camera_view();
+        [view.view_y_rot(partial), view.view_x_rot(partial)]
+    }
     /// Where a passenger of this display sits, this tick and the last
     /// (`Display`'s box is 0 by 0, so its passenger attachment is its feet).
     pub(super) fn seat(&self) -> (glam::DVec3, glam::DVec3) {
@@ -272,9 +277,6 @@ impl RemoteTextDisplay {
         }
     }
 }
-fn angle(d: f32) -> f32 {
-    (d + 180.0).rem_euclid(360.0) - 180.0
-}
 
 impl Game<'_> {
     pub(super) fn move_remote_text_display(
@@ -388,10 +390,7 @@ impl Game<'_> {
                 let Some(seen) = sight.filter(|s| s.camera || display.block.is_some()) else {
                     continue;
                 };
-                let rotation = std::array::from_fn(|i| {
-                    display.old_rotation[i]
-                        + angle(display.rotation[i] - display.old_rotation[i]) * partial as f32
-                });
+                let rotation = display.render_rotation(partial as f32);
                 let matrix = glam::Mat4::from_translation((position - camera).as_vec3())
                     * d.matrix(rotation, angles);
                 if !matrix.is_finite() {
@@ -561,10 +560,7 @@ impl Game<'_> {
                     continue;
                 }
             }
-            let rotation = std::array::from_fn(|i| {
-                display.old_rotation[i]
-                    + angle(display.rotation[i] - display.old_rotation[i]) * partial as f32
-            });
+            let rotation = display.render_rotation(partial as f32);
             let cached = match &mut display.lines {
                 Some(cached) => {
                     cached.refresh(&self.gui.atlas, &d, background);
@@ -816,6 +812,17 @@ mod tests {
         assert!(visible(pose(6.0, -5.0, 20.0)));
         assert!(!visible(pose(100.0, -5.0, 1.0)));
         assert!(!visible(pose(0.0, 5.0, 1.0)));
+    }
+
+    #[test]
+    fn a_display_pitches_through_level_between_ticks() {
+        let mut d = RemoteTextDisplay::new(Shows::Item, [0.0; 3], 350.0);
+        d.move_to(None, Some((350.0, -90.0)));
+        d.metadata(&[(10, 1, Value::Int(1))]);
+        d.move_to(None, Some((10.0, 90.0)));
+        d.tick();
+        assert_eq!(d.render_rotation(0.5), [360.0, 0.0]);
+        assert_eq!(d.render_rotation(1.0), [10.0, 90.0]);
     }
 
     #[test]
