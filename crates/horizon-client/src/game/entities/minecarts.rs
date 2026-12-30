@@ -1881,8 +1881,11 @@ impl Game<'_> {
                 speed: (c.velocity.x * c.velocity.x + c.velocity.z * c.velocity.z).sqrt(),
             })
             .collect();
-        self.cart_sounds
-            .retain(|id| carts.iter().any(|c| c.id == *id));
+        self.cart_sounds.retain(super::mob_sounds::sound_id_present(
+            &carts,
+            |c| c.id,
+            self.cart_sounds.len(),
+        ));
         for cart in &carts {
             if !self.cart_sounds.contains(&cart.id) {
                 let instance = SoundInstance::minecart(cart, random_source::create());

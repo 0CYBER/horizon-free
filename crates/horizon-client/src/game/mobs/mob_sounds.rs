@@ -10,6 +10,22 @@ use horizon_client::{
     sound_engine::{MobSound, RiddenSound, SoundInstance, Sounds},
 };
 
+/// Test membership in this tick's sound snapshot without changing playback order.
+/// Small snapshots or a handful of tracked loops are cheaper to scan directly.
+pub(super) fn sound_id_present<T>(
+    sounds: &[T],
+    id_of: impl Fn(&T) -> u32,
+    tracked: usize,
+) -> impl Fn(&u32) -> bool {
+    use horizon_client::fast_hash::FxHashSet;
+    let live = (tracked >= 64 && sounds.len() >= 64)
+        .then(|| sounds.iter().map(&id_of).collect::<FxHashSet<_>>());
+    move |id| match &live {
+        Some(live) => live.contains(id),
+        None => sounds.iter().any(|sound| id_of(sound) == *id),
+    }
+}
+
 impl Game<'_> {
     /// `LocalPlayer.startRiding` on a happy ghast or an `AbstractNautilus`:
     /// its riding sound (a minecart's are `start_cart_sounds`'). Then what the
@@ -97,10 +113,15 @@ impl Game<'_> {
             }
             mobs.push(sound);
         }
-        self.guardian_sounds
-            .retain(|id| mobs.iter().any(|m| m.id == *id));
-        self.bee_sounds
-            .retain(|id, _| mobs.iter().any(|m| m.id == *id));
+        {
+            let present = sound_id_present(
+                &mobs,
+                |m| m.id,
+                self.guardian_sounds.len() + self.bee_sounds.len(),
+            );
+            self.guardian_sounds.retain(&present);
+            self.bee_sounds.retain(|id, _| present(id));
+        }
         for &idx in &bee_indices {
             let sound = &mobs[idx];
             if self.bee_sounds.get(&sound.id) != Some(&sound.angry) {
@@ -153,5 +174,24 @@ impl Game<'_> {
         }
         let instance = SoundInstance::sniffer(id, random_source::create());
         self.audio.play_instance(instance, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sound_id_present;
+
+    #[test]
+    fn loop_cleanup_follows_each_snapshot_including_reappearing_ids() {
+        for count in [4_u32, 128] {
+            let mut tracked: std::collections::HashSet<_> = (0..count).collect();
+            let current = (1..count).chain([1]).collect::<Vec<_>>();
+            tracked.retain(sound_id_present(&current, |&id| id, tracked.len()));
+            assert_eq!(tracked, (1..count).collect());
+            tracked.retain(sound_id_present(&[], |&id: &u32| id, tracked.len()));
+            assert!(tracked.is_empty());
+            let reloaded: Vec<_> = (0..count).collect();
+            assert!(sound_id_present(&reloaded, |&id| id, reloaded.len())(&0));
+        }
     }
 }
