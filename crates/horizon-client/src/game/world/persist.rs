@@ -465,6 +465,31 @@ impl EntityMemory {
     }
 }
 impl EntityMemory {
+    pub(super) fn crystal_tag(&mut self, crystal: &super::dragon::Crystal) -> Tag {
+        let uuid = self.uuids.get_or_insert_with(crystal.id, random_uuid);
+        let raw = self
+            .anon
+            .get(&anon_key("minecraft:end_crystal", crystal.position));
+        let mut tag = with_raw(
+            crystal.to_nbt(uuid, raw.map(|(_, tag)| tag)),
+            self.raw.get(&crystal.id),
+        );
+        // The cached compound predates passenger loading. Both the chunk and
+        // command writers rebuild the list from the current ordered slots.
+        passenger_graph::take_passengers(&mut tag);
+        tag
+    }
+
+    fn cushion_tag(&mut self, cushion: &horizon_client::entities::Cushion) -> Tag {
+        let uuid = self.uuids.get_or_insert_with(cushion.id, random_uuid);
+        entity_nbt::cushion_to_nbt(cushion, uuid, self.raw.get(&cushion.id))
+    }
+
+    fn painting_tag(&mut self, painting: &horizon_client::entities::Painting) -> Tag {
+        let uuid = self.uuids.get_or_insert_with(painting.id, random_uuid);
+        entity_nbt::painting_to_nbt(painting, uuid, self.raw.get(&painting.id))
+    }
+
     pub(super) fn entity_snapshot(&self) -> horizon_client::save::EntitySnapshot {
         let mut snapshot = horizon_client::save::EntitySnapshot::new(self.custom_snapshot());
         for (&key, data) in &self.unknown_custom {
@@ -2671,9 +2696,7 @@ impl Game<'_> {
         }
         for c in &self.crystals {
             if keys.contains(&self.world.chunks.canonical(chunk_of(c.position))) {
-                let raw = anon_raw(&self.persist, "minecraft:end_crystal", c.position);
-                let uuid = saved_uuid(&self.persist, c.id);
-                let mut tag = with_raw(c.to_nbt(uuid, raw.as_ref()), self.persist.raw.get(&c.id));
+                let mut tag = self.persist.crystal_tag(c);
                 self.save_portal_cooldown(c.id, &mut tag);
                 write_attachments(&mut tag, c.id, &self.entity_attachments);
                 roots
@@ -2699,13 +2722,6 @@ impl Game<'_> {
                     .push((s.id, s.join_seq(), tag));
             }
         }
-        let stored_or_random = |id: u32| {
-            self.persist
-                .uuids
-                .get(&id)
-                .copied()
-                .unwrap_or_else(random_uuid)
-        };
         for f in &self.item_frames {
             let (lo, hi) = f.bounds();
             let at = Vec3::new(
@@ -2714,7 +2730,7 @@ impl Game<'_> {
                 (lo[2] + hi[2]) / 2.0,
             );
             if keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
-                let uuid = stored_or_random(f.id);
+                let uuid = self.saved_uuid_or_random(f.id);
                 let mut tag = entity_nbt::item_frame_to_nbt(f, uuid, self.persist.raw.get(&f.id));
                 write_attachments(&mut tag, f.id, &self.entity_attachments);
                 roots
@@ -2725,8 +2741,7 @@ impl Game<'_> {
         }
         for c in &self.cushions {
             if keys.contains(&self.world.chunks.canonical(chunk_of(c.position))) {
-                let uuid = stored_or_random(c.id);
-                let mut tag = entity_nbt::cushion_to_nbt(c, uuid, self.persist.raw.get(&c.id));
+                let mut tag = self.persist.cushion_tag(c);
                 write_attachments(&mut tag, c.id, &self.entity_attachments);
                 roots
                     .entry(self.world.chunks.canonical(chunk_of(c.position)))
@@ -2737,8 +2752,7 @@ impl Game<'_> {
         for p in &self.paintings {
             let at = painting_center(p);
             if keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
-                let uuid = stored_or_random(p.id);
-                let mut tag = entity_nbt::painting_to_nbt(p, uuid, self.persist.raw.get(&p.id));
+                let mut tag = self.persist.painting_tag(p);
                 write_attachments(&mut tag, p.id, &self.entity_attachments);
                 roots
                     .entry(self.world.chunks.canonical(chunk_of(at)))
@@ -2749,7 +2763,7 @@ impl Game<'_> {
         for f in &self.fangs.list {
             let at = Vec3::new(f.pos[0], f.pos[1], f.pos[2]);
             if keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
-                let uuid = stored_or_random(f.id);
+                let uuid = self.saved_uuid_or_random(f.id);
                 let mut tag = self.fangs_to_nbt(f, uuid);
                 write_attachments(&mut tag, f.id, &self.entity_attachments);
                 roots
@@ -2766,7 +2780,7 @@ impl Game<'_> {
             if c.potion.is_none() || !keys.contains(&self.world.chunks.canonical(chunk_of(at))) {
                 continue;
             }
-            let uuid = stored_or_random(c.id);
+            let uuid = self.saved_uuid_or_random(c.id);
             let mut tag = super::potions::potion_cloud_to_nbt(c, uuid, self.persist.raw.get(&c.id));
             write_attachments(&mut tag, c.id, &self.entity_attachments);
             roots
@@ -2779,7 +2793,7 @@ impl Game<'_> {
             if keys.contains(&self.world.chunks.canonical(chunk_of(o.position)))
                 && o.kind.as_str() != "minecraft:leash_knot"
             {
-                let uuid = stored_or_random(o.id);
+                let uuid = self.saved_uuid_or_random(o.id);
                 let tag = if super::general::quarantined_kind(&o.kind)
                     && let Some(raw) = self.persist.raw.get(&o.id)
                 {

@@ -398,10 +398,7 @@ impl Game<'_> {
             }
             Target::Crystal(id) => {
                 let c = self.crystals.iter().find(|c| c.id == id)?;
-                let raw = self.persist_anon("minecraft:end_crystal", c.position);
-                let uuid = self.persist.uuids.get(&id).copied();
-                let tag = c.to_nbt(uuid.unwrap_or_else(random_uuid), raw);
-                let mut tag = crate::game::persist::with_raw(tag, self.persist.raw.get(&id));
+                let mut tag = self.persist.crystal_tag(c);
                 self.save_portal_cooldown(id, &mut tag);
                 tag
             }
