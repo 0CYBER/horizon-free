@@ -1,0 +1,3 @@
+ids = ["handle:MenuRef::middle_click", "type:MenuMiddleClickError"]
+why = "A client mod can send a middle click on a menu slot outside creative mode, which server menus read as a third button."
+migrate = "Additive. MenuClick::Clone is unchanged and stays creative-only."

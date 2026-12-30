@@ -1811,6 +1811,9 @@ impl Game<'_> {
     pub(super) fn remote_menu_ops(&mut self, ops: &[(Option<usize>, i32, Input)]) -> bool {
         self.remote_menu_ops_body(ops)
     }
+    pub(super) fn remote_clone_unpredicted(&mut self, internal: usize) -> bool {
+        self.remote_clone_unpredicted_body(internal)
+    }
     pub(super) fn remote_quick_move_unpredicted(&mut self, internal: usize) -> bool {
         self.remote_quick_move_unpredicted_body(internal)
     }

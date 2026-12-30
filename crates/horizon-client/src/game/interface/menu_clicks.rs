@@ -377,10 +377,14 @@ impl Game<'_> {
         if self.creative_tab_open() {
             return Some(Kind::ItemPicker);
         }
-        if let Some(columns) = self
-            .mount_menu_columns()
-            .filter(|_| self.remote.is_some() && self.mount_active())
-        {
+        if let Some(columns) = self.mount_menu_columns().filter(|_| {
+            // A mod's screen in the mount screen's place keeps the mount's menu.
+            self.remote.is_some()
+                && (self.mount_active()
+                    || self.screen == super::Screen::Mod
+                        && self.native_replaced_screen
+                            == Some(super::ReplacedScreen::Stock(super::Screen::Inventory)))
+        }) {
             return Some(Kind::Mount(columns));
         }
         let station = self.station.as_ref().map(|s| s.kind);

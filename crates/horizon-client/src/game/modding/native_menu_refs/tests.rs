@@ -575,6 +575,91 @@ fn inventory_replacement_menu_reads_and_clicks_are_item_safe() {
     });
 }
 
+/// Sends each container click's `(slot, button, mode, changed slots, carried)`.
+struct Clicks(std::sync::mpsc::Sender<(i16, i8, i32, usize)>);
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for Clicks {
+    fn client_packet_send_body(
+        &self,
+        _: &dyn mod_api::ClientHost,
+        event: &mut mod_api::ClientPacketSendBodyEvent<'_>,
+    ) {
+        if event.packet.id.path() == "container_click" {
+            // `ServerboundContainerClickPacket`: container, state, slot, button, mode,
+            // the changed slots and the carried stack.
+            let mut body = event.body.as_slice();
+            let mut var = || {
+                let (mut value, mut shift) = (0u32, 0);
+                loop {
+                    let byte = body[0];
+                    body = &body[1..];
+                    value |= u32::from(byte & 0x7f) << shift;
+                    if byte < 0x80 {
+                        return value as i32;
+                    }
+                    shift += 7;
+                }
+            };
+            var();
+            var();
+            let slot = i16::from_be_bytes([body[0], body[1]]);
+            let (button, mut rest) = (body[2] as i8, &body[3..]);
+            let mode = i32::from(rest[0]);
+            rest = &rest[1..];
+            self.0
+                .send((slot, button, mode, usize::from(rest[0])))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn middle_click_sends_a_clone_click_and_moves_nothing_outside_creative() {
+    use horizon_protocol::connection::Pipe;
+    use mod_api::MenuMiddleClickError as Refused;
+
+    let (sent, clicks) = std::sync::mpsc::channel();
+    let mods = vec![mod_api::ModEntry::new("clicks", Box::new(Clicks(sent)))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "MiddleClickTest").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            remote.profile = 42;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            // Above stone's limit, as a server may send it.
+            game.inventory[9] = Some(ItemStack::new("minecraft:stone", 99));
+            // The handle of the inventory menu, which still takes clicks while playing.
+            game.screen = Screen::Inventory;
+            let menu = game.screen_menu().unwrap();
+            game.screen = Screen::Playing;
+            game.set_mode_id(0);
+
+            assert!(!game.menu_click(menu, &[MenuClick::Clone { slot: 9 }]));
+            assert!(clicks.try_recv().is_err());
+            assert_eq!(game.menu_middle_click(menu, 9), Ok(()));
+            assert_eq!(clicks.try_recv(), Ok((9, 2, 3, 0)));
+            assert!(game.carried.is_none());
+            assert_eq!(game.inventory[9].as_ref().unwrap().count, 99);
+
+            assert_eq!(game.menu_middle_click(menu, 46), Err(Refused::NoSuchSlot));
+            game.set_mode_id(3);
+            assert_eq!(game.menu_middle_click(menu, 9), Err(Refused::Spectator));
+            assert!(clicks.try_recv().is_err());
+
+            // In creative the menu clones, as for `MenuClick::Clone`.
+            game.set_mode_id(1);
+            game.screen = Screen::Inventory;
+            assert_eq!(game.menu_middle_click(menu, 9), Ok(()));
+            assert_eq!(clicks.try_recv().map(|c| (c.0, c.1, c.2)), Ok((9, 2, 3)));
+            assert_eq!(game.carried.as_ref().map(|s| s.count), Some(64));
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn creative_replacement_catalog_reads_but_clicks_are_refused() {

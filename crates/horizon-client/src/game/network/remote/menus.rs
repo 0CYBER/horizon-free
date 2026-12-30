@@ -209,6 +209,15 @@ impl Game<'_> {
     /// the server (`broadcastChanges`), the answer the next step waits for.
     /// A prediction the server agrees with gets no answer at all.
     pub(super) fn remote_quick_move_unpredicted_body(&mut self, internal: usize) -> bool {
+        self.remote_send_unpredicted(internal, 0, Input::QuickMove)
+    }
+    /// A button-2 clone click without creative's infinite materials, where
+    /// `doClick` changes nothing: predicting it would still cut an oversized
+    /// stack to its limit, so the slots are left as the server sent them.
+    pub(super) fn remote_clone_unpredicted_body(&mut self, internal: usize) -> bool {
+        self.remote_send_unpredicted(internal, 2, Input::Clone)
+    }
+    fn remote_send_unpredicted(&mut self, internal: usize, button: i32, input: Input) -> bool {
         if self.detached_menu().is_some() {
             return false;
         }
@@ -217,7 +226,7 @@ impl Game<'_> {
             return false;
         };
         let carried = self.carried.clone();
-        let click = (slot as i16, 0, Input::QuickMove, Vec::new(), carried);
+        let click = (slot as i16, button, input, Vec::new(), carried);
         self.send_clicks(container, vec![click]);
         true
     }

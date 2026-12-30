@@ -309,6 +309,17 @@ pub trait MenusClientBackendMut {
     #[access(WorldOnly)]
     fn menu_close(&mut self, menu: MenuRef) -> bool;
     /// Side: client.
+    /// Middle-click slot `slot` of the local player's live menu, in every game mode but spectator,
+    /// as a screen that sends the click does: a `ContainerClick` of the clone type with button 2.
+    /// Vanilla's own screens send it in creative only, but server menus read it as a third button.
+    /// [`MenuClick::Clone`] stays creative-only. The client predicts what vanilla's menu would do:
+    /// in creative with nothing carried, a full stack of the slot's item is carried; otherwise no
+    /// stack changes. `slot` is in the menu order of `MenuRef::slot`. The server's corrections win.
+    /// Sends nothing when it refuses.
+    #[access(WorldOnly)]
+    fn menu_middle_click(&mut self, menu: MenuRef, slot: usize)
+    -> Result<(), MenuMiddleClickError>;
+    /// Side: client.
     /// Press button `button` of the local player's open menu as a click on
     /// one of its buttons does (`MultiPlayerGameMode.handleInventoryButtonClick`,
     /// `ContainerButtonClick`): the server's menu decides what it does

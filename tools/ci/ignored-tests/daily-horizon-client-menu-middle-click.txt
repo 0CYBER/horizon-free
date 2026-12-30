@@ -1,0 +1,2 @@
+# The middle click test boots a client Game with prepared resources.
+horizon-client game::native_menu_refs::tests::middle_click_sends_a_clone_click_and_moves_nothing_outside_creative lib daily resources

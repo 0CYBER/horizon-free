@@ -24,6 +24,31 @@ pub enum MenuClick {
     PickupAll { slot: usize },
 }
 
+/// Why `MenuRef::middle_click` sent nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum MenuMiddleClickError {
+    /// The host is not a client connected to a world.
+    NotClient,
+    /// The menu is closed or stale, or it is not shown: only the inventory menu takes
+    /// clicks while playing.
+    NotOpen,
+    /// A spectator clicks nothing.
+    Spectator,
+    /// The creative inventory screen's clicks don't go to the server as menu clicks.
+    CreativeScreen,
+    /// The menu has no such slot, or it is a mod's extra inventory slot.
+    NoSuchSlot,
+}
+
+impl crate::NoBackend for MenuMiddleClickError {
+    /// No game: no client world.
+    fn no_backend() -> Self {
+        Self::NotClient
+    }
+}
+
 /// The mouse button used to pick up or place a stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // exhaustive: the two vanilla pickup buttons
