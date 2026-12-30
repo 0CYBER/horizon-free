@@ -765,7 +765,7 @@ impl Game<'_> {
                         .front
                         .has_editable_text(self.acting_player_text_filtering()) =>
             {
-                self.open_text_edit(key, true)
+                self.open_text_edit(key, true, true)
             }
             _ => {}
         }

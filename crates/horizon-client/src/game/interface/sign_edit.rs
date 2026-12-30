@@ -346,7 +346,7 @@ impl Game<'_> {
             && self.may_build()
             && self.sign_side_has_editable_text(key, front)
         {
-            self.open_text_edit(key, front);
+            self.open_text_edit(key, front, false);
         }
     }
     /// Whether `SignBlock.useWithoutItem` on the sign at `pos` consumes the
@@ -469,9 +469,48 @@ impl Game<'_> {
         self.trigger_block("minecraft:item_used_on_block", pos, stack);
         true
     }
+    /// Opening the editor also authorizes the next sign update. Ask before
+    /// changing that reservation or closing another editor. A listener can
+    /// change the sign or move the player, so check both again afterwards.
+    fn allow_sign_edit(
+        &mut self,
+        pos: (i32, i32, i32),
+        front: bool,
+        placed: bool,
+        who: u128,
+    ) -> bool {
+        let Some(player) = self.native_acting_player() else {
+            return false;
+        };
+        let Some(level) = self.level(self.dim.id()) else {
+            return false;
+        };
+        let at = [pos.0, pos.1, pos.2];
+        let Some(sign) = self.block_entity(level, at) else {
+            return false;
+        };
+        let mut canceled = false;
+        self.native_player_open_sign_pre(player, sign, front, placed, &mut canceled);
+        !canceled
+            && self.native_acting_player() == Some(player)
+            && self.block_entity(level, at) == Some(sign)
+            && matches!(self.world.block_entities.get(&pos), Some(BlockEntity::Sign(s)) if !s.waxed)
+            && !self.other_player_is_editing_sign(pos)
+            && (placed || self.may_build())
+            && self.sign_side_has_editable_text(pos, front)
+            && self.sign_editor_in_range(who, pos)
+    }
+
     /// `SignBlock.openTextEdit`: the sign is this player's to edit while its
     /// editor is open (`setAllowedPlayerEditor`), and it opens.
-    pub(super) fn open_text_edit(&mut self, pos: (i32, i32, i32), front: bool) {
+    pub(super) fn open_text_edit(&mut self, pos: (i32, i32, i32), front: bool, placed: bool) {
+        if self.remote.is_none()
+            && let Some(who) = self.lan_acting_uuid
+            && mod_api::__private::listened(mod_api::HookId::PlayerOpenSignPre)
+            && !self.allow_sign_edit(pos, front, placed, who)
+        {
+            return;
+        }
         // `Minecraft.setScreen` drops the editor already open first, and that
         // sign is nobody's again.
         self.close_sign_editor();

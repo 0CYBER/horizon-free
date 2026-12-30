@@ -578,6 +578,16 @@ ends the trace. A trace does not say whether a listener cancelled its event.
 tick still holds some (`OutboundQueue`); `host.block_state_registry_size()` and `host.biome_registry_size()` return
 the lengths of the block state table and of the world's biome table.
 
+## Protecting sign text
+
+A town mod can let visitors write on a sign when they place it and reserve later
+edits for staff. In the server hook `player_open_sign_pre`, use `event.placed`,
+`event.player` and `event.sign.position(host)` to decide whether to return
+`Flow::Cancel`. The `front` field identifies the side. Refusing the editor grants
+no write permission and sends no `player_open_sign` notice. Refusing the first
+edit still leaves the placed sign in the world. Sign commands, wax and dyes keep
+their usual interaction rules.
+
 ## World mutation: chunks, blocks shown and placed as a player
 
 For mods that write blocks by other means (an editor's own section writes, a schematic) and then have to make the game and the client agree. Server only. Each method returns `Result` and names every refusal; a refusal changes nothing.

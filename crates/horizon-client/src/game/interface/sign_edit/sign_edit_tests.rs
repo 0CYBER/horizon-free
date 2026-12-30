@@ -453,3 +453,86 @@ fn the_control_close_closes_the_sign_editor() {
         "the typed line was lost"
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_refused_sign_edit_grants_no_write_and_leaves_the_sign_free_for_staff() {
+    use mod_api::{Authority, Flow, Hooks, ModEntry, PlayerOpenSignPreEvent, ServerHost};
+
+    struct Town;
+    #[mod_api::__subscriptions]
+    impl Hooks for Town {
+        fn player_open_sign_pre(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut PlayerOpenSignPreEvent,
+        ) -> Flow {
+            if !event.placed
+                && host.player(A_UUID) == Some(event.player)
+                && event.sign.position(host) == Some(SIGN)
+            {
+                return Flow::Cancel;
+            }
+            Flow::Continue
+        }
+    }
+
+    let town = ModEntry::new("town", Box::new(Town));
+    mod_platform::testing::with_mods(vec![town].into(), || {
+        let mut resources = None;
+        let mut w = Edits::new(&[oak_sign()], &mut resources);
+        w.game
+            .native_lifecycle
+            .begin_open(Authority::IntegratedServer);
+        w.click(A, SIGN);
+        assert!(!w.opened(A));
+        w.write(A, SIGN, ["visitor", "", "", ""]);
+        assert_eq!(w.sign(SIGN).front.lines[0], "");
+
+        w.click(B, SIGN);
+        assert!(w.opened(B));
+        w.write(B, SIGN, ["staff", "", "", ""]);
+        assert_eq!(w.sign(SIGN).front.lines[0], "staff");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn refusing_the_placement_editor_keeps_the_sign_and_allows_a_later_edit() {
+    use mod_api::{Authority, Flow, Hooks, ModEntry, PlayerOpenSignPreEvent, ServerHost};
+
+    struct BlankSigns;
+    #[mod_api::__subscriptions]
+    impl Hooks for BlankSigns {
+        fn player_open_sign_pre(
+            &self,
+            _host: &mut dyn ServerHost,
+            event: &mut PlayerOpenSignPreEvent,
+        ) -> Flow {
+            if event.placed && event.front {
+                return Flow::Cancel;
+            }
+            Flow::Continue
+        }
+    }
+
+    let policy = ModEntry::new("blank_signs", Box::new(BlankSigns));
+    mod_platform::testing::with_mods(vec![policy].into(), || {
+        let mut resources = None;
+        let mut w = Edits::new(&["setblock 4 99 4 stone"], &mut resources);
+        w.game
+            .native_lifecycle
+            .begin_open(Authority::IntegratedServer);
+        w.hold(A, ItemStack::new("minecraft:oak_sign", 1));
+        w.click(A, [4, 99, 4]);
+        assert_eq!(w.held(A), 0);
+        assert!(!w.opened(A));
+        w.write(A, SIGN, ["early", "", "", ""]);
+        assert_eq!(w.sign(SIGN).front.lines[0], "");
+
+        w.click(A, SIGN);
+        assert!(w.opened(A));
+        w.write(A, SIGN, ["later", "", "", ""]);
+        assert_eq!(w.sign(SIGN).front.lines[0], "later");
+    });
+}

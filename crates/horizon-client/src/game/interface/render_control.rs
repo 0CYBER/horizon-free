@@ -143,7 +143,7 @@ impl Game<'_> {
                 } else {
                     // The window's own world: reserve the editor here, as
                     // `SignBlock.openTextEdit` does, so the close saves.
-                    self.open_text_edit(key, front);
+                    self.open_text_edit(key, front, false);
                 }
                 Ok(Some(json!({ "ok": true })))
             }

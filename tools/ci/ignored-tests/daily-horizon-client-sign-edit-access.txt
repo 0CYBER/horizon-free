@@ -1,0 +1,4 @@
+# Prepared-resource sign editing permission tests.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::sign_edit::sign_edit_tests::a_refused_sign_edit_grants_no_write_and_leaves_the_sign_free_for_staff lib daily resources
+horizon-client game::sign_edit::sign_edit_tests::refusing_the_placement_editor_keeps_the_sign_and_allows_a_later_edit lib daily resources

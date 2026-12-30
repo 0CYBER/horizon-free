@@ -1,0 +1,2 @@
+ids = ["hook:player_open_sign_pre", "type:PlayerOpenSignPreEvent"]
+why = "A town mod can allow the first edit when placing a sign and restrict later edits to staff. The existing player_open_sign notice comes after the server has granted write access."
