@@ -1,0 +1,6 @@
+# Server parity tests for #31791 (passenger tick after boarding a moving vehicle): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::minecarts::passenger_tick_tests::boat_pickup_nested_rider_and_nearby_unboarded_pig_follow_vanilla_turn_counts lib daily resources
+horizon-client game::minecarts::passenger_tick_tests::cart_summoned_before_pig_ticks_picked_up_pig_once lib daily resources
+horizon-client game::minecarts::passenger_tick_tests::pig_summoned_before_moving_cart_gets_passenger_tick_after_its_own_turn lib daily resources
+horizon-client game::minecarts::passenger_tick_tests::pre_mounted_pig_on_cart_ticks_once_in_either_summon_order lib daily resources

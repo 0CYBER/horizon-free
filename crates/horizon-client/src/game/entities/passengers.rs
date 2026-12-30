@@ -272,8 +272,9 @@ impl Game<'_> {
             return;
         }
         // Entity.baseTick.
+        let cooldown_done = &self.creatures.boarding_cooldown_done;
         for m in &mut self.mobs {
-            if m.extra.boarding_cooldown > 0 {
+            if !cooldown_done.contains(&m.id) && m.extra.boarding_cooldown > 0 {
                 m.extra.boarding_cooldown -= 1;
             }
         }
@@ -409,8 +410,12 @@ impl Game<'_> {
         }
         self.note_mob_passengers();
         let blocked = self.mobs_below_off_level();
+        let cooldown_done = &self.creatures.boarding_cooldown_done;
         for m in &mut self.mobs {
-            if !blocked.contains(&m.id) && m.extra.boarding_cooldown > 0 {
+            if !blocked.contains(&m.id)
+                && !cooldown_done.contains(&m.id)
+                && m.extra.boarding_cooldown > 0
+            {
                 m.extra.boarding_cooldown -= 1;
             }
         }

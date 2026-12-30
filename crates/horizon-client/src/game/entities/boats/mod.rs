@@ -631,7 +631,7 @@ impl Game<'_> {
         let ticking = self.entity_ticking_area();
         let mut round = self.native_tick_round();
         // A server player's boat is driven by its client (lan_vehicles.rs).
-        let driven = self.guest_vehicles();
+        let mut driven = self.guest_vehicles();
         // EntityTickEvent.Post comes once AbstractBoat.tick is over, after the
         // passes of `boat_server_passes` (lava, ejection, bubbles, contacts),
         // and before the next boat ticks, as `ServerLevel.tickNonPassenger`.
@@ -656,6 +656,33 @@ impl Game<'_> {
             }
 
             'boat: {
+                let p = self.boats[i].position;
+                if !(Some(id) == self.riding
+                    || driven.contains(&id)
+                    || !ticking(p.x.floor() as i32, p.z.floor() as i32))
+                    && !self.boats[i].under_water()
+                    && self.seat_counts(id).0 < self.boats[i].max_passengers()
+                    && self.pre_tick_mobs_before_vehicle(
+                        id,
+                        join,
+                        self.boats[i]
+                            .bounds()
+                            .expand_towards(self.boats[i].velocity)
+                            .inflate(Vec3::new(3.0, 2.0, 3.0)),
+                        super::creatures::PickupVehicle::Boat,
+                    )?
+                {
+                    driven = self.guest_vehicles();
+                    let Some(slot) = self.boats.locate(join) else {
+                        i = self
+                            .boats
+                            .iter()
+                            .position(|boat| boat.join > join)
+                            .unwrap_or(self.boats.len());
+                        break 'boat;
+                    };
+                    i = slot;
+                }
                 let p = self.boats[i].position;
                 if Some(id) == self.riding
                     || driven.contains(&id)

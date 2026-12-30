@@ -610,6 +610,7 @@ impl Game<'_> {
                         self.break_leash(mob, true, false);
                         self.note_started_riding(id);
                         self.vehicle_picked_up();
+                        self.note_vehicle_picked_up_mob(mob, id);
                         // The unleash and advancement hooks have `&mut self` too.
                         count = self.boat_passengers(id);
                     }

@@ -102,6 +102,7 @@ pub(super) struct BorrowedMobTick<'a> {
     pub(super) passenger_objects: &'a [Seen],
     pub(super) blocked: &'a std::collections::HashSet<u32>,
     pub(super) lazy_passengers: &'a std::collections::HashSet<u32>,
+    pub(super) filter: super::MobTickFilter<'a>,
     pub(super) events: &'a mut Vec<MobEvent>,
     pub(super) pushes: &'a mut horizon_client::mobs::PendingPushes,
     pub(super) dead: &'a mut Vec<Mob>,
@@ -135,6 +136,7 @@ struct TickPass<'a> {
     template_ticks: TemplateTicks,
     round: &'a mut TickRound,
     lazy_passengers: &'a HashSet<u32>,
+    filter: super::MobTickFilter<'a>,
     doses: &'a mut super::super::potions::CloudDoses,
     path_writes: &'a mut Vec<((i32, i32, i32), u32, u32, i64)>,
     uuid: Option<[i32; 4]>,
@@ -183,6 +185,7 @@ impl Game<'_> {
             template_ticks: TemplateTicks::resolve(),
             round: state.round,
             lazy_passengers: state.lazy_passengers,
+            filter: state.filter,
             doses: state.doses,
             path_writes: state.path_writes,
             uuid: state.uuid,
@@ -493,6 +496,10 @@ impl Game<'_> {
             resume.sampled = None;
             return Ok(Turn::Skip);
         };
+        if matches!(pass.filter, super::MobTickFilter::Only(_)) && !pass.filter.includes(mobs[i].id)
+        {
+            return Ok(Turn::Skip);
+        }
         let resuming = resume.active;
         // A cloud that joined before this mob doses it now, at its place in the join
         // order (`potions/cloud_tick.rs`): `i` is that place, and `index` the mobs'
@@ -504,6 +511,7 @@ impl Game<'_> {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.run_cloud_doses(
                     pass.doses,
+                    pass.filter,
                     level,
                     i,
                     mobs,
@@ -530,6 +538,11 @@ impl Game<'_> {
             // credit in `mob_died`, and no later path would clear it.
             effects.player_credit.remove(&m.id);
             slots.mark_removed(slot);
+            return Ok(Turn::Skip);
+        }
+        if !pass.filter.includes(m.id) {
+            resume.active = false;
+            resume.breathing = None;
             return Ok(Turn::Skip);
         }
         let (bx, bz) = (m.position.x.floor() as i32, m.position.z.floor() as i32);

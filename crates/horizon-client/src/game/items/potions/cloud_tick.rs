@@ -241,6 +241,7 @@ impl Game<'_> {
     pub(in crate::game) fn run_cloud_doses(
         &self,
         doses: &mut CloudDoses,
+        filter: crate::game::creatures::MobTickFilter<'_>,
         level: &mut DamageLevel<'_>,
         at: usize,
         mobs: &mut JoinList<Mob>,
@@ -258,6 +259,7 @@ impl Game<'_> {
         let items = world_items!(self);
         let context = &self.loop_context;
         let uuid = self.level.player_uuid;
+        let only_pass = matches!(filter, crate::game::creatures::MobTickFilter::Only(_));
         let CloudDoses {
             due,
             clouds,
@@ -265,11 +267,20 @@ impl Game<'_> {
             removed,
             ..
         } = doses;
-        while let Some(&(join, area)) = due.first()
-            && join < before
-        {
-            due.remove(0);
+        let mut idx = 0;
+        while idx < due.len() && due[idx].0 < before {
+            let (join, area) = if only_pass {
+                let entry = due[idx];
+                idx += 1;
+                entry
+            } else {
+                due.remove(0)
+            };
             let Some(k) = clouds.locate(join) else {
+                if only_pass {
+                    idx -= 1;
+                    due.remove(idx);
+                }
                 continue;
             };
             let mut gone = None;
@@ -280,7 +291,8 @@ impl Game<'_> {
                 let inside: Vec<usize> = (0..mobs.len())
                     .filter(|&j| {
                         let m = &mobs[j];
-                        kept(slot_of(m.id))
+                        (!only_pass || filter.includes(m.id))
+                            && kept(slot_of(m.id))
                             && m.alive()
                             && m.bounds().intersects(area)
                             && takes(tags, &effects, m)
@@ -348,8 +360,29 @@ impl Game<'_> {
             if let Some(id) = gone {
                 clouds.remove(k);
                 removed.push(id);
+                if only_pass {
+                    idx -= 1;
+                    due.remove(idx);
+                }
             }
         }
+    }
+    /// After a filtered pre-vehicle mob pass: returns remaining deferred cloud
+    /// doses and the lifted clouds back to `Game` without running the tail
+    /// doses (those still wait for the main mob pass).
+    pub(in crate::game) fn return_cloud_doses(&mut self, mut doses: CloudDoses) {
+        if std::mem::take(&mut doses.held) {
+            let clouds = std::mem::take(&mut doses.clouds);
+            self.breath_clouds
+                .restore(clouds, RestoreOrder::SurvivorsFirst);
+        }
+        for id in std::mem::take(&mut doses.removed) {
+            self.forget_entity(id);
+        }
+        for (name, mob, amp, new) in std::mem::take(&mut doses.added) {
+            self.mod_effect_added(name, Some(mob as i32), amp, new);
+        }
+        self.potions.cloud_doses = doses;
     }
     /// After the mob loop, with the mobs and the deaths set back in `Game`:
     /// the doses of the clouds that joined after every mob (all have ticked;

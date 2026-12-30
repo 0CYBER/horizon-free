@@ -262,6 +262,37 @@ impl<T> Drop for RemainingActions<'_, T> {
     }
 }
 
+/// Which mobs a creature tick pass visits.
+#[derive(Clone, Copy)]
+pub(in crate::game) enum MobTickFilter<'a> {
+    /// Every mob in the level (ordinary `tick_creature_entities` pass).
+    All,
+    /// Only the listed mob ids (pre-vehicle non-passenger turn for earlier mobs).
+    Only(&'a horizon_client::fast_hash::FxHashSet<u32>),
+    /// Every mob except the listed mob ids (main pass skipping already-ticked
+    /// mobs that did not board a later vehicle).
+    Skip(&'a horizon_client::fast_hash::FxHashSet<u32>),
+}
+
+impl MobTickFilter<'_> {
+    #[inline]
+    pub(in crate::game) fn includes(self, id: u32) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(ids) => ids.contains(&id),
+            Self::Skip(ids) => !ids.contains(&id),
+        }
+    }
+}
+
+/// Vehicle kind asking to pre-tick earlier unmounted pickup candidates before
+/// moving (`ServerLevel.tickNonPassenger`).
+#[derive(Clone, Copy)]
+pub(in crate::game) enum PickupVehicle {
+    Boat,
+    Cart,
+}
+
 /// Mob-system state owned by the game.
 #[derive(Default)]
 pub(super) struct Creatures {
@@ -319,6 +350,24 @@ pub(super) struct Creatures {
     /// what the passes after the loop do for a mob's `aiStep`, goals or brain
     /// (pickups, item searches) is for these alone.
     pub ticked: horizon_client::fast_hash::FxHashSet<u32>,
+    /// Mobs attempted during pre-vehicle non-passenger turns this server tick
+    /// (`pre_tick_mobs_before_vehicle`). Skipped in `tick_creature_entities`
+    /// unless they boarded a live vehicle afterwards.
+    pub(in crate::game) pre_ticked_mobs: horizon_client::fast_hash::FxHashSet<u32>,
+    /// Subset of `pre_ticked_mobs` whose tick actually ran, merged into
+    /// `ticked` at the end of `tick_creature_entities`.
+    pub(in crate::game) pre_ticked_ran: horizon_client::fast_hash::FxHashSet<u32>,
+    /// Mobs from `pre_ticked_mobs` (and their mob passengers) that boarded a
+    /// vehicle during its tick, mapped to the vehicle id they boarded.
+    pub(in crate::game) boarded_after_pre_tick: horizon_client::fast_hash::FxHashMap<u32, u32>,
+    /// Mobs that already decremented `boarding_cooldown` during a pre-vehicle
+    /// tick and were skipped in the main pass, so `sync_riders` does not
+    /// decrement them a second time.
+    pub(in crate::game) boarding_cooldown_done: horizon_client::fast_hash::FxHashSet<u32>,
+    /// Mobs spawned while delivering a pre-vehicle mob pass (e.g. breeding
+    /// children). Excluded from the main mob pass of the same tick so they
+    /// begin ticking on the next tick, matching vanilla.
+    pub(in crate::game) spawned_during_pre_tick: horizon_client::fast_hash::FxHashSet<u32>,
     pub deferred_hits: bool,
     /// The wandering trader spawner's clock.
     pub trader: super::wandering_trader::Spawner,
@@ -1539,9 +1588,202 @@ impl Game<'_> {
         let levels = self.tickets.levels();
         move |x, z| levels.loaded_entity_ticking(x >> 4, z >> 4)
     }
+    /// Clears per-tick pre-vehicle mob bookkeeping at the start of a level tick.
+    pub(in crate::game) fn clear_pre_ticked_mobs(&mut self) {
+        self.creatures.pre_ticked_mobs.clear();
+        self.creatures.pre_ticked_ran.clear();
+        self.creatures.boarded_after_pre_tick.clear();
+        self.creatures.boarding_cooldown_done.clear();
+        self.creatures.spawned_during_pre_tick.clear();
+    }
+
+    /// `ServerLevel.tickNonPassenger`: when a vehicle picks up a mob that
+    /// already took its own turn earlier in this tick, that mob (and any mob
+    /// passengers riding it) still gets a passenger turn under the vehicle in
+    /// the same tick.
+    pub(in crate::game) fn note_vehicle_picked_up_mob(&mut self, mob_id: u32, vehicle_id: u32) {
+        if !self.creatures.pre_ticked_mobs.contains(&mob_id) {
+            return;
+        }
+        let mut stack = vec![mob_id];
+        while let Some(current) = stack.pop() {
+            if self.creatures.pre_ticked_mobs.contains(&current)
+                && self
+                    .creatures
+                    .boarded_after_pre_tick
+                    .insert(current, vehicle_id)
+                    .is_none()
+            {
+                for m in &self.mobs {
+                    if !m.removed && m.extra.mount == Some(current) {
+                        stack.push(m.id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether mob `mob_id` is still mounted (directly or via other mobs) on
+    /// the live boat or minecart `vehicle_id`.
+    fn mob_rides_live_vehicle(&self, mob_id: u32, vehicle_id: u32) -> bool {
+        let live_vehicle = self.carts.iter().any(|c| c.id == vehicle_id)
+            || self.boats.iter().any(|b| b.id == vehicle_id);
+        if !live_vehicle {
+            return false;
+        }
+        let mut current = mob_id;
+        let mut seen = horizon_client::fast_hash::FxHashSet::default();
+        while seen.insert(current) {
+            let Some(mob) = self.mobs.iter().find(|m| m.id == current && !m.removed) else {
+                return false;
+            };
+            let Some(mount) = mob.extra.mount else {
+                return false;
+            };
+            if mount == vehicle_id {
+                return true;
+            }
+            current = mount;
+        }
+        false
+    }
+
+    /// `ServerLevel.tick`: a mob that joined before a rideable boat or
+    /// minecart takes its own non-passenger turn before that vehicle moves and
+    /// can pick it up. If the vehicle then boards it, the mob remains eligible
+    /// for its passenger turn in `tick_creature_entities`
+    /// (`ServerLevel.tickNonPassenger`).
+    pub(in crate::game) fn pre_tick_mobs_before_vehicle(
+        &mut self,
+        vehicle_id: u32,
+        vehicle_join: horizon_client::join_seq::JoinSeq,
+        search_box: Aabb,
+        kind: PickupVehicle,
+    ) -> Result<bool> {
+        if self.remote.is_some() || self.mobs.is_empty() {
+            return Ok(false);
+        }
+        let vehicle_turn = self.ordered.tick_key(vehicle_join);
+        if self.mobs.min_join().is_none_or(|min| min >= vehicle_turn) {
+            return Ok(false);
+        }
+        if self.vehicle_rides(vehicle_id) {
+            return Ok(false);
+        }
+        let mut candidates = horizon_client::fast_hash::FxHashSet::default();
+        self.mobs_meeting(search_box, |_, m, _| {
+            if m.removed
+                || !m.alive()
+                || m.extra.mount.is_some()
+                || self.creatures.pre_ticked_mobs.contains(&m.id)
+                || self.creatures.spawned_during_pre_tick.contains(&m.id)
+                || self.ordered.tick_key(m.join) >= vehicle_turn
+            {
+                return;
+            }
+            let eligible = match kind {
+                PickupVehicle::Cart => {
+                    horizon_gameplay::minecarts::offered_pickup(
+                        m.pushable(),
+                        m.species(),
+                        m.alive(),
+                    ) && horizon_gameplay::minecarts::pickup_instead_of_push(
+                        m.species(),
+                        false,
+                        false,
+                    ) && horizon_gameplay::minecarts::can_ride_cart(m.species(), 0)
+                        && &*m.kind.id != "minecraft:player"
+                }
+                PickupVehicle::Boat => {
+                    horizon_gameplay::minecarts::offered_pickup(
+                        m.pushable(),
+                        m.species(),
+                        m.alive(),
+                    ) && super::boat_passengers::species_can_ride(m.species())
+                        && m.width() < super::boats::WIDTH as f32
+                        && !self.entity_type_is("minecraft:cannot_be_pushed_onto_boats", &m.kind.id)
+                }
+            };
+            if eligible {
+                candidates.insert(m.id);
+            }
+        });
+        if candidates.is_empty() {
+            return Ok(false);
+        }
+        // `ServerLevel.tickNonPassenger`: each root mob's own passengers tick
+        // inside its turn. Collect every live mob descendant with a cycle guard.
+        let mut stack: Vec<u32> = candidates.iter().copied().collect();
+        while let Some(parent) = stack.pop() {
+            for m in &self.mobs {
+                if !m.removed && m.extra.mount == Some(parent) && candidates.insert(m.id) {
+                    stack.push(m.id);
+                }
+            }
+        }
+        let before_ids: horizon_client::fast_hash::FxHashSet<u32> =
+            self.mobs.iter().map(|m| m.id).collect();
+        self.vehicles_ticking(false);
+        let result = (|| -> Result<horizon_client::fast_hash::FxHashSet<u32>> {
+            self.settle_hurt_teleports()?;
+            self.refresh_gear_knockback_resistance();
+            let empty = horizon_client::fast_hash::FxHashSet::default();
+            Ok(self
+                .run_mob_tick_pass(MobTickFilter::Only(&candidates), false, &empty, &empty)?
+                .unwrap_or_default())
+        })();
+        self.vehicles_ticking(true);
+        for m in &self.mobs {
+            if !before_ids.contains(&m.id) {
+                self.creatures.spawned_during_pre_tick.insert(m.id);
+            }
+        }
+        let ran = result?;
+        self.creatures
+            .pre_ticked_mobs
+            .extend(candidates.iter().copied());
+        self.creatures.pre_ticked_ran.extend(ran);
+        Ok(true)
+    }
+
     /// The entity phase of `tick_creatures`: every mob's tick, deaths, and the
     /// projectiles and effects that follow from them.
     pub(super) fn tick_creature_entities(&mut self) -> Result<()> {
+        let pre_ticked_mobs = std::mem::take(&mut self.creatures.pre_ticked_mobs);
+        let pre_ticked_ran = std::mem::take(&mut self.creatures.pre_ticked_ran);
+        let boarded_after_pre_tick = std::mem::take(&mut self.creatures.boarded_after_pre_tick);
+        let spawned_during_pre_tick = std::mem::take(&mut self.creatures.spawned_during_pre_tick);
+        self.creatures.boarding_cooldown_done.clear();
+        let mut skip_mobs = horizon_client::fast_hash::FxHashSet::default();
+        for id in pre_ticked_mobs {
+            let still_boarded = boarded_after_pre_tick
+                .get(&id)
+                .is_some_and(|&vehicle_id| self.mob_rides_live_vehicle(id, vehicle_id));
+            if !still_boarded {
+                skip_mobs.insert(id);
+            }
+        }
+        for id in spawned_during_pre_tick {
+            if !boarded_after_pre_tick.contains_key(&id) {
+                skip_mobs.insert(id);
+            }
+        }
+        let filter = if skip_mobs.is_empty() {
+            MobTickFilter::All
+        } else {
+            MobTickFilter::Skip(&skip_mobs)
+        };
+        let _ = self.run_mob_tick_pass(filter, true, &pre_ticked_ran, &skip_mobs)?;
+        Ok(())
+    }
+
+    fn run_mob_tick_pass(
+        &mut self,
+        filter: MobTickFilter<'_>,
+        main_pass: bool,
+        pre_ticked_ran: &horizon_client::fast_hash::FxHashSet<u32>,
+        skip_mobs: &horizon_client::fast_hash::FxHashSet<u32>,
+    ) -> Result<Option<horizon_client::fast_hash::FxHashSet<u32>>> {
         // Its steps as spans for `horizon-report` (nothing is read while spans are off).
         let mut laps = horizon_client::spans::laps();
         let blocked = self.mobs_below_off_level();
@@ -1557,6 +1799,9 @@ impl Game<'_> {
         if let Some(pending) = self.creatures.pending.get_mut(level_id)
             && (pending.refusal_logged || pending.retained_passes >= MAX_PENDING_MOB_PASSES)
         {
+            if !main_pass {
+                return Ok(Some(Default::default()));
+            }
             if !pending.refusal_logged {
                 log::warn!(
                     "Refusing mob production in {level_id}: {} retained producer passes (limit {MAX_PENDING_MOB_PASSES}); draining before retry",
@@ -1569,7 +1814,8 @@ impl Game<'_> {
             self.creatures.ticked.clear();
             let primable = self.sulfur_cubes_adopted_explosive();
             self.deliver_pending_mob_actions(level_id)?;
-            return self.finish_creature_entities(&mut laps, &primable);
+            self.finish_creature_entities(&mut laps, &primable)?;
+            return Ok(None);
         }
         // `EntityEvent.Size` for the sizes that changed outside the mob ticks (spawns,
         // commands, a player's interaction), before the ticks move by them.
@@ -1584,7 +1830,12 @@ impl Game<'_> {
         let killed: Vec<Mob> = self
             .mobs
             .iter()
-            .filter(|m| !m.alive() && !m.removed && !self.died.contains(&m.id))
+            .filter(|m| {
+                (main_pass || filter.includes(m.id))
+                    && !m.alive()
+                    && !m.removed
+                    && !self.died.contains(&m.id)
+            })
             .cloned()
             .collect();
         for m in killed {
@@ -1595,9 +1846,11 @@ impl Game<'_> {
         // waiting any more.
         // Resolve saved anger UUIDs before the mobs run baseTick.
         self.resolve_angry_at_refs();
-        self.combat.charged_exploders.clear();
-        self.combat.exploded.clear();
-        self.combat.exploded_kinds.clear();
+        if main_pass {
+            self.combat.charged_exploders.clear();
+            self.combat.exploded.clear();
+            self.combat.exploded_kinds.clear();
+        }
         // EntityTickEvent.Pre for the mobs about to tick, before the loop holds them.
         let mut round = self.native_tick_round();
         if round.listening() || mod_api::__private::listened(mod_api::HookId::CanContinueSleeping) {
@@ -1605,7 +1858,8 @@ impl Game<'_> {
             let mut i = 0;
             while let Some(m) = self.mobs.get(i) {
                 let (x, z) = (m.position.x.floor() as i32, m.position.z.floor() as i32);
-                if !blocked.contains(&m.id)
+                if filter.includes(m.id)
+                    && !blocked.contains(&m.id)
                     && !lazy_passengers.contains(&m.id)
                     && self.world.loaded(x, z)
                     && ticking(x, z)
@@ -1625,7 +1879,7 @@ impl Game<'_> {
         // LivingEntity.baseTick's enchantment effects (Frost Walker, Soul Speed) of
         // what the mobs wear, from where their last move left them: not for a mob whose
         // tick a mod canceled.
-        self.mob_location_effects(&round, &lazy_passengers);
+        self.mob_location_effects(&round, &lazy_passengers, filter);
         self.init_sulfur_attribute_maps();
         let uuid = self.level.player_uuid;
         // A cloud's mob doses go just before the first mob that joined after it
@@ -1680,8 +1934,14 @@ impl Game<'_> {
         let mut dead = Vec::new();
         let mut corpses = Vec::new();
         let mut died = std::mem::take(&mut self.died);
-        let mut ticked = std::mem::take(&mut self.creatures.ticked);
-        ticked.clear();
+        let saved_ticked = (!main_pass).then(|| std::mem::take(&mut self.creatures.ticked));
+        let mut ticked = if main_pass {
+            let mut t = std::mem::take(&mut self.creatures.ticked);
+            t.clear();
+            t
+        } else {
+            horizon_client::fast_hash::FxHashSet::default()
+        };
         // With guests on, each mob sees its nearest player (game/network/lan_mobs.rs).
         let mut guests = self.lan_guest_views();
         // What stands in a guest's slot while a mob holds that guest's view for
@@ -1705,6 +1965,9 @@ impl Game<'_> {
         let mut guest_events = Vec::new();
         let mut player_credit = std::mem::take(&mut self.last_hurt_by_player);
         // The block writes since the last tick: mobs re-path around them.
+        // Filtered pre-passes restore `path_writes` (including any writes
+        // appended across callback yields) back into `self.world.path_writes`
+        // once the pass completes so untouched mobs see them in the main pass.
         let mut path_writes = std::mem::take(self.world.path_writes.get_or_insert_default());
         // The mobs whose bodies go this tick: (id, feet, width, height, split).
         // 🤖 Agent: the last field is the grown slime, magma cube or sulfur
@@ -1721,6 +1984,7 @@ impl Game<'_> {
             passenger_objects: &passenger_objects,
             blocked: &blocked,
             lazy_passengers: &lazy_passengers,
+            filter,
             events: &mut events,
             pushes: &mut pending.pushes,
             dead: &mut dead,
@@ -1771,14 +2035,23 @@ impl Game<'_> {
             for mob in &dead {
                 died.remove(&mob.id);
             }
-            self.world
-                .path_writes
-                .get_or_insert_default()
-                .extend(path_writes);
+        }
+        if dispatch_panic.is_some() || !main_pass {
+            let later = std::mem::take(self.world.path_writes.get_or_insert_default());
+            path_writes.extend(later);
+            *self.world.path_writes.get_or_insert_default() = path_writes;
         }
         self.died = died;
         snapshot.clear();
         self.creatures.seen_buf = snapshot;
+        let pre_ran = (!main_pass).then(|| ticked.clone());
+        if main_pass && !pre_ticked_ran.is_empty() {
+            for m in &self.mobs {
+                if !m.removed && pre_ticked_ran.contains(&m.id) {
+                    ticked.insert(m.id);
+                }
+            }
+        }
         self.creatures.ticked = ticked;
         // Completed brain actions are never fed back into the producer pass.
         if !events.is_empty() || !guest_events.is_empty() {
@@ -1799,9 +2072,16 @@ impl Game<'_> {
         self.creatures.pending.insert(level_id, pending);
         self.creatures.event_buf = events;
         // The tail doses only of a pass that completed; the clouds go back
-        // into the level either way (`finish_cloud_doses`).
-        self.finish_cloud_doses(doses, &mut dead, dispatch_panic.is_none());
+        // into the level either way (`finish_cloud_doses` / `return_cloud_doses`).
+        if main_pass {
+            self.finish_cloud_doses(doses, &mut dead, dispatch_panic.is_none());
+        } else {
+            self.return_cloud_doses(doses);
+        }
         if let Some(payload) = dispatch_panic {
+            if let Some(saved) = saved_ticked {
+                self.creatures.ticked = saved;
+            }
             // Restoration may itself panic and replace this payload; a second
             // destructor panic may abort. panic=abort cannot recover at all.
             std::panic::resume_unwind(payload);
@@ -1820,13 +2100,56 @@ impl Game<'_> {
             }
         }
         laps.lap("creature_retain");
-        self.sync_riders();
-        self.tick_skeleton_traps();
-        self.guardian_bubbles();
-        self.villager_reputation_tick();
-        self.villager_item_sense();
-        self.villager_pickups();
-        laps.lap("creature_villagers");
+        if main_pass {
+            if !skip_mobs.is_empty() && !pre_ticked_ran.is_empty() {
+                self.creatures.boarding_cooldown_done.extend(
+                    skip_mobs
+                        .iter()
+                        .copied()
+                        .filter(|id| pre_ticked_ran.contains(id)),
+                );
+            }
+            self.sync_riders();
+            self.creatures.boarding_cooldown_done.clear();
+            self.tick_skeleton_traps();
+            self.guardian_bubbles();
+            self.villager_reputation_tick();
+            self.villager_item_sense();
+            self.villager_pickups();
+            laps.lap("creature_villagers");
+        } else if let Some(ran) = pre_ran.as_ref() {
+            for m in &mut self.mobs {
+                if ran.contains(&m.id) && m.extra.boarding_cooldown > 0 {
+                    m.extra.boarding_cooldown -= 1;
+                }
+            }
+            // Seat any mob-on-mob descendants that pre-ticked with their root
+            // mob, without touching boat/cart seats.
+            if self
+                .mobs
+                .iter()
+                .any(|m| filter.includes(m.id) && m.extra.mount.is_some())
+            {
+                let index: std::collections::HashMap<u32, usize> = self
+                    .mobs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| (m.id, i))
+                    .collect();
+                for _ in 0..3 {
+                    for i in 0..self.mobs.len() {
+                        let m = &self.mobs[i];
+                        if filter.includes(m.id)
+                            && m.extra.mount.is_some()
+                            && !blocked.contains(&m.id)
+                            && !lazy_passengers.contains(&m.id)
+                        {
+                            self.position_mob_rider(i, &index);
+                        }
+                    }
+                }
+            }
+        }
         // A set, as for the bindings above: a scan of every mob for each dead
         // one is quadratic on mass death. `mob_died` can add or remove mobs,
         // so rebuild when its callback changes the list.
@@ -1887,8 +2210,26 @@ impl Game<'_> {
             let bounds = m.bounds();
             self.effects_on_death(&names, bounds, m.silent, Some(m.id), Some(&mut m.random));
         }
+        if let Some(saved) = saved_ticked {
+            self.creatures.ticked = saved;
+        }
         delivery?;
-        self.finish_creature_entities(&mut laps, &primable)
+        if main_pass {
+            self.finish_creature_entities(&mut laps, &primable)?;
+            Ok(None)
+        } else {
+            self.drain_entity_inside();
+            let mut queued = Vec::new();
+            for m in &mut self.mobs {
+                if filter.includes(m.id) {
+                    queued.append(&mut m.outbox);
+                }
+            }
+            self.handle_mob_events(queued)?;
+            self.settle_hurt_teleports()?;
+            self.native_mob_sizes();
+            Ok(pre_ran)
+        }
     }
 
     fn deliver_pending_mob_actions(&mut self, level_id: &'static str) -> Result<()> {
