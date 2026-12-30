@@ -1075,22 +1075,9 @@ fn components_tag(
     let mut out = Tag::compound(entries);
     if let Tag::Compound(map) = &mut out {
         for id in &s.removed {
-            // Keep prototype overrides such as !brewing_fuel on creative return.
-            if let Some(key) = name(*id)
-                && (codec::shape(key).is_some()
-                    || matches!(
-                        *id,
-                        component::MAX_STACK_SIZE
-                            | component::KINETIC_WEAPON
-                            | component::ATTRIBUTE_MODIFIERS
-                            | component::DEATH_PROTECTION
-                            | component::BUNDLE_CONTENTS
-                            | component::TOOLTIP_STYLE
-                            | component::EQUIPPABLE
-                            | component::TOOL
-                            | component::CONSUMABLE
-                    ))
-            {
+            // `DataComponentPatch` keeps every removal: without its `item_model` a stack draws
+            // nothing, and prototype overrides such as !brewing_fuel stay on creative return.
+            if let Some(key) = name(*id) {
                 map.insert(
                     format!("!{key}").as_str().into(),
                     Tag::Compound(Default::default()),
@@ -3678,6 +3665,23 @@ mod tests {
             back.data()
                 .is_some_and(|d| d.other("!minecraft:max_stack_size").is_some())
         );
+    }
+
+    /// `DataComponentPatch` keeps every component a server took away, whatever reads it:
+    /// `iron_spear[!item_model]`, an invisible item, was drawn as the spear again.
+    #[test]
+    fn every_component_a_server_removes_stays_removed() {
+        let builtin = item_registries(
+            &["minecraft:air", "minecraft:iron_spear"],
+            component::NAMES.iter().map(|s| s.to_string()).collect(),
+        );
+        let mut wire = Stack::new(1, 1);
+        wire.removed = (0..component::NAMES.len() as i32).collect();
+        let back = from_network(&wire, &builtin, &Dynamic::default());
+        let data = back.data().unwrap();
+        let kept = |name: &&str| data.other(&format!("!{name}")).is_none();
+        let lost: Vec<_> = component::NAMES.iter().copied().filter(kept).collect();
+        assert_eq!(lost, [""; 0]);
     }
 
     #[test]
