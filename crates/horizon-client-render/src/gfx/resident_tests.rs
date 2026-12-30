@@ -51,7 +51,7 @@ fn moving_camera_keeps_the_exact_walk_through_edits_and_frustum_crossings() {
         let reach = |k: SectionKey| graph.is_none() || (k.0 + k.1 + k.2).rem_euclid(3) != 0;
         got.clear();
         expected.clear();
-        r.walk_camera(camera, radius, &view, graph, reach, &mut got);
+        r.walk_camera(camera, radius, &view, graph, reach, false, &mut got);
         r.visible(camera, radius, &view, reach, |_, _| false, &mut expected);
         assert_eq!(got, expected, "frame {frame}");
     }
@@ -475,6 +475,236 @@ fn the_marked_walk_is_the_walk_less_unmarked_sections_within_the_distance() {
         "{kept} kept, {dropped} dropped"
     );
     assert!(inside > 50, "{inside} columns entirely inside");
+}
+
+/// GPU culling frames' marked walk carries its candidates between frames too:
+/// the cached walk equals the uncached one, in the same order, through mark
+/// changes, mesh insertions, replacements and removals, camera turns, culling
+/// mode changes, radius and graph changes. Mark and mesh changes rebuild the
+/// candidates directly on the next frame with the same key instead of walking
+/// uncached once.
+#[test]
+fn marked_camera_walk_reuses_candidates_and_matches_the_uncached_walk() {
+    let mut r = Resident::default();
+    let mut seed = 0x1234_5678_u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    for x in -9i32..=9 {
+        for z in -9i32..=9 {
+            for y in 0..12 {
+                let bits = next();
+                if bits.is_multiple_of(6) {
+                    continue;
+                }
+                let bounds = match (bits >> 3) % 4 {
+                    0 => None,
+                    1 => Some([Vec3::splat(-1.0), Vec3::splat(17.0)]),
+                    2 => Some([Vec3::new(0.0, 12.0, 0.0), Vec3::new(16.0, 20.0, 16.0)]),
+                    _ => Some([Vec3::new(2.0, 0.0, 3.0), Vec3::new(14.0, 5.5, 16.0)]),
+                };
+                r.insert_marked((x, y, z), (), bounds, (bits >> 7).is_multiple_of(3));
+            }
+        }
+    }
+    // Sections the events below touch, whatever the loop skipped.
+    for (key, marked) in [
+        ((0, 0, 0), false),
+        ((1, 0, 0), false),
+        ((1, 2, 0), false),
+        ((2, 1, 0), true),
+        ((3, 0, 0), true),
+    ] {
+        r.insert_marked(key, (), None, marked);
+    }
+    let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
+    let (mut got, mut expected) = (Vec::new(), Vec::new());
+    let mut yaw = 0.0;
+    let mut radius = 6;
+    let mut graph_on = false;
+    let mut marked = true;
+    for frame in 0..112 {
+        match frame {
+            10 => {
+                r.set_marked((0, 0, 0), true);
+                r.set_marked((1, 0, 0), true);
+            }
+            16 => {
+                r.insert_marked(
+                    (1, 2, 0),
+                    (),
+                    Some([Vec3::splat(3.0), Vec3::splat(9.0)]),
+                    true,
+                );
+            }
+            24 => {
+                r.remove((2, 1, 0));
+            }
+            32 => {
+                r.insert_marked((2, 2, 0), (), None, true);
+            }
+            40 => {
+                r.remove_columns(&[(-5, -5), (5, 5)].into_iter().collect());
+            }
+            48 => yaw = 37.0,
+            62 => marked = false,
+            // Ordinary cached walk: a replacement changes both bounds and mark.
+            66 => {
+                r.insert_marked(
+                    (1, 2, 0),
+                    (),
+                    Some([Vec3::splat(-1.0), Vec3::splat(17.0)]),
+                    false,
+                );
+            }
+            72 => marked = true,
+            80 => radius = 8,
+            88 => graph_on = true,
+            96 => graph_on = false,
+            _ => {}
+        }
+        let view = Frustum::new(super::super::frustum(
+            projection * crate::camera::view_matrix(yaw, 15.0),
+        ));
+        let step = f64::from(frame) / 16.0;
+        let camera = DVec3::new(
+            8.5 + step.sin() * 0.7,
+            64.0 + step.cos() * 0.6,
+            8.5 + step * 0.5,
+        );
+        let graph = graph_on.then_some(17);
+        let reach = |k: SectionKey| graph.is_none() || (k.0 + 2 * k.1 + 3 * k.2).rem_euclid(5) != 0;
+        got.clear();
+        expected.clear();
+        r.walk_camera(camera, radius, &view, graph, reach, marked, &mut got);
+        r.walk(
+            camera,
+            radius,
+            &view,
+            reach,
+            |_, _| false,
+            marked,
+            &mut expected,
+        );
+        assert_eq!(
+            got, expected,
+            "frame {frame} marked={marked} radius={radius} graph={graph:?}"
+        );
+        // The key changes on the first frame and on the camera turn, mode toggles,
+        // radius and graph changes: only those frames walk uncached. Mark and mesh
+        // changes keep the key and rebuild the candidates at once.
+        let key_change = matches!(frame, 0 | 48 | 62 | 72 | 80 | 88 | 96);
+        assert_eq!(
+            r.flight.region.is_some(),
+            !key_change,
+            "frame {frame}: cached={} expected key change={key_change}",
+            r.flight.region.is_some()
+        );
+    }
+}
+
+/// Random mark toggles, replacements and new sections each frame, with a
+/// removal now and then, for the marked-only walk and the ordinary one: the
+/// cached walk keeps matching the uncached walk in the same order as the
+/// candidates are updated in place, including when a replacement changes both
+/// bounds and mark.
+#[test]
+fn camera_walk_updates_candidates_through_random_changes() {
+    let bounds = |bits: u32| match bits % 4 {
+        0 => None,
+        1 => Some([Vec3::splat(-1.0), Vec3::splat(17.0)]),
+        2 => Some([Vec3::new(0.0, 10.0, 0.0), Vec3::new(16.0, 18.0, 16.0)]),
+        _ => Some([Vec3::new(2.0, 0.0, 3.0), Vec3::new(14.0, 5.5, 16.0)]),
+    };
+    let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
+    let view = Frustum::new(super::super::frustum(
+        projection * crate::camera::view_matrix(10.0, 15.0),
+    ));
+    let camera = DVec3::new(8.5, 64.0, 8.5);
+    let radius = 8;
+    let reach = |_: SectionKey| true;
+    for marked_only_near in [true, false] {
+        let mut r = Resident::default();
+        let mut seed = 0x51ed_270b_u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for x in -6i32..=6 {
+            for z in -6i32..=6 {
+                for y in 0..8 {
+                    let bits = next();
+                    if bits.is_multiple_of(5) {
+                        continue;
+                    }
+                    r.insert_marked(
+                        (x, y, z),
+                        (),
+                        bounds(bits >> 4),
+                        (bits >> 8).is_multiple_of(3),
+                    );
+                }
+            }
+        }
+        let (mut got, mut expected) = (Vec::new(), Vec::new());
+        for frame in 0..240u32 {
+            // Leave a removal for every eighth frame; the rest are incremental.
+            let removal = frame % 8 == 7;
+            let ops = if removal { 1 } else { 1 + next() % 3 };
+            for _ in 0..ops {
+                let bits = next();
+                let key = (
+                    (bits % 13) as i32 - 6,
+                    ((bits >> 4) % 8) as i32,
+                    ((bits >> 8) % 13) as i32 - 6,
+                );
+                match if removal { 3 } else { (bits >> 12) % 3 } {
+                    0 => r.set_marked(key, (bits >> 14) & 1 == 0),
+                    1 => r.insert_marked(key, (), bounds(bits >> 14), (bits >> 20) & 1 == 0),
+                    2 => {
+                        let new = (
+                            ((bits >> 14) % 13) as i32 - 6,
+                            ((bits >> 18) % 10) as i32,
+                            ((bits >> 22) % 13) as i32 - 6,
+                        );
+                        r.insert_marked(new, (), bounds(bits >> 3), (bits >> 24) & 1 == 0);
+                    }
+                    _ => {
+                        r.remove(key);
+                    }
+                }
+            }
+            got.clear();
+            expected.clear();
+            r.walk_camera(
+                camera,
+                radius,
+                &view,
+                None,
+                reach,
+                marked_only_near,
+                &mut got,
+            );
+            r.walk(
+                camera,
+                radius,
+                &view,
+                reach,
+                |_, _| false,
+                marked_only_near,
+                &mut expected,
+            );
+            assert_eq!(
+                got, expected,
+                "frame {frame} marked_only_near={marked_only_near}"
+            );
+        }
+    }
 }
 
 /// The old walk (every key of a hash map, sorted by distance, then two

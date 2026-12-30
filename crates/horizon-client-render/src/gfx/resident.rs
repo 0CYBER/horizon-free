@@ -108,6 +108,7 @@ impl<T> Resident<T> {
         use std::mem::size_of;
         self.flight.candidates.capacity() * size_of::<Visible>()
             + self.flight.edges.capacity() * size_of::<u32>()
+            + self.flight.pending.capacity() * size_of::<u32>()
             + self.items.capacity() * size_of::<(SectionKey, T)>()
             + self.bounds.capacity() * size_of::<Option<[Vec3; 2]>>()
             + self.marked.capacity() * size_of::<bool>()
@@ -185,7 +186,7 @@ impl<T> Resident<T> {
     }
     /// Sections from now on count from `min_y` (a level of another column).
     pub fn set_min_y(&mut self, min_y: i32) {
-        self.flight.key = None;
+        self.flight.region = None;
         self.min_y = min_y;
     }
     /// The minimum Y of section index 0.
@@ -201,7 +202,7 @@ impl<T> Resident<T> {
         self.insertions
     }
     pub fn clear(&mut self) {
-        self.flight.key = None;
+        self.flight.region = None;
         self.removals += 1;
         self.items.clear();
         self.bounds.clear();
@@ -266,10 +267,10 @@ impl<T> Resident<T> {
         bounds: Option<[Vec3; 2]>,
         marked: bool,
     ) {
-        self.flight.key = None;
         self.insertions += 1;
         let resolved = resolve_bounds(bounds);
         if let Some(&slot) = self.slots.get(&key) {
+            let old_bounds = self.bounds[slot as usize];
             self.items[slot as usize].1 = value;
             self.bounds[slot as usize] = bounds;
             let c = self.column_index[&(key.0, key.2)] as usize;
@@ -291,6 +292,16 @@ impl<T> Resident<T> {
                 }
             } else {
                 self.mark_slot(slot, marked);
+            }
+            // A replaced section's different bounds can change its fringe edge
+            // and whether the cached walk lists it, whatever its mark became:
+            // drop the old candidate and let the next walk re-admit it with the
+            // new bounds.
+            if old_bounds != bounds {
+                if let Some(edge) = self.flight.edges.get_mut(slot as usize) {
+                    *edge = NONE;
+                }
+                self.flight_note_slot(slot);
             }
             return;
         }
@@ -334,6 +345,23 @@ impl<T> Resident<T> {
         let header = &mut self.column_headers[c];
         header.low = header.low.min(key.1);
         header.high = header.high.max(key.1);
+        self.flight_note_slot(slot);
+    }
+    /// The cached walk's candidates may need `slot`: a section that appeared,
+    /// was replaced with different bounds, or was marked, while the cache stays
+    /// valid. A section already listed keeps its fringe edge (re-tested with
+    /// the current bounds); a marked-only walk skips unmarked sections here.
+    fn flight_note_slot(&mut self, slot: u32) {
+        let Some(key) = self.flight.key.as_ref() else {
+            return;
+        };
+        if self.flight.region.is_none() || (key.marked_only_near && !self.marked[slot as usize]) {
+            return;
+        }
+        if matches!(self.flight.edges.get(slot as usize), Some(&edge) if edge != NONE) {
+            return;
+        }
+        self.flight.pending.push(slot);
     }
     /// Marks or unmarks the section at `key`, if it is resident.
     pub fn set_marked(&mut self, key: SectionKey, marked: bool) {
@@ -346,6 +374,14 @@ impl<T> Resident<T> {
         let was = std::mem::replace(&mut self.marked[slot as usize], marked);
         if was == marked {
             return;
+        }
+        if self.flight.region.is_some()
+            && self.flight.key.as_ref().is_some_and(|k| k.marked_only_near)
+        {
+            if !marked && let Some(edge) = self.flight.edges.get_mut(slot as usize) {
+                *edge = NONE;
+            }
+            self.flight.pending.push(slot);
         }
         let (x, y, z) = self.items[slot as usize].0;
         let c = self.column_index[&(x, z)] as usize;
@@ -372,7 +408,7 @@ impl<T> Resident<T> {
     /// marks: one pass over the store, where `remove` moves a slot and looks its column
     /// up for each.
     pub fn remove_columns(&mut self, gone: &FxHashSet<(i32, i32)>) -> Vec<T> {
-        self.flight.key = None;
+        self.flight.region = None;
         self.removals += 1;
         // Every column (a far teleport): emptied, without a lookup per section.
         if self
@@ -438,7 +474,7 @@ impl<T> Resident<T> {
             return;
         }
         let mut column = self.take_column(c);
-        self.flight.key = None;
+        self.flight.region = None;
         self.removals += column.sections.len() as u64;
         // The large mesh records are scattered across the resident view.
         for &(_, slot) in &column.sections {
@@ -468,7 +504,7 @@ impl<T> Resident<T> {
 
     pub fn remove(&mut self, key: SectionKey) -> Option<T> {
         let slot = self.slots.remove(&key)?;
-        self.flight.key = None;
+        self.flight.region = None;
         self.removals += 1;
         self.mark_slot(slot, false);
         let c = self.column_index[&(key.0, key.2)] as usize;
@@ -528,16 +564,25 @@ impl<T> Resident<T> {
 /// For a moving camera with unchanged viewing direction, classify the sections once
 /// for a small volume of camera positions. Retest the fringe exactly, not an expanded
 /// frustum: drawing even one extra section can change the translucency schedule.
+/// `key` survives a changed world: `region` is `None` until the next frame with the
+/// same key rebuilds the candidates at once, without an uncached frame first.
 #[derive(Default)]
 struct Flight {
     key: Option<FlightKey>,
     region: Option<[DVec3; 2]>,
     candidates: Vec<Visible>,
-    /// For each candidate slot: the column to retest, or ALWAYS for the interior.
+    /// For each slot: the column to retest, ALWAYS for the interior, or NONE
+    /// when the cached walk does not list it.
     edges: Vec<u32>,
+    /// Slots inserted, replaced or re-marked since the candidates were built;
+    /// the next cached walk admits or drops each without rebuilding the rest.
+    pending: Vec<u32>,
+    /// Candidates were added since the last sort: the next frame sorts them.
+    sort_needed: bool,
 }
 
 const ALWAYS: u32 = u32::MAX;
+const NONE: u32 = ALWAYS - 1;
 
 #[derive(PartialEq)]
 struct FlightKey {
@@ -545,12 +590,16 @@ struct FlightKey {
     from: (i32, i32),
     radius: i32,
     graph: Option<u64>,
+    /// GPU culling frames list only the marked sections within the render distance.
+    marked_only_near: bool,
 }
 
 impl<T> Resident<T> {
-    /// Ordinary, unwarped camera only. The key tracks the graph whose `contains`
-    /// is `reachable`; changes to slots, columns, bounds and min_y forget the key.
-    /// Marks need no invalidation: this walk is never the marked-only one.
+    /// Unwarped camera only, for the ordinary walk and the marked-only one GPU
+    /// culling frames take. The key tracks the graph whose `contains` is `reachable`
+    /// and the marked-only choice; a change to slots, columns, bounds, marks or
+    /// `min_y` drops the region's candidates but keeps the key, so the next frame
+    /// with the same key rebuilds them at once instead of walking uncached first.
     pub(super) fn walk_camera(
         &mut self,
         camera: DVec3,
@@ -558,6 +607,7 @@ impl<T> Resident<T> {
         view: &Frustum,
         graph: Option<u64>,
         reachable: impl Fn(SectionKey) -> bool,
+        marked_only_near: bool,
         out: &mut Vec<Visible>,
     ) {
         debug_assert!(view.warp.is_none() && out.is_empty());
@@ -566,14 +616,24 @@ impl<T> Resident<T> {
             from: camera_column(camera),
             radius,
             graph,
+            marked_only_near,
         };
-        // With the camera turning or the world changing every frame, use the ordinary
-        // walk. Only build candidates once two consecutive frames share the same key.
+        // A camera that is turning changes the key every frame: use the ordinary walk.
+        // Only build candidates once two consecutive frames share the same key.
         if self.flight.key.as_ref() != Some(&key) || !camera.is_finite() {
             self.flight.key = Some(key);
             self.flight.region = None;
-            return self.visible(camera, radius, view, reachable, |_, _| false, out);
+            return self.walk(
+                camera,
+                radius,
+                view,
+                reachable,
+                |_, _| false,
+                marked_only_near,
+                out,
+            );
         }
+        let marked_bits = &self.column_marked_bits;
         let flight = &mut self.flight;
         let fresh = !flight
             .region
@@ -586,7 +646,10 @@ impl<T> Resident<T> {
             let hi = camera + DVec3::splat(2.0);
             flight.region = Some([lo, hi]);
             flight.candidates.clear();
-            flight.edges.resize(self.items.len(), ALWAYS);
+            flight.pending.clear();
+            flight.sort_needed = false;
+            flight.edges.clear();
+            flight.edges.resize(self.items.len(), NONE);
 
             const COL_BATCH: usize = 128;
             let end = Vec3::splat(16.0);
@@ -601,7 +664,9 @@ impl<T> Resident<T> {
 
             let total_cols = self.column_headers.len();
             for (ci, h) in self.column_headers.iter().enumerate() {
-                if in_view_distance(key.from, radius, h.x, h.z) {
+                if in_view_distance(key.from, radius, h.x, h.z)
+                    && (!marked_only_near || (marked_bits[ci >> 6] >> (ci & 63)) & 1 != 0)
+                {
                     let bottom = (h.x, h.low, h.z);
                     let top = (h.x, h.high, h.z);
                     let outer_min = origin(bottom, min_y, hi).as_vec3();
@@ -646,9 +711,12 @@ impl<T> Resident<T> {
                             let overlap = full || view.intersects(inner_min, inner_max);
                             let can_contain = full || view.contains(inner_min, inner_max);
                             let col = &self.columns[ci];
-                            for (&(y, slot), &[bmin, bmax]) in
-                                col.sections.iter().zip(&col.section_bounds)
-                            {
+                            let (sections, bounds) = if marked_only_near {
+                                (&col.marked, &col.marked_bounds)
+                            } else {
+                                (&col.sections, &col.section_bounds)
+                            };
+                            for (&(y, slot), &[bmin, bmax]) in sections.iter().zip(bounds) {
                                 let k = (h.x, y, h.z);
                                 if !reachable(k) {
                                     continue;
@@ -684,6 +752,80 @@ impl<T> Resident<T> {
                     count = 0;
                 }
             }
+        } else if !flight.pending.is_empty() {
+            let [lo, hi] = flight.region.expect("cached flight has a region");
+            let Flight {
+                candidates,
+                edges,
+                pending,
+                sort_needed,
+                ..
+            } = flight;
+            if edges.len() < self.items.len() {
+                edges.resize(self.items.len(), NONE);
+            }
+            // Drop candidates that left the marked set; they are re-admitted
+            // below if they qualify again.
+            candidates.retain(|v| edges[v.slot as usize] != NONE);
+            let end = Vec3::splat(16.0);
+            let mut added = false;
+            for &slot in pending.iter() {
+                let Some(&(k, _)) = self.items.get(slot as usize) else {
+                    continue;
+                };
+                if edges[slot as usize] != NONE {
+                    continue;
+                }
+                if marked_only_near && !self.marked[slot as usize] {
+                    continue;
+                }
+                if !in_view_distance(key.from, radius, k.0, k.2) || !reachable(k) {
+                    continue;
+                }
+                let Some(&ci) = self.column_index.get(&(k.0, k.2)) else {
+                    continue;
+                };
+                let ci = ci as usize;
+                let h = self.column_headers[ci];
+                let bounds = resolve_bounds(self.bounds[slot as usize]);
+                let bottom = (h.x, h.low, h.z);
+                let top = (h.x, h.high, h.z);
+                let outer_min = origin(bottom, min_y, hi).as_vec3();
+                let outer_max = origin(top, min_y, lo).as_vec3() + end;
+                let full = view.contains(outer_min, outer_max);
+                let inner_min = origin(bottom, min_y, lo).as_vec3();
+                let inner_max = origin(top, min_y, hi).as_vec3() + end;
+                let overlap = full || view.intersects(inner_min, inner_max);
+                let can_contain = full || view.contains(inner_min, inner_max);
+                let low = origin(k, min_y, hi).as_vec3();
+                let high = origin(k, min_y, lo).as_vec3();
+                if !full && !can_contain && !view.intersects(low + bounds[0], high + bounds[1]) {
+                    continue;
+                }
+                let mut edge = ALWAYS;
+                if !full {
+                    let common_min = high + bounds[0];
+                    let common_max = low + bounds[1];
+                    if !(overlap
+                        && common_min.cmple(common_max).all()
+                        && view.intersects(common_min, common_max))
+                    {
+                        edge = ci as u32;
+                    }
+                }
+                edges[slot as usize] = edge;
+                candidates.push(Visible {
+                    key: k,
+                    slot,
+                    distance: 0,
+                    origin: [0.0; 3],
+                });
+                added = true;
+            }
+            pending.clear();
+            if added {
+                *sort_needed = true;
+            }
         }
         for v in &mut flight.candidates {
             let p = origin(v.key, min_y, camera);
@@ -692,18 +834,23 @@ impl<T> Resident<T> {
             // Same addition order as walk_unsorted (XZ first), including ties.
             v.distance = ((d.x * d.x + d.z * d.z) + d.y * d.y).to_bits();
         }
+        let sort = fresh || flight.sort_needed;
+        flight.sort_needed = false;
         let list = &mut flight.candidates;
-        if fresh || !reorder_nearby(list) {
+        if sort || !reorder_nearby(list) {
             sort_visible(list);
         }
         out.reserve(list.len());
         for (i, &v) in list.iter().enumerate() {
             if let Some(next) = list.get(i + PREFETCH_AHEAD)
-                && flight.edges[next.slot as usize] != ALWAYS
+                && !matches!(flight.edges[next.slot as usize], ALWAYS | NONE)
             {
                 prefetch_read(&self.bounds[next.slot as usize]);
             }
             let edge = flight.edges[v.slot as usize];
+            if edge == NONE {
+                continue;
+            }
             if edge != ALWAYS {
                 let h = self.column_headers[edge as usize];
                 let min = origin((h.x, h.low, h.z), min_y, camera).as_vec3();
