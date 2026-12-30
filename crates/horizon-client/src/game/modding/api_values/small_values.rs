@@ -130,6 +130,7 @@ mod recipe_tests {
             let stack = game.recipe_result(r#"{"id":"iron_ingot","count":2,"components":{"minecraft:custom_data":{"answer":42}}}"#).unwrap().unwrap();
             assert_eq!(stack.item.as_ref(), "minecraft:iron_ingot");
             assert_eq!(stack.count, 2);
+            // JsonOps converts raw custom data to the narrowest matching NBT type.
             assert_eq!(
                 stack
                     .data()
@@ -137,7 +138,7 @@ mod recipe_tests {
                     .other("minecraft:custom_data")
                     .unwrap()
                     .get("answer"),
-                Some(&horizon_core::nbt::Tag::Int(42))
+                Some(&horizon_core::nbt::Tag::Byte(42))
             );
         });
     }
