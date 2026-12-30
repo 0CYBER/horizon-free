@@ -875,6 +875,7 @@ impl Graph {
                     .collect(),
             );
         }
+        let mut problems = Vec::new();
         let mut acyclic = BTreeSet::new();
         for root in self
             .values
@@ -887,7 +888,7 @@ impl Graph {
                 &root.path(),
                 &mut BTreeMap::new(),
                 &mut acyclic,
-                &mut errors,
+                &mut problems,
                 &mut |key, active, start| {
                     // One of the mods' files in the loop has to go: the one that closes it, if
                     // any, and a tag, which vanilla and other mods share, only for want of another.
@@ -910,11 +911,16 @@ impl Graph {
                 },
             );
         }
-        if errors.is_empty() {
+        if problems.is_empty() {
             Ok(tags)
         } else {
+            let mut report = String::from("Found validation problems in loot data: :");
+            for problem in problems {
+                report.push('\n');
+                report.push_str(&problem);
+            }
             Err(Error {
-                lines: errors,
+                lines: vec![report],
                 binding: false,
                 faulty,
             })
@@ -928,14 +934,14 @@ fn walk(
     path: &str,
     active: &mut BTreeMap<Key, usize>,
     acyclic: &mut BTreeSet<Key>,
-    errors: &mut Vec<String>,
+    problems: &mut Vec<String>,
     closes_loop: &mut impl FnMut(&Key, &BTreeMap<Key, usize>, usize),
 ) {
     if acyclic.contains(key) {
         return;
     }
     active.insert(key.clone(), active.len());
-    let before = errors.len();
+    let before = problems.len();
     for edge in &graph[key] {
         if !edge.follow {
             continue;
@@ -943,9 +949,10 @@ fn walk(
         let here = format!("{path}{}", edge.path);
         if let Some(&start) = active.get(&edge.target) {
             closes_loop(key, active, start);
-            errors.push(format!(
-                "Found loot table element validation problem in {here}: {} of type minecraft:{} is recursively called",
-                edge.target.display_id(), edge.target.registry.directory(),
+            problems.push(format!(
+                "  {here}: [Error] {} of type minecraft:{} is recursively called",
+                edge.target.display_id(),
+                edge.target.registry.directory(),
             ));
         } else {
             walk(
@@ -954,13 +961,13 @@ fn walk(
                 &format!("{here}->{}", edge.target.path()),
                 active,
                 acyclic,
-                errors,
+                problems,
                 closes_loop,
             );
         }
     }
     active.remove(key);
-    if before == errors.len() {
+    if before == problems.len() {
         acyclic.insert(key.clone());
     }
 }

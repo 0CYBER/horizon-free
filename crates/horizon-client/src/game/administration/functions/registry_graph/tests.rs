@@ -142,10 +142,11 @@ fn cycles_keep_the_vanilla_field_paths_from_each_root() {
     assert!(!error.binding);
     assert_eq!(
         error.lines,
-        [
-            "Found loot table element validation problem in {prg:loop@minecraft:predicate}.term->{prg:ref@minecraft:predicate}.terms[0]: prg:loop of type minecraft:predicate is recursively called",
-            "Found loot table element validation problem in {prg:ref@minecraft:predicate}.terms[0]->{prg:loop@minecraft:predicate}.term: prg:ref of type minecraft:predicate is recursively called",
-        ]
+        [concat!(
+            "Found validation problems in loot data: :\n",
+            "  {prg:loop@minecraft:predicate}.term->{prg:ref@minecraft:predicate}.terms[0]: [Error] prg:loop of type minecraft:predicate is recursively called\n",
+            "  {prg:ref@minecraft:predicate}.terms[0]->{prg:loop@minecraft:predicate}.term: [Error] prg:ref of type minecraft:predicate is recursively called",
+        )]
     );
 }
 
