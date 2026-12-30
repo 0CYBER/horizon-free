@@ -1,6 +1,11 @@
 //! `horizon-shaders.toml`, a shader pack's manifest (schema 1, docs/shaders.md).
 use serde::Deserialize;
 
+mod effects;
+mod materials;
+mod pipeline;
+mod targets;
+
 /// The manifest's file name at the root of a pack.
 pub const MANIFEST: &str = "horizon-shaders.toml";
 /// The manifest schema this build reads.
@@ -44,12 +49,12 @@ pub enum Coverage {
 }
 
 impl Coverage {
-    /// The `coverage` key of `stage`, `[{name}]` in the manifest.
-    fn parse(stage: Option<&Stage>, name: &str) -> Result<Self, String> {
-        match stage.and_then(|s| s.coverage.as_deref()) {
-            None | Some("engine") => Ok(Coverage::Engine),
+    fn parse(value: Option<&str>, key: &str, default: Self) -> Result<Self, String> {
+        match value {
+            None => Ok(default),
+            Some("engine") => Ok(Coverage::Engine),
             Some("pack") => Ok(Coverage::Pack),
-            Some(c) => Err(format!("{name}.coverage {c:?}: engine or pack")),
+            Some(c) => Err(format!("{key} {c:?}: engine or pack")),
         }
     }
 }
@@ -1012,7 +1017,7 @@ struct RawOption {
     resets: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFrame {
     blend: Option<String>,
@@ -1101,463 +1106,167 @@ pub(crate) fn target_name(name: &str) -> bool {
         && !name.starts_with("horizon_")
 }
 
-/// `[[post]] scale` and `output`: scales from `OUTPUT_SCALES`, below 1 only with an output,
-/// the last pass drawing the picture itself, outputs named as WGSL names no other resource
-/// takes (under `[ray_tracing]`, `ray_tracing`, nor its functions'; under `[motion]`, nor the
-/// guide's `scene_motion` and `motion_at`), each at one scale, `MAX_POST_TARGETS` at most, and
-/// with the R-relative kept textures within `POST_TARGET_BUDGET`. An output naming a kept
-/// texture writes it (`kept::kept_targets`).
-fn check_post_targets(
-    post: &[Stage],
-    ray_tracing: Option<&RayTracing>,
-    motion: bool,
-    surface_material: bool,
-    surface_albedo: bool,
-    translucent_surface: bool,
-    hand_mask: bool,
-    kept: &[crate::kept::Resource],
-) -> Result<(), String> {
-    let kept_targets = crate::kept::kept_targets(post, kept)?;
-    let mut targets: Vec<(&str, f32)> = Vec::new();
-    for (i, p) in post.iter().enumerate() {
-        let scale = p.scale.unwrap_or(1.0);
-        if !OUTPUT_SCALES.contains(&scale) {
-            return Err(format!(
-                "{}: scale {scale} is not one of {OUTPUT_SCALES:?}",
-                p.file
-            ));
-        }
-        if i + 1 == post.len() && (p.output.is_some() || scale != 1.0) {
-            return Err(format!(
-                "{}: the last [[post]] pass draws the picture: no `output` or `scale`",
-                p.file
-            ));
-        }
-        let Some(name) = &p.output else {
-            if scale != 1.0 {
-                return Err(format!("{}: a scaled pass writes an `output`", p.file));
-            }
-            continue;
-        };
-        if kept.iter().any(|r| r.name == *name) {
-            continue;
-        }
-        let helper = |r: &&crate::kept::Resource| r.is_float_atomic() && r.names().contains(name);
-        if let Some(r) = kept.iter().find(helper) {
-            return Err(format!(
-                "{}: output {name:?} is a function of the atomic<f32> buffer {:?}",
-                p.file, r.name
-            ));
-        }
-        if !target_name(name)
-            || taken(
-                name,
-                ray_tracing,
-                motion,
-                surface_material,
-                surface_albedo,
-                translucent_surface,
-                hand_mask,
-            )
-        {
-            return Err(format!(
-                "{}: output {name:?} is not a free WGSL name ([a-z][a-z0-9_]*, at most 32)",
-                p.file
-            ));
-        }
-        match targets.iter().find(|t| t.0 == name) {
-            Some(&(_, s)) if s != scale => {
-                return Err(format!(
-                    "{}: output {name:?} is written at two scales",
-                    p.file
-                ));
-            }
-            Some(_) => {}
-            None => targets.push((name, scale)),
-        }
+fn check_version(schema: u32, api: &str) -> Result<(), String> {
+    if schema != SCHEMA {
+        return Err(format!("schema {schema}; this Horizon reads {SCHEMA}"));
     }
-    if targets.len() > MAX_POST_TARGETS {
-        return Err(format!(
-            "{} [[post]] outputs; a pack may write {MAX_POST_TARGETS}",
-            targets.len()
-        ));
-    }
-    // Count 1/128 × 1/128 tiles so even the smallest output has a nonzero cost.
-    // The scales above are exact powers of two. Kept textures have two versions.
-    const FULL: u32 = 128 * 128;
-    let tiles = |scale: f32| {
-        let level = OUTPUT_SCALES
-            .iter()
-            .position(|&s| s == scale)
-            .expect("a checked scale");
-        FULL >> (2 * level)
-    };
-    let mut costs: Vec<(&str, u32)> = targets.iter().map(|&(n, s)| (n, tiles(s))).collect();
-    costs.extend(kept_targets.into_iter().map(|(n, format, scale)| {
-        let bytes = u32::try_from(format.bytes()).expect("a texel's few bytes");
-        (n, tiles(scale) * bytes / 4)
-    }));
-    let used: u32 = costs.iter().map(|c| c.1).sum();
-    if used > FULL * POST_TARGET_BUDGET {
-        costs.sort_by_key(|c| std::cmp::Reverse(c.1));
-        let largest: Vec<String> = (costs.iter().take(3))
-            .map(|&(n, c)| format!("{n} {}", f64::from(c) / f64::from(FULL)))
-            .collect();
-        return Err(format!(
-            "post targets take {} render-size rgba16float textures (an `output` its scale², an \
-             R-relative [[resource]] texture 2 × scale² × bytes a texel / 8); a pack may use \
-             {POST_TARGET_BUDGET}; largest: {}",
-            f64::from(used) / f64::from(FULL),
-            largest.join(", ")
-        ));
+    if api != API {
+        return Err(format!("needs shader API {api}; this Horizon serves {API}"));
     }
     Ok(())
+}
+
+fn check_identity(id: &str, name: &str, version: &str) -> Result<(), String> {
+    let id_ok = (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if !id_ok {
+        return Err(format!("id {id:?} is not [a-z0-9_]{{1,64}}"));
+    }
+    if name.trim().is_empty() || version.trim().is_empty() {
+        return Err("name and version can't be empty".into());
+    }
+    Ok(())
+}
+
+fn check_options(raw: Vec<RawOption>) -> Result<Vec<PackOption>, String> {
+    if raw.len() > MAX_OPTIONS {
+        return Err(format!(
+            "{} options; a pack may declare {MAX_OPTIONS}",
+            raw.len()
+        ));
+    }
+    let mut options = Vec::with_capacity(raw.len());
+    for o in raw {
+        let option = o.check()?;
+        if options.iter().any(|p: &PackOption| p.id == option.id) {
+            return Err(format!("option {:?} is declared twice", option.id));
+        }
+        options.push(option);
+    }
+    Ok(options)
+}
+
+fn check_pass_options(
+    post: &[Stage],
+    kept: &crate::kept::Kept,
+    options: &[PackOption],
+) -> Result<(), String> {
+    // `option` names a declared option; the last `[[post]]` entry always draws the picture.
+    let declared = |id: &str| options.iter().any(|o| o.id == id);
+    for (i, p) in post.iter().enumerate() {
+        let Some(id) = &p.option else { continue };
+        if !declared(id) {
+            return Err(format!("{}: option: `{id}` is no option", p.file));
+        }
+        if i + 1 == post.len() {
+            return Err(format!(
+                "{}: the last [[post]] pass draws the picture: no `option`",
+                p.file
+            ));
+        }
+    }
+    for p in &kept.before_world {
+        if let Some(id) = &p.option
+            && !declared(id)
+        {
+            return Err(format!("{}: option: `{id}` is no option", p.file));
+        }
+    }
+    for r in &kept.resources {
+        if let Some(id) = &r.option
+            && !declared(id)
+        {
+            return Err(format!(
+                "resource {:?}: option: `{id}` is no option",
+                r.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl RawBudget {
+    fn check(self) -> Result<Budget, String> {
+        let gpu_ms = match self.gpu_ms {
+            Some(ms) if !(ms > 0.0 && ms <= f64::from(MAX_GPU_MS)) => {
+                return Err(format!("budget.gpu_ms {ms} is not in (0, {MAX_GPU_MS}]"));
+            }
+            ms => ms.map(|ms| ms as f32),
+        };
+        Ok(Budget { gpu_ms })
+    }
+}
+
+fn check_block_grid(size: Option<[u32; 3]>, blocks: bool) -> Result<[u32; 3], String> {
+    let block_grid_size = size.unwrap_or([crate::stages::BLOCK_GRID; 3]);
+    if size.is_some() && !blocks {
+        return Err("block_grid_size needs blocks = true".into());
+    }
+    // Validate each dimension before multiplying. Even the largest permitted
+    // grid takes at most 16 MiB for the GPU texture and as much for staging.
+    if block_grid_size
+        .iter()
+        .any(|&s| !(32..=256).contains(&s) || s % 32 != 0)
+        || block_grid_size.iter().product::<u32>() > 4 * 1024 * 1024
+    {
+        return Err(
+            "block_grid_size needs three multiples of 32 from 32 to 256 and at most 4194304 cells"
+                .into(),
+        );
+    }
+    Ok(block_grid_size)
 }
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let raw: Raw = toml::from_str(text).map_err(|e| format!("{MANIFEST}: {e}"))?;
         let err = |e: String| format!("{MANIFEST}: {e}");
-        if raw.schema != SCHEMA {
-            return Err(err(format!(
-                "schema {}; this Horizon reads {SCHEMA}",
-                raw.schema
-            )));
-        }
-        if raw.api != API {
-            return Err(err(format!(
-                "needs shader API {}; this Horizon serves {API}",
-                raw.api
-            )));
-        }
-        let blend = match raw.frame.as_ref().and_then(|f| f.blend.as_deref()) {
-            None | Some("gamma") => Blend::Gamma,
-            Some("linear") => Blend::Linear,
-            Some(b) => return Err(err(format!("frame.blend {b:?}: gamma or linear"))),
+        // Check one section at a time in diagnostic order. A pack can fail more than one.
+        check_version(raw.schema, &raw.api).map_err(err)?;
+        let stages = pipeline::Stages {
+            sky: raw.sky.as_ref(),
+            material: raw.material.as_ref(),
+            vertex: raw.vertex.as_ref(),
+            weather: raw.weather.as_ref(),
+            post: &raw.post,
+            tonemap: raw.tonemap.as_ref(),
+            entity: raw.entity.as_ref(),
         };
-        let primaries = match raw.frame.as_ref().and_then(|f| f.primaries.as_deref()) {
-            None | Some("bt709") => Primaries::Bt709,
-            Some("bt2020") if blend == Blend::Linear => Primaries::Bt2020,
-            Some("bt2020") => {
-                return Err(err(
-                    "frame.primaries \"bt2020\" needs blend = \"linear\": a change of primaries is \
-                     only right in linear light, and a gamma frame takes Horizon's own draws \
-                     without a decode"
-                        .into(),
-                ));
-            }
-            Some(p) => return Err(err(format!("frame.primaries {p:?}: bt709 or bt2020"))),
+        let frame = pipeline::check_frame(raw.frame.unwrap_or_default(), &stages).map_err(err)?;
+        check_identity(&raw.id, &raw.name, &raw.version).map_err(err)?;
+        stages.check_keys(&raw.before_world).map_err(err)?;
+
+        let entity_surface = stages.entity.and_then(|s| s.surface) == Some(true);
+        let entity_maps = stages.entity.and_then(|s| s.entity_maps) == Some(true);
+        let bindings = pipeline::Bindings {
+            ray_tracing: raw.ray_tracing.as_ref(),
+            motion: raw.motion.is_some(),
+            surface_material: stages.material.and_then(|s| s.surface_material) == Some(true),
+            surface_albedo: stages.material.and_then(|s| s.surface_albedo) == Some(true),
+            translucent_surface: stages.material.and_then(|s| s.translucent_surface) == Some(true),
+            hand_mask: frame.entity_hand == Hand::Scene,
         };
-        let material_coverage = Coverage::parse(raw.material.as_ref(), "material").map_err(err)?;
-        let material_translucent_coverage = match raw
-            .material
-            .as_ref()
-            .and_then(|s| s.translucent_coverage.as_deref())
-        {
-            None => material_coverage,
-            Some("engine") => Coverage::Engine,
-            Some("pack") => Coverage::Pack,
-            Some(c) => {
-                return Err(err(format!(
-                    "material.translucent_coverage {c:?}: engine or pack"
-                )));
-            }
-        };
-        let entity_coverage = Coverage::parse(raw.entity.as_ref(), "entity").map_err(err)?;
-        let entity_hand = Hand::parse(raw.entity.as_ref()).map_err(err)?;
-        let hand_mask = entity_hand == Hand::Scene;
-        let fog = match raw.frame.as_ref().and_then(|f| f.fog.as_deref()) {
-            None | Some("engine") => Fog::Engine,
-            Some("pack") => Fog::Pack,
-            Some(f) => return Err(err(format!("frame.fog {f:?}: engine or pack"))),
-        };
-        let jitter = match raw.frame.as_ref().and_then(|f| f.jitter.as_ref()) {
-            None | Some(RawJitter::On(false)) => Jitter::Off,
-            Some(RawJitter::On(true)) => Jitter::On,
-            Some(RawJitter::While(id)) => Jitter::While(id.clone()),
-        };
-        let engine_antialiasing = match raw.frame.as_ref().and_then(|f| f.antialiasing.as_deref()) {
-            None => false,
-            Some("engine") => true,
-            Some(a) => return Err(err(format!("frame.antialiasing {a:?}: engine, or no key"))),
-        };
-        if engine_antialiasing && raw.post.is_empty() {
-            return Err(err(
-                "frame.antialiasing needs [[post]]: without it Horizon resolves the world already"
-                    .into(),
-            ));
-        }
-        let id_ok = (1..=64).contains(&raw.id.len())
-            && raw
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-        if !id_ok {
-            return Err(err(format!("id {:?} is not [a-z0-9_]{{1,64}}", raw.id)));
-        }
-        if raw.name.trim().is_empty() || raw.version.trim().is_empty() {
-            return Err(err("name and version can't be empty".into()));
-        }
-        if raw.sky.is_none()
-            && raw.material.is_none()
-            && raw.weather.is_none()
-            && raw.post.is_empty()
-            && raw.tonemap.is_none()
-            && raw.entity.is_none()
-        {
-            return Err(err(
-                "no stage: give it a [sky], a [material], a [weather], a [[post]], an [entity] or a [tonemap]"
-                    .into(),
-            ));
-        }
-        if raw.vertex.is_some() && raw.material.is_none() {
-            return Err(err(
-                "[vertex] needs a [material]: they draw terrain together".into(),
-            ));
-        }
-        if raw
-            .sky
-            .iter()
-            .chain(&raw.vertex)
-            .chain(&raw.material)
-            .chain(&raw.weather)
-            .chain(&raw.post)
-            .chain(&raw.tonemap)
-            .chain(&raw.entity)
-            .chain(&raw.before_world)
-            .any(|s| s.fog.is_some())
-        {
-            return Err(err(
-                "[material] fog is gone: [frame] fog = \"pack\" for a pack that fogs its stages \
-                 itself (the entity stage too), else leave it out and Horizon fogs them"
-                    .into(),
-            ));
-        }
-        if raw
-            .sky
-            .iter()
-            .chain(&raw.vertex)
-            .chain(&raw.weather)
-            .chain(&raw.post)
-            .chain(&raw.tonemap)
-            .any(|s| s.coverage.is_some())
-        {
-            return Err(err(
-                "`coverage` is a key of [material] and [entity] only".into()
-            ));
-        }
-        let non_entity = || {
-            raw.sky
-                .iter()
-                .chain(&raw.material)
-                .chain(&raw.vertex)
-                .chain(&raw.weather)
-                .chain(&raw.post)
-                .chain(&raw.tonemap)
-                .chain(&raw.before_world)
-        };
-        if non_entity().any(|s| s.hand.is_some()) {
-            return Err(err("`hand` is a key of [entity] only".into()));
-        }
-        if non_entity().any(|s| s.surface.is_some()) {
-            return Err(err("`surface` is a key of [entity] only".into()));
-        }
-        let entity_surface = raw.entity.as_ref().and_then(|s| s.surface) == Some(true);
-        if non_entity().any(|s| s.entity_maps.is_some()) {
-            return Err(err("`entity_maps` is a key of [entity] only".into()));
-        }
-        let entity_maps = raw.entity.as_ref().and_then(|s| s.entity_maps) == Some(true);
-        let non_material = || {
-            raw.sky
-                .iter()
-                .chain(&raw.vertex)
-                .chain(&raw.weather)
-                .chain(&raw.post)
-                .chain(&raw.tonemap)
-                .chain(&raw.entity)
-                .chain(&raw.before_world)
-        };
-        if non_material().any(|s| s.translucent_coverage.is_some()) {
-            return Err(err(
-                "`translucent_coverage` is a key of [material] only".into()
-            ));
-        }
-        if non_material().any(|s| {
-            s.surface_material.is_some()
-                || s.surface_albedo.is_some()
-                || s.translucent_surface.is_some()
-        }) {
-            return Err(err(
-                "`surface_material`, `surface_albedo` and `translucent_surface` are keys of \
-                 [material] only"
-                    .into(),
-            ));
-        }
-        let surface_material = raw.material.as_ref().and_then(|s| s.surface_material) == Some(true);
-        let surface_albedo = raw.material.as_ref().and_then(|s| s.surface_albedo) == Some(true);
-        let translucent_surface =
-            raw.material.as_ref().and_then(|s| s.translucent_surface) == Some(true);
-        if raw
-            .material
-            .iter()
-            .chain(&raw.vertex)
-            .chain(&raw.tonemap)
-            .chain(&raw.entity)
-            .chain(&raw.before_world)
-            .any(|s| s.scale.is_some() || s.output.is_some())
-            || raw.sky.iter().any(|s| s.output.is_some())
-        {
-            return Err(err(
-                "`scale` and `output` are keys of [[post]] only (and `scale` of [sky] and [reflection])".into(),
-            ));
-        }
-        if raw
-            .sky
-            .iter()
-            .chain(&raw.material)
-            .chain(&raw.vertex)
-            .chain(&raw.weather)
-            .chain(&raw.tonemap)
-            .chain(&raw.entity)
-            .any(|s| s.option.is_some())
-        {
-            return Err(err(
-                "`option` is a key of [[post]], [[before_world]] and [[resource]] only".into(),
-            ));
-        }
-        // `[sky] scale`: the sky is drawn at that share of the world's size and stretched over it.
-        if let Some(scale) = raw.sky.as_ref().and_then(|s| s.scale)
-            && !POST_SCALES.contains(&scale)
-        {
-            return Err(err(format!(
-                "[sky] scale {scale} is not one of {POST_SCALES:?}"
-            )));
-        }
-        // Compute keys: `[[post]]` and `[[before_world]]` only, and `reads` the drawn stages'
-        // too, which `kept::check` reads.
-        let computes = |s: &Stage| {
-            s.compute || s.dispatch.is_some() || s.workgroup.is_some() || !s.writes.is_empty()
-        };
-        let reads = |s: &Stage| computes(s) || !s.reads.is_empty();
-        let drawn = [
-            (&raw.material, "the terrain draws"),
-            (&raw.entity, "the entities draw"),
-            (&raw.sky, "the sky draws"),
-        ];
-        if (raw.vertex.iter())
-            .chain(&raw.weather)
-            .chain(&raw.tonemap)
-            .any(reads)
-            || drawn.iter().any(|(s, _)| s.iter().any(computes))
-        {
-            return Err(err(
-                "`compute`, `dispatch`, `workgroup`, `reads` and `writes` are keys of [[post]] \
-                 and [[before_world]], and `reads` of [material], [entity] and [sky]: they draw \
-                 with kept resources, compute passes write them"
-                    .into(),
-            ));
-        }
-        let resets = (raw.options.iter())
-            .filter_map(|o| Some((o.id.clone(), o.resets.clone()?)))
-            .collect();
-        let traced = raw.ray_tracing.as_ref();
-        let moving = raw.motion.is_some();
-        let kept = crate::kept::check(
-            raw.kept,
-            raw.resource,
-            raw.before_world,
-            &raw.post,
-            traced,
-            moving,
-            surface_material,
-            surface_albedo,
-            translucent_surface,
-            hand_mask,
-            resets,
-        )
-        .map_err(err)?;
-        for (stage, draws) in drawn {
-            if let Some(s) = stage {
-                crate::kept::drawn(s, &kept, draws).map_err(err)?;
-            }
-        }
-        check_post_targets(
-            &raw.post,
-            traced,
-            moving,
-            surface_material,
-            surface_albedo,
-            translucent_surface,
-            hand_mask,
-            &kept.resources,
-        )
-        .map_err(err)?;
-        let tracer = !raw.post.is_empty()
-            || raw.material.is_some()
-            || raw.entity.is_some()
-            || !kept.before_world.is_empty();
-        if raw.ray_tracing.is_some() && !tracer {
-            return Err(err(
-                "[ray_tracing] needs a [[post]] pass, a [[before_world]] pass, a [material] or an \
-                 [entity] stage: `trace` is theirs"
-                    .into(),
-            ));
-        }
-        if raw.motion.is_some() && raw.post.is_empty() {
-            return Err(err(
-                "[motion] needs a [[post]] pass: the motion guide is the post stage's".into(),
-            ));
-        }
-        let block_grid_size = raw
-            .block_grid_size
-            .unwrap_or([crate::stages::BLOCK_GRID; 3]);
-        if raw.block_grid_size.is_some() && !raw.blocks {
-            return Err("block_grid_size needs blocks = true".into());
-        }
-        // Validate each dimension before multiplying. Even the largest permitted
-        // grid takes at most 16 MiB for the GPU texture and as much for staging.
-        if block_grid_size
-            .iter()
-            .any(|&s| !(32..=256).contains(&s) || s % 32 != 0)
-            || block_grid_size.iter().product::<u32>() > 4 * 1024 * 1024
-        {
-            return Err("block_grid_size needs three multiples of 32 from 32 to 256 and at most 4194304 cells".into());
-        }
-        if raw.blocks && raw.post.is_empty() && kept.before_world.is_empty() {
-            return Err(err(
-                "blocks needs a [[post]] or [[before_world]] pass: `block_at` is theirs".into(),
-            ));
-        }
-        let passes = raw.post.iter().filter(|p| !p.compute).count();
-        if raw.post_opaque && passes == 0 {
-            return Err(err("post_opaque needs a raster [[post]] pass".into()));
-        }
-        if passes > MAX_POST_PASSES {
-            return Err(err(format!(
-                "{passes} post passes; a pack may chain {MAX_POST_PASSES}"
-            )));
-        }
-        let stages = raw
-            .sky
-            .iter()
-            .chain(&raw.material)
-            .chain(&raw.vertex)
-            .chain(&raw.weather)
-            .chain(&raw.post)
-            .chain(&raw.tonemap)
-            .chain(&raw.entity)
-            .chain(&kept.before_world);
-        for file in raw
-            .shared
-            .iter()
-            .chain(raw.shadow.iter().filter_map(|s| s.file.as_ref()))
-            .chain(raw.shadow.iter().filter_map(|s| s.entity_file.as_ref()))
-            .chain(stages.flat_map(|s| s.files.iter().chain(std::iter::once(&s.file))))
-        {
-            if !crate::package::plain_path(file) || !file.ends_with(".wgsl") {
-                return Err(err(format!("{file:?} is not a plain path to a .wgsl file")));
-            }
-        }
+        let kept = bindings
+            .check_kept(
+                raw.kept,
+                raw.resource,
+                raw.before_world,
+                &stages,
+                &raw.options,
+            )
+            .map_err(err)?;
+        stages
+            .check_guides(&kept.before_world, &bindings)
+            .map_err(err)?;
+        let block_grid_size = check_block_grid(raw.block_grid_size, raw.blocks)?;
+        stages
+            .check_passes(&kept.before_world, raw.blocks, raw.post_opaque)
+            .map_err(err)?;
+        stages
+            .check_sources(&raw.shared, raw.shadow.as_ref(), &kept.before_world)
+            .map_err(err)?;
         let sky_only = |s: &Stage| {
             s.clouds.is_some()
                 || s.end_sky.is_some()
@@ -1569,17 +1278,7 @@ impl Manifest {
                 || s.moon_period.is_some()
                 || s.moon_period_option.is_some()
         };
-        if raw
-            .material
-            .iter()
-            .chain(&raw.vertex)
-            .chain(&raw.weather)
-            .chain(&raw.post)
-            .chain(&raw.tonemap)
-            .chain(&raw.entity)
-            .chain(&kept.before_world)
-            .any(sky_only)
-        {
+        if stages.non_sky(&kept.before_world).any(sky_only) {
             return Err(err(
                 "`end_sky`, `clouds`, `sun`, `moon`, `stars`, `sun_path_rotation`, `sun_path_rotation_option`, \
                  `moon_period` and `moon_period_option` are keys of [sky] only"
@@ -1595,139 +1294,26 @@ impl Manifest {
                 SUN_PATH_ROTATIONS.end()
             )));
         }
-        if raw.options.len() > MAX_OPTIONS {
-            return Err(err(format!(
-                "{} options; a pack may declare {MAX_OPTIONS}",
-                raw.options.len()
-            )));
-        }
-        let mut options = Vec::with_capacity(raw.options.len());
-        for (i, o) in raw.options.into_iter().enumerate() {
-            let id = o.id.clone();
-            let option = o.check().map_err(|e| err(format!("option {id:?}: {e}")))?;
-            if options[..i].iter().any(|p: &PackOption| p.id == option.id) {
-                return Err(err(format!("option {id:?} is declared twice")));
-            }
-            options.push(option);
-        }
-        let runs_while = match raw.frame.as_ref().and_then(|f| f.option.as_ref()) {
+
+        let options = check_options(raw.options).map_err(err)?;
+        let runs_while = match frame.option.as_ref() {
             None => None,
             Some(id) => Some(
                 (options.iter().position(|o| o.id == *id))
                     .ok_or_else(|| err(format!("frame.option: `{id}` is no option")))?,
             ),
         };
-        // `option` names a declared option; the last `[[post]]` entry always draws the picture.
-        let declared = |id: &str| options.iter().any(|o| o.id == id);
-        for (i, p) in raw.post.iter().enumerate() {
-            let Some(id) = &p.option else { continue };
-            if !declared(id) {
-                return Err(err(format!("{}: option: `{id}` is no option", p.file)));
-            }
-            if i + 1 == raw.post.len() {
-                return Err(err(format!(
-                    "{}: the last [[post]] pass draws the picture: no `option`",
-                    p.file
-                )));
-            }
-        }
-        for p in &kept.before_world {
-            if let Some(id) = &p.option
-                && !declared(id)
-            {
-                return Err(err(format!("{}: option: `{id}` is no option", p.file)));
-            }
-        }
-        for r in &kept.resources {
-            if let Some(id) = &r.option
-                && !declared(id)
-            {
-                return Err(err(format!(
-                    "resource {:?}: option: `{id}` is no option",
-                    r.name
-                )));
-            }
-        }
-        // `RayHit` has a surface's tags and material id, as `MaterialInput` does.
-        if !raw.tags.is_empty() && raw.material.is_none() && traced.is_none() {
-            return Err(err("tags are read by the material stage and by `trace`: \
-                 give it a [material] or a [ray_tracing]"
-                .into()));
-        }
-        if raw.tags.len() > MAX_TAGS {
-            return Err(err(format!(
-                "{} tags; a pack may declare {MAX_TAGS}",
-                raw.tags.len()
-            )));
-        }
-        for (i, tag) in raw.tags.iter().enumerate() {
-            let id = &tag.id;
-            if !pack_identifier(id) {
-                return Err(err(format!("tag {id:?}: the id must be a WGSL identifier")));
-            }
-            if raw.tags[..i].iter().any(|t| &t.id == id) {
-                return Err(err(format!("tag {id:?} is declared twice")));
-            }
-            let sprite_ok = |p: &String| !p.is_empty() && p.matches('*').count() <= 1;
-            if tag.sprites.is_empty() || !tag.sprites.iter().all(sprite_ok) {
-                return Err(err(format!(
-                    "tag {id:?}: needs sprites, each a name with at most one *"
-                )));
-            }
-        }
-        let solid_ids = raw
-            .shadow
-            .iter()
-            .any(|s| s.file.is_some() || !s.solid_materials.is_empty());
-        if !raw.materials.is_empty()
-            && raw.material.is_none()
-            && !solid_ids
-            && traced.is_none()
-            && !raw.blocks
-        {
-            return Err(err("materials are read by the material stage, `trace`, \
-                 shadow.solid_materials and `block_at`: give it a [material], a [ray_tracing] \
-                 or blocks = true, or use them there"
-                .into()));
-        }
-        if raw.materials.len() > MAX_MATERIALS {
-            return Err(err(format!(
-                "{} materials; a pack may declare {MAX_MATERIALS}",
-                raw.materials.len()
-            )));
-        }
-        for m in &raw.materials {
-            if !(1..=65535).contains(&m.id) {
-                return Err(err(format!("material id {} is not in 1..=65535", m.id)));
-            }
-            let listed = m.sprites.iter().chain(&m.blocks);
-            if m.sprites.is_empty() && m.blocks.is_empty() || listed.clone().any(String::is_empty) {
-                return Err(err(format!("material {}: needs sprites or blocks", m.id)));
-            }
-            if let Some(tag) = m
-                .blocks
-                .iter()
-                .find(|b| b.strip_prefix('#').is_some_and(|t| !resource_name(t)))
-            {
-                return Err(err(format!(
-                    "material {}: the tag {tag:?} is not `#name` or `#namespace:name`",
-                    m.id
-                )));
-            }
-            if let Some(block) = m.blocks.iter().find(|b| b.contains(char::is_whitespace)) {
-                return Err(err(format!(
-                    "material {}: the block {block:?} has a space in it",
-                    m.id
-                )));
-            }
-        }
-        for id in raw.shadow.iter().flat_map(|s| &s.solid_materials) {
-            if !raw.materials.iter().any(|m| m.id == *id) {
-                return Err(err(format!(
-                    "shadow.solid_materials: no [[materials]] entry has id {id}"
-                )));
-            }
-        }
+        check_pass_options(stages.post, &kept, &options).map_err(err)?;
+
+        let reads_tags = stages.material.is_some() || bindings.ray_tracing.is_some();
+        materials::check_tags(&raw.tags, reads_tags).map_err(err)?;
+        let shadow = raw.shadow.as_ref();
+        materials::check_materials(
+            &raw.materials,
+            reads_tags || raw.blocks || shadow.is_some_and(|s| s.file.is_some()),
+            shadow.map_or(&[], |s| s.solid_materials.as_slice()),
+        )
+        .map_err(err)?;
         let pages = check_pages(raw.pages, &options).map_err(err)?;
         if raw.textures.len() > MAX_TEXTURES {
             return Err(err(format!(
@@ -1735,167 +1321,22 @@ impl Manifest {
                 raw.textures.len()
             )));
         }
-        let mut textures: Vec<PackTexture> = Vec::new();
-        for t in raw.textures {
-            // The id is declared in every stage's prelude: a word WGSL reserves would be refused
-            // there, at a line of the prelude rather than of the pack.
-            let reserved = naga::keywords::wgsl::RESERVED.contains(&t.id.as_str());
-            let api_taken = taken(
-                &t.id,
-                raw.ray_tracing.as_ref(),
-                raw.motion.is_some(),
-                surface_material,
-                surface_albedo,
-                translucent_surface,
-                hand_mask,
-            );
-            if !pack_identifier(&t.id)
-                || reserved
-                || api_taken
-                || textures.iter().any(|o| o.id == t.id)
-            {
-                return Err(err(format!(
-                    "texture id {:?} is not a WGSL identifier, or is declared twice",
-                    t.id
-                )));
-            }
-            let source = match (t.file, t.sprites) {
-                (Some(file), None) => {
-                    if !crate::package::plain_path(&file) || !file.ends_with(".png") {
-                        return Err(err(format!("{file:?} is not a plain path to a .png file")));
-                    }
-                    let depth = match t.depth {
-                        None => 1,
-                        Some(d) if (2..=MAX_TEXTURE_3D_SIZE).contains(&d) => d,
-                        Some(d) => {
-                            return Err(err(format!(
-                                "texture depth {d}: 2 to {MAX_TEXTURE_3D_SIZE} slices"
-                            )));
-                        }
-                    };
-                    TextureSource::File { file, depth }
-                }
-                (None, Some(sprites)) => {
-                    let id = &t.id;
-                    if t.depth.is_some() {
-                        return Err(err(format!("texture {id:?}: depth goes with file only")));
-                    }
-                    if !(1..=MAX_TEXTURE_SPRITES).contains(&sprites.len()) {
-                        return Err(err(format!(
-                            "texture {id:?}: {} sprites; 1 to {MAX_TEXTURE_SPRITES}",
-                            sprites.len()
-                        )));
-                    }
-                    let mut names: Vec<String> = Vec::new();
-                    for sprite in sprites {
-                        if sprite.contains('*') {
-                            return Err(err(format!(
-                                "texture {id:?}: the sprite {sprite:?} has a *; name each \
-                                 sprite, as the list fixes the layers' order and number"
-                            )));
-                        }
-                        if !resource_name(&sprite) {
-                            return Err(err(format!(
-                                "texture {id:?}: the sprite {sprite:?} is not `name` or \
-                                 `namespace:name`"
-                            )));
-                        }
-                        let name = match sprite.contains(':') {
-                            true => sprite,
-                            false => format!("minecraft:{sprite}"),
-                        };
-                        if names.contains(&name) {
-                            return Err(err(format!(
-                                "texture {id:?}: the sprite {name:?} is listed twice"
-                            )));
-                        }
-                        names.push(name);
-                    }
-                    TextureSource::Sprites(names)
-                }
-                (Some(_), Some(_)) => {
-                    return Err(err(format!(
-                        "texture {:?} has file and sprites: give one",
-                        t.id
-                    )));
-                }
-                (None, None) => {
-                    return Err(err(format!("texture {:?} needs file or sprites", t.id)));
-                }
-            };
-            let linear = match t.filter.as_deref() {
-                None | Some("linear") => true,
-                Some("nearest") => false,
-                Some(f) => return Err(err(format!("texture filter {f:?}: linear or nearest"))),
-            };
-            let repeat = match t.wrap.as_deref() {
-                None | Some("repeat") => true,
-                Some("clamp") => false,
-                Some(w) => return Err(err(format!("texture wrap {w:?}: repeat or clamp"))),
-            };
-            textures.push(PackTexture {
-                id: t.id,
-                source,
-                linear,
-                repeat,
-            });
-        }
+        let textures = bindings.check_textures(raw.textures).map_err(err)?;
+
         // The entity stage reads the coloured lights and the shadow map as the material's does.
         let unlit = raw.material.is_none() && raw.entity.is_none();
-        let lit = "a [material] or an [entity]";
-        if !raw.lights.is_empty() && unlit {
-            return Err(err(format!("no stage reads the lights: give it {lit}")));
-        }
-        if !raw.particle_lights.is_empty() && unlit {
-            return Err(err(format!(
-                "no stage reads the particle lights: give it {lit}"
-            )));
-        }
-        if raw.particle_lights.len() > MAX_PARTICLE_LIGHTS {
-            return Err(err(format!(
-                "{} [[particle_lights]]; a pack may declare {MAX_PARTICLE_LIGHTS}",
-                raw.particle_lights.len()
-            )));
-        }
-        for l in &raw.particle_lights {
-            if l.particles.is_empty() {
-                return Err(err("a [[particle_lights]] entry needs particles".into()));
-            }
-            if l.color.iter().any(|c| !(0.0..=1.0).contains(c)) {
+        if !raw.lights.is_empty() || !raw.particle_lights.is_empty() {
+            if unlit {
+                let which = if raw.lights.is_empty() {
+                    "particle lights"
+                } else {
+                    "lights"
+                };
                 return Err(err(format!(
-                    "particle light color {:?} is not in 0..=1 per channel",
-                    l.color
+                    "no stage reads the {which}: give it a [material] or an [entity]"
                 )));
             }
-            if !(0.25..=16.0).contains(&l.reach) {
-                return Err(err(format!(
-                    "particle light reach {} is not in 0.25..=16",
-                    l.reach
-                )));
-            }
-        }
-        if raw.lights.len() > MAX_LIGHTS {
-            return Err(err(format!(
-                "{} [[lights]]; a pack may declare {MAX_LIGHTS}",
-                raw.lights.len()
-            )));
-        }
-        if let Some(l) = raw
-            .lights
-            .iter()
-            .find(|l| l.color.iter().any(|c| !(0.0..=4.0).contains(c)))
-        {
-            return Err(err(format!(
-                "light color {:?} is not in 0..=4 per channel",
-                l.color
-            )));
-        }
-        if raw
-            .lights
-            .iter()
-            .any(|l| l.blocks.is_empty() || l.blocks.iter().any(String::is_empty))
-        {
-            return Err(err("a [[lights]] entry needs blocks".into()));
+            materials::check_lights(&raw.lights, &raw.particle_lights).map_err(err)?;
         }
         if raw.entity.is_none()
             && raw
@@ -1907,275 +1348,30 @@ impl Manifest {
                 "no stage reads the entity materials: give it an [entity]".into(),
             ));
         }
-        if raw.entity_materials.len() > MAX_ENTITY_MATERIALS {
-            return Err(err(format!(
-                "{} [[entity_materials]]; a pack may declare {MAX_ENTITY_MATERIALS}",
-                raw.entity_materials.len()
-            )));
-        }
-        for m in &raw.entity_materials {
-            if !(1..=MAX_ENTITY_MATERIAL_ID).contains(&m.id) {
-                return Err(err(format!(
-                    "[[entity_materials]] id {} is not in 1..={MAX_ENTITY_MATERIAL_ID}",
-                    m.id
-                )));
-            }
-            let mut patterns = m.entities.iter().chain(&m.block_entities).chain(&m.items);
-            if patterns.clone().next().is_none() || patterns.any(String::is_empty) {
-                return Err(err(
-                    "an [[entity_materials]] entry needs entities, block_entities or items".into(),
-                ));
-            }
-        }
-        if raw.biomes.len() > MAX_BIOMES {
-            return Err(err(format!(
-                "{} [[biomes]]; a pack may declare {MAX_BIOMES}",
-                raw.biomes.len()
-            )));
-        }
-        for b in &raw.biomes {
-            if !(1..=MAX_BIOME_KEY).contains(&b.key) {
-                return Err(err(format!(
-                    "[[biomes]] key {} is not in 1..={MAX_BIOME_KEY}",
-                    b.key
-                )));
-            }
-            if b.biomes.is_empty() || b.biomes.iter().any(String::is_empty) {
-                return Err(err("a [[biomes]] entry needs biomes".into()));
-            }
-        }
-        let gpu_ms = match raw.budget.gpu_ms {
-            Some(ms) if !(ms > 0.0 && ms <= f64::from(MAX_GPU_MS)) => {
-                return Err(err(format!(
-                    "budget.gpu_ms {ms} is not in (0, {MAX_GPU_MS}]"
-                )));
-            }
-            ms => ms.map(|ms| ms as f32),
-        };
-        if let Jitter::While(id) = &jitter
-            && !options.iter().any(|o| o.id == *id)
-        {
-            return Err(err(format!("frame.jitter: `{id}` is no option")));
-        }
-        if let Some(r) = &raw.reflection {
-            if raw.material.is_none() {
-                return Err(err("[reflection] needs [material]".into()));
-            }
-            if let Some(id) = &r.option
-                && !options.iter().any(|o| o.id == *id)
-            {
-                return Err(err(format!("reflection.option: `{id}` is no option")));
-            }
-            if let Some(scale) = r.scale
-                && !REFLECTION_SCALES.contains(&scale)
-            {
-                return Err(err(format!(
-                    "[reflection] scale {scale} is not one of {REFLECTION_SCALES:?}"
-                )));
-            }
-            if let Some(id) = &r.scale_option {
-                let scale_ok = |v: f64| REFLECTION_SCALES.iter().any(|&s| v == f64::from(s));
-                let valid = options.iter().any(|o| {
-                    o.id == *id
-                        && match &o.kind {
-                            OptionKind::Bool { .. } => true,
-                            OptionKind::Choice { values, .. } => (0..values.len())
-                                .all(|i| o.kind.number(i as f64).is_some_and(scale_ok)),
-                            _ => false,
-                        }
-                });
-                if !valid {
-                    return Err(err(format!(
-                        "reflection.scale_option: `{id}` is no bool or choice of scales in \
-                         {REFLECTION_SCALES:?}"
-                    )));
-                }
-            }
+        materials::check_entity_materials(&raw.entity_materials).map_err(err)?;
+        materials::check_biomes(&raw.biomes).map_err(err)?;
+
+        let budget = raw.budget.check().map_err(err)?;
+        effects::check_jitter(&frame.jitter, &options).map_err(err)?;
+        if let Some(reflection) = &raw.reflection {
+            effects::check_reflection(reflection, stages.material.is_some(), &options)
+                .map_err(err)?;
         }
         if let Some(s) = &raw.shadow {
             if unlit && raw.post.is_empty() {
                 return Err(err("[shadow] needs [material], [entity] or [[post]]".into()));
             }
-            if !SHADOW_RESOLUTIONS.contains(&s.resolution) {
-                return Err(err(format!(
-                    "shadow.resolution {} is not in {SHADOW_RESOLUTIONS:?}",
-                    s.resolution
-                )));
-            }
-            if !SHADOW_DISTANCES.contains(&s.distance) {
-                return Err(err(format!(
-                    "shadow.distance {} is not in {SHADOW_DISTANCES:?}",
-                    s.distance
-                )));
-            }
-            if let Some(id) = &s.option
-                && !options.iter().any(|o| o.id == *id)
-            {
-                return Err(err(format!("shadow.option: `{id}` is no option")));
-            }
-            if let Some(id) = &s.entities_option
-                && !options
-                    .iter()
-                    .any(|o| o.id == *id && matches!(o.kind, OptionKind::Bool { .. }))
-            {
-                return Err(err(format!(
-                    "shadow.entities_option: `{id}` is no bool option"
-                )));
-            }
-            let resolution = |v: f64| v.fract() == 0.0 && SHADOW_RESOLUTIONS.contains(&(v as u32));
-            if let Some(id) = &s.resolution_option
-                && !numbers_in(&options, id, resolution)
-            {
-                return Err(err(format!(
-                    "shadow.resolution_option: `{id}` is no int or choice of resolutions in \
-                     {SHADOW_RESOLUTIONS:?}"
-                )));
-            }
-            let distance = |v: f64| SHADOW_DISTANCES.contains(&(v as f32));
-            if let Some(id) = &s.distance_option
-                && !numbers_in(&options, id, distance)
-            {
-                return Err(err(format!(
-                    "shadow.distance_option: `{id}` is no int or choice of distances in \
-                     {SHADOW_DISTANCES:?}"
-                )));
-            }
+            effects::check_shadow(s, &options).map_err(err)?;
         }
-        if let Some(sky) = &raw.sky {
-            if let Some(clouds) = &sky.clouds {
-                match clouds {
-                    SkyClouds::On | SkyClouds::Off => {}
-                    SkyClouds::Option(id) => {
-                        if !declared(id) {
-                            return Err(err(format!("sky.clouds: `{id}` is no option")));
-                        }
-                    }
-                    SkyClouds::Values { option: id, values } => {
-                        let Some(option) = options.iter().find(|o| o.id == *id) else {
-                            return Err(err(format!("sky.clouds: `{id}` is no option")));
-                        };
-                        if values.is_empty() {
-                            return Err(err("sky.clouds.values: can't be empty".into()));
-                        }
-                        match &option.kind {
-                            OptionKind::Choice {
-                                values: choices, ..
-                            } => {
-                                if let Some(v) = values
-                                    .iter()
-                                    .copied()
-                                    .find(|v| !usize::try_from(*v).is_ok_and(|i| i < choices.len()))
-                                {
-                                    return Err(err(format!(
-                                        "sky.clouds.values: {v} is not an index of choice `{id}` \
-                                         (0..{})",
-                                        choices.len()
-                                    )));
-                                }
-                            }
-                            OptionKind::Int { min, max, .. } => {
-                                if let Some(v) =
-                                    values.iter().copied().find(|v| !(*min..=*max).contains(v))
-                                {
-                                    return Err(err(format!(
-                                        "sky.clouds.values: {v} is not in {min}..={max} for int \
-                                         `{id}`"
-                                    )));
-                                }
-                            }
-                            OptionKind::Bool { .. } | OptionKind::Float { .. } => {
-                                return Err(err(format!(
-                                    "sky.clouds.values: `{id}` is no int or choice option"
-                                )));
-                            }
-                        }
-                    }
-                }
-            }
-            let tilt = |v: f64| SUN_PATH_ROTATIONS.contains(&(v as f32));
-            if let Some(id) = &sky.sun_path_rotation_option
-                && !numbers_in(&options, id, tilt)
-            {
-                return Err(err(format!(
-                    "sky.sun_path_rotation_option: `{id}` is no int or choice of tilts in {}..={}",
-                    SUN_PATH_ROTATIONS.start(),
-                    SUN_PATH_ROTATIONS.end()
-                )));
-            }
-            if let Some(days) = sky.moon_period
-                && !MOON_PERIODS.contains(&days)
-            {
-                return Err(err(format!(
-                    "[sky] moon_period {days} is not in {MOON_PERIODS:?}"
-                )));
-            }
-            if let Some(id) = &sky.moon_period_option {
-                if sky.moon_period.is_none() {
-                    return Err(err("[sky] moon_period_option needs moon_period".into()));
-                }
-                if !options.iter().any(|o| o.id == *id) {
-                    return Err(err(format!("sky.moon_period_option: `{id}` is no option")));
-                }
-            }
+        if let Some(sky) = stages.sky {
+            effects::check_sky(sky, &options).map_err(err)?;
         }
-        let displacement = match raw.displacement {
-            Some(_) if raw.material.is_none() => {
-                return Err(err("[displacement] needs [material]".into()));
-            }
-            Some(d) if !DISPLACEMENT_DISTANCES.contains(&d.distance) => {
-                return Err(err(format!(
-                    "displacement.distance {} is not in {DISPLACEMENT_DISTANCES:?}",
-                    d.distance
-                )));
-            }
-            Some(d) if !DISPLACEMENT_CELLS.contains(&d.cells) => {
-                return Err(err(format!(
-                    "displacement.cells {} is not in {DISPLACEMENT_CELLS:?}",
-                    d.cells
-                )));
-            }
-            Some(d) => {
-                if let Some(id) = &d.option
-                    && !options
-                        .iter()
-                        .any(|o| o.id == *id && matches!(o.kind, OptionKind::Bool { .. }))
-                {
-                    return Err(err(format!(
-                        "displacement.option: `{id}` is no bool option"
-                    )));
-                }
-                if let Some(id) = &d.steps_option
-                    && !options
-                        .iter()
-                        .any(|o| o.id == *id && matches!(o.kind, OptionKind::Bool { .. }))
-                {
-                    return Err(err(format!(
-                        "displacement.steps_option: `{id}` is no bool option"
-                    )));
-                }
-                if let Some(id) = &d.cells_option
-                    && !options.iter().any(|o| {
-                        o.id == *id
-                            && matches!(&o.kind, OptionKind::Choice { values, .. } if values
-                                .iter()
-                                .all(|v| v.parse().is_ok_and(|c| DISPLACEMENT_CELLS.contains(&c))))
-                    })
-                {
-                    return Err(err(format!(
-                        "displacement.cells_option: `{id}` is no choice of cell counts in \
-                         {DISPLACEMENT_CELLS:?}"
-                    )));
-                }
-                Some(Displacement {
-                    distance: d.distance,
-                    cells: d.cells,
-                    option: d.option,
-                    cells_option: d.cells_option,
-                    steps_option: d.steps_option,
-                })
-            }
-            None => None,
-        };
+        let displacement = raw
+            .displacement
+            .map(|d| effects::check_displacement(d, stages.material.is_some(), &options))
+            .transpose()
+            .map_err(err)?;
+
         Ok(Manifest {
             id: raw.id,
             name: raw.name,
@@ -2191,20 +1387,20 @@ impl Manifest {
             post: raw.post,
             tonemap: raw.tonemap,
             entity: raw.entity,
-            blend,
-            primaries,
-            material_coverage,
-            material_translucent_coverage,
-            entity_coverage,
-            entity_hand,
+            blend: frame.blend,
+            primaries: frame.primaries,
+            material_coverage: frame.material_coverage,
+            material_translucent_coverage: frame.material_translucent_coverage,
+            entity_coverage: frame.entity_coverage,
+            entity_hand: frame.entity_hand,
             entity_surface,
             entity_maps,
-            surface_material,
-            surface_albedo,
-            translucent_surface,
-            fog,
-            jitter,
-            engine_antialiasing,
+            surface_material: bindings.surface_material,
+            surface_albedo: bindings.surface_albedo,
+            translucent_surface: bindings.translucent_surface,
+            fog: frame.fog,
+            jitter: frame.jitter,
+            engine_antialiasing: frame.engine_antialiasing,
             runs_while,
             options,
             pages,
@@ -2215,7 +1411,7 @@ impl Manifest {
             particle_lights: raw.particle_lights,
             entity_materials: raw.entity_materials,
             biomes: raw.biomes,
-            budget: Budget { gpu_ms },
+            budget,
             reflection: raw.reflection,
             shadow: raw.shadow,
             displacement,
@@ -2392,23 +1588,6 @@ impl Manifest {
     }
 }
 
-/// Whether `id` is an `int` option or a `choice` whose every value stands for a number
-/// (`OptionKind::number`) that `valid` takes.
-fn numbers_in(options: &[PackOption], id: &str, valid: impl Fn(f64) -> bool) -> bool {
-    options.iter().any(|o| {
-        o.id == id
-            && match &o.kind {
-                OptionKind::Int { min, max, .. } => {
-                    valid(f64::from(*min)) && valid(f64::from(*max))
-                }
-                OptionKind::Choice { values, .. } => {
-                    (0..values.len()).all(|i| o.kind.number(i as f64).is_some_and(&valid))
-                }
-                _ => false,
-            }
-    })
-}
-
 /// Whether `name` is `name` or `namespace:name` in a resource location's characters, as the
 /// world's tags and sprites are named: `logs`, `c:ores`, `minecraft:mineable/axe`, not `#logs`,
 /// `:logs` or `a:b:c`. For a `[[materials]] blocks` tag after its `#`, or a `[[textures]]` sprite.
@@ -2574,7 +1753,19 @@ struct RawTexture {
 }
 
 impl RawOption {
-    fn check(self) -> Result<PackOption, String> {
+    fn check(mut self) -> Result<PackOption, String> {
+        let kind = self
+            .check_kind()
+            .map_err(|e| format!("option {:?}: {e}", self.id))?;
+        Ok(PackOption {
+            id: self.id,
+            name: self.name,
+            description: self.description,
+            kind,
+        })
+    }
+
+    fn check_kind(&mut self) -> Result<OptionKind, String> {
         if !pack_identifier(&self.id) {
             return Err(
                 "the id must be a WGSL identifier: a letter, then letters, digits or _, up to 64, not starting with horizon_".into(),
@@ -2592,7 +1783,6 @@ impl RawOption {
                 .filter(|f| f.is_finite())
                 .ok_or_else(|| format!("{v} is not a finite 32-bit number"))
         };
-        let need = |v: Option<toml::Value>, key: &str| v.ok_or_else(|| format!("needs {key}"));
         let unused = |present: bool, key: &str| {
             if present {
                 Err(format!("{key} doesn't apply to type = {:?}", self.kind))
@@ -2614,8 +1804,8 @@ impl RawOption {
             "float" => {
                 unused(self.values.is_some(), "values")?;
                 let (min, max) = (
-                    float(&need(self.min, "min")?)?,
-                    float(&need(self.max, "max")?)?,
+                    float(self.min.as_ref().ok_or("needs min")?)?,
+                    float(self.max.as_ref().ok_or("needs max")?)?,
                 );
                 let default = float(&self.default)?;
                 // The endpoints may both fit f32 even when their difference does not.
@@ -2637,7 +1827,10 @@ impl RawOption {
             "int" => {
                 unused(self.step.is_some(), "step")?;
                 unused(self.values.is_some(), "values")?;
-                let (min, max) = (int(&need(self.min, "min")?)?, int(&need(self.max, "max")?)?);
+                let (min, max) = (
+                    int(self.min.as_ref().ok_or("needs min")?)?,
+                    int(self.max.as_ref().ok_or("needs max")?)?,
+                );
                 let default = int(&self.default)?;
                 if !(min < max && (min..=max).contains(&default)) {
                     return Err(format!("needs min < max and default in [{min}, {max}]"));
@@ -2647,7 +1840,7 @@ impl RawOption {
             "choice" => {
                 unused(self.min.is_some() || self.max.is_some(), "min/max")?;
                 unused(self.step.is_some(), "step")?;
-                let values = self.values.ok_or("needs values")?;
+                let values = self.values.take().ok_or("needs values")?;
                 if !(2..=32).contains(&values.len()) {
                     return Err("needs 2 to 32 values".into());
                 }
@@ -2672,12 +1865,7 @@ impl RawOption {
                 return Err(format!("type {other:?} is not bool, float, int or choice"));
             }
         };
-        Ok(PackOption {
-            id: self.id,
-            name: self.name,
-            description: self.description,
-            kind,
-        })
+        Ok(kind)
     }
 }
 
