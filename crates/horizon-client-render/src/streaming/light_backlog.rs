@@ -220,6 +220,39 @@ mod tests {
     }
 
     #[test]
+    fn nearby_meshing_only_waits_for_deferred_light_that_can_reach_it() {
+        // Both torches are outside the player's 3x3. Only the one at x=16
+        // lights across the edge of the nearby section at (0, 0).
+        for (x, source, edge) in [(16, 14, 13), (32, 0, 0)] {
+            let mut level = Level::new(&[], None);
+            let job = level.hand_out((2, 0));
+            level.land(job);
+            level.streaming.center = (-1, 0);
+            level.world.dirty_sections.clear();
+            set(&mut level, (8, 2, 8), STONE);
+            set(&mut level, (x, 2, 8), TORCH);
+            level
+                .streaming
+                .relight_within(&mut level.world, Duration::ZERO);
+            assert_eq!(level.world.light(x, 2, 8) & 15, 0);
+
+            let section = (0, (2 - level.world.bottom_y()) >> 4, 0);
+            level
+                .streaming
+                .mesh_immediate(&mut level.world, 2, &[section]);
+            assert_eq!(level.world.light(x, 2, 8) & 15, source);
+            assert_eq!(level.world.light(15, 2, 8) & 15, edge);
+
+            level
+                .streaming
+                .relight_within(&mut level.world, Duration::MAX);
+            assert_eq!(level.world.light(x, 2, 8) & 15, 14);
+            level.settle();
+            level.assert_light_follows_blocks();
+        }
+    }
+
+    #[test]
     fn a_full_light_job_landing_first_leaves_no_removed_torch_light() {
         // A torch on the west face of `(1, 0)`, lighting into `(0, 0)`.
         let torch = (16, 0, 8);
