@@ -57,6 +57,7 @@
 - [Publishing your mod](how-to/publish.md)
 - [Levels, dimensions and blocks](how-to/world.md)
 - [Items, recipes and loot](how-to/items.md)
+  - [Fishing outside water](how-to/items/fishing-medium.md)
 - [Entities, players and commands](how-to/entities.md)
 - [Client, rendering and sound](how-to/client.md)
   - [Sky, fog and clouds](how-to/client/sky-fog-and-clouds.md)

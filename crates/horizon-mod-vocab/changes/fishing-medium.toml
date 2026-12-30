@@ -1,0 +1,3 @@
+ids = ["hook:fishing_medium", "type:FishingMedium"]
+why = "A mod can float a fishing bobber outside water (lava, the void under an island), with its own loot table and wait, on the server and in the client's prediction."
+migrate = "Additive. Implement fishing_medium and answer FishingMedium::new(surface) where the bobber floats; answer the same on both sides."

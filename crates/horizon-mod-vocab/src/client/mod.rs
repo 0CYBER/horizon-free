@@ -10,6 +10,7 @@ pub(crate) mod client_folder;
 pub(crate) mod client_reload;
 pub(crate) mod client_session;
 pub(crate) mod closing_save;
+pub(crate) mod fishing_medium;
 // hidden: module of an API-owned HUD value; mods use the re-export
 #[doc(hidden)]
 pub mod contextual_bar;

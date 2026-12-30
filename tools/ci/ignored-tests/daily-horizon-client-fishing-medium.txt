@@ -1,0 +1,3 @@
+# The fishing medium tests boot a client Game with prepared resources.
+horizon-client game::fishing::fishing_medium_tests::a_bobber_floats_in_a_mods_medium_below_its_surface lib daily resources
+horizon-client game::fishing::fishing_medium_tests::a_surface_far_above_a_hook_lifts_it_like_deep_water lib daily resources
