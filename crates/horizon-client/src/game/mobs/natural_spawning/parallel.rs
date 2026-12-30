@@ -135,18 +135,7 @@ impl FinalizeLevel for LaneFinalize<'_, '_> {
             binding: self.l.w.collision,
             subject: None,
         };
-        let grown = bounds.inflate(Vec3::new(1e-7, 1e-7, 1e-7));
-        no_collision_empty(&mut scene, bounds)
-            && !self
-                .l
-                .mobs_near(grown)
-                .any(|(_, b, _, shulker)| shulker && b.intersects(grown))
-            && !self
-                .l
-                .pending_ids
-                .borrow()
-                .iter()
-                .any(|(id, b)| id == "minecraft:shulker" && b.intersects(grown))
+        no_collision_empty(&mut scene, bounds) && !self.l.has_shulker_collision(bounds)
     }
     fn free_chicken(&self, bounds: Aabb) -> Option<u32> {
         self.l
