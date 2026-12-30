@@ -612,23 +612,12 @@ def existing_entries(target: Path) -> dict[str, str]:
     return current.entries
 
 
-def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
-                  lang: Path, review: Path, english: dict[str, str], write: bool,
-                  launcher: bool = False) -> dict:
-    """One language: its exported text into `lang/<code>.json`, its proofread keys into the record.
-    `proofread` is None when Crowdin exported no approved file for it."""
-    row, writes = plan_language(code, exported, proofread, lang, review, english,
-                                launcher=launcher)
-    if write:
-        write_all(writes)
-    return row
-
-
 def plan_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
                   lang: Path, review: Path, english: dict[str, str],
                   launcher: bool = False) -> tuple[dict, list[tuple[Path, bytes | None]]]:
     """One language worked out without writing: its row, and the writes `write_all` would make.
-    `sync` plans every language before writing any of them."""
+    `sync` plans every language before writing any of them.
+    `proofread` is None when Crowdin exported no approved file for it."""
     target = lang / f"{code}.json"
     existing = existing_entries(target)
     incoming: dict[str, str] = {}

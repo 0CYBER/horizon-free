@@ -9,11 +9,10 @@ mod interface_cache_tests;
 mod listener_output_fixture;
 #[cfg(feature = "mixed-output-fixture")]
 mod mixed_output_fixture;
-#[doc(hidden)]
-pub use dispatch_fixtures::layout as dispatch_fixture_layout;
 pub use game_modules::materialize_game_modules;
 mod hook_targets;
 mod host;
+#[cfg(test)]
 mod layout;
 mod named_hooks;
 mod outline;
@@ -21,7 +20,6 @@ mod parts;
 pub use catalog::DECLARATIONS;
 use catalog::{Catalog, Contract, DrawContext, Hook, HostAccess, PartKind, PhaseContext, Side};
 use heck::ToSnakeCase;
-pub use layout::native_hook_layout;
 use quote::ToTokens;
 use std::{
     collections::{BTreeMap, HashSet},

@@ -240,12 +240,6 @@ impl FieldSender {
         }
     }
 
-    /// Flushes queued definitions in order, waiting for channel room; returns `false` if the writer is gone.
-    pub fn flush_definitions(&self) -> bool {
-        let _guard = self.blocking.lock().unwrap_or_else(|e| e.into_inner());
-        self.drain_pending_blocking()
-    }
-
     /// Flushes queued definitions and sends `field`, waiting for channel room; returns `false` if the writer is gone.
     pub fn send_blocking(&self, field: Field) -> bool {
         let _guard = self.blocking.lock().unwrap_or_else(|e| e.into_inner());

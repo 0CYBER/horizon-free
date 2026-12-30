@@ -669,12 +669,7 @@ pub fn upgrade_into_with_config(
     upgrade_files_into(read_pack(input)?, out, config)
 }
 
-/// Upgrades an embedded resource pack into the folder `out`.
-pub fn upgrade_resourcepack_into(input: &Path, name: &str, out: &Path) -> Result<Report, String> {
-    upgrade_resourcepack_into_with_config(input, name, out, None)
-}
-
-/// Upgrades an embedded resource pack with optional Tectonic config values.
+/// Upgrades an embedded resource pack into the folder `out`, with optional Tectonic config values.
 pub fn upgrade_resourcepack_into_with_config(
     input: &Path,
     name: &str,

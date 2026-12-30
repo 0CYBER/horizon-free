@@ -19,7 +19,7 @@ only; skipped rows say why.
 | `tools/perf_bench.py` | Whole-game Horizon vs vanilla 26.3 benchmark (`docs/benchmark.md`) | Measures the game, not a base-vs-branch `--example` binary; needs a display/GPU-class setup and prepared game data. |
 | `tools/server_bench.py` | Horizon server (+ vanilla/Paper/Fabric) under `horizon-bots`, MSPT/RSS per bot count | Whole-server throughput with bots on the same box; cannot isolate a chunk-load subsystem or run valgrind on a small input. |
 | `tools/bench.py` | Server load bench (Horizon/vanilla/Pumpkin) with bots | Same limitation as `server_bench.py`. |
-| `tools/graphics_bench.py`, `tools/pacing_bench.py`, `tools/far_bench.py`, `tools/entity_occlusion_bench.py`, `tools/model_library_bench.py`, `tools/antidupe_survival_bench.py`, `tools/bench_sprite_mips.py` | Rendering/entity-specific benches | Not chunk-load related; none builds base+branch of an arbitrary `--example` in separate target dirs. |
+| `tools/graphics_bench.py`, `tools/pacing_bench.py`, `tools/far_bench.py`, `tools/entity_occlusion_bench.py`, `tools/model_library_bench.py`, `tools/antidupe_survival_bench.py` | Rendering/entity-specific benches | Not chunk-load related; none builds base+branch of an arbitrary `--example` in separate target dirs. |
 | Headless examples (`palette_bench`, `region_write_bench`, `compression_bench`, `nbt_write_bench`, `tag_lookup_bench`, …) | The benches themselves; `--json --repeats 7` gives samples/median/MAD per `docs/benchmark.md` "Headless engine baselines" | They emit JSON but do not build a base, interleave pairs, enforce hash equality, or apply a shared verdict. That comparison layer is what `chunk_loading_bench.py` adds. |
 
 Searches at survey time: `gh pr list --search "chunk bench"`,

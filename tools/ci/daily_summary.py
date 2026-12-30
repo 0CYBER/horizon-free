@@ -221,12 +221,6 @@ def history(old):
     return set(visible), None, first, partial
 
 
-def previous_failures(old):
-    """The last complete failure names and fingerprint, if retained."""
-    names, digest, _, _ = history(old)
-    return names, digest
-
-
 def line_bytes(lines):
     return sum(len(line.encode("utf-8")) + 1 for line in lines)
 

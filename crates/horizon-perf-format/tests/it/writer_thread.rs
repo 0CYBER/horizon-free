@@ -273,7 +273,7 @@ fn a_live_clone_can_queue_behind_a_stalled_flush_until_disconnect() {
     };
     assert!(tx.send(definition(1)));
     let flusher = writer.sender();
-    let flush = std::thread::spawn(move || flusher.flush_definitions());
+    let flush = std::thread::spawn(move || flusher.send_blocking(health(Side::Server, 0.0)));
     let finish = std::thread::spawn(move || writer.finish());
     let (sent, received) = std::sync::mpsc::channel();
     let live = std::thread::spawn(move || {
