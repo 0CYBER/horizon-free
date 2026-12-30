@@ -24,6 +24,80 @@ use horizon_world::{
     worldgen::terrain::TerrainBlockStates,
 };
 
+/// A join keeps either the finder to retry or the place to wait for.
+/// Only a new player needs their position and facing set after that wait.
+pub(super) enum JoinSpawn {
+    Searching(Option<PlayerSpawnFinder>),
+    New([f64; 3]),
+    Returning([f64; 3]),
+}
+
+impl JoinSpawn {
+    /// Restore the search from the game's pending join storage.
+    pub(super) fn resume(
+        finder: Option<PlayerSpawnFinder>,
+        chosen: Option<[f64; 3]>,
+        returning: bool,
+    ) -> Self {
+        match chosen {
+            None => Self::Searching(finder),
+            Some(feet) if returning => Self::Returning(feet),
+            Some(feet) => Self::New(feet),
+        }
+    }
+
+    /// `PrepareSpawnTask` waits for a candidate's chunk, then keeps the whole
+    /// area loading around the chosen place, including a saved position.
+    pub(super) fn ready(&mut self, game: &mut Game<'_>, spawn: [f64; 3]) -> Option<[f64; 3]> {
+        // The pending search belongs to the Overworld across level swaps.
+        if game.dim != super::Dim::Overworld {
+            return None;
+        }
+        let feet = match self {
+            Self::Searching(finder) => match game.server_player_spawn(spawn, finder) {
+                Ok(feet) => {
+                    *self = Self::New(feet);
+                    feet
+                }
+                Err(chunk) => {
+                    game.spawn_wait.push((super::Dim::Overworld, chunk));
+                    return None;
+                }
+            },
+            Self::New(feet) | Self::Returning(feet) => *feet,
+        };
+        let area = game.spawn_area_to_load(feet);
+        if area.is_empty() {
+            return Some(feet);
+        }
+        game.spawn_wait
+            .extend(area.into_iter().map(|chunk| (super::Dim::Overworld, chunk)));
+        None
+    }
+
+    pub(super) fn defer(
+        self,
+        game: &mut Game<'_>,
+        conn: u32,
+        entities: Vec<horizon_client::lan::entity::EntityState>,
+        spawn: [f64; 3],
+        renamed: Option<String>,
+    ) {
+        let (finder, chosen, returning) = match self {
+            Self::Searching(finder) => (finder, None, false),
+            Self::New(feet) => (None, Some(feet), false),
+            Self::Returning(feet) => (None, Some(feet), true),
+        };
+        game.pending_spawns
+            .push((conn, finder, entities, spawn, renamed, chosen, returning));
+    }
+}
+
+pub(super) fn spawn_area(feet: [f64; 3]) -> impl Iterator<Item = (i32, i32)> + Clone {
+    let (cx, cz) = ((feet[0].floor() as i32) >> 4, (feet[2].floor() as i32) >> 4);
+    (-3..=3).flat_map(move |dz| (-3..=3).map(move |dx| (cx + dx, cz + dz)))
+}
+
 /// The loaded world as the spawn searches query it.
 struct Columns<'a, 'r> {
     world: &'a World,
@@ -505,8 +579,7 @@ impl Game<'_> {
     /// whole area is asked for until its last chunk is in: one that is done
     /// would unload again while the others generate.
     pub(super) fn spawn_area_to_load(&self, feet: [f64; 3]) -> Vec<(i32, i32)> {
-        let (cx, cz) = ((feet[0].floor() as i32) >> 4, (feet[2].floor() as i32) >> 4);
-        let area = (-3..=3).flat_map(|dz| (-3..=3).map(move |dx| (cx + dx, cz + dz)));
+        let area = spawn_area(feet);
         let missing = |key: (i32, i32)| {
             !self.streaming.is_lit(key.0, key.1)
                 && !self.world.chunks.contains_key(&key)
@@ -858,6 +931,7 @@ mod server_spawn_tests {
     #[ignore = "daily"]
     fn a_returning_guest_waits_for_its_spawn_area() {
         with_guests(|game| {
+            game.world_root = game.save.root.clone();
             let root = game.world_root.clone();
             game.lan
                 .as_mut()

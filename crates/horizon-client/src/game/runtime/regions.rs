@@ -2593,10 +2593,7 @@ impl Game<'_> {
         self.pending_spawns
             .iter()
             .filter_map(|p| p.5)
-            .flat_map(|feet| {
-                let (cx, cz) = ((feet[0].floor() as i32) >> 4, (feet[2].floor() as i32) >> 4);
-                (-3..=3).flat_map(move |dz| (-3..=3).map(move |dx| (cx + dx, cz + dz)))
-            })
+            .flat_map(super::initial_spawn::spawn_area)
             .filter(|&c| !shared.server_owns(c))
             .collect()
     }

@@ -3814,84 +3814,28 @@ impl Game<'_> {
         {
             return;
         }
-        if !known {
-            // ServerPlayer.adjustSpawnLocation: a player new to the world
-            // stands where PlayerSpawnFinder puts them, not all on one spot
-            // (it reads the loaded level, which holds the spawn when it is
-            // the overworld). Vanilla waits for each candidate's chunk
-            // (`managedBlock`); the join waits with it, resuming from
-            // `resume_pending_spawns` once the chunk is in.
-            let feet = if self.dim == super::Dim::Overworld {
-                let mut state = None;
-                match self.server_player_spawn(spawn, &mut state) {
-                    Ok(feet) => {
-                        // `PrepareSpawnTask` after the candidate: the 7x7
-                        // around the spawn chunk loads and its entities are
-                        // waited for before the placement.
-                        let area = self.spawn_area_to_load(feet);
-                        if !area.is_empty() {
-                            self.spawn_wait.extend(
-                                area.into_iter().map(|chunk| (super::Dim::Overworld, chunk)),
-                            );
-                            self.pending_spawns.push((
-                                conn,
-                                state,
-                                entities.to_vec(),
-                                spawn,
-                                None,
-                                Some(feet),
-                                false,
-                            ));
-                            return;
-                        }
-                        feet
-                    }
-                    Err(chunk) => {
-                        self.spawn_wait.push((super::Dim::Overworld, chunk));
-                        self.pending_spawns.push((
-                            conn,
-                            state,
-                            entities.to_vec(),
-                            spawn,
-                            None,
-                            None,
-                            false,
-                        ));
-                        return;
-                    }
-                }
+        if self.dim == super::Dim::Overworld {
+            // ServerPlayer.adjustSpawnLocation searches only for new players.
+            // A returning player waits around their saved Overworld position.
+            let placement = if known {
+                host.hub
+                    .guest(conn)
+                    .filter(|g| super::Dim::from_name(g.dimension) == super::Dim::Overworld)
+                    .map(|g| super::initial_spawn::JoinSpawn::Returning(g.position))
             } else {
-                spawn
+                Some(super::initial_spawn::JoinSpawn::Searching(None))
             };
-            if !self.place_new_guest_at(conn, feet) {
-                return;
+            if let Some(mut placement) = placement {
+                let Some(feet) = placement.ready(self, spawn) else {
+                    placement.defer(self, conn, entities.to_vec(), spawn, None);
+                    return;
+                };
+                if !known && !self.place_new_guest_at(conn, feet) {
+                    return;
+                }
             }
-        } else if self.dim == super::Dim::Overworld {
-            // A returning login takes the same post-selection wait in
-            // `PrepareSpawnTask.Ready.spawn`, around its saved place.
-            let saved = self
-                .lan
-                .as_ref()
-                .and_then(|host| host.hub.guest(conn))
-                .filter(|g| super::Dim::from_name(g.dimension) == super::Dim::Overworld)
-                .map(|g| g.position);
-            if let Some(feet) = saved
-                && let area = self.spawn_area_to_load(feet)
-                && !area.is_empty()
-            {
-                self.spawn_wait
-                    .extend(area.into_iter().map(|chunk| (super::Dim::Overworld, chunk)));
-                self.pending_spawns.push((
-                    conn,
-                    None,
-                    entities.to_vec(),
-                    spawn,
-                    None,
-                    Some(feet),
-                    true,
-                ));
-                return;
-            }
+        } else if !known && !self.place_new_guest_at(conn, spawn) {
+            return;
         }
         self.finish_guest_joined(conn, entities);
     }
@@ -3996,7 +3940,7 @@ impl Game<'_> {
             return;
         }
         let pending = std::mem::take(&mut self.pending_spawns);
-        for (conn, mut state, entities, spawn, renamed, chosen, returning) in pending {
+        for (conn, state, entities, spawn, renamed, chosen, returning) in pending {
             let waiting = self
                 .lan
                 .as_ref()
@@ -4005,41 +3949,11 @@ impl Game<'_> {
             if !waiting {
                 continue;
             }
-            if self.dim != super::Dim::Overworld {
-                self.pending_spawns
-                    .push((conn, state, entities, spawn, renamed, chosen, returning));
+            let mut placement = super::initial_spawn::JoinSpawn::resume(state, chosen, returning);
+            let Some(feet) = placement.ready(self, spawn) else {
+                placement.defer(self, conn, entities, spawn, renamed);
                 continue;
-            }
-            // A chosen place (a finished search, or a returning player's
-            // saved one) is held until its 7x7 is lit; only an unchosen
-            // search runs here.
-            let feet = match chosen {
-                Some(feet) => feet,
-                None => match self.server_player_spawn(spawn, &mut state) {
-                    Ok(feet) => feet,
-                    Err(chunk) => {
-                        self.spawn_wait.push((super::Dim::Overworld, chunk));
-                        self.pending_spawns
-                            .push((conn, state, entities, spawn, renamed, None, false));
-                        continue;
-                    }
-                },
             };
-            let area = self.spawn_area_to_load(feet);
-            if !area.is_empty() {
-                self.spawn_wait
-                    .extend(area.into_iter().map(|chunk| (super::Dim::Overworld, chunk)));
-                self.pending_spawns.push((
-                    conn,
-                    state,
-                    entities,
-                    spawn,
-                    renamed,
-                    Some(feet),
-                    returning,
-                ));
-                continue;
-            }
             if returning || self.place_new_guest_at(conn, feet) {
                 self.finish_guest_joined(conn, &entities);
                 // The join announcements the Joined arm held back
