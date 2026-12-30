@@ -785,6 +785,13 @@ pub const SECTION_VISIBILITY: Field = Field {
     doc: "With `[vertex]`, the section's fade-in progress, 0..1, before the near-camera adjustment. 1 where no section is fading. The renderer still applies the usual fade.",
 };
 
+/// Normalized block or fluid light emission, independent of received light.
+pub const VERTEX_BLOCK_EMISSION: Field = Field {
+    name: "block_emission",
+    ty: "f32",
+    doc: "With `[vertex]`, the light level the block or fluid gives off divided by 15, as in `MaterialInput.emission`. This is independent of received block light (`light.x`).",
+};
+
 /// Midpoint in the same coordinates as the vertex UV. The third component marks availability.
 pub const VERTEX_QUAD_UV: Field = Field {
     name: "quad_uv_center",
@@ -793,16 +800,22 @@ pub const VERTEX_QUAD_UV: Field = Field {
 };
 
 pub fn vertex_input(shaded_tint: bool, vertex: bool) -> String {
-    vertex_input_with_uv(shaded_tint, vertex, false)
+    vertex_input_with_uv(shaded_tint, vertex, false, false)
 }
 
-pub(crate) fn vertex_input_with_uv(shaded_tint: bool, vertex: bool, quad_uv: bool) -> String {
+pub(crate) fn vertex_input_with_uv(
+    shaded_tint: bool,
+    vertex: bool,
+    quad_uv: bool,
+    block_emission: bool,
+) -> String {
     let mut out = shaded(&VERTEX_INPUT, shaded_tint);
     if vertex {
         out.truncate(out.len() - 2);
         for f in [VERTEX_TRANSLUCENT, SECTION_VISIBILITY]
             .into_iter()
             .chain(quad_uv.then_some(VERTEX_QUAD_UV))
+            .chain(block_emission.then_some(VERTEX_BLOCK_EMISSION))
         {
             out += &format!("    {}: {},\n", f.name, f.ty);
         }
