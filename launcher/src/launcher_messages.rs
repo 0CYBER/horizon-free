@@ -62,7 +62,8 @@ impl Launcher {
     }
 
     fn before_messages(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut changed = self.disk.observe_writes(backend::version_writes());
+        let mut changed = self.poll_picker();
+        changed |= self.disk.observe_writes(backend::version_writes());
         // A game said which shader API it serves: the packs judged by the launcher's own line
         // while it was asked are judged again.
         let answers = horizon_launcher::game_shader_api::answers();
@@ -325,6 +326,8 @@ impl Launcher {
             // installed builds name their Minecraft version where the list doesn't.
             self.refresh_installed();
             self.follow_min_launcher(cx);
+        } else {
+            self.picker.builds.invalidate();
         }
         self.notes.clear();
         self.stale_list = stale_list();

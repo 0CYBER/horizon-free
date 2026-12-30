@@ -47,8 +47,8 @@ enum OutdatedChip {
 /// The Version menu's state (Home's picker).
 #[derive(Default)]
 pub(super) struct PickerState {
-    /// The menu is open (the old look's; the glass look keeps versions in instance settings).
     pub(super) open: bool,
+    pub(super) builds: crate::version_picker::Builds,
 }
 
 /// Which of Home's menus is open.
@@ -435,8 +435,12 @@ impl Launcher {
     /// version has a newer one, the progress while preparing, updating or starting.
     fn play_group(&mut self, tag: &str, ready: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let accent = ui::color(self.look.accent);
         let state = self.selected_game_state();
+        if self.picker.builds.busy() && matches!(state, SelectedGameState::Idle) {
+            return div()
+                .child(ui::quiet("picker-wait", tr("Getting ready…"), TALL, &t).cursor_default());
+        }
+        let accent = ui::color(self.look.accent);
         let any_game_active = !matches!(state, SelectedGameState::Idle);
         let is_selected_running = matches!(state, SelectedGameState::SelectedRunning { .. });
         let is_selected_starting = matches!(state, SelectedGameState::SelectedStarting);
@@ -1075,23 +1079,21 @@ impl Launcher {
     /// and, unless it is the newest build, the day its build came out), else "Latest version",
     /// "Nov 11 update" or "26.3 · Fabric 0.17". When pinned to an outdated Minecraft version, styles
     /// the button with a clear warning accent and an `Outdated` badge so players never forget.
-    fn version_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn version_chip(&self, cx: &mut Context<Self>) -> Option<Div> {
         let instance = self.selected_instance()?.clone();
         let (label, outdated_chip) = match self.minecraft_chip(&instance) {
             Some((label, outdated)) => (label, outdated),
             None => (self.sheet_version(&instance), None),
         };
         let button = if let Some(outdated_reason) = outdated_chip {
+            let warning = tr("Outdated · Unsupported");
+            let action = tr("Choose a version");
             let tip = match outdated_reason {
-                OutdatedChip::Minecraft(mc_ver) => trf(
-                    "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.",
-                    &[("version", &mc_ver)],
+                OutdatedChip::Minecraft(mc_ver) => format!(
+                    "{} — {warning} — {action}",
+                    trf("Minecraft {version}", &[("version", &mc_ver)]),
                 ),
-                OutdatedChip::Legacy => format!(
-                    "{} — {}",
-                    tr("Outdated · Unsupported"),
-                    tr("Change the version in instance settings"),
-                ),
+                OutdatedChip::Legacy => format!("{warning} — {action}"),
             };
             let id = SharedString::from("home-version");
             let warn = ui::warn();
@@ -1171,13 +1173,22 @@ impl Launcher {
                     &SharedString::from("home-version"),
                     radius::CONTROL,
                 ))
-                .tooltip(ui::tip(tr("Change the version in instance settings")))
+                .tooltip(ui::tip(tr("Choose a version")))
         };
-        Some(
-            button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        let trigger = button.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if instance.java.is_some() {
                 this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
-                cx.notify();
-            })),
+            } else if !this.closed_by_this_press(event) {
+                this.picker.open = !this.picker.open;
+            }
+            cx.notify();
+        }));
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(trigger)
+                .children(self.version_menu(TALL, cx)),
         )
     }
 

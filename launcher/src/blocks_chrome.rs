@@ -346,7 +346,7 @@ impl Launcher {
                     ),
                 )
             }
-            Some(UpdateNotice::Ready(version)) => {
+            Some(UpdateNotice::Ready { version, .. }) => {
                 foot = foot.child(
                     update(tr("A new version is available").to_string())
                         .child(
@@ -476,7 +476,7 @@ impl Launcher {
             instance.map_or_else(|| tr("No version").to_string(), |i| self.sheet_version(i));
         // As tall as Play: "Version" over the tag, and a chevron.
         let n = t.night;
-        let mut wrap = div().relative().child(
+        let wrap = div().relative().child(
             keyboard(div().id("picker"), &t)
                 .relative()
                 .flex()
@@ -508,88 +508,6 @@ impl Launcher {
                     cx.notify();
                 })),
         );
-        if let Some(instance) = instance.filter(|i| self.picker.open && i.java.is_none()) {
-            let mut menu = div()
-                .absolute()
-                .top(px(theme::night::PLAY + 6.))
-                .left_0()
-                .w(px(340.))
-                .p(px(6.))
-                .rounded(px(theme::night::RADIUS_CONTROL))
-                .bg(t.surface)
-                .flex()
-                .flex_col()
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.picker.open = false;
-                    this.menu_closed_at = Some(event.position);
-                    cx.notify();
-                }));
-            let follows = horizon_launcher::nightly::latest_for(
-                &self.installed,
-                self.settings.selected.as_deref(),
-            );
-            for tag in &self.installed {
-                let id = instance.id.clone();
-                let selected = self.selected() == Some(tag);
-                let tag = tag.clone();
-                let latest = follows.as_ref() == Some(&tag);
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("pick-{tag}")))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.))
-                        .h(px(32.))
-                        .px(px(10.))
-                        .rounded(px(theme::RADIUS))
-                        .font_family(theme::MONO)
-                        .text_size(px(theme::CAPTION.px))
-                        .text_color(t.ink)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(t.plate_soft))
-                        .child(div().min_w_0().truncate().child(tag.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(8.))
-                                .when(latest, |d| {
-                                    d.child(caps(tr("auto-update")).flex_none().text_color(t.muted))
-                                })
-                                .when(selected, |d| d.child(div().size(px(6.)).bg(t.accent))),
-                        )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Err(e) = this.use_version_for(&id, &tag) {
-                                this.client_error = Some(e);
-                            }
-                            this.picker.open = false;
-                            cx.notify();
-                        })),
-                );
-            }
-            menu = menu.child(div().my(px(6.)).h(px(1.)).bg(t.rule)).child(
-                div()
-                    .id("manage")
-                    .flex()
-                    .items_center()
-                    .h(px(32.))
-                    .px(px(10.))
-                    .rounded(px(theme::RADIUS))
-                    .text_size(px(theme::LABEL.px))
-                    .text_color(t.muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(t.plate_soft).text_color(t.ink))
-                    .child(tr("Manage versions"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.go(Page::Versions);
-                        this.picker.open = false;
-                        cx.notify();
-                    })),
-            );
-            wrap = wrap.child(gpui::deferred(menu).with_priority(1));
-        }
-        wrap
+        wrap.children(self.version_menu(theme::night::PLAY, cx))
     }
 }

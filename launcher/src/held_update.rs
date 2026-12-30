@@ -84,18 +84,19 @@ pub struct Waiting {
 /// again right before it is there. When that can't be saved, the build must not be installed: they
 /// would move to it unasked.
 pub(crate) fn before_install(tag: &str) -> Result<(), String> {
-    let has_mods = |i: &Instance| {
-        // Hold on uncertainty too. The post-install check can then report Unknown
-        // or release the hold if the inventory is readable again.
-        next_build::inventory(&i.home).map_or(true, |(on, paths)| {
-            !paths.is_empty() && on.lines().any(|line| line.trim_end().ends_with("true"))
-        })
-    };
     instances::hold_followers(tag, has_mods).map_err(|e| {
         trf(
             "The new build wasn't installed: which build your instances stay on couldn't be saved. {error}",
             &[("error", &e)],
         )
+    })
+}
+
+pub(crate) fn has_mods(i: &Instance) -> bool {
+    // Hold on uncertainty too. The post-install check can then report Unknown
+    // or release the hold if the inventory is readable again.
+    next_build::inventory(&i.home).map_or(true, |(on, paths)| {
+        !paths.is_empty() && on.lines().any(|line| line.trim_end().ends_with("true"))
     })
 }
 
@@ -150,7 +151,7 @@ fn settle_with(check: impl Fn(&Path, &str) -> Result<Mods, String>) -> Vec<Waiti
 
 /// A missing build and an uncertain order need the player's backup-and-switch
 /// choice, even if all the mods would pass the normal check.
-fn check_order(on: &str, to: &str) -> Result<(), String> {
+pub(crate) fn check_order(on: &str, to: &str) -> Result<(), String> {
     if !instances::held_order(on, to).is_gt() && !backend::is_installed(on) {
         return Err(tr("This build may be older than the one you were playing.").into());
     }

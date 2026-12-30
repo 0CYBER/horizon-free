@@ -882,7 +882,7 @@ impl Launcher {
                 Some(format!("{:.0}%", f * 100.)),
             )
             .child(div().mt(px(10.)).child(ui::bar(f, soft))),
-            UpdateNotice::Ready(version) => {
+            UpdateNotice::Ready { version, .. } => {
                 card(tr("A new version is available").to_string(), None)
                     .child(
                         ui::text(12.5, FontWeight::NORMAL, ink::NOTE)

@@ -113,6 +113,32 @@ fn an_older_version_is_never_taken_along_with_the_game() {
     });
 }
 
+#[test]
+fn an_unpacked_mod_must_fit_before_its_instance_can_follow_the_new_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = registry(dir.path());
+    let home = dir.path().join("profile");
+    let project = home.join("horizon-mods/checkout");
+    fs::create_dir_all(&project).unwrap();
+    let source = dir.path().join(&index.projects[0].versions[1].file.name);
+    zip::ZipArchive::new(fs::File::open(source).unwrap())
+        .unwrap()
+        .extract(&project)
+        .unwrap();
+    crate::browser::java::set_enabled(&home, "coords_hud", true).unwrap();
+    let check = || check_from(&home, true, true, || Err("offline".into())).unwrap();
+    on_build(dir.path(), OLD, || {
+        let mods = check();
+        assert_eq!(mods.total, 1);
+        assert!(mods.unfit.is_empty());
+    });
+    on_build(dir.path(), NEW, || {
+        let mods = check();
+        assert!(mods.fitting.is_empty());
+        assert_eq!(mods.unfit[0].id, "coords_hud");
+    });
+}
+
 /// An outage leaves open whether a mod that doesn't load has a version that does: that is no
 /// "left out", and the registry's next answer decides.
 #[test]

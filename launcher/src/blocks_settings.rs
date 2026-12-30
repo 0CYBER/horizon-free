@@ -99,7 +99,7 @@ impl Launcher {
                 );
                 format!("{}  ·  {said}", backend::VERSION)
             }
-            Notice(UpdateNotice::Ready(v)) => format!(
+            Notice(UpdateNotice::Ready { version: v, .. }) => format!(
                 "{}  ·  {}",
                 backend::VERSION,
                 if horizon_launcher::update_handoff::installs_on_close() {

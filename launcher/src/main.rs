@@ -108,6 +108,7 @@ mod test_lock;
 mod theme;
 mod themes_page;
 mod titlebar;
+mod version_picker;
 mod version_sizes;
 mod wardrobe_page;
 mod welcome;
@@ -804,6 +805,7 @@ impl Launcher {
     /// Minecraft versions for installed builds, and enriches any loaded release entries
     /// missing Minecraft metadata.
     pub(crate) fn refresh_installed(&mut self) {
+        self.picker.builds.invalidate();
         let installed = backend::installed();
         // The list can change and change back without a Versions frame in between.
         if self.installed != installed {

@@ -69,6 +69,20 @@ impl Preparation {
         })
     }
 
+    /// Like `start`, but the picker still owns the unpublished version.
+    pub(crate) fn pending(tag: String, minecraft: PathBuf, tx: mpsc::Sender<Msg>) -> Self {
+        Self::spawn(tag, tx, move |tag, log, stop| {
+            run(
+                tag,
+                &minecraft,
+                MinecraftFrom::Install,
+                log,
+                Some(&mut |_, line| log(line)),
+                &Stop::Pending(stop.downloads()),
+            )
+        })
+    }
+
     fn spawn(
         tag: String,
         tx: mpsc::Sender<Msg>,
@@ -140,13 +154,14 @@ pub fn cancelled() -> String {
 
 pub(super) enum Stop<'a> {
     Window(&'a AtomicBool),
+    Pending(&'a AtomicBool),
     Terminal(Cell<Option<i32>>, AtomicBool),
 }
 
 impl Stop<'_> {
     pub(super) fn downloads(&self) -> &AtomicBool {
         match self {
-            Self::Window(flag) => flag,
+            Self::Window(flag) | Self::Pending(flag) => flag,
             Self::Terminal(_, flag) => flag,
         }
     }
@@ -157,7 +172,7 @@ impl Stop<'_> {
 
     fn interrupt_code(&self) -> Option<i32> {
         match self {
-            Self::Window(_) => None,
+            Self::Window(_) | Self::Pending(_) => None,
             Self::Terminal(signal, _) => signal.get().map(|number| 128 + number),
         }
     }

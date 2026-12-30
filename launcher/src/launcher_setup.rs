@@ -765,6 +765,10 @@ impl Launcher {
     /// Update: the window closes, the installer puts the new launcher in place and starts it.
     /// When another launcher already put it there, this one only restarts.
     pub(crate) fn apply_launcher_update(&mut self, cx: &mut App) {
+        // A button drawn before preparation started may still deliver its click.
+        if self.picker.builds.busy() {
+            return;
+        }
         self.hand_over_launcher_update(false, cx)
     }
 
@@ -795,20 +799,26 @@ impl Launcher {
         self.self_update = SelfUpdate::Failed(why);
     }
 
+    pub(super) fn min_launcher_activity(&self) -> horizon_launcher::min_launcher::Activity {
+        horizon_launcher::min_launcher::Activity {
+            game: self.game_running() || self.starting_client.is_some(),
+            preparing: self.preparing,
+            installing: self.installing.is_some()
+                || !self.removing.is_empty()
+                || self.picker.builds.busy(),
+        }
+    }
+
     /// A launcher older than links.json's `min_launcher` installs its downloaded update and restarts
     /// as soon as it is ready, once per start, unless a game it started runs or a version installs
     /// (`min_launcher`).
     pub(crate) fn follow_min_launcher(&mut self, cx: &mut App) {
-        use horizon_launcher::min_launcher::{self, Activity, Now};
+        use horizon_launcher::min_launcher::{self, Now};
         let now = Now {
             self_update_allowed: backend::self_update_allowed(),
             package_managed: backend::package_managed_launcher(),
             ready: matches!(self.self_update, SelfUpdate::Ready(_)),
-            activity: Activity {
-                game: self.game_running() || self.starting_client.is_some(),
-                preparing: self.preparing,
-                installing: self.installing.is_some() || !self.removing.is_empty(),
-            },
+            activity: self.min_launcher_activity(),
             tried: self.min_restart_tried,
         };
         if !min_launcher::installs_now(backend::VERSION, self.links.min_launcher.as_deref(), now) {
@@ -820,7 +830,7 @@ impl Launcher {
 
     /// An update must not interrupt a download or jump ahead of queued installs.
     pub(super) fn update_waits(&self) -> bool {
-        self.installing.is_some() || !self.install_queue.is_empty()
+        self.picker.builds.busy() || self.installing.is_some() || !self.install_queue.is_empty()
     }
 
     /// Installs the Horizon version the last check found, keeping the player's choice of
@@ -848,6 +858,7 @@ impl Launcher {
     }
 
     pub(crate) fn fetch_releases(&mut self) {
+        self.picker.builds.invalidate();
         self.releases = Load::Loading;
         self.notes.clear();
         let tx = self.tx.clone();

@@ -80,7 +80,7 @@ impl Launcher {
     }
 
     pub(super) fn start_next_install(&mut self) {
-        if self.installing.is_some() || self.install_queue.is_empty() {
+        if self.picker.builds.busy() || self.installing.is_some() || self.install_queue.is_empty() {
             return;
         }
         let preparing = self
@@ -430,14 +430,8 @@ impl Launcher {
     /// then `instance` (the run that crashed) starts once that ends well. False when the
     /// preparation didn't start (another job owns it, or the version is gone).
     pub(crate) fn prepare_again(&mut self, tag: String, instance: Option<String>) -> bool {
-        // The same guard `prepare_version` starts under, before the manifest is touched:
-        // an install of this version could still replace it, so a blocked recovery must
-        // leave its prepared resources (and manifest) unchanged.
-        if self.preparing
-            || self.installing.as_ref().is_some_and(|(install, _)| {
-                prepare_overlaps_install(&tag, &backend::prepared_in(&tag), install)
-            })
-        {
+        // A blocked recovery must leave the current preparation's manifest intact.
+        if self.preparation_busy(&tag) {
             return false;
         }
         let line = match backend::unprepare(&tag) {
@@ -483,15 +477,18 @@ impl Launcher {
         }
     }
 
+    fn preparation_busy(&self, tag: &str) -> bool {
+        self.picker.builds.busy()
+            || self.preparing
+            || self.installing.as_ref().is_some_and(|(install, _)| {
+                prepare_overlaps_install(tag, &backend::prepared_in(tag), install)
+            })
+    }
+
     /// [`Self::prepare`] for `tag` rather than the selected version. False when it didn't start:
     /// another job owns the preparation or its files, or the version is gone.
     pub(crate) fn prepare_version(&mut self, tag: String, from: backend::MinecraftFrom) -> bool {
-        if self.preparing
-            || self.installing.as_ref().is_some_and(|(install, _)| {
-                prepare_overlaps_install(&tag, &backend::prepared_in(&tag), install)
-            })
-            || !self.version_still_installed(&tag)
-        {
+        if self.preparation_busy(&tag) || !self.version_still_installed(&tag) {
             return false;
         }
         let minecraft = self
@@ -527,7 +524,7 @@ impl Launcher {
     }
 
     pub(crate) fn play(&mut self) {
-        if self.pending_build_import.is_some() {
+        if self.picker.builds.busy() || self.pending_build_import.is_some() {
             return;
         }
         self.reconcile_accounts();

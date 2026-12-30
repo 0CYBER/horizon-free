@@ -40,6 +40,32 @@ impl Target {
         assert!(self.native.set(Some(build)).is_ok());
     }
 
+    /// The picker needs positive evidence; "not known to be refused" isn't a fit.
+    pub(super) fn fits(&self, package: &Package, path: &Path) -> Result<bool, String> {
+        // Nightly aliases can rotate away from an installed build. Its verified
+        // SDK proof still identifies the commit whose calls must be compared.
+        let game = self.game.get_or_init(|| {
+            let build = self.native()?;
+            let records = crate::dist::snapshot().ok()?;
+            Game::new(
+                records.releases().ok()?,
+                self.tag.as_deref()?,
+                Some(build.commit.clone()),
+                crate::backend::data_dir().join("wasm-calls"),
+            )
+        });
+        if game.is_none() {
+            return Err(not_comparable().into());
+        }
+        if inspect_on(Some(self), package, path)?.is_some() {
+            return Ok(false);
+        }
+        if unverified_on(Some(self), package, path)? {
+            return Err(not_comparable().into());
+        }
+        Ok(true)
+    }
+
     fn game(&self) -> Option<&Game> {
         self.game
             .get_or_init(|| {

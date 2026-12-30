@@ -1320,13 +1320,22 @@ pub(crate) struct Pinned {
 impl Pinned {
     /// Saves the file as `to` from the first base that has exactly these bytes.
     pub(crate) fn download(&self, to: &Path, progress: &impl Fn(f32)) -> Result<(), String> {
+        self.download_until(to, progress, &|| Ok(()))
+    }
+
+    fn download_until(
+        &self,
+        to: &Path,
+        progress: &impl Fn(f32),
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         crate::dist::download(
             &self.bases,
             &self.tag,
             (&self.name, &self.sha256, self.size),
             to,
             progress,
-            &|| Ok(()),
+            stop,
         )
     }
 }
@@ -1374,6 +1383,15 @@ pub fn install(release: &Release, progress: impl Fn(f32)) -> Result<(), String> 
 }
 
 fn install_release(release: &Release, progress: impl Fn(f32)) -> Result<(), String> {
+    let (pinned, architecture) = install_pin(release, &crate::dist::snapshot()?)?;
+    install_as(&release.tag, &pinned, architecture, progress)
+}
+
+fn install_pin(
+    release: &Release,
+    snapshot: &crate::dist::Snapshot,
+) -> Result<(Pinned, Option<GameArchitecture>), String> {
+    let releases = snapshot.releases()?;
     let tag = release.tag.as_str();
     let settings = Settings::load();
     let assets = game_assets_for(
@@ -1392,11 +1410,7 @@ fn install_release(release: &Release, progress: impl Fn(f32)) -> Result<(), Stri
         )
         .to_string()
     };
-    let snapshot = crate::dist::snapshot()?;
-    let (listed, releases) = (
-        release.nightly.as_deref().unwrap_or(tag),
-        snapshot.releases()?,
-    );
+    let listed = release.nightly.as_deref().unwrap_or(tag);
     let pinned = match releases.tag(listed) {
         Some(entry) => {
             let name = listed_asset(entry, asset, fallback).ok_or_else(no_build)?;
@@ -1410,12 +1424,7 @@ fn install_release(release: &Release, progress: impl Fn(f32)) -> Result<(), Stri
         )?,
         None => return Err(format!("{tag} is not a Horizon release.")),
     };
-    install_as(
-        tag,
-        &pinned,
-        selected_game_architecture(&settings),
-        progress,
-    )
+    Ok((pinned, selected_game_architecture(&settings)))
 }
 
 /// The archive the listed `entry` installs from on this computer: `asset`, else `fallback` (the
@@ -2206,13 +2215,18 @@ fn sweep_copy_partials(parent: &Path, version: &str, alive: impl Fn(u32) -> bool
 pub(crate) fn reuse_prepared_for(tag: &str) {
     let about = crate::native_mods::about(tag);
     let tag = about.as_ref().map_or(tag, |about| about.base.as_str());
+    reuse_files(tag);
+    spawn_cache_preparation(tag);
+}
+
+// No background reader until the picker has decided to keep the folder.
+fn reuse_files(tag: &str) {
     if reuse_prepared(&versions_dir(), tag).is_some() {
         version_files_changed();
     }
     complete_reports_for(tag);
     complete_assets(tag);
     forget_prepared();
-    spawn_cache_preparation(tag);
 }
 
 /// On a thread of its own: the version's data file, then the game's startup caches, so a
@@ -3031,7 +3045,7 @@ fn preparer(
 ) -> Result<(Command, PathBuf), String> {
     set_prepare_step(PrepareStep::Files);
     // Deleted while the window was open: never the folder's OS error from the steps below.
-    if !is_installed(tag) {
+    if !is_installed(tag) && !matches!(stop, prepare_job::Stop::Pending(_)) {
         return Err(version_gone(tag));
     }
     MOJANG_OFFERED.store(false, std::sync::atomic::Ordering::Relaxed);

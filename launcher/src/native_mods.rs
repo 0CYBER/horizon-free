@@ -4185,6 +4185,7 @@ fn carried_over(name: &std::ffi::OsStr, target: Target) -> bool {
     .collect();
     own.push(backend::CLIENT.to_string());
     own.push(".installed".to_string());
+    own.push(backend::installation::PICKER_PENDING.to_string());
     if target == Target::Server {
         own.push("horizon-engine".to_string());
     }

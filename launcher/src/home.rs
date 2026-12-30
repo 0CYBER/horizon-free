@@ -224,6 +224,13 @@ impl Launcher {
     pub(super) fn home_actions(&self, ready: bool, java: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let state = self.selected_game_state();
+        if self.picker.builds.busy() && matches!(state, SelectedGameState::Idle) {
+            return div().child(
+                action("picker-wait", Action::Main, &t)
+                    .cursor_default()
+                    .child(label(tr("Getting ready…").to_string())),
+            );
+        }
         let any_game_active = !matches!(state, SelectedGameState::Idle);
         let is_selected_starting = matches!(state, SelectedGameState::SelectedStarting);
         let other_starting_without_home = matches!(

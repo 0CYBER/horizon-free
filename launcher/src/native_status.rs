@@ -810,6 +810,74 @@ pub fn fingerprint(home: &Path, version: Option<&str>) -> String {
     fingerprint_of(home, version, &files_fingerprint(home))
 }
 
+/// The picker also considers unpacked mods. Subscribe to the same worker as
+/// the archive cache; never walk project trees on a frame, even the first one.
+pub fn picker_fingerprint(home: &Path, version: Option<&str>) -> (String, u64) {
+    let files = fingerprint(home, version);
+    let projects = if draws() {
+        let mut reads = files_read();
+        let read = reads.iter_mut().find(|r| r.home == home).unwrap();
+        read.asked = true;
+        read.ask_projects = true;
+        read.projects
+    } else {
+        project_fingerprint(home)
+    };
+    (files, projects)
+}
+
+/// A redraw hint, never a proof of fit. Include the project's root (manifest,
+/// uses table, wasm, layouts, Cargo files, icon) and the three package trees,
+/// not a developer's target directory or symlinked trees. The transaction
+/// compares the actual bytes again, regardless of modification times.
+fn project_fingerprint(home: &Path) -> u64 {
+    use horizon_platform::mod_package::{mod_list, Package};
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut stamp = 0u64;
+    let mut todo = Vec::new();
+    for folder in [mod_list::DIR, native_mods::INSTALLED] {
+        let Ok(entries) = fs::read_dir(home.join(folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let path = entry.path();
+                if Package::has_manifest(&path) {
+                    todo.push((path, true));
+                }
+            }
+        }
+    }
+    while let Some((dir, root)) = todo.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let path = entry.path();
+            if meta.is_dir()
+                && root
+                && !matches!(entry.file_name().to_str(), Some("src" | "assets" | "data"))
+            {
+                continue;
+            }
+            let mut file = DefaultHasher::new();
+            path.hash(&mut file);
+            meta.len().hash(&mut file);
+            meta.modified().ok().hash(&mut file);
+            // Enumeration order is unspecified.
+            stamp ^= file.finish();
+            if meta.is_dir() {
+                todo.push((path, false));
+            }
+        }
+    }
+    stamp
+}
+
 /// [`fingerprint`] with `files` as its files' part.
 fn fingerprint_of(home: &Path, version: Option<&str>, files: &str) -> String {
     format!("{}\n{version:?}\n{files}", home.display())
@@ -837,6 +905,9 @@ const FRESH: Duration = Duration::from_millis(250);
 struct FilesRead {
     home: PathBuf,
     files: String,
+    /// A frame of the picker requested the project trees on the next read.
+    ask_projects: bool,
+    projects: u64,
     /// When the read that gave `files` began.
     at: Instant,
     /// Whether a worker reads the folder now.
@@ -875,6 +946,8 @@ pub fn files_fingerprint(home: &Path) -> String {
     let read = FilesRead {
         home: home.to_path_buf(),
         files: files.clone(),
+        ask_projects: false,
+        projects: 0,
         at,
         reading: false,
         asked: false,
@@ -902,15 +975,19 @@ fn read_again(read: &mut FilesRead) {
     }
     (read.reading, read.asked) = (true, false);
     let home = read.home.clone();
+    let projects = std::mem::take(&mut read.ask_projects);
     std::thread::spawn(move || {
         let at = Instant::now();
         let files = files_fingerprint_with(&home, &java::mods_list(&home));
+        let projects = projects.then(|| project_fingerprint(&home));
         let mut reads = files_read();
         let Some(read) = reads.iter_mut().find(|read| read.home == home) else {
             return;
         };
-        if read.files != files {
+        let projects = projects.unwrap_or(read.projects);
+        if read.files != files || read.projects != projects {
             read.files = files;
+            read.projects = projects;
             ANSWERS.fetch_add(1, Ordering::Release);
         }
         (read.at, read.reading) = (at, false);

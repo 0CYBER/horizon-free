@@ -214,7 +214,7 @@ impl Launcher {
         base: Option<String>,
         back_up: BackUp,
     ) {
-        if self.native_step.is_some() {
+        if self.picker.builds.busy() || self.native_step.is_some() {
             return;
         }
         // A build starting now owns the card: an Install still running for an earlier
