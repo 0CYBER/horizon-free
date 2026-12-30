@@ -1664,7 +1664,8 @@ fn finish_restore(
         let live = dir.join(&config.world.name);
         prune_replaced_in(backups, &live, keep, Some(&aside));
     }
-    Ok(Some(kept))
+    // Shown to the owner: without the `\\?\` a canonical path starts with on Windows.
+    Ok(Some(dunce::simplified(&kept).to_path_buf()))
 }
 
 /// A dimension id (`minecraft:the_nether`, or `the_nether` for `minecraft:`) as the id and its folder in the

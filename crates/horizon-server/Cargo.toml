@@ -41,6 +41,7 @@ ab_glyph = "0.2.32"
 png = "0.18"
 # Backups: one zip anyone can open, Windows included.
 zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+dunce = "1.0.5"
 
 [target.'cfg(unix)'.dependencies]
 # SIGINT/SIGTERM/SIGHUP: stop the game cleanly when the terminal or the service manager asks.
