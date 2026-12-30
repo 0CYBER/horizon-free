@@ -585,7 +585,7 @@ pub struct ParticleLight {
 
 /// `[[entity_materials]]`: `EntityInput.entity_material` is `id` on the entities of the types
 /// `entities` names, the block entities of the blocks `block_entities` names and the items
-/// `items` names.
+/// `items` names. Item-only entries also supply `frame.held_item` without an entity stage.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct EntityMaterial {
@@ -1893,7 +1893,12 @@ impl Manifest {
         {
             return Err(err("a [[lights]] entry needs blocks".into()));
         }
-        if !raw.entity_materials.is_empty() && raw.entity.is_none() {
+        if raw.entity.is_none()
+            && raw
+                .entity_materials
+                .iter()
+                .any(|m| !m.entities.is_empty() || !m.block_entities.is_empty())
+        {
             return Err(err(
                 "no stage reads the entity materials: give it an [entity]".into(),
             ));

@@ -1022,6 +1022,23 @@ fn reads_entity_materials_and_refuses_bad_ones() {
 }
 
 #[test]
+fn held_items_do_not_require_an_entity_stage() {
+    let post = "schema = 1\nid = \"t\"\nname = \"t\"\nversion = \"1\"\napi = \"0.2\"\n\
+                [[post]]\nfile = \"post.wgsl\"\n";
+    let held = format!("{post}[[entity_materials]]\nid = 7\nitems = [\"torch\"]\n");
+    let m = Manifest::parse(&held).unwrap();
+    assert!(m.entity.is_none());
+    assert_eq!(m.entity_materials[0].items, ["torch"]);
+    for extra in [
+        "entities = [\"pig\"]",
+        "block_entities = [\"*_sign\"]",
+        "[[entity_materials]]\nid = 8\nentities = [\"pig\"]",
+    ] {
+        assert!(refused(&format!("{held}{extra}\n")).contains("give it an [entity]"));
+    }
+}
+
+#[test]
 fn displacement_needs_the_material_stage_and_stays_in_range() {
     let with = |section: &str| format!("{}\n[displacement]\n{section}", sample_text());
     let d = Manifest::parse(&with(
