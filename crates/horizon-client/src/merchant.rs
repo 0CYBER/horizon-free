@@ -219,9 +219,8 @@ pub struct Session {
     /// The trading player's reputation and Hero of the Village amplifier.
     pub reputation: i32,
     pub hero: Option<i32>,
-    /// Trade set sequences the session may draw from (the next levels'), lent
-    /// by the world's `RandomSequences` and given back when it closes.
-    pub sequences: std::collections::BTreeMap<String, XoroshiroRandom>,
+    /// Handles to the level's trade sets. Only levelling up draws from them.
+    pub sequences: std::collections::BTreeMap<String, crate::random_sequences::Sequence>,
     pub selection_hint: usize,
     pub active: Option<usize>,
     pub future_xp: i32,
@@ -1232,6 +1231,78 @@ mod tests {
         );
         assert!(!trades.tags.contains_key("minecraft:invalid"));
         assert!(!trades.potion_tags.contains_key("minecraft:invalid"));
+    }
+
+    #[test]
+    fn regional_cartographers_continue_after_other_menus_close_and_the_world_reopens() {
+        use crate::random_sequences::RandomSequences;
+        const ID: &str = "minecraft:trade_set/cartographer/level_2";
+        const SEED: i64 = 1234;
+        let items = items();
+        let enchantments = crate::enchant::tests::sample();
+        let choices = ["minecraft:glass_pane", "minecraft:map", "minecraft:paper"];
+        let trades = Trades {
+            professions: std::sync::Arc::new(crate::mobs::villager::ResolvedProfessions::vanilla()),
+            trades: choices
+                .iter()
+                .map(|id| {
+                    (
+                        id.to_string(),
+                        json!({
+                            "wants": {"id": id}, "gives": {"id": "minecraft:emerald"}
+                        }),
+                    )
+                })
+                .collect(),
+            sets: HashMap::from([(
+                "minecraft:cartographer/level_2".into(),
+                json!({"amount": 2, "trades": choices, "random_sequence": ID}),
+            )]),
+            tags: HashMap::new(),
+            potion_tags: HashMap::new(),
+        };
+        let env = TradeEnv {
+            trades: &trades,
+            enchantments: &enchantments,
+            maps: None,
+        };
+        let open = |region: &mut RandomSequences| {
+            let mut session = Session::new(vec![offer(1, None)], true);
+            session.profession = "minecraft:cartographer".into();
+            session.xp = 9;
+            for id in Session::sequences_needed(&trades, &session.profession, 1) {
+                let random = region.lend(&id, SEED);
+                session.sequences.insert(id, random);
+            }
+            session
+        };
+        let mut world = RandomSequences::default();
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        let mut vanilla = sequence_random(SEED, ID);
+        for round in 0..4 {
+            // The level keeps slot zero. A new worker can get slot one on every carve.
+            let mut region = world.split(2).pop().unwrap();
+            let idle = open(&mut region);
+            let mut trader = open(&mut region);
+            assert!(trader.notify_trade(0, Some(&env), &items));
+            assert_eq!(trader.level, 2);
+            actual.push(
+                trader.offers[1..]
+                    .iter()
+                    .map(|o| o.base_cost_a.stack.item.to_string())
+                    .collect::<Vec<_>>(),
+            );
+            let mut pool = choices.to_vec();
+            expected.push([3, 2].map(|n| pool.remove(vanilla.next_int_bound(n).unwrap() as usize)));
+            drop(trader);
+            drop(idle);
+            drop(region);
+            if round == 1 {
+                world = RandomSequences::from_nbt(&world.take_dirty_nbt().unwrap());
+            }
+        }
+        assert_eq!(actual, expected);
     }
 
     #[test]

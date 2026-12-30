@@ -8322,7 +8322,7 @@ mod merchant_packet_tests {
             );
             assert!(!sequences.is_empty(), "prepared cleric trade sets exist");
             for id in sequences {
-                let random = horizon_client::merchant::sequence_random(0, &id);
+                let random = game.rand_sequences.lend(&id, game.level.seed);
                 session.sequences.insert(id, random);
             }
             // The villager owns its XP: a menu click reads it (`merchant_sync_in`).

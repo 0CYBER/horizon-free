@@ -108,7 +108,7 @@ impl Game<'_> {
         }
         self.save.check_storage()?;
         self.check_player_saves()?;
-        self.notify_game_saved(false);
+        self.notify_game_saved(false)?;
         Ok(true)
     }
 
@@ -163,7 +163,11 @@ impl Game<'_> {
         // The writer reports failures as it collects them. A retry can still replace the file.
         let _ = self.world_writes.flush();
         self.save_maps();
-        self.save_random_sequences();
+        // Keep saving the level and players if only this file failed. The
+        // dirty data is retried before we report the save as complete.
+        if let Err(error) = self.save_random_sequences() {
+            log::warn!("could not save random sequences, will retry: {error}");
+        }
         self.save_fight();
         self.save_wandering_trader();
         self.save_portal_arrivals(wait);
@@ -404,7 +408,7 @@ impl Game<'_> {
                 return Err(error);
             }
             self.check_portal_arrivals_saved()?;
-            self.notify_game_saved(true);
+            self.notify_game_saved(true)?;
         } else {
             if let Some(error) = limbo_error {
                 return Err(error);
@@ -423,7 +427,10 @@ impl Game<'_> {
         }
     }
 
-    fn notify_game_saved(&mut self, wait: bool) {
+    fn notify_game_saved(&mut self, wait: bool) -> Result<()> {
+        // A worker can roll and save offers after the initial metadata snapshot.
+        // Both explicit saves and autosaves have the region reports by now.
+        self.save_random_sequences()?;
         self.autosave_failures = 0;
         // Only a successful world save can checkpoint the ledger.
         if let Some(sink) = self.lan.as_ref().and_then(|host| host.hub.provenance()) {
@@ -434,6 +441,7 @@ impl Game<'_> {
         if self.is_dedicated_server() {
             dedicated::events::record_server("saved", serde_json::json!({}));
         }
+        Ok(())
     }
 
     pub(super) fn save_game_if_storage_healthy(&mut self, wait: bool) -> Result<bool> {
@@ -599,6 +607,27 @@ mod tests {
                 .unwrap()
                 .push(format!("world_saved:{}", event.wait));
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_blocked_sequence_file_does_not_skip_the_level_and_players() {
+        use horizon_core::random::RandomSource;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        visibility_unwind_tests::with_save_game(root, |game| {
+            let blocked = root.join("data/minecraft/random_sequences.dat_new");
+            std::fs::create_dir_all(&blocked).unwrap();
+            game.rand_sequences.get("minecraft:test", 42).next_long();
+            assert!(game.save_game().is_err());
+            assert!(root.join("level.dat").is_file());
+            assert!(horizon_client::lan::playerdata::path(root, 12).is_file());
+
+            std::fs::remove_dir(blocked).unwrap();
+            game.save_game().unwrap();
+            let saved = trading::read_random_sequences(root);
+            assert_eq!(saved.to_nbt(), game.rand_sequences.to_nbt());
+        });
     }
 
     #[test]

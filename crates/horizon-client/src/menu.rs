@@ -385,6 +385,11 @@ struct MenuSlotView<'a, 'e> {
 impl SlotView for MenuSlotView<'_, '_> {
     fn with_staged(&mut self, edit: &mut dyn FnMut(&mut dyn SlotView) -> bool) -> bool {
         let mut menu = self.menu.clone();
+        if let Some(session) = &mut menu.merchant {
+            for sequence in session.sequences.values_mut() {
+                sequence.stage();
+            }
+        }
         let mut run = |maps: Option<&dyn Maps>, maker: Option<&dyn crate::merchant::MapMaker>| {
             let trade = self.env.trade.map(|trade| crate::merchant::TradeEnv {
                 maps: maker,
@@ -399,6 +404,8 @@ impl SlotView for MenuSlotView<'_, '_> {
                 menu: &mut menu,
                 env: &env,
                 slot: self.slot,
+            }) && menu.merchant.as_mut().is_none_or(|session| {
+                crate::random_sequences::Sequence::commit_staged(&mut session.sequences)
             })
         };
         let mut with_maps = |maker: Option<&dyn crate::merchant::MapMaker>| match self.env.maps {
@@ -3901,6 +3908,74 @@ pub(crate) mod tests {
         assert!(menu.may_place(&env, 1, &ItemStack::new("minecraft:coal", 1)));
         assert!(!menu.may_place(&env, 1, &ItemStack::new("minecraft:stone", 1)));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refusing_a_merchant_result_leaves_the_next_level_up_its_roll() {
+        use crate::merchant::{Session, TradeContext, TradeEnv, Trades, sequence_random};
+        use crate::random_sequences::RandomSequences;
+        use serde_json::json;
+        with_bare_menu(Kind::Merchant, |env, menu| {
+            let mut level = RandomSequences::default();
+            let id = "minecraft:trade_set/cartographer/level_2";
+            let set = "minecraft:cartographer/level_2";
+            let trade =
+                json!({"wants":{"id":"minecraft:emerald"},"gives":{"id":"minecraft:glass"}});
+            let trades = Trades {
+                professions: Arc::new(crate::mobs::villager::ResolvedProfessions::vanilla()),
+                trades: [("test:glass".into(), trade.clone())].into(),
+                sets: [(
+                    set.into(),
+                    json!({"amount":1, "trades":["test:glass"],"random_sequence":id}),
+                )]
+                .into(),
+                tags: Default::default(),
+                potion_tags: Default::default(),
+            };
+            let ctx = TradeContext {
+                items: env.items,
+                enchantments: env.enchantments,
+                variant: "minecraft:plains",
+                origin: [0.0; 3],
+                maps: None,
+            };
+            let mut vanilla = sequence_random(1234, id);
+            let mut first = trades.offer_from(&ctx, &trade, &mut vanilla).unwrap();
+            first.xp = 10;
+            let mut session = Session::new(vec![first], true);
+            session.profession = "minecraft:cartographer".into();
+            session.sequences.insert(id.into(), level.lend(id, 1234));
+            menu.merchant = Some(Box::new(session));
+            let trade = TradeEnv {
+                trades: &trades,
+                enchantments: env.enchantments,
+                maps: None,
+            };
+            let env = Env {
+                trade: Some(&trade),
+                ..*env
+            };
+            menu.set_slot(&env, 0, stack("emerald", 1));
+            for accept in [false, true] {
+                let committed = MenuSlotView {
+                    menu,
+                    env: &env,
+                    slot: 2,
+                }
+                .with_staged(&mut |slot| {
+                    assert!(slot.safe_take(1, 1).is_some());
+                    accept
+                });
+                assert_eq!(committed, accept);
+                assert_eq!(
+                    menu.merchant.as_ref().unwrap().level,
+                    if accept { 2 } else { 1 }
+                );
+                assert_eq!(level.take_dirty_nbt().is_some(), accept);
+            }
+            trades.offers_from_set(&ctx, set, &mut vanilla);
+            assert_eq!(level.get(id, 1234).state_words(), vanilla.state_words());
+        });
     }
 
     /// MerchantResultSlot's removal tally and quick-craft check reset before onTake.

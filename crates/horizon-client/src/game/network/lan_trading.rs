@@ -957,17 +957,7 @@ impl Game<'_> {
             return;
         };
         let session = &mut gm.merchant.session;
-        let stale: Vec<String> = session
-            .sequences
-            .keys()
-            .filter(|id| !needed.contains(id))
-            .cloned()
-            .collect();
-        for id in stale {
-            if let Some(random) = session.sequences.remove(&id) {
-                self.rand_sequences.give_back(id, random);
-            }
-        }
+        session.sequences.retain(|id, _| needed.contains(id));
         for id in needed {
             if let std::collections::btree_map::Entry::Vacant(slot) = session.sequences.entry(id) {
                 let random = self.rand_sequences.lend(slot.key(), self.level.seed);

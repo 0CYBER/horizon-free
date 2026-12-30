@@ -59,12 +59,11 @@ impl Game<'_> {
                     Ok(n as i32)
                 }
                 (None, Some(salt)) => {
-                    self.rand_sequences.set_defaults(
+                    let n = self.rand_sequences.reset_all(
                         salt,
                         flag("includeWorldSeed"),
                         flag("includeSequenceId"),
                     );
-                    let n = self.rand_sequences.clear();
                     self.feedback(Text::translate(
                         "commands.random.reset.all.success",
                         &[Text::literal(n.to_string())],

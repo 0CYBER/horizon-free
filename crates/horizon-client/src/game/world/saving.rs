@@ -597,6 +597,7 @@ impl Game<'_> {
                         return Ok(false);
                     }
                     self.check_portal_arrivals_saved()?;
+                    self.save_random_sequences()?;
                     if *retry_attachments {
                         self.save_level_attachments()?;
                     }
