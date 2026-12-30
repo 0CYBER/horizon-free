@@ -437,6 +437,9 @@ impl ProtoChunk {
     pub fn biomes(&self) -> &BiomeChunk<BiomeId> {
         &self.biomes
     }
+    pub(super) fn biome_snapshot(&self) -> Arc<BiomeChunk<BiomeId>> {
+        Arc::clone(&self.biomes)
+    }
     pub fn noise_biome_sections(&self) -> impl Iterator<Item = &[BiomeId; 64]> {
         (0..).map_while(|index| self.biomes.section(index))
     }
