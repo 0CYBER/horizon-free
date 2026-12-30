@@ -3131,6 +3131,16 @@ impl ArmorStand {
     pub fn eye_height(&self) -> f64 {
         f64::from(self.dims()[2])
     }
+    /// How far above its feet a passenger sits: the top of its box (a marker has none), but
+    /// scaled in double (`EntityAttachments.scale`) where the box is in float.
+    pub fn seat_height(&self) -> f64 {
+        let dims = self.dims();
+        if self.marker || dims != self.vanilla_dims() {
+            return f64::from(dims[1]);
+        }
+        let height = if self.small { 0.9875_f32 } else { 1.975_f32 };
+        f64::from(height) * f64::from(self.scale)
+    }
     /// EntityType.ARMOR_STAND dimensions (0.5 x 1.975F, half for small), times its scale
     /// (`LivingEntity.getDimensions`: `getDefaultDimensions(pose).scale(getScale())`); a
     /// marker's are empty (`ArmorStand.MARKER_DIMENSIONS`), its box a point.

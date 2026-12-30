@@ -1,0 +1,2 @@
+# The seats of displays on other entities boot a client Game with prepared resources.
+horizon-client game::passengers::lazy_passenger_tests::displays_ride_at_their_vehicles_height lib daily resources

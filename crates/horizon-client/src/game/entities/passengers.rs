@@ -1071,11 +1071,14 @@ impl Game<'_> {
             };
         }
         if let Some(i) = self.interactions.get(&(vehicle as i32)) {
-            if let Some(parent) = i.vehicle {
-                return self.passenger_riding_position_inner(parent, me, own_seat, index, path);
-            }
-            let at = i.position;
-            return Some(glam::DVec3::new(at.x, at.y, at.z));
+            // `Interaction.getDimensions`: the passenger point is the height it was sent above
+            // its feet, below them for the negative one a server lowers a seat with.
+            let at = if let Some(parent) = i.vehicle {
+                self.passenger_riding_position_inner(parent, me, own_seat, index, path)?
+            } else {
+                glam::DVec3::new(i.position.x, i.position.y, i.position.z)
+            };
+            return Some(at + glam::DVec3::Y * f64::from(i.seat_height));
         }
         if let Some(b) = self.boats.iter().find(|b| b.id == vehicle) {
             let count = self.boat_passengers(vehicle).max(1);
@@ -1091,15 +1094,7 @@ impl Game<'_> {
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
         if let Some(a) = self.armor_stands.iter().find(|a| a.id == vehicle) {
-            // ArmorStand.getDefaultDimensions: a marker has no box to sit on.
-            // The passenger point is the float height widened to double.
-            let height = if a.marker {
-                0.0
-            } else if a.small {
-                f64::from(0.9875_f32)
-            } else {
-                f64::from(1.975_f32)
-            };
+            let height = a.seat_height();
             let at = if let Some(parent) = a.vehicle {
                 self.passenger_riding_position_inner(parent, me, own_seat, index, path)?
             } else {
@@ -1113,9 +1108,10 @@ impl Game<'_> {
             let at = self.target_position(target)?;
             return Some(glam::DVec3::new(at[0], bounds.max_position().y, at[2]));
         }
-        // Any other tracked entity sits on its feet; an area effect cloud is
-        // 0.5 tall, and ModelEngine parks a model's pivot half a block below
-        // its feet for exactly that.
+        // Any other tracked entity carries its passengers at its type's height
+        // (`EntityDimensions.scalable`): 0.25 on a dropped item, 0.5 on an area effect
+        // cloud, and ModelEngine parks a model's pivot half a block below its feet for
+        // exactly that.
         let remote = self.remote.as_ref()?;
         // General rows have already followed their packet seat, including
         // a second boat/camel seat and any declared vehicles below them.
@@ -1131,18 +1127,14 @@ impl Game<'_> {
                 self.passenger_riding_position_inner(seat.vehicle, me, own_seat, index, path)?;
             [at.x, at.y, at.z]
         } else {
-            position
+            // A thrown item falls on its own between the server's packets.
+            let live = self.camera_entities().view(vehicle);
+            live.map_or(position, |entity| entity.position)
         };
-        let lift = if kind == "minecraft:area_effect_cloud" {
-            0.5
-        } else {
-            0.0
-        };
-        Some(glam::DVec3::new(
-            position[0],
-            position[1] + lift,
-            position[2],
-        ))
+        let height = super::entity_type_rows::entity_type_rows(&self.options.resources)
+            .dimensions(kind)
+            .map_or(0.0, |[_, height, _]| f64::from(height));
+        Some(glam::DVec3::from_array(position) + glam::DVec3::Y * height)
     }
 
     /// `SkeletonHorse.customServerAiStep` and `SkeletonTrapGoal`: a trap
@@ -1388,6 +1380,71 @@ mod lazy_passenger_tests {
                 game.lazy_vehicle_passengers(&none_ticked),
                 std::collections::HashSet::from([202, 203, 233, 243])
             );
+        });
+    }
+
+    /// `Entity.getPassengerRidingPosition`: a passenger sits at the top of its vehicle's box, an
+    /// interaction's at the height it was sent (its feet before) and an armor stand's at its
+    /// scale, and follows an item that falls on its own between the server's packets.
+    #[test]
+    #[ignore = "daily"]
+    fn displays_ride_at_their_vehicles_height() {
+        use super::super::native_client_session::tests::logged_client;
+        use horizon_client::{entities::ItemEntity, items::ItemStack};
+        use horizon_protocol::entity_data::{Value, serializer};
+        use horizon_protocol::packets::play::{self, Clientbound as C};
+
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            let _server = logged_client(game);
+            let types = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:entity_type");
+            let kinds = ["interaction", "armor_stand", "item", "item_display"]
+                .map(|name| types.unwrap().id(&format!("minecraft:{name}")).unwrap());
+            let vehicles = [(1, kinds[0]), (2, kinds[1]), (3, kinds[2])];
+            let riders = [11, 12, 13].map(|id| (id, kinds[3]));
+            for (id, kind) in vehicles.into_iter().chain(riders) {
+                game.handle_packet(C::AddEntity(play::AddEntity {
+                    id,
+                    uuid: id as u128,
+                    kind,
+                    position: [1.5, 64.0, 2.5],
+                    velocity: [0.0; 3],
+                    pitch: 0,
+                    yaw: 0,
+                    head_yaw: 0,
+                    data: 0,
+                }))
+                .unwrap();
+            }
+            for (vehicle, _) in vehicles {
+                let passengers = vec![vehicle + 10];
+                game.handle_packet(C::SetPassengers(play::SetPassengers {
+                    vehicle,
+                    passengers,
+                }))
+                .unwrap();
+            }
+            game.armor_stands[0].scale = 0.5;
+            let fallen = Vec3::new(1.5, 62.0, 2.5);
+            let stone = ItemStack::new("minecraft:stone", 1);
+            game.dropped
+                .push(ItemEntity::new(3, stone, fallen, Vec3::ZERO, 0.0));
+            // Servers lower a seat with a negative height.
+            for height in [0.0_f32, 1.5, -0.5] {
+                if height != 0.0 {
+                    let values = vec![(9, serializer::FLOAT, Value::Float(height))];
+                    game.handle_packet(C::SetEntityData(play::SetEntityData { id: 1, values }))
+                        .unwrap();
+                }
+                game.position_riders();
+                let y = [11, 12, 13].map(|id| game.text_displays[&id].position().y);
+                let stand = f64::from(1.975_f32 * 0.5);
+                assert_eq!(y, [64.0 + f64::from(height), 64.0 + stand, 62.25]);
+            }
         });
     }
 

@@ -32,6 +32,9 @@ pub(super) struct RemoteInteraction {
     pub position: Vec3,
     pub width: f32,
     pub height: f32,
+    /// Where a passenger sits: the height, once the server has sent a size. Until then
+    /// `Entity.dimensions` stay the type's, 0 by 0, though the box is 1 by 1 from the start.
+    pub seat_height: f32,
     pub response: bool,
     /// `Entity.getVehicle`: ModelEngine's hitboxes ride the pivot that
     /// carries them.
@@ -44,6 +47,7 @@ impl RemoteInteraction {
             position: Vec3::new(position[0], position[1], position[2]),
             width: 1.0,
             height: 1.0,
+            seat_height: 0.0,
             response: false,
             vehicle: None,
         }
@@ -67,6 +71,9 @@ impl RemoteInteraction {
                 (10, Value::Bool(response)) => self.response = *response,
                 _ => {}
             }
+        }
+        if values.iter().any(|(index, ..)| matches!(index, 8 | 9)) {
+            self.seat_height = self.height;
         }
     }
 }
