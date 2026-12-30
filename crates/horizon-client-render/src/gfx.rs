@@ -8936,7 +8936,8 @@ impl Renderer {
                 frame.look.hurt_texel,
                 // PvP & HUD's glint colour: entity.wgsl's `tinted_glint`, 0 for vanilla's.
                 frame.look.glint,
-                0,
+                // Native sky uses the End cube instead of the sky disc on these frames.
+                u32::from(frame.end_sky),
             ],
             emissive_layers: {
                 let mut layers = [[0; 4]; crate::native_emissive::MAX];
@@ -11759,7 +11760,11 @@ impl Renderer {
                 target: (world_view, self.output.frame.format),
                 depth: world_depth,
                 clear,
-                globals: &self.group,
+                globals: if native.replaces_end_sky() {
+                    &self.entity_group
+                } else {
+                    &self.group
+                },
             });
         }
         laps.lap("r_pack_inputs");
@@ -12050,10 +12055,21 @@ impl Renderer {
             if draw_sky {
                 pass.stage(self.own_timing.as_mut(), "sky");
                 let native_sky = !frame.title
-                    && frame.skybox
+                    && (frame.skybox
+                        || (frame.end_sky
+                            && self.external.as_ref().is_some_and(|n| n.replaces_end_sky())))
                     && !pack_draws_sky
                     && !native_sky_pass
-                    && (self.external.as_ref()).is_some_and(|n| n.draw_sky(&mut pass));
+                    && self.external.as_ref().is_some_and(|n| {
+                        if n.replaces_end_sky() {
+                            pass.set_bind_group(0, &self.entity_group, &[]);
+                        }
+                        let drawn = n.draw_sky(&mut pass);
+                        if n.replaces_end_sky() {
+                            pass.set_bind_group(0, &self.group, &[]);
+                        }
+                        drawn
+                    });
                 if native_sky {
                     // The sky binds the frame's own group; a material stage that traces draws
                     // with the scene's.
@@ -12087,7 +12103,9 @@ impl Renderer {
                     pass.set_bind_group(0, &self.entity_group, &[]);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     if frame.end_sky {
-                        self.end_sky.draw(&mut pass);
+                        if !native_sky && !native_sky_pass {
+                            self.end_sky.draw(&mut pass);
+                        }
                         // The End's custom sky layers go over its sky box.
                         if self.custom_sky.is_drawing()
                             && !pack_draws_sky

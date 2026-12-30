@@ -513,7 +513,12 @@ fn a_sky_can_keep_or_replace_minecrafts_clouds_sun_moon_and_stars() {
     let m = manifest("[sky]\nfile = \"s.wgsl\"\n").unwrap();
     let sky = m.sky.unwrap();
     assert_eq!((sky.clouds, sky.sun, sky.moon), (None, None, None));
-    for key in ["clouds", "sun", "moon", "stars"] {
+    assert_eq!(sky.end_sky, None);
+    for value in [true, false] {
+        let text = format!("[sky]\nfile = \"sky.wgsl\"\nend_sky = {value}\n");
+        assert_eq!(manifest(&text).unwrap().sky.unwrap().end_sky, Some(value));
+    }
+    for key in ["clouds", "sun", "moon", "stars", "end_sky"] {
         for stages in [
             format!("[material]\nfile = \"m.wgsl\"\n{key} = false\n"),
             format!("[weather]\nfile = \"w.wgsl\"\n{key} = false\n"),

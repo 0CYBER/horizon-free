@@ -15,6 +15,10 @@ tests in `tests/test_shader_scenes.py` and run without a GPU.
 
 ## Quick start
 
+For the native End sky opt-in regression, see
+[`end_sky.py`](end_sky.py). It generates four packs' source directories
+and checks the eight captured frames, including the vanilla fallback.
+
 ```sh
 # once: generate the shared world beside the scene file
 python3 tools/shader_scenes/scenes.py pregen tools/shader_scenes/scenes.json

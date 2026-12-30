@@ -163,6 +163,10 @@ pub trait ExternalPipeline: Send + std::any::Any {
     fn entity_layers(&self) -> Option<EntityLayers<'_>> {
         None
     }
+    /// Whether this pack opts into replacing the tiled End skybox.
+    fn replaces_end_sky(&self) -> bool {
+        false
+    }
     /// Its sky in the world pass. False when it has none, for the engine's own.
     fn draw_sky(&self, _pass: &mut wgpu::RenderPass<'_>) -> bool {
         false

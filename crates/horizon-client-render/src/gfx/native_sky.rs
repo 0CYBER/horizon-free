@@ -19,7 +19,7 @@ const PREFIX: &str = "horizon_sky_";
 const PACK_ENTRY: &str = "
 @fragment fn horizon_sky_fs_pack(in: horizon_sky_SkyOut) -> @location(0) vec4<f32> {
     let d = horizon_sky_view_ray(in.ndc);
-    let color = vec4(horizon_line_in(horizon_sky_sky_along_ray(d)), 1.0);
+    let color = vec4(horizon_line_in(horizon_sky_input_color(d)), 1.0);
     return vec4(horizon_line_out(sky(SkyInput(d, color)).rgb), 1.0);
 }
 ";
@@ -211,7 +211,7 @@ impl Small {
 }
 
 /// terrain.wgsl's sky with every name it declares (and `globals`) prefixed.
-fn vanilla_sky() -> String {
+pub(super) fn vanilla_sky() -> String {
     let text = [
         super::wgsl_prefix::HDR_LIGHT,
         section(TERRAIN, "struct Globals {", "@group(0) @binding(1)"),
@@ -224,9 +224,14 @@ fn vanilla_sky() -> String {
 
 /// The sky shader for the pack's sky stage `source`, onto a frame that holds linear light when
 /// `linear`.
-fn shader_source(source: &str, linear: bool) -> String {
+fn shader_source(source: &str, linear: bool, end_sky: bool) -> String {
+    let input = if end_sky {
+        include_str!("native_end_sky.wgsl")
+    } else {
+        "fn horizon_sky_input_color(d: vec3f) -> vec3f { return horizon_sky_sky_along_ray(d); }"
+    };
     format!(
-        "{source}\n// Horizon's sky (terrain.wgsl)\n{}{}{PACK_ENTRY}",
+        "{source}\n// Horizon's sky (terrain.wgsl)\n{}{}\n{input}\n{PACK_ENTRY}",
         vanilla_sky(),
         super::native_post::line_helpers(linear)
     )
@@ -282,11 +287,11 @@ fn pipeline(
 /// at group 3, with the kept resources the stage reads (`kept`).
 fn build(
     device: &wgpu::Device,
-    globals: &wgpu::BindGroupLayout,
+    (globals, end_sky): (&wgpu::BindGroupLayout, bool),
     (frame, kept): (&NativeFrame, Option<&StageReads>),
     stage: &CheckedStage,
 ) -> Result<(naga::Module, wgpu::PipelineLayout), String> {
-    let text = shader_source(&stage.source, frame.linear);
+    let text = shader_source(&stage.source, frame.linear, end_sky);
     let module = naga::front::wgsl::parse_str(&text)
         .map_err(|e| format!("{}: {}", stage.file, e.emit_to_string(&text)))?;
     let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] = Default::default();
@@ -308,7 +313,7 @@ impl NativeSky {
     /// with the kept resources the stage reads (`kept`) its group 3.
     pub(in crate::gfx) fn new(
         device: &wgpu::Device,
-        globals: &wgpu::BindGroupLayout,
+        globals: (&wgpu::BindGroupLayout, bool),
         (frame, kept): (&NativeFrame, Option<StageReads>),
         stage: &CheckedStage,
         constants: &[(String, f64)],
@@ -519,16 +524,18 @@ mod tests {
         // A pack may use the renderer's names for its own things.
         let own = "override gain: f32;\nconst PI: f32 = 3.0;\nfn view_ray() -> f32 { return PI; }\n\
             fn sky(input: SkyInput) -> vec4<f32> { return input.color * gain * view_ray(); }\n";
-        let text = shader_source(&stage(own).source, false);
-        let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| {
-            panic!("{}", e.emit_to_string(&text));
-        });
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
-        )
-        .validate(&module)
-        .unwrap();
+        for end_sky in [false, true] {
+            let text = shader_source(&stage(own).source, false, end_sky);
+            let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| {
+                panic!("{}", e.emit_to_string(&text));
+            });
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::default(),
+            )
+            .validate(&module)
+            .unwrap();
+        }
     }
 
     /// The terrain's group 0, the globals a sky reads.
@@ -574,8 +581,15 @@ mod tests {
                 stage.label = label.to_owned();
                 let format = wgpu::TextureFormat::Rgba8Unorm;
                 let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-                let sky =
-                    NativeSky::new(&device, &globals, (&frame, None), &stage, &[], format, None);
+                let sky = NativeSky::new(
+                    &device,
+                    (&globals, false),
+                    (&frame, None),
+                    &stage,
+                    &[],
+                    format,
+                    None,
+                );
                 let internal = pollster::block_on(internal.pop());
                 assert!(
                     sky.is_ok() && internal.is_none(),
@@ -631,11 +645,19 @@ mod tests {
         let gain = [("gain".to_owned(), 1.0)];
         let draw = |stage: &CheckedStage, vanilla: bool| -> Vec<u8> {
             let pack = (&frame, None);
-            let sky =
-                NativeSky::new(&device, &globals_layout, pack, stage, &gain, format, None).unwrap();
+            let sky = NativeSky::new(
+                &device,
+                (&globals_layout, false),
+                pack,
+                stage,
+                &gain,
+                format,
+                None,
+            )
+            .unwrap();
             let pipeline = if vanilla {
                 let (module, layout) =
-                    build(&device, &globals_layout, (&frame, None), stage).unwrap();
+                    build(&device, (&globals_layout, false), (&frame, None), stage).unwrap();
                 let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: None,
                     source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
@@ -831,7 +853,7 @@ mod tests {
         ));
         let mut sky = NativeSky::new(
             &device,
-            &globals_layout,
+            (&globals_layout, false),
             (&frame, None),
             &st,
             &[],

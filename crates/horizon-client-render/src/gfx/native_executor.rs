@@ -165,6 +165,10 @@ impl ExternalPipeline for NativePack {
         NativePack::entity_layers(self)
     }
 
+    fn replaces_end_sky(&self) -> bool {
+        self.end_sky
+    }
+
     fn draw_sky(&self, pass: &mut wgpu::RenderPass<'_>) -> bool {
         NativePack::draw_sky(self, pass)
     }

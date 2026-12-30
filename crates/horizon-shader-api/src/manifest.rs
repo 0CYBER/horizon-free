@@ -788,6 +788,9 @@ pub struct Stage {
     /// when the option's value is in `values`.
     #[serde(default)]
     pub clouds: Option<SkyClouds>,
+    /// Draw the native sky in place of the tiled End skybox. Absent means false.
+    #[serde(default)]
+    pub end_sky: Option<bool>,
     /// The sky stage only: whether Minecraft's sun still draws over the sky (true when absent);
     /// false for a pack whose sky draws its own.
     #[serde(default)]
@@ -1557,6 +1560,7 @@ impl Manifest {
         }
         let sky_only = |s: &Stage| {
             s.clouds.is_some()
+                || s.end_sky.is_some()
                 || s.sun.is_some()
                 || s.moon.is_some()
                 || s.stars.is_some()
@@ -1577,7 +1581,7 @@ impl Manifest {
             .any(sky_only)
         {
             return Err(err(
-                "`clouds`, `sun`, `moon`, `stars`, `sun_path_rotation`, `sun_path_rotation_option`, \
+                "`end_sky`, `clouds`, `sun`, `moon`, `stars`, `sun_path_rotation`, `sun_path_rotation_option`, \
                  `moon_period` and `moon_period_option` are keys of [sky] only"
                     .into(),
             ));

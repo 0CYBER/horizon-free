@@ -97,6 +97,17 @@ fn shaders_translate_to_hlsl_for_directx_12_and_glsl_for_opengl() {
         } else if name == "oit_features.wgsl" {
             let base = super::entity_shader() + include_str!("../oit.wgsl");
             sources.push((path, base + &text));
+        } else if name == "native_end_sky.wgsl" {
+            // This fragment uses the prefixed sky globals and ray functions from terrain.wgsl.
+            let base = super::native_sky::vanilla_sky();
+            sources.push((
+                path,
+                format!(
+                    "{base}\n{text}\n@fragment fn end_color(in: horizon_sky_SkyOut) -> @location(0) vec4f {{
+                        return vec4f(horizon_sky_input_color(horizon_sky_view_ray(in.ndc)), 1.0);
+                    }}"
+                ),
+            ));
         } else if name == "static_entity.wgsl" {
             sources.push((path, static_entity_shader()));
         } else if name == "prepared_model.wgsl" {

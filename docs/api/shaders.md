@@ -55,6 +55,7 @@ shared = ["common.wgsl"]   # optional: WGSL put before every stage's file, in or
 [sky]                      # each stage is optional, but a pack has at least one
 file = "sky.wgsl"
 clouds = true              # optional: false, an option id (on while non-zero), or { option = "clouds", values = [1] }
+end_sky = false            # true to draw this sky in place of the End's tiled box; the sky setting still applies
 sun = true                 # optional: false when the pack draws its own sun
 moon = true                # optional: false when the pack draws its own moon
 stars = true               # optional: false when the pack draws its own stars
