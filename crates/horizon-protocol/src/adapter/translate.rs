@@ -1548,16 +1548,20 @@ pub(crate) mod v1_21_11 {
         Ok(w.data)
     }
 
-    /// The `minecraft:world_clock` registry 1.21.11 has none of: the overworld's clock alone.
+    /// Legacy servers lack this registry. A dimension filled from the client's core pack can
+    /// reference either clock. Keep the Overworld at id 0 for translated day time.
     pub fn world_clocks() -> Vec<u8> {
         let mut w = Writer::new();
         configuration::RegistryData::write(
             &configuration::RegistryData {
                 registry: "minecraft:world_clock".into(),
-                entries: vec![configuration::RegistryEntry {
-                    id: "minecraft:overworld".into(),
-                    data: None,
-                }],
+                entries: ["minecraft:overworld", "minecraft:the_end"]
+                    .into_iter()
+                    .map(|id| configuration::RegistryEntry {
+                        id: id.into(),
+                        data: None,
+                    })
+                    .collect(),
             },
             &mut w,
         );

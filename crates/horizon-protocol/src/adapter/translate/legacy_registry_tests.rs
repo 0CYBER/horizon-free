@@ -187,3 +187,37 @@ fn item_cooldowns_use_the_target_registry_after_the_disc_insertions() {
     assert_eq!(r.varint().unwrap(), 17);
     assert_eq!(r.remaining(), 0);
 }
+
+#[test]
+fn legacy_configuration_supplies_both_dimension_clocks_before_play() {
+    let finish = packet_ids::configuration::clientbound::FINISH_CONFIGURATION;
+    for version in ServerVersion::ALL
+        .into_iter()
+        .filter(|v| v.protocol() <= 774)
+    {
+        let session = Session::new(version);
+        let (id, body) = clientbound(&session, State::Configuration, finish, &[])
+            .unwrap()
+            .unwrap();
+        let mut clocks = Vec::new();
+        for (id, body) in std::iter::once((id, body.unwrap()))
+            .chain(std::iter::from_fn(|| session.next_incoming()))
+        {
+            if id == finish {
+                break;
+            }
+            let registry = configuration::RegistryData::read(&mut Reader::new(&body)).unwrap();
+            if registry.registry == "minecraft:world_clock" {
+                clocks.extend(registry.entries.into_iter().map(|entry| entry.id));
+            }
+        }
+        assert_eq!(
+            clocks.first().map(String::as_str),
+            Some("minecraft:overworld")
+        );
+        assert!(
+            clocks.iter().any(|id| id == "minecraft:the_end"),
+            "{version:?}: {clocks:?}"
+        );
+    }
+}
