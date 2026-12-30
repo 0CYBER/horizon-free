@@ -354,7 +354,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::LowLatency,
                             None,
-                            "Less input lag, but slightly less even frames when the GPU is busy.",
+                            "Reads the mouse later in each frame, for less input lag.",
                         ),
                         v(
                             Opt::InactivityFps,

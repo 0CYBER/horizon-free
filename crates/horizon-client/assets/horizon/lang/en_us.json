@@ -526,7 +526,7 @@
   "Sharpens the upscaled picture. Higher: crisper edges, more shimmer.": "Sharpens the upscaled picture. Higher: crisper edges, more shimmer.",
   "How frames reach the screen while VSync is off.": "How frames reach the screen while VSync is off.",
   "Efficient sleeps until the next frame; Precise spins, like vanilla.": "Efficient sleeps until the next frame; Precise spins, like vanilla.",
-  "Less input lag, but slightly less even frames when the GPU is busy.": "Less input lag, but slightly less even frames when the GPU is busy.",
+  "Reads the mouse later in each frame, for less input lag.": "Reads the mouse later in each frame, for less input lag.",
   "Brightens dark places.": "Brightens dark places.",
   "Lowers the frame rate when minimised, or idle too.": "Lowers the frame rate when minimised, or idle too.",
   "Fades newly loaded chunks in.": "Fades newly loaded chunks in.",

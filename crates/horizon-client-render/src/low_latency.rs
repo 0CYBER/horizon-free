@@ -10,19 +10,17 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// The wait always left in a frame, on top of what the slow frames lately need.
-const MARGIN: f32 = 0.000_4;
+/// The wait left in the slowest of the usual frames.
+const MARGIN: f32 = 0.000_3;
 /// A wait this short is only the cost of asking: the GPU was done already.
 const NO_WAIT: f32 = 0.000_05;
 /// The longest a frame is held back.
 const MAX_DELAY: f32 = 0.05;
-/// How much of a wait longer than wanted is taken over per frame. A change of the delay
-/// shows in the waits a frame or two later, so taking all of it at once would swing.
-const APPROACH: f32 = 0.2;
-/// How fast the average wait follows.
+/// How fast the delay and the average room follow. A frame starts as unevenly as the delay
+/// changes, and one that only came close to being late gives no reason to change it at once.
 const FOLLOW: f32 = 0.1;
 /// What is kept of the reserve for slow frames from one frame to the next.
-const KEEP: f32 = 0.99;
+const KEEP: f32 = 0.995;
 
 /// What is on; `HORIZON_LOW_LATENCY` picks one for A/B runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,12 +118,15 @@ impl Probe {
     }
 }
 
-/// How long to hold back the next frame, from how long the ones before it waited.
+/// How long to hold back the next frame, from the room the ones before it had: how long each
+/// would have waited had it not been held back. Unlike the wait left, that does not depend on
+/// the delay, so the delay does not chase its own changes.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pacer {
     delay: f32,
-    average: f32,
-    /// How far below the average the shortest wait lately was: a frame that takes that much
+    /// The average room; `None` before the first frame.
+    room: Option<f32>,
+    /// How far below the average the least room lately was: a frame that takes that much
     /// longer to build still comes in time.
     reserve: f32,
 }
@@ -136,19 +137,20 @@ impl Pacer {
     /// long to wait before the next frame's input is read.
     pub fn frame(&mut self, waited: Duration) -> Duration {
         let waited = waited.as_secs_f32().min(MAX_DELAY);
-        self.reserve = (self.reserve * KEEP).max(self.average - waited);
-        self.average += FOLLOW * (waited - self.average);
-        let over = waited - (MARGIN + self.reserve);
-        let step = if waited < NO_WAIT {
-            // Late by an unknown amount: the GPU may have far less to do now.
-            over - self.delay / 2.0
-        } else if over > 0.0 {
-            over * APPROACH
+        let room = waited + self.delay;
+        let average = self.room.get_or_insert(room);
+        self.reserve *= KEEP;
+        if waited < NO_WAIT {
+            // Late by an unknown amount: it had less room than the delay. The delay goes down
+            // fast, in case the GPU has less to do now.
+            self.reserve = self.reserve.max(*average - self.delay);
+            self.delay /= 2.0;
         } else {
-            // Too little wait: give all that is missing back at once.
-            over
-        };
-        self.delay = (self.delay + step).clamp(0.0, MAX_DELAY);
+            self.reserve = self.reserve.max(*average - room);
+            *average += FOLLOW * (room - *average);
+            let wanted = (*average - self.reserve - MARGIN).clamp(0.0, MAX_DELAY);
+            self.delay += FOLLOW * (wanted - self.delay);
+        }
         Duration::from_secs_f32(self.delay)
     }
 
@@ -221,6 +223,35 @@ mod tests {
         let (paced, _) = run(true, 200, cpu, gpu);
         let lost = (paced - plain) * 100.0;
         assert!(lost < 0.08, "{lost} s lost over the change");
+    }
+
+    #[test]
+    fn slow_frames_that_still_come_in_time_leave_the_delay_steady() {
+        // 8 ms of room, and now and then a frame that takes 0.6 ms longer to build.
+        let mut pacer = Pacer::default();
+        let mut delay = 0.0_f32;
+        let mut largest_step = 0.0_f32;
+        for i in 0..2000 {
+            let room = if i % 40 == 0 { 0.0074 } else { 0.008 };
+            let next = pacer
+                .frame(Duration::from_secs_f32((room - delay).max(0.0)))
+                .as_secs_f32();
+            if i >= 1000 {
+                largest_step = largest_step.max((next - delay).abs());
+            }
+            delay = next;
+        }
+        assert!(largest_step < 0.000_05, "{largest_step}");
+        assert!(delay > 0.0065, "{delay}");
+    }
+
+    #[test]
+    fn slow_frames_in_pairs_keep_the_rate() {
+        // Two late frames in a row, again and again: slower than the GPU, so the room is gone.
+        let cpu = |i: usize| if i % 20 < 2 { 0.012 } else { 0.002 };
+        let (plain, _) = run(false, 6000, cpu, |_| 0.010);
+        let (paced, _) = run(true, 6000, cpu, |_| 0.010);
+        assert!(paced < plain * 1.01, "{paced} against {plain}");
     }
 
     #[test]
