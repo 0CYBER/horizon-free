@@ -147,15 +147,29 @@ impl Game<'_> {
             return;
         }
         for i in 0..self.mobs.len() {
-            let m = &self.mobs[i];
-            let (id, pose, vanilla, previous) = (m.id, m.pose(), m.vanilla_dims(), m.size_answer);
-            if let Some(answer) = self.ask_entity_size(id, pose, vanilla, previous)
-                && let Some(m) = self.mobs.get_mut(i)
-                && m.id == id
-            {
-                m.size_answer = Some(answer);
-            }
+            self.ask_mob_size(i);
         }
+    }
+
+    fn ask_mob_size(&mut self, i: usize) {
+        let m = &self.mobs[i];
+        let (id, pose, vanilla, previous) = (m.id, m.pose(), m.vanilla_dims(), m.size_answer);
+        if let Some(answer) = self.ask_entity_size(id, pose, vanilla, previous)
+            && let Some(m) = self.mobs.get_mut(i)
+            && m.id == id
+        {
+            m.size_answer = Some(answer);
+        }
+    }
+
+    /// `Entity.refreshDimensions` for the mob at `i`, whose vanilla size has just changed: the
+    /// `entity_size` hook answers for the new size, and a mob left bigger than `old_w` by `old_h`
+    /// is fudged.
+    pub(in crate::game) fn mob_size_changed(&mut self, i: usize, old_w: f64, old_h: f64) {
+        if mod_api::__private::listened(mod_api::HookId::EntitySize) {
+            self.ask_mob_size(i);
+        }
+        self.fudge_grown_mob(i, old_w, old_h);
     }
 
     /// Ask `entity_size` for every server entity in a `JoinList` whose standing vanilla size

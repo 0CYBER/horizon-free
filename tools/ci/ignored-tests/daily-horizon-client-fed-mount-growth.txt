@@ -1,0 +1,3 @@
+horizon-client game::entity_sizes::tests::a_fed_horse_that_a_mod_keeps_small_stays_beside_a_wall lib daily resources
+horizon-client game::entity_sizes::tests::a_fed_horse_removed_as_it_grows_up_still_makes_its_eating_sound lib daily resources
+horizon-client game::entity_sizes::tests::a_fed_horse_that_a_mod_turns_back_into_a_foal_stays_one lib daily resources
