@@ -1,0 +1,11 @@
+ids = [
+    "method:prelude::NetworkClientHost::ping_server",
+    "method:prelude::NetworkClientHost::server_ping",
+    "type:ServerPing",
+    "type:ServerPingFailure",
+    "type:ServerPingRefusal",
+    "type:ServerPlayerCount",
+    "type:ServerStatus",
+]
+why = "A client mod can ask a server in the player's list, or the one they are on, for its description, players, version and ping (#31547), which only the Multiplayer screen could."
+migrate = "Additive host methods; nothing is sent unless a mod asks."

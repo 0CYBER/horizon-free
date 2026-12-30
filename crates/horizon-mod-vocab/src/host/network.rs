@@ -138,4 +138,21 @@ pub trait NetworkClientHost {
     /// the bind fails, or outside a calling mod.
     #[access(ClientSetup)]
     fn open_udp_socket(&self) -> Result<std::sync::Arc<dyn UdpDatagramSocket>, UdpRefusal>;
+    /// Side: client.
+    /// Asks the server at `address` for its status, as the Multiplayer screen does for its rows
+    /// (`ServerStatusPinger`), and returns at once: read the answer later with
+    /// [`Self::server_ping`]. Works on the title screen too.
+    ///
+    /// Only a server in the player's own list, by the address the list has, or the one they are
+    /// on, by `ClientSession::client_server`'s address; not a friend's world. A server is asked
+    /// at most once every `SERVER_PING_SECONDS` and `MAX_SERVER_PINGS` at once, all mods
+    /// together. Refused with `ServerPingRefusal` and nothing sent otherwise. The server sees
+    /// the player's IP address, as it does when the Multiplayer screen opens.
+    #[access(ClientSetup)]
+    fn ping_server(&mut self, address: &str) -> Result<(), ServerPingRefusal>;
+    /// Side: client.
+    /// How the last [`Self::ping_server`] of `address` stands, `None` before the first. An
+    /// answer stays until the server is asked again, whichever mod asked.
+    #[access(ClientSetup)]
+    fn server_ping(&self, address: &str) -> Option<ServerPing>;
 }

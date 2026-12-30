@@ -42,7 +42,7 @@ use std::{
         atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use {
     horizon_core::nbt::{JavaString, Tag},
@@ -3411,13 +3411,30 @@ pub fn ping(
     address: &str,
     timeout: Duration,
 ) -> Result<(serde_json::Value, u128), horizon_protocol::Error> {
+    let (json, pong) = ping_status(address, timeout, true)?;
+    Ok((json, pong?))
+}
+
+/// [`ping`] with the status of a server that never answered the ping itself: vanilla shows what
+/// arrived (`ServerStatusPinger`'s `handleStatusResponse` is its success). `keep_on_disk` is
+/// whether the server's version is kept for the next start of the game.
+pub fn ping_status(
+    address: &str,
+    timeout: Duration,
+    keep_on_disk: bool,
+) -> Result<(serde_json::Value, Result<u128, horizon_protocol::Error>), horizon_protocol::Error> {
     use horizon_protocol::packets::status;
     let (mut c, json) = status_exchange(address, timeout)?;
-    server_version::remember(address, &json, true);
-    let start = std::time::Instant::now();
-    c.send(&status::Serverbound::PingRequest(status::Ping { time: 1 }).encode())?;
-    let _ = c.recv()?;
-    Ok((json, start.elapsed().as_millis()))
+    server_version::remember(address, &json, keep_on_disk);
+    let start = Instant::now();
+    let mut pong = || {
+        c.reader.set_deadline(Some(start + timeout), timeout)?;
+        c.send(&status::Serverbound::PingRequest(status::Ping { time: 1 }).encode())?;
+        let _ = c.recv()?;
+        Ok(start.elapsed().as_millis())
+    };
+    let pong = pong();
+    Ok((json, pong))
 }
 
 /// The status request and its answer, on the connection it came back on.
@@ -3429,7 +3446,9 @@ fn status_exchange(
     let (host, port, query) = parse_address_with_query(address)
         .ok_or_else(|| horizon_protocol::Error::new("Invalid address"))?;
     let (mut c, _, _) = open_server_socket(&host, port, timeout, false)?;
-    c.reader.set_read_timeout(Some(timeout))?;
+    // For the whole answer: a server sending it a byte at a time is not waited for.
+    c.reader
+        .set_deadline(Some(Instant::now() + timeout), timeout)?;
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
             protocol: PROTOCOL_VERSION,
@@ -3508,10 +3527,11 @@ pub fn ping_legacy(address: &str, timeout: Duration) -> Result<LegacyStatus, Str
     let (host, port, query) = parse_address_with_query(address).ok_or("Invalid address")?;
     let (mut c, _, _) =
         open_server_socket(&host, port, timeout, false).map_err(|e| e.to_string())?;
-    c.reader
-        .set_read_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
     let e = |e: horizon_protocol::Error| e.to_string();
+    // For the whole answer, as `status_exchange` gives it.
+    c.reader
+        .set_deadline(Some(Instant::now() + timeout), timeout)
+        .map_err(e)?;
     c.writer
         .write_raw(&legacy_ping_request(&format!("{host}{query}"), port))
         .map_err(e)?;

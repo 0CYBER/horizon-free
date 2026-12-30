@@ -143,3 +143,27 @@ to a side channel of the server; the manifest declares `[native] udp_socket`. `p
 again on every send and blocks the calling thread until the name server answers, so look it up once,
 on a thread of a native mod's own, or send to the address the server gave the mod. Tests build the
 datagram a mod would receive with `UdpDatagram::new`.
+
+## A server's status
+
+`client.ping_server(address)` asks a server for the status the Multiplayer screen shows: description,
+players, version and ping. It returns at once and `client.server_ping(address)` reads the answer
+later, on the title screen as well as in a world:
+
+```rust
+fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+    match host.server_ping("play.example.org") {
+        Some(ServerPing::Answered(status)) => self.show(status.players),
+        Some(ServerPing::Failed(_)) => self.show_offline(),
+        _ => {}
+    }
+    if self.minute_passed() {
+        let _ = host.ping_server("play.example.org");
+    }
+}
+```
+
+Only servers in the player's own list, by the address it has there, and the one they are on can be
+asked, each at most once every five seconds and eight at a time for all mods together; anything else
+gives a `ServerPingRefusal` and sends nothing. No permission is needed. The numbers are what the
+server says about itself.

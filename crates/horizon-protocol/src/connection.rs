@@ -494,8 +494,28 @@ impl ConnReader {
     /// Read exactly `len` bytes as they are, with no framing.
     pub fn read_raw(&mut self, len: usize) -> Result<Vec<u8>> {
         let mut out = vec![0u8; len];
-        self.stream.read_exact(&mut out)?;
+        let mut got = 0;
+        while got < len {
+            self.wait_within_deadline()?;
+            match self.stream.read(&mut out[got..]) {
+                Ok(0) => return Err(Error::end_of_stream()),
+                Ok(n) => got += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(read_failed(e)),
+            }
+        }
         Ok(out)
+    }
+    /// The next read of the socket waits no longer than what is left of [`Self::set_deadline`].
+    fn wait_within_deadline(&self) -> Result<()> {
+        if let Some((at, read)) = self.deadline {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::timed_out());
+            }
+            self.stream.set_read_timeout(Some(left.min(read)))?;
+        }
+        Ok(())
     }
     /// Whether this reader uses the engine's in-memory transport.
     pub fn is_memory(&self) -> bool {
@@ -702,13 +722,7 @@ impl ConnReader {
     /// Read once from the stream into the buffer, with room for at least
     /// `frame` bytes of unconsumed data (a whole frame, once its length is known).
     fn fill(&mut self, frame: usize) -> Result<()> {
-        if let Some((at, read)) = self.deadline {
-            let left = at.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::timed_out());
-            }
-            self.stream.set_read_timeout(Some(left.min(read)))?;
-        }
+        self.wait_within_deadline()?;
         let mut stream = std::mem::replace(&mut self.stream, Stream::Detached);
         let read = self.fill_from(&mut stream, frame);
         self.stream = stream;
@@ -719,17 +733,7 @@ impl ConnReader {
             // before any byte came: nothing is wrong with the connection, the
             // caller reads again.
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(()),
-            // The read timeout passed: Windows reports TimedOut, Unix
-            // WouldBlock.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                ) =>
-            {
-                Err(Error::timed_out())
-            }
-            Err(e) => Err(e.into()),
+            Err(e) => Err(read_failed(e)),
         }
     }
     /// [`Self::fill`] from `source`: the bytes read, decrypted into the buffer.
@@ -779,6 +783,15 @@ impl ConnReader {
             self.stream.set_read_timeout(Some(read))?;
         }
         Ok(())
+    }
+}
+/// A read of the socket that failed. The read timeout passing is [`Error::timed_out`]: Windows
+/// reports it as TimedOut, Unix as WouldBlock.
+fn read_failed(e: std::io::Error) -> Error {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    match e.kind() {
+        TimedOut | WouldBlock => Error::timed_out(),
+        _ => e.into(),
     }
 }
 /// Immutable post-login packet framing for a connection.

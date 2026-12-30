@@ -1,0 +1,3 @@
+# Which servers a client mod may ping reads the session of a prepared client; the legacy ping waits out its timeout.
+horizon-client game::native_server_ping::tests::only_the_players_list_and_the_joined_server_can_be_pinged lib daily resources
+horizon-client game::native_server_ping::tests::an_old_server_answers_the_legacy_ping_within_its_time lib daily resources
