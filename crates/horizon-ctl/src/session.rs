@@ -425,6 +425,8 @@ impl Instance {
             cmd.env("USERPROFILE", &profile)
                 .env("LOCALAPPDATA", data.join("Local"))
                 .env("APPDATA", data.join("Roaming"));
+            // OBS's implicit Vulkan layer creates helper windows even without a surface.
+            cmd.env("DISABLE_VULKAN_OBS_CAPTURE", "1");
         }
         #[cfg(not(windows))]
         for key in ["USERPROFILE", "LOCALAPPDATA", "APPDATA"] {
@@ -1088,6 +1090,18 @@ mod tests {
             assert_eq!(path("APPDATA"), data.join("Roaming"));
             assert!(data.join("LocalLow").is_dir());
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn isolated_children_opt_out_of_obs_vulkan_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = options(dir.path());
+        let run = Instance::open(dir.path(), &opts).unwrap();
+        let cmd = run.command(&opts.game);
+        assert!(cmd.get_envs().any(|(key, value)| {
+            key == "DISABLE_VULKAN_OBS_CAPTURE" && value == Some(std::ffi::OsStr::new("1"))
+        }));
     }
 
     #[test]
