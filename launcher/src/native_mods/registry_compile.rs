@@ -250,6 +250,17 @@ fn compiler_plan(
     }
 }
 
+mod staging;
+
+type Bindings = BTreeMap<PathBuf, registry_rustc::Bindings>;
+
+struct Workspace<'a> {
+    rust: &'a Toolchain,
+    game: &'a Path,
+    out: &'a Path,
+    sdk: &'a prebuilt::Identity,
+}
+
 /// `out` is the mods folder's staging folder, rewritten every build; `target_dir` is cargo's build
 /// folder, kept between builds of the same game build (see `prebuilt::compile`).
 #[allow(clippy::too_many_arguments)]
@@ -264,611 +275,417 @@ pub(super) fn compile(
     options: Options<'_>,
 ) -> Result<(PathBuf, Vec<PathBuf>), Stopped> {
     let sdk = prebuilt::identity(game)?;
-    let lock = sdk.registry_lock.as_ref().ok_or_else(|| tr("The prebuilt SDK does not declare a locked registry graph; install an SDK that supports registry-bearing native mods").to_string())?;
-    let mut patches = sdk.registry_patches.clone().ok_or_else(|| {
-        tr("The prebuilt SDK does not declare game registry patches; install a newer SDK")
-            .to_string()
-    })?;
-    let sdk_root = game.canonicalize().map_err(|e| e.to_string())?;
-    for (_, registry) in patches.iter_mut() {
-        for (_, spec) in registry
-            .as_table_mut()
-            .ok_or_else(|| tr("Invalid SDK patch registry").to_string())?
-            .iter_mut()
-        {
-            let spec = spec
-                .as_table_mut()
-                .ok_or_else(|| tr("Invalid SDK patch").to_string())?;
-            let relative = spec
-                .get("path")
-                .and_then(toml::Value::as_str)
-                .ok_or_else(|| tr("SDK patch has no path").to_string())?;
-            let path = sdk_root.join(relative).canonicalize().map_err(|e| {
-                trf(
-                    "SDK patch {path}: {error}",
-                    &[("path", relative), ("error", &e.to_string())],
-                )
-            })?;
-            if !path.starts_with(&sdk_root) {
-                return Err(tr("SDK patch escapes the verified SDK").into());
-            }
-            spec.insert("path".into(), path.to_string_lossy().into_owned().into());
-        }
-    }
-    let links = sdk.native_links.as_ref().ok_or_else(|| tr("The prebuilt SDK does not declare native library providers; registry-bearing mods cannot be linked safely").to_string())?;
-    let catalog = internals::Catalog::read(game)?;
-    let generated = catalog
-        .prepare(projects.iter().map(|project| &project.bundle.manifest))
-        .map_err(|e| e.to_string())?;
-    // The last build's staging, kept aside until this one's is written: a file whose bytes didn't
-    // change gets its old modified time back, so cargo's fingerprints reuse what it built from it.
-    let previous = out.with_extension("old");
-    if previous.exists() {
-        fs::remove_dir_all(&previous).map_err(|e| e.to_string())?;
-    }
-    if out.exists() {
-        fs::rename(out, &previous).map_err(|e| e.to_string())?;
-    }
-    // The mods' folder is there without any mod too ([`super::culprit`] builds that).
-    fs::create_dir_all(out.join("native-api")).map_err(|e| e.to_string())?;
-    let template = api::template(&game.join(super::api_route::TEMPLATE))?;
-    let mut bindings = BTreeMap::new();
-    let mut members = Vec::new();
-    let mut wrapper_deps = toml::Table::new();
-    let opt_outs = library_default_opt_outs(declared);
-    let deps = game.join("deps");
-    let packages: BTreeMap<_, _> = projects
-        .iter()
-        .map(|project| {
-            (
-                project.bundle.manifest.id.as_str(),
-                project.package.as_str(),
-            )
-        })
-        .collect();
-    for (position, &index) in resolution.order.iter().enumerate() {
-        let project = &projects[index];
-        let bundle = project.bundle;
-        let id = &bundle.manifest.id;
-        let its_own = |error: String| Stopped::from(error).while_on(id);
-        // Validate the whole local manifest closure without copying or executing its code.
-        let inert = out.join("validation").join(id);
-        super::registry_generate::stage(bundle, &inert, false)?;
-        let relative = format!("native-api/{id}");
-        let dest = out.join(&relative);
-        super::copy_bundle(bundle, &dest)?;
-        let mut todo = vec![PathBuf::new()];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(local) = todo.pop() {
-            if !seen.insert(local.clone()) {
-                continue;
-            }
-            let path = dest.join(&local).join("Cargo.toml");
-            let mut manifest: toml::Table = fs::read_to_string(&path)
-                .map_err(|e| e.to_string())?
-                .parse()
-                .map_err(|e| format!("Cargo.toml: {e}"))?;
-            prebuilt::leave_out_unused(&mut manifest);
-            let mut named = super::registry_generate::rewrite_dependencies(
-                bundle,
-                &local,
-                &mut manifest,
-                &mut todo,
-            )?;
-            if let Some(targets) = manifest
-                .get_mut("target")
-                .and_then(toml::Value::as_table_mut)
-            {
-                for (_, target) in targets.iter_mut() {
-                    if let Some(table) = target.as_table_mut() {
-                        named.extend(super::registry_generate::rewrite_dependencies(
-                            bundle, &local, table, &mut todo,
-                        )?);
-                    }
-                }
-            }
-            // A local crate that names the SDK gets its libraries as the mod's crate does (below).
-            if !local.as_os_str().is_empty() && !named.is_empty() {
-                bindings.insert(
-                    dest.join(&local),
-                    registry_rustc::Bindings {
-                        externs: sdk_externs(&deps, id, named)?,
-                        link_args: Vec::new(),
-                    },
-                );
-            }
-            if local.as_os_str().is_empty() {
-                let targets: Vec<_> = declared[index]
-                    .iter()
-                    .map(|dependency| dependencies::Package {
-                        dependency,
-                        package: packages.get(dependency.id.as_str()).copied(),
-                    })
-                    .collect();
-                let enabled = dependencies::rewrite(id, &mut manifest, &targets)
-                    .map_err(|e| its_own(e.to_string()))?;
-                let dependency = wrapper_edge(
-                    &relative,
-                    &project.package,
-                    enabled,
-                    !opt_outs.contains(id.as_str()),
-                );
-                wrapper_deps.insert(format!("mod_{position}"), dependency.into());
-                let lib = manifest
-                    .entry("lib")
-                    .or_insert_with(|| toml::Table::new().into())
-                    .as_table_mut()
-                    .ok_or_else(|| its_own(tr("Invalid lib table").into()))?;
-                lib.insert(
-                    "crate-type".into(),
-                    vec![toml::Value::String("dylib".into())].into(),
-                );
-                let root = dest.join(
-                    lib.get("path")
-                        .and_then(toml::Value::as_str)
-                        .unwrap_or("src/lib.rs"),
-                );
-                let entry = root
-                    .parent()
-                    .ok_or(tr("Invalid library root"))?
-                    .join("__horizon_entry.rs");
-                fs::write(
-                    &entry,
-                    prebuilt::library_entry(
-                        &template,
-                        &[&bundle.manifest],
-                        sdk.commit(),
-                        id,
-                        &bundle.manifest.version.to_string(),
-                        &[],
-                    ),
-                )
-                .map_err(|e| e.to_string())?;
-                let mut source = fs::read_to_string(&root).map_err(|e| its_own(e.to_string()))?;
-                prebuilt::check_entry_root(&source, id).map_err(its_own)?;
-                source.push_str("\n#[allow(unsafe_code)]\n#[path = \"__horizon_entry.rs\"] mod __horizon_entry;\n");
-                fs::write(root, source).map_err(|e| e.to_string())?;
-            }
-            fs::write(path, manifest.to_string()).map_err(|e| e.to_string())?;
-        }
-        let externs = sdk_externs(&deps, id, project.api_dependencies())?;
-        if internals::needed(&bundle.manifest)
-            || project
-                .api_dependencies()
-                .iter()
-                .any(|(_, package)| *package == "internals")
-        {
-            let facade = &generated[id.as_str()];
-            let facade_relative = internals::relative(id);
-            let facade_dir = out.join(&facade_relative);
-            fs::create_dir_all(facade_dir.join("src")).map_err(|e| e.to_string())?;
-            fs::write(facade_dir.join("src/lib.rs"), &facade.source).map_err(|e| e.to_string())?;
-            let facade_package = internals::package(id);
-            let manifest = toml::toml! { [package] name = (facade_package.clone()) version = "0.0.0" edition = "2024" };
-            fs::write(facade_dir.join("Cargo.toml"), manifest.to_string())
-                .map_err(|e| e.to_string())?;
-            let mut facade_externs = BTreeMap::new();
-            for name in facade
-                .crates
-                .iter()
-                .map(String::as_str)
-                .chain(["horizon_client"])
-            {
-                let path = prebuilt::facade_library(&deps, name, &sdk)?;
-                prebuilt::refuse_closure_rlib(id, name, &path)?;
-                facade_externs.insert(name.to_owned(), path);
-            }
-            bindings.insert(
-                facade_dir,
-                registry_rustc::Bindings {
-                    externs: facade_externs,
-                    link_args: Vec::new(),
-                },
-            );
-            members.push(facade_relative.clone());
-            let mut manifest: toml::Table = fs::read_to_string(dest.join("Cargo.toml"))
-                .map_err(|e| e.to_string())?
-                .parse()
-                .map_err(|e| format!("Cargo.toml: {e}"))?;
-            let dependencies = manifest
-                .entry("dependencies")
-                .or_insert_with(|| toml::Table::new().into())
-                .as_table_mut()
-                .ok_or("invalid dependencies")?;
-            let aliases: Vec<_> = project
-                .api_dependencies()
-                .into_iter()
-                .filter(|(_, package)| *package == "internals")
-                .map(|(name, _)| name)
-                .collect();
-            for alias in aliases {
-                dependencies.insert(alias, toml::toml! { path = (format!("../../{facade_relative}")) package = (facade_package.clone()) }.into());
-            }
-            fs::write(dest.join("Cargo.toml"), manifest.to_string()).map_err(|e| e.to_string())?;
-            wrapper_deps.insert(
-                format!("mod_{position}_internals"),
-                toml::toml! { path = facade_relative package = facade_package }.into(),
-            );
-        }
-        bindings.insert(
-            dest,
-            registry_rustc::Bindings {
-                externs,
-                link_args: sibling_link_args(),
-            },
-        );
-        members.push(relative);
-    }
-    // `[[native.mixin]]` rows: the patched crates join the workspace beside the mods, whose
-    // crates their helpers call, and compile against the SDK like a mod.
-    let patch = super::patch::prepare(
+    let registry = Registry::verified(game, &sdk)?;
+    let workspace = Workspace {
         rust,
         game,
-        &out.join("fnr"),
-        projects,
-        &sdk,
-        options.diagnostics.verbose,
-        options.on_step,
-    )
-    .map_err(Stopped::preparing_patch)?;
-    if let Some(patch) = &patch {
-        for name in &patch.names {
-            let dir = patch.dir.join(name);
-            let mut manifest = toml::toml! { [package] name = (name.clone()) version = "0.0.0" edition = "2024" [lib] path = "src/lib.rs" };
-            let mut dependencies = toml::Table::new();
-            for bundle in &patch.bundles {
-                let id = &bundle.manifest.id;
-                let project = projects
-                    .iter()
-                    .find(|project| project.bundle.manifest.id == *id)
-                    .expect("a prepared mod is a project");
-                let krate = project.crate_name();
-                dependencies.insert(
-                    krate,
-                    toml::toml! { path = (out.join("native-api").join(id).display().to_string()) package = (project.package.clone()) }
-                        .into(),
+        out,
+        sdk: &sdk,
+    };
+    let mut staged = workspace.stage(projects, declared, resolution, &options)?;
+    let approved = registry.resolve(&workspace, projects, &mut staged, &options)?;
+    let (bindings, patch) = staged.finish(out)?;
+    let outputs = workspace.build(target_dir, bindings, patch.as_ref(), &options)?;
+    workspace.runtime(target_dir, projects, resolution, &approved, &outputs)
+}
+
+/// The game's pinned Cargo graph, including only patches within the verified SDK.
+struct Registry<'a> {
+    lock: &'a str,
+    patches: toml::Table,
+    sdk_root: PathBuf,
+    links: &'a [super::registry_inventory::NativeLink],
+}
+
+impl<'a> Registry<'a> {
+    fn verified(game: &Path, sdk: &'a prebuilt::Identity) -> Result<Self, Stopped> {
+        let lock = sdk.registry_lock.as_ref().ok_or_else(|| tr("The prebuilt SDK does not declare a locked registry graph; install an SDK that supports registry-bearing native mods").to_string())?;
+        let mut patches = sdk.registry_patches.clone().ok_or_else(|| {
+            tr("The prebuilt SDK does not declare game registry patches; install a newer SDK")
+                .to_string()
+        })?;
+        let sdk_root = game.canonicalize().map_err(|e| e.to_string())?;
+        for (_, registry) in patches.iter_mut() {
+            for (_, spec) in registry
+                .as_table_mut()
+                .ok_or_else(|| tr("Invalid SDK patch registry").to_string())?
+                .iter_mut()
+            {
+                let spec = spec
+                    .as_table_mut()
+                    .ok_or_else(|| tr("Invalid SDK patch").to_string())?;
+                let relative = spec
+                    .get("path")
+                    .and_then(toml::Value::as_str)
+                    .ok_or_else(|| tr("SDK patch has no path").to_string())?;
+                let path = sdk_root.join(relative).canonicalize().map_err(|e| {
+                    trf(
+                        "SDK patch {path}: {error}",
+                        &[("path", relative), ("error", &e.to_string())],
+                    )
+                })?;
+                if !path.starts_with(&sdk_root) {
+                    return Err(tr("SDK patch escapes the verified SDK").into());
+                }
+                spec.insert("path".into(), path.to_string_lossy().into_owned().into());
+            }
+        }
+        let links = sdk.native_links.as_ref().ok_or_else(|| tr("The prebuilt SDK does not declare native library providers; registry-bearing mods cannot be linked safely").to_string())?;
+        Ok(Self {
+            lock,
+            patches,
+            sdk_root,
+            links,
+        })
+    }
+
+    fn resolve(
+        self,
+        workspace: &Workspace<'_>,
+        projects: &[api::Project<'_>],
+        staged: &mut staging::Staged<'_>,
+        options: &Options<'_>,
+    ) -> Result<Approved, Stopped> {
+        let Self {
+            lock,
+            patches,
+            sdk_root,
+            links,
+        } = self;
+        let Workspace { rust, out, sdk, .. } = *workspace;
+        let declared_paths = projects
+            .iter()
+            .map(|project| {
+                (
+                    project.bundle.manifest.id.as_str(),
+                    project
+                        .bundle
+                        .manifest
+                        .dependencies
+                        .keys()
+                        .map(String::as_str)
+                        .collect(),
+                )
+            })
+            .collect();
+        let wanted = super::crates::wanted(out, &declared_paths)?;
+        let mut plan = registry_plan::Plan::read(lock, projects, &wanted)?;
+        options.moved.replace(plan.moved.clone());
+        for note in &plan.notes {
+            super::append_log(note)?;
+        }
+        plan.authorize_game_patches(&patches);
+        registry_plan::apply_patches(out, &patches)?;
+        fs::write(
+            out.join("Cargo.lock"),
+            plan.mods.seed("version=4\npackage=[]\n")?,
+        )
+        .map_err(|e| e.to_string())?;
+        plan.fetch_with_patches(rust, out, &patches, options.diagnostics.verbose)?;
+        let metadata = super::registry_inventory::read(rust, out)
+            .map_err(|error| plan.explain_resolution(error))?;
+        let mut lock = super::read_lock(out)?;
+        let resolved = super::registry_lock::RegistryLock::parse(&lock)?;
+        plan.check(&resolved)?;
+        for note in plan.private_changes(&resolved)? {
+            super::append_log(&note)?;
+        }
+        let mut game_names = plan.game.game_package_names();
+        for registry in patches.values() {
+            for name in registry.as_table().expect("validated SDK patches").keys() {
+                game_names.remove(name);
+            }
+        }
+        super::crates::check_game_graph_names(out, &lock, &game_names)?;
+        let (mut inventory, providers) = metadata.inventory(
+            &super::registry_lock::RegistryLock::default(),
+            links,
+            &plan.game,
+        )?;
+        let local_macros = metadata.local_macros(&out.join("native-api"))?;
+        inventory.proc_macros.extend(local_macros);
+        inventory.proc_macros.sort_unstable();
+        let asks = inventory.added_crates > 0
+            || !inventory.build_scripts.is_empty()
+            || !inventory.proc_macros.is_empty();
+        let shared = stage_shared_libraries(
+            out,
+            &sdk_root,
+            &metadata,
+            projects,
+            &staged.template,
+            sdk.commit(),
+            rust,
+        )?;
+        if let Some((provider, _)) = &shared {
+            // Resolve the new local edges offline. Their addition may not move any pinned
+            // identity or attach new registry edges to the validated dependency graph.
+            super::registry_inventory::read(rust, out)?;
+            lock = super::read_lock(out)?;
+            let linked = super::registry_lock::RegistryLock::parse(&lock)?;
+            if !resolved.unchanged_with_added_local(linked, SHARED) {
+                return Err(
+                    tr("Sharing registry dependencies changed the pinned package graph").into(),
                 );
             }
-            manifest.insert("dependencies".into(), dependencies.into());
-            let features: toml::Table = sdk
-                .game_features()
-                .iter()
-                .map(|feature| (feature.clone(), toml::Value::Array(Vec::new())))
-                .collect();
-            manifest.insert("features".into(), features.into());
-            fs::write(dir.join("Cargo.toml"), manifest.to_string()).map_err(|e| e.to_string())?;
-            let externs: BTreeMap<_, _> =
-                super::patch::sdk_externs(game, &sdk)?.into_iter().collect();
-            for (krate, path) in &externs {
-                prebuilt::refuse_closure_rlib("horizon_patch", krate, path)?;
-            }
-            bindings.insert(
-                dir,
+            staged.bindings.insert(
+                provider.clone(),
                 registry_rustc::Bindings {
-                    externs,
-                    link_args: Vec::new(),
+                    externs: BTreeMap::from([(
+                        "mod_api".into(),
+                        prebuilt::library(&staged.deps, "mod_api")?,
+                    )]),
+                    link_args: sibling_link_args(),
                 },
             );
-            let relative = format!(
-                "fnr/{}/{name}",
-                patch
-                    .dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-            );
-            members.push(relative.clone());
-            wrapper_deps.insert(
-                name.clone(),
-                toml::toml! { path = (relative) features = (sdk.game_features().iter().cloned().map(toml::Value::String).collect::<Vec<_>>()) }.into(),
-            );
         }
-        // The tool's workspace files would make the crates a second workspace inside this one.
-        for file in ["Cargo.toml", "Cargo.lock"] {
-            let _ = fs::remove_file(patch.dir.join(file));
+        if asks {
+            // Review the final lock consumed by the offline, locked build, including
+            // the shared library package when present.
+            (options.consent)(&inventory, &lock, sdk.commit())?;
+            if super::read_lock(out)? != lock {
+                return Err(
+                    tr("Sharing registry dependencies changed the pinned package graph").into(),
+                );
+            }
         }
-    }
-    fs::create_dir_all(out.join("src")).map_err(|e| e.to_string())?;
-    let installs = patch
-        .as_ref()
-        .map(|patch| patch.installs.as_slice())
-        .unwrap_or(&[]);
-    let mut entry =
-        prebuilt::library_entry(&template, &[], sdk.commit(), "horizon_patch", "0", installs);
-    entry.push_str(prebuilt::PATCH_HOST_LINK);
-    fs::write(out.join("src/lib.rs"), entry).map_err(|e| e.to_string())?;
-    let mut manifest = toml::toml! { [package] name = "horizon_patch" version = "0.0.0" edition = "2024" [lib] crate-type = ["dylib"] [workspace] resolver = "2" };
-    manifest
-        .get_mut("workspace")
-        .and_then(toml::Value::as_table_mut)
-        .expect("generated workspace")
-        .insert(
-            "members".into(),
-            members
-                .into_iter()
-                .map(toml::Value::String)
-                .collect::<Vec<_>>()
-                .into(),
-        );
-    manifest.insert("dependencies".into(), wrapper_deps.into());
-    fs::write(out.join("Cargo.toml"), manifest.to_string()).map_err(|e| e.to_string())?;
-    let declared_paths = projects
-        .iter()
-        .map(|project| {
-            (
-                project.bundle.manifest.id.as_str(),
-                project
-                    .bundle
-                    .manifest
-                    .dependencies
-                    .keys()
-                    .map(String::as_str)
-                    .collect(),
-            )
+        let shared = shared.map(|(_, ids)| ids);
+        Ok(Approved {
+            metadata,
+            providers,
+            shared,
         })
-        .collect();
-    let wanted = super::crates::wanted(out, &declared_paths)?;
-    let mut plan = registry_plan::Plan::read(lock, projects, &wanted)?;
-    options.moved.replace(plan.moved.clone());
-    for note in &plan.notes {
-        super::append_log(note)?;
     }
-    plan.authorize_game_patches(&patches);
-    registry_plan::apply_patches(out, &patches)?;
-    fs::write(
-        out.join("Cargo.lock"),
-        plan.mods.seed("version=4\npackage=[]\n")?,
-    )
-    .map_err(|e| e.to_string())?;
-    plan.fetch_with_patches(rust, out, &patches, options.diagnostics.verbose)?;
-    let metadata = super::registry_inventory::read(rust, out)
-        .map_err(|error| plan.explain_resolution(error))?;
-    let mut lock = super::read_lock(out)?;
-    let resolved = super::registry_lock::RegistryLock::parse(&lock)?;
-    plan.check(&resolved)?;
-    for note in plan.private_changes(&resolved)? {
-        super::append_log(&note)?;
-    }
-    let mut game_names = plan.game.game_package_names();
-    for registry in patches.values() {
-        for name in registry.as_table().expect("validated SDK patches").keys() {
-            game_names.remove(name);
+}
+
+/// Only these providers can supply the native libraries reported by Cargo.
+struct Approved {
+    metadata: super::registry_inventory::Metadata,
+    providers: Vec<super::registry_inventory::Provider>,
+    shared: Option<BTreeSet<String>>,
+}
+
+impl Workspace<'_> {
+    fn build(
+        &self,
+        target_dir: &Path,
+        bindings: Bindings,
+        patch: Option<&super::patch::Prepared<'_>>,
+        options: &Options<'_>,
+    ) -> Result<super::registry_runtime::Outputs, Stopped> {
+        let Self {
+            rust, game, out, ..
+        } = *self;
+        let mut command = super::cargo(rust, out, "build");
+        command
+            .args(WORKSPACE_SELECTION)
+            .args([
+                "--lib",
+                "--offline",
+                "--locked",
+                "--release",
+                "--target",
+                rust.host.target,
+            ])
+            .arg("--target-dir")
+            .arg(target_dir)
+            .arg("--message-format=json-render-diagnostics");
+        configure_cargo_timings(&mut command, options.diagnostics.timings);
+        if options.diagnostics.timings {
+            clear_stale_timing_report(target_dir);
         }
-    }
-    super::crates::check_game_graph_names(out, &lock, &game_names)?;
-    let (mut inventory, providers) = metadata.inventory(
-        &super::registry_lock::RegistryLock::default(),
-        links,
-        &plan.game,
-    )?;
-    let local_macros = metadata.local_macros(&out.join("native-api"))?;
-    inventory.proc_macros.extend(local_macros);
-    inventory.proc_macros.sort_unstable();
-    let asks = inventory.added_crates > 0
-        || !inventory.build_scripts.is_empty()
-        || !inventory.proc_macros.is_empty();
-    let shared = stage_shared_libraries(
-        out,
-        &sdk_root,
-        &metadata,
-        projects,
-        &template,
-        sdk.commit(),
-        rust,
-    )?;
-    if let Some((provider, _)) = &shared {
-        // Resolve the new local edges offline. Their addition may not move any pinned
-        // identity or attach new registry edges to the validated dependency graph.
-        super::registry_inventory::read(rust, out)?;
-        lock = super::read_lock(out)?;
-        let linked = super::registry_lock::RegistryLock::parse(&lock)?;
-        if !resolved.unchanged_with_added_local(linked, SHARED) {
-            return Err(
-                tr("Sharing registry dependencies changed the pinned package graph").into(),
-            );
-        }
-        bindings.insert(
-            provider.clone(),
-            registry_rustc::Bindings {
-                externs: BTreeMap::from([("mod_api".into(), prebuilt::library(&deps, "mod_api")?)]),
-                link_args: sibling_link_args(),
+        // Cargo draws its bar only on a terminal unless told to; into a pipe it needs a width too.
+        command
+            .env("CARGO_TERM_PROGRESS_WHEN", "always")
+            .env("CARGO_TERM_PROGRESS_WIDTH", "80");
+        let wrapper = compiler_plan(rust, game, bindings);
+        wrapper.configure(&mut command, &out.join("rustc-plan.json"), options.adapter)?;
+        let messages = out.join("cargo-messages.jsonl");
+        let mut messages_file = fs::File::create(&messages).map_err(|e| e.to_string())?;
+        let verbose = options.diagnostics.verbose;
+        let mut streamed: Option<Result<super::registry_runtime::Outputs, String>> = None;
+        let result = super::run_checked_streaming(
+            command,
+            tr("Compiling registry mod libraries"),
+            verbose,
+            |line| {
+                for event in super::parse_cargo(line) {
+                    if let super::Cargo::Progress(done, total) = event {
+                        (options.on_units)(done, total);
+                    }
+                }
+            },
+            |stdout| {
+                streamed = Some(super::registry_runtime::Outputs::stream(
+                    stdout,
+                    &mut messages_file,
+                    |rendered| {
+                        if verbose {
+                            super::write_verbose_block(rendered);
+                        }
+                    },
+                ));
             },
         );
-    }
-    if asks {
-        // Review the final lock consumed by the offline, locked build, including
-        // the shared library package when present.
-        (options.consent)(&inventory, &lock, sdk.commit())?;
-        if super::read_lock(out)? != lock {
-            return Err(
-                tr("Sharing registry dependencies changed the pinned package graph").into(),
-            );
+        if options.diagnostics.timings {
+            (options.on_timings)(timing_report_path(target_dir));
         }
-    }
-    let mut externs = prebuilt::wrapper_externs(&deps)?;
-    externs.insert("mod_vocab".into(), prebuilt::library(&deps, "mod_vocab")?);
-    for (name, path) in &externs {
-        prebuilt::refuse_closure_rlib("horizon_patch", name, path)?;
-    }
-    let mut link_args = Vec::new();
-    if cfg!(target_os = "linux") {
-        link_args.push("-Wl,--disable-new-dtags".into());
-        link_args.push("-Wl,-rpath,$ORIGIN".into());
-    }
-    if cfg!(target_os = "android") {
-        link_args.push("-Wl,-rpath,$ORIGIN".into());
-    }
-    if cfg!(target_os = "macos") {
-        link_args.push("-Wl,-rpath,@executable_path".into());
-    }
-    bindings.insert(
-        out.to_path_buf(),
-        registry_rustc::Bindings { externs, link_args },
-    );
-    if previous.exists() {
-        keep_unchanged_times(out, &previous).map_err(|e| e.to_string())?;
-        fs::remove_dir_all(&previous).map_err(|e| e.to_string())?;
-    }
-    let mut command = super::cargo(rust, out, "build");
-    command
-        .args(WORKSPACE_SELECTION)
-        .args([
-            "--lib",
-            "--offline",
-            "--locked",
-            "--release",
-            "--target",
-            rust.host.target,
-        ])
-        .arg("--target-dir")
-        .arg(target_dir)
-        .arg("--message-format=json-render-diagnostics");
-    configure_cargo_timings(&mut command, options.diagnostics.timings);
-    if options.diagnostics.timings {
-        clear_stale_timing_report(target_dir);
-    }
-    // Cargo draws its bar only on a terminal unless told to; into a pipe it needs a width too.
-    command
-        .env("CARGO_TERM_PROGRESS_WHEN", "always")
-        .env("CARGO_TERM_PROGRESS_WIDTH", "80");
-    let wrapper = compiler_plan(rust, game, bindings);
-    wrapper.configure(&mut command, &out.join("rustc-plan.json"), options.adapter)?;
-    let messages = out.join("cargo-messages.jsonl");
-    let mut messages_file = fs::File::create(&messages).map_err(|e| e.to_string())?;
-    let verbose = options.diagnostics.verbose;
-    let mut streamed: Option<Result<super::registry_runtime::Outputs, String>> = None;
-    let result = super::run_checked_streaming(
-        command,
-        tr("Compiling registry mod libraries"),
-        verbose,
-        |line| {
-            for event in super::parse_cargo(line) {
-                if let super::Cargo::Progress(done, total) = event {
-                    (options.on_units)(done, total);
-                }
+        if matches!(&result, Err(failure) if failure.error == super::CANCELLED) {
+            return Err(super::CANCELLED.to_string().into());
+        }
+        let outputs = match (streamed.transpose(), &result) {
+            (Ok(Some(outputs)), _) => outputs,
+            (Ok(None), Err(failure)) => return Err(failure.error.clone().into()),
+            (Ok(None), Ok(())) => return Err("Cargo build messages were not read".into()),
+            (Err(error), _) => return Err(streamed_failure(error, &result).into()),
+        };
+        if let Some(patch) = patch {
+            patch.log()?;
+        }
+        super::append_log(&fs::read_to_string(&messages).map_err(|e| e.to_string())?)?;
+        if let Err(failure) = result {
+            let mut error = format!("{}\n{}", failure.error, outputs.errors.join("\n"));
+            if error.contains("E0277") || error.contains("E0308") {
+                error.push_str(&format!("\n\n{}", crate::i18n::tr("SDK values keep the SDK's Rust crate identities. A registry-built copy of a trait or type is not interchangeable, even at the same version. Type mismatches are refused; SDK libraries are never substituted.")));
             }
-        },
-        |stdout| {
-            streamed = Some(super::registry_runtime::Outputs::stream(
-                stdout,
-                &mut messages_file,
-                |rendered| {
-                    if verbose {
-                        super::write_verbose_block(rendered);
-                    }
-                },
-            ));
-        },
-    );
-    if options.diagnostics.timings {
-        (options.on_timings)(timing_report_path(target_dir));
-    }
-    if matches!(&result, Err(failure) if failure.error == super::CANCELLED) {
-        return Err(super::CANCELLED.to_string().into());
-    }
-    let outputs = match (streamed.transpose(), &result) {
-        (Ok(Some(outputs)), _) => outputs,
-        (Ok(None), Err(failure)) => return Err(failure.error.clone().into()),
-        (Ok(None), Ok(())) => return Err("Cargo build messages were not read".into()),
-        (Err(error), _) => return Err(streamed_failure(error, &result).into()),
-    };
-    if let Some(patch) = &patch {
-        patch.log()?;
-    }
-    super::append_log(&fs::read_to_string(&messages).map_err(|e| e.to_string())?)?;
-    if let Err(failure) = result {
-        let mut error = format!("{}\n{}", failure.error, outputs.errors.join("\n"));
-        if error.contains("E0277") || error.contains("E0308") {
-            error.push_str(&format!("\n\n{}", crate::i18n::tr("SDK values keep the SDK's Rust crate identities. A registry-built copy of a trait or type is not interchangeable, even at the same version. Type mismatches are refused; SDK libraries are never substituted.")));
+            return Err(error.into());
         }
-        return Err(error.into());
+        Ok(outputs)
     }
-    let binary = game.join("bin").join(if cfg!(windows) {
-        "horizon-client.exe"
-    } else {
-        "horizon-client"
-    });
-    let release = target_dir.join(rust.host.target).join("release");
-    let mut runtime = prebuilt::runtime_libraries(rust, &sdk, game)?;
-    // The prebuilt game's own libraries and executable, before this build's are added.
-    let game_libraries = [runtime.as_slice(), std::slice::from_ref(&binary)].concat();
-    let sdk_libraries = runtime.len();
+
+    fn runtime(
+        &self,
+        target_dir: &Path,
+        projects: &[api::Project<'_>],
+        resolution: &dependencies::Resolution,
+        approved: &Approved,
+        outputs: &super::registry_runtime::Outputs,
+    ) -> Result<(PathBuf, Vec<PathBuf>), Stopped> {
+        let Self {
+            rust,
+            game,
+            out,
+            sdk,
+        } = *self;
+        let binary = game.join("bin").join(if cfg!(windows) {
+            "horizon-client.exe"
+        } else {
+            "horizon-client"
+        });
+        let release = target_dir.join(rust.host.target).join("release");
+        let mut runtime = prebuilt::runtime_libraries(rust, sdk, game)?;
+        // The prebuilt game's own libraries and executable, before this build's are added.
+        let game_libraries = [runtime.as_slice(), std::slice::from_ref(&binary)].concat();
+        let sdk_libraries = runtime.len();
+        append_built_libraries(
+            &mut runtime,
+            &release,
+            sdk.commit(),
+            projects,
+            resolution,
+            approved.shared.is_some(),
+        )?;
+        let mut linked = approved.provider_links(out, &release, projects)?;
+        let built: Vec<_> = runtime[sdk_libraries..]
+            .iter()
+            .map(|file| (file.clone(), linked.remove(file).unwrap_or_default()))
+            .collect();
+        outputs.system_providers(&approved.providers, target_dir, &built, &game_libraries)?;
+        for library in outputs.runtime(&approved.metadata.runtime_packages()?, target_dir)? {
+            if let Some(existing) = runtime
+                .iter()
+                .find(|existing| existing.file_name() == library.file_name())
+            {
+                if fs::read(existing).map_err(|e| e.to_string())?
+                    != fs::read(&library).map_err(|e| e.to_string())?
+                {
+                    return Err(format!(
+                        "Native runtime output {} conflicts with an immutable SDK library",
+                        library.display()
+                    )
+                    .into());
+                }
+            } else {
+                runtime.push(library);
+            }
+        }
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            super::registry_runtime::shadows(&runtime[sdk_libraries..], &game_libraries)?;
+        }
+        Ok((binary, runtime))
+    }
+}
+
+fn append_built_libraries(
+    runtime: &mut Vec<PathBuf>,
+    release: &Path,
+    build: &str,
+    projects: &[api::Project<'_>],
+    resolution: &dependencies::Resolution,
+    shared: bool,
+) -> Result<(), Stopped> {
     for &index in &resolution.order {
         let project = &projects[index];
         let library = release.join(prebuilt::dylib_name(&project.crate_name()));
         super::library_record::validate_exports(&library, &project.bundle.manifest.id)?;
         super::library_record::stamp(
             &library,
-            sdk.commit(),
+            build,
             &project.bundle.manifest.id,
             &project.bundle.manifest.version.to_string(),
             false,
         )?;
         runtime.push(library);
     }
-    if shared.is_some() {
+    if shared {
         let library = release.join(prebuilt::dylib_name(SHARED));
         super::library_record::validate_exports(&library, SHARED)?;
-        super::library_record::stamp(&library, sdk.commit(), SHARED, "0", true)?;
+        super::library_record::stamp(&library, build, SHARED, "0", true)?;
         runtime.push(library);
     }
     let library = release.join(prebuilt::dylib_name("horizon_patch"));
     super::library_record::validate_exports(&library, "horizon_patch")?;
-    super::library_record::stamp(&library, sdk.commit(), "horizon_patch", "0", true)?;
+    super::library_record::stamp(&library, build, "horizon_patch", "0", true)?;
     runtime.push(library);
+    Ok(())
+}
+
+impl Approved {
     // Each built library with the SDK providers linked into it: the shared library's when several
     // mods share the provider, otherwise each mod's own library that reaches it.
-    let roots: Vec<_> = projects
-        .iter()
-        .map(|project| {
-            out.join("native-api")
-                .join(&project.bundle.manifest.id)
-                .join("Cargo.toml")
-        })
-        .collect();
-    let mut linked: BTreeMap<PathBuf, std::collections::BTreeSet<String>> = BTreeMap::new();
-    for provider in &providers {
-        let files = match &shared {
-            Some((_, ids)) if ids.contains(&provider.id) => {
-                vec![release.join(prebuilt::dylib_name(SHARED))]
-            }
-            _ => metadata
-                .linking(&provider.id, &roots)?
-                .into_iter()
-                .map(|index| release.join(prebuilt::dylib_name(&projects[index].crate_name())))
-                .collect(),
-        };
-        for file in files {
-            linked.entry(file).or_default().insert(provider.id.clone());
-        }
-    }
-    let built: Vec<_> = runtime[sdk_libraries..]
-        .iter()
-        .map(|file| (file.clone(), linked.remove(file).unwrap_or_default()))
-        .collect();
-    outputs.system_providers(&providers, target_dir, &built, &game_libraries)?;
-    for library in outputs.runtime(&metadata.runtime_packages()?, target_dir)? {
-        if let Some(existing) = runtime
+    fn provider_links(
+        &self,
+        out: &Path,
+        release: &Path,
+        projects: &[api::Project<'_>],
+    ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, Stopped> {
+        let roots: Vec<_> = projects
             .iter()
-            .find(|existing| existing.file_name() == library.file_name())
-        {
-            if fs::read(existing).map_err(|e| e.to_string())?
-                != fs::read(&library).map_err(|e| e.to_string())?
-            {
-                return Err(format!(
-                    "Native runtime output {} conflicts with an immutable SDK library",
-                    library.display()
-                )
-                .into());
+            .map(|project| {
+                out.join("native-api")
+                    .join(&project.bundle.manifest.id)
+                    .join("Cargo.toml")
+            })
+            .collect();
+        let mut linked: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+        for provider in &self.providers {
+            let files = match &self.shared {
+                Some(ids) if ids.contains(&provider.id) => {
+                    vec![release.join(prebuilt::dylib_name(SHARED))]
+                }
+                _ => self
+                    .metadata
+                    .linking(&provider.id, &roots)?
+                    .into_iter()
+                    .map(|index| release.join(prebuilt::dylib_name(&projects[index].crate_name())))
+                    .collect(),
+            };
+            for file in files {
+                linked.entry(file).or_default().insert(provider.id.clone());
             }
-        } else {
-            runtime.push(library);
         }
+        Ok(linked)
     }
-    if cfg!(any(target_os = "linux", target_os = "android")) {
-        super::registry_runtime::shadows(&runtime[sdk_libraries..], &game_libraries)?;
-    }
-    Ok((binary, runtime))
 }
 
 /// Gives each file under `staged` whose bytes equal the file at the same place under `previous`

@@ -18,6 +18,7 @@ use horizon_platform::mod_package::mod_surface;
 mod api;
 mod api_route;
 mod approval;
+mod build_phases;
 mod planning;
 pub use planning::{routes, update_check, UpdateCheck};
 mod crates;
@@ -2863,40 +2864,23 @@ fn pipeline(
     fs::create_dir_all(root()).map_err(|e| e.to_string())?;
     timed("native.base", started)?;
     let scanning = std::time::Instant::now();
-    // An installed build already unpacked a private snapshot under this lease. An explicit
-    // folder (and every server export) still needs an isolated copy before it can be judged.
-    let incoming = root().join("mods.incoming");
-    let staged = target == Target::Client && !options.external_source && folder == incoming;
-    if !staged {
-        clear_incoming(&incoming)?;
-    }
-    let mut digests = std::collections::HashMap::new();
-    let copy_to = (!staged).then_some(incoming.as_path());
-    let requested = scan_with(folder, |dir| package::snapshot(dir, copy_to, &mut digests))?;
-    if requested.is_empty() {
-        return Err(Failed::Nothing);
-    }
+    let snapshot = build_phases::Snapshot::read(folder, target, options.external_source)?;
     timed("native.snapshot", scanning)?;
     // A native build starts from the release or Nightly it was made from, on its own revision.
     let origin = built_on.as_ref().map_or(base, |a| a.base.as_str());
     let consenting = std::time::Instant::now();
-    let inputs: Vec<_> = requested
-        .iter()
-        .filter(|bundle| bundle.manifest.native.is_some())
-        .map(|bundle| {
-            let id = &bundle.manifest.id;
-            (id.clone(), Some(digests[id].clone()))
-        })
-        .collect();
     let mut single_attempt = None;
-    let authorization = check_mod_consents(
+    let authorization = snapshot.authorize(
         options.worlds.unwrap_or(folder),
         target,
         options.external_source,
-        &inputs,
-    )?
-    .for_attempt(options.first_attempt.unwrap_or(&mut single_attempt))
-    .ok_or_else(|| Failed::Unconsented(inputs.into_iter().map(|(id, _)| id).collect()))?;
+        options.first_attempt.unwrap_or(&mut single_attempt),
+    )?;
+    let build_phases::Snapshot {
+        requested,
+        digests,
+        incoming,
+    } = snapshot;
     timed("native.consent", consenting)?;
     let resolving = std::time::Instant::now();
     // The cache identifies every requested input, including a mod left out after a failure:
@@ -2911,34 +2895,12 @@ fn pipeline(
         Target::Server => horizon_platform::mod_package::manifest::Side::Server,
     };
     let instance = folder.parent().unwrap_or_else(|| Path::new("."));
-    let content = live_content(
+    let build_phases::EnabledPackages { content, wasm_mods } = build_phases::EnabledPackages::load(
         instance,
-        options
-            .requirements
-            .filter(|_| options.worlds == Some(instance)),
+        options.worlds,
+        options.requirements,
+        options.replacements,
     )?;
-    // The wasm mods a native mod may depend on are beside its folder or the instance's: a build of
-    // installed mods stages them outside it, so its game folder is `worlds`, not the staging
-    // folder's parent.
-    let mut wasm_mods = content.clone();
-    if let Some(home) = options.worlds.filter(|home| *home != instance) {
-        wasm_mods.extend(
-            live_content(home, options.requirements)?
-                .into_iter()
-                .filter(|m| {
-                    let id = &m.package.manifest.id;
-                    !content.iter().any(|c| c.package.manifest.id == *id)
-                }),
-        );
-    }
-    if let Some(after) = options.replacements {
-        let enabled = horizon_platform::mod_package::mod_list::ModList::load(after).enabled;
-        for new in horizon_platform::mod_package::selection::content_packages(after, &enabled, &[])
-        {
-            wasm_mods.retain(|old| old.package.manifest.id != new.package.manifest.id);
-            wasm_mods.push(new);
-        }
-    }
     let declared: Vec<Vec<dependencies::Dependency>> = mods
         .iter()
         .map(|bundle| {
@@ -3387,23 +3349,7 @@ fn pipeline(
     // requested mod, but isolation can change which of them the executable actually contains.
     let directory = target.directory(&version);
     let marker = directory.join(".installed");
-    let kept = (marker.is_file() && directory.join(target.binary()).is_file())
-        .then(|| about_in(&directory))
-        .flatten()
-        .filter(|record| {
-            record.target == target
-                && record.horizon == revision
-                && left_out
-                    .iter()
-                    .all(|left| record.left_out.iter().any(|old| old.id == left.id))
-                // A failed compile is remembered until the inputs change. Fit exclusions,
-                // on the other hand, must still be warranted by today's SDK check.
-                && record.left_out.iter().all(|old| {
-                    // One without its reason is from a launcher that refused more mods.
-                    !matches!(old.why, Why::Unfit(_) | Why::Newer(_) | Why::DidNotBuild(None))
-                        || left_out.iter().any(|left| left.id == old.id)
-                })
-        });
+    let kept = build_phases::lookup(&directory, &marker, target, &revision, &left_out);
     timed("native.lookup", lookup)?;
     check_cancelled()?;
     if !approval::granted(&backend::Settings::load(), &authorization.grant) {
