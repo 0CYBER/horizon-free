@@ -80,10 +80,23 @@ impl ArmorStand {
             self.position,
             self.support.supporting_block,
         );
-        // Soul Speed's own modifier is not in the attribute map.
-        let own = self.attribute_or("minecraft:movement_efficiency", 0.0);
-        let efficiency = (own + self.soul_speed.unwrap_or(0.0)).clamp(0.0, 1.0) as f32;
+        let efficiency = self.movement_efficiency() as f32;
         factor + efficiency * (1.0 - factor)
+    }
+
+    /// The `movement_efficiency` attribute with Soul Speed's modifiers. The attribute map does not
+    /// hold them, but its multipliers and bounds apply to them too.
+    fn movement_efficiency(&self) -> f64 {
+        const NAME: &str = "minecraft:movement_efficiency";
+        let soul_speed = self.soul_speed.iter().copied().flatten();
+        let instance = self.live.built().and_then(|map| {
+            let handle = map.lookup(Some(&map.key(NAME)?))?;
+            map.instance(&handle).ok()
+        });
+        match instance {
+            Some(instance) => instance.compute_value_with(soul_speed),
+            None => (self.attribute_or(NAME, 0.0) + soul_speed.sum::<f64>()).clamp(0.0, 1.0),
+        }
     }
 
     /// `SlimeBlock.stepOn` from the stand's `Entity.applyEffectsFromBlocks`, after its travel.

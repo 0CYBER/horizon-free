@@ -389,9 +389,16 @@ impl Instance {
         if !self.is_dirty() {
             return self.cached_value();
         }
+        self.compute_value_with([])
+    }
+    /// `calculateValue` with further `add_value` amounts, which this instance does not hold.
+    pub fn compute_value_with(&self, added: impl IntoIterator<Item = f64>) -> f64 {
         let mut base = self.base;
         for m in self.operation_modifiers(Operation::AddValue) {
             base += m.amount();
+        }
+        for amount in added {
+            base += amount;
         }
         let mut value = base;
         for m in self.operation_modifiers(Operation::AddMultipliedBase) {

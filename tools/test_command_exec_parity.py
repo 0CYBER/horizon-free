@@ -33,7 +33,7 @@ try:
     from . import fast_bins, lab, test_rust_parity as base
     from .integration_env import run_game
     from . import command_exec_corpus as corpus_module
-    from .command_exec_groups import mob_damage_protection, template_sources
+    from .command_exec_groups import mob_damage_protection, stand_soul_speed_slots, template_sources
     from . import seed_agent
     from .command_exec_groups import equipment_drop_attacker
 except ImportError:
@@ -44,7 +44,7 @@ except ImportError:
     import test_rust_parity as base
     from command_exec_groups import equipment_drop_attacker
     import command_exec_corpus as corpus_module
-    from command_exec_groups import mob_damage_protection, template_sources
+    from command_exec_groups import mob_damage_protection, stand_soul_speed_slots, template_sources
 
 SEED = 1
 
@@ -228,10 +228,14 @@ def main():
             sys.exit(f'{name} failed ({result.returncode}):\n{tail}')
 
     groups = corpus_module.groups()
-    # This group's filter hides built-in templates. Never install it in a
-    # shared corpus world, even for a substring such as --only template.
-    if args.only != template_sources.GROUP:
-        groups = [g for g in groups if g[0] != template_sources.GROUP]
+    # The first group's filter hides built-in templates, and the second one's
+    # data pack changes Soul Speed. Never install them in a shared corpus
+    # world, even for a substring such as --only template.
+    for own_world in (template_sources.GROUP, stand_soul_speed_slots.GROUP):
+        if args.only != own_world:
+            groups = [g for g in groups if g[0] != own_world]
+            if args.only and args.only in own_world and not any(args.only in g[0] for g in groups):
+                parser.error(f'{own_world} requires exact --only group')
     if not args.only:
         groups = [g for g in groups if g[0] not in corpus_module.ISOLATED_BOAT_TREE]
     if not args.only:
@@ -586,6 +590,9 @@ def main():
             mob_damage_protection.install(world)
         if any(name == template_sources.GROUP for name, _ in groups):
             template_sources.install(world, jars['server'], saved_folder)
+        if any(name == stand_soul_speed_slots.GROUP for name, _ in groups):
+            functions['stand_soul_speed:ready'] = 'return 1\n'
+            stand_soul_speed_slots.install(world, jars['server'])
         if any(name == equipment_drop_attacker.GROUP for name, _ in groups):
             functions['equipment_drops:ready'] = 'return 1\n'
             equipment_drop_attacker.install(world)

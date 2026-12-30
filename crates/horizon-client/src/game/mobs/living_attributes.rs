@@ -197,33 +197,30 @@ pub(in crate::game) fn write_unspawned_attribute(
 }
 
 impl Game<'_> {
-    /// `LivingEntity.tick`'s `detectEquipmentUpdates` for the armor stands: before their move,
-    /// which reads the attributes, and again with the other entities' pass.
-    pub(in crate::game) fn collect_stand_equipment(&mut self) {
+    /// `LivingEntity.tick`'s `detectEquipmentUpdates` for the armor stand at `index`: before its
+    /// move, which reads the attributes, and again with the other entities' pass.
+    pub(in crate::game) fn collect_stand_equipment(&mut self, index: usize) {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return;
         }
-        let catalog = self.motion.attributes.clone();
+        // Looked at without a `&mut`, which the list counts as a touch: most stands wear
+        // nothing and never did.
+        let stand = &self.armor_stands[index];
+        if stand.equipment.is_empty() && !stand.live.has_worn() {
+            return;
+        }
         let items = world_items!(self);
         let enchantments = &*world_stations!(self).enchantments;
-        for i in 0..self.armor_stands.len() {
-            // Looked at without a `&mut`, which the list counts as a touch: most stands wear
-            // nothing and never did.
-            let stand = &self.armor_stands[i];
-            if stand.equipment.is_empty() && !stand.live.has_worn() {
-                continue;
-            }
-            let a = &mut self.armor_stands[i];
-            let changed = a.live.collect_equipment_changes(
-                &catalog,
-                "minecraft:armor_stand",
-                &a.equipment,
-                items,
-                enchantments,
-                Vec::new,
-            );
-            warn_failed(a.id, "minecraft:armor_stand", changed);
-        }
+        let a = &mut self.armor_stands[index];
+        let changed = a.live.collect_equipment_changes(
+            &self.motion.attributes,
+            "minecraft:armor_stand",
+            &a.equipment,
+            items,
+            enchantments,
+            Vec::new,
+        );
+        warn_failed(a.id, "minecraft:armor_stand", changed);
     }
 
     /// `LivingEntity.tick`'s `collectEquipmentChanges` for what the server
@@ -235,7 +232,9 @@ impl Game<'_> {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return;
         }
-        self.collect_stand_equipment();
+        for index in 0..self.armor_stands.len() {
+            self.collect_stand_equipment(index);
+        }
         let catalog = self.motion.attributes.clone();
         let items = world_items!(self);
         let enchantments = &*world_stations!(self).enchantments;

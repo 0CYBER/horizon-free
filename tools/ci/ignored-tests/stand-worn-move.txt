@@ -1,0 +1,4 @@
+# What an armor stand wears counts for its move: the test world reads the prepared vanilla data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::armor_stands::worn_move_tests::boots_from_a_pre_hook_count_for_the_move_of_that_tick lib daily resources
+horizon-client game::armor_stands::worn_move_tests::soul_speed_is_active_for_each_slot_alone lib daily resources
