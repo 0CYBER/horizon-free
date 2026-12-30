@@ -994,7 +994,8 @@ mod tests {
                 );
                 for id in [game.next_entity - 2, game.next_entity] {
                     game.end
-                        .gateways
+                        .travel
+                        .travellers
                         .entry(id)
                         .or_default()
                         .enter(BlockPos::new(8, 65, 8));

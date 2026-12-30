@@ -174,19 +174,8 @@ pub(super) struct Parked {
     random_tick_sections: RandomTickSections,
     postprocess_ready: horizon_client::postprocess_ready::PostprocessReady,
     level_events: Vec<LevelEvent>,
-    /// Entity portal processes and cooldowns belong to this level's entities.
-    pub(super) portal_states: HashMap<u32, horizon_client::nether_portal::PortalState>,
-    /// End gateway travellers and the chunks their exits keep loaded belong to
-    /// this level's entities too (`Game::swap_level`).
-    end_gateways: HashMap<u32, horizon_client::end_gateway::Traveller>,
-    end_arrivals: Vec<super::end::GatewayArrival>,
-    end_areas: Vec<(i32, i32)>,
-    end_tickets: Vec<((i32, i32), u32)>,
-    /// Which of this level's chunks may hold a portal (`Game::find_portals`), kept per level:
-    /// one cache asked by two levels in turn read every palette of both again each tick.
-    pub(super) portal_sections: horizon_client::portal_sections::PortalSections,
-    /// `Portals::travel_sections` of this level.
-    pub(super) travel_sections: horizon_client::portal_sections::PortalSections,
+    pub(super) portals: super::nether_portal::LevelPortals,
+    gateways: super::end::GatewayTravel,
     falling: horizon_client::join_seq::JoinList<Box<FallingBlock>, false>,
     paintings: horizon_client::join_seq::JoinList<horizon_client::entities::Painting>,
     item_frames: horizon_client::join_seq::JoinList<horizon_client::entities::ItemFrame>,
@@ -259,8 +248,7 @@ impl Parked {
         level.block_ticks.trim();
         level.world.block_entities.trim();
         level.random_tick_sections.trim();
-        level.portal_sections.trim();
-        level.travel_sections.trim();
+        level.portals.trim();
     }
     resident_owners!(
         define_resident_access,
@@ -1102,13 +1090,8 @@ impl Game<'_> {
             random_tick_sections: Default::default(),
             postprocess_ready: Default::default(),
             level_events: Vec::new(),
-            portal_states: HashMap::new(),
-            end_gateways: HashMap::new(),
-            end_arrivals: Vec::new(),
-            end_areas: Vec::new(),
-            end_tickets: Vec::new(),
-            portal_sections: Default::default(),
-            travel_sections: Default::default(),
+            portals: Default::default(),
+            gateways: Default::default(),
             falling: Default::default(),
             paintings: Default::default(),
             item_frames: Default::default(),
@@ -1395,13 +1378,8 @@ impl Game<'_> {
         swap(&mut self.random_tick_sections, &mut p.random_tick_sections);
         swap(&mut self.postprocess_ready, &mut p.postprocess_ready);
         swap(&mut self.level_events, &mut p.level_events);
-        swap(&mut self.portals.entities, &mut p.portal_states);
-        swap(&mut self.end.gateways, &mut p.end_gateways);
-        swap(&mut self.end.arrivals, &mut p.end_arrivals);
-        swap(&mut self.end.areas, &mut p.end_areas);
-        swap(&mut self.end.tickets, &mut p.end_tickets);
-        swap(&mut self.portals.sections, &mut p.portal_sections);
-        swap(&mut self.portals.travel_sections, &mut p.travel_sections);
+        swap(&mut self.portals.level, &mut p.portals);
+        swap(&mut self.end.travel, &mut p.gateways);
         swap(&mut self.falling, &mut p.falling);
         swap(&mut self.paintings, &mut p.paintings);
         swap(&mut self.item_frames, &mut p.item_frames);
@@ -1619,8 +1597,8 @@ impl Game<'_> {
             if id == root {
                 continue;
             }
-            if let Some(state) = p.portal_states.remove(&id) {
-                self.portals.entities.insert(id, state);
+            if let Some(state) = p.portals.entities.remove(&id) {
+                self.portals.level.entities.insert(id, state);
             }
             let mob = if let Some(index) = p.mobs.iter().position(|m| m.id == id) {
                 Some(p.mobs.remove_for_transfer(index))
@@ -2248,12 +2226,11 @@ impl Game<'_> {
     /// even if the pearl itself is gone.
     pub(super) fn timed_tickets_hold(&self, dim: Dim) -> bool {
         if dim == self.dim {
-            self.tickets.keeps_dimension_active() || !self.end.tickets.is_empty()
+            self.tickets.keeps_dimension_active() || !self.end.travel.tickets.is_empty()
         } else {
-            self.levels
-                .parked
-                .get(&dim)
-                .is_some_and(|p| p.tickets.keeps_dimension_active() || !p.end_tickets.is_empty())
+            self.levels.parked.get(&dim).is_some_and(|p| {
+                p.tickets.keeps_dimension_active() || !p.gateways.tickets.is_empty()
+            })
         }
     }
 
@@ -2377,7 +2354,7 @@ impl Game<'_> {
             self.streaming.extra.clear();
             self.streaming
                 .extra
-                .extend(self.end.areas.iter().map(|&chunk| (chunk, 1)));
+                .extend(self.end.travel.areas.iter().map(|&chunk| (chunk, 1)));
             self.streaming.hold_unknown_tickets();
             self.drain_parked_chunks();
         }
@@ -3169,7 +3146,7 @@ mod tests {
         // Asked as `level_may_hold_portal` asks, counting the palette entries read.
         let reads = |game: &mut Game| {
             let mut reads = 0;
-            game.portals.sections.any(&game.world.chunks, |_| {
+            game.portals.level.sections.any(&game.world.chunks, |_| {
                 reads += 1;
                 false
             });
@@ -3495,16 +3472,16 @@ mod tests {
             commands::server_with_two_operators(dir.path(), &mut resources);
         game.enter_level(Dim::End).unwrap();
         let key = (0, 0);
-        game.end.tickets.push((key, 2));
+        game.end.travel.tickets.push((key, 2));
         game.keep_gateway_destinations();
         game.enter_level(Dim::Overworld).unwrap();
         game.tick_server(true).unwrap();
-        assert_eq!(game.levels.parked[&Dim::End].end_tickets, [(key, 1)]);
-        assert_eq!(game.levels.parked[&Dim::End].end_areas, [key]);
+        assert_eq!(game.levels.parked[&Dim::End].gateways.tickets, [(key, 1)]);
+        assert_eq!(game.levels.parked[&Dim::End].gateways.areas, [key]);
         game.tick_server(false).unwrap();
         let parked = &game.levels.parked[&Dim::End];
-        assert!(parked.end_tickets.is_empty());
-        assert!(parked.end_areas.is_empty());
+        assert!(parked.gateways.tickets.is_empty());
+        assert!(parked.gateways.areas.is_empty());
         assert!(!game.levels_to_tick().contains(&Dim::End));
     }
 

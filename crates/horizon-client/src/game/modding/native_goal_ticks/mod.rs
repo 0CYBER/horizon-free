@@ -835,7 +835,11 @@ impl mobs::part_goals::GoalHost for Game<'_> {
     }
 
     fn mob_portal_cooldown(&self, mob: &Mob) -> i32 {
-        self.portals.entities.get(&mob.id).map_or(0, |p| p.cooldown)
+        self.portals
+            .level
+            .entities
+            .get(&mob.id)
+            .map_or(0, |p| p.cooldown)
     }
 
     fn mob_invulnerable_to_damage(&self, mob: &Mob, damage_type: &str) -> bool {

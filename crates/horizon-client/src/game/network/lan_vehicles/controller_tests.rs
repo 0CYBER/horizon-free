@@ -1600,6 +1600,7 @@ fn a_boat_out_of_a_gateway_is_measured_from_its_exit() {
     (driver.vehicle, driver.vehicle_order) = (Some(7), 1);
     game.lan.as_mut().unwrap().hub.guests.push(driver);
     game.end
+        .travel
         .arrivals
         .push(crate::game::end::GatewayArrival::live_for_test(
             7,

@@ -1172,8 +1172,7 @@ impl Game<'_> {
         self.world.block_entities.shrink_to_fit();
         self.block_ticks.shrink_to_fit();
         self.random_tick_sections.shrink_to_fit();
-        self.portals.sections.shrink_to_fit();
-        self.portals.travel_sections.shrink_to_fit();
+        self.portals.level.shrink_to_fit();
         self.mobs.shrink_to_fit();
         self.spawners.shrink_to_fit();
     }
@@ -1190,8 +1189,7 @@ impl Game<'_> {
         self.block_ticks.trim();
         self.world.block_entities.trim();
         self.random_tick_sections.trim();
-        self.portals.sections.trim();
-        self.portals.travel_sections.trim();
+        self.portals.level.trim();
         for level in self.levels.parked.values_mut() {
             level.trim_room();
         }

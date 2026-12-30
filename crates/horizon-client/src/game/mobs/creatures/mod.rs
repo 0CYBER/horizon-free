@@ -1178,7 +1178,7 @@ impl Game<'_> {
         // The join succeeded: the replacement carries the portal cooldown
         // (copied in `transfer_conversion_identity`), so the source's
         // id-keyed entry goes now.
-        self.portals.entities.remove(&from.id);
+        self.portals.level.entities.remove(&from.id);
         Some(id)
     }
     /// Default position for a summon command (3 blocks in front of the player).
@@ -2534,7 +2534,7 @@ impl Game<'_> {
                 }
                 // The children carry the parent's cooldown now; its own
                 // portal entry goes with the parent.
-                self.portals.entities.remove(&dying.id);
+                self.portals.level.entities.remove(&dying.id);
             }
         }
     }
@@ -3723,6 +3723,7 @@ impl Game<'_> {
                     let portal_proof = species == Species::SulfurCube
                         && source_mob.is_some_and(|id| {
                             self.portals
+                                .level
                                 .entities
                                 .get(&id)
                                 .is_some_and(|p| p.cooldown > 0)
@@ -5975,7 +5976,7 @@ impl Game<'_> {
             redirectable_projectile_indices(&projectiles, &redirectable_types);
         // `Projectile.tick` handles a portal the projectile moved through before it handles
         // what it hit there. Few levels have a portal, and only those are asked.
-        let mut portal_sections = std::mem::take(&mut self.portals.sections);
+        let mut portal_sections = std::mem::take(&mut self.portals.level.sections);
         let has_portals = self.remote.is_none() && self.level_may_hold_portal(&mut portal_sections);
         let portal_sections = std::cell::RefCell::new(portal_sections);
         let mut i = 0;
@@ -6506,7 +6507,7 @@ impl Game<'_> {
             }
         }
         horizon_threads::work::clear_work();
-        self.portals.sections = portal_sections.into_inner();
+        self.portals.level.sections = portal_sections.into_inner();
         self.creatures.pickable_projectile_targets = winds;
         for (block, position, movement) in snow_contacts {
             self.powder_snow_particle(block, position, movement);

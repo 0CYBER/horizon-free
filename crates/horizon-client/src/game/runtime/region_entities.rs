@@ -1183,6 +1183,7 @@ impl Game<'_> {
         self.follow_remote_owners(owner);
         let gateway_waiting: FxHashSet<u32> = self
             .end
+            .travel
             .arrivals
             .iter()
             .filter(|a| owner(a.target_chunk()).is_none())
@@ -1489,10 +1490,10 @@ impl Game<'_> {
             if let Some(v) = self.lead_killers.remove(&id) {
                 m.lead_killers.push((id, v));
             }
-            if let Some(s) = self.portals.entities.remove(&id) {
+            if let Some(s) = self.portals.level.entities.remove(&id) {
                 m.portal.push((id, s));
             }
-            if let Some(g) = self.end.gateways.remove(&id) {
+            if let Some(g) = self.end.travel.travellers.remove(&id) {
                 m.gateway.push((id, g));
             }
             if let Ok(i) = self.persist.live.binary_search_by_key(&id, |entry| entry.0) {
@@ -1654,9 +1655,9 @@ impl Game<'_> {
         self.love_cause.extend(love_cause);
         self.last_hurt_by_player.extend(last_hurt_by_player);
         self.lead_killers.extend(lead_killers);
-        self.portals.entities.extend(portal);
-        self.end.gateways.extend(gateway);
-        self.end.arrivals.extend(gateway_arrivals);
+        self.portals.level.entities.extend(portal);
+        self.end.travel.travellers.extend(gateway);
+        self.end.travel.arrivals.extend(gateway_arrivals);
         let dim = self.dim;
         if let Some(host) = self.lan.as_mut() {
             host.mob_players.extend(mob_players);
@@ -2270,7 +2271,7 @@ impl Game<'_> {
         &mut self,
         shared: Option<&super::regions::SetShared>,
     ) {
-        if self.end.arrivals.is_empty() {
+        if self.end.travel.arrivals.is_empty() {
             return;
         }
         use super::region_tasks::SERVER;
@@ -2300,7 +2301,7 @@ impl Game<'_> {
         let mut parcels: Vec<Parcel> = Vec::new();
         let mut live_dest: FxHashMap<u32, usize> = FxHashMap::default();
         let saved = self.save_round_written();
-        for arrival in std::mem::take(&mut self.end.arrivals) {
+        for arrival in std::mem::take(&mut self.end.travel.arrivals) {
             let Some(dest) = dest_for(arrival.target_chunk()) else {
                 kept.push(arrival);
                 continue;
@@ -2321,7 +2322,7 @@ impl Game<'_> {
             }
             parcels[idx].memory.gateway_arrivals.push(arrival);
         }
-        self.end.arrivals = kept;
+        self.end.travel.arrivals = kept;
         if dests.is_empty() {
             return;
         }

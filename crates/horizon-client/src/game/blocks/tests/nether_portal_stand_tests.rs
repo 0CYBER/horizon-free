@@ -101,7 +101,7 @@ fn idle_portal_passes_skip_and_a_freshly_placed_portal_carries_the_stand() {
         );
     }
     assert_eq!(game.armor_stands.len(), 1, "nothing travelled");
-    assert!(game.portals.entities.is_empty(), "nothing is tracked");
+    assert!(game.portals.level.entities.is_empty(), "nothing is tracked");
     assert!(game.portals.arrivals.is_empty(), "nothing departed");
 
     put_portal(&mut game, 4, 4);
@@ -145,7 +145,7 @@ fn a_tracked_portal_cooldown_ticks_down_with_no_portal_blocks_loaded() {
         game.entity_ticking_area()(4, 4),
         "chunk (0, 0) ticks entities"
     );
-    game.portals.entities.insert(
+    game.portals.level.entities.insert(
         1,
         horizon_client::nether_portal::PortalState {
             cooldown: 3,

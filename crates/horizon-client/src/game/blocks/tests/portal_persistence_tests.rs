@@ -167,7 +167,7 @@ fn live_and_saved_portal_counters_follow_runtime_and_data_updates() {
     // Projectiles run their portal pass after moving (`portal_after_move`).
     game.handle_portals(PortalPass::AfterMove);
     for id in &ids {
-        assert_eq!(game.portals.entities.get(id).unwrap().cooldown, 4);
+        assert_eq!(game.portals.level.entities.get(id).unwrap().cooldown, 4);
     }
     for id in &ids[..OWNED] {
         let target = game.level_entity(*id as i32).unwrap();
@@ -212,12 +212,12 @@ fn live_and_saved_portal_counters_follow_runtime_and_data_updates() {
     let id = ids[0];
     let mut gateway = horizon_client::end_gateway::Traveller::default();
     gateway.set_cooldown(7);
-    game.end.gateways.insert(id, gateway);
+    game.end.travel.travellers.insert(id, gateway);
     let target = game.level_entity(id as i32).unwrap();
     assert_eq!(counter(&game.command_target_nbt(target).unwrap()), 7);
     game.restore_portal_cooldown(id, &Tag::compound([("PortalCooldown", Tag::Int(3))]));
-    assert_eq!(game.end.gateways[&id].cooldown(), 3);
-    game.end.gateways.remove(&id);
+    assert_eq!(game.end.travel.travellers[&id].cooldown(), 3);
+    game.end.travel.travellers.remove(&id);
     // /data merge reads the new zero counter into the live entity, not just its raw tag.
     for id in ids[..OWNED].iter().copied() {
         let target = game.level_entity(id as i32).unwrap();
@@ -226,15 +226,15 @@ fn live_and_saved_portal_counters_follow_runtime_and_data_updates() {
             fields.insert("PortalCooldown".into(), Tag::Int(2));
         }
         game.apply_entity_nbt(target, tag).unwrap();
-        assert_eq!(game.portals.entities.get(&id).unwrap().cooldown, 2);
-        game.portals.entities.get_mut(&id).unwrap().cooldown = 5;
+        assert_eq!(game.portals.level.entities.get(&id).unwrap().cooldown, 2);
+        game.portals.level.entities.get_mut(&id).unwrap().cooldown = 5;
         let target = game.level_entity(id as i32).unwrap();
         let mut tag = game.command_target_nbt(target).unwrap();
         if let Tag::Compound(fields) = &mut tag {
             fields.insert("PortalCooldown".into(), Tag::Int(0));
         }
         game.apply_entity_nbt(target, tag).unwrap();
-        assert!(!game.portals.entities.contains_key(&id));
+        assert!(!game.portals.level.entities.contains_key(&id));
     }
     let stand = Tag::compound([
         ("id", Tag::String("minecraft:armor_stand".into())),
@@ -251,23 +251,23 @@ fn live_and_saved_portal_counters_follow_runtime_and_data_updates() {
     .unwrap();
     let id = game.next_entity;
     game.restore_portal_cooldown(id, &Tag::compound([("PortalCooldown", Tag::Int(20))]));
-    game.portals.entities.get_mut(&id).unwrap().cooldown = 19;
+    game.portals.level.entities.get_mut(&id).unwrap().cooldown = 19;
     let target = game.level_entity(id as i32).unwrap();
     // An unrelated merge reads the live counter, not the loaded 20, and writes it back.
     let tag = game.command_target_nbt(target).unwrap();
     assert_eq!(counter(&tag), 19);
     game.apply_entity_nbt(target, tag).unwrap();
-    assert_eq!(game.portals.entities[&id].cooldown, 19);
-    game.portals.entities.remove(&id);
+    assert_eq!(game.portals.level.entities[&id].cooldown, 19);
+    game.portals.level.entities.remove(&id);
     let id = game.next_entity;
-    let state = game.portals.entities.entry(id).or_default();
+    let state = game.portals.level.entities.entry(id).or_default();
     state.set_inside(BlockPos::new(4, 210, 4), 300);
     game.restore_portal_cooldown(id, &Tag::compound([("PortalCooldown", Tag::Int(2))]));
-    assert!(game.portals.entities[&id].process.is_some());
-    assert_eq!(game.portals.entities[&id].cooldown, 2);
+    assert!(game.portals.level.entities[&id].process.is_some());
+    assert_eq!(game.portals.level.entities[&id].cooldown, 2);
     game.restore_portal_cooldown(id, &Tag::compound([("PortalCooldown", Tag::Int(0))]));
-    assert!(game.portals.entities[&id].process.is_some());
-    assert_eq!(game.portals.entities[&id].cooldown, 0);
+    assert!(game.portals.level.entities[&id].process.is_some());
+    assert_eq!(game.portals.level.entities[&id].cooldown, 0);
     let report = serde_json::json!({"nbt":nbt,"saved":saved});
     let owned: Vec<Vec<i64>> = reference["contact"]
         .as_array()

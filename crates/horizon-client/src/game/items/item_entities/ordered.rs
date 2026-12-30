@@ -130,12 +130,12 @@ impl Game<'_> {
         }
         horizon_client::spans::time("tick_items", || {
             let mut run = start;
-            if self.remote.is_none() && !self.end.gateways.is_empty() {
+            if self.remote.is_none() && !self.end.travel.travellers.is_empty() {
                 // A teleport needs the live list. Finish earlier merges before
                 // looking up the traveller and moving it to the loaded exit.
                 for (offset, turn) in turns[start..end].iter().enumerate() {
                     let i = start + offset;
-                    if !self.end.gateways.contains_key(&turn.id) {
+                    if !self.end.travel.travellers.contains_key(&turn.id) {
                         continue;
                     }
                     if run < i {

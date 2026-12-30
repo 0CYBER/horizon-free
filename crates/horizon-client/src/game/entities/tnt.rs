@@ -1387,7 +1387,7 @@ mod tests {
             cube.extra.set_body(Some("minecraft:tnt".into()));
             cube.extra.counter2 = 2; // fuse 1: explodes on this tick.
             game.mobs.push(cube);
-            game.portals.entities.insert(
+            game.portals.level.entities.insert(
                 9123,
                 PortalState {
                     cooldown,

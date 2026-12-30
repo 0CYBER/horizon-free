@@ -620,7 +620,7 @@ impl Spares {
         game.last_hurt_by_player.clear();
         game.lead_killers.clear();
         game.guest_combat.clear();
-        game.portals.entities.clear();
+        game.portals.level.entities.clear();
         game.stand_states.clear();
         game.world = super::World::new(game.world.air, 0);
         game.resident_entities.table.get_mut().reset();
@@ -1738,8 +1738,8 @@ impl Game<'_> {
                 w.lead_killers.insert(id, v);
             }
             // In a portal or cooling down from one: it goes on where it ticks now.
-            if let Some(v) = self.portals.entities.remove(&id) {
-                w.portals.entities.insert(id, v);
+            if let Some(v) = self.portals.level.entities.remove(&id) {
+                w.portals.level.entities.insert(id, v);
             }
         }
         // Unsimulated entities (`persist.unknown`) and anonymous entity NBT (`persist.anon`)
@@ -1982,7 +1982,10 @@ impl Game<'_> {
         self.last_hurt_by_player
             .extend(w.last_hurt_by_player.drain());
         self.lead_killers.extend(w.lead_killers.drain());
-        self.portals.entities.extend(w.portals.entities.drain());
+        self.portals
+            .level
+            .entities
+            .extend(w.portals.level.entities.drain());
         for bed in w.player_beds.drain(..) {
             if !self.player_beds.contains(&bed) {
                 self.player_beds.push(bed);
@@ -7765,7 +7768,7 @@ pub(super) mod tests {
             // Tick 1: find_end_gateway_portals detects the item inside the gateway.
             game.tick_region_phases().unwrap();
             assert!(
-                game.end.gateways.contains_key(&501),
+                game.end.travel.travellers.contains_key(&501),
                 "worker region must detect entities entering an End gateway"
             );
             // Tick 2: handle_end_gateway_portals + resolve_end_gateway_arrivals teleports it to the exit.
@@ -7965,7 +7968,8 @@ pub(super) mod tests {
                     let mut spare = spare_game(game);
                     spare
                         .end
-                        .gateways
+                        .travel
+                        .travellers
                         .insert(700, horizon_client::end_gateway::Traveller::default());
                     spare.streaming.extra.push(((1, 2), 1));
                     spare
@@ -7989,7 +7993,7 @@ pub(super) mod tests {
                         ));
                     spares.give(spare);
                     let clean = spares.take().expect("spare returned from pool");
-                    assert!(clean.end.gateways.is_empty());
+                    assert!(clean.end.travel.travellers.is_empty());
                     assert!(clean.streaming.extra.is_empty());
                     assert!(clean.mod_container_viewers.is_empty());
                     assert!(clean.persist.live.is_empty());
@@ -8103,7 +8107,7 @@ pub(super) mod tests {
                 spare.died.insert(501);
                 spare.love_cause.insert(501, None);
                 spare.lead_killers.insert(501, (42, spare.dim));
-                spare.portals.entities.insert(501, Default::default());
+                spare.portals.level.entities.insert(501, Default::default());
                 let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
                 spare.mobs.push(Mob::new(501, cow.clone(), Vec3::ZERO, 0.0));
                 spare.mobs.clear();
@@ -8133,7 +8137,7 @@ pub(super) mod tests {
                 assert!(reused.love_cause.is_empty());
                 assert!(reused.last_hurt_by_player.is_empty());
                 assert!(reused.lead_killers.is_empty());
-                assert!(reused.portals.entities.is_empty());
+                assert!(reused.portals.level.entities.is_empty());
                 assert!(reused.stand_states.is_empty());
                 assert!(
                     !reused.bosses.has_transient_state(),
@@ -8864,6 +8868,7 @@ pub(super) mod tests {
                     // 3. Also attach a pending `Arriving::Live(801)` gateway arrival to 801,
                     // then cross both 801 and 802 from `a` into `b` via a Parcel.
                     a.end
+                        .travel
                         .arrivals
                         .push(crate::game::end::GatewayArrival::live_for_test(
                             801,
@@ -8878,11 +8883,19 @@ pub(super) mod tests {
 
                     // Gateway arrival must move with 801 across the Parcel.
                     assert!(
-                        !a.end.arrivals.iter().any(|arr| arr.live_id() == Some(801)),
+                        !a.end
+                            .travel
+                            .arrivals
+                            .iter()
+                            .any(|arr| arr.live_id() == Some(801)),
                         "source region must not retain crossed Arriving::Live(801)"
                     );
                     assert!(
-                        b.end.arrivals.iter().any(|arr| arr.live_id() == Some(801)),
+                        b.end
+                            .travel
+                            .arrivals
+                            .iter()
+                            .any(|arr| arr.live_id() == Some(801)),
                         "destination region must receive crossed Arriving::Live(801)"
                     );
 
@@ -9324,7 +9337,11 @@ pub(super) mod tests {
                 a.keep_gateway_destinations();
 
                 assert!(
-                    !a.end.arrivals.iter().any(|arr| arr.live_id() == Some(901)),
+                    !a.end
+                        .travel
+                        .arrivals
+                        .iter()
+                        .any(|arr| arr.live_id() == Some(901)),
                     "worker must not retain foreign End gateway arrival for unowned exit"
                 );
                 assert!(
@@ -9374,7 +9391,11 @@ pub(super) mod tests {
                 b.run_region_tasks();
 
                 assert!(
-                    b.end.arrivals.iter().any(|arr| arr.live_id() == Some(902)),
+                    b.end
+                        .travel
+                        .arrivals
+                        .iter()
+                        .any(|arr| arr.live_id() == Some(902)),
                     "destination region must receive End gateway arrival for its owned exit"
                 );
                 // Must not bounce back to `a` before resolving!
@@ -9461,7 +9482,7 @@ pub(super) mod tests {
                 a.resolve_end_gateway_arrivals().unwrap();
                 a.route_end_gateway_arrivals(None);
                 assert!(
-                    a.end.arrivals.is_empty() && !a.dropped.iter().any(|d| d.id == 905),
+                    a.end.travel.arrivals.is_empty() && !a.dropped.iter().any(|d| d.id == 905),
                     "worker must route unsaved distant GatewayJob::Find arrival to SERVER"
                 );
 
@@ -9487,6 +9508,7 @@ pub(super) mod tests {
                 assert!(
                     server
                         .end
+                        .travel
                         .arrivals
                         .iter()
                         .any(|arr| arr.live_id() == Some(905)),
@@ -9501,7 +9523,7 @@ pub(super) mod tests {
                 // Resolve without source chunk (0, 0) loaded on SERVER: must not stall.
                 server.resolve_end_gateway_arrivals().unwrap();
                 assert!(
-                    server.end.arrivals.is_empty(),
+                    server.end.travel.arrivals.is_empty(),
                     "GatewayJob::Find must resolve without stalling on foreign source chunk"
                 );
                 let landed = server

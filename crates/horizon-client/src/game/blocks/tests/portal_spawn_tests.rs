@@ -86,7 +86,7 @@ fn a_portal_over_obsidian_spawns_a_grunting_piglin() {
     let id = game.mobs[0].id;
     // setPortalCooldown: Entity.getDimensionChangingDelay.
     assert_eq!(
-        game.portals.entities.get(&id).map(|p| p.cooldown),
+        game.portals.level.entities.get(&id).map(|p| p.cooldown),
         Some(300),
         "the new piglin's portal cooldown"
     );
@@ -119,7 +119,7 @@ fn a_portal_chicken_jockey_puts_its_chicken_on_portal_cooldown() {
     let (piglin, chicken) = (0..20_000_i64)
         .find_map(|seed| {
             game.mobs.clear();
-            game.portals.entities.clear();
+            game.portals.level.entities.clear();
             game.world.random = LevelRandom::for_level(LegacyRandom::new(seed));
             game.portal_spawn([0, 64, 0]);
             game.mobs
@@ -134,7 +134,7 @@ fn a_portal_chicken_jockey_puts_its_chicken_on_portal_cooldown() {
             .any(|m| m.id == chicken && m.kind.id == "minecraft:chicken"),
         "the piglin rides a chicken"
     );
-    let cooldown = |id| game.portals.entities.get(&id).map(|p| p.cooldown);
+    let cooldown = |id| game.portals.level.entities.get(&id).map(|p| p.cooldown);
     assert_eq!(cooldown(piglin), Some(300), "the baby's portal cooldown");
     assert_eq!(
         cooldown(chicken),

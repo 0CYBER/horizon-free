@@ -408,9 +408,9 @@ impl Game<'_> {
                 &self.creatures.projectiles,
                 &self.resident_entities.general.rows,
                 &self.resident_entities.knots,
-                self.portals.entities,
-                self.end.gateways,
-                self.end.arrivals
+                self.portals.level.entities,
+                self.end.travel.travellers,
+                self.end.travel.arrivals
             );
         } else {
             let p = &self.levels.parked[&dim];
@@ -419,9 +419,9 @@ impl Game<'_> {
                 &p.projectiles,
                 &p.general.rows,
                 &p.knots,
-                p.portal_states,
-                p.end_gateways,
-                p.end_arrivals
+                p.portals.entities,
+                p.gateways.travellers,
+                p.gateways.arrivals
             );
         }
         let mut saved_riders = FxHashSet::default();

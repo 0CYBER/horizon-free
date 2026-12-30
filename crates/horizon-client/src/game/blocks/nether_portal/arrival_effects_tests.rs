@@ -221,7 +221,7 @@ pub(in crate::game) fn assert_tnt_blast(game: &mut Game<'_>, protected: bool) {
     }
     game.world.set(x, y, z + 1, dirt).unwrap();
     let id = game.tnts[0].id;
-    game.portals.entities.insert(
+    game.portals.level.entities.insert(
         id,
         PortalState {
             cooldown: if protected { 0 } else { 300 },

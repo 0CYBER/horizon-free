@@ -97,11 +97,11 @@ fn items_past_the_simulation_distance_enter_no_end_gateway() {
     );
     game.find_end_gateway_portals();
     assert!(
-        game.end.gateways.contains_key(&1),
+        game.end.travel.travellers.contains_key(&1),
         "the ticking item went into its gateway"
     );
     assert!(
-        !game.end.gateways.contains_key(&2),
+        !game.end.travel.travellers.contains_key(&2),
         "the item past the simulation distance never entered its gateway"
     );
     // It waits there: the gateways' pass leaves it alone.
@@ -154,7 +154,7 @@ fn a_fast_item_crosses_an_end_gateway_with_no_other_portal_loaded() {
     game.dropped.update(0, |e| e.position.x = 41.5);
     game.find_end_gateway_portals();
     assert!(
-        game.end.gateways.contains_key(&1),
+        game.end.travel.travellers.contains_key(&1),
         "the fast item crossed the gateway this tick"
     );
 }

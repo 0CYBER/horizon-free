@@ -735,11 +735,11 @@ impl Game<'_> {
         from: Vec3,
         to: Vec3,
     ) -> Option<ThrownTrident> {
-        let mut sections = std::mem::take(&mut self.portals.sections);
+        let mut sections = std::mem::take(&mut self.portals.level.sections);
         let way = (self.remote.is_none() && self.level_may_hold_portal(&mut sections))
             .then(|| self.portal_in_flight(&t, from, to, None, &mut sections))
             .flatten();
-        self.portals.sections = sections;
+        self.portals.level.sections = sections;
         let Some(way) = way else {
             return Some(t);
         };

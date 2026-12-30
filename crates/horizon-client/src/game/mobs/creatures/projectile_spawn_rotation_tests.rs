@@ -145,7 +145,7 @@ fn a_cooling_pearl_leaves_its_portal_cooldown_on_the_owner() {
             Some(Who::Player),
         );
         pearl.previous = Vec3::new(6.0, 75.0, 6.0);
-        game.portals.entities.insert(
+        game.portals.level.entities.insert(
             pearl.id,
             horizon_client::nether_portal::PortalState {
                 cooldown: 2,

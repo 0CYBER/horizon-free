@@ -54,11 +54,15 @@ fn an_item_in_a_gateway_outside_the_end_still_enters_it() {
     // Entity.handlePortal next tick sets the item's cooldown without an exit.
     game.handle_item_gateway_portals();
     assert!(
-        game.end.arrivals.is_empty(),
+        game.end.travel.arrivals.is_empty(),
         "no destination outside the End"
     );
     assert!(
-        game.end.gateways.get(&1).is_some_and(|t| t.cooldown() > 0),
+        game.end
+            .travel
+            .travellers
+            .get(&1)
+            .is_some_and(|t| t.cooldown() > 0),
         "the item's portal cooldown is set even without a destination"
     );
     assert_eq!(

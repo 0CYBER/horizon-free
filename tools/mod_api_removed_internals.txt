@@ -1109,6 +1109,21 @@ horizon_client::game::transactions::entities::Game<'_>::discard_joined_since  ki
 horizon_client_render::block_entity_render::CacheOptions  kind=struct  #31380
 # WebSocket numbers count on across worlds in one counter, no longer in each queue.
 horizon_client::game::native_websocket::WebSocketQueue::next_id  kind=field  #31468
+# Park portal processes, palette indexes and gateway travel with each dimension.
+horizon_client::game::levels::Parked::portal_sections  kind=field  #28905
+horizon_client::game::levels::Parked::portal_states  kind=field  #28905
+horizon_client::game::levels::Parked::travel_sections  kind=field  #28905
+horizon_client::game::nether_portal::Portals::entities  kind=field  #28905
+horizon_client::game::nether_portal::Portals::sections  kind=field  #28905
+horizon_client::game::nether_portal::Portals::travel_sections  kind=field  #28905
+horizon_client::game::end::EndState::areas  kind=field  #28905
+horizon_client::game::end::EndState::arrivals  kind=field  #28905
+horizon_client::game::end::EndState::gateways  kind=field  #28905
+horizon_client::game::end::EndState::tickets  kind=field  #28905
+horizon_client::game::levels::Parked::end_areas  kind=field  #28905
+horizon_client::game::levels::Parked::end_arrivals  kind=field  #28905
+horizon_client::game::levels::Parked::end_gateways  kind=field  #28905
+horizon_client::game::levels::Parked::end_tickets  kind=field  #28905
 # fishing_medium is a mod API hook now: mod_api::FishingMedium is the type, and the native function takes its call.
 horizon_client::game::native_hooks::fishing_medium::NativeFishingMedium  #31703
 horizon_client::game::native_hooks::fishing_medium::NativeFishingMedium::loot_table  #31703

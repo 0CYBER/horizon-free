@@ -331,7 +331,12 @@ impl Game<'_> {
             // Open the destination before removing the entity.
             game.enter_level(destination)?;
             game.enter_level(source)?;
-            let cooldown = game.portals.entities.get(&id).map_or(0, |s| s.cooldown);
+            let cooldown = game
+                .portals
+                .level
+                .entities
+                .get(&id)
+                .map_or(0, |s| s.cooldown);
             let Some((mut tag, state)) = game.take_lone_traveller(id) else {
                 return Ok(Some(false));
             };

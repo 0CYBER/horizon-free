@@ -67,7 +67,11 @@ impl Game<'_> {
     /// vanilla entity has no portal process); the caller drops the old entry
     /// once the replacement has joined.
     pub(super) fn copy_portal_cooldown(&mut self, from: u32, to: u32) {
-        horizon_client::nether_portal::copy_portal_cooldown(&mut self.portals.entities, from, to);
+        horizon_client::nether_portal::copy_portal_cooldown(
+            &mut self.portals.level.entities,
+            from,
+            to,
+        );
     }
     /// `IEntityExtension.copyAttachmentsFrom(from, false)` (NeoForge's conversion copy): every
     /// attachment of the old mob with a codec, a mod's that isn't loaded included, goes to the
@@ -184,7 +188,7 @@ mod tests {
                 .clone();
             let villager = Mob::new(500, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
             game.mobs.push(villager.clone());
-            game.portals.entities.insert(
+            game.portals.level.entities.insert(
                 500,
                 PortalState {
                     cooldown: 137,
@@ -200,13 +204,14 @@ mod tests {
                 .unwrap();
             let state = game
                 .portals
+                .level
                 .entities
                 .get(&witch)
                 .expect("the witch's portal state");
             assert_eq!(state.cooldown, 137, "the cooldown crosses the conversion");
             assert!(state.process.is_none(), "no portal process crosses with it");
             assert!(
-                !game.portals.entities.contains_key(&500),
+                !game.portals.level.entities.contains_key(&500),
                 "the old mob's entry moved"
             );
         });
@@ -274,7 +279,7 @@ mod tests {
             victim.health = 0.0;
             game.mobs.push(victim);
             game.next_entity = 501;
-            game.portals.entities.insert(
+            game.portals.level.entities.insert(
                 501,
                 PortalState {
                     cooldown: 42,
@@ -289,12 +294,12 @@ mod tests {
                 .expect("the zombie villager rose")
                 .id;
             assert_eq!(
-                game.portals.entities.get(&id).map(|s| s.cooldown),
+                game.portals.level.entities.get(&id).map(|s| s.cooldown),
                 Some(42),
                 "the zombie villager keeps the cooldown"
             );
             assert!(
-                !game.portals.entities.contains_key(&501),
+                !game.portals.level.entities.contains_key(&501),
                 "the villager's entry moved"
             );
         });

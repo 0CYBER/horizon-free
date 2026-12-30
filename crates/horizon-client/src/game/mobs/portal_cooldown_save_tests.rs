@@ -162,7 +162,11 @@ fn merged_portal_cooldowns_reach_live_rockets_and_tridents() {
             "data merge entity {uuid_text} {{PortalCooldown:120}}"
         )));
         assert_eq!(
-            game.portals.entities.get(&id).map(|state| state.cooldown),
+            game.portals
+                .level
+                .entities
+                .get(&id)
+                .map(|state| state.cooldown),
             Some(120),
             "{merge} live counter after the merge"
         );

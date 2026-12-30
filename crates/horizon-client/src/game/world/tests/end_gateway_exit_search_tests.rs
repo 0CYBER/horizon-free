@@ -31,7 +31,7 @@ fn job() -> GatewayJob {
 
 /// An entity waiting at the gateway for the search to end.
 fn wait_for_exit(game: &mut Game<'_>) {
-    game.end.arrivals.push(GatewayArrival {
+    game.end.travel.arrivals.push(GatewayArrival {
         traveller: Arriving::Live(1),
         job: job(),
         target: TARGET,
@@ -224,7 +224,7 @@ fn the_exit_search_keeps_every_candidate_it_tested_until_it_ends() {
         game.streaming.extra
     );
     // The traveller is gone: nothing holds the search's chunks any more.
-    game.end.arrivals.clear();
+    game.end.travel.arrivals.clear();
     game.keep_gateway_destinations();
     assert!(
         !kept(&game, (65, 0)) && !kept(&game, (66, 0)),

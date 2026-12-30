@@ -121,6 +121,40 @@ struct Arrival {
     ticket: super::region_arrivals::Ticket,
 }
 
+/// Entity portal processes and both palette indexes belong to a dimension.
+/// The player's own process and journeys between dimensions do not.
+#[derive(Default)]
+pub(super) struct LevelPortals {
+    /// Items and mobs, by entity id.
+    pub(super) entities: HashMap<u32, PortalState>,
+    /// Per-chunk portal palette masks, kept across ticks (portal_sections).
+    pub(super) sections: horizon_client::portal_sections::PortalSections,
+    /// The same for the states a player's own portal pass reads (`tick_server_travel`: a Nether portal, an End
+    /// portal, an End gateway), kept per level like `sections`.
+    pub(super) travel_sections: horizon_client::portal_sections::PortalSections,
+}
+
+impl LevelPortals {
+    pub(super) fn invalidate_sections(&mut self) {
+        self.sections.clear();
+        self.travel_sections.clear();
+    }
+
+    pub(super) fn forget_chunk(&mut self, key: &(i32, i32)) {
+        self.sections.remove(key);
+        self.travel_sections.remove(key);
+    }
+
+    pub(super) fn trim(&mut self) {
+        self.sections.trim();
+        self.travel_sections.trim();
+    }
+
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.sections.shrink_to_fit();
+        self.travel_sections.shrink_to_fit();
+    }
+}
 /// The nether portal state of the world (`Game::portals`).
 #[derive(Default)]
 pub(super) struct Portals {
@@ -131,8 +165,7 @@ pub(super) struct Portals {
     /// Whether the last tick's `handlePortalTransitionEffect` found the
     /// player inside a nether portal: it closes any screen opened meanwhile.
     client_was_inside: bool,
-    /// Items and mobs, by entity id.
-    pub(super) entities: HashMap<u32, PortalState>,
+    pub(super) level: LevelPortals,
     /// Positions before this tick's moves, by entity id.
     pub(super) before: FxHashMap<u32, Vec3>,
     /// End portal contacts on accepted boat packet moves, before the entity
@@ -168,11 +201,6 @@ pub(super) struct Portals {
     saving: Option<(u64, u64)>,
     /// Why the saved arrivals did not read: their file is kept before a new one takes its name.
     unreadable: Option<String>,
-    /// Per-chunk portal palette masks, kept across ticks (portal_sections).
-    pub(super) sections: horizon_client::portal_sections::PortalSections,
-    /// The same for the states a player's own portal pass reads (`tick_server_travel`: a Nether portal, an End
-    /// portal, an End gateway), kept per level like `sections`.
-    pub(super) travel_sections: horizon_client::portal_sections::PortalSections,
     /// The attributes a respawn hands from the old player to the new one.
     pub(super) respawn_attributes: respawn_attributes::RespawnAttributes,
 }
@@ -1133,10 +1161,10 @@ impl Game<'_> {
         // position when no snapshot was taken). The snapshot semantics
         // are kept: the opening pass clears last tick's, the others leave
         // `before` as it is.
-        if self.portals.entities.is_empty() {
-            let mut sections = std::mem::take(&mut self.portals.sections);
+        if self.portals.level.entities.is_empty() {
+            let mut sections = std::mem::take(&mut self.portals.level.sections);
             let may_hold = self.level_may_hold_portal(&mut sections);
-            self.portals.sections = sections;
+            self.portals.level.sections = sections;
             if !may_hold && !self.level_may_hold_travel_portal() {
                 if opening {
                     self.portals.before.clear();
@@ -1158,7 +1186,7 @@ impl Game<'_> {
         // states while their entities are outside the simulation distance.
         let entity_ticking = self.entity_ticking_area();
         let frozen = self.mobs_below_off_level();
-        let tracked = &self.portals.entities;
+        let tracked = &self.portals.level.entities;
         // The crystals handle theirs in their own tick (`tick_crystals`).
         let mut present: std::collections::HashSet<u32> =
             self.crystals.iter().map(|crystal| crystal.id).collect();
@@ -1201,7 +1229,10 @@ impl Game<'_> {
             }
         });
         self.portals.before = before;
-        self.portals.entities.retain(|id, _| present.contains(id));
+        self.portals
+            .level
+            .entities
+            .retain(|id, _| present.contains(id));
         // SulfurCube.tickFuse runs before Entity.handlePortal. A cube removed
         // there must neither decrement its cooldown nor travel before its blast.
         // Only consulted per leaving id below: with nothing tracked due,
@@ -1220,14 +1251,14 @@ impl Game<'_> {
             if removed_before_portal.contains(&id) {
                 continue;
             }
-            let Some(state) = self.portals.entities.get_mut(&id) else {
+            let Some(state) = self.portals.level.entities.get_mut(&id) else {
                 continue;
             };
             if let Some(entry) = state.handle(allowed, 0, delay) {
                 leaving.push((id, entry));
             }
             if state.cooldown == 0 && state.process.is_none() {
-                self.portals.entities.remove(&id);
+                self.portals.level.entities.remove(&id);
             }
         }
         for (id, entry) in leaving {
@@ -1240,7 +1271,12 @@ impl Game<'_> {
                         .is_some_and(|mount| self.vehicle_tree_contains_mount(id, mount))
                 })
             }) {
-                let cooldown = self.portals.entities.get(&id).map_or(0, |s| s.cooldown);
+                let cooldown = self
+                    .portals
+                    .level
+                    .entities
+                    .get(&id)
+                    .map_or(0, |s| s.cooldown);
                 self.portals.carried_cooldown.insert(id, cooldown);
                 if let Some(c) = self.carts.iter().find(|c| c.id == id) {
                     self.portals.carried_motion.insert(id, c.velocity);
@@ -1265,21 +1301,21 @@ impl Game<'_> {
             .get("PortalCooldown")
             .and_then(horizon_client::nbt_path::int_value)
             .unwrap_or(0);
-        if let Some(traveller) = self.end.gateways.get_mut(&id) {
+        if let Some(traveller) = self.end.travel.travellers.get_mut(&id) {
             traveller.set_cooldown(cooldown);
         }
-        if cooldown != 0 || self.portals.entities.contains_key(&id) {
-            let state = self.portals.entities.entry(id).or_default();
+        if cooldown != 0 || self.portals.level.entities.contains_key(&id) {
+            let state = self.portals.level.entities.entry(id).or_default();
             state.cooldown = cooldown;
             if cooldown == 0 && state.process.is_none() {
-                self.portals.entities.remove(&id);
+                self.portals.level.entities.remove(&id);
             }
         }
     }
     /// `Entity.load` on a live entity (`/data merge`): `getIntOr("PortalCooldown", 0)`
     /// takes any numeric tag and leaves the portal process as it is.
     pub(super) fn reload_portal_cooldown(&mut self, id: u32, tag: &Tag) {
-        if let Some(portal) = self.portals.entities.get_mut(&id) {
+        if let Some(portal) = self.portals.level.entities.get_mut(&id) {
             portal.cooldown = tag
                 .get("PortalCooldown")
                 .and_then(horizon_client::nbt_path::int_value)
@@ -1295,8 +1331,8 @@ impl Game<'_> {
     /// state does not know is not on a cooldown, and writes 0.
     pub(super) fn save_portal_cooldown(&self, id: u32, tag: &mut Tag) {
         // An entity inside an End gateway counts down on the gateway's state.
-        let cooldown = self.end.gateways.get(&id).map_or_else(
-            || horizon_client::nether_portal::portal_cooldown(&self.portals.entities, id),
+        let cooldown = self.end.travel.travellers.get(&id).map_or_else(
+            || horizon_client::nether_portal::portal_cooldown(&self.portals.level.entities, id),
             |traveller| traveller.cooldown(),
         );
         horizon_client::nether_portal::put_portal_cooldown(tag, cooldown);
@@ -1346,6 +1382,7 @@ impl Game<'_> {
     pub(super) fn restart_portal_cooldown(&mut self, id: u32) -> bool {
         if self
             .portals
+            .level
             .entities
             .get(&id)
             .is_some_and(|state| state.cooldown > 0)
@@ -1360,7 +1397,7 @@ impl Game<'_> {
     /// leaving the existing portal process intact.
     pub(super) fn set_portal_cooldown(&mut self, id: u32) {
         let delay = self.dimension_changing_delay(id);
-        self.portals.entities.entry(id).or_default().cooldown = delay;
+        self.portals.level.entities.entry(id).or_default().cooldown = delay;
     }
     /// `LivingEntity.canUsePortal` over a player's body and its transport
     /// (arismoko/horizon#943): `Entity.canUsePortal(false)` (alive, nobody's passenger) and
@@ -1531,7 +1568,7 @@ impl Game<'_> {
     ) -> Option<(BlockPos, Plan)> {
         use horizon_client::nether_portal::portal_cooldown;
         let (width, height) = entity.portal_size().filter(|_| entity.portal_sweeps())?;
-        if portal_cooldown(&self.portals.entities, entity.id()) > 0 {
+        if portal_cooldown(&self.portals.level.entities, entity.id()) > 0 {
             return None;
         }
         let entry = self.swept_portal_box(from, to, entity.portal_bounds(to)?, sections)?;
@@ -1554,20 +1591,20 @@ impl Game<'_> {
         }
         let (id, at) = (self.crystals[i].id, self.crystals[i].position);
         let bounds = self.crystals[i].bounds();
-        let mut sections = std::mem::take(&mut self.portals.sections);
+        let mut sections = std::mem::take(&mut self.portals.level.sections);
         let entry = self.swept_portal_box(at, at, bounds, &mut sections);
-        self.portals.sections = sections;
-        if entry.is_none() && !self.portals.entities.contains_key(&id) {
+        self.portals.level.sections = sections;
+        if entry.is_none() && !self.portals.level.entities.contains_key(&id) {
             return None;
         }
         let delay = self.dimension_changing_delay(id);
-        let state = self.portals.entities.entry(id).or_default();
+        let state = self.portals.level.entities.entry(id).or_default();
         if let Some(entry) = entry {
             state.set_inside(entry, delay);
         }
         let through = state.handle(true, 0, delay);
         if state.cooldown == 0 && state.process.is_none() {
-            self.portals.entities.remove(&id);
+            self.portals.level.entities.remove(&id);
         }
         through
     }
@@ -1594,7 +1631,7 @@ impl Game<'_> {
         if (from == reached && reached == to) || self.portals.boat_end_contacts.contains_key(&id) {
             return;
         }
-        let mut sections = std::mem::take(&mut self.portals.sections);
+        let mut sections = std::mem::take(&mut self.portals.level.sections);
         let entry = self
             .swept_portal_box(
                 from,
@@ -1609,7 +1646,7 @@ impl Game<'_> {
                     None
                 }
             });
-        self.portals.sections = sections;
+        self.portals.level.sections = sections;
         if let Some(pos) = entry
             && self.is_end_portal(self.world.block(pos.x, pos.y, pos.z))
         {
@@ -1654,7 +1691,7 @@ impl Game<'_> {
             }
         }
         let mut inside: Vec<(u32, BlockPos, i32)> = Vec::new();
-        let mut portal_sections = std::mem::take(&mut self.portals.sections);
+        let mut portal_sections = std::mem::take(&mut self.portals.level.sections);
         let dim = self.dim;
         let keep_other_contacts = |id: &u32, contact: &mut (Dim, BlockPos)| {
             contact.0 != dim || (only.is_none() && ridden.contains(id))
@@ -1663,7 +1700,7 @@ impl Game<'_> {
         // sweep below can meet a portal block, so the walk would find nothing.
         if self.portals.met.is_empty() && !self.level_may_hold_portal(&mut portal_sections) {
             self.portals.boat_end_contacts.retain(keep_other_contacts);
-            self.portals.sections = portal_sections;
+            self.portals.level.sections = portal_sections;
             return;
         }
         // Only the entities that ticked (which began in entity-ticking chunks)
@@ -1718,10 +1755,11 @@ impl Game<'_> {
                 inside.push((id, pos, self.dimension_changing_delay(id)));
             }
         });
-        self.portals.sections = portal_sections;
+        self.portals.level.sections = portal_sections;
         self.portals.boat_end_contacts.retain(keep_other_contacts);
         for (id, pos, delay) in inside {
             self.portals
+                .level
                 .entities
                 .entry(id)
                 .or_default()
@@ -2585,7 +2623,7 @@ impl Game<'_> {
         if self.remote.is_some() {
             return None;
         }
-        let mut sections = std::mem::take(&mut self.portals.sections);
+        let mut sections = std::mem::take(&mut self.portals.level.sections);
         let half = f64::from(0.98_f32) / 2.0;
         let bounds = Aabb::new(
             Vec3::new(f.position.x - half, f.position.y, f.position.z - half),
@@ -2596,7 +2634,7 @@ impl Game<'_> {
             ),
         );
         let entry = self.swept_portal_box(f.previous, f.position, bounds, &mut sections);
-        self.portals.sections = sections;
+        self.portals.level.sections = sections;
         let delay = self.dimension_changing_delay(f.id);
         if let Some(entry) = entry {
             f.portal.set_inside(entry, delay);
@@ -2733,7 +2771,10 @@ impl Game<'_> {
         self.regions.tasks.arrivals.clear();
         self.portals = Portals {
             // The active level is the mod's own: its entities' portal processes and cooldowns stay.
-            entities: std::mem::take(&mut self.portals.entities),
+            level: LevelPortals {
+                entities: std::mem::take(&mut self.portals.level.entities),
+                ..Default::default()
+            },
             loaded: true,
             unreadable: self.portals.unreadable.take(),
             ..Default::default()
@@ -3009,9 +3050,9 @@ mod tests {
             game.update_chunk_tickets();
             assert!(game.entity_ticking_area()(0, 0));
             game.set_portal_cooldown(leaf);
-            let cooldown = game.portals.entities[&leaf].cooldown;
+            let cooldown = game.portals.level.entities[&leaf].cooldown;
             game.handle_entity_portals();
-            assert_eq!(game.portals.entities[&leaf].cooldown, cooldown);
+            assert_eq!(game.portals.level.entities[&leaf].cooldown, cooldown);
             game.send_through_portal(root, BlockPos::new(0, 64, 0));
             assert!(game.mob_object(root).is_none());
             assert!(game.mob_object(child).is_none());
@@ -3047,7 +3088,10 @@ mod tests {
             assert!(game.mobs.iter().any(|m| m.id == new_child));
             assert!(game.mobs_below_off_level().contains(&new_child));
             assert!(game.mobs_below_off_level().contains(&new_leaf));
-            assert_eq!(game.portals.entities[&new_root].cooldown, ENTITY_DELAY);
+            assert_eq!(
+                game.portals.level.entities[&new_root].cooldown,
+                ENTITY_DELAY
+            );
             assert!(
                 game.persist_raw(new_root)
                     .unwrap()
@@ -3273,7 +3317,7 @@ mod tests {
         entry: BlockPos,
         expected: i32,
     ) {
-        game.portals.entities.insert(
+        game.portals.level.entities.insert(
             id,
             PortalState {
                 cooldown: 0,
@@ -3285,7 +3329,7 @@ mod tests {
             },
         );
         game.set_portal_cooldown(id);
-        let state = game.portals.entities.get_mut(&id).unwrap();
+        let state = game.portals.level.entities.get_mut(&id).unwrap();
         assert_eq!(state.cooldown, expected);
         let process = state.process.unwrap();
         assert_eq!(process.entry, entry);
@@ -3293,9 +3337,9 @@ mod tests {
         assert!(process.inside);
         state.cooldown = 1;
         assert!(game.restart_portal_cooldown(id));
-        assert_eq!(game.portals.entities[&id].cooldown, expected);
+        assert_eq!(game.portals.level.entities[&id].cooldown, expected);
         let delay = game.dimension_changing_delay(id);
-        let state = game.portals.entities.get_mut(&id).unwrap();
+        let state = game.portals.level.entities.get_mut(&id).unwrap();
         assert_eq!(state.handle(true, 0, delay), Some(entry));
         assert_eq!(state.cooldown, expected);
         assert_eq!(state.handle(true, 0, delay), None);
@@ -3946,7 +3990,7 @@ mod tests {
         let end_portal = registry.default_state("minecraft:end_portal").unwrap();
 
         let drop_sand = |game: &mut Game<'_>, y, start_y, velocity_y| {
-            game.portals.sections = Default::default();
+            game.portals.level.sections = Default::default();
             game.portals.arrivals.clear();
             game.dropped.clear();
             game.falling.clear();
