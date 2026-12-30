@@ -897,6 +897,7 @@ mod motion_field;
 mod motion_guide;
 mod native_post;
 use crate::render_slots as native_render;
+use crate::section_map::SectionMap;
 mod deferred;
 mod native_shadow;
 mod native_sky;
@@ -2646,7 +2647,7 @@ pub struct Renderer {
     block_entity_marks: std::cell::RefCell<BlockEntityMarks>,
     /// When each section was first uploaded (`RenderSection.uploadedTime`): kept across meshing
     /// it again, gone with its column. Sections that fade in over far terrain are not in it.
-    section_uploaded: FxHashMap<SectionKey, std::time::Instant>,
+    section_uploaded: SectionMap<std::time::Instant>,
     /// When `section_uploaded` last gained a section: once the fade time has passed since,
     /// every section is whole and frames skip the per-section lookups.
     newest_upload: Option<std::time::Instant>,

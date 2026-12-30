@@ -143,6 +143,7 @@ pub mod report;
 pub mod screen_draw;
 pub mod screen_effects;
 pub mod sculk;
+pub mod section_map;
 pub mod section_mask;
 pub mod server_terrain;
 pub mod settings;

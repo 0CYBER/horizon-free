@@ -1496,6 +1496,7 @@ impl Renderer {
             }
             self.occlusion.remove_column(x, z);
             self.deferred_sections.remove_column((x, z));
+            self.section_uploaded.remove_column((x, z));
             let retiring = !self.lod_cutout.is_empty() && self.lod_cutout.contains(&(x, z));
             let fade = retiring || !self.lods.is_empty();
             if !fade {
@@ -1518,7 +1519,6 @@ impl Renderer {
                 if self.light_blocks.remove(&key).is_some() {
                     self.light_revision += 1;
                 }
-                self.section_uploaded.remove(&key);
                 if !fade {
                     continue;
                 }
@@ -1566,7 +1566,8 @@ impl Renderer {
         let before = self.light_blocks.len();
         self.light_blocks.retain(|key, _| kept(key));
         self.light_revision += (before - self.light_blocks.len()) as u64;
-        self.section_uploaded.retain(|key, _| kept(key));
+        self.section_uploaded
+            .retain_columns(|column| !gone.contains(&column));
         let released = self.sections.remove_columns(&gone);
         self.release_meshes(released);
     }

@@ -5,6 +5,7 @@
 use crate::fast_hash::{FxHashMap, FxHashSet};
 use crate::ghost_blocks::DrawnRegion;
 use crate::mod_chunk_tickets::{ModTicket, ModTickets};
+use crate::section_map::SectionMap;
 use crate::section_mask::SectionMask;
 use crate::{
     chunk::Chunk,
@@ -1418,7 +1419,7 @@ pub struct Streaming {
     meshing: FxHashMap<(i32, i32, i32), u64>,
     /// The sequence each section's latest accepted mesh was dispatched at
     /// (`CompiledSectionMesh.compileTaskStartTimeNs`).
-    compile_started: FxHashMap<(i32, i32, i32), u64>,
+    compile_started: SectionMap<u64>,
     /// Chunks whose light is current.
     lit: LitColumns,
     /// Columns whose sections have been meshed at least once.
@@ -6075,24 +6076,28 @@ fn whole_relight_columns(
 /// forgets ~3,700 columns, 1.7 ms of lookups), else by key.
 fn forget_pending_sections(
     meshing: &mut FxHashMap<(i32, i32, i32), u64>,
-    compile_started: &mut FxHashMap<(i32, i32, i32), u64>,
+    compile_started: &mut SectionMap<u64>,
     waiting: &mut FxHashMap<(i32, i32), SectionMask>,
     gone: &FxHashSet<(i32, i32)>,
     sections: i32,
 ) {
-    let lookups = gone.len().saturating_mul(sections.max(0) as usize);
-    if lookups > meshing.len() + compile_started.len() + waiting.len() {
-        let kept = |&(x, _, z): &(i32, i32, i32)| !gone.contains(&(x, z));
-        meshing.retain(|k, _| kept(k));
-        compile_started.retain(|k, _| kept(k));
-        waiting.retain(|key, _| !gone.contains(key));
+    // One pass over a store, or a lookup in it for each key: whichever is shorter.
+    if gone.len().saturating_mul(sections.max(0) as usize) > meshing.len() {
+        meshing.retain(|&(x, _, z), _| !gone.contains(&(x, z)));
     } else {
         for &(x, z) in gone {
-            waiting.remove(&(x, z));
             for sy in 0..sections {
                 meshing.remove(&(x, sy, z));
-                compile_started.remove(&(x, sy, z));
             }
+        }
+    }
+    if gone.len() > compile_started.column_count() + waiting.len() {
+        compile_started.retain_columns(|column| !gone.contains(&column));
+        waiting.retain(|key, _| !gone.contains(key));
+    } else {
+        for &column in gone {
+            compile_started.remove_column(column);
+            waiting.remove(&column);
         }
     }
 }
@@ -6247,7 +6252,7 @@ fn submit_mesh_candidates(
     deferral: &mut deferred::Deferral,
     meshing: &mut FxHashMap<(i32, i32, i32), u64>,
     skip_all_air: bool,
-    compile_started: &mut FxHashMap<(i32, i32, i32), u64>,
+    compile_started: &mut SectionMap<u64>,
     uploads: &mut Vec<((i32, i32, i32), SectionMesh)>,
     sequence: &mut u64,
     order: &mut u64,
@@ -8015,7 +8020,7 @@ mod tests {
     struct MeshPass {
         meshed: FxHashSet<(i32, i32)>,
         meshing: FxHashMap<(i32, i32, i32), u64>,
-        compile_started: FxHashMap<(i32, i32, i32), u64>,
+        compile_started: SectionMap<u64>,
         uploads: Vec<((i32, i32, i32), SectionMesh)>,
         sequence: u64,
         order: u64,
@@ -8208,7 +8213,10 @@ mod tests {
             "resolved sections are not in flight"
         );
         for sy in 0..4i32 {
-            assert_eq!(pass.compile_started[&(0, sy, 0)], sy as u64 + 1);
+            assert_eq!(
+                pass.compile_started.get(&(0, sy, 0)),
+                Some(&(sy as u64 + 1))
+            );
         }
         assert!(pass.meshed.contains(&(0, 0)), "the column counts as meshed");
         assert!(world.dirty_sections.is_empty());
@@ -8253,7 +8261,7 @@ mod tests {
         // a remesh dispatched at 41 is still in flight.
         let mut pass = MeshPass {
             meshing: FxHashMap::from_iter([((0, 7, 0), 41)]),
-            compile_started: FxHashMap::from_iter([((0, 7, 0), 40)]),
+            compile_started: SectionMap::from_iter([((0, 7, 0), 40)]),
             sequence: 41,
             ..Default::default()
         };
@@ -8269,7 +8277,7 @@ mod tests {
             !pass.meshing.contains_key(&(0, 7, 0)),
             "the pre-break job's result must be stale on arrival"
         );
-        assert_eq!(pass.compile_started[&(0, 7, 0)], 42);
+        assert_eq!(pass.compile_started.get(&(0, 7, 0)), Some(&42));
         assert!(pass.meshed.contains(&(0, 0)));
         assert!(world.dirty_sections.is_empty());
     }
@@ -8356,7 +8364,7 @@ mod tests {
         ] {
             let gone: FxHashSet<(i32, i32)> = gone.into_iter().collect();
             let mut meshing: FxHashMap<_, u64> = pending.iter().map(|&k| (k, 1)).collect();
-            let mut started = meshing.clone();
+            let mut started: SectionMap<u64> = pending.iter().map(|&k| (k, 1)).collect();
             let mut waiting = FxHashMap::<_, SectionMask>::default();
             for &(x, sy, z) in &pending {
                 waiting.entry((x, z)).or_default().insert(sy as usize);
@@ -8376,7 +8384,7 @@ mod tests {
             let mut left: Vec<_> = meshing.into_keys().collect();
             left.sort();
             assert_eq!(left, expected);
-            let mut left: Vec<_> = started.into_keys().collect();
+            let mut left: Vec<_> = started.keys().collect();
             left.sort();
             assert_eq!(left, expected);
         }
