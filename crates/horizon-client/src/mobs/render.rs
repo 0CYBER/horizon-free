@@ -3070,7 +3070,10 @@ pub fn drawn_textures_picking(
     let cem_key = cem_key(&model_key);
     let mut names = Vec::new();
     let custom_body = (!cem.is_empty())
-        .then(|| cem.layer_picked(cem_key, pick(cem_key)))
+        .then(|| {
+            let key = cem.climate_key(cem_key, m);
+            cem.layer_picked(key, pick(key))
+        })
         .flatten();
     push(&mut names, custom_body, texture.into_owned());
     let mut all_layers = layers(m, m.age as f32, worn);
@@ -3127,9 +3130,44 @@ fn resolve_layer<'a>(
     };
     Some((custom, part))
 }
+/// EMF's biped pose transfer keeps each armour mesh's own pivots. Only named
+/// humanoid transforms cross layers, never visibility or pack-local bones.
+fn pose_armor(body: &Part, poses: &Poses, armor: &Part, out: &mut Poses) {
+    *out.get(&armor.name) = poses.pose(body);
+    for target in &armor.children {
+        let name = target.name.as_str();
+        if !matches!(
+            name,
+            "head" | "body" | "left_arm" | "right_arm" | "left_leg" | "right_leg"
+        ) {
+            continue;
+        }
+        let Some(source) = body.children.iter().find(|p| p.name == name) else {
+            continue;
+        };
+        let mut pose = poses.pose(source);
+        for (i, value) in pose[..3].iter_mut().enumerate() {
+            *value += target.pose[i] - source.pose[i];
+        }
+        *out.get(name) = pose;
+    }
+    // Baby leggings have a separate waist beside the empty torso. Move it
+    // around the torso pivot as if it were a child, in model pixels.
+    if let Some(waist) = armor.children.iter().find(|p| p.name == "waist")
+        && let Some(torso) = armor.children.iter().find(|p| p.name == "body")
+    {
+        let mut pose = out.pose(torso);
+        let offset = glam::Vec3::from_slice(&waist.pose) - glam::Vec3::from_slice(&torso.pose);
+        let position = posed(glam::Mat4::IDENTITY, pose).transform_point3(offset / 16.0) * 16.0;
+        pose[..3].copy_from_slice(&position.to_array());
+        *out.get("waist") = pose;
+    }
+}
+
 /// Resets `poses` onto `part`, applies vanilla animations, any custom CEM animation, and finally
 /// `living_model_posed` listeners when any mod subscribes.
 fn pose_layer(
+    animated_body: Option<(&Part, &Poses)>,
     model_key: &str,
     part: &std::sync::Arc<Part>,
     custom: Option<&super::cem::CemLayer>,
@@ -3150,6 +3188,10 @@ fn pose_layer(
     anim::setup(m, s, poses, &data.animations);
     if let Some(animation) = custom.and_then(|c| c.animation.as_ref()) {
         animation.run(m, s, poses);
+    } else if let Some((body, body_poses)) = animated_body
+        && armor_slot(model_key).is_some()
+    {
+        pose_armor(body, body_poses, part, poses);
     }
     fire_living_model_posed(m, alpha, model_key, part, poses);
 }
@@ -3282,7 +3324,7 @@ fn posed_body(
     });
     if !reused {
         pose_layer(
-            &model_key, &model, custom, m, alpha, &s, data, None, &mut poses,
+            None, &model_key, &model, custom, m, alpha, &s, data, None, &mut poses,
         );
     }
     let anchors = custom.map_or(Vec::new(), |c| c.anchors.clone());
@@ -3462,6 +3504,7 @@ fn render_visible_with_packs(
     };
     let mut poses = Poses::pooled();
     pose_layer(
+        None,
         &model_key,
         model,
         custom_body,
@@ -3770,6 +3813,9 @@ fn render_visible_with_packs(
     // One Poses refilled for every layer (armour draws up to seven): it keeps
     // its maps' capacity. Only borrow from the pool when this mob actually has layers or swirl.
     let mut layer_poses = Option::<anim::PooledPoses>::None;
+    let animated_body = custom_body
+        .and_then(|c| c.animation.as_ref())
+        .map(|_| (model.as_ref(), &*poses));
     let body_keys = [&*model_key, cem_key];
     let shown = shown_equipment();
     let hidden_stock = super::stock_layer_mask::hidden_stock_layers();
@@ -3832,6 +3878,7 @@ fn render_visible_with_packs(
                 lp.copy_from(&poses);
             } else {
                 pose_layer(
+                    animated_body,
                     &layer.model,
                     part,
                     custom,
@@ -4063,7 +4110,18 @@ fn render_visible_with_packs(
         }
     {
         let lp = layer_poses.get_or_insert_with(Poses::pooled);
-        pose_layer(model, part, custom, m, alpha, &s, data, skin.as_deref(), lp);
+        pose_layer(
+            None,
+            model,
+            part,
+            custom,
+            m,
+            alpha,
+            &s,
+            data,
+            skin.as_deref(),
+            lp,
+        );
         // `RenderTypes.energySwirl`'s texture offset, as the sprite-local UV.
         let (du, dv) = (x_offset % 1.0, s.age * 0.01 % 1.0);
         let start = out.len();
@@ -4715,6 +4773,88 @@ mod tests {
         mob.age = 37;
         let data = empty_mob_data();
         (mob, data)
+    }
+
+    #[test]
+    fn cem_zombie_armor_follows_the_animated_body_unless_it_animates_itself() {
+        use horizon_assets::resource_source::{Resource, ResourceSource};
+        use std::sync::Arc;
+        let (mut mob, data) = humanoid_zombie();
+        let kind = Arc::make_mut(&mut mob.kind);
+        for layer in ["main", "helmet", "chestplate", "leggings", "boots"] {
+            kind.layers
+                .insert(format!("zombie#{layer}"), kind.model.clone());
+        }
+        let source = ResourceSource::indexed([
+            ("assets/minecraft/optifine/cem/zombie.jem".into(), Resource::bytes(br#"{"models":[
+                {"part":"root","attach":true,"animations":[{"root.tx":"8","head.ty":"4",
+                "body.rz":"1","left_arm.rx":"1","right_arm.sx":"2","right_leg.tx":"6","left_leg.tz":"3"}]}
+            ]}"#.to_vec())),
+            ("assets/minecraft/optifine/cem/zombie_boots.jem".into(), Resource::bytes(br#"{"models":[
+                {"part":"root","attach":true,"animations":[{"root.tx":"-8"}]}
+            ]}"#.to_vec())),
+        ].into());
+        let types = [("minecraft:zombie".into(), mob.kind.clone())].into();
+        *data.cem.write().unwrap() = Arc::new(crate::mobs::cem::CemModels::load(&source, &types));
+        let gold = [("entity/equipment/humanoid/gold".to_owned(), None)];
+        let worn = WornArmor {
+            armor: std::array::from_fn(|_| {
+                Some(WornPiece {
+                    layers: &gold,
+                    trim: None,
+                })
+            }),
+            body: None,
+        };
+        let mut out = Vec::new();
+        render_with(
+            &mob,
+            0.5,
+            glam::DVec3::ZERO,
+            &|_| Some([0., 0., 1., 1.]),
+            0xf0f0,
+            &data,
+            &worn,
+            &[],
+            &mut out,
+        );
+        // All five meshes start identical. Compare the vertices actually drawn.
+        assert_eq!(out.len(), 5 * 7 * 4);
+        let (meshes, _) = out.as_chunks::<{ 7 * 4 }>();
+        let body = &meshes[0];
+        for layer in &meshes[1..4] {
+            for (vertex, armor) in body.iter().zip(layer) {
+                // Vanilla's VIEW_OFFSET_Z_LAYERING moves equipment toward the camera.
+                let expected = glam::Vec3::from_array(vertex.pos) * (4095.0 / 4096.0);
+                assert!(glam::Vec3::from_array(armor.pos).abs_diff_eq(expected, 2e-6));
+            }
+        }
+        // The boots' own root translation places the torso half a block left.
+        assert!((meshes[4][0].pos[0] + 0.5 * (4095.0 / 4096.0)).abs() < 2e-6);
+    }
+
+    #[test]
+    fn cem_baby_leggings_keep_their_pivot_and_rotate_the_waist_with_the_body() {
+        let model = |y| {
+            Part::parse(
+                "root",
+                &serde_json::json!({"children": {
+                    "body": {"pose": [0, y, 0]}, "waist": {"pose": [0, 19, 0]}
+                }}),
+            )
+        };
+        // BabyZombieModel and HumanoidModel.createBabyArmorMesh.
+        let body = model(17.5);
+        let armor = model(18.0);
+        let mut source = Poses::new(&body);
+        *source.get("body") = [1., 18.5, 3., 0., 0., PI / 2., 1., 2., 1.];
+        let mut target = Poses::new(&armor);
+        pose_armor(&body, &source, &armor, &mut target);
+        assert_eq!(target.get("body")[..3], [1., 19., 3.]);
+        // One pixel down, doubled and turned a quarter turn, is two left.
+        let waist = target.get("waist");
+        assert!(glam::Vec3::from_slice(waist).abs_diff_eq(glam::vec3(-1., 19., 3.), 1e-5));
+        assert_eq!(waist[3..], [0., 0., PI / 2., 1., 2., 1.]);
     }
 
     // The mods' post hooks' posed parts are kept from the body's own draw, on every entry the game draws

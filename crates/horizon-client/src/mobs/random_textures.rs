@@ -215,6 +215,7 @@ pub fn choose(
             }
         }
         for key in keys {
+            let key = cem.climate_key(key, m);
             if let Some(rules) = cem.model_rules(key) {
                 choice
                     .models

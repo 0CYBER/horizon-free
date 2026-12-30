@@ -1,10 +1,8 @@
 //! OptiFine custom entity models over Horizon's mob model layers: `optifine/cem/<name>.jem` (or
 //! `cem/<name>/<name>.jem`, and Entity Model Features' `emf/cem/`, which wins) maps to one layer
 //! (`zombie.jem` to `zombie#main`, `sheep_wool.jem` to `sheep#wool`), its parts to the layer's
-//! vanilla parts, and its boxes join or replace theirs. A layer without its own model takes the
-//! one it falls back to: a baby's adult (OptiFine's fallbacks, and Entity Model Features' for
-//! horses too), and the few of [`FALLBACKS`], following their chains (`cat_baby_collar` to
-//! `cat_collar` to `cat`).
+//! vanilla parts, and its boxes join or replace theirs. Since 26.1 babies have their own
+//! meshes, so EMF only shares files through explicit layer fallbacks (see [`FALLBACKS`]).
 //!
 //! An armour model (`zombie_outer_armor`, `zombie_inner_armor`) reshapes the layers 26.3 draws a
 //! humanoid's equipment on: the outer one its helmet, chestplate and boots, the inner one its
@@ -36,7 +34,7 @@ use horizon_optifine::cem::{
 use horizon_optifine::properties::Properties;
 use horizon_optifine::random::{MAX_INDEX, Rules};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 
@@ -95,9 +93,6 @@ impl CemLayer {
     }
 }
 
-/// How many fallbacks a chain follows (`cat_baby_collar`, `cat_collar`, `cat` takes two).
-const FALLBACK_STEPS: usize = 3;
-
 impl CemModels {
     /// The `.jem` files under `root` applied to the layers of `types`, and the layers the
     /// packs' pre-1.21.5 mob textures paint ([`LEGACY`]).
@@ -115,36 +110,39 @@ impl CemModels {
         files: &BTreeMap<String, Vec<String>>,
         vanilla: &HashMap<&str, (&Arc<Part>, &str)>,
     ) -> (Self, Vec<String>) {
-        // Every model name a file can shape: the files' own, and the names that fall back to
-        // them, a chain of fallbacks deep.
-        let mut names: BTreeSet<String> = files.keys().cloned().collect();
-        let mut frontier: Vec<String> = names.iter().cloned().collect();
-        for _ in 0..FALLBACK_STEPS {
-            frontier = frontier
-                .iter()
-                .flat_map(|name| fallback_names(name))
-                .filter(|name| names.insert(name.clone()))
-                .collect();
-        }
         // The files each layer may take, best first: the first that parses wins. Every name of
-        // the layer's own file in name order, then the files its names fall back to, nearest
-        // first. Two names of one layer (`llama_decor` and `trader_llama_decor` are both
+        // the layer's own file in name order, then their fallbacks. Two names of one layer
+        // (`llama_decor` and `trader_llama_decor` are both
         // `llama#decor`, `skeleton_horse_armor` and `zombie_horse_armor` both
         // `undead_horse_armor#main`) give it the first's, and the second's if the first is
         // broken; within one name, EMF's file before OptiFine's.
         let mut plan: HashMap<String, Vec<(usize, &str)>> = HashMap::new();
-        for name in &names {
-            let chain = || std::iter::successors(Some(name.clone()), |n| falls_back_to(n));
+        for name in files.keys() {
             for key in layer_keys(name) {
-                if !vanilla.contains_key(key.as_str()) {
-                    continue;
+                if vanilla.contains_key(mesh_key(&key)) {
+                    // EMF slot files precede legacy outer/inner armour.
+                    let priority =
+                        if name.ends_with("_outer_armor") || name.ends_with("_inner_armor") {
+                            2
+                        } else {
+                            0
+                        };
+                    plan.entry(key).or_default().push((priority, name));
                 }
-                let candidates = plan.entry(key).or_default();
-                for (depth, target) in chain().take(FALLBACK_STEPS + 1).enumerate() {
-                    if let Some((file, _)) = files.get_key_value(&target) {
-                        candidates.push((depth, file.as_str()));
-                    }
-                }
+            }
+        }
+        for &key in vanilla.keys() {
+            let slot = layer_suffix(key);
+            if matches!(slot, "helmet" | "chestplate" | "leggings" | "boots")
+                && files.contains_key(slot)
+            {
+                plan.entry(key.to_owned()).or_default().push((1, slot));
+            }
+        }
+        for &(name, fallback) in FALLBACKS {
+            let key = layer_key(name);
+            if vanilla.contains_key(key.as_str()) && files.contains_key(fallback) {
+                plan.entry(key).or_default().push((1, fallback));
             }
         }
         // Each file parsed once, when a layer first tries it.
@@ -173,7 +171,7 @@ impl CemModels {
             let Some(Some(jem)) = parsed.get(path) else {
                 continue;
             };
-            let (part, kind) = vanilla[key.as_str()];
+            let (part, kind) = vanilla[mesh_key(&key)];
             // The random-model rules beside the `.jem` (same folder, same name) feed
             // `rule_index`: a grazing cow's `optifine/cem/cow.properties`.
             let rules = load_rules(root, path);
@@ -186,9 +184,10 @@ impl CemModels {
             // A fallback onto another layer (the cat's collar from `cat`) takes the geometry
             // only: the layer keeps its own texture.
             let own_layers = layer_keys(name);
-            if !own_layers
-                .iter()
-                .any(|k| layer_suffix(k) == layer_suffix(&key))
+            if name != layer_suffix(&key)
+                && !own_layers
+                    .iter()
+                    .any(|k| layer_suffix(k) == layer_suffix(&key))
             {
                 layer.texture = None;
                 layer.borrowed = true;
@@ -226,7 +225,28 @@ impl CemModels {
 
     /// The layer `key` as `m` draws it: the random model variant it picked, or the file's own.
     pub fn layer_of(&self, key: &str, m: &Mob) -> Option<&CemLayer> {
+        let key = self.climate_key(key, m);
         self.layer_picked(key, m.random_textures.model(key))
+    }
+
+    /// The chicken and pig renderers share one baby mesh across climates.
+    /// EMF selects a separate file by registered variant when present.
+    pub(super) fn climate_key<'a>(&self, key: &'a str, m: &Mob) -> &'a str {
+        let specific = match (key, m.extra.variant) {
+            ("chicken_baby#main", 1) => "warm_chicken_baby#main",
+            ("chicken_baby#main", 2) => "cold_chicken_baby#main",
+            ("pig_baby#main", 1) => "warm_pig_baby#main",
+            ("pig_baby#main", 2) => "cold_pig_baby#main",
+            ("chicken_baby#main", _) => "temperate_chicken_baby#main",
+            ("pig_baby#main", _) => "temperate_pig_baby#main",
+            ("cow_baby#main", _) => "temperate_cow_baby#main",
+            _ => return key,
+        };
+        if self.layers.contains_key(specific) {
+            specific
+        } else {
+            key
+        }
     }
 
     /// The layer `key`'s random model variant `pick`; the file's own for 1 or a missing one.
@@ -528,6 +548,11 @@ fn layer_keys(name: &str) -> Vec<String> {
 
 /// The model layer a CEM model name reshapes.
 fn layer_key(name: &str) -> String {
+    if let Some((base, slot @ ("helmet" | "chestplate" | "leggings" | "boots"))) =
+        name.rsplit_once('_')
+    {
+        return format!("{base}#{slot}");
+    }
     // `<model>_baby[_<layer>]`: the adult's layer on the baby model.
     if let Some((base, rest)) = name.split_once("_baby") {
         let adult = layer_key(&format!("{base}{rest}"));
@@ -546,44 +571,27 @@ fn layer_suffix(key: &str) -> &str {
 }
 
 /// Models without a file of their own that take another's (OptiFine's and Entity Model
-/// Features' tables), besides the babies: (model, the model it takes).
+/// Features' tables): (model, the model it takes).
 const FALLBACKS: &[(&str, &str)] = &[
+    ("warm_cow_baby", "cow_baby"),
+    ("cold_cow_baby", "cow_baby"),
     ("cat_collar", "cat"),
+    ("cat_baby_collar", "cat_baby"),
     ("player_slim", "player"),
     ("salmon_large", "salmon"),
     ("salmon_small", "salmon"),
 ];
 
-/// The model `name` takes when it has no file: [`FALLBACKS`], or a baby's adult (`sheep_wool`
-/// for `sheep_baby_wool`). The baby nautilus has none (OptiFine's and Entity Model Features'
-/// tables).
-fn falls_back_to(name: &str) -> Option<String> {
-    if let Some((_, to)) = FALLBACKS.iter().find(|(from, _)| *from == name) {
-        return Some((*to).to_owned());
+/// The vanilla mesh behind an EMF-only climate layer.
+fn mesh_key(key: &str) -> &str {
+    match key {
+        "warm_chicken_baby#main" | "cold_chicken_baby#main" | "temperate_chicken_baby#main" => {
+            "chicken_baby#main"
+        }
+        "warm_pig_baby#main" | "cold_pig_baby#main" | "temperate_pig_baby#main" => "pig_baby#main",
+        "temperate_cow_baby#main" => "cow_baby#main",
+        _ => key,
     }
-    (name.contains("_baby") && !name.starts_with("nautilus_baby"))
-        .then(|| name.replacen("_baby", "", 1))
-}
-
-/// The model names that take `name`'s file when they have none ([`falls_back_to`] the other
-/// way): the babies of an adult and [`FALLBACKS`].
-fn fallback_names(name: &str) -> Vec<String> {
-    let mut out: Vec<String> = FALLBACKS
-        .iter()
-        .filter(|(_, to)| *to == name)
-        .map(|(from, _)| (*from).to_owned())
-        .collect();
-    if !name.contains("_baby") {
-        out.extend(baby_names(name).filter(|baby| !baby.starts_with("nautilus_baby")));
-    }
-    out
-}
-
-/// The baby model names that fall back to the adult `name`: `_baby` before any of its
-/// `_` words or at its end (`sheep_wool` gives `sheep_baby_wool`).
-fn baby_names(name: &str) -> impl Iterator<Item = String> + '_ {
-    let cuts = name.match_indices('_').map(|(i, _)| i).chain([name.len()]);
-    cuts.map(move |i| format!("{}_baby{}", &name[..i], &name[i..]))
 }
 
 /// The models built on the horse's mesh, whose `neck` and `mouth` are 26.3's `head_parts` and
@@ -801,7 +809,20 @@ impl CemLayer {
     /// `vanilla` reshaped by `jem`, the model `name`'s file, whose random-model `rules`
     /// feed the animations' `rule_index`.
     fn build(vanilla: &Part, jem: &EntityModel, name: &str, rules: &[Rule]) -> Self {
-        let model = name.replace("_baby", "");
+        let model = name
+            .strip_prefix("temperate_")
+            .unwrap_or(name)
+            .replace("_baby", "");
+        let resolve = |part: &str| match (name, part) {
+            ("villager_baby", "bodywear") => "bb_main".to_owned(),
+            (_, "body")
+                if (model == "leggings" || model.ends_with("_leggings"))
+                    && vanilla.children.iter().any(|c| c.name == "waist") =>
+            {
+                "waist".to_owned()
+            }
+            _ => vanilla_part(&model, part),
+        };
         let mut out = vanilla.clone();
         let mut count = 0;
         let mut ids = HashMap::new();
@@ -815,7 +836,7 @@ impl CemLayer {
             .parts
             .iter()
             .map(|p| {
-                let target = vanilla_part(&model, &p.part);
+                let target = resolve(&p.part);
                 if super::render::find_part(&out, &target).is_some() {
                     target
                 } else {
@@ -826,8 +847,9 @@ impl CemLayer {
             .collect();
         // Each entry's `this` and `part`, and its animations.
         let mut entries = Vec::new();
+        let mut groups = HashMap::new();
         for p in &jem.parts {
-            let target = vanilla_part(&model, &p.part);
+            let target = resolve(&p.part);
             let target = if super::render::find_part(&out, &target).is_some() {
                 target
             } else {
@@ -840,6 +862,16 @@ impl CemLayer {
                 &mut anchors,
                 &mut part_textures,
             );
+            // EMF collects animation lines independently of geometry. A missing
+            // attachment can still set variables and pose parts elsewhere.
+            // `this` is the entry's own bone, replacing or attached ("current custom model",
+            // `cem_animation.txt`); `part` the vanilla part it hangs on. Conquest's pig writes
+            // `this.tx` = its `translate`: on the vanilla head that flung the head 7 px off.
+            if !p.animations.is_empty() {
+                let next = groups.len();
+                groups.entry(target.clone()).or_insert(next);
+                entries.push((bone.name.clone(), target.clone(), p.animations.as_slice()));
+            }
             let Some(node) = find_mut(&mut out, &target) else {
                 log::warn!("Horizon: custom entity model {name}: no part {}", p.part);
                 continue;
@@ -852,12 +884,11 @@ impl CemLayer {
                 // beside the pack's own.
                 hide_unnamed(node, &named);
             }
-            // `this` is the entry's own bone, replacing or attached ("current custom model",
-            // `cem_animation.txt`); `part` the vanilla part it hangs on. Conquest's pig writes
-            // `this.tx` = its `translate`: on the vanilla head that flung the head 7 px off.
-            entries.push((bone.name.clone(), target, p.animations.as_slice()));
             node.children.push(bone);
         }
+        // EMFJemData groups animated entries by attachment in first-seen
+        // order. A stable sort preserves each group's order and each bone's `this`.
+        entries.sort_by_key(|(_, target, _)| groups[target]);
         let names = super::cem_anim::Names {
             model: &out,
             // A quadruped's legs are `leg1` to `leg4`, so a pack's own bone named like
@@ -866,11 +897,7 @@ impl CemLayer {
             vanilla: &|p| {
                 let own_leg =
                     is_quadruped(&model) && p.ends_with("_leg") && ids.values().any(|id| id == p);
-                if own_leg {
-                    p.to_owned()
-                } else {
-                    vanilla_part(&model, p)
-                }
+                if own_leg { p.to_owned() } else { resolve(p) }
             },
             ids: &ids,
         };
