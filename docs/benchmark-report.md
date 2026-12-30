@@ -75,6 +75,13 @@ or `vanilla`; absent: the game's own). Readers compare reports only with equal `
 values differ or a required value is unknown; an absent `fps_cap` or `server` has the meaning above. A single report
 can still be shown without comparison.
 
+For `perf_bench`, `warm_start` records whether every measured repeat followed an extra Horizon start to
+the title screen with a clean exit. False means no extra start, including for Java clients. This says
+nothing about existing caches, the server's first join or the scene settling time (`warmup_s`). A failed
+shutdown or mixed outcomes give null and prevent comparison. A title timeout aborts the run as before.
+Reports with different values cannot be compared. Older reports without the field can still be displayed
+together, with startup conditions marked unknown.
+
 **`metrics`.** Scalar measurements, by name; each is a summary over the run's repeats: `n`, `mean`,
 `stdev` (sample standard deviation, null when `n` is 1), `min`, `max`, `ci95` (half-width of the 95%
 confidence interval of the mean, Student's t, null when `n` is 1). The unit is the name's suffix: `_ms`,
@@ -101,7 +108,7 @@ confidence interval of the mean, Student's t, null when `n` is 1). The unit is t
 | `memory.<phase>.rss_mb` | resident memory, median over that phase's flight (perf_bench) |
 | `cpu.<phase>.p50_ms` | median CPU time of a frame (the frame minus its waits for the GPU, the display and the limiter; Horizon only) |
 | `gpu.<phase>.p50_ms` | median GPU time of a frame (timestamp queries; not on every device). Over a phase's blocks, as `cpu.<phase>.p50_ms`: the `travel` flight and the `hold` blocks of `--benchmark travel`, and the `ab.a` and `ab.b` blocks of `--benchmark ab:SWITCH` (with `fps.` and `cpu.` of the same phases) |
-| `tick.<phase>.client_ms` | mean time of one client tick during the phase (vanilla: `Minecraft.tick`; Horizon: the frames' tick phase over the ticks run) |
+| `tick.<phase>.client_ms` | Java driver: mean of timed `Minecraft.tick` samples. Horizon: total frame tick-phase time divided by the observed tick count. The table labels each source. Neither uses the Horizon `fly` reply's smoothed world tick times |
 | `gpu_pass.<phase>.<pass>_ms` | GPU time of one of the game's render passes (`world`, `world_after_culling`, `occlusion_test`, `hud`...), the median of the last 15 timed frames in the 2 s before the flight, at its start; the flight itself is not timed per pass. In an A/B run the phases are `ab_a` and `ab_b`: each arm's passes, timed once after the blocks. Not on Metal, where passes overlap |
 | `shader_pass.<phase>.<pass>_ms` | the same for each pass of the shader pack that runs (its sky, shadow map, post passes and tone map, by the names F3 shows: a stage's `name`, else its file's, and `Tonemap` for the tone map with or without a `[tonemap]`; lowercased, other characters as `_`, as `gpu_pass`'s) |
 | `power.package_w`, `power.battery_drain_pct` | power draw, battery used per hour (laptops; planned) |

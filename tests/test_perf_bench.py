@@ -142,6 +142,92 @@ class ComparisonConditionsTests(unittest.TestCase):
 
 
 
+class ReportingTests(unittest.TestCase):
+    def test_warm_start_requires_title_and_clean_exit(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import tools.perf_bench as pb
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pb, "WORK", Path(tmp)), \
+                mock.patch.object(pb.subprocess, "Popen") as launch, mock.patch.object(pb, "Control") as control:
+            def start():
+                return pb.warm_horizon([], Path(tmp), {}, Path(tmp) / "sock", 8)
+
+            control.return_value.return_value = {"screen": "title"}
+            launch.return_value.returncode = 0
+            self.assertIs(start(), True)
+            launch.return_value.returncode = 1
+            control.return_value.side_effect = [{"screen": "title"}, OSError()]
+            self.assertIsNone(start())
+            with mock.patch.object(pb, "poll", side_effect=TimeoutError), self.assertRaises(TimeoutError):
+                start()
+
+    def test_report_keeps_warm_start_separate_from_scene_and_startup_times(self):
+        import argparse
+        from unittest import mock
+        import tools.perf_bench as pb
+
+        args = argparse.Namespace(offscreen=False, settle=2.0, label="x", warm=True)
+        run = {"startup": {"title_s": 1.0, "world_s": 5.0}, "memory": {}, "load_before": None,
+               "scenes": {"village": {"load_s": 2.0, "frame_ms": [10.0], "client_tick_ms": 0.25}}}
+        for starts, expected in (((True, True), True), ((False, False), False), ((True, None), None),
+                                 ((True, False), None)):
+            with self.subTest(starts=starts), mock.patch.object(pb, "hardware", return_value={}):
+                report = pb.report(args, 8, [dict(run, warm_start=s) for s in starts], {})
+                self.assertIs(report["conditions"]["warm_start"], expected)
+                self.assertEqual(report["conditions"]["warmup_s"], 2.0)
+                self.assertEqual(report["metrics"]["startup.title_ms"]["mean"], 1000)
+                self.assertEqual(report["metrics"]["tick.village.client_ms"]["mean"], 0.25)
+                self.assertEqual([f["seconds"] for f in report["frames"]], [0.01, 0.01])
+
+    def test_table_checks_start_outcome_and_identifies_tick_sources(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import tools.perf_bench as pb
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pb, "ROOT", Path(tmp)):
+            reports = Path(tmp) / "benchmarks/perf"
+            reports.mkdir(parents=True)
+
+            def write(label, app, **extra):
+                conditions = dict(scenario="flight", seed="1", render_distance=8, simulation_distance=12,
+                                  window=[1280, 720], vsync=False, offscreen=False, **extra)
+                metrics = {"tick.village.client_ms": {"mean": 0.5, "ci95": None}}
+                (reports / f"{label}-rd8.json").write_text(json.dumps(
+                    {"app": {"name": app}, "conditions": conditions, "metrics": metrics}))
+
+            write("a", "horizon-client", warm_start=False)
+            for other in ({"warm_start": True}, {"warm_start": None}, {}):
+                write("b", "minecraft", **other)
+                with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaisesRegex(ValueError, "warm_start"):
+                    pb.table(["a", "b"])
+                self.assertEqual(out.getvalue(), "")
+            write("b", "minecraft", warm_start=False)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                pb.table(["a", "b"])
+            self.assertIn("0.50 (Horizon phase/tick)", out.getvalue())
+            self.assertIn("0.50 (Java tick samples)", out.getvalue())
+
+    def test_console_distinguishes_unavailable_frames_from_measured_zero(self):
+        import contextlib
+        import io
+        from tools.perf_bench import print_scene
+
+        for samples in ({}, {"frame_ms": []}, {"frame_ms": [float("nan")]}):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                print_scene("horizon", 8, "village", dict(samples, load_s=0.0))
+            self.assertEqual(out.getvalue().count("n/a"), 5)
+            self.assertIn("0.0 s", out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            print_scene("horizon", 8, "village", {"load_s": 0.0, "frame_ms": [0.0, 10.0]})
+        self.assertIn("200.0 fps", out.getvalue())
+        self.assertIn("p50   0.00", out.getvalue())
+
+
 class PerfBenchStatsTests(unittest.TestCase):
     def test_lows_average_the_slowest_frames(self):
         times = [10.0] * 990 + [100.0] * 9 + [1000.0]

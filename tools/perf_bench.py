@@ -610,6 +610,26 @@ def scene_commands(args, control, start, pitch):
         control("tp {} {} {}".format(*start))
 
 
+def warm_horizon(command, game_dir, env, sock, distance):
+    """Run the unmeasured title-screen start. Return None if shutdown failed."""
+    # A first start to the title screen builds what later starts reuse (the content-mod
+    # root, the block behaviour snapshot). It is not measured: players see it once.
+    with (WORK / f"horizon-rd{distance}-warm.log").open("w") as log:
+        proc = subprocess.Popen(command, cwd=game_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            poll(Control(sock), lambda s: s.get("screen") == "title", 600)
+            try:
+                Control(sock)("quit", timeout=60)
+            except (OSError, ValueError, RuntimeError):
+                pass
+        finally:
+            stop(proc)
+            sock.unlink(missing_ok=True)
+        # Reaching the title and exiting cleanly completes the extra start. A failed
+        # shutdown may still have populated caches, so it isn't a cold start either.
+        return True if proc.returncode == 0 else None
+
+
 def run_horizon(args, distance):
     game_dir = WORK / "horizon"
     shutil.rmtree(game_dir, ignore_errors=True)
@@ -627,27 +647,14 @@ def run_horizon(args, distance):
     for carry in dev_mods(args):
         command += ["--dev-mod", str(carry)]
     env = lab.game_env()
-    if args.warm:
-        # A first start to the title screen builds what later starts reuse (the content-mod
-        # root, the block behaviour snapshot). It is not measured: players see it once.
-        with (WORK / f"horizon-rd{distance}-warm.log").open("w") as log:
-            proc = subprocess.Popen(command, cwd=game_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
-            try:
-                poll(Control(sock), lambda s: s.get("screen") == "title", 600)
-                try:
-                    Control(sock)("quit", timeout=60)
-                except (OSError, ValueError, RuntimeError):
-                    pass
-            finally:
-                stop(proc)
-                sock.unlink(missing_ok=True)
+    warm_start = warm_horizon(command, game_dir, env, sock, distance) if args.warm else False
     log = (WORK / f"horizon-rd{distance}.log").open("w")
     started = time.time()
     proc = subprocess.Popen(command, cwd=game_dir, env=env, stdout=log, stderr=subprocess.STDOUT)
     sampler = Sampler(proc.pid)
     sampler.start()
     control = Control(sock)
-    result = {"options_txt": options, "scenes": {}}
+    result = {"options_txt": options, "scenes": {}, "warm_start": warm_start}
     windows, scene_windows = [], {}
     try:
         title, at = poll(control, lambda s: s.get("screen") == "title" and s.get("renderer"), 300)
@@ -902,7 +909,7 @@ def driven(args, distance, command, game_dir, env, log, events, options, loaded_
         raise RuntimeError(f"{args.game} run failed: {lines[-1:] if lines else 'no events'}; see {log.name}")
     title, world = by("title")[0], by("world")[0]
     result = {
-        "options_txt": options, "mods": loaded_mods, "heap": args.heap,
+        "options_txt": options, "warm_start": False, "mods": loaded_mods, "heap": args.heap,
         "renderer": {k: title[k] for k in ("gpu", "vendor", "backend", "driver", "size",
                                            "render_distance", "simulation_distance")},
         "startup": {"title_s": title["epoch_ms"] / 1000 - started,
@@ -994,10 +1001,14 @@ def stop(proc):
 
 
 def print_scene(game, distance, name, scene):
-    s = frames(name, 0, scene["frame_ms"]) or {}
-    print(f"  {game:<12} rd {distance:>2} {name:<9} load {scene['load_s']:6.1f} s  {s.get('avg_fps', 0):7.1f} fps"
-          f"  1% {s.get('low_1pct_fps', 0):6.1f}  0.1% {s.get('low_01pct_fps', 0):6.1f}"
-          f"  p50 {s.get('p50_ms', 0):6.2f}  p99 {s.get('p99_ms', 0):7.2f} ms", flush=True)
+    stats = frames(name, 0, scene.get("frame_ms", ()))
+
+    def figure(key, fmt):
+        return format(stats[key], fmt) if stats else "n/a"
+
+    print(f"  {game:<12} rd {distance:>2} {name:<9} load {scene['load_s']:6.1f} s  {figure('avg_fps', '7.1f')} fps"
+          f"  1% {figure('low_1pct_fps', '6.1f')}  0.1% {figure('low_01pct_fps', '6.1f')}"
+          f"  p50 {figure('p50_ms', '6.2f')}  p99 {figure('p99_ms', '7.2f')} ms", flush=True)
 
 
 # Report --------------------------------------------------------------------
@@ -1065,6 +1076,8 @@ def report(args, distance, runs, app):
     conditions = {"scenario": "perf_bench:" + ",".join(first["scenes"]), "seed": str(SEED),
                   "render_distance": distance, "simulation_distance": 12, "vsync": False,
                   "offscreen": bool(args.offscreen), "repeats": len(runs), "warmup_s": args.settle}
+    starts = {r.get("warm_start") for r in runs}
+    conditions["warm_start"] = starts.pop() if len(starts) == 1 else None
     if getattr(args, "server", None):
         conditions["server"] = args.server
     if first["load_before"] is not None:
@@ -1084,7 +1097,7 @@ def report(args, distance, runs, app):
     metric("startup.join_ms", [r["startup"]["join_s"] * 1000 for r in runs if "join_s" in r["startup"]])
     for name in first["scenes"]:
         scenes = [r["scenes"][name] for r in runs if name in r["scenes"]]
-        flights = [frames(name, i, s["frame_ms"], s.get("cpu_ms", ()), s.get("gpu_ms", ())) for i, s in enumerate(scenes)]
+        flights = [frames(name, i, s.get("frame_ms", ()), s.get("cpu_ms", ()), s.get("gpu_ms", ())) for i, s in enumerate(scenes)]
         entries += [f for f in flights if f]
         metric(f"chunks.{name}.load_ms", [s["load_s"] * 1000 for s in scenes])
         metric(f"chunks.{name}.meshed_count", [s.get("meshes_load") for s in scenes])
@@ -1129,7 +1142,10 @@ def table(labels):
         if len(present) < 2:
             continue
         for key in ("scenario", "seed", "simulation_distance", "window", "vsync", "fps_cap", "offscreen",
-                    "server"):
+                    "server", "warm_start"):
+            # Keep all-legacy tables readable without treating missing evidence as cold.
+            if key == "warm_start" and all(key not in c for _, c in present):
+                continue
             # Only two absent conditions have a defined meaning: no fps_cap is unlimited, no server is the game's own
             # (a run without --server). null is unknown.
             missing = [label for label, c in present
@@ -1153,19 +1169,23 @@ def table(labels):
             print(f"| {d} | {scene} | " + " | ".join(cells) + " |")
     print()
     # Per-scene costs where any run recorded them (stress scenes): frame CPU, client tick, resident memory.
-    per_scene = ("cpu.{}.p50_ms", "tick.{}.client_ms", "memory.{}.rss_mb")
+    tick_sources = {"horizon-client": "Horizon phase/tick", "minecraft": "Java tick samples"}
     rows = [(d, scene) for d in distances
             for scene in sorted({k.split(".")[1] for by in runs.values() if d in by for k in by[d]["metrics"]
                                  if k.split(".")[0] in ("cpu", "tick") or (k.startswith("memory.") and k.endswith(".rss_mb"))})]
     if rows:
-        print("| RD | scene | " + " | ".join(f"{l}: frame CPU p50 ms / client tick ms / RSS MB" for l in labels) + " |")
+        print("| RD | scene | " + " | ".join(f"{l}: frame CPU p50 ms / client tick ms (source) / RSS MB" for l in labels) + " |")
         print("| --- | --- |" + " --- |" * len(labels))
         for d, scene in rows:
             cells = []
             for l in labels:
-                m = runs.get(l, {}).get(d, {}).get("metrics", {})
-                cells.append(" / ".join(cell(m.get(k.format(scene)), 0 if k.startswith("memory") else 2)
-                                        for k in per_scene))
+                report = runs.get(l, {}).get(d, {})
+                m = report.get("metrics", {})
+                tick = m.get(f"tick.{scene}.client_ms")
+                source = tick_sources.get(report.get("app", {}).get("name"), "unknown")
+                tick_ms = f"{cell(tick, 2)} ({source})" if tick else "–"
+                cells.append(" / ".join((cell(m.get(f"cpu.{scene}.p50_ms"), 2), tick_ms,
+                                         cell(m.get(f"memory.{scene}.rss_mb")))))
             print(f"| {d} | {scene} | " + " | ".join(cells) + " |")
         print()
     print("| RD | " + " | ".join(f"{l}: title / world s, mean scene load s, RSS steady / peak MB, footprint steady / peak MB, load avg" for l in labels) + " |")
@@ -1182,7 +1202,8 @@ def table(labels):
             sec = lambda k: f"{m[k]['mean'] / 1000:.1f}" if k in m else "–"
             mb = lambda k: f"{m[k]['mean']:.0f}" if k in m else "–"
             mean_load = f"{statistics.mean(loads) / 1000:.1f}" if loads else "–"
-            cells.append(f"{sec('startup.title_ms')} / {sec('startup.world_ms')}, "
+            warm = {True: "warm", False: "no pre-start"}.get(r["conditions"].get("warm_start"), "warm start unknown")
+            cells.append(f"{sec('startup.title_ms')} / {sec('startup.world_ms')} ({warm}), "
                          f"{mean_load}, "
                          f"{mb('memory.rss_steady_mb')} / {mb('memory.rss_peak_mb')}, "
                          f"{mb('memory.footprint_steady_mb')} / {mb('memory.footprint_peak_mb')}, "
