@@ -6,6 +6,10 @@ pub(crate) fn installed_structure_type_list()
     installed_field(&[], |installed| installed.structure_types.as_slice())
 }
 
+pub(crate) fn installed_pool_element_types() -> Vec<(String, Arc<dyn crate::PoolElementType>)> {
+    installed().map_or_else(Vec::new, |table| table.pool_element_types.clone())
+}
+
 pub(crate) fn installed_structure_candidate_list()
 -> Lookup<[crate::world::structure_candidate::StructureCandidateInfo]> {
     installed_field(&[], |installed| installed.structure_candidates.as_slice())
@@ -30,6 +34,12 @@ impl dyn Registrar + '_ {
     /// loader: keep the type for as long as the game runs.
     pub fn register_structure_type<T: crate::StructureType>(&mut self, name: &str, ty: T) {
         self.add_structure_type(name, Arc::new(ty));
+    }
+
+    /// Register a template pool `element_type` once at startup. The mod must own
+    /// its namespace, and duplicate ids refuse registration.
+    pub fn register_pool_element_type<T: crate::PoolElementType>(&mut self, name: &str, ty: T) {
+        self.add_pool_element_type(name, Arc::new(ty));
     }
 
     /// Register a native random-spread candidate selector, named by a level stem's
@@ -72,6 +82,11 @@ pub trait StructuresRegistrar {
     ///
     /// On WebAssembly, worker calls run under the linked group's store lock and call budget.
     fn add_structure_type(&mut self, name: &str, ty: Arc<dyn crate::StructureType>);
+
+    /// Register a pool element codec; mods use `register_pool_element_type`.
+    fn add_pool_element_type(&mut self, name: &str, _ty: Arc<dyn crate::PoolElementType>) {
+        panic!("this registrar cannot register pool element type {name:?}");
+    }
 
     /// Register a native selector; mods reach it through `register_structure_candidate_selector`.
     ///

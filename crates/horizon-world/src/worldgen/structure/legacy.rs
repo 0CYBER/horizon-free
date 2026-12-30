@@ -53,6 +53,15 @@ impl<R: RandomSource + 'static> PieceRandom for R {
 
 /// Object-safe world access for piece post-processing.
 pub trait PieceWorld {
+    /// Dispatch a named placed feature with the piece's current random.
+    fn place_feature(
+        &mut self,
+        _random: &mut dyn PieceRandom,
+        _name: &str,
+        _pos: [i32; 3],
+    ) -> Result<bool> {
+        Err(PlacementQueryError::Unavailable)
+    }
     fn block(&mut self, pos: [i32; 3]) -> Result<BlockStateId>;
     fn set(&mut self, pos: [i32; 3], state: BlockStateId, flags: i32) -> Result<bool>;
     fn fluid(&mut self, pos: [i32; 3]) -> Result<FluidState>;
@@ -95,34 +104,55 @@ pub trait PieceWorld {
         flags: i32,
     ) -> Result<bool>;
 }
-impl<W: FeatureWorld + PlacementContext> PieceWorld for W {
+/// Keep the concrete world and placement dispatch together until the piece
+/// borrows them. Neither the decoration world nor its random needs a copy.
+pub(super) struct PieceRegion<'a, 'f, W, R> {
+    pub world: &'a mut W,
+    pub place_feature: &'a mut super::jigsaw::PlaceFeature<'f, W, R>,
+}
+impl<W: FeatureWorld + PlacementContext, R: RandomSource + 'static> PieceWorld
+    for PieceRegion<'_, '_, W, R>
+{
+    fn place_feature(
+        &mut self,
+        random: &mut dyn PieceRandom,
+        name: &str,
+        pos: [i32; 3],
+    ) -> Result<bool> {
+        let random = random
+            .as_any()
+            .downcast_mut::<R>()
+            .ok_or(PlacementQueryError::Unavailable)?;
+        (self.place_feature)(self.world, random, name, pos)
+    }
     fn block(&mut self, pos: [i32; 3]) -> Result<BlockStateId> {
-        self.block_state(pos)
+        self.world.block_state(pos)
     }
     fn set(&mut self, pos: [i32; 3], state: BlockStateId, flags: i32) -> Result<bool> {
-        self.set_block(pos, state, flags)
+        self.world
+            .set_block(pos, state, flags)
             .map_err(|_| PlacementQueryError::Failed("piece write".into()))
     }
     fn fluid(&mut self, pos: [i32; 3]) -> Result<FluidState> {
-        self.fluid_state(pos)
+        self.world.fluid_state(pos)
     }
     fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Result<i32> {
-        PlacementContext::height(self, kind, x, z)
+        self.world.height(kind, x, z)
     }
     fn min_y(&mut self) -> Result<i32> {
-        PlacementContext::min_y(self)
+        self.world.min_y()
     }
     fn max_y(&mut self) -> Result<i32> {
-        PlacementContext::max_y(self)
+        self.world.max_y()
     }
     fn entity(&mut self, nbt: Compound) -> Result<()> {
-        self.add_entity(nbt)
+        self.world.add_entity(nbt)
     }
     fn block_entity(&mut self, pos: [i32; 3], nbt: Compound) -> Result<()> {
-        self.set_block_entity(pos, nbt)
+        self.world.set_block_entity(pos, nbt)
     }
     fn post_process(&mut self, pos: [i32; 3]) -> Result<()> {
-        self.mark_postprocessing(pos)
+        self.world.mark_postprocessing(pos)
     }
     fn fluid_tick(
         &mut self,
@@ -130,34 +160,35 @@ impl<W: FeatureWorld + PlacementContext> PieceWorld for W {
         fluid: crate::fluid::FluidKind,
         delay: i32,
     ) -> Result<()> {
-        self.schedule_fluid_tick(pos, fluid, delay)
+        self.world.schedule_fluid_tick(pos, fluid, delay)
     }
     fn seed(&mut self) -> Result<i64> {
-        self.world_seed()
+        self.world.world_seed()
     }
     fn level_boolean(&mut self) -> Result<bool> {
-        self.next_world_boolean()
+        self.world.next_world_boolean()
     }
     fn level_float(&mut self) -> Result<f32> {
-        self.next_world_float()
+        self.world.next_world_float()
     }
     fn level_int(&mut self, bound: i32) -> Result<i32> {
-        self.next_world_int(bound)
+        self.world.next_world_int(bound)
     }
     fn sea_level(&mut self) -> Result<i32> {
-        PlacementContext::sea_level(self)
+        self.world.sea_level()
     }
     fn face_full(&mut self, pos: [i32; 3], direction: Direction) -> Result<bool> {
-        self.attachment_at(offset(pos, direction, 1), opposite(direction))
+        self.world
+            .attachment_at(offset(pos, direction, 1), opposite(direction))
     }
     fn face_sturdy(&mut self, pos: [i32; 3], face: Direction) -> Result<bool> {
-        PlacementContext::face_sturdy(self, pos, face)
+        self.world.face_sturdy(pos, face)
     }
     fn center_sturdy(&mut self, pos: [i32; 3], face: Direction) -> Result<bool> {
-        PlacementContext::center_sturdy(self, pos, face)
+        self.world.center_sturdy(pos, face)
     }
     fn biome(&mut self, pos: [i32; 3]) -> Result<BiomeId> {
-        self.biome_identity(pos)
+        self.world.biome_identity(pos)
     }
     #[allow(clippy::too_many_arguments)]
     fn place_template(
@@ -171,7 +202,7 @@ impl<W: FeatureWorld + PlacementContext> PieceWorld for W {
         flags: i32,
     ) -> Result<bool> {
         place_in_world(
-            self,
+            self.world,
             resources,
             template,
             position,

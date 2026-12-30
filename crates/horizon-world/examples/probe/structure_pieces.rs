@@ -40,6 +40,7 @@ pub fn registry(resources: &Path) -> Result<&'static BlockRegistry, Error> {
 fn element(element: &PoolElement) -> String {
     match element {
         PoolElement::Empty => "empty".into(),
+        PoolElement::Custom { delegate, .. } => self::element(delegate),
         PoolElement::Single { template, .. } => template.location.to_string(),
         PoolElement::Feature { feature, .. } => format!("feature:{feature}"),
         PoolElement::List { elements, .. } => {

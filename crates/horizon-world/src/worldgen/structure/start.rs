@@ -1,5 +1,6 @@
 //! Structures, structure sets and their placements, structure starts,
 //! references, terrain adaptation and per-chunk piece placement.
+pub use crate::worldgen::generator_structures::read_saved_start;
 use crate::{
     heightmap::HeightmapType,
     worldgen::{
@@ -30,7 +31,7 @@ use {
             JigsawConfig, JigsawContext, PlaceFeature, PoolPiece, Pools, Projection,
             lay_out_children, place_start,
         },
-        legacy::{LegacyPiece, PieceContext},
+        legacy::{LegacyPiece, PieceContext, PieceRegion},
         mod_candidates::{Candidate, LevelSelectors, StructureCell},
         mod_types::{ModStructureType, ModStructureTypes},
     },
@@ -113,6 +114,8 @@ pub enum StructureKind {
 /// side and the structure's own JSON config, which its
 /// `find_generation_point` reads.
 pub struct ModType {
+    /// The registry key also identifies the type's own saved pieces.
+    pub(crate) id: String,
     pub ty: Arc<dyn ModStructureType>,
     /// The mod's config, prepared once while decoding this definition.
     pub config: Arc<horizon_core::nbt::Tag>,
@@ -501,6 +504,7 @@ impl StructureRegistry {
                 },
                 other => match mod_types.get(other) {
                     Some(ty) => StructureKind::Mod(ModType {
+                        id: other.to_owned(),
                         ty: ty.clone(),
                         config: ty.prepare_config(&v).map_err(|error| {
                             DecodeError::Registry(format!("structure {name}: {error}"))
@@ -1229,6 +1233,8 @@ pub struct StructureStart {
     pub has_settling_piece: bool,
     /// Whether any piece supplied cached terrain metadata.
     pub(crate) has_piece_beardifier: bool,
+    /// A leading pool piece has no mod adapter to deliver the type's afterPlace.
+    pub(crate) pool_owner: Option<Arc<dyn ModStructureType>>,
 }
 impl StructureStart {
     /// `StructureStart.createTag` in its own chunk; None while one of its
@@ -1586,6 +1592,156 @@ pub(crate) fn may_start(
     )
     .is_some()
 }
+
+/// Assembly results retained by the engine across a structure's callback.
+#[derive(Default)]
+pub struct JigsawOutput {
+    checked: Option<[i32; 3]>,
+    pieces: Vec<Piece>,
+}
+
+/// Per-start pool access and piece builder. This borrows a worker's bindings;
+/// only the resulting pieces live beyond `find_generation_point`.
+pub struct JigsawGeneration<'a> {
+    pub resources: &'a StructureResources,
+    bindings: &'a FeatureBlockBindings,
+    pools: &'a Pools,
+    biomes: Option<&'a BTreeSet<BiomeId>>,
+    terrain: TerrainAdjustment,
+    output: &'a mut JigsawOutput,
+}
+
+impl<'a> JigsawGeneration<'a> {
+    pub fn new(
+        resources: &'a StructureResources,
+        bindings: &'a FeatureBlockBindings,
+        pools: &'a Pools,
+        biomes: Option<&'a BTreeSet<BiomeId>>,
+        terrain: TerrainAdjustment,
+        output: &'a mut JigsawOutput,
+    ) -> Self {
+        Self {
+            resources,
+            bindings,
+            pools,
+            biomes,
+            terrain,
+            output,
+        }
+    }
+
+    pub fn pool(&self, name: &str) -> Option<Arc<super::jigsaw::Pool>> {
+        self.pools.get(name, self.resources, self.bindings)
+    }
+
+    pub fn add_element(
+        &mut self,
+        data: horizon_core::nbt::Compound,
+        position: [i32; 3],
+        rotation: super::Rotation,
+        waterlogging: bool,
+    ) -> Option<BoundingBox> {
+        if !valid_pool_origin(position) {
+            return None;
+        }
+        let piece = PoolPiece::from_element(
+            data,
+            position,
+            rotation,
+            waterlogging,
+            self.resources,
+            self.bindings,
+        )
+        .ok()?;
+        let bounds = piece.bounding_box;
+        self.output.pieces.push(piece.into());
+        Some(bounds)
+    }
+
+    /// The standard `JigsawPlacement.addPieces` path for registered structures.
+    pub fn assemble(
+        &mut self,
+        config: &JigsawConfig<'_>,
+        context: &mut dyn StartContext,
+        random: &mut WorldgenRandom<LegacyRandom>,
+        position: [i32; 3],
+    ) -> Option<[i32; 3]> {
+        if !valid_pool_origin(position)
+            || !jigsaw_in_range(
+                Some(i64::from(config.max_depth)),
+                config.max_distance.map(i64::from),
+                self.terrain,
+            )
+            || config.padding.iter().any(|&v| !(0..=4064).contains(&v))
+        {
+            return None;
+        }
+        self.layout(
+            super::jigsaw::Draws::Vanilla,
+            config,
+            context,
+            random,
+            position,
+            false,
+        )
+    }
+
+    /// `Structure.findValidGenerationPoint` checks the stub's biome after
+    /// start selection and before `GenerationStub` consumes any child draws.
+    fn layout(
+        &mut self,
+        draws: super::jigsaw::Draws,
+        config: &JigsawConfig<'_>,
+        context: &mut dyn StartContext,
+        random: &mut WorldgenRandom<LegacyRandom>,
+        position: [i32; 3],
+        stub_only: bool,
+    ) -> Option<[i32; 3]> {
+        let placed = place_start(
+            draws,
+            config,
+            context,
+            self.pools,
+            self.resources,
+            self.bindings,
+            random,
+            position,
+        )?;
+        let position = placed.position;
+        if let Some(biomes) = self.biomes
+            && !biomes.contains(&context.noise_biome(position.map(|v| v >> 2)))
+        {
+            return None;
+        }
+        self.output.checked = Some(position);
+        if stub_only {
+            return Some(position);
+        }
+        // GenerationStub adds even the center only inside the maxDepth > 0 branch.
+        if config.max_depth <= 0 {
+            return None;
+        }
+        let (_, pieces) = lay_out_children(
+            draws,
+            placed,
+            config,
+            context,
+            self.pools,
+            self.resources,
+            self.bindings,
+            random,
+        );
+        self.output
+            .pieces
+            .extend(pieces.into_iter().map(Piece::from));
+        Some(position)
+    }
+}
+
+fn valid_pool_origin([x, y, z]: [i32; 3]) -> bool {
+    x.unsigned_abs() <= 30_000_000 && z.unsigned_abs() <= 30_000_000 && (-2032..=2031).contains(&y)
+}
+
 /// What [`generate`] made: the start, or with `stub_only` only that it may start.
 enum Generated {
     Start(StructureStart),
@@ -1612,6 +1768,15 @@ fn generate(
     let seed = placement_seed.unwrap_or_else(|| context.seed());
     let mut random = WorldgenRandom::new(LegacyRandom::new(0));
     random.set_large_feature_seed(seed, chunk.x, chunk.z);
+    let mut output = JigsawOutput::default();
+    let mut generation = JigsawGeneration::new(
+        resources,
+        bindings,
+        &registry.pools,
+        (!any_biome).then_some(&def.biomes),
+        def.terrain,
+        &mut output,
+    );
     let (position, pieces) = match &def.kind {
         StructureKind::Jigsaw(jigsaw) => {
             let height = jigsaw
@@ -1639,8 +1804,8 @@ fn generate(
                 padding: jigsaw.padding,
                 waterlogging: jigsaw.waterlogging,
             };
-            let (position, mut pieces) = match &jigsaw.piece_limited {
-                Some(limits) => super::piece_limited::assemble(
+            if let Some(limits) = &jigsaw.piece_limited {
+                let (position, pieces) = super::piece_limited::assemble(
                     &config,
                     limits,
                     context,
@@ -1649,49 +1814,22 @@ fn generate(
                     bindings,
                     chunk,
                     start,
-                )?,
-                None => {
-                    let placed = place_start(
-                        jigsaw.draws,
-                        &config,
-                        context,
-                        &registry.pools,
-                        resources,
-                        bindings,
-                        &mut random,
-                        start,
-                    )?;
-                    // Structure.findValidGenerationPoint checks the stub's biome before its
-                    // GenerationStub lays the pieces out: a start in another biome costs its
-                    // start piece, not its whole layout (an ancient city's, a camp's).
-                    let quart = placed.position.map(|v| v >> 2);
-                    if !any_biome && !def.biomes.contains(&context.noise_biome(quart)) {
-                        return None;
-                    }
-                    if stub_only {
-                        return Some(Generated::Stub);
-                    }
-                    lay_out_children(
-                        jigsaw.draws,
-                        placed,
-                        &config,
-                        context,
-                        &registry.pools,
-                        resources,
-                        bindings,
-                        &mut random,
-                    )
+                )?;
+                (position, pieces.into_iter().map(Piece::from).collect())
+            } else {
+                let position = generation.layout(
+                    jigsaw.draws,
+                    &config,
+                    context,
+                    &mut random,
+                    start,
+                    stub_only,
+                )?;
+                if stub_only {
+                    return Some(Generated::Stub);
                 }
-            };
-            // Vanilla's JigsawPlacement keeps no piece at size 0; the
-            // piece-limited assembler keeps the start piece.
-            if jigsaw.max_depth <= 0 && jigsaw.piece_limited.is_none() {
-                pieces.clear();
+                (position, output.pieces)
             }
-            (
-                position,
-                pieces.into_iter().map(Piece::from).collect::<Vec<_>>(),
-            )
         }
         StructureKind::BuriedTreasure => {
             let stub = top_of_chunk_center(context, chunk, HeightmapType::OceanFloorWg)?;
@@ -1934,17 +2072,22 @@ fn generate(
             let context: &mut dyn StartContext = context;
             let (position, pieces) = mod_type.ty.find_generation_point(
                 context,
-                resources,
+                generation,
                 chunk,
                 &mod_type.config,
                 &mut random,
             )?;
-            (position, pieces.into_iter().map(Piece::Legacy).collect())
+            output.pieces.extend(pieces.into_iter().map(Piece::Legacy));
+            (position, output.pieces)
         }
         StructureKind::Unsupported(_) => return None,
     };
     let quart = position.map(|v| v >> 2);
-    if (!any_biome && !def.biomes.contains(&context.noise_biome(quart))) || pieces.is_empty() {
+    if (!any_biome
+        && output.checked != Some(position)
+        && !def.biomes.contains(&context.noise_biome(quart)))
+        || pieces.is_empty()
+    {
         return None;
     }
     Some(Generated::Start(StructureStart::new(
@@ -1996,6 +2139,10 @@ impl StructureStart {
                 piece.junctions.shrink_to_fit();
             }
         }
+        let pool_owner = match (&def.kind, pieces.first()) {
+            (StructureKind::Mod(ty), Some(Piece::Pool(_))) => Some(ty.ty.clone()),
+            _ => None,
+        };
         Self {
             structure,
             name: def.name.clone(),
@@ -2006,6 +2153,7 @@ impl StructureStart {
             pieces_bounding_box,
             has_settling_piece,
             has_piece_beardifier,
+            pool_owner,
         }
     }
     /// ([`Self::pieces_bounding_box`], [`Self::has_settling_piece`]) for
@@ -2264,7 +2412,10 @@ pub fn place_in_chunk<W: FeatureWorld + PlacementContext, R: RandomSource + 'sta
                 }
                 Piece::Legacy(p) => {
                     let mut context = PieceContext {
-                        world,
+                        world: &mut PieceRegion {
+                            world,
+                            place_feature,
+                        },
                         resources,
                         blocks,
                         random,
@@ -2277,10 +2428,13 @@ pub fn place_in_chunk<W: FeatureWorld + PlacementContext, R: RandomSource + 'sta
             }
         }
     }
-    if let Piece::Legacy(p) = first {
+    if start.pool_owner.is_some() || matches!(first, Piece::Legacy(_)) {
         let boxes: Vec<BoundingBox> = start.pieces.iter().map(Piece::bounding_box).collect();
         let mut context = PieceContext {
-            world,
+            world: &mut PieceRegion {
+                world,
+                place_feature,
+            },
             resources,
             blocks,
             random,
@@ -2288,7 +2442,11 @@ pub fn place_in_chunk<W: FeatureWorld + PlacementContext, R: RandomSource + 'sta
             chunk: ChunkPos::new(chunk_box.min[0] >> 4, chunk_box.min[2] >> 4),
             reference,
         };
-        p.after_place(&mut context, &boxes)?;
+        if let Some(ty) = &start.pool_owner {
+            ty.after_place(&mut context, &boxes)?;
+        } else if let Piece::Legacy(p) = first {
+            p.after_place(&mut context, &boxes)?;
+        }
     }
     Ok(())
 }

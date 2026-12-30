@@ -11,6 +11,7 @@
 //!
 //! A crate and not an example of horizon-client: an example builds with the dev-dependencies, whose
 //! `testing` feature keeps the mods per thread, and the server thread would see none.
+mod orchard;
 use mod_api::__private::native::BuiltMod;
 use mod_api::Side;
 use mod_api::{
@@ -148,6 +149,9 @@ impl Hooks for DimProbe {
             },
         );
         r.register_structure_candidate_selector("painted", PaintedCandidates);
+        r.register_pool_element_type("fruit", orchard::Fruit);
+        r.register_structure_type("orchard", orchard::Site::Orchard);
+        r.register_structure_type("lookout", orchard::Site::Lookout);
         r.declare_general_entity(
             "marker",
             mod_api::GeneralEntityCategory::Misc,

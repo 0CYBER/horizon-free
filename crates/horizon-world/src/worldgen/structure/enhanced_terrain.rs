@@ -23,6 +23,8 @@ use {
 /// cut to a band before the kernel measures from it.
 #[derive(Debug)]
 pub struct Adaptation {
+    /// The kernel's sampled weights cannot recover its original distance or band.
+    pub(super) definition: Value,
     kernel: Arc<TerrainKernel>,
     /// `bottom_offset`, cast to whole blocks as the libraries do.
     offset: i32,
@@ -74,6 +76,7 @@ impl Adaptation {
             None => None,
         };
         Ok(Self {
+            definition: v.clone(),
             kernel: Arc::new(TerrainKernel::new(
                 size,
                 distance,
@@ -344,6 +347,7 @@ mod tests {
             pieces_bounding_box,
             has_settling_piece,
             has_piece_beardifier: false,
+            pool_owner: None,
         };
         let kernel = json!({"kernel_size": 24, "kernel_distance": 24, "top": "carve",
             "bottom": "none", "bottom_offset": -1});

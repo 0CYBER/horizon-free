@@ -15,7 +15,7 @@ name stops startup with a message naming your mod.
 
 `StructureType::find_generation_point(&self, context: &mut dyn GenerationContext)` returns
 `Some(FoundStructure { position, pieces })` for a start, or `None` to skip the chunk. Supply at
-least one piece, each an `Arc<dyn StructurePiece>`.
+least one piece in total, either through the context or as an `Arc<dyn StructurePiece>`.
 
 World generation has no `Host`. Starts run on worker threads, and pieces place per chunk. Your
 `StructureType` must be `Send + Sync`, stateless and deterministic: the same seed produces the
@@ -37,6 +37,43 @@ Both contexts are traits. `StructureRandom` provides `next_int_bound`, `next_lon
 `next_double` and `next_boolean`. These interfaces also support structures in `mod.wasm`.
 Wasm worker calls share the dependency group's store lock and use a per-call fuel or epoch
 budget; a trap stops the group with a typed refusal.
+
+## Generating from template pools
+
+Use `GenerationContext::assemble_jigsaw` from `find_generation_point` to add a standard jigsaw
+layout. It uses the current start random and checks the start biome **before** drawing children.
+Return the position it gives you. The engine keeps the assembled pool pieces. List only
+additional mod pieces in `FoundStructure::pieces` to place them after the pool pieces.
+Returning `None` discards the whole start.
+
+```rust,ignore
+let chunk = context.chunk();
+let mut settings = mod_api::JigsawSettings::new(
+    "mymod:entrances",
+    [chunk.x * 16, 0, chunk.z * 16],
+    4,
+);
+settings.project_to = Some(mod_api::HeightmapType::WorldSurfaceWg);
+let position = context.assemble_jigsaw(&settings)?;
+Some(mod_api::FoundStructure { position, pieces: Vec::new() })
+```
+
+For manual layout, `context.template_pool("mymod:rooms")` returns the loaded pool's `fallback`
+and its `elements` as `(PoolElement, weight)` pairs in file order. It consumes no random draws.
+`context.add_pool_piece(element, position, rotation, waterlogging)` adds one element at an
+absolute position with a `StructureRotation`. It returns its bounds or `None` for an invalid placement.
+Use `PoolElement::feature("mymod:tree", false)` for a rigid placed feature.
+
+Register a custom `element_type` with `registrar.register_pool_element_type("room", Room)`.
+Implement `PoolElementType::decode` to validate the element's full `Compound` and return
+the element it delegates to. For example, `PoolElement::wrap(delegate)` wraps a nested
+element compound. The wrapped element supplies the connectors, projection, bounds and
+placement. Reject invalid fields with `StructureError`. The engine saves the registered
+ID and definition with the piece. It calls your decoder again on load, so keep the format
+stable and make the result independent of worker order and mutable state. The original
+NBT types, including typed arrays, survive saving and loading. You can drop the source
+pool without losing saved pieces. Keep their decoder and referenced templates or features
+available.
 
 ## Placing pieces
 
@@ -73,6 +110,7 @@ Use `PieceContext` to work within the chunk:
 | `solid_render` | Check whether a state renders as a solid block. |
 | `entity` | Queue saved entity NBT, including its `id`, `Pos` and other fields. |
 | `block_entity` | Place block entity NBT at a position. |
+| `place_feature` | Place a named placed feature using this piece's random. A missing feature or an origin outside `chunk_box` returns `Ok(false)`. |
 
 Entities remain in the generating chunk until it joins the world. Keep the `"horizon:finalize"`
 byte carried by structure-template entities to request `Mob.finalizeSpawn` with the `STRUCTURE`
@@ -90,7 +128,8 @@ from that data; the engine does not regenerate it from the seed. Return `Structu
 invalid saved block names, properties or piece data. The loader receives the same retained
 metadata snapshot that worker contexts borrow.
 
-- Every piece saves with its structure type's ID. There is no separate `STRUCTURE_PIECE` registry.
+- Pool pieces use the game's jigsaw loader. Every other mod piece saves with its structure
+  type's ID. There is no separate `STRUCTURE_PIECE` registry.
   If your type uses several piece kinds, save a discriminator in `add_additional_save_data` and
   read it in `load_piece`.
 - The engine writes `O` as `-1` and `GD` as `0`. Save your own orientation or depth fields if you

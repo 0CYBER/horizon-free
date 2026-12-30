@@ -1,10 +1,10 @@
 //! Structure types a mod registers (vanilla's `StructureType` with its own
 //! `Structure.findGenerationPoint` and `StructurePiece`s), handed over once at
 //! startup and looked up by `StructureRegistry::new` before `Unsupported`. The
-//! game keeps the one piece mechanism it has (`Piece::Legacy`): a mod type's
-//! pieces are legacy pieces behind an adapter, so the start cache, the saving,
-//! the cross-chunk placement and the beardifier treat them like a fortress
-//! piece's. Runs on the worldgen worker threads, so a type keeps no mutable
+//! game keeps assembled pieces as `Piece::Pool` and a mod type's own pieces
+//! as `Piece::Legacy` behind an adapter. Both use the start cache, saving,
+//! cross-chunk placement and beardifier. Runs on worldgen worker threads,
+//! so a type keeps no mutable
 //! state and its contexts carry no `Host`.
 use super::legacy::LegacyPiece;
 use super::start::StartContext;
@@ -24,19 +24,27 @@ pub trait ModStructureType: Send + Sync {
     /// Prepare a definition once at load. The game owns the JSON-to-NBT boundary.
     fn prepare_config(&self, config: &serde_json::Value) -> Result<Arc<Tag>, String>;
     /// `Structure.findGenerationPoint` with `generatePieces`: the start
-    /// position and at least one piece for `chunk`, or none for "no start
-    /// here". The placement checks stay the game's own: the set's spacing, the
+    /// position and any additional pieces after those in `generation`, or none
+    /// for "no start here". The placement checks stay the game's own: the set's spacing, the
     /// structure's biomes and its `terrain_adaptation`.
     fn find_generation_point(
         &self,
         context: &mut dyn StartContext,
-        resources: &super::StructureResources,
+        generation: super::start::JigsawGeneration<'_>,
         chunk: ChunkPos,
         // Converted once and retained by the loaded structure definition.
         config: &Arc<Tag>,
         // Seeded as vanilla seeds it for the chunk (`setLargeFeatureSeed`).
         random: &mut WorldgenRandom<LegacyRandom>,
     ) -> Option<([i32; 3], Vec<Box<dyn LegacyPiece>>)>;
+    /// `Structure.afterPlace` when a pool piece leads the start.
+    fn after_place(
+        &self,
+        _context: &mut super::legacy::PieceContext<'_>,
+        _pieces: &[horizon_core::bounding_box::BoundingBox],
+    ) -> super::legacy::Result<()> {
+        Ok(())
+    }
     /// The `StructurePieceType` loader (`StructurePieceType.load`): a saved
     /// piece back exactly as it was saved. There is no rebuild-from-seed
     /// fallback: every piece type has its loader.
@@ -45,6 +53,12 @@ pub trait ModStructureType: Send + Sync {
         registry: &crate::registry::BlockRegistry,
         tag: &Compound,
     ) -> Option<Box<dyn LegacyPiece>>;
+}
+
+impl std::fmt::Debug for dyn ModStructureType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ModStructureType")
+    }
 }
 
 /// The installed types, `modid:tower` → type. Set once, before any world opens
@@ -98,7 +112,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     /// A type whose every piece is its box: positions it got, in a tag.
-    struct Boxed(Vec<[i32; 3]>);
+    struct Boxed {
+        id: &'static str,
+        offsets: Vec<[i32; 3]>,
+    }
 
     impl ModStructureType for Boxed {
         fn prepare_config(
@@ -112,18 +129,18 @@ mod tests {
         fn find_generation_point(
             &self,
             _context: &mut dyn StartContext,
-            _resources: &super::super::StructureResources,
+            _generation: super::super::start::JigsawGeneration<'_>,
             chunk: ChunkPos,
             _config: &Arc<Tag>,
             _random: &mut WorldgenRandom<LegacyRandom>,
         ) -> Option<([i32; 3], Vec<Box<dyn LegacyPiece>>)> {
             let origin = [chunk.x * 16, 64, chunk.z * 16];
             let pieces = self
-                .0
+                .offsets
                 .iter()
                 .map(|&offset| {
                     Box::new(SavedPiece {
-                        id: "testmod:boxed".to_owned(),
+                        id: self.id,
                         min: offset,
                         max: [offset[0] + 1, offset[1] + 1, offset[2] + 1],
                     }) as Box<dyn LegacyPiece>
@@ -144,7 +161,7 @@ mod tests {
                 Some([a[0], a[1], a[2]])
             };
             Some(Box::new(SavedPiece {
-                id: "testmod:boxed".to_owned(),
+                id: self.id,
                 min: int_array("Min")?,
                 max: int_array("Max")?,
             }))
@@ -153,7 +170,7 @@ mod tests {
 
     /// The adapter's saved piece shape: a box that saves and loads back.
     struct SavedPiece {
-        id: String,
+        id: &'static str,
         min: [i32; 3],
         max: [i32; 3],
     }
@@ -162,11 +179,11 @@ mod tests {
             BoundingBox::new(self.min, self.max)
         }
         fn type_name(&self) -> &'static str {
-            Box::leak(self.id.clone().into_boxed_str())
+            self.id
         }
         fn save(&self) -> Option<Compound> {
             use horizon_core::nbt::Tag;
-            let mut tag = super::super::legacy::piece_tag(&self.id, self.bounding_box(), None, 0);
+            let mut tag = super::super::legacy::piece_tag(self.id, self.bounding_box(), None, 0);
             tag.insert("Min".into(), Tag::IntArray(self.min.to_vec()));
             tag.insert("Max".into(), Tag::IntArray(self.max.to_vec()));
             Some(tag)
@@ -188,7 +205,10 @@ mod tests {
         use super::super::start::StructureRegistry;
         let types: ModStructureTypes = BTreeMap::from([(
             "testmod:boxed".to_owned(),
-            Arc::new(Boxed(vec![[0, 0, 0], [8, 0, 8]])) as Arc<dyn ModStructureType>,
+            Arc::new(Boxed {
+                id: "testmod:boxed",
+                offsets: vec![[0, 0, 0], [8, 0, 8]],
+            }) as Arc<dyn ModStructureType>,
         )]);
         let structures = BTreeMap::from([(
             "testmod:tower".to_owned(),
@@ -237,6 +257,77 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn old_piece_keeps_its_loader_when_the_pack_changes_the_structure_type() {
+        use super::super::{
+            StructureResources,
+            start::{StructureRegistry, read_saved_start},
+        };
+        use crate::worldgen::block_feature::FeatureBlockBindings;
+        let types: ModStructureTypes = ["testmod:old", "testmod:new"]
+            .into_iter()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    Arc::new(Boxed {
+                        id,
+                        offsets: vec![],
+                    }) as Arc<dyn ModStructureType>,
+                )
+            })
+            .collect();
+        let structures = BTreeMap::from([(
+            "testmod:tower".to_owned(),
+            json!({"type":"testmod:new", "biomes":"test:plains"}).to_string(),
+        )]);
+        let defs = StructureRegistry::new(
+            &structures,
+            &BTreeMap::new(),
+            BTreeMap::new(),
+            &|_| Ok(BTreeSet::new()),
+            &types,
+        )
+        .unwrap();
+        let registry = Box::leak(Box::new(crate::registry::BlockRegistry::from_facts_json(
+            br#"{"states":[["air",true,false,"","minecraft:air"],["air",true,false,"","minecraft:cave_air"],["air",true,false,"","minecraft:void_air"]],"defaults":{"minecraft:air":0,"minecraft:cave_air":1,"minecraft:void_air":2}}"#
+                .as_slice(),
+        ).unwrap()));
+        let resources = StructureResources::new(
+            registry,
+            Default::default(),
+            std::path::Path::new("unused"),
+            BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        let bindings = FeatureBlockBindings::new(registry, Default::default()).unwrap();
+        let old = SavedPiece {
+            id: "testmod:old",
+            min: [1, 64, 2],
+            max: [19, 66, 4],
+        };
+        let tag = Tag::compound([
+            ("ChunkX", Tag::Int(0)),
+            ("ChunkZ", Tag::Int(0)),
+            (
+                "Children",
+                Tag::List(vec![Tag::Compound(old.save().unwrap())]),
+            ),
+        ]);
+        let start = with_test_types(&types, || {
+            read_saved_start(
+                0,
+                &defs.structures[0],
+                ChunkPos::new(0, 0),
+                &tag,
+                1,
+                &resources,
+                &bindings,
+            )
+        })
+        .unwrap();
+        assert_eq!(start.save().unwrap().get("Children"), tag.get("Children"));
+    }
+
     /// A piece a type's loader rebuilds comes back with its box and its
     /// type id, as it was saved.
     #[test]
@@ -244,7 +335,10 @@ mod tests {
         use horizon_core::nbt::Tag;
         let types: ModStructureTypes = BTreeMap::from([(
             "testmod:boxed".to_owned(),
-            Arc::new(Boxed(vec![])) as Arc<dyn ModStructureType>,
+            Arc::new(Boxed {
+                id: "testmod:boxed",
+                offsets: vec![],
+            }) as Arc<dyn ModStructureType>,
         )]);
         let ty = &types["testmod:boxed"];
         let mut tag = super::super::legacy::piece_tag(

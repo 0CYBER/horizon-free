@@ -360,6 +360,7 @@ pub struct StructureResources {
     pub block_tags: BTreeMap<String, BTreeSet<String>>,
     /// The pool elements of saved jigsaw pieces, by their saved JSON ([`Self::saved_element`]).
     saved_elements: RwLock<HashMap<String, Arc<jigsaw::PoolElement>>>,
+    pool_element_types: Option<Arc<jigsaw::PoolElementTypes>>,
 }
 impl std::fmt::Debug for StructureResources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -430,7 +431,14 @@ impl StructureResources {
                 .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
                 .collect(),
             saved_elements: RwLock::default(),
+            pool_element_types: jigsaw::POOL_ELEMENT_TYPES.get().cloned(),
         }
+    }
+    /// Bind an explicit immutable codec snapshot when building a resource bundle.
+    pub fn with_pool_element_types(mut self, types: Arc<jigsaw::PoolElementTypes>) -> Self {
+        self.pool_element_types = Some(types);
+        self.saved_elements = RwLock::default();
+        self
     }
     /// The pool element a saved jigsaw piece names (`pool_element`), decoded once and shared by
     /// every piece that saved the same one. A village's houses all save the same few elements,

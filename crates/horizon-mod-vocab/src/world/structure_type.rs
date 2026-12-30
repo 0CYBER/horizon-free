@@ -13,6 +13,7 @@
 //! game's own: the set's spacing, the structure's biomes and its
 //! `terrain_adaptation`, and the pieces ride the one piece mechanism the game
 //! has, next to a fortress piece's.
+use crate::wire::{Reader, Wire, WireError, Writer};
 use crate::{BlockKey, BlockMetadata, BlockState};
 pub use horizon_core::position::ChunkPos;
 use horizon_core::{
@@ -47,8 +48,8 @@ impl From<(crate::Identifier, String)> for StructureError {
 pub struct FoundStructure {
     /// Where the start sits, in world blocks.
     pub position: [i32; 3],
-    /// The pieces the start places, at least one, shared with the game, which keeps them in
-    /// its start.
+    /// Additional pieces, placed after those already added through the generation context.
+    /// The complete start must contain at least one piece.
     pub pieces: Vec<Arc<dyn StructurePiece>>,
 }
 
@@ -242,6 +243,109 @@ pub fn biome_id(index: u32) -> BiomeId {
     BiomeId(index)
 }
 
+/// Standard jigsaw assembly at a world position. Draw the height from the context's
+/// random before assembling if the structure uses a variable start height.
+#[derive(Clone, Debug, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct JigsawSettings {
+    /// Loaded template pool id.
+    pub start_pool: String,
+    /// Optional named connector to anchor at `position`.
+    pub start_jigsaw: Option<String>,
+    /// World coordinates before projection.
+    pub position: [i32; 3],
+    /// Vanilla size (0..=20). Zero retains no pieces.
+    pub max_depth: i32,
+    /// Reserve extra space for small pieces with internal connectors.
+    pub use_expansion_hack: bool,
+    /// If set, add the first free height of the center column.
+    pub project_to: Option<HeightmapType>,
+    /// Horizontal and vertical reach, in blocks.
+    pub max_distance: [i32; 2],
+    /// Resolved pool aliases, as (from, to) ids.
+    pub aliases: Vec<(String, String)>,
+    /// Bottom and top dimension padding.
+    pub padding: [i32; 2],
+    /// Apply waterlogging unless overridden by an element.
+    pub waterlogging: bool,
+}
+
+impl JigsawSettings {
+    /// Unprojected start with no aliases or padding.
+    pub fn new(start_pool: &str, position: [i32; 3], max_depth: i32) -> Self {
+        Self {
+            start_pool: start_pool.into(),
+            start_jigsaw: None,
+            position,
+            max_depth,
+            use_expansion_hack: false,
+            project_to: None,
+            max_distance: [80, 80],
+            aliases: Vec::new(),
+            padding: [0; 2],
+            waterlogging: true,
+        }
+    }
+}
+
+/// A template pool element in its data-pack form, including `element_type`.
+#[derive(Clone, Debug, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct PoolElement {
+    /// The complete element definition. The engine validates this before use.
+    pub data: Compound,
+}
+
+impl PoolElement {
+    /// Wrap an element, e.g. a nested `delegate` from a custom element's definition.
+    pub fn wrap(data: Compound) -> Self {
+        Self { data }
+    }
+
+    /// A named placed feature with rigid or terrain-matching projection.
+    pub fn feature(feature: &str, terrain_matching: bool) -> Self {
+        let projection = if terrain_matching {
+            "terrain_matching"
+        } else {
+            "rigid"
+        };
+        Self::wrap(Compound::from([
+            (
+                "element_type".into(),
+                Tag::String("minecraft:feature_pool_element".into()),
+            ),
+            ("feature".into(), Tag::String(feature.into())),
+            ("projection".into(), Tag::String(projection.into())),
+        ]))
+    }
+}
+
+/// A deterministic codec for a registered `element_type`. Validate the definition
+/// and return the element it wraps. Called for loaded pools and saved pieces,
+/// possibly concurrently. Never depend on worker state, time or the world seed.
+pub trait PoolElementType: Send + Sync + 'static {
+    /// Return the delegate, or reject malformed data. `data` includes `element_type`.
+    fn decode(&self, data: &Compound) -> Result<PoolElement, StructureError>;
+}
+
+crate::wire::wire_handlers::handler!(dyn PoolElementType, "PoolElementType");
+
+/// A loaded template pool, in data-pack order, without expanding weights.
+#[derive(Clone, Debug, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct TemplatePool {
+    /// Pool id used at the depth limit or after the initial candidates.
+    pub fallback: String,
+    /// Each element paired with its weight.
+    pub elements: Vec<(PoolElement, i32)>,
+}
+impl TemplatePool {
+    /// Construct a pool snapshot from its fallback and weighted entries.
+    pub fn new(fallback: String, elements: Vec<(PoolElement, i32)>) -> Self {
+        Self { fallback, elements }
+    }
+}
+
 /// The start context a type's
 /// [`find_generation_point`](StructureType::find_generation_point) sees:
 /// vanilla's `GenerationContext` over one chunk, on the worker thread;
@@ -277,6 +381,27 @@ pub trait GenerationContext {
     fn column_has_valid_biome(&mut self, x: i32, z: i32, min_y: i32, max_y: i32) -> bool;
     /// The structure's NBT config, converted once when its definition loads.
     fn config(&self) -> Arc<Tag>;
+    /// Append the game's standard jigsaw layout to this start and return the
+    /// biome-checked start position. A rejected start adds nothing.
+    /// Returning `None` from `find_generation_point` discards all staged pieces.
+    fn assemble_jigsaw(&mut self, _settings: &JigsawSettings) -> Option<[i32; 3]> {
+        None
+    }
+    /// Read a loaded pool without drawing from the structure random.
+    fn template_pool(&self, _name: &str) -> Option<TemplatePool> {
+        None
+    }
+    /// Append one element manually and return its world bounds.
+    /// Invalid elements add nothing.
+    fn add_pool_piece(
+        &mut self,
+        _element: PoolElement,
+        _position: [i32; 3],
+        _rotation: crate::StructureRotation,
+        _waterlogging: bool,
+    ) -> Option<BoundingBox> {
+        None
+    }
 }
 
 /// The placement context a piece's
@@ -320,6 +445,18 @@ pub trait PieceContext {
     /// `WorldGenLevel.setBlockEntity` at `pos`: the block entity's saved NBT
     /// (its `id` and fields).
     fn block_entity(&mut self, pos: [i32; 3], nbt: Compound);
+    /// Place a named feature with this piece's random. Returns false if the origin
+    /// is outside the chunk, the feature is missing or it placed nothing.
+    fn place_feature(&mut self, _name: &str, _position: [i32; 3]) -> Result<bool, StructureError> {
+        Err(StructureError("placed features unavailable".into()))
+    }
+}
+
+/// The registered codecs, captured by the engine before any worlds open.
+// hidden: only the game reads the frozen registrar.
+#[doc(hidden)]
+pub fn pool_element_type_declarations() -> Vec<(String, Arc<dyn PoolElementType>)> {
+    crate::parts::installed_pool_element_types()
 }
 
 /// A registered API behaviour; the game builds its engine adapter at startup.

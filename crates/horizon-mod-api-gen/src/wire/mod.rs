@@ -216,6 +216,7 @@ const LOAD_CONTEXTS: &[&str] = &[
 /// no `Host`.
 const WORKERS: &[&str] = &[
     "BlockEntityTransform",
+    "PoolElementType",
     "StructureType",
     "StructurePiece",
     "BlockTintSource",

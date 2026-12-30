@@ -13849,6 +13849,13 @@ pub(crate) fn run_with(
     {
         log::warn!("Mod structure types already installed; keeping the first table");
     }
+    if horizon_world::worldgen::structure::jigsaw::install_pool_element_types(
+        native_structure_types::installed_pool_element_types(),
+    )
+    .is_err()
+    {
+        log::warn!("Mod pool element types already installed; keeping the first table");
+    }
     native_structure_types::install_candidate_selectors();
     native_structure_placement_types::install();
     // The levels they registered, below the data packs of every world opened.

@@ -45,6 +45,7 @@ pub(crate) struct Installed {
     pub(crate) mod_hooks: HashMap<&'static str, ModHookRoute>,
     pub(crate) arm_poses: Vec<crate::client::arm_pose::PoseInfo>,
     pub(crate) structure_types: Vec<crate::world::structure_type::StructureTypeInfo>,
+    pub(crate) pool_element_types: Vec<(String, Arc<dyn crate::PoolElementType>)>,
     pub(crate) structure_candidates: Vec<crate::world::structure_candidate::StructureCandidateInfo>,
     pub(crate) structure_placement_types:
         Vec<crate::world::structure_placement_type::StructurePlacementTypeDeclaration>,

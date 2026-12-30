@@ -17,6 +17,7 @@ client of that server, so a block is read from both sides.
 - replace: a data pack puts the mod's level on other terrain.
 - candidates: a native random-spread selector changes one level's generation and `/locate structure`;
   skipped cells cannot exclude neighboring starts, and a level without opt-in stays vanilla.
+- orchard: a registered structure assembles a weighted pool and restores a neighbouring piece without its pool.
 - dedicated: a headless client on a dedicated server is sent to a pack's level from the console, and to
   the level with no generator. Then that player's own level loses its generator: they join in the
   Overworld and the server stays up.
@@ -399,6 +400,86 @@ def candidates_scenario(s):
                     chunk is not None and ((structure, x, z) in starts) == expected, starts)
 
 
+def orchard_scenario(s):
+    """A registered type, a matching vanilla control and a piece in a fresh neighbouring chunk."""
+    s.use_mod_game()
+    s.launch()
+    world = s.world()
+    s.quit()
+    files = {'test/dimension/garden.json': {
+        'type': 'minecraft:overworld', 'generator': dict(NOISE, type='dimprobe:painted'),
+    }}
+    fruit = [('apple', 5), ('pear', 2)]
+    for name, block in [('apple', 'emerald_block'), ('pear', 'diamond_block'), ('marker', 'gold_block')]:
+        files[f'test/worldgen/feature/{name}.json'] = {
+            'type': 'minecraft:replace_single_block',
+            'targets': [{'target': {'predicate_type': 'minecraft:always_true'}, 'state': {'id': f'minecraft:{block}'}}],
+        }
+        files[f'test/worldgen/placed_feature/{name}.json'] = {'feature': f'test:{name}', 'placement': []}
+    for name, settings in [('orchard', {'type': 'dimprobe:orchard'}),
+                           ('lookout', {'type': 'dimprobe:lookout'}),
+                           ('stock', {'type': 'minecraft:jigsaw', 'start_pool': 'test:stock', 'size': 1,
+                                      'start_height': {'absolute': 85}, 'use_expansion_hack': False,
+                                      'max_distance_from_center': 80})]:
+        files[f'test/worldgen/structure/{name}.json'] = {
+            **settings, 'biomes': 'minecraft:plains', 'step': 'surface_structures', 'spawn_overrides': {},
+        }
+        files[f'test/worldgen/structure_set/{name}.json'] = {
+            'structures': [{'structure': f'test:{name}', 'weight': 1}],
+            'placement': {'type': 'minecraft:random_spread', 'spacing': 12, 'separation': 11, 'salt': 41},
+        }
+        if name == 'lookout':
+            continue
+        files[f'test/worldgen/template_pool/{name}.json'] = {
+            'fallback': 'minecraft:empty',
+            'elements': [{'weight': weight, 'element': (
+                {'element_type': 'dimprobe:fruit', 'fruit': f'test:{kind}'} if name == 'orchard' else
+                {'element_type': 'minecraft:feature_pool_element', 'feature': f'test:{kind}', 'projection': 'rigid'}
+            )} for kind, weight in fruit],
+        }
+    write_pack(world, 'orchard', files)
+    s.launch()
+    s.chat('execute in test:garden run tp @s 8 85 8')
+    if not s.arrived('test:garden', 8, 8) or not s.wait(lambda: s.client_block(-8, 0, 0) is not None):
+        raise Failed(f'orchard did not generate: {s.where()}')
+    # Java Random(42) at chunk (0, 0) draws rotation 2, then index 5 of 7 (pear).
+    for x, y, block in [(0, 84, 'diamond_block'), (0, 80, 'diamond_block'),
+                        (-8, 80, 'emerald_block'), (10, 80, 'gold_block')]:
+        s.check(f'orchard at {(x, y, 0)} has {block}', s.server_block(x, y, 0, f'minecraft:{block}'),
+                s.client_block(x, y, 0))
+    s.quit()
+    regions = world / 'dimensions/test/garden/region'
+    chunks = world_compare.read_chunks(regions)
+    starts = chunks.get((0, 0), {}).get('structures', {}).get('starts', {})
+    pieces = starts.get('test:orchard', {}).get('Children', [])
+    s.check('orchard saved both registered elements in order',
+            [p.get('pool_element') for p in pieces] == [
+                {'element_type': 'dimprobe:fruit', 'fruit': f'test:{kind}'} for kind in ('pear', 'apple')], pieces)
+    for name in ('stock', 'orchard'):
+        children = starts.get(f'test:{name}', {}).get('Children', [])
+        s.check(f'{name} drew the expected start rotation',
+                children and children[0].get('rotation') == 'CLOCKWISE_180', children)
+    # VanillaChunkGenerationOracle, seed 42, size 1, pillager_outpost/base_plates.
+    # The feature plates match the terrain, so compare horizontal bounds only
+    # on this mod's flat terrain and the oracle's fixed-plains noise terrain.
+    lookout = starts.get('test:lookout', {}).get('Children', [])
+    layout = [(p['rotation'], *(p['BB'][i] for i in (0, 2, 3, 5))) for p in lookout]
+    s.check('registered lookout matches the vanilla start and four child pieces', layout == [
+        ('CLOCKWISE_180', -15, -15, 0, 0), ('NONE', -31, -15, -16, 16),
+        ('CLOCKWISE_90', -31, -31, 0, -16), ('CLOCKWISE_180', -15, -14, -1, 0),
+        ('CLOCKWISE_180', 1, -31, 16, 0),
+    ], layout)
+    # In this scratch world, keep the owning chunk but regenerate its west
+    # neighbour. Only the saved piece can place the apple without the pool.
+    (world / 'datapacks/orchard/data/test/worldgen/template_pool/orchard.json').unlink()
+    (regions / 'r.-1.0.mca').unlink()
+    s.launch()
+    if not s.arrived('test:garden', 8, 8) or not s.wait(lambda: s.client_block(-8, 0, 0) is not None):
+        raise Failed(f'neighbour did not reload: {s.where()}')
+    s.check('saved orchard placed its west piece without the source pool',
+            s.server_block(-8, 80, 0, 'minecraft:emerald_block'), s.client_block(-8, 80, 0))
+
+
 def dedicated_scenario(s):
     directory = s.root / 'server'
     directory.mkdir()
@@ -484,7 +565,7 @@ def dedicated_scenario(s):
 
 SCENARIOS = {
     'pack': pack_scenario, 'mod': mod_scenario, 'replace': replace_scenario,
-    'candidates': candidates_scenario, 'dedicated': dedicated_scenario,
+    'candidates': candidates_scenario, 'orchard': orchard_scenario, 'dedicated': dedicated_scenario,
 }
 
 

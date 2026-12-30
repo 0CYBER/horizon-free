@@ -201,7 +201,7 @@ impl Counts {
     }
     /// The index of a single element's template among the counted ones.
     fn of(&self, element: &PoolElement) -> Option<usize> {
-        let PoolElement::Single { template, .. } = element else {
+        let PoolElement::Single { template, .. } = element.resolved() else {
             return None;
         };
         self.0.iter().position(|t| Arc::ptr_eq(t, template.arc()))
@@ -230,7 +230,7 @@ pub fn assemble(
         return None;
     }
     let element = pool.random_template(&mut random);
-    if matches!(element.as_ref(), PoolElement::Empty) {
+    if matches!(element.resolved(), PoolElement::Empty) {
         return None;
     }
     let mut first = PoolPiece {
@@ -794,7 +794,7 @@ impl Assembler<'_> {
             if let Some((need_index, (_, need))) = needed {
                 let need_template = &self.counted.0[need_index];
                 let found = candidates.iter().position(|(e, _)| {
-                    matches!(e.as_ref(), PoolElement::Single { template, .. }
+                    matches!(e.resolved(), PoolElement::Single { template, .. }
                         if Arc::ptr_eq(template.arc(), need_template))
                 });
                 if let Some(i) = found {
@@ -815,7 +815,7 @@ impl Assembler<'_> {
                 }
             };
             let (target, _) = candidates[index].clone();
-            if matches!(target.as_ref(), PoolElement::Empty) {
+            if matches!(target.resolved(), PoolElement::Empty) {
                 return false;
             }
             let counted = self.counted.of(&target);

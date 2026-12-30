@@ -7,7 +7,12 @@ use horizon_core::{
 };
 use horizon_world::worldgen::{
     placement::PlacementQueryError,
-    structure::{legacy::PieceRandom, mod_types::ModStructureType},
+    structure::{
+        jigsaw::{JigsawConfig, PoolElementCodec, PoolElementTypes},
+        legacy::PieceRandom,
+        mod_types::ModStructureType,
+        start::JigsawGeneration,
+    },
 };
 use mod_api::{
     BiomeId, ChunkPos, GenerationContext, HeightmapType, NoiseBlock, NoiseColumn, PieceContext,
@@ -71,6 +76,7 @@ impl StructureRandom for Draws<'_> {
 /// The engine's start, as a [`GenerationContext`].
 struct Start<'a> {
     inner: &'a mut dyn horizon_world::worldgen::structure::start::StartContext,
+    generation: JigsawGeneration<'a>,
     random: Draws<'a>,
     chunk: ChunkPos,
     config: &'a Arc<Tag>,
@@ -119,6 +125,55 @@ impl GenerationContext for Start<'_> {
     }
     fn config(&self) -> Arc<Tag> {
         self.config.clone()
+    }
+    fn assemble_jigsaw(&mut self, settings: &mod_api::JigsawSettings) -> Option<[i32; 3]> {
+        let aliases = settings.aliases.iter().cloned().collect();
+        let config = JigsawConfig {
+            start_pool: &settings.start_pool,
+            start_jigsaw: settings.start_jigsaw.as_deref(),
+            max_depth: settings.max_depth,
+            use_expansion_hack: settings.use_expansion_hack,
+            project_to: settings.project_to.map(engine_heightmap),
+            max_distance: settings.max_distance,
+            aliases: &aliases,
+            padding: settings.padding,
+            waterlogging: settings.waterlogging,
+        };
+        // Reborrow the same seeded stream the callback uses for its own draws.
+        let random = self
+            .random
+            .0
+            .as_any()
+            .downcast_mut::<WorldgenRandom<LegacyRandom>>()?;
+        self.generation
+            .assemble(&config, self.inner, random, settings.position)
+    }
+    fn template_pool(&self, name: &str) -> Option<mod_api::TemplatePool> {
+        let pool = self.generation.pool(name)?;
+        let elements = pool
+            .weighted_elements()
+            .map(|(element, weight)| {
+                let Tag::Compound(data) = element.save() else {
+                    unreachable!("pool element is encoded as a compound")
+                };
+                (mod_api::PoolElement::wrap(data), weight)
+            })
+            .collect();
+        Some(mod_api::TemplatePool::new(pool.fallback().into(), elements))
+    }
+    fn add_pool_piece(
+        &mut self,
+        element: mod_api::PoolElement,
+        position: [i32; 3],
+        rotation: mod_api::StructureRotation,
+        waterlogging: bool,
+    ) -> Option<BoundingBox> {
+        self.generation.add_element(
+            element.data,
+            position,
+            super::native_structures::engine_rotation(rotation)?,
+            waterlogging,
+        )
     }
 }
 
@@ -219,6 +274,18 @@ impl PieceContext for Placing<'_> {
             log::error!("Horizon: a mod structure piece's block entity was refused");
         }
     }
+    fn place_feature(
+        &mut self,
+        name: &str,
+        position: [i32; 3],
+    ) -> Result<bool, mod_api::StructureError> {
+        if !self.chunk_box.is_inside(position) {
+            return Ok(false);
+        }
+        self.world
+            .place_feature(self.random.0, name, position)
+            .map_err(|e| mod_api::StructureError(e.to_string()))
+    }
 }
 
 /// The adapter: the game's `ModStructureType` around a mod's `StructureType`,
@@ -242,7 +309,7 @@ impl ModStructureType for Adapter {
     fn find_generation_point(
         &self,
         context: &mut dyn horizon_world::worldgen::structure::start::StartContext,
-        resources: &horizon_world::worldgen::structure::StructureResources,
+        generation: JigsawGeneration<'_>,
         chunk: ChunkPos,
         config: &Arc<Tag>,
         random: &mut WorldgenRandom<LegacyRandom>,
@@ -250,16 +317,16 @@ impl ModStructureType for Adapter {
         [i32; 3],
         Vec<Box<dyn horizon_world::worldgen::structure::legacy::LegacyPiece>>,
     )> {
-        let worker = WorkerResources::get(&resources.registry).ok()?;
+        let worker = WorkerResources::get(&generation.resources.registry).ok()?;
         let mut context = Start {
             worker,
+            generation,
             inner: context,
             random: Draws(random),
             chunk,
             config,
         };
         let found = self.inner.find_generation_point(&mut context)?;
-        let ty = self.inner.clone();
         let id = self.id;
         let pieces = found
             .pieces
@@ -268,13 +335,20 @@ impl ModStructureType for Adapter {
                 Box::new(ModPiece {
                     beardifier: piece.beardifier().and_then(engine_beardifier),
                     piece,
-                    ty: ty.clone(),
+                    ty: self.inner.clone(),
                     id,
                 })
                     as Box<dyn horizon_world::worldgen::structure::legacy::LegacyPiece>
             })
             .collect();
         Some((found.position, pieces))
+    }
+    fn after_place(
+        &self,
+        context: &mut horizon_world::worldgen::structure::legacy::PieceContext<'_>,
+        pieces: &[BoundingBox],
+    ) -> std::result::Result<(), PlacementQueryError> {
+        after_place(self.inner.as_ref(), context, pieces)
     }
     fn load_piece(
         &self,
@@ -291,6 +365,16 @@ impl ModStructureType for Adapter {
             id: self.id,
         }))
     }
+}
+
+fn after_place(
+    ty: &dyn StructureType,
+    context: &mut horizon_world::worldgen::structure::legacy::PieceContext<'_>,
+    pieces: &[BoundingBox],
+) -> std::result::Result<(), PlacementQueryError> {
+    let mut context = Placing::new(context)?;
+    ty.after_place(&mut context, pieces)
+        .map_err(|e| PlacementQueryError::Failed(e.0))
 }
 
 /// The engine's rigid piece for a mod piece's answer; bounds whose minimum is above their
@@ -359,18 +443,12 @@ impl horizon_world::worldgen::structure::legacy::LegacyPiece for ModPiece {
             .post_process(&mut context)
             .map_err(|e| PlacementQueryError::Failed(e.0))
     }
-    /// The engine runs the first piece's `afterPlace`; it is the type's
-    /// [`StructureType::after_place`] the call reaches, with every piece's
-    /// box — the piece itself has no `after_place`.
     fn after_place(
         &self,
         context: &mut horizon_world::worldgen::structure::legacy::PieceContext<'_>,
         pieces: &[BoundingBox],
     ) -> std::result::Result<(), PlacementQueryError> {
-        let mut context = Placing::new(context)?;
-        self.ty
-            .after_place(&mut context, pieces)
-            .map_err(|e| PlacementQueryError::Failed(e.0))
+        after_place(self.ty.as_ref(), context, pieces)
     }
 }
 impl std::fmt::Debug for ModPiece {
@@ -413,6 +491,16 @@ pub(in crate::game) fn installed_structure_types()
         .map(|(id, ty)| {
             let adapter = Adapter::new(&id, ty).into_engine_type();
             (id, adapter)
+        })
+        .collect()
+}
+
+pub(in crate::game) fn installed_pool_element_types() -> PoolElementTypes {
+    mod_api::__private::pool_element_type_declarations()
+        .into_iter()
+        .map(|(id, ty)| {
+            let decode = move |data: &Compound| ty.decode(data).map(|e| e.data).map_err(|e| e.0);
+            (id, Arc::new(decode) as Arc<PoolElementCodec>)
         })
         .collect()
 }
