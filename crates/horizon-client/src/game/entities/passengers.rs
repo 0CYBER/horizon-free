@@ -1184,7 +1184,14 @@ impl Game<'_> {
         };
         horse.extra.trap = false;
         horse.extra.tame = true;
+        let was_baby = horse.is_baby();
         horse.extra.age = 0;
+        if was_baby {
+            self.leave_outgrown_boat(id);
+        }
+        let Some(horse) = self.mobs.iter().find(|m| m.id == id) else {
+            return;
+        };
         let at = [horse.position.x, horse.position.y, horse.position.z];
         self.spawn_bolt(at, true);
         let Some(skeleton) = self.trap_skeleton(at) else {

@@ -2536,6 +2536,11 @@ pub enum MobEvent {
     StabDismount {
         target: Who,
     },
+    /// `AgeableMob.ageBoundaryReached`: a passenger grew up and gets out of a
+    /// boat it is now too wide for.
+    GrewUpAboard {
+        mob: u32,
+    },
     /// `EnchantmentHelper.doPostAttackEffects` of a mob's spear stab
     /// (`LivingEntity.stabAttack`): the attacker weapon's effects on the mob
     /// victim (Fire Aspect's ignite, Bane of Arthropods' slowness), run by

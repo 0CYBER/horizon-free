@@ -3001,6 +3001,13 @@ pub(super) fn play_ambient(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>
 fn turtle_ambient_silent(m: &Mob) -> bool {
     m.fluids.in_water || !m.on_ground || m.is_baby()
 }
+/// `AgeableMob.ageBoundaryReached` for a baby that was just aged: the game checks
+/// the vehicle of one that grew up on it (`Game::leave_outgrown_boat`).
+fn grew_up_aboard(m: &Mob, events: &mut Vec<MobEvent>) {
+    if !m.is_baby() && m.extra.mount.is_some() {
+        events.push(MobEvent::GrewUpAboard { mob: m.id });
+    }
+}
 /// `AgeableMob.aiStep` then `Animal.aiStep`, in that order on both the normal
 /// and NoAI paths. The common adult case (age 0, no love, no particle timer)
 /// is a no-op in both halves whatever the species or liveness -- `canAgeUp`
@@ -3054,6 +3061,7 @@ fn ageable_animal_step(
             // setAge at the age boundary: refreshDimensions.
             if m.extra.age >= 0 {
                 m.refresh_dimensions_after(w, bw, bh);
+                grew_up_aboard(m, events);
                 if m.species() == Species::Villager {
                     super::villager_brain::age_boundary_reached(m, w, level, events);
                 }
@@ -4690,6 +4698,7 @@ pub fn ate(m: &mut Mob, events: &mut Vec<MobEvent>) {
         if can_age_up(m) {
             // AgeableMob.ageUp(60)
             age_up(m, 60, false);
+            grew_up_aboard(m, events);
         }
     }
 }

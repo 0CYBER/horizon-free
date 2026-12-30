@@ -552,7 +552,11 @@ impl Game<'_> {
         if !mobs::species::can_be_a_baby(mob.species()) {
             return false;
         }
+        let was_baby = mob.is_baby();
         mobs::finalize::set_baby(mob, baby);
+        if was_baby {
+            self.leave_outgrown_boat(id);
+        }
         true
     }
 

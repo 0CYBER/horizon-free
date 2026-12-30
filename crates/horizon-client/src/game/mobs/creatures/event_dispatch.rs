@@ -267,9 +267,11 @@ impl Game<'_> {
             } => self.sonic_boom_strike(target, attacker, from, direction)?,
             FinishAdmiring { mob } => self.finish_admiring(mob),
             Hiss { mob } => self.play_cat_hiss(mob),
-            Tamed { .. } | Buck { .. } | StabDismount { .. } | EjectPassengers { .. } => {
-                self.mount_event(&e)
-            }
+            Tamed { .. }
+            | Buck { .. }
+            | StabDismount { .. }
+            | GrewUpAboard { .. }
+            | EjectPassengers { .. } => self.mount_event(&e),
             IronGolemHit {
                 target,
                 amount,
