@@ -72,6 +72,10 @@ impl Prepared {
             _record: file,
         })
     }
+    /// Directory holding this launch's record and captured stdout/stderr logs.
+    pub fn record_dir(&self) -> &Path {
+        &self._snapshots.last().expect("record snapshot").tree.path
+    }
 }
 /// Capability bytes probe format support, never executable authenticity.
 pub fn capable(path: &Path) -> io::Result<bool> {

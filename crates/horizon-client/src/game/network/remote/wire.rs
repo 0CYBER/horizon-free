@@ -374,7 +374,10 @@ mod sent_pose_tests {
             }),
             false,
         );
-        assert_eq!(sent.read(), Some(([1.0, 2.0, 3.0], (6.0, 7.0), true, false)));
+        assert_eq!(
+            sent.read(),
+            Some(([1.0, 2.0, 3.0], (6.0, 7.0), true, false))
+        );
         let answer = S::AcceptTeleportation(play::AcceptTeleportation {
             id: 1,
             x: 8.0,

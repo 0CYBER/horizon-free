@@ -1,4 +1,5 @@
 use super::{data_dir, PlayStepFailure, PlayStepTimer};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::AtomicBool;
 
@@ -96,9 +97,12 @@ pub fn prepare_command(cmd: Command) -> Result<(Command, RuntimeGuard), String> 
     ))
 }
 
-pub(super) fn spawn(cmd: &mut Command, stop: Option<&AtomicBool>) -> Result<Child, String> {
+pub(super) fn spawn(
+    cmd: &mut Command,
+    stop: Option<&AtomicBool>,
+) -> Result<(Child, Option<PathBuf>), String> {
     starting(cmd, |cmd| {
-        crate::run_leases::spawn(cmd, true, stop).map_err(|error| {
+        crate::run_leases::spawn_captured(cmd, true, stop).map_err(|error| {
             crate::i18n::trf(
                 "Could not complete game launch: {error}",
                 &[("error", &error.to_string())],

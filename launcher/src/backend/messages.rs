@@ -48,6 +48,8 @@ pub enum Msg {
     /// The scan's original request and the individual and combined sizes from `disk_use`.
     DiskUse(Arc<[String]>, Vec<(String, u64)>, u64),
     Line(Job, String),
+    /// A captured game log wasn't read to its end; sent before the `Exit` it belongs to.
+    LogIncomplete(Job),
     Exit(Job, Result<(), crate::refusals::ExitError>),
     /// Every `Line` of a game that went behind another one came before this.
     BehindLinesEnd,

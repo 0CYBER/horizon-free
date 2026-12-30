@@ -68,7 +68,7 @@ impl RunFolder {
         let direct = job == Job::Client && crate::refusals::runs_horizon_directly(&cmd);
         let home = cmd.get_current_dir().map(|d| d.to_path_buf());
         let spawned = Instant::now();
-        let mut child = play_log::spawn(&mut cmd, stop)?;
+        let (mut child, capture_dir) = play_log::spawn(&mut cmd, stop)?;
         let stdin = child.stdin.take();
         let out = child
             .stdout
@@ -80,7 +80,9 @@ impl RunFolder {
             .map(|o| Box::new(o) as Box<dyn Read + Send>);
         let streams: Vec<Box<dyn Read + Send>> = [out, err].into_iter().flatten().collect();
         let child = Arc::new(Mutex::new(child));
-        let monitor = process_output::MonitorConfig::new(job, direct, Some(runtime), tx.clone());
+        let mut monitor =
+            process_output::MonitorConfig::new(job, direct, Some(runtime), tx.clone());
+        monitor.capture_dir = capture_dir;
         Ok(Started {
             launched: Launched {
                 running: Running {

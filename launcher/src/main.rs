@@ -541,6 +541,8 @@ struct Launcher {
     client_error: Option<String>,
     /// When the running client started, to tell its crash report from older ones.
     client_started: Option<std::time::SystemTime>,
+    /// Its captured log is cut short, so it can't tell which renderer crashed.
+    client_log_incomplete: bool,
     /// The folder the running game keeps its settings in: the game home, or a modpack's.
     client_home: Option<std::path::PathBuf>,
     /// The Horizon version the last game was started as, for the record of a graphics API

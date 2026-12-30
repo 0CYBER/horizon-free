@@ -597,6 +597,7 @@ impl Launcher {
         self.crash = None;
         self.client_stop_pressed = false;
         self.prepare_log.clear();
+        self.client_log_incomplete = false;
         self.client_started =
             Some(std::time::SystemTime::now() - std::time::Duration::from_secs(2));
         self.starting_client = Some(instance.id.clone());
@@ -818,6 +819,7 @@ impl Launcher {
         self.client_stop_pressed = false;
         self.prepare_log.clear();
         // A little earlier than the spawn: file times can be coarse.
+        self.client_log_incomplete = false;
         self.client_started =
             Some(std::time::SystemTime::now() - std::time::Duration::from_secs(2));
         // What the resources lack (built-in packs, panorama, sounds), the registry's updates,

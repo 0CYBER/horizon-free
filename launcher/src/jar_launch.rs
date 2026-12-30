@@ -48,11 +48,7 @@ pub(crate) fn prepare(
         steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
         return Err(error);
     }
-    steps.say(
-        "pre_launch",
-        "starting the game",
-        tr("Starting the game…").into(),
-    );
+    steps.time("pre_launch", "wrapping launch command");
     match launch::wrap_stoppable(command, launch, stop) {
         Ok(cmd) => Ok(cmd),
         Err(error) => {
@@ -158,6 +154,40 @@ mod tests {
             })
             .collect();
         assert_eq!(said, [tr("Applying the instance's profile…")]);
+    }
+
+    /// `prepare` must not emit `"Starting the game…"` because `launcher_play` emits it when
+    /// actually spawning the game process (otherwise the Console shows the line twice, #29619).
+    #[test]
+    fn prepare_does_not_emit_starting_the_game_before_spawn() {
+        let (tx, rx) = mpsc::channel();
+        let mut steps = crate::play_step::Steps::new(&tx);
+        let mut command = Command::new("game");
+        command.arg("--help");
+        let prepared = prepare(
+            command,
+            |_| Ok(()),
+            &Launch::default(),
+            &Default::default(),
+            &tx,
+            &mut steps,
+        );
+        assert!(prepared.is_ok());
+        steps.end();
+        let said: Vec<String> = rx
+            .try_iter()
+            .filter_map(|m| match m {
+                Msg::PlayStep(step) => Some(step),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                tr("Applying the instance's profile…"),
+                tr("Preparing Java jars…"),
+            ]
+        );
     }
 
     /// A pack layering 107 jars names eight of them and counts the other 99, so the prompt

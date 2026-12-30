@@ -37,6 +37,13 @@ impl<'a> Steps<'a> {
         self.on = Some((name, Instant::now(), timer));
     }
 
+    /// Starts step `name` for stderr and metrics timing without emitting a duplicate UI line.
+    pub(crate) fn time(&mut self, name: &'static str, stderr: &str) {
+        self.end();
+        let timer = backend::PlayStepTimer::start(stderr);
+        self.on = Some((name, Instant::now(), timer));
+    }
+
     /// Ends the step in progress, if any: its timer logs the done line, and its time goes to
     /// the window.
     pub(crate) fn end(&mut self) {

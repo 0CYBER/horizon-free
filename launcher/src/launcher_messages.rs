@@ -230,6 +230,7 @@ impl Launcher {
             // Of a game now behind: the log is already the next one's.
             Msg::Line(Job::Client, _) if self.behind_lines > 0 => {}
             Msg::Line(job, line) => self.job_line(job, line),
+            Msg::LogIncomplete(job) => self.client_log_incomplete |= job == Job::Client,
             Msg::BehindLinesEnd => self.behind_lines = self.behind_lines.saturating_sub(1),
             Msg::BehindExit(game, result) => self.game_behind_ended(game, result.err(), cx),
             Msg::Exit(job, result) => {
@@ -871,7 +872,8 @@ impl Launcher {
         let report = horizon_launcher::refusals::crash_report(leases_refused, || {
             since.and_then(|since| backend::crash_report_since(&home, since))
         });
-        let start_crash = if native_crash && report.is_none() {
+        // A cut-short log must not switch the renderer.
+        let start_crash = if native_crash && report.is_none() && !self.client_log_incomplete {
             self.start_crash_action()
         } else {
             None

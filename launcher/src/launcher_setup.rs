@@ -287,6 +287,7 @@ impl Launcher {
             behind_lines: 0,
             client_error: None,
             client_started: None,
+            client_log_incomplete: false,
             client_home: None,
             client_build: None,
             api_notice: Default::default(),

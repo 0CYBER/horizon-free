@@ -1463,9 +1463,7 @@ impl Game<'_> {
     fn apply_chat_display(&mut self, focused: bool) {
         use crate::game::api_values::{TryIntoApi, TryIntoEngine};
         if !mod_api::__private::listened(mod_api::HookId::ClientChatDisplay) {
-            self.ui
-                .chat
-                .forget_displays(&self.gui.atlas.font, focused);
+            self.ui.chat.forget_displays(&self.gui.atlas.font, focused);
             return;
         }
         let pending = self.ui.chat.undecided();
