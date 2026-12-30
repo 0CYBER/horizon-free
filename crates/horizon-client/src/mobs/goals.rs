@@ -3112,7 +3112,7 @@ impl Goal for EatBlock {
             let here = cx.w.block_name(x, y, z);
             // EatBlockGoal.tick: both halves of the world change sit behind
             // MOB_GRIEFING (`ifeq 89`, `ifeq 182` in the bytecode); `Mob.ate`
-            // runs either way, so a sheep still sheds its wool and ages up.
+            // runs either way, so wool still regrows and lambs still age up.
             if cx.w.has_tag("minecraft:edible_for_sheep", here) {
                 if cx.w.can_grief(m.id) {
                     cx.events.push(MobEvent::BreakBlock {
@@ -3122,7 +3122,6 @@ impl Goal for EatBlock {
                         breaker: None,
                     });
                 }
-                super::ai::ate(m, cx.events);
             } else if cx.w.block_name(x, y - 1, z) == "minecraft:grass_block" {
                 // The particles and the dirt `setBlock` are the same gate.
                 if cx.w.can_grief(m.id) {
@@ -3134,8 +3133,14 @@ impl Goal for EatBlock {
                         flags: horizon_world::level::flags::UPDATE_CLIENTS,
                     });
                 }
-                super::ai::ate(m, cx.events);
+            } else {
+                return;
             }
+            // Sheep.ate can age a lamb into an adult before its normal age tick.
+            // AgeableMob.setAge refreshes the box at that boundary, moving it clear of blocks.
+            let (old_w, old_h, _) = m.dims();
+            super::ai::ate(m, cx.events);
+            m.refresh_dimensions_after(cx.w, old_w, old_h);
         }
     }
 }
@@ -3607,6 +3612,53 @@ mod breeding_variant_tests {
 mod eat_block_tests {
     use super::*;
     use crate::mobs::world::with_built_test_world_rules;
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_lamb_that_grows_up_grazing_moves_clear_of_the_fence() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world
+                .chunks
+                .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+            let grass = registry.default_state("minecraft:grass_block").unwrap();
+            let fence = registry.default_state("minecraft:oak_fence").unwrap();
+            let tuft = registry.default_state("minecraft:short_grass").unwrap();
+            world.set(8, 63, 8, grass).unwrap();
+            world.set(9, 63, 8, grass).unwrap();
+            world.set(8, 64, 8, fence).unwrap();
+            world.set(9, 64, 8, tuft).unwrap();
+        };
+        let ran = with_built_test_world_rules(&[], false, true, build, |w, types| {
+            let kind = Arc::new(types.types["minecraft:sheep"].clone());
+            let mut level = crate::health::TestLevel::new(0);
+            // Inside the fence block the lamb grazes the block below. In the
+            // adjacent block it eats short grass. Both fit until it grows.
+            for x in [8.85, 9.0] {
+                let mut m = Mob::new(1, kind.clone(), Vec3::new(x, 64.0, 8.5), 0.0);
+                m.age = 20;
+                m.extra.age = -600;
+                let mut cx = Cx {
+                    w,
+                    level: &mut level.level(),
+                    events: &mut Vec::new(),
+                };
+                let mut goal = EatBlock::default();
+                goal.start(&mut m, &mut cx);
+                while goal.can_continue(&mut m, &mut cx) {
+                    goal.tick(&mut m, &mut cx);
+                }
+                assert_eq!(m.extra.age, 0);
+                // East face at 8.625 plus the adult's half width of 0.45.
+                assert!(
+                    (m.position.x - 9.075).abs() < 1.0e-6,
+                    "{x} -> {:?}",
+                    m.position
+                );
+            }
+        });
+        assert!(ran, "vanilla data is missing");
+    }
 
     /// A sheep on a wide grass shelf, ticked long enough for its `EatBlockGoal`
     /// (1 in 1000 a tick) to fire several times: every event it pushed, with

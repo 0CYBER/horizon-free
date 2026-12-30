@@ -684,6 +684,14 @@ def scenarios():
             'at 46 block 5 -60 1 minecraft:stone',
         ])
 
+    # Seed 20 starts EatBlockGoal before the lamb wanders. At tick 50 the
+    # bite finishes growth beside the post, from the floor or a tuft.
+    for food, x, plants in [('grass_block', 0.85, []), ('short_grass', 1.0, ['block 1 -60 0 minecraft:short_grass'])]:
+        add(f'sheep_graze_by_fence_{food}', 60, [
+            'block 0 -60 0 minecraft:oak_fence', *plants,
+            f'mob minecraft:sheep {x} -60 0.5 0 20 persistent age=-600',
+        ])
+
     return s
 
 
