@@ -506,6 +506,86 @@ fn a_name_set_as_it_was_is_told_in_every_region() {
     }
 }
 
+/// A team label survives the next global rename, and clearing it sends the viewer that new name.
+#[test]
+fn a_private_name_changes_only_one_viewers_entry() {
+    let [mut near, mut far, _] = hubs();
+    let target = join(&mut near, 1, false);
+    let viewer = join(&mut far, 2, false);
+    let other = join(&mut far, 3, false);
+    [&mut near, &mut far].into_iter().for_each(settle);
+    for rx in [&target, &viewer, &other] {
+        assert_eq!(list(rx), set([1, 2, 3]));
+    }
+    let label = crate::scoreboard::component_tag(&Text::legacy("\u{a7}cScout").component());
+    far.set_list_name_for(2, 1, Some(label.clone())).unwrap();
+    let got = delivered(&viewer);
+    assert_eq!(got.len(), 1);
+    let Some(C::PlayerInfoUpdate(update)) = decoded(&got[0]) else {
+        panic!("expected only the private name")
+    };
+    assert_eq!(update.actions, 0x20);
+    assert_eq!(update.entries.len(), 1);
+    assert_eq!(update.entries[0].uuid, 1);
+    assert_eq!(update.entries[0].display_name, Some(Some(label)));
+    assert!(delivered(&target).is_empty());
+    assert!(delivered(&other).is_empty());
+
+    near.set_list_name(1, Some(Text::literal("Captain")));
+    let public = told(&other, 1);
+    let [(Some(Some(name)), None)] = &public[..] else {
+        panic!("one public name")
+    };
+    assert!(name.contains(&java("Captain")));
+    assert_eq!(told(&target, 1), public);
+    settle(&mut far);
+    assert!(told(&viewer, 1).is_empty());
+    let _ = delivered(&other);
+    far.set_list_name_for(2, 1, None).unwrap();
+    assert_eq!(told(&viewer, 1), public);
+    assert!(delivered(&target).is_empty());
+    assert!(delivered(&other).is_empty());
+}
+
+/// A hide takes effect before the viewer's next tick. Re-adding the entry drops the override.
+#[test]
+fn a_private_name_never_reveals_a_hidden_player() {
+    use mod_api::TabListNameRefusal::NotListed;
+    let [mut near, mut far, _] = hubs();
+    let _target = join(&mut near, 1, false);
+    let viewer = join(&mut far, 2, false);
+    settle(&mut far);
+    assert_eq!(list(&viewer), set([1, 2]));
+    far.set_list_name_for(2, 1, Some(literal("Scout"))).unwrap();
+    assert_eq!(told(&viewer, 1).len(), 1);
+    vanish(&mut near, 1, true);
+    assert_eq!(
+        far.set_list_name_for(2, 1, Some(literal("Secret"))),
+        Err(NotListed)
+    );
+    assert!(delivered(&viewer).is_empty());
+    settle(&mut far);
+    let _ = delivered(&viewer);
+    vanish(&mut near, 1, false);
+    assert_eq!(far.set_list_name_for(2, 1, None), Err(NotListed));
+    assert!(delivered(&viewer).is_empty());
+    let sender = far.guest(2).unwrap().sender.clone();
+    sender.set_staging(true);
+    settle(&mut far);
+    // An add that a mod can still cancel is not an existing entry.
+    assert_eq!(
+        far.set_list_name_for(2, 1, Some(literal("Scout"))),
+        Err(NotListed)
+    );
+    rule(&sender, Ruling::Keep);
+    assert_eq!(list(&viewer), set([1]));
+    near.set_nickname(1, Some("Captain".into()));
+    let [(Some(Some(name)), None)] = &told(&viewer, 1)[..] else {
+        panic!("one public name")
+    };
+    assert!(name.contains(&java("Captain")));
+}
+
 /// `text` as a decoded packet prints it.
 fn java(text: &str) -> String {
     format!("{:?}", horizon_core::nbt::JavaString::from(text))

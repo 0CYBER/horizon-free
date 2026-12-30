@@ -529,6 +529,8 @@ struct ConnectionInfo {
 #[derive(Default)]
 struct Tab {
     listed: crate::fast_hash::FxHashSet<u128>,
+    /// Existing entries with a viewer-only name. Only the viewer's client keeps the text.
+    private_names: crate::fast_hash::FxHashSet<u128>,
     /// What the packets out for a mod's ruling ([`PlayerSender::take_staged`]) would change.
     ruling: Vec<TabChange>,
 }
@@ -895,6 +897,34 @@ impl PlayerSender {
     pub fn has_tab_entry(&self, uuid: u128) -> bool {
         self.tab().listed.contains(&uuid)
     }
+    /// A private name belongs to this entry only. Refuse an add still up for a ruling or
+    /// an entry about to be removed. Look for just this UUID without cloning the whole list.
+    pub(crate) fn set_private_name(&self, uuid: u128, private: bool) -> bool {
+        let held = self.held();
+        let mut tab = self.tab();
+        if !tab.listed.contains(&uuid) {
+            return false;
+        }
+        let mut removed = false;
+        let mut check = |change| {
+            removed |= matches!(change, TabChange::Clear)
+                || matches!(change, TabChange::Remove(id) if id == uuid);
+        };
+        tab.ruling.iter().copied().for_each(&mut check);
+        tab_changes(&held, check);
+        if removed {
+            return false;
+        }
+        if private {
+            tab.private_names.insert(uuid);
+        } else {
+            tab.private_names.remove(&uuid);
+        }
+        true
+    }
+    pub(crate) fn has_private_name(&self, uuid: u128) -> bool {
+        self.tab().private_names.contains(&uuid)
+    }
     fn tab(&self) -> std::sync::MutexGuard<'_, Tab> {
         self.info.tab.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -935,6 +965,15 @@ impl PlayerSender {
         let mut tab = None;
         tab_changes(bodies, |change| {
             let tab = tab.get_or_insert_with(|| self.tab());
+            // The override belongs to a single entry on this connection. A removal a
+            // mod cancelled never reaches this point and keeps the name in force.
+            match change {
+                TabChange::Remove(uuid) => {
+                    tab.private_names.remove(&uuid);
+                }
+                TabChange::Clear => tab.private_names.clear(),
+                TabChange::Add(_) => {}
+            }
             if change.apply(&mut tab.listed) {
                 self.info.tab_version.fetch_add(1, Ordering::Release);
             }

@@ -257,6 +257,17 @@ across a leave and rejoin. The `player_tab_list_name_format` hook still has the 
 and chat, name tags and commands keep the real name. The call returns `false` for a stale
 handle, an unavailable server list or a player who is not online.
 
+For a private team role, call
+`viewer.set_list_name_for(host, teammate, Some(Text::literal("[Scout] Ada")))`.
+Only this viewer sees the label. It overrides the usual formatting and subsequent
+global name changes for this Tab entry. Pass `None` to show the current formatted
+name again. Removing the entry, including a hide or disconnect, ends the override.
+
+The viewer must be on this server region. The target may be on another region.
+`TabListNameRefusal::NotListed` means the viewer is missing the entry or cannot
+see the target. No entry is added. `Unavailable` covers stale handles and a
+viewer without a client here. `TooLarge` means the text cannot be sent.
+
 To show a number under one player's name on one client only, use
 `player.set_display_score(host, slot, target, Some(score))`: `PlayerScoreSlot::TabList` is next to
 the name in the Tab list and `PlayerScoreSlot::BelowName` is under the name in the world. `None`

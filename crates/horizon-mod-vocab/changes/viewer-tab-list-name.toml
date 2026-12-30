@@ -1,0 +1,2 @@
+ids = ["handle:PlayerRef::set_list_name_for", "type:TabListNameRefusal"]
+why = "A team mod can show a styled role next to a teammate in one viewer's Tab list without changing the player's profile or revealing the role to opposing players (#21861)."

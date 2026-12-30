@@ -105,3 +105,28 @@ pub enum PlayerMessageKind {
     /// one from the console or a command block is still sent.
     Whisper,
 }
+
+/// Why [`crate::PlayerRef::set_list_name_for`] left a viewer's Tab list alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum TabListNameRefusal {
+    /// A handle is stale, the viewer has no client here, or the target is offline.
+    Unavailable,
+    /// The viewer may not see this target or has no Tab entry for it.
+    NotListed,
+    /// The text cannot be carried by this packet.
+    TooLarge,
+}
+
+impl crate::NoBackend for TabListNameRefusal {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+
+impl From<crate::TextFormError> for TabListNameRefusal {
+    fn from(_: crate::TextFormError) -> Self {
+        Self::TooLarge
+    }
+}

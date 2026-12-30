@@ -274,6 +274,39 @@ impl Hub {
         }
     }
 
+    /// Change an existing entry in just one client's list. Never add a missing player.
+    pub fn set_list_name_for(
+        &self,
+        viewer: u32,
+        target: u128,
+        name: Option<Tag>,
+    ) -> Result<(), mod_api::TabListNameRefusal> {
+        use mod_api::TabListNameRefusal::{NotListed, TooLarge, Unavailable};
+        let guest = self
+            .guest(viewer)
+            .filter(|g| g.placed && g.participates_online())
+            .ok_or(Unavailable)?;
+        let private = name.is_some();
+        let display = match name {
+            Some(name) => Some(name),
+            None => self.tab_list_name(target, &self.online_name(target).ok_or(Unavailable)?),
+        };
+        let packet = C::PlayerInfoUpdate(Self::list_name_update(target, display)).encode();
+        if packet.len() > horizon_protocol::frame::MAX_FRAME {
+            return Err(TooLarge);
+        }
+        // The format hook above may have run. Check current hides, even ones the next
+        // roster sync has yet to apply, and order our change with other regions' updates.
+        let names = self.lan.shared.names.lock().unwrap();
+        if !names.shows(target, &self.sight(guest))
+            || !guest.sender.set_private_name(target, private)
+        {
+            return Err(NotListed);
+        }
+        guest.sender.send(packet);
+        Ok(())
+    }
+
     /// A change to entries (a latency, a name, a mode) to this hub's clients that have them, and with
     /// `far` to the other hubs' clients. The roster has it first, for the clients sent an entry later.
     pub(super) fn update_tab_entries(&self, update: &play::PlayerInfoUpdate, far: bool) {
@@ -281,7 +314,10 @@ impl Hub {
         let send = |sender: &PlayerSender| {
             let listed = sender.tab_list().then;
             let mut entries = update.entries.clone();
-            entries.retain(|e| listed.contains(&e.uuid));
+            entries.retain(|e| {
+                listed.contains(&e.uuid)
+                    && (update.actions != 0x20 || !sender.has_private_name(e.uuid))
+            });
             if entries.len() == update.entries.len() {
                 sender.send_many([whole.clone()]);
             } else if !entries.is_empty() {

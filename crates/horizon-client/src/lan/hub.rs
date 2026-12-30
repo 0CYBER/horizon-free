@@ -8033,15 +8033,19 @@ impl Hub {
     /// The player's Tab list name as it is now, to this hub's players who list them, and with `far` to
     /// the other hubs'.
     fn send_display_name(&self, uuid: u128, name: &str, far: bool) {
-        let update = play::PlayerInfoUpdate {
+        let update = Self::list_name_update(uuid, self.tab_list_name(uuid, name));
+        self.update_tab_entries(&update, far);
+    }
+
+    fn list_name_update(uuid: u128, display_name: Option<Tag>) -> play::PlayerInfoUpdate {
+        play::PlayerInfoUpdate {
             actions: 0x20,
             entries: vec![play::PlayerInfo {
                 uuid,
-                display_name: Some(self.tab_list_name(uuid, name)),
+                display_name: Some(display_name),
                 ..Default::default()
             }],
-        };
-        self.update_tab_entries(&update, far);
+        }
     }
 
     /// `viewer_entity_spawn`: an `AddEntity` of `kind` (its registry id, `entity_type`) with entity id
