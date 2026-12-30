@@ -275,7 +275,10 @@ fn request(name: &str, args: &Value) -> Result<(&'static str, String, Option<Val
         "logs" => ("GET", format!("/api/v1/logs?since={since}"), None),
         "events" => {
             let types = text("types").unwrap_or_default();
-            if !types.chars().all(|c| c.is_ascii_lowercase() || c == ',') {
+            if !types
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_' || c == ',')
+            {
                 return Err("types are words like chat,death, separated by commas".into());
             }
             (
@@ -617,6 +620,8 @@ mod tests {
         let (_, path, _) =
             request("events", &json!({ "since": 41, "types": "chat,death" })).unwrap();
         assert_eq!(path, "/api/v1/events?since=41&types=chat,death");
+        let upgrade = json!({ "types": "world_upgrade_started,world_upgrade_failed" });
+        assert!(request("events", &upgrade).is_ok());
         // What can't be undone, sends someone away, runs as the console or grants op
         // needs confirm: true; nothing reaches the query unchecked.
         for (tool, args) in [

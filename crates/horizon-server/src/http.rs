@@ -29,15 +29,37 @@ impl Request {
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
-    /// One `key=value` from the query string (no percent-decoding: the API's values are numbers and
-    /// tokens).
-    pub fn param(&self, key: &str) -> Option<&str> {
+    /// One `key=value` from the query string, decoded: clients write the comma of `types=join,chat` and a
+    /// file name's space as `%2C` and `%20` or `+`.
+    pub fn param(&self, key: &str) -> Option<String> {
         self.query
             .split('&')
             .filter_map(|p| p.split_once('='))
             .find(|(k, _)| *k == key)
-            .map(|(_, v)| v)
+            .map(|(_, v)| decoded(v))
     }
+}
+
+/// A query value without its `%XX` and `+`; a `%` that starts no escape stays.
+fn decoded(value: &str) -> String {
+    let hex = |b: u8| char::from(b).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+    while let [first, tail @ ..] = rest {
+        rest = tail;
+        out.push(match (first, tail) {
+            (b'+', _) => b' ',
+            (b'%', [high, low, after @ ..]) => match hex(*high).zip(hex(*low)) {
+                Some((high, low)) => {
+                    rest = after;
+                    high << 4 | low
+                }
+                None => b'%',
+            },
+            _ => *first,
+        });
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A connection a streamed response writes to, plain TCP or TLS.
@@ -102,6 +124,8 @@ impl Response {
         let Ok(length) = std::fs::metadata(&path).map(|m| m.len()) else {
             return Self::error(404, "no such file");
         };
+        // A quote would end the quoted name, and a line break the header.
+        let name = name.replace(|c: char| c.is_control() || matches!(c, '"' | '\\'), "_");
         let mut response = Self::text(200, "application/octet-stream", "")
             .with("Content-Length", length.to_string())
             .with(
@@ -541,6 +565,41 @@ mod tests {
             self.0 = rest;
             Ok(1)
         }
+    }
+
+    #[test]
+    fn query_values_are_decoded() {
+        let request = |query: &str| Request {
+            method: "GET".into(),
+            path: "/".into(),
+            query: query.into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        for (query, value) in [
+            ("v=join%2Cchat", "join,chat"),
+            ("v=my%20old+world.zip", "my old world.zip"),
+            ("v=a%2Bb%26c%3D%25", "a+b&c=%"),
+            ("v=%C3%A9t%c3%a9", "été"),
+            ("v=50%&w=1", "50%"),
+            ("v=%zz%4", "%zz%4"),
+            ("v=", ""),
+        ] {
+            assert_eq!(request(query).param("v").as_deref(), Some(value), "{query}");
+        }
+        assert_eq!(request("w=1").param("v"), None);
+    }
+
+    #[test]
+    fn a_downloads_name_stays_inside_its_header() {
+        let file = std::env::temp_dir().join(format!("horizon-http-name-{}", std::process::id()));
+        std::fs::write(&file, "zip").unwrap();
+        let response = Response::file(file.clone(), "a\"b\r\nX: 1 é.zip");
+        assert!(response.headers.contains(&(
+            "Content-Disposition",
+            "attachment; filename=\"a_b__X: 1 é.zip\"".into()
+        )));
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

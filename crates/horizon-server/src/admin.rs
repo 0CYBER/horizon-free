@@ -73,6 +73,7 @@ impl Action {
                 .ok_or_else(|| "the body needs \"ip\": an IPv4 or IPv6 address".to_owned())
         };
         let reason = || match body["reason"].as_str().map(str::trim) {
+            None if !body["reason"].is_null() => Err("\"reason\" is a text".to_owned()),
             None | Some("") => Ok(String::new()),
             Some(r) if r.chars().count() <= MAX_REASON && !r.chars().any(char::is_control) => {
                 Ok(format!(" {r}"))

@@ -321,7 +321,7 @@ fn handle(shared: &Arc<Shared>, address: SocketAddr, request: &Request) -> Respo
             return asset(kind, body);
         }
         ("GET", "/login") => {
-            let code = request.param("code").unwrap_or_default();
+            let code = &request.param("code").unwrap_or_default();
             return match shared.panel.lock().unwrap().redeem(code) {
                 // The page itself, carrying the new session for panel.js to keep (never cached).
                 Ok(session) => Response::text(
