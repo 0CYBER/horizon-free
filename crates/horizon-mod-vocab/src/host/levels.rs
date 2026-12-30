@@ -42,6 +42,19 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_has_water_ticket(&self, level: LevelRef, pos: [i32; 3]) -> bool;
     /// Side: server.
+    /// Where this End gateway points before travel starts. Use the entrance from
+    /// `player_teleport_end_gateway` to check the target before deciding to cancel.
+    /// Reads only the loaded entrance, even for an exit in another chunk. Does
+    /// not load chunks, start a search, place tickets or start a cooldown.
+    /// A gateway without a saved exit outside the End returns [`PortalError::NoExit`].
+    /// Use [`LevelRef::portal_destination`] for the landing once the exit is loaded.
+    #[access(WorldOnly)]
+    fn level_end_gateway_target(
+        &self,
+        level: LevelRef,
+        gateway: [i32; 3],
+    ) -> Result<EndGatewayTarget, PortalError>;
+    /// Side: server.
     /// Where a non-player entity of box `size` (`[width, height]`), centred in the portal
     /// block at `portal_pos`, arrives. Reads loaded state only (in place or parked) without
     /// opening levels, loading chunks, firing hooks, placing tickets, playing sounds, or

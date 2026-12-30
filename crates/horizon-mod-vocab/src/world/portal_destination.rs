@@ -67,13 +67,26 @@ impl PortalExit {
     }
 }
 
-/// Why [`LevelRef::portal_destination`] or [`LevelRef::find_or_create_portal_exit`]
-/// could not return a destination.
+/// Where an End gateway points before its destination chunks are loaded.
+/// Only [`Self::Exact`] gives the final landing position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum EndGatewayTarget {
+    /// The bottom centre of the saved exit block. The traveller lands here.
+    Exact([f64; 3]),
+    /// The bottom centre of the saved exit block. The landing search starts here.
+    NearExit([f64; 3]),
+    /// No saved exit yet. The End looks for an island starting at this point.
+    SearchStart([f64; 3]),
+}
+
+/// Why a portal destination or End gateway target could not be read or created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum PortalError {
-    /// The block at `portal_pos` is not a nether portal, End portal, or End gateway.
+    /// The block is not a portal of the kind the call accepts.
     NotAPortal,
     /// The source level handle is stale or closed.
     LevelMissing,

@@ -1,0 +1,2 @@
+ids = ["handle:LevelRef::end_gateway_target", "type:EndGatewayTarget"]
+why = "A border mod can check a gateway's saved exit or initial search point before deciding whether to cancel travel, without loading destination chunks (#21861)."

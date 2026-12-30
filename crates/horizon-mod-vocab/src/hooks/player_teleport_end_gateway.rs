@@ -2,8 +2,9 @@
 // catalog-order: 0315
 
 pub trait Hooks {
-    /// A server player is about to travel through an End gateway at `gateway`. Set `cancel` to leave
-    /// them at the entrance; the gateway is not consumed and its cooldown does not start. Server-side.
+    /// A server player is about to travel through an End gateway at `gateway`. Read
+    /// `LevelRef::end_gateway_target` on the player's level for the exit or search start.
+    /// Set `cancel` to leave them at the entrance without starting the cooldown. Server-side.
     #[hook(
         side = "server",
         contract = "cancel",

@@ -102,6 +102,41 @@ enum Arriving {
 }
 
 impl GatewayJob {
+    /// The spot to load for this gateway, before issuing any chunk tickets.
+    pub(super) fn plan(
+        dim: Dim,
+        world: &horizon_client::world::World,
+        gateway: [i32; 3],
+    ) -> (Self, Vec3) {
+        let job = GatewayJob::for_gateway(
+            gateway,
+            world
+                .block_entities
+                .get(&(gateway[0], gateway[1], gateway[2])),
+        );
+        // `getPortalPosition` creates a missing exit in the End alone: outside
+        // it, a gateway without a saved exit has no destination.
+        let job = match job {
+            GatewayJob::Find { .. } if dim != Dim::End => GatewayJob::NoDestination,
+            job => job,
+        };
+        let destination = match job {
+            GatewayJob::Known { exit, .. } => Vec3::new(
+                f64::from(exit[0]) + 0.5,
+                f64::from(exit[1]),
+                f64::from(exit[2]) + 0.5,
+            ),
+            GatewayJob::Find { gateway, .. } => {
+                let d = glam::DVec2::new(f64::from(gateway[0]), f64::from(gateway[2]))
+                    .normalize_or_zero()
+                    * 1024.0;
+                Vec3::new(d.x, 75.0, d.y)
+            }
+            GatewayJob::NoDestination => Vec3::ZERO,
+        };
+        (job, destination)
+    }
+
     /// The source of a new exit must stay loaded until its block entity is updated.
     pub(super) fn source_chunk(self) -> Option<(i32, i32)> {
         match self {
@@ -1433,38 +1468,13 @@ impl Game<'_> {
     /// its exit, or the search for one, and the spot to load before either
     /// is resolved ([`Game::resolve_gateway`]).
     pub(super) fn gateway_job(&mut self, gateway: [i32; 3]) -> (GatewayJob, Vec3) {
-        let job = GatewayJob::for_gateway(
-            gateway,
-            self.world
-                .block_entities
-                .get(&(gateway[0], gateway[1], gateway[2])),
-        );
-        // `getPortalPosition` creates a missing exit in the End alone: outside
-        // it, a gateway without a saved exit has no destination.
-        let job = match job {
-            GatewayJob::Find { .. } if self.dim != Dim::End => GatewayJob::NoDestination,
-            job => job,
-        };
+        let (job, destination) = GatewayJob::plan(self.dim, &self.world, gateway);
         if let Some(c) = job.source_chunk()
             && !self.end.areas.contains(&c)
         {
             self.end.areas.push(c);
             self.streaming.extra.push((c, 1));
         }
-        let destination = match job {
-            GatewayJob::Known { exit, .. } => Vec3::new(
-                f64::from(exit[0]) + 0.5,
-                f64::from(exit[1]),
-                f64::from(exit[2]) + 0.5,
-            ),
-            GatewayJob::Find { gateway, .. } => {
-                let d = glam::DVec2::new(f64::from(gateway[0]), f64::from(gateway[2]))
-                    .normalize_or_zero()
-                    * 1024.0;
-                Vec3::new(d.x, 75.0, d.y)
-            }
-            GatewayJob::NoDestination => Vec3::ZERO,
-        };
         (job, destination)
     }
 

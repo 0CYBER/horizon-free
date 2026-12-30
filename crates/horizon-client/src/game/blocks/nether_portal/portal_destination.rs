@@ -2,12 +2,14 @@
 //! loaded-state portal destination queries and optional nether exit creation
 //! for non-player entities.
 
-use super::super::{Dim, Game};
+use super::super::{Dim, Game, end::GatewayJob};
 use super::{ExitSearch, Plan, PortalSide, end_portal_angles};
 use horizon_client::containers::BlockEntity;
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_world::level::portal_travel::FoundRectangle;
-use mod_api::{LevelRef, PortalAngle, PortalError, PortalExit, PortalRotation, PortalShape};
+use mod_api::{
+    EndGatewayTarget, LevelRef, PortalAngle, PortalError, PortalExit, PortalRotation, PortalShape,
+};
 
 enum QueryOutcome {
     Ready(PortalExit),
@@ -64,16 +66,36 @@ impl Game<'_> {
         self.nether_portal_exit(level.epoch(), &target, &plan, exit)
     }
 
-    fn query_portal_destination(
+    /// `LevelRef::end_gateway_target`: the same first target as travel uses,
+    /// without asking for the source or destination to stay loaded.
+    pub(in crate::game) fn level_end_gateway_target(
         &self,
         level: LevelRef,
-        portal_pos: [i32; 3],
-        size: [f64; 2],
-    ) -> std::result::Result<QueryOutcome, PortalError> {
+        gateway: [i32; 3],
+    ) -> std::result::Result<EndGatewayTarget, PortalError> {
         if !self.is_logical_server() {
             return Err(PortalError::Unavailable);
         }
-        let (width, height) = validate_size(size)?;
+        let (source, state) = self.portal_source(level, gateway)?;
+        if &*self.res.facts().get(state).name != "minecraft:end_gateway" {
+            return Err(PortalError::NotAPortal);
+        }
+        let (job, at) = GatewayJob::plan(source.dim, source.world, gateway);
+        let pos = [at.x, at.y, at.z];
+        match job {
+            GatewayJob::Known { exact: true, .. } => Ok(EndGatewayTarget::Exact(pos)),
+            GatewayJob::Known { exact: false, .. } => Ok(EndGatewayTarget::NearExit(pos)),
+            GatewayJob::Find { .. } => Ok(EndGatewayTarget::SearchStart(pos)),
+            GatewayJob::NoDestination => Err(PortalError::NoExit),
+        }
+    }
+
+    fn portal_source(
+        &self,
+        level: LevelRef,
+        portal_pos: [i32; 3],
+    ) -> std::result::Result<(PortalSide<'_>, horizon_world::registry::BlockStateId), PortalError>
+    {
         if self.native_level_world(level).is_none() {
             return Err(PortalError::LevelMissing);
         }
@@ -91,6 +113,21 @@ impl Game<'_> {
         let state = source
             .world
             .block(portal_pos[0], portal_pos[1], portal_pos[2]);
+        Ok((source, state))
+    }
+
+    fn query_portal_destination(
+        &self,
+        level: LevelRef,
+        portal_pos: [i32; 3],
+        size: [f64; 2],
+    ) -> std::result::Result<QueryOutcome, PortalError> {
+        if !self.is_logical_server() {
+            return Err(PortalError::Unavailable);
+        }
+        let (width, height) = validate_size(size)?;
+        let (source, state) = self.portal_source(level, portal_pos)?;
+        let source_dim = source.dim;
         if self.res.behaviours().portal_axis(state).is_some() {
             let entry = BlockPos::new(portal_pos[0], portal_pos[1], portal_pos[2]);
             let at = Vec3::new(
@@ -527,6 +564,66 @@ mod tests {
         assert!(!shape.x_axis);
         assert_eq!(shape.bottom_left, [0, 70, 1]);
         assert_eq!((shape.width, shape.height), (2, 3));
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn gateway_targets_are_available_before_the_exit_chunks_load() {
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        let overworld = game.level("minecraft:overworld").unwrap();
+        let gateway = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:end_gateway")
+            .unwrap();
+        let entrance = [1, 64, 0];
+        load_chunk_square(&mut game, 0, 0, 0);
+        assert_eq!(
+            overworld.end_gateway_target(&game, entrance),
+            Err(PortalError::NotAPortal)
+        );
+        game.world.set(1, 64, 0, gateway).unwrap();
+        game.enter_level(Dim::End).unwrap();
+        let end = game.level("minecraft:the_end").unwrap();
+        assert_eq!(
+            end.end_gateway_target(&game, [8192, 64, 0]),
+            Err(PortalError::ChunksNotLoaded)
+        );
+        load_chunk_square(&mut game, 0, 0, 0);
+        game.world.set(1, 64, 0, gateway).unwrap();
+        // Only the End searches for a missing exit, even with identical entrances.
+        assert_eq!(
+            overworld.end_gateway_target(&game, entrance),
+            Err(PortalError::NoExit)
+        );
+        assert_eq!(
+            end.end_gateway_target(&game, entrance),
+            Ok(EndGatewayTarget::SearchStart([1024.0, 75.0, 0.0]))
+        );
+        assert_eq!(
+            end.portal_destination(&game, entrance, [0.6, 1.8]),
+            Err(PortalError::NoExit)
+        );
+        for (exact_teleport, expected) in [
+            (false, EndGatewayTarget::NearExit([4096.5, 81.0, -3071.5])),
+            (true, EndGatewayTarget::Exact([4096.5, 81.0, -3071.5])),
+        ] {
+            game.world.block_entities.insert(
+                (1, 64, 0),
+                BlockEntity::EndGateway(EndGateway {
+                    exit_portal: Some([4096, 81, -3072]),
+                    exact_teleport,
+                    ..EndGateway::default()
+                }),
+            );
+            assert_eq!(end.end_gateway_target(&game, entrance), Ok(expected));
+            assert_eq!(
+                end.portal_destination(&game, entrance, [0.6, 1.8]),
+                Err(PortalError::ChunksNotLoaded)
+            );
+        }
     }
 
     #[test]
