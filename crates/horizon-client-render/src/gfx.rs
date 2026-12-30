@@ -2102,14 +2102,80 @@ impl AnimatedTickCache {
 }
 
 /// Whether `hand_in_world` clears the depth with a render pass of the hand's own instead of
-/// drawing over the whole screen. A desktop GPU clears a depth attachment for next to
-/// nothing, while the draw fills every pixel. A tile-based GPU (phones, Apple) loads and
-/// stores the colour for each pass, so there the draw stays.
+/// drawing in the world pass. A desktop GPU clears a depth attachment for next to nothing.
+/// A tile-based GPU (phones, Apple) loads and stores the colour for each pass, so there
+/// the draw stays.
 const HAND_DEPTH_CLEARS_IN_A_PASS: bool = cfg!(all(
     any(target_arch = "x86", target_arch = "x86_64"),
     not(target_os = "android"),
     not(target_vendor = "apple"),
 ));
+
+/// Bounds the pixels the built-in hand vertex shader can reach. With positive clip W, a
+/// triangle (including any part clipped at the sides) stays inside its projected vertices.
+/// `None` keeps the full-target reset for uncertain or unhelpful bounds.
+fn hand_depth_scissor(hand: &[Vertex], view_proj: Mat4, size: [u32; 2]) -> Option<[u32; 4]> {
+    use glam::Vec2;
+
+    let longest = size[0].max(size[1]);
+    // Cap the per-frame CPU scan for elaborate item models, and keep viewport rounding
+    // comfortably below a pixel.
+    if hand.is_empty()
+        || hand.len() > 1024
+        || size.contains(&0)
+        || longest > u32::from(u16::MAX)
+        || !view_proj.is_finite()
+    {
+        return None;
+    }
+    let matrix_max = view_proj
+        .x_axis
+        .abs()
+        .max(view_proj.y_axis.abs())
+        .max(view_proj.z_axis.abs())
+        .max(view_proj.w_axis.abs())
+        .max_element();
+    let half_pixel = 1.0 / longest as f32;
+    let mut lo = Vec2::splat(f32::INFINITY);
+    let mut hi = Vec2::splat(f32::NEG_INFINITY);
+    for vertex in hand {
+        let pos = Vec3::from_array(vertex.pos);
+        let position_max = pos.abs().max_element().max(1.0);
+        let term = matrix_max * position_max;
+        if !pos.is_finite() || term > f32::MAX / 8.0 {
+            return None;
+        }
+        // Bound CPU/GPU differences in a four-term dot product, including different
+        // summation orders, fused operations, and flushing subnormals to zero.
+        let error = term * (32.0 * f32::EPSILON)
+            + matrix_max.max(position_max) * (32.0 * f32::MIN_POSITIVE);
+        let clip = view_proj * pos.extend(1.0);
+        if clip.z <= error || clip.w - clip.z <= 2.0 * error {
+            return None;
+        }
+        let ndc = Vec2::new(clip.x, -clip.y) / clip.w;
+        // Bound the change in X/W and Y/W if either input moves by `error`.
+        if error * (1.0 + ndc.abs().max_element()) >= half_pixel * (clip.w - error) {
+            return None;
+        }
+        lo = lo.min(ndc);
+        hi = hi.max(ndc);
+    }
+    let to_pixels = |ndc: Vec2| {
+        (ndc.clamp(Vec2::splat(-1.0), Vec2::ONE) + Vec2::ONE)
+            * Vec2::new(size[0] as f32 * 0.5, size[1] as f32 * 0.5)
+    };
+    // Round outwards and allow for transform rounding and rasterizer subpixel snapping.
+    let lo = to_pixels(lo).floor() - Vec2::splat(2.0);
+    let hi = to_pixels(hi).ceil() + Vec2::splat(2.0);
+    let [x, y] = lo.to_array().map(|value| value as u32);
+    let right = (hi.x as u32).min(size[0]);
+    let bottom = (hi.y as u32).min(size[1]);
+    if right <= x || bottom <= y || (x == 0 && y == 0 && [right, bottom] == size) {
+        return None;
+    }
+    Some([x, y, right - x, bottom - y])
+}
 
 /// Pins a clip-space projection matrix to reversed-Z `z = 0.0` (the cleared
 /// far plane) while keeping `x`, `y` and `w` bit-identical so sky geometry
@@ -13286,7 +13352,24 @@ impl Renderer {
                 pass.stage(self.own_timing.as_mut(), "hand");
                 pass.set_pipeline(&self.depth_reset);
                 pass.set_bind_group(0, &self.group, &[]);
+                // The built-in hand is the last draw in this pass. Its uploaded positions
+                // are Frame::hand's, and its globals use hand_view_proj with no world warp.
+                let scissor = if !keep_depth
+                    && !pack_post
+                    && self.external.is_none()
+                    && !self.hand_pipelines.has_shading()
+                {
+                    hand_depth_scissor(&frame.hand[..hand_quads as usize * 4], hand_view_proj, size)
+                } else {
+                    None
+                };
+                if let Some([x, y, width, height]) = scissor {
+                    pass.set_scissor_rect(x, y, width, height);
+                }
                 pass.draw(0..3, 0..1);
+                if scissor.is_some() {
+                    pass.set_scissor_rect(0, 0, size[0], size[1]);
+                }
                 self.draw_hand(&mut pass, hand_quads, world_quads + additive_quads);
             }
         }

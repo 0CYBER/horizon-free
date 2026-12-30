@@ -58,6 +58,10 @@ fn pieces(quads: Range<u32>, ranges: &[(Range<u32>, u32)]) -> Vec<(Range<u32>, O
 }
 
 impl HandPipelines {
+    pub(super) fn has_shading(&self) -> bool {
+        !self.ranges.is_empty()
+    }
+
     /// `ranges` are of the hand's vertices, whole quads each.
     pub(super) fn set_ranges(&mut self, ranges: &[(Range<u32>, u32)]) {
         self.ranges.clear();
