@@ -487,7 +487,21 @@ impl ConnectedTextures {
     fn range(&self, (start, len): (u32, u32)) -> &[u16] {
         &self.lists[start as usize..(start + len) as usize]
     }
+}
 
+/// The importer appends rule indices in order. As the chain visits increasing
+/// indices, each of the face and block lists needs at most one traversal.
+fn contains_in_order(rules: &mut &[u16], target: u16) -> bool {
+    while let Some((&rule, rest)) = rules.split_first() {
+        if rule >= target {
+            return rule == target;
+        }
+        *rules = rest;
+    }
+    false
+}
+
+impl ConnectedTextures {
     /// What the `face` of the block `state` at `pos` draws, for a quad with sprite `layer`.
     /// `neighbour` answers the state at an offset from the block; `biome` its biome, asked only
     /// by rules that test one; `texture` the quad's own texture directions, asked only by rules
@@ -553,20 +567,22 @@ impl ConnectedTextures {
                 if picked == layer {
                     return pick;
                 }
-                let own = self.list(&self.by_state, state as usize);
+                let mut own = self.list(&self.by_state, state as usize);
                 // Rules tried on the face's sprite already (those before this one) are not tried
                 // again: an overlay would draw twice.
-                let first = self.list(&self.by_layer, layer as usize);
-                let again = self
-                    .range(r.chain.get(index).copied().unwrap_or_default())
-                    .iter()
-                    .map(|&j| (j, &self.rules[usize::from(j)]))
-                    .filter(|&(j, r)| {
-                        j != i
-                            && !(j < i && first.contains(&j))
-                            && (r.rule.match_blocks.is_empty() || own.contains(&j))
-                    });
-                for (_, r) in again {
+                let mut first = self.list(&self.by_layer, layer as usize);
+                let chain = self.range(r.chain.get(index).copied().unwrap_or_default());
+                for &j in chain {
+                    if j == i {
+                        continue;
+                    }
+                    if j < i && contains_in_order(&mut first, j) {
+                        continue;
+                    }
+                    let r = &self.rules[usize::from(j)];
+                    if !r.rule.match_blocks.is_empty() && !contains_in_order(&mut own, j) {
+                        continue;
+                    }
                     // Joins by tile still compare the face's own sprite with its neighbours'.
                     match self.apply(
                         r,
