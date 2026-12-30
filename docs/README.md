@@ -38,6 +38,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 
 ## Dedicated server
 
+- [Proxmox VE](proxmox.md) covers unprivileged LXC, importing game files, persistent storage and backups.
 - [Host a server](hosting.md): install `horizon-server`, prepare the game files, first run, `server.toml`, the commands, the server mods in horizon-mods, the web panel, backups, services and Docker; what works today and what doesn't yet.
 - [For server owners](owners.md): every `server.properties` key next to its `server.toml` field.
 - [A server's levels](server-levels.md): how the dedicated server and single player's server thread tick, save and travel between dimensions.

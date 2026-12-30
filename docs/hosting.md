@@ -3,7 +3,8 @@
 `horizon-server` hosts a Minecraft Java Edition 26.4.1 server with Horizon's own game as the engine: one native
 program, no Java, one settings file, a command line, and a web panel. Vanilla 26.4.1 clients and Horizon clients
 can join it. This page covers what works on `main` today and says plainly what doesn't yet. The design and the
-plan are in [server.md](server.md).
+plan are in [server.md](server.md). For a home server on Proxmox VE, see the
+[unprivileged LXC setup](proxmox.md).
 
 ## Before you start
 
@@ -33,8 +34,8 @@ plan are in [server.md](server.md).
 - **Movement checks and chunk pacing** (release v2026.10.17.16 and newer). The server pulls back players who
   move too fast ("moved too quickly"), as vanilla does, and sends chunks as fast as each client acknowledges
   them.
-- **No Docker image is published.** You build it yourself from the repository (below). Publishing an image
-  needs the project owner.
+- **No Docker image is published.** You build it yourself from the repository (below). The [official image proposal](https://github.com/horizon-rust/horizon/issues/19271)
+  needs council approval.
 - Nothing of Mojang's is downloaded or shipped. The server reads the game files you prepare from your own copy
   of Minecraft 26.4.
 
@@ -1054,8 +1055,8 @@ docker run -d --name horizon -p 25565:25565 --stop-timeout 180 \
 - Manage it with `docker exec horizon horizon-server status` (and `cmd`, `backup`, `logs`, ...).
   `docker stop` saves and stops cleanly; `--stop-timeout 180` gives it the time.
 - The panel stays on 127.0.0.1 inside the container.
-- The image still carries ALSA and udev libraries because the game links them, even though a server never plays
-  a sound. A smaller engine without them is planned.
+- The image builds the headless engine without audio or controller support. Reuse the `horizon-data`
+  volume and the read-only game files when replacing the container.
 
 ## 10. How fast is it
 
