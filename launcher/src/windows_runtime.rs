@@ -119,16 +119,37 @@ fn client_matches(mut source: &fs::File, path: &Path) -> io::Result<bool> {
     if staged.metadata()?.len() != left {
         return Ok(false);
     }
-    let mut a = vec![0; 256 * 1024];
-    let mut b = vec![0; a.len()];
+    // Reject early mismatches before allocating the buffers for the full scan.
+    const PREFIX: usize = 16 * 1024;
+    let first = left.min(PREFIX as u64) as usize;
+    {
+        let mut a = [0; PREFIX];
+        let mut b = [0; PREFIX];
+        source.read_exact(&mut a[..first])?;
+        staged.read_exact(&mut b[..first])?;
+        if a[..first] != b[..first] {
+            return Ok(false);
+        }
+    }
+    left -= first as u64;
+    if left == 0 {
+        return Ok(true);
+    }
+
+    // Finish the first chunk, then use full batches for the rest of the scan.
+    const CHUNK: u64 = 256 * 1024;
+    let capacity = left.min(CHUNK) as usize;
+    let mut buffers = vec![0; 2 * capacity];
+    let (a, b) = buffers.split_at_mut(capacity);
+    let mut n = left.min(CHUNK - PREFIX as u64) as usize;
     while left != 0 {
-        let n = left.min(a.len() as u64) as usize;
         source.read_exact(&mut a[..n])?;
         staged.read_exact(&mut b[..n])?;
         if a[..n] != b[..n] {
             return Ok(false);
         }
         left -= n as u64;
+        n = left.min(capacity as u64) as usize;
     }
     Ok(true)
 }
