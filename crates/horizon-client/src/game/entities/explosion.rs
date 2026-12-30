@@ -33,6 +33,66 @@ use {
     },
 };
 
+/// An ordinary blast first visits distinct cells in ray order. Without
+/// observers, the air check and packet weight need only the set and size.
+/// Keep that order intact until a consumer actually needs Java iteration.
+struct ExplosionTargets {
+    positions: Vec<[i32; 3]>,
+    first_visits: bool,
+}
+
+impl ExplosionTargets {
+    fn ordered(positions: Vec<[i32; 3]>) -> Self {
+        Self {
+            positions,
+            first_visits: false,
+        }
+    }
+
+    fn from_visits(keys: Vec<Key>, defer: bool) -> Self {
+        let keys = if defer {
+            keys
+        } else {
+            java_hash_map::put_order(keys)
+        };
+        Self {
+            positions: keys.into_iter().map(|k| k.0).collect(),
+            first_visits: defer,
+        }
+    }
+
+    /// A listener may reorder, remove or duplicate cells. Once ordered
+    /// the list is the listener's and must never be ordered again.
+    fn order(&mut self) {
+        if self.first_visits {
+            let keys = std::mem::take(&mut self.positions)
+                .into_iter()
+                .map(Key)
+                .collect();
+            *self = Self::from_visits(keys, false);
+        }
+    }
+
+    /// Return the length of a shuffle whose result is unobservable.
+    /// Otherwise leave the list ready for the ordinary block and fire passes.
+    fn prepare_block_step(
+        &mut self,
+        world: &World,
+        can_skip: bool,
+        is_air: impl Fn(BlockStateId) -> bool,
+    ) -> Option<i32> {
+        if can_skip
+            && self.positions.len() >= 64
+            && let Ok(len) = i32::try_from(self.positions.len())
+            && targets_are_air(world, &self.positions, is_air)
+        {
+            return Some(len);
+        }
+        self.order();
+        None
+    }
+}
+
 /// Check the final target box against the current section palettes. A stale
 /// palette entry or an oversized box just sends the blast through the full pass.
 fn targets_are_air(
@@ -1192,7 +1252,7 @@ impl Game<'_> {
         resists: Option<([i32; 3], f32)>,
         portal_proof: bool,
         explosion: &ExplosionStart<'_>,
-    ) -> Vec<[i32; 3]> {
+    ) -> ExplosionTargets {
         let (min_y, max_y) = self.with_level(|_, level, _| {
             use horizon_world::level::LevelAccess;
             (level.min_y(), level.max_y())
@@ -1212,7 +1272,7 @@ impl Game<'_> {
                     && (-30_000_000..30_000_000).contains(&pos[2])
                     && seen.insert(*pos)
             });
-            return given;
+            return ExplosionTargets::ordered(given);
         }
         let rules = self.blast_rules(resists, portal_proof);
         // A cell's answer may serve later rays only if asking it again would run no mod
@@ -1271,10 +1331,8 @@ impl Game<'_> {
                         },
                     )
                 };
-                return java_hash_map::put_order(added)
-                    .into_iter()
-                    .map(|k| k.0)
-                    .collect();
+                let defer = air && added.len() >= 64;
+                return ExplosionTargets::from_visits(added, defer);
             }
         }
         let mut grid = RayGrid::new(center, radius);
@@ -1356,8 +1414,7 @@ impl Game<'_> {
             }
         }
         // Java iterates its `HashSet`, whose order the shuffle then starts from.
-        let order = java_hash_map::put_order(added);
-        order.into_iter().map(|k| k.0).collect()
+        ExplosionTargets::from_visits(added, false)
     }
     /// `ServerExplosion.hurtEntities` for the player: damage scaled by
     /// distance and exposure, through a raised shield (`hurtServer` blocks
@@ -2481,20 +2538,28 @@ impl Game<'_> {
             self.exploded_positions(center, radius, resists, source.portal_proof, &start);
         // `shouldBlockExplode`: a calculator that explodes no blocks keeps none.
         if !self.blast_explodes_blocks() {
-            targets.clear();
+            targets = ExplosionTargets::ordered(Vec::new());
+        }
+        // These hooks read the list before we can recheck the terrain.
+        if targets.first_visits
+            && (mod_api::__private::listened(mod_api::HookId::ExplosionDetonate)
+                || mod_api::__private::listened(mod_api::HookId::ExplosionKnockback)
+                || !mod_api::__private::mods().is_empty())
+        {
+            targets.order();
         }
         // The walks that hurt entities follow the list a listening
         // `explosion_detonate` leaves: a blast set off inside one of them
         // (its own detonate, a nested `level_explode`) keeps its own list.
         let outer = std::mem::take(&mut self.combat.blast_hit_list);
         let outer_ids = std::mem::take(&mut self.combat.blast_hit_ids);
-        self.explosion_detonate(center, radius, source.tnt_owner, &mut targets);
+        self.explosion_detonate(center, radius, source.tnt_owner, &mut targets.positions);
         let pushed = self.explosion_hurt_entities(
             center,
             radius,
             damage_type,
             interaction,
-            &targets,
+            &targets.positions,
             source.entity,
         );
         self.combat.blast_hit_list = outer;
@@ -2503,16 +2568,15 @@ impl Game<'_> {
         // rays ran. Only the target count escapes this call. With no fire
         // and nothing to hit, consume the shuffle without moving the cells.
         let facts = self.res.facts();
-        if !fire
+        let can_skip = !fire
             && interaction.affects_blocklike()
-            && targets.len() >= 64
-            && let Ok(len) = i32::try_from(targets.len())
-            && !mod_api::__private::listened(mod_api::HookId::BlockDrops)
-            && targets_are_air(&self.world, &targets, |state| facts.is_air(state))
+            && !mod_api::__private::listened(mod_api::HookId::BlockDrops);
+        if let Some(len) =
+            targets.prepare_block_step(&self.world, can_skip, |state| facts.is_air(state))
         {
             self.world.random.skip_shuffle(len);
         } else {
-            self.explosion_block_step(&mut targets, radius, interaction, fire, &start)?;
+            self.explosion_block_step(&mut targets.positions, radius, interaction, fire, &start)?;
         }
         let effects = self.blast_effects();
         if !source.silent {
@@ -2521,7 +2585,7 @@ impl Game<'_> {
         }
         // ServerLevel.explode sends toBlow.size() whatever the interaction, and
         // `ServerExplosion.isSmall` also covers an explosion that keeps blocks.
-        let block_count = targets.len();
+        let block_count = targets.positions.len();
         let small = radius < 2.0 || interaction == BlockInteraction::Keep;
         let emitter = effects.emitter(small);
         // A server with no window never draws these (each client makes its own
@@ -3114,6 +3178,45 @@ mod tests {
         assert!(!clear(&world));
     }
 
+    #[test]
+    fn late_air_change_restores_the_same_hash_order_before_shuffling() {
+        use horizon_client::chunk::Chunk;
+        use std::sync::Arc;
+
+        let air = BlockStateId(0);
+        let mut world = World::new(air, 0);
+        world.chunks.insert((-1, 0), Arc::new(Chunk::empty(-1, 0)));
+        let visits: Vec<_> = (0..96)
+            .map(|i| Key([-1 - i % 12, 60 + i / 12, 1]))
+            .collect();
+        let mut set = JavaHashMap::default();
+        for &key in &visits {
+            set.put(key, ());
+        }
+        let expected: Vec<_> = set.entries().map(|(key, _)| key.0).collect();
+
+        let mut targets = ExplosionTargets::from_visits(visits, true);
+        assert_ne!(targets.positions, expected);
+        assert_eq!(
+            targets.prepare_block_step(&world, true, |s| s == air),
+            Some(96)
+        );
+        assert_ne!(targets.positions, expected);
+        // A nested action during entity damage places a block in another section.
+        world.set(-1, 64, 1, BlockStateId(1)).unwrap();
+        assert_eq!(targets.prepare_block_step(&world, true, |s| s == air), None);
+        assert_eq!(targets.positions, expected);
+        // Once a listener sees the ordered list, even its duplicates survive.
+        targets.positions.swap(0, 1);
+        targets.positions.push(expected[0]);
+        let edited = targets.positions.clone();
+        assert_eq!(
+            targets.prepare_block_step(&world, false, |s| s == air),
+            None
+        );
+        assert_eq!(targets.positions, edited);
+    }
+
     struct DropProbe {
         edit: bool,
         seen: std::sync::Arc<std::sync::Mutex<Vec<[i32; 3]>>>,
@@ -3475,7 +3578,10 @@ mod tests {
                 source: None,
                 owner: None,
             });
-            let got = game.exploded_positions(center, radius, resists, portal_proof, &start);
+            let mut targets =
+                game.exploded_positions(center, radius, resists, portal_proof, &start);
+            targets.order();
+            let got = targets.positions;
             // Not the centres with no x or far past the level, which find next to nothing.
             if center[0].abs() < 1.0e9 {
                 assert!(expected.len() > 20, "{center:?}: {}", expected.len());
