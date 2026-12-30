@@ -586,9 +586,7 @@ impl Game<'_> {
         laps.lap("tb_broadcast");
         self.save_chunks_eagerly();
         if !self.block_ticks.block_events.is_empty() {
-            self.with_level(|b, level, ticks| {
-                b.run_block_events(level, ticks);
-            });
+            self.run_queued_block_events();
         }
         laps.lap("tb_block_events");
         // `ServerLevel`: `handlingTick = false` right after `runBlockEvents`

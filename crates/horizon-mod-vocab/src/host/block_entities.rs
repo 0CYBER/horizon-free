@@ -4,8 +4,9 @@ use crate::*;
 #[horizon_mod_api_macros::host_area]
 pub trait BlockEntitiesHost {
     /// Side: both.
-    /// Find a block entity in a loaded chunk of an open level, or on a client in
-    /// the level it shows. An entity taken out for its tick cannot be read in that tick.
+    /// Find a block entity in a loaded chunk of an open level. On the client this
+    /// includes mod block entities in viewed levels. An entity taken out for
+    /// its tick cannot be read in that tick.
     #[access(WorldOnly)]
     fn block_entity(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockEntityRef>;
     /// Side: both.

@@ -524,6 +524,8 @@ pub enum LevelEvent {
         state: BlockStateId,
         a: i32,
         b: i32,
+        /// A part that handled the event already replaced the local behavior.
+        run_local: bool,
     },
     /// A player-side effect of [`Behaviours::use_without_item`].
     Player {

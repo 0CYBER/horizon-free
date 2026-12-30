@@ -2287,6 +2287,11 @@ pub trait LevelsBackendMut {
     /// that isn't ticking waits for it. True means queued, not handled. False for a block
     /// key no block has, a position outside the level's build height, a parked level, a stale
     /// handle or a client.
+    ///
+    /// Receive the event in `BlockPart::block_event` or, if the block passes
+    /// it on, in `BlockEntityPart::block_entity_event`. The server receives
+    /// both integers in full. Return `Some(true)` there to send the low byte of
+    /// each to the same hooks on nearby clients.
     #[access(WorldOnly)]
     fn level_block_event(
         &mut self,

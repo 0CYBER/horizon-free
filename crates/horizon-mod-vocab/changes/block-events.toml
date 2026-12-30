@@ -1,0 +1,10 @@
+ids = [
+  "hook:block_event",
+  "method:BlockPart::block_event",
+  "type:BlockEventEvent",
+  "hook:block_entity_event",
+  "method:BlockEntityPart::block_entity_event",
+  "type:BlockEntityEventEvent",
+]
+why = "A mod can queue a block event but could not handle it or start an animation on nearby clients. A chest can now send an opening event through the existing queue and packet."
+migrate = "Additive. Implement block_event on a BlockPart or block_entity_event on the BlockEntityPart registered for the type. Return Some(true) to broadcast from the server. Match HostSide::Client to play the effect."

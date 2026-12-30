@@ -418,6 +418,7 @@ mod tests {
                     state: note,
                     a: 0,
                     b: 0,
+                    run_local: true,
                 }],
                 "the note block's triggerEvent handled it once, for its players"
             );

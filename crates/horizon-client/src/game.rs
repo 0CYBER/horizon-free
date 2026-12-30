@@ -4827,9 +4827,13 @@ impl Game<'_> {
                     state,
                     kind: "shrieker_respond",
                 } => self.shrieker_block_event(pos, state),
-                LevelEvent::BlockEntityEvent { pos, a, b, .. } => {
-                    self.block_entity_event([pos.x, pos.y, pos.z], a, b)
-                }
+                LevelEvent::BlockEntityEvent {
+                    pos,
+                    a,
+                    b,
+                    run_local: true,
+                    ..
+                } => self.block_entity_event([pos.x, pos.y, pos.z], a, b),
                 // NoteBlock.triggerEvent: a NOTE particle above, coloured by
                 // the note (`note / 24.0` in the x speed).
                 LevelEvent::BlockEvent {
@@ -4887,6 +4891,9 @@ impl Game<'_> {
                 } => self.push_entities_up(pos, state),
                 LevelEvent::GrowTree { .. }
                 | LevelEvent::PlaceFeature { .. }
+                | LevelEvent::BlockEntityEvent {
+                    run_local: false, ..
+                }
                 | LevelEvent::BlockEvent { .. } => {}
             }
             if let (Some(len), Some(capture)) = (shared, self.audio.capture.as_mut()) {

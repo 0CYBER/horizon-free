@@ -18,7 +18,7 @@ Unknown blocks, duplicate types, overlapping membership and attempts to own any 
 other than the opt-in water cauldron are refused at load. Refused native block, item or block entity declarations stop startup, as does unreadable
 known-components input; the game does not fall back to vanilla content. An explicitly declared mod
 template block uses its declared type; undeclared template blocks retain their vanilla behavior. Adding mod blocks to vanilla types is not supported by this builder.
-The hooks about the entity (`block_entity_tick`, `block_entity_update_tag`, `block_entity_collect_components`, `pre_remove_side_effects`,
+The hooks about the entity (`block_entity_tick`, `block_entity_event`, `block_entity_update_tag`, `block_entity_collect_components`, `pre_remove_side_effects`,
 `on_chunk_unloaded`, `menu_button`, `menu_quick_move`, `menu_quick_move_v2`) find it by that declared type; the others (`block_entity`, `screen`, the
 block hooks) by block. The factory is a `BlockEntityPart` method, not a global `Hooks` method.
 
@@ -41,6 +41,9 @@ r.block_entity_part_on_block(hopper, Watch);` reaches the block-scoped hooks, su
 The same registration reaches the client render hooks for vanilla blocks.
 See [Before and after a vanilla block entity draws](../../how-to/client/model-drawing.md#before-and-after-a-vanilla-block-entity-draws)
 for a chest example and which parts of the model a mod can hide or replace.
+
+To play an animation or sound for nearby players, queue a [block event](../../how-to/world/level-events.md#block-events)
+on the server and handle `block_entity_event` on the part registered for the type.
 
 ## Part state
 

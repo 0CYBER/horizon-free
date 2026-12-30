@@ -1,0 +1,4 @@
+# A mod's block and block entity handle queued events on each side.
+horizon-client game::native_hooks::block_event_tests::a_client_replays_events_on_the_loaded_machine_without_sending lib daily game-boot
+horizon-client game::native_hooks::block_event_tests::a_viewed_level_routes_to_its_own_machine_until_close lib daily game-boot
+horizon-client game::native_hooks::block_event_tests::queued_events_delegate_and_broadcast_only_accepted_events_in_order lib daily game-boot

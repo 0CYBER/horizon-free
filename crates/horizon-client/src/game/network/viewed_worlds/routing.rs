@@ -208,6 +208,14 @@ impl Game<'_> {
                         self.viewed_level_sound(level, id, body)?;
                         continue;
                     }
+                    // The codec read each one exactly already.
+                    let packet =
+                        C::decode(id, body).map_err(|_| ViewedLevelsError::MalformedPacket(id))?;
+                    if let C::BlockEvent(p) = &packet
+                        && self.client_mod_block_event(|game| game.viewed_level_handle(level), p)
+                    {
+                        continue;
+                    }
                     let facts = self.res.facts();
                     let Some(remote) = self.remote.as_mut() else {
                         return Ok(());
@@ -216,9 +224,6 @@ impl Game<'_> {
                     let Some(world) = remote.viewed.get_mut(level) else {
                         return Ok(());
                     };
-                    // The codec read each one exactly already.
-                    let packet =
-                        C::decode(id, body).map_err(|_| ViewedLevelsError::MalformedPacket(id))?;
                     if let C::BlockEvent(p) = packet {
                         let [x, y, z] = p.pos;
                         let state = world.world.block(x, y, z);

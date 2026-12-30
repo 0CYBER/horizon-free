@@ -1054,45 +1054,74 @@ impl Behaviours {
     /// tick's `handlingTick` ([`Ticks::begin_handling_tick`]): vanilla runs
     /// these events at ServerLevel.java:409, between :360 and :412.
     pub fn run_block_events<L: LevelAccess + ?Sized>(&self, level: &mut L, ticks: &mut Ticks) {
-        let mut reschedule = Vec::new();
+        self.run_block_events_until(level, ticks, &mut Vec::new(), |_, _, _| false);
+    }
+
+    /// Run the queue up to the next event whose handler needs the whole game.
+    /// The caller can then release its level borrow, run the handler and resume
+    /// with the same deferred events. A handler's writes and newly queued
+    /// events are visible before the next event is taken.
+    pub fn run_block_events_until<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        deferred: &mut Vec<BlockEventData>,
+        mut intercept: impl FnMut(&L, BlockPos, BlockStateId) -> bool,
+    ) -> Option<(BlockEventData, BlockStateId)> {
         while let Some(mut event) = ticks.pop_block_event() {
             if !level.should_tick_blocks_at(event.pos.chunk()) {
-                reschedule.push(event);
+                deferred.push(event);
                 continue;
             }
             // Queued at its stored position, run where the players see it, as a due tick is.
             event.pos = ticks.in_view(event.pos);
-            let mut sim = self.sim(level, ticks);
-            let state = sim.state(event.pos);
-            let cause = super::change_cause::active().then(|| sim.tick_cause(state));
-            if self.block(state) == event.block
-                && super::change_cause::scope(
-                    || cause.unwrap_or(super::change_cause::ChangeCause::Natural),
-                    || {
-                        sim.trigger_event(
-                            event.note_override.map_or(state, |(instrument, note)| {
-                                sim.note_played_state(state, instrument, note)
-                            }),
-                            event.pos,
-                            event.param_a,
-                            event.param_b,
-                        )
-                    },
-                )
-            {
-                // ServerLevel.runBlockEvents broadcasts a handled event to
-                // the clients (`ClientboundBlockEventPacket`); their copy of
-                // the block re-runs `triggerEvent` (a piston's `moveBlocks`).
-                sim.emit(LevelEvent::BlockEntityEvent {
-                    pos: event.pos,
-                    state,
-                    a: event.param_a,
-                    b: event.param_b,
-                });
+            let state = level.block_state(event.pos);
+            if self.block(state) != event.block {
+                continue;
             }
+            if intercept(level, event.pos, state) && !level.template_suppressed(state) {
+                return Some((event, state));
+            }
+            self.do_block_event(level, ticks, event, state);
         }
-        for event in reschedule {
+        for event in deferred.drain(..) {
             ticks.queue_block_event(event);
+        }
+        None
+    }
+
+    /// `ServerLevel.doBlockEvent` for a matching block, also when the game
+    /// has offered an intercepted event to parts and all have passed.
+    pub fn do_block_event<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        event: BlockEventData,
+        state: BlockStateId,
+    ) {
+        let mut sim = self.sim(level, ticks);
+        let cause = super::change_cause::active().then(|| sim.tick_cause(state));
+        if super::change_cause::scope(
+            || cause.unwrap_or(super::change_cause::ChangeCause::Natural),
+            || {
+                sim.trigger_event(
+                    event.note_override.map_or(state, |(instrument, note)| {
+                        sim.note_played_state(state, instrument, note)
+                    }),
+                    event.pos,
+                    event.param_a,
+                    event.param_b,
+                )
+            },
+        ) {
+            // The packet names the block as it was before the event ran.
+            sim.emit(LevelEvent::BlockEntityEvent {
+                pos: event.pos,
+                state,
+                a: event.param_a,
+                b: event.param_b,
+                run_local: true,
+            });
         }
     }
     /// `Level.tickBlockEntities` for moving pistons (the only block entities
@@ -1149,7 +1178,13 @@ impl Behaviours {
             if triggered {
                 // The client's copy of a handled event reaches the client
                 // copy of the block entity (a bell's ring).
-                sim.emit(LevelEvent::BlockEntityEvent { pos, state, a, b });
+                sim.emit(LevelEvent::BlockEntityEvent {
+                    pos,
+                    state,
+                    a,
+                    b,
+                    run_local: true,
+                });
             }
             triggered
         };
@@ -1209,6 +1244,7 @@ impl Behaviours {
                     state,
                     a: event.param_a,
                     b: event.param_b,
+                    run_local: true,
                 });
             }
         }

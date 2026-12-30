@@ -152,7 +152,7 @@ impl Game<'_> {
     }
 
     /// The handle of viewed level `level` (`host.level`'s for it): its key and the client's epoch.
-    fn viewed_level_handle(&self, level: i32) -> Option<LevelRef> {
+    pub(super) fn viewed_level_handle(&self, level: i32) -> Option<LevelRef> {
         let epoch = self.native_lifecycle.epoch()?;
         let world = self.remote.as_ref()?.viewed.get(level)?;
         Some(LevelRef::new(

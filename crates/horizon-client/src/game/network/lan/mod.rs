@@ -4131,7 +4131,9 @@ impl Game<'_> {
                 // the block's `triggerEvent` — a piston's `moveBlocks` is
                 // what animates the move there. `state` is the block the
                 // event named, read before it ran (the packet's `block`).
-                horizon_world::level::LevelEvent::BlockEntityEvent { pos, state, a, b } => {
+                horizon_world::level::LevelEvent::BlockEntityEvent {
+                    pos, state, a, b, ..
+                } => {
                     self.lan_block_events
                         .push(([pos.x, pos.y, pos.z], *a, *b, state.0));
                 }

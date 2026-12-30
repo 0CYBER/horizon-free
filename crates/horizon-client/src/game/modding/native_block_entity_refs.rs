@@ -22,7 +22,7 @@ const MAX_BLOCK_ENTITY_CHUNKS: i64 = 64;
 
 impl Game<'_> {
     fn native_block_entity_target(&self, entity: BlockEntityRef) -> Option<(&World, &BlockEntity)> {
-        let world = self.native_level_read_world(entity.fields().level)?;
+        let world = self.native_level_view_world(entity.fields().level)?;
         let fields = entity.fields();
         if world.block_entities.generation(&(
             fields.position[0],
@@ -35,10 +35,11 @@ impl Game<'_> {
         Some((world, loaded_block_entity(world, fields.position)?))
     }
 
-    /// Find a block entity in a loaded chunk of an open level, or on a client in
-    /// the level it shows. An entity taken out for its tick cannot be read in that tick.
+    /// Find a block entity in a loaded chunk of an open level. On the client this
+    /// includes mod block entities in viewed levels. An entity taken out for
+    /// its tick cannot be read in that tick.
     pub(super) fn block_entity(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockEntityRef> {
-        let world = self.native_level_read_world(level)?;
+        let world = self.native_level_view_world(level)?;
         loaded_block_entity(world, pos)?;
         let generation = world.block_entities.generation(&(pos[0], pos[1], pos[2]))?;
         Some(mod_api::__private::game::block_entity_ref(
@@ -53,7 +54,7 @@ impl Game<'_> {
         level: LevelRef,
         pos: [i32; 3],
     ) -> Option<BlockEntityRef> {
-        let world = self.native_level_read_world(level)?;
+        let world = self.native_level_view_world(level)?;
         if !world.loaded(pos[0], pos[2]) {
             return None;
         }
