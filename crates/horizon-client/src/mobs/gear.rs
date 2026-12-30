@@ -97,8 +97,10 @@ pub fn trimmed(m: &Mob, slot: usize) -> bool {
         FEET => EFEET,
         _ => return false,
     };
-    super::finalize::item_stack(m, equipment)
-        .is_some_and(|s| s.data().and_then(|d| d.trim.as_ref()).is_some())
+    super::finalize::item_stack(m, equipment).is_some_and(|s| {
+        let drawn = super::render::drawn_armor(slot - HEAD, &s);
+        drawn.data().and_then(|d| d.trim.as_ref()).is_some()
+    })
 }
 /// Replace the enchantments of a slot; an empty list removes them. The slot's
 /// item is new, so its trim goes too (`set_trim` puts one back).

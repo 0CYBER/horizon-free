@@ -131,6 +131,23 @@ impl Game<'_> {
         Some(hidden)
     }
 
+    /// What the mods' `render_worn_appearance` replaced in stand `a`'s armour: a scope to draw
+    /// the stand in, or None when no mod listens or none replaced anything.
+    pub(super) fn mod_stand_appearance(
+        &self,
+        a: &ArmorStand,
+        partial: f32,
+    ) -> Option<horizon_client::mobs::render::AppearanceScope> {
+        if !mod_api::__private::listened(mod_api::HookId::RenderWornAppearance) {
+            return None;
+        }
+        let name = a.custom_name.as_ref().map(|name| name.plain());
+        let render = stand_render(a, name.as_deref(), partial);
+        let mut appearance = mod_api::WornAppearance::new();
+        self.native_render_worn_appearance(&render, &mut appearance);
+        self.appearance_scope(appearance)
+    }
+
     /// The layers mods added to the stand's type, then `render_living_post`: after everything
     /// vanilla draws of stand `a`, whose `parts` are as its model drew them.
     pub(super) fn mod_stand_post(

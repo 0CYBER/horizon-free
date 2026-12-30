@@ -1,0 +1,11 @@
+ids = [
+    "hook:render_worn_appearance",
+    "method:Hooks::render_worn_appearance",
+    "type:RenderWornAppearanceEvent",
+    "type:WornAppearance",
+    "type:SlotAppearance",
+    "type:TrimAppearance",
+    "type:WornAppearanceError",
+]
+why = "A client mod can replace the dye colour, the trim and the drawn item of each worn armour slot, for drawing only."
+migrate = "Additive. Implement render_worn_appearance to use it."

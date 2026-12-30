@@ -177,6 +177,99 @@ pub fn shown_equipment() -> mod_api::EquipmentRender {
 }
 
 thread_local! {
+    /// What the mods' `render_worn_appearance` replaced in the armour of the entity being drawn
+    /// on this thread ([`AppearanceScope`]).
+    static SHOWN_APPEARANCE: std::cell::RefCell<Option<std::sync::Arc<mod_api::WornAppearance>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Trimmed stacks an appearance drew, with whether each was on the legs: their sprites are
+    /// loaded before the next frame.
+    static APPEARANCE_TRIMS: std::cell::RefCell<Vec<(crate::items::ItemStack, bool)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Draws one entity's armour as a mod's `render_worn_appearance` replaced it, until it is
+/// dropped. Draws outside one (a screen's preview) show the worn stacks.
+#[must_use]
+pub struct AppearanceScope(Option<std::sync::Arc<mod_api::WornAppearance>>);
+impl AppearanceScope {
+    /// Draws the entity's armour as `appearance` says until the scope is dropped.
+    pub fn enter(appearance: mod_api::WornAppearance) -> Self {
+        Self(SHOWN_APPEARANCE.replace(Some(std::sync::Arc::new(appearance))))
+    }
+}
+impl Drop for AppearanceScope {
+    fn drop(&mut self) {
+        SHOWN_APPEARANCE.set(self.0.take());
+    }
+}
+/// What the entity being drawn has replaced in its armour ([`AppearanceScope`]).
+pub fn shown_appearance() -> Option<std::sync::Arc<mod_api::WornAppearance>> {
+    SHOWN_APPEARANCE.with_borrow(Clone::clone)
+}
+
+/// The stack armour slot `slot` (0 head, 1 chest, 2 legs, 3 feet) is drawn from: `worn`, or a
+/// copy with what the entity's appearance replaces. Drawing only; `worn` is never written.
+pub fn drawn_armor(
+    slot: usize,
+    worn: &crate::items::ItemStack,
+) -> std::borrow::Cow<'_, crate::items::ItemStack> {
+    use mod_api::EquipmentRenderSlot as Worn;
+    let Some(appearance) = shown_appearance() else {
+        return std::borrow::Cow::Borrowed(worn);
+    };
+    let Some(look) = [Worn::Head, Worn::Chest, Worn::Legs, Worn::Feet]
+        .get(slot)
+        .and_then(|&slot| appearance.slot(slot))
+        .filter(|look| !look.is_empty())
+    else {
+        return std::borrow::Cow::Borrowed(worn);
+    };
+    let mut drawn = match &look.item {
+        Some(id) => {
+            let mut drawn = crate::items::ItemStack::new(id, 1);
+            if let Some(data) = worn.extra.as_ref() {
+                if !data.enchantments.is_empty() {
+                    drawn.data_mut().enchantments = data.enchantments.clone();
+                }
+                for id in [
+                    "minecraft:enchantment_glint_override",
+                    "!minecraft:enchantment_glint_override",
+                ] {
+                    if let Some(tag) = data.other(id) {
+                        drawn.data_mut().set_other(id, Some(tag.clone()));
+                    }
+                }
+            }
+            drawn
+        }
+        None => worn.clone(),
+    };
+    if let Some(dye) = look.dye {
+        drawn.data_mut().dyed_color = Some(dye as i32);
+    }
+    if let Some(trim) = &look.trim {
+        drawn.data_mut().trim = Some((trim.material.as_str().into(), trim.pattern.as_str().into()));
+    }
+    if drawn.extra.as_ref().is_some_and(|data| data.trim.is_some()) {
+        APPEARANCE_TRIMS.with_borrow_mut(|wanted| {
+            let legs = slot == 2;
+            if !wanted
+                .iter()
+                .any(|(stack, on_legs)| *on_legs == legs && *stack == drawn)
+            {
+                wanted.push((drawn.clone(), legs));
+            }
+        });
+    }
+    std::borrow::Cow::Owned(drawn)
+}
+
+/// The trimmed stacks appearances drew since the last call.
+pub fn take_appearance_trims() -> Vec<(crate::items::ItemStack, bool)> {
+    APPEARANCE_TRIMS.take()
+}
+
+thread_local! {
     /// The tint a mod's `render_living_pre` gave the model of the entity being drawn on this
     /// thread ([`ModelTintScope`]), as `body_color` packs colours; white outside one.
     static MODEL_TINT: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
@@ -1497,7 +1590,8 @@ fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
         if !show_base && !show_trim && !show_glint {
             continue;
         }
-        let stack = m.extra.slot_stack(slot);
+        let stack = m.extra.slot_stack(slot).map(|s| drawn_armor(i, s));
+        let stack = stack.as_deref();
         let model = interned(format_args!("{base}#{layer}"));
         if show_base {
             for (texture, undyed) in piece.layers {
@@ -3709,8 +3803,16 @@ fn render_visible_with_packs(
                         && super::stock_layer_mask::armor_layer_slot(worn_slot)
                             .is_none_or(|aslot| hidden_stock.armor_visibility(aslot).1)
                 });
-                let (base, trim) =
-                    armor_glint_overlays(true, super::gear::trimmed(m, slot) && trim_visible);
+                // A mod's trim no pack has adds no trim layer: the glint stays on the armour.
+                let trimmed = super::gear::trimmed(m, slot)
+                    && (shown_appearance().is_none()
+                        || all_layers.iter().any(|l| {
+                            armor_slot(&l.model) == Some(slot)
+                                && l.texture.starts_with("horizon/trim/")
+                                // A trim asked for this frame is in the atlas the next.
+                                && atlas(&l.texture).is_some()
+                        }));
+                let (base, trim) = armor_glint_overlays(true, trimmed && trim_visible);
                 if layer.texture.starts_with("horizon/trim/") {
                     trim
                 } else if armor_base_seen[slot] {
@@ -4636,6 +4738,65 @@ mod tests {
                 assert_eq!(a, b, "{part:?}");
             }
         }
+    }
+
+    /// A mod's `render_worn_appearance`: inside its scope an armour slot is drawn from a copy
+    /// of the worn stack with the dye, trim or item replaced, slot by slot; the worn stack
+    /// is never written, and outside the scope it is drawn as it is.
+    #[test]
+    fn an_appearance_scope_replaces_what_an_armour_slot_is_drawn_from() {
+        use mod_api::{EquipmentRenderSlot as Worn, TrimAppearance, WornAppearance};
+        let mut worn = horizon_client::items::ItemStack::new("minecraft:leather_helmet", 1);
+        worn.data_mut().dyed_color = Some(0x10_10_10);
+        worn.enchant("minecraft:protection", 1);
+        let before = worn.clone();
+        assert!(matches!(
+            drawn_armor(0, &worn),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let mut appearance = WornAppearance::new();
+        appearance.set_dye(Worn::Head, 0xF0_E0_D0).unwrap();
+        appearance
+            .set_trim(
+                Worn::Head,
+                TrimAppearance::new("minecraft:gold", "minecraft:coast"),
+            )
+            .unwrap();
+        appearance
+            .set_item(Worn::Chest, "minecraft:iron_chestplate")
+            .unwrap();
+        {
+            let _scope = AppearanceScope::enter(appearance);
+            let head = drawn_armor(0, &worn);
+            let data = head.extra.as_ref().unwrap();
+            assert_eq!(&*head.item, "minecraft:leather_helmet");
+            assert_eq!(
+                data.dyed_color,
+                Some(0xF0_E0_D0),
+                "replaced, not multiplied"
+            );
+            assert!(data.trim.is_some());
+            let chest = drawn_armor(1, &worn);
+            assert_eq!(&*chest.item, "minecraft:iron_chestplate");
+            let data = chest.extra.as_ref().unwrap();
+            assert_eq!(data.dyed_color, None, "the drawn item's own colour");
+            assert!(
+                !data.enchantments.is_empty(),
+                "the worn stack's glint stays"
+            );
+            assert!(matches!(
+                drawn_armor(2, &worn),
+                std::borrow::Cow::Borrowed(_)
+            ));
+            let trims = take_appearance_trims();
+            assert_eq!(trims.len(), 1);
+            assert!(!trims[0].1, "not the leggings");
+        }
+        assert!(matches!(
+            drawn_armor(0, &worn),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert!(worn == before, "the worn stack is never written");
     }
 
     /// A mod's `render_worn_equipment` (horizon-rust/horizon#11072): inside its scope a mob's

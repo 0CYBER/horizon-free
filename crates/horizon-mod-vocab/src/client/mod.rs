@@ -21,6 +21,7 @@ pub(crate) mod entity_layers;
 pub(crate) mod entity_renderers;
 pub(crate) mod equipment_render;
 pub(crate) mod export;
+pub(crate) mod worn_appearance;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
 pub mod extras;

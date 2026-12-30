@@ -62,6 +62,7 @@ impl MobRenderHooks {
 struct EntityFrame {
     listened: MobRenderHooks,
     equipment: bool,
+    appearance: bool,
     tint: bool,
     model_posed: bool,
     canceled: FxHashSet<u32>,
@@ -84,11 +85,13 @@ pub(in crate::game) fn begin_entity_frame() {
     };
     super::native_thing_draw::begin_entity_frame();
     let equipment = mod_api::__private::listened(HookId::RenderWornEquipment);
+    let appearance = mod_api::__private::listened(HookId::RenderWornAppearance);
     let tint = mod_api::__private::listened(HookId::RenderLivingTint);
     let model_posed = mod_api::__private::listened(HookId::LivingModelPosed);
     FRAME.with_borrow_mut(|frame| {
         frame.listened = hooks;
         frame.equipment = equipment;
+        frame.appearance = appearance;
         frame.tint = tint;
         frame.model_posed = model_posed;
         frame.canceled.clear();
@@ -327,6 +330,50 @@ impl Game<'_> {
         let mut equipment = EquipmentRender::new();
         self.native_render_worn_equipment(&entity, &mut equipment);
         (!equipment.is_empty()).then(|| render::EquipmentScope::enter(equipment))
+    }
+    /// What the mods' `render_worn_appearance` replaced in `mob`'s armour, asked after its pre
+    /// hooks didn't cancel (`local` marks this window's own player): a scope that draws it so
+    /// until it is dropped, or None when no mod listens or none replaced anything.
+    pub(super) fn mod_render_appearance(
+        &self,
+        mob: &Mob,
+        local: bool,
+        partial: f32,
+    ) -> Option<render::AppearanceScope> {
+        if !FRAME.with_borrow(|frame| frame.appearance) {
+            return None;
+        }
+        let entity = mob_render(mob, render_id(mob.id, local, self.own_entity_id()), partial);
+        let mut appearance = mod_api::WornAppearance::new();
+        self.native_render_worn_appearance(&entity, &mut appearance);
+        self.appearance_scope(appearance)
+    }
+    /// The scope that draws `appearance`, without the item ids the game doesn't have (those
+    /// slots keep the worn item); None when nothing is replaced.
+    pub(super) fn appearance_scope(
+        &self,
+        appearance: mod_api::WornAppearance,
+    ) -> Option<render::AppearanceScope> {
+        use mod_api::EquipmentRenderSlot as Worn;
+        let mut known = mod_api::WornAppearance::new();
+        for slot in [Worn::Head, Worn::Chest, Worn::Legs, Worn::Feet] {
+            let Some(look) = appearance.slot(slot) else {
+                continue;
+            };
+            // The setters refuse nothing here: an armour slot and ids the first set took.
+            if let Some(dye) = look.dye {
+                let _ = known.set_dye(slot, dye);
+            }
+            if let Some(trim) = &look.trim {
+                let _ = known.set_trim(slot, trim.clone());
+            }
+            if let Some(item) = &look.item
+                && self.items().get(item).is_some()
+            {
+                let _ = known.set_item(slot, item.clone());
+            }
+        }
+        (!known.is_empty()).then(|| render::AppearanceScope::enter(known))
     }
     /// The tint the mods' `render_living_tint` gave `mob`'s own model, asked after its pre hooks
     /// didn't cancel (`local` marks this window's own player): a scope that draws its model in it
