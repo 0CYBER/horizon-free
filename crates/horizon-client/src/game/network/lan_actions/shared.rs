@@ -165,6 +165,22 @@ pub(in crate::game) struct OuterPlayer {
     pub(in crate::game) attachments: horizon_mod_runtime::attachments::ResidentAttachments,
 }
 
+/// Feedback suspended while a nested guest acts. Events for the whole level stay on the level.
+struct GuestFeedback {
+    /// The packets queued for that guest.
+    packets: Vec<play::Clientbound>,
+    /// The entity events queued for that guest.
+    entity_events: Vec<i8>,
+    /// The equipment breaks queued for that guest.
+    equipment_breaks: Vec<i8>,
+    /// The cooldown packets queued for that guest.
+    cooldown_events: Vec<(std::sync::Arc<str>, i32)>,
+    /// The player-source sounds queued for that guest.
+    player_sounds: Vec<(String, [f64; 3], f32, f32)>,
+    /// The `Level.playSound(player, …)` sounds queued for that guest, with their source.
+    level_sounds: Vec<(String, [f64; 3], f32, f32, mod_api::SoundSource)>,
+}
+
 /// The game's own state while a guest's is swapped in (`enter_guest`), and
 /// the guest's records that live outside `Guest`.
 pub(super) struct GuestSwap {
@@ -257,18 +273,7 @@ pub(super) struct GuestSwap {
     building_boxes: BuildingPlayers,
     /// That turn's `known_movement`.
     known_movement: Vec3,
-    /// The packets queued for that guest.
-    packets: Vec<play::Clientbound>,
-    /// The entity events queued for that guest.
-    entity_events: Vec<i8>,
-    /// The equipment breaks queued for that guest.
-    equipment_breaks: Vec<i8>,
-    /// The cooldown packets queued for that guest.
-    cooldown_events: Vec<(std::sync::Arc<str>, i32)>,
-    /// The player-source sounds queued for that guest.
-    player_sounds: Vec<(String, [f64; 3], f32, f32)>,
-    /// The `Level.playSound(player, …)` sounds queued for that guest, with their source.
-    level_sounds: Vec<(String, [f64; 3], f32, f32, mod_api::SoundSource)>,
+    feedback: GuestFeedback,
     /// The host's count of swings started, kept while the guest acts.
     swings: u32,
     /// How many projectiles there were: those added since are the guest's.

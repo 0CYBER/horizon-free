@@ -184,6 +184,13 @@ horizon_client::game::lan_actions::GuestSwap::entity_reach  kind=field  #23127
 horizon_client::game::lan_actions::GuestSwap::attachments  kind=field  #27460
 horizon_client::game::lan_actions::GuestSwap::player  kind=field  #27460
 horizon_client::game::lan_actions::GuestSwap::selected  kind=field  #27460
+# The outer turn keeps these queues together in GuestSwap::feedback.
+horizon_client::game::lan_actions::GuestSwap::cooldown_events  kind=field  #28837
+horizon_client::game::lan_actions::GuestSwap::entity_events  kind=field  #28837
+horizon_client::game::lan_actions::GuestSwap::equipment_breaks  kind=field  #28837
+horizon_client::game::lan_actions::GuestSwap::level_sounds  kind=field  #28837
+horizon_client::game::lan_actions::GuestSwap::packets  kind=field  #28837
+horizon_client::game::lan_actions::GuestSwap::player_sounds  kind=field  #28837
 horizon_client_render::mesher::mod_geometry::Renderer  kind=struct  #19713
 horizon_client::game::native_entity_layers::Game<'_>::mod_layers  #22892
 horizon_client::game::native_entity_layers::LayerRegistration<'_>::routed  kind=field  #22892
