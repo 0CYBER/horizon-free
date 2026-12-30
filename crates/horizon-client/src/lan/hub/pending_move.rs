@@ -249,9 +249,10 @@ impl Hub {
         self.guests.update_nameless(i, |g| {
             if g.moves.is_empty() {
                 g.moves_from_ground = g.on_ground;
-                g.moves_origin = MoveOrigin {
+                g.movement.origin = MoveOrigin {
                     boundary: g
-                        .movement_boundary
+                        .movement
+                        .boundary
                         .filter(|&(_, at)| at == g.position)
                         .map(|(boundary, _)| boundary),
                     teleport: g.teleport_counter,
@@ -270,7 +271,7 @@ impl Hub {
                     Hearing::Confirmation => Some(MoveBoundary::Teleport(r.ended())),
                     Hearing::Crossing => None,
                 });
-            g.movement_boundary = boundary.map(|boundary| (boundary, to));
+            g.movement.boundary = boundary.map(|boundary| (boundary, to));
             g.client_is_floating = floating;
             g.hover_excused = hover_excused;
             g.glide_support = glide_support;

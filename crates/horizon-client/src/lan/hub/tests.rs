@@ -5496,7 +5496,7 @@ fn blatant_setback_discards_unconsumed_movement() {
             boundary: None,
         });
         g.moves_from_ground = true;
-        g.moves_origin.boundary = Some(crate::lan::prediction::MoveBoundary::Report(1));
+        g.movement.origin.boundary = Some(crate::lan::prediction::MoveBoundary::Report(1));
         g.known_movement = [1.25, 0.0, 0.0];
         g.movement_this_tick = true;
         g.client_is_floating = true;

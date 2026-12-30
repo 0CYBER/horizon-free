@@ -2400,10 +2400,11 @@ impl Hub {
                 self.guests.update(i, |g| {
                     let stationary = g.moves.is_empty()
                         && g.position == back
-                        && boundary.is_some_and(|id| g.movement_boundary == Some((id, back)));
+                        && boundary.is_some_and(|id| g.movement.boundary == Some((id, back)));
                     let boundary =
-                        boundary.filter(|_| g.moves_origin.teleport == g.teleport_counter);
-                    let at_start = boundary.is_some_and(|id| g.moves_origin.boundary == Some(id))
+                        boundary.filter(|_| g.movement.origin.teleport == g.teleport_counter);
+                    let at_start = boundary
+                        .is_some_and(|id| g.movement.origin.boundary == Some(id))
                         && g.moves.first().is_some_and(|m| m.from == back);
                     let keep = boundary
                         .and_then(|id| g.moves.iter().rposition(|m| m.boundary == Some(id)))
@@ -2420,14 +2421,14 @@ impl Hub {
                         g.set_known_movement(moved, false);
                     } else {
                         g.on_ground = at_start && g.moves_from_ground || stationary && g.on_ground;
-                        g.horizontal_collision = at_start && g.moves_origin.horizontal_collision
+                        g.horizontal_collision = at_start && g.movement.origin.horizontal_collision
                             || stationary && g.horizontal_collision;
-                        g.vertical_collision = at_start && g.moves_origin.vertical_collision
+                        g.vertical_collision = at_start && g.movement.origin.vertical_collision
                             || stationary && g.vertical_collision;
                         g.vertical_collision_below = at_start
-                            && g.moves_origin.vertical_collision_below
+                            && g.movement.origin.vertical_collision_below
                             || stationary && g.vertical_collision_below;
-                        g.rests_on_ground = at_start && g.moves_origin.rests_on_ground
+                        g.rests_on_ground = at_start && g.movement.origin.rests_on_ground
                             || stationary && g.rests_on_ground;
                         g.set_known_movement([0.0; 3], false);
                     }

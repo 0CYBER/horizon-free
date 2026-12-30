@@ -301,8 +301,8 @@ impl Hub {
             g.moves_before_teleport = g.moves.len();
             g.held_ticket_chunk = Some(g.ticket_chunk()); // teleport has no move
             g.pending_move = None;
-            g.movement_boundary = None;
-            g.clear_player_displacements();
+            g.movement.boundary = None;
+            g.displacements.clear();
             if let Some(p) = position {
                 g.position = p;
                 (g.previous_position, g.first_good) = (p, p); // connection.resetPosition

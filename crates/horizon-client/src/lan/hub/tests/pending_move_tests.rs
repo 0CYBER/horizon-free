@@ -149,7 +149,7 @@ fn recheck_displaced_report_refusal_keeps_last_reported_at_guest_position() {
     // must not be held as a change against a stale baseline.
     let ack = 1u64.to_be_bytes();
     hub.guests.update(0, |g| {
-        g.acknowledge_player_displacement(&ack);
+        g.displacements.acknowledge(&ack);
         g.inbox.push_back(InboxItem::uncredited(at(2.0)));
     });
     assert!(moves(&drain(&mut hub)).is_empty());
