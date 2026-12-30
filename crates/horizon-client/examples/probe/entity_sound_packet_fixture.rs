@@ -15,6 +15,7 @@ pub fn main() {
         });
         let sound = CapturedSound {
             event: "fixture:bound".into(),
+            fixed_range: c.get("fixed_range").map(|_| float("fixed_range")),
             position,
             volume: float("volume"),
             pitch: float("pitch"),

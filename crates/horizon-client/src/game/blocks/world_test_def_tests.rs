@@ -552,3 +552,85 @@ fn a_world_keeps_the_test_instances_it_opened_with() {
     let _ = std::fs::remove_dir_all(&a);
     let _ = std::fs::remove_dir_all(&b);
 }
+
+/// `RegistryDataLoader.WORLD_REGISTRIES`: an edited list takes effect on
+/// reopening the world, while `/reload` keeps the original holders.
+#[test]
+#[ignore = "daily"]
+fn a_world_keeps_its_dispense_behaviors_until_reopened() {
+    use horizon_client::{containers::BlockEntity, items::ItemStack};
+    use horizon_core::{geometry::Direction, nbt::Tag};
+
+    let world = world_with("dispense", &[]);
+    let data = world.join("datapacks/fixture/data");
+    let custom = data.join("fixture/dispense_behavior/eject.json");
+    let dropper = data.join("minecraft/dispense_behavior/dropper.json");
+    for file in [&custom, &dropper] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    std::fs::write(&custom, r#"[{"type":"minecraft:drop_item"}]"#).unwrap();
+    std::fs::write(&dropper, "[]").unwrap();
+
+    let mut resources = None;
+    let mut game = game(&mut resources, &world);
+    let features = game.level.enabled_features.clone();
+    game.open_world_datapacks(&features).unwrap();
+    game.load_world_state().unwrap();
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    let mut arrow = ItemStack::new("minecraft:arrow", 1);
+    arrow.data_mut().set_other(
+        "minecraft:dispense_behavior",
+        Some(Tag::String("fixture:eject".into())),
+    );
+
+    // A dropper takes its own world holder, even when the item says to eject.
+    let state = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:dropper")
+        .unwrap();
+    let mut entity = BlockEntity::for_block("minecraft:dropper").unwrap();
+    entity.slots_mut()[0] = Some(arrow.clone());
+    let pos = (4, 64, 4);
+    game.world.set(pos.0, pos.1, pos.2, state).unwrap();
+    game.world.block_entities.insert(pos, entity);
+    game.dispense_from(BlockPos::new(pos.0, pos.1, pos.2), state)
+        .unwrap();
+    assert_eq!(
+        game.world.block_entities.get(&pos).unwrap().slots()[0].as_ref(),
+        Some(&arrow)
+    );
+    assert!(game.dropped.is_empty());
+
+    let fire = |game: &mut Game<'_>| {
+        game.dispense_item((6, 64, 4), Direction::East, arrow.clone())
+            .unwrap()
+    };
+    assert_eq!(fire(&mut game), None);
+    assert_eq!(game.dropped[0].stack, arrow);
+    std::fs::write(&custom, "[]").unwrap();
+    game.reload_datapacks(true, &features).unwrap();
+    assert_eq!(fire(&mut game), None);
+    assert_eq!(game.dropped.len(), 2);
+    game.open_world_datapacks(&features).unwrap();
+    assert_eq!(fire(&mut game).as_ref(), Some(&arrow));
+    assert_eq!(game.dropped.len(), 2);
+
+    std::fs::write(
+        &custom,
+        r#"[{"type":"minecraft:transform_block","transformer":"fixture:missing"}]"#,
+    )
+    .unwrap();
+    let Err(why) = game.open_world_datapacks(&features) else {
+        panic!("missing transformer accepted")
+    };
+    let why = why.to_string();
+    assert!(
+        why.contains("fixture:eject") && why.contains("fixture:missing"),
+        "{why}"
+    );
+    std::fs::remove_dir_all(world).unwrap();
+}

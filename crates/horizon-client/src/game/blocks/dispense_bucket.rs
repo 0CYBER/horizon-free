@@ -1,7 +1,7 @@
 //! A dispenser emptying a filled bucket, or a mod container item whose `empty_contents` Part
 //! empties it.
 use super::Game;
-use super::dispenser::{CLICK, Dispensed, FAIL, Pos, offset};
+use super::dispenser::{DispenseResult, Pos, offset};
 use horizon_client::{Result, items::ItemStack};
 use horizon_core::geometry::Direction;
 use horizon_world::{fluid::FluidKind, level::BucketContent};
@@ -15,9 +15,9 @@ impl Game<'_> {
             || self.empty_contents_listens(item)
     }
 
-    /// The filled bucket behaviour: `DispensibleContainerItem.emptyContents`,
+    /// `EmptyBucketDispenseBehavior.execute` calls `DispensibleContainerItem.emptyContents`,
     /// asking the item's `empty_contents` Part first. Emptied, the slot gets
-    /// the empty bucket; not, the stack is dispensed as an item. A Part that
+    /// the empty bucket. Otherwise try the next method. A Part that
     /// changed the dispenser's slots while it emptied is refused and undone:
     /// the slots stay as they were and the dispenser fails.
     pub(super) fn dispense_filled_bucket(
@@ -25,7 +25,7 @@ impl Game<'_> {
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         let slots = |game: &Self| {
             let entity = game.world.block_entities.get(&pos);
@@ -46,18 +46,16 @@ impl Game<'_> {
             false => Ok(None),
         };
         let emptied = match answer {
-            Err(()) => return Ok((Some(stack), FAIL)),
+            Err(()) => return Ok(DispenseResult::Stop(stack)),
             Ok(Some(emptied)) => emptied,
             Ok(None) => self.empty_bucket_contents(target, &stack)?,
         };
         if !emptied {
-            // The chain's next behaviour is drop_item.
-            return Ok((self.default_execute(pos, facing, stack), CLICK));
+            return Ok(DispenseResult::Pass(stack));
         }
         let bucket = ItemStack::new("minecraft:bucket", 1);
-        Ok((
+        Ok(DispenseResult::Success(
             self.consume_with_remainder(pos, facing, stack, bucket),
-            CLICK,
         ))
     }
 

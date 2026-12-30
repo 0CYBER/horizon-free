@@ -519,6 +519,7 @@ mod tests {
                     .into_iter()
                     .map(|event| horizon_client::audio::CapturedSound {
                         event: event.into(),
+                        fixed_range: None,
                         position: at,
                         volume: 1.0,
                         pitch: 1.0,

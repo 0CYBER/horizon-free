@@ -1,0 +1,2 @@
+horizon-client game::world_test_def_tests::a_world_keeps_its_dispense_behaviors_until_reopened lib daily resources
+horizon-client game::ominous_item_spawner::warning_tests::a_spawner_fires_down_with_the_first_projectile_method lib daily resources

@@ -15,6 +15,7 @@ pub const KINDS: &[&str] = &[
     "timeline",
     "decorated_pot_pattern",
     "block_transformer",
+    "dispense_behavior",
     "sulfur_cube_archetype",
     "trial_spawner",
     "test_environment",
@@ -453,6 +454,16 @@ mod tests {
             (
                 "block_transformer",
                 json!([{"block_state_provider":{"id":"stone"},"item_damage_per_use":-1}]),
+            ),
+            (
+                "dispense_behavior",
+                json!([{"type":"drop_item"},{"type":"example:drop_item"}]),
+            ),
+            ("dispense_behavior", json!([{"type":"transform_block"}])),
+            (
+                "dispense_behavior",
+                json!([{"type":"shoot_projectile", "offset":[0,0,0], "scale":1,
+                        "uncertainty":6, "power":129}]),
             ),
             ("world_clock", json!(123)),
             ("timeline", json!({"clock":"example:missing"})),

@@ -992,6 +992,7 @@ fn a_viewed_sound_reaches_a_viewer_holding_its_chunk_within_its_distance() {
     hub.captured_sound(
         &crate::audio::CapturedSound {
             event: "minecraft:entity.goat.ram_impact".into(),
+            fixed_range: None,
             position: [8.5, 64.0, 8.5],
             volume: 1.0,
             pitch: 1.0,

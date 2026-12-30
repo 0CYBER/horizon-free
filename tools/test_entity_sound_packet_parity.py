@@ -26,6 +26,11 @@ def fixtures():
                             yield dict(bound=bound, entity=entity, source=source, volume=volume,
                                        pitch=f(1.2), seed=seed, sound_id=sound_id,
                                        position=[d(v) for v in position])
+    # A direct sound event's range overrides the normal radius in both directions.
+    for bound, entity in [(False, 0), (True, 37)]:
+        for volume in (1, 8):
+            yield dict(bound=bound, entity=entity, source=4, volume=f(volume), pitch=f(1),
+                       seed=42, sound_id=None, fixed_range=f(64), position=[d(1), d(64), d(2)])
 
 
 def main():

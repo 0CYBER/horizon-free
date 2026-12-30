@@ -437,6 +437,7 @@ pub(super) fn load_world_rest(
         items: Arc::new(items),
         recipes: Arc::new(recipes),
         transformers,
+        dispense_behaviors: horizon_client::dispense_behavior::load(root)?,
         providers,
         block_entity_render: block_entity_render?,
         animate,

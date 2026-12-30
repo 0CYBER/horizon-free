@@ -42,10 +42,7 @@ def plain(item, count=1):
 
 WOODS = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'cherry', 'dark_oak', 'mangrove', 'pale_oak', 'poplar']
 
-# Items with the blocks and entities in front that exercise their behaviour:
-# one entry per DispenseItemBehavior.bootStrap registration family, plus the
-# defaults of DispenserBlock.getDefaultDispenseMethod (equippables, sulfur
-# cube swallowables, spawn eggs, a plain drop).
+# Items grouped by the blocks and entities that exercise their built-in dispense behaviors.
 ITEMS = {
     'drop': [plain('stone', 5), plain('diamond'), plain('stick', 64), plain('oak_sapling', 3), plain('redstone', 2), plain('lead'),
              plain('wheat_seeds', 7)],
@@ -296,6 +293,64 @@ def vehicle_item_cases(states, only):
                            items=[[0, 0, 0, 0, '{id:"minecraft:%s",count:1,components:{%s}}' % (item, patch)]])
 
 
+def dispense_behavior_cases(states, only):
+    """DispenserBlock.getDispenseMethods and DispenseBehavior.dispense on patched stacks."""
+    def case(item, behavior, *, count=1, front=None, full=False, block='dispenser', stand=False, entity=None):
+        patch = {'!minecraft:dispense_behavior': {}} if behavior is None else {'minecraft:dispense_behavior': behavior}
+        if entity:
+            patch['minecraft:entity_data'] = {'id': 'minecraft:' + entity}
+        if stand:
+            patch['minecraft:equippable'] = {'slot': 'head', 'equip_sound': 'minecraft:item.armor.equip_generic'}
+        stack = '{id:"minecraft:%s",count:%d,components:%s}' % (item, count, json.dumps(patch))
+        if only and only not in stack:
+            return
+        cells = [[0, 0, 0, states.get(block, facing='east', triggered='false')]]
+        if front is not None:
+            cells.append([1, 0, 0, front])
+        items = [[0, 0, 0, 0, stack]]
+        if full:
+            items.extend([1, 0, 0, slot, plain('stone', 64)] for slot in range(5))
+        scene = dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells, items=items)
+        if entity == 'pig':
+            scene['expected_spawn'] = ['minecraft:pig']
+        if stand:
+            scene['entities'] = [{'type': 'minecraft:armor_stand', 'pos': [1.5, 0.0, 0.5], 'yaw': 0.0}]
+        yield scene
+
+    yield from case('tnt', None)
+    yield from case('arrow', [])
+    yield from case('apple', 'minecraft:tnt', count=2)
+    yield from case('apple', 'minecraft:tnt', block='dropper')
+    # The stack can be equipped, but only its chosen list can ask the dispenser to do it.
+    yield from case('stick', 'minecraft:equipment', stand=True)
+    yield from case('stick', [{'type': 'minecraft:drop_item'}], stand=True)
+
+    # Place and spawn methods use the stack's typed entity data even on an ordinary item.
+    yield from case('apple', [{'type': 'minecraft:place_boat'}], entity='cherry_boat', front=states.get('water'))
+    yield from case('apple', [{'type': 'minecraft:place_minecart'}], entity='chest_minecart', front=states.get('rail'))
+    yield from case('apple', [{'type': 'minecraft:spawn_mob'}], entity='pig')
+    # No target passes to the next behavior. An available target succeeds and a full one stops.
+    spawn = {'type': 'minecraft:spawn_tnt'}
+    insert = [{'type': 'minecraft:insert_into_container'}, spawn]
+    yield from case('arrow', insert)
+    for full in (False, True):
+        yield from case('arrow', insert, front=states.get('hopper'), full=full)
+    for charges in ('3', '4'):
+        yield from case('apple', [{'type': 'minecraft:charge_respawn_anchor'}, spawn],
+                        front=states.get('respawn_anchor', charges=charges))
+
+    sound = {'sound': 'minecraft:block.note_block.bell', 'volume': 0.75,
+             'pitch': {'type': 'minecraft:uniform', 'min_inclusive': 0.5, 'max_exclusive': 1.0}}
+    projectile = {'type': 'minecraft:shoot_projectile', 'offset': [0.25, 0.125, -0.5], 'scale': 1.0,
+                  'power': 2.0, 'uncertainty': 0.0, 'sound': sound}
+    yield from case('snowball', [projectile])
+    yield from case('apple', [projectile, spawn])
+    yield from case('stick', [{'type': 'minecraft:transform_block', 'transformer': 'minecraft:honeycomb'}],
+                    front=states.get('copper_block'))
+    yield from case('stone', [{'type': 'minecraft:place_block'}])
+    yield from case('apple', [{'type': 'minecraft:place_block'}])
+
+
 def egg_and_pickup_cases(states, only):
     if not only or only in 'minecraft:pig_spawn_egg':
         for facing in DIRECTIONS:
@@ -405,6 +460,7 @@ def cases(facts, count, seed, only):
             yield case
     yield from vehicle_cases(states, seed, only)
     yield from vehicle_item_cases(states, only)
+    yield from dispense_behavior_cases(states, only)
     yield from egg_and_pickup_cases(states, only)
     yield from sulfur_swallow_cases(states, only)
     kinds = list(ITEMS)
@@ -582,6 +638,11 @@ def same(java, rust):
     return True
 
 
+def dispenser_events(lines):
+    # A terminal result animates before the click. Exhausting the list reverses that order.
+    return [line for line in lines if line.startswith(('L 1000 ', 'L 1001 ', 'L 2000 '))]
+
+
 def main():
     parser = h.argument_parser(__doc__)
     args = parser.parse_args()
@@ -642,7 +703,7 @@ def main():
             # own unseeded random, so only that a voice plays, and where, is compared.
             a = [voice(line) for line in a if not line.startswith('rng ')]
             b = [voice(line) for line in b if not line.startswith('rng ')]
-        if not same(a, b):
+        if dispenser_events(a) != dispenser_events(b) or not same(a, b):
             if 'blocking_wear' in case:
                 groups.setdefault('blocking wear', []).append((case, a, b))
                 continue
@@ -655,8 +716,8 @@ def main():
         print(f'{name}: {len(entries)} differing')
         for case, a, b in entries[:args.show]:
             print('  case ' + describe(case, facts))
-            print('   native ' + ' | '.join(sorted(a)))
-            print('   rust   ' + ' | '.join(sorted(b)))
+            print('   native ' + ' | '.join(a))
+            print('   rust   ' + ' | '.join(b))
     total = sum(len(v) for v in groups.values())
     skipped = sum(len(v) for v in errors.values())
     print(f'{len(all_cases) - total - skipped}/{len(all_cases) - skipped} cases match ({skipped} oracle errors; '

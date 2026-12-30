@@ -860,6 +860,7 @@ const CONTENT_KINDS: &[&str] = &[
     "decorated_pot_pattern",
     "dialog",
     "dimension_type",
+    "dispense_behavior",
     "enchantment",
     "enchantment_provider",
     "instrument",

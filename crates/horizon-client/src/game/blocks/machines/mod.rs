@@ -45,7 +45,7 @@ use horizon_world::{
 use mod_api::{
     self, BlockSide, Capability, ENTITY_AUTOMATION, EntityRef, ItemResource, ResourceHandler,
 };
-use std::{borrow::Cow, ops::ControlFlow, sync::Arc};
+use std::{borrow::Cow, sync::Arc};
 
 type Pos = (i32, i32, i32);
 
@@ -2555,50 +2555,62 @@ impl Game<'_> {
             self.dispenser_event(1001, key, 0);
             return Ok(());
         }
-        let target = offset(key, facing);
+        let slot_id = Some(slot as u16);
         let remaining = if dropper {
-            let side = facing.opposite();
-            let inserted = self.with_container_at(target, side, |game, into| match into {
-                ContainerTarget::View(into) => {
-                    let one = Self::one_of(&stack);
-                    let inserted = game.add_item(None, into, one, Some(side)).is_none();
-                    if inserted {
-                        game.view_changed(into);
-                    }
-                    ControlFlow::Continue(inserted)
-                }
-                ContainerTarget::Part(part) => {
-                    let at = [target.0, target.1, target.2];
-                    game.dropper_into_part(&part, &stack, at, &view, slot);
-                    ControlFlow::Break(())
-                }
-            });
-            match inserted {
-                Some(ControlFlow::Break(())) => {
-                    self.container_changed(key);
-                    return Ok(());
-                }
-                Some(ControlFlow::Continue(inserted)) => Some(ItemStack {
-                    count: stack.count - u32::from(inserted),
-                    ..stack
-                })
-                .filter(|s| s.count > 0),
-                None => self.dispense_default_in_level(key, facing, stack),
-            }
-        } else if self
-            .lan
-            .as_ref()
-            .is_some_and(|host| host.hub.provenance_on())
-        {
-            self.dispense_item_from(key, facing, stack, Some(slot as u16))?
+            let methods = self.dropper_methods();
+            self.run_dispense_methods(key, facing, stack, slot_id, &methods)?
         } else {
-            self.dispense_item(key, facing, stack)?
+            self.dispense_item_from(key, facing, stack, slot_id)?
         };
         if let Some(entry) = self.slot_mut_at(&view, slot) {
             *entry = remaining;
         }
         self.container_changed(key);
         Ok(())
+    }
+
+    /// `InsertIntoContainerDispenseBehavior.execute`: no destination passes
+    /// through, a destination that refuses the item stops the list silently.
+    pub(super) fn dispenser_insert(
+        &mut self,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        slot: Option<u16>,
+    ) -> super::dispenser::DispenseResult {
+        use super::dispenser::{DispenseResult::*, shrink};
+        let target = offset(pos, facing);
+        let side = facing.opposite();
+        let result = self.with_container_at(target, side, |game, into| match into {
+            ContainerTarget::View(into) => {
+                if game
+                    .add_item(None, into, Self::one_of(&stack), Some(side))
+                    .is_some()
+                {
+                    return Stop(stack.clone());
+                }
+                game.view_changed(into);
+                Success(shrink(stack.clone()))
+            }
+            ContainerTarget::Part(part) => {
+                let (Some(slot), Some(view)) = (slot, game.containers().view(pos, false)) else {
+                    return Stop(stack.clone());
+                };
+                let slot = usize::from(slot);
+                // An earlier action can edit the stack before passing it on.
+                // Reserve from that remainder, including on a refused insert.
+                let Some(entry) = game.slot_mut_at(&view, slot) else {
+                    return Stop(stack.clone());
+                };
+                *entry = Some(stack.clone());
+                let at = [target.0, target.1, target.2];
+                game.dropper_into_part(&part, &stack, at, &view, slot);
+                // The transaction already updated the source. A commit callback
+                // may have changed it again before returning.
+                Success(game.containers().get(&view, slot).cloned())
+            }
+        });
+        result.unwrap_or(Pass(stack))
     }
 }
 

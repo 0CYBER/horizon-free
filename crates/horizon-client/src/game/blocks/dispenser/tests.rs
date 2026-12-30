@@ -705,15 +705,22 @@ fn a_dispenser_primes_a_sulfur_cube_once() {
         sulfur_cube::adopt_body(&mut mob);
         game.mobs.push(mob);
         game.audio.capture = Some(Vec::new());
-        let (left, event) = game
-            .dispense_flint_and_steel(
+        let left = game
+            .dispense_item(
                 (0, 0, 0),
                 Direction::East,
                 ItemStack::new("minecraft:flint_and_steel", 1),
             )
             .unwrap();
         // 26.4: ignite success plays the flint sound directly, no click event.
-        assert_eq!(event, 0);
+        assert!(
+            game.audio
+                .capture
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|sound| sound.event != "minecraft:block.dispenser.dispense")
+        );
         assert_eq!(left.map(|s| s.damage), Some(1), "the steel took the wear");
         let cube = &game.mobs[0];
         assert!(sulfur_cube::primed(cube), "the fuse is lit");
@@ -764,24 +771,35 @@ fn tnt_explodes_off_gates_priming_but_not_swallowing() {
         mob.extra.armor_attributes = game.motion.attributes.create(&mob.kind.id).map(Box::new);
         sulfur_cube::adopt_body(&mut mob);
         game.mobs.push(mob);
-        let (left, event) = game
-            .dispense_flint_and_steel(
+        game.audio.capture = Some(Vec::new());
+        let left = game
+            .dispense_item(
                 (0, 0, 0),
                 Direction::East,
                 ItemStack::new("minecraft:flint_and_steel", 1),
             )
             .unwrap();
-        assert_eq!(event, FAIL, "no priming with the rule off");
+        assert_eq!(
+            game.audio.capture.as_ref().unwrap().last().unwrap().event,
+            "minecraft:block.dispenser.fail",
+            "no priming with the rule off"
+        );
         assert_eq!(left.map(|s| s.damage), Some(0), "the steel is unworn");
         assert!(!sulfur_cube::primed(&game.mobs[0]), "the fuse stays unlit");
         // The TNT chain's equip runs before the rule-gated prime.
         game.mobs[0].extra.set_body_stack(None);
-        let (left, event) = game.dispense_tnt(
-            (0, 0, 0),
-            Direction::East,
-            ItemStack::new("minecraft:tnt", 2),
+        let left = game
+            .dispense_item(
+                (0, 0, 0),
+                Direction::East,
+                ItemStack::new("minecraft:tnt", 2),
+            )
+            .unwrap();
+        assert_eq!(
+            game.audio.capture.as_ref().unwrap().last().unwrap().event,
+            "minecraft:block.dispenser.dispense",
+            "the cube swallows with the rule off"
         );
-        assert_eq!(event, CLICK, "the cube swallows with the rule off");
         assert_eq!(left.map(|s| s.count), Some(1));
         assert_eq!(game.mobs[0].extra.body_id(), Some("minecraft:tnt"));
     });
@@ -909,11 +927,13 @@ fn a_dispenser_brush_rolls_its_table_against_the_armadillo() {
         )]
         .into();
         mod_platform::testing::with_mods(mods, || {
-            let (left, _) = game.dispense_brush(
-                (5, 64, 5),
-                Direction::East,
-                ItemStack::new("minecraft:brush", 1),
-            );
+            let left = game
+                .dispense_item(
+                    (5, 64, 5),
+                    Direction::East,
+                    ItemStack::new("minecraft:brush", 1),
+                )
+                .unwrap();
             assert_eq!(
                 left.map(|s| s.damage),
                 Some(16),

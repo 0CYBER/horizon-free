@@ -20,8 +20,8 @@ pub(crate) enum Shape {
     /// names a registry entry is checked first.
     Recipes,
     ContainerLoot,
-    /// NBT naming an entry of a registry.
-    NbtEntry(&'static str),
+    /// `DispenseBehavior.CODEC`: a registry name or an inline behavior list.
+    DispenseBehavior,
     /// `MapDecorations.CODEC`: each decoration's type is a registry entry.
     MapDecorations,
     /// `LockCode.CODEC`: an item predicate, whose items are registry entries.
@@ -278,7 +278,7 @@ pub(crate) fn shape(name: &str) -> Option<Shape> {
         "container_loot" => Shape::ContainerLoot,
         "map_decorations" => Shape::MapDecorations,
         "lock" => Shape::Lock,
-        "dispense_behavior" => Shape::NbtEntry("minecraft:dispense_behavior"),
+        "dispense_behavior" => Shape::DispenseBehavior,
         "jukebox_playable" => Shape::Holder("minecraft:jukebox_song", None),
         "instrument" => Shape::Holder("minecraft:instrument", Some(&INSTRUMENT)),
         "provides_trim_material" => Shape::Holder("minecraft:trim_material", Some(&TRIM_MATERIAL)),
@@ -487,8 +487,15 @@ impl Shape {
                         .get(&text(property)?)?;
                 }
             }
-            Self::NbtEntry(registry) => {
-                entry(registry, value)?;
+            Self::DispenseBehavior if matches!(value, Tag::List(_)) => {
+                for behavior in crate::dispense_behavior::inline(value).ok()? {
+                    if let Some((registry, name)) = behavior.reference() {
+                        id(registry, name)?;
+                    }
+                }
+            }
+            Self::DispenseBehavior => {
+                entry("minecraft:dispense_behavior", value)?;
             }
             Self::MapDecorations => {
                 let Tag::Compound(decorations) = value else {
@@ -573,7 +580,7 @@ impl Shape {
             Self::DebugStickState
             | Self::Recipes
             | Self::ContainerLoot
-            | Self::NbtEntry(_)
+            | Self::DispenseBehavior
             | Self::MapDecorations
             | Self::Lock => {
                 self.check_nbt(value, cx.blocks, cx.id)?;
@@ -686,7 +693,7 @@ impl Shape {
             Self::DebugStickState
             | Self::Recipes
             | Self::ContainerLoot
-            | Self::NbtEntry(_)
+            | Self::DispenseBehavior
             | Self::MapDecorations
             | Self::Lock => {
                 let value = r.nbt().ok()?;
@@ -847,6 +854,10 @@ mod tests {
             ),
             ("minecraft:attack_animation", r#"{type:"stab",duration:17}"#),
             ("minecraft:entity_data", r#"{id:"minecraft:dirt",NoAI:1b}"#),
+            (
+                "minecraft:dispense_behavior",
+                r#"[{type:"minecraft:insert_into_container"},{type:"minecraft:drop_item"}]"#,
+            ),
             ("minecraft:tropical_fish/pattern", r#""clayfish""#),
             ("minecraft:dye", r#""red""#),
         ] {
@@ -857,9 +868,52 @@ mod tests {
     }
 
     #[test]
+    fn creative_dispense_lists_require_bound_transformers_and_named_sounds() {
+        use crate::item_sync::Creative;
+        use serde_json::json;
+
+        let mut list = json!([
+            {"type":"transform_block", "transformer":"honeycomb"},
+            {"type":"shoot_projectile", "offset":[0,0,0], "scale":1, "uncertainty":0, "power":128,
+             "sound":{"sound":"example:launch", "volume":1, "pitch":1}}
+        ]);
+        let edit = |list: &serde_json::Value| {
+            let mut w = Writer::new();
+            w.nbt(&crate::lan::data::json_to_nbt(list));
+            Shape::DispenseBehavior.decode(
+                &w.data,
+                &Decode {
+                    creative: Some(Creative { blocks: None }),
+                    id: &|registry, name| match (registry, name) {
+                        ("minecraft:block_transformer", "minecraft:honeycomb")
+                        | ("minecraft:sound_event", "example:launch") => Some(0),
+                        _ => None,
+                    },
+                    name: &|_, _| None,
+                    template: &|_| None,
+                },
+            )
+        };
+        assert!(edit(&list).is_some());
+        list[1]["sound"]["sound"] = json!("example:missing");
+        assert!(edit(&list).is_none());
+        list[1]["sound"]["sound"] = json!({"sound_id":"example:custom"});
+        assert!(edit(&list).is_some());
+        list[0]["transformer"] = json!("example:missing");
+        assert!(edit(&list).is_none());
+    }
+
+    #[test]
     fn what_names_nothing_is_neither_sent_nor_read() {
         // A client refuses the whole packet over an entry it doesn't have.
         assert_eq!(write("minecraft:dispense_behavior", r#""a:none""#), None);
+        assert_eq!(
+            write(
+                "minecraft:dispense_behavior",
+                r#"[{type:"transform_block",transformer:"a:none"}]"#,
+            ),
+            None
+        );
         assert_eq!(write("minecraft:note_block_sound", r#""not a name""#), None);
         assert_eq!(write("minecraft:lock", r#"{items:"a:none"}"#), None);
         assert_eq!(read("minecraft:block_transformer", &[9]), None);

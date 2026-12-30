@@ -1,14 +1,15 @@
-//! Dispenser behaviours: `DispenserBlock.getDispenseMethod(..).dispense` with
-//! every `DispenseItemBehavior` registration of vanilla that Horizon has the
-//! entities for. A behaviour returns what is left in the slot and the level
-//! event it plays (`DefaultDispenseItemBehavior.dispense` then plays that
-//! event and the smoke animation, event 2000).
+//! Dispenser actions. The world's behavior lists determine which actions run,
+//! their order and whether a failed action falls through to a drop.
+#[path = "dispenser/behavior.rs"]
+mod behavior;
+
 use super::{Game, item_abilities::ability, native_hooks::PlacementReview};
 use super::{entity_sections::section_order, level_sounds::LevelSound};
 use horizon_client::{
     Result,
     collisions::SceneCollisions,
     containers::BlockEntity,
+    dispense_behavior::Projectile as Shot,
     items::{ItemStack, Items},
     mobs::{Mob, Species, equip::equippable, sulfur_cube},
     particles::{ParticleOptions, ParticleType},
@@ -23,14 +24,14 @@ use horizon_core::{
 };
 use horizon_world::{
     fluid::FluidKind,
-    level::{ItemKind, PlaceContext, PlaceOutcome, PlacementSource},
+    level::{PlaceContext, PlaceOutcome, PlacementSource},
     registry::BlockStateId,
 };
 use std::sync::Arc;
 
 pub(super) type Pos = (i32, i32, i32);
 
-/// The sound event of a plain click, a failed dispense and a launched projectile.
+/// The level events of a plain click and a failed dispense.
 pub(super) const CLICK: i32 = 1000;
 pub(super) const FAIL: i32 = 1001;
 
@@ -85,20 +86,23 @@ fn overlaps(a: Aabb, b: Aabb) -> bool {
     a0.x < b1.x && b0.x < a1.x && a0.y < b1.y && b0.y < a1.y && a0.z < b1.z && b0.z < a1.z
 }
 /// `ItemStack.shrink(1)`; the slot is empty at zero.
-fn shrink(mut stack: ItemStack) -> Option<ItemStack> {
+pub(super) fn shrink(mut stack: ItemStack) -> Option<ItemStack> {
     stack.count = stack.count.saturating_sub(1);
     (stack.count > 0).then_some(stack)
 }
-/// `TrapezoidFloat.sample`: two level-random floats, plateau-wide middle.
-fn trapezoid_float(r: &mut impl RandomSource, min: f32, max: f32, plateau: f32) -> f32 {
-    let range = max - min;
-    let half = (range - plateau) / 2.0;
-    min + r.next_float() * (range - half) + r.next_float() * half
-}
 
-/// A dispenser's answer: the slot's new content and the level event played.
+/// Native dispenser answers pair the remaining stack with a level event.
 pub(super) type Dispensed = (Option<ItemStack>, i32);
 
+/// `DispenseBehavior.DispenseResult`. The next action sees the stack only on a
+/// pass. A native cancellation leaves the item in place and clicks as before.
+pub(super) enum DispenseResult {
+    Success(Option<ItemStack>),
+    Pass(ItemStack),
+    Stop(ItemStack),
+    Cancelled(ItemStack),
+}
+use DispenseResult::*;
 /// None keeps vanilla's behaviour; an explicit empty remainder consumes the stack.
 fn mod_dispensed(answer: Option<mod_api::Dispensed>, items: &Items) -> Option<Dispensed> {
     use super::api_values::TryIntoEngine;
@@ -414,7 +418,7 @@ impl Game<'_> {
         }
     }
 
-    // ---- DefaultDispenseItemBehavior ----
+    // ---- dropping an item ----
 
     /// `DispenserBlock.getDispensePosition(source, scale, offset)`; vanilla adds
     /// `scale * step + offset` first, then adds that sum to the block centre.
@@ -427,7 +431,7 @@ impl Game<'_> {
             c[2] + (scale * f64::from(s[2]) + offset[2]),
         )
     }
-    /// `DefaultDispenseItemBehavior.spawnItem` at `getDispensePosition`.
+    /// `DropItemDispenseBehavior.spawnItem` at `getDispensePosition`.
     pub(super) fn spawn_dispensed(
         &mut self,
         pos: Pos,
@@ -449,7 +453,7 @@ impl Game<'_> {
         ];
         self.spawn_item_thrown(stack, at, v);
     }
-    /// `DefaultDispenseItemBehavior.execute`: drop one item.
+    /// `DropItemDispenseBehavior.execute`: drop one item.
     pub(super) fn default_execute(
         &mut self,
         pos: Pos,
@@ -461,7 +465,7 @@ impl Game<'_> {
         self.spawn_dispensed(pos, facing, one, 6);
         (stack.count > 0).then_some(stack)
     }
-    /// Drop one item as DefaultDispenseItemBehavior does. For a dispenser hook:
+    /// Drop one item for a dispenser hook. The hook can
     /// return this remainder in its answer with `CLICK`; the caller plays the
     /// answer's event and smoke once. A client, another dimension or an unloaded
     /// chunk keeps the input stack unchanged.
@@ -503,19 +507,7 @@ impl Game<'_> {
         }
         self.consume_with_remainder((pos[0], pos[1], pos[2]), facing, stack, remainder)
     }
-    /// `new DefaultDispenseItemBehavior().dispense(..)` including its events.
-    pub(super) fn dispense_default_in_level(
-        &mut self,
-        pos: Pos,
-        facing: Direction,
-        stack: ItemStack,
-    ) -> Option<ItemStack> {
-        let left = self.default_execute(pos, facing, stack);
-        self.dispenser_event(CLICK, pos, 0);
-        self.dispenser_event(2000, pos, data_value(facing));
-        left
-    }
-    /// `DefaultDispenseItemBehavior.consumeWithRemainder`: the remainder goes
+    /// `DispenseBehavior.consumeWithRemainder`: the remainder goes
     /// into the dispenser (`insertItem`) or is dropped.
     pub(super) fn consume_with_remainder(
         &mut self,
@@ -590,8 +582,11 @@ impl Game<'_> {
         required.iter().all(|feature| enabled.contains(feature))
     }
 
-    /// `DispenserBlock.getDispenseMethod(..).dispense(source, stack)`: what the
-    /// slot holds afterwards.
+    /// The remainder of a dispense outside a numbered slot.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "native mods may dispense outside a source slot")
+    )]
     pub(super) fn dispense_item(
         &mut self,
         pos: Pos,
@@ -648,144 +643,16 @@ impl Game<'_> {
                     &stack.item,
                 );
             }
-            // DefaultDispenseItemBehavior.dispense: playSound, then playAnimation;
-            // a NOOP behaviour (event 0) plays neither.
+            // Native answers keep their event before the animation. A NOOP
+            // answer (event 0) plays neither.
             if event != 0 {
                 self.dispenser_event(event, pos, 0);
                 self.dispenser_event(2000, pos, data_value(facing));
             }
             return Ok(left);
         }
-        // `DispenserBlock.getDispenseMethod`: an item the level does not
-        // enable dispenses with `DEFAULT_BEHAVIOR` — a plain drop — never
-        // its registered behaviour.
-        if !self.item_enabled(&stack.item) {
-            let left = self.default_execute(pos, facing, stack);
-            self.dispenser_event(CLICK, pos, 0);
-            self.dispenser_event(2000, pos, data_value(facing));
-            return Ok(left);
-        }
-        let item = stack.item.to_string();
-        // A stack able to `shears_harvest` is dispensed as shears are, whatever its item.
-        let shears = self.stack_shears(&stack, ability::SHEARS_HARVEST);
-        let (left, event) = match item.as_str() {
-            _ if shears => self.dispense_shears(pos, facing, stack)?,
-
-            "minecraft:arrow"
-            | "minecraft:tipped_arrow"
-            | "minecraft:spectral_arrow"
-            | "minecraft:egg"
-            | "minecraft:blue_egg"
-            | "minecraft:brown_egg"
-            | "minecraft:snowball"
-            | "minecraft:ice_ball"
-            | "minecraft:experience_bottle"
-            | "minecraft:splash_potion"
-            | "minecraft:lingering_potion"
-            | "minecraft:firework_rocket"
-            | "minecraft:fire_charge"
-            | "minecraft:wind_charge" => self.dispense_projectile(pos, facing, stack),
-            "minecraft:armor_stand" => self.dispense_armor_stand(pos, facing, stack),
-            "minecraft:chest" => self.dispense_chest(pos, facing, stack),
-            "minecraft:lava_bucket"
-            | "minecraft:water_bucket"
-            | "minecraft:powder_snow_bucket"
-            | "minecraft:salmon_bucket"
-            | "minecraft:cod_bucket"
-            | "minecraft:pufferfish_bucket"
-            | "minecraft:tropical_fish_bucket"
-            | "minecraft:axolotl_bucket"
-            | "minecraft:tadpole_bucket"
-            | "minecraft:sulfur_cube_bucket" => self.dispense_filled_bucket(pos, facing, stack)?,
-            "minecraft:bucket" => self.dispense_empty_bucket(pos, facing, stack)?,
-            "minecraft:flint_and_steel" => self.dispense_flint_and_steel(pos, facing, stack)?,
-            "minecraft:bone_meal" => self.dispense_bone_meal(pos, facing, stack)?,
-            "minecraft:tnt" => self.dispense_tnt(pos, facing, stack),
-            "minecraft:wither_skeleton_skull" => self.dispense_wither_skull(pos, facing, stack)?,
-            "minecraft:carved_pumpkin" => self.dispense_carved_pumpkin(pos, facing, stack)?,
-            "minecraft:glass_bottle" => self.dispense_glass_bottle(pos, facing, stack)?,
-            "minecraft:glowstone" => self.dispense_glowstone(pos, facing, stack)?,
-            "minecraft:brush" => self.dispense_brush(pos, facing, stack),
-            "minecraft:honeycomb" => self.dispense_honeycomb(pos, facing, stack)?,
-            "minecraft:potion" => self.dispense_potion(pos, facing, stack)?,
-            // The vanilla shulker-box items only: a content mod's shulker box (or a
-            // declared standing/wall item whose id ends with the suffix) is thrown
-            // like any other item, as `DispenserBlock`'s DEFAULT_BEHAVIOR does.
-            _ if horizon_client::containers::is_vanilla_shulker_box_item(&item)
-                && !self
-                    .res
-                    .behaviours()
-                    .item_binding(&item)
-                    .is_some_and(|binding| {
-                        matches!(
-                            binding.kind,
-                            ItemKind::StandingAndWall | ItemKind::HangingSign
-                        )
-                    }) =>
-            {
-                self.dispense_shulker_box(pos, facing, stack, slot)?
-            }
-            _ if self.dispenses_as_filled_bucket(&item) => {
-                self.dispense_filled_bucket(pos, facing, stack)?
-            }
-            _ if super::boats::any_boat_wood(&item).is_some() => {
-                self.dispense_boat(pos, facing, stack)
-            }
-            _ if super::minecarts::CartKind::from_id(&item).is_some() => {
-                self.dispense_minecart(pos, facing, stack)
-            }
-            _ => self.dispense_default_method(pos, facing, stack)?,
-        };
-        if event == FAIL {
-            self.native_block_failed_dispense(self.dim.id(), [pos.0, pos.1, pos.2], &item);
-        }
-        // 26.4's chain runner always plays the animation; a behaviour whose
-        // playSuccessSound is its own direct sound (projectiles, ignite, fill
-        // bottle) returns event 0 here, having already played it.
-        if event != 0 {
-            self.dispenser_event(event, pos, 0);
-        }
-        self.dispenser_event(2000, pos, data_value(facing));
-        Ok(left)
-    }
-    /// `DispenserBlock.getDefaultDispenseMethod`: equipment, spawn eggs, or a drop.
-    fn dispense_default_method(
-        &mut self,
-        pos: Pos,
-        facing: Direction,
-        stack: ItemStack,
-    ) -> Result<Dispensed> {
-        // `ItemStack.has(DataComponents.EQUIPPABLE)`: the stack's own, a removed one included.
-        if equippable(self.items(), &stack).is_some() {
-            let mut stack = stack;
-            if self.dispense_equipment(pos, facing, &mut stack) {
-                return Ok((Some(stack).filter(|s| s.count > 0), CLICK));
-            }
-            return Ok((self.default_execute(pos, facing, stack), CLICK));
-        }
-        let swallowable = self
-            .res
-            .items()
-            .item_tags
-            .get("minecraft:sulfur_cube_swallowable")
-            .is_some_and(|t| t.contains(&*stack.item));
-        if swallowable {
-            let front = offset(pos, facing);
-            if self.sulfur_cube_swallow(front, &stack) {
-                return Ok((shrink(stack), CLICK));
-            }
-            return Ok((self.default_execute(pos, facing, stack), CLICK));
-        }
-        // 26.4: a spawn egg's dispense_behavior list is [spawn_mob]; with
-        // ENTITY_DATA removed its type is null and the behavior chain fails
-        // with the stack unchanged (no drop). A mod's egg is one by its template.
-        if horizon_client::block_entity_item::is_spawn_egg(
-            &stack,
-            world_items!(self).get(&stack.item),
-        ) {
-            return self.dispense_spawn_egg(pos, facing, stack);
-        }
-        Ok((self.default_execute(pos, facing, stack), CLICK))
+        let methods = self.dispense_methods(&stack);
+        self.run_dispense_methods(pos, facing, stack, slot, &methods)
     }
 
     // ---- entities ----
@@ -983,7 +850,7 @@ impl Game<'_> {
         self.player_equipped(name, Some(one));
         self.apply_equipment();
     }
-    /// `EquipmentDispenseItemBehavior.dispenseEquipment`: the first living
+    /// `EquipDispenseBehavior.execute`: the first living
     /// entity in front that `canEquipWithDispenser` gets one of the item.
     fn dispense_equipment(&mut self, pos: Pos, facing: Direction, stack: &mut ItemStack) -> bool {
         // The stack's own `equippable`: its slot and allowed entities, and `dispensable`.
@@ -1256,25 +1123,25 @@ impl Game<'_> {
         }
         self.mob_ambient(id)
     }
-    /// `SpawnEggItemBehavior.execute`: spawn the type selected by the stack's entity data.
+    /// `SpawnMobDispenseBehavior.execute`: any item can supply entity data.
     fn dispense_spawn_egg(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
-        // `TypedEntityData.getType` null (`[!entity_data]`): SpawnMobDispenseBehavior
-        // fails, the chain ends and the stack stays with the failure event. Disallowed in
-        // Peaceful, the stack stays too.
-        let Some(kind) = self.spawn_egg_type(&stack) else {
-            return Ok((Some(stack), FAIL));
+    ) -> Result<DispenseResult> {
+        let Some(kind) = horizon_client::block_entity_item::entity_data_type_with(
+            &stack,
+            self.items().get(&stack.item),
+        ) else {
+            return Ok(Pass(stack));
         };
         if self.ui.difficulty == 0 && !self.entity_allowed_in_peaceful(&kind) {
-            return Ok((Some(stack), CLICK));
+            return Ok(Pass(stack));
         }
         let front = offset(pos, facing);
         let Some(id) = self.spawn_mob_at(&kind, front, facing != Direction::Up) else {
-            return Ok((Some(stack), FAIL));
+            return Ok(Pass(stack));
         };
         // EntityType.create: `finalizeSpawn` first, the egg's components after.
         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
@@ -1291,75 +1158,53 @@ impl Game<'_> {
         self.mob_ambient(id)?;
         // SpawnEggItemBehavior: the entity was placed by the dispenser.
         self.post_block_game_event("minecraft:entity_place", [pos.0, pos.1, pos.2], None, None);
-        Ok((shrink(stack), CLICK))
+        Ok(Success(shrink(stack)))
     }
 
-    // ---- ProjectileDispenseBehavior ----
+    /// `ShootProjectileDispenseBehavior.execute` uses the method's settings,
+    /// independent of which projectile item supplied the component.
+    fn dispense_projectile(
+        &mut self,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        config: &Shot,
+    ) -> DispenseResult {
+        if !super::ominous_item_spawner::projectile(&stack.item) {
+            return Pass(stack);
+        }
+        let at = Self::dispense_position(pos, facing, config.scale, config.offset);
+        self.shoot_projectile_item(
+            at,
+            step(facing).map(f64::from),
+            &stack,
+            config.power,
+            config.uncertainty,
+        );
+        Success(shrink(stack))
+    }
 
-    fn dispense_projectile(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
-        let item = stack.item.to_string();
-        let s = step(facing);
-        let dir = [f64::from(s[0]), f64::from(s[1]), f64::from(s[2])];
-        // The 26.4 `shoot_projectile` registry entries: position scale/offset,
-        // uncertainty and power per item (ProjectileItem.DispenseConfig).
-        const STANDARD_SCALE: f64 = 0.699_999_988_079_071;
-        let (at, uncertainty, power) = match item.as_str() {
-            "minecraft:firework_rocket" => (
-                Self::dispense_position(pos, facing, 0.500_009_999_999_747_4, [0.0; 3]),
-                1.0,
-                0.5,
+    /// `ShootProjectileDispenseBehavior.playSuccessSound`: sample volume and
+    /// then pitch from the level random, half a block out of the front.
+    fn projectile_sound(&mut self, pos: Pos, facing: Direction, config: &Shot) {
+        let (sound, fixed_range, volume, pitch) = match &config.sound {
+            Some(sound) => (
+                sound.id.as_str(),
+                sound.fixed_range,
+                sound.volume.sample(&mut self.world.random),
+                sound.pitch.sample(&mut self.world.random),
             ),
-            "minecraft:fire_charge" | "minecraft:wind_charge" => (
-                Self::dispense_position(pos, facing, 1.0, [0.0; 3]),
-                6.666_666_5,
-                1.0,
-            ),
-            "minecraft:experience_bottle"
-            | "minecraft:splash_potion"
-            | "minecraft:lingering_potion" => (
-                Self::dispense_position(pos, facing, STANDARD_SCALE, [0.0, 0.1, 0.0]),
-                3.0,
-                1.375,
-            ),
-            _ => (
-                Self::dispense_position(pos, facing, STANDARD_SCALE, [0.0, 0.1, 0.0]),
-                6.0,
-                1.1,
-            ),
+            None => ("minecraft:block.dispenser.launch", None, 1.0, 1.2),
         };
-        self.shoot_projectile_item(at, dir, &stack, power, uncertainty);
-        // `ShootProjectileDispenseBehavior.playSuccessSound`: the configured
-        // sound played directly (no level event) half a block out of the
-        // front, volume then pitch sampled from the level random.
-        let (sound, volume, pitch) = match item.as_str() {
-            "minecraft:firework_rocket" => ("minecraft:entity.firework_rocket.shoot", 1.0, 1.2),
-            "minecraft:fire_charge" => {
-                let r = &mut self.world.random;
-                (
-                    "minecraft:entity.blaze.shoot",
-                    2.0,
-                    trapezoid_float(r, 0.8, 1.2, 0.0),
-                )
-            }
-            "minecraft:wind_charge" => {
-                let r = &mut self.world.random;
-                let pitch = 0.333_333_34 + r.next_float() * (0.5 - 0.333_333_34);
-                ("minecraft:entity.wind_charge.throw", 0.5, pitch)
-            }
-            _ => ("minecraft:block.dispenser.launch", 1.0, 1.2),
-        };
-        let c = Self::center(pos);
-        self.audio.play(
+        let at = Self::dispense_position(pos, facing, 0.5, [0.0; 3]);
+        self.audio.play_on_with_range(
+            horizon_client::sound_engine::BLOCKS,
             sound,
-            Some([
-                c[0] + 0.5 * dir[0],
-                c[1] + 0.5 * dir[1],
-                c[2] + 0.5 * dir[2],
-            ]),
+            Some([at.x, at.y, at.z]),
             volume,
             pitch,
+            fixed_range,
         );
-        (shrink(stack), 0)
     }
 
     /// `ProjectileItem.asProjectile` and `Projectile.spawnProjectileUsingShoot`:
@@ -1453,7 +1298,13 @@ impl Game<'_> {
 
     // ---- entities placed by items ----
 
-    fn dispense_armor_stand(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
+    /// `PlaceArmorStandDispenseBehavior.execute`.
+    fn dispense_armor_stand(
+        &mut self,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+    ) -> DispenseResult {
         let front = offset(pos, facing);
         let foot = Vec3::new(
             f64::from(front.0) + 0.5,
@@ -1488,11 +1339,14 @@ impl Game<'_> {
             0.75,
             0.8,
         );
-        (shrink(stack), CLICK)
+        Success(shrink(stack))
     }
-    /// `EquipChestBehavior`: a tame, alive, chestless chested horse in front
+    /// `EquipChestBehavior.execute`: a tame, alive, chestless chested horse in front
     /// gets the chest, with its equip sound pitched by two level-random floats.
-    fn dispense_chest(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
+    fn dispense_chest(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> DispenseResult {
+        if &*stack.item != "minecraft:chest" {
+            return Pass(stack);
+        }
         let front = offset(pos, facing);
         for target in self.targets_at(front) {
             let Target::Mob(i) = target else { continue };
@@ -1518,16 +1372,15 @@ impl Game<'_> {
                     1.0,
                     pitch,
                 );
-                return (shrink(stack), CLICK);
+                return Success(shrink(stack));
             }
         }
-        // The chain's next behaviour is drop_item.
-        (self.default_execute(pos, facing, stack), CLICK)
+        Pass(stack)
     }
-    /// `PlaceBoatDispenseBehavior`, then the list's `drop_item` when it fails.
-    fn dispense_boat(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
-        let Some((wood, chest)) = self.boat_item_wood(&stack) else {
-            return (self.default_execute(pos, facing, stack), CLICK);
+    /// `PlaceBoatDispenseBehavior.execute`.
+    fn dispense_boat(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> DispenseResult {
+        let Some((wood, chest)) = self.dispensed_boat_wood(&stack) else {
+            return Pass(stack);
         };
         let front = offset(pos, facing);
         let s = step(facing);
@@ -1545,7 +1398,7 @@ impl Game<'_> {
         } else if self.res.facts().is_air(self.block_at(front)) && self.water_at(below) {
             0.0
         } else {
-            return (self.default_execute(pos, facing, stack), CLICK);
+            return Pass(stack);
         };
         self.next_entity += 1;
         let mut boat = super::boats::Boat::new(
@@ -1560,7 +1413,7 @@ impl Game<'_> {
         self.world.mark_dirty((front.0 >> 4, front.2 >> 4));
         let (id, kind, yaw) = (boat.id, boat.entity_type(), boat.yaw);
         self.add_placed_boat(boat);
-        // BoatDispenseItemBehavior: createDefaultStackConfig with no user,
+        // PlaceBoatDispenseBehavior: createDefaultStackConfig with no user,
         // then setYRot(direction.toYRot()).
         self.apply_item_stack_config(super::commands::Target::Boat(id), &kind, &stack, false);
         self.set_boat_yaw(id, yaw);
@@ -1571,12 +1424,20 @@ impl Game<'_> {
                 [boat.position.x, boat.position.y, boat.position.z],
             );
         }
-        (shrink(stack), CLICK)
+        Success(shrink(stack))
     }
-    /// `PlaceMinecartDispenseBehavior`, then the list's `drop_item` when it fails.
-    fn dispense_minecart(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
-        let Some(kind) = self.cart_item_kind(&stack) else {
-            return (self.default_execute(pos, facing, stack), CLICK);
+    /// `PlaceMinecartDispenseBehavior.execute`.
+    fn dispense_minecart(
+        &mut self,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+    ) -> DispenseResult {
+        let Some(kind) = self
+            .vehicle_item_type(&stack)
+            .and_then(|id| super::minecarts::CartKind::from_id(&id))
+        else {
+            return Pass(stack);
         };
         let s = step(facing);
         let c = Self::center(pos);
@@ -1590,11 +1451,11 @@ impl Game<'_> {
             if rail.shape.is_slope() { 0.6 } else { 0.1 }
         } else {
             if !self.res.facts().is_air(self.block_at(front)) {
-                return (self.default_execute(pos, facing, stack), CLICK);
+                return Pass(stack);
             }
             let below = (front.0, front.1 - 1, front.2);
             let Some(rail) = self.rail(None, below.0, below.1, below.2) else {
-                return (self.default_execute(pos, facing, stack), CLICK);
+                return Pass(stack);
             };
             if facing != Direction::Down && rail.shape.is_slope() {
                 -0.4
@@ -1615,18 +1476,18 @@ impl Game<'_> {
                 [cart.position.x, cart.position.y, cart.position.z],
             );
         }
-        (shrink(stack), CLICK)
+        Success(shrink(stack))
     }
 
     // ---- buckets ----
 
-    /// The empty bucket: `BucketPickup.pickupBlock`.
+    /// `FillBucketDispenseBehavior.execute`: use the block's `BucketPickup`.
     fn dispense_empty_bucket(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = Self::pos_of(offset(pos, facing));
         let picked =
             self.with_level(|b, level, ticks| b.bucket_pickup(level, ticks, target, false));
@@ -1661,12 +1522,11 @@ impl Game<'_> {
                     None,
                 );
                 let filled = ItemStack::new(filled, 1);
-                Ok((
+                Ok(Success(
                     self.consume_with_remainder(pos, facing, stack, filled),
-                    CLICK,
                 ))
             }
-            None => Ok((self.default_execute(pos, facing, stack), CLICK)),
+            None => Ok(Pass(stack)),
         }
     }
 
@@ -1687,12 +1547,13 @@ impl Game<'_> {
             pitch,
         );
     }
+    /// `IgniteDispenseBehavior.execute`.
     fn dispense_flint_and_steel(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         let target_pos = Self::pos_of(target);
         let name = self.dispenser_block_name(target);
@@ -1729,14 +1590,13 @@ impl Game<'_> {
             let events = std::mem::take(&mut self.mobs[i].outbox);
             self.handle_mob_events(events)?;
             let left = self.hurt_and_break(stack, 1);
-            self.flint_sound(target);
-            return Ok((left, 0));
+            return Ok(Success(left));
         }
         if self
             .with_level(|b, level, ticks| b.fire_can_be_placed_at(level, ticks, target_pos, facing))
         {
             if !self.native_block_ignite_allowed(target_pos, "flint_and_steel") {
-                return Ok((Some(stack), CLICK));
+                return Ok(Cancelled(stack));
             }
             let fire =
                 self.with_level(|b, level, ticks| b.fire_state_for(level, ticks, target_pos));
@@ -1782,10 +1642,9 @@ impl Game<'_> {
         }
         if success {
             let left = self.hurt_and_break(stack, 1);
-            self.flint_sound(target);
-            return Ok((left, 0));
+            return Ok(Success(left));
         }
-        Ok((Some(stack), FAIL))
+        Ok(Pass(stack))
     }
     /// `CampfireBlock.canLight || CandleBlock.canLight || CandleCakeBlock.canLight`.
     pub(super) fn can_light(&self, state: BlockStateId, name: &str) -> bool {
@@ -1798,12 +1657,13 @@ impl Game<'_> {
             || (self.in_block_tag("minecraft:candle_cakes", name)
                 && lit.as_deref() == Some("false"))
     }
+    /// `GrowPlantDispenseBehavior.execute`.
     fn dispense_bone_meal(
         &mut self,
         pos: Pos,
         facing: Direction,
         mut stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         let target_pos = Self::pos_of(target);
         let ask = self.bonemeal(target_pos, false, &mut stack);
@@ -1823,24 +1683,21 @@ impl Game<'_> {
         }
         self.process_level_events()?;
         // A canceled `BonemealEvent` that succeeded uses none of the meal.
-        let left = if grown && ask.crop != Some(true) {
-            shrink(stack)
+        Ok(if !grown {
+            Pass(stack)
+        } else if ask.crop == Some(true) {
+            Success((stack.count > 0).then_some(stack))
         } else {
-            (stack.count > 0).then_some(stack)
-        };
-        Ok((left, if grown { CLICK } else { FAIL }))
+            Success(shrink(stack))
+        })
     }
-    fn dispense_tnt(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
-        // The chain is equip-sulfur-cube before spawn-TNT: `tnt_explodes`
-        // gates only the priming (`tnt_prime_allowed` below), so a cube in
-        // front still swallows the block with the rule off.
+    /// `SpawnTNTDispenseBehavior.execute`. Feeding a sulfur cube is a separate
+    /// action, ordered before this one in the stock TNT list.
+    fn dispense_tnt(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> DispenseResult {
         let front = offset(pos, facing);
-        if self.sulfur_cube_swallow(front, &stack) {
-            return (shrink(stack), CLICK);
-        }
         let target = Self::pos_of(front);
         if !self.tnt_prime_allowed(target) {
-            return (Some(stack), FAIL);
+            return Pass(stack);
         }
         // new PrimedTnt(level, x + 0.5, y, z + 0.5, null), its sound and ENTITY_PLACE.
         let rot = self.world.random.next_double() * f64::from(std::f32::consts::TAU);
@@ -1861,19 +1718,21 @@ impl Game<'_> {
             None,
             None,
         );
-        (shrink(stack), CLICK)
+        Success(shrink(stack))
     }
 
     // ---- blocks placed by dispensers ----
 
+    /// `SpawnWitherFromWitherSkeletonSkullDispenseBehavior.execute`.
     fn dispense_wither_skull(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
-        let free = self.res.facts().is_air(self.block_at(target))
+        let free = &*stack.item == "minecraft:wither_skeleton_skull"
+            && self.res.facts().is_air(self.block_at(target))
             && target.1 >= self.world.bottom_y() + 2
             && self.ui.difficulty != 0
             && self.can_build_wither(target);
@@ -1908,15 +1767,10 @@ impl Game<'_> {
                     None,
                 );
                 self.check_wither_spawn([target.0, target.1, target.2])?;
-                return Ok((shrink(stack), CLICK));
+                return Ok(Success(shrink(stack)));
             }
         }
-        let mut stack = stack;
-        let equipped = self.dispense_equipment(pos, facing, &mut stack);
-        Ok((
-            Some(stack).filter(|s| s.count > 0),
-            if equipped { CLICK } else { FAIL },
-        ))
+        Ok(Pass(stack))
     }
     /// `WitherSkullBlock.getOrCreateWitherBase().find(level, pos)`: a soul
     /// sand T for the skull row, in any orientation.
@@ -1927,12 +1781,13 @@ impl Game<'_> {
         )
         .is_some()
     }
+    /// `SpawnGolemFromCarvedPumpkinDispenseBehavior.execute`.
     fn dispense_carved_pumpkin(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         if self.res.facts().is_air(self.block_at(target))
             && self.can_spawn_golem([target.0, target.1, target.2])
@@ -1947,23 +1802,19 @@ impl Game<'_> {
                 self.set_golem_head(head, pumpkin)?;
                 self.post_block_game_event("minecraft:block_place", head, None, None);
             }
-            return Ok((shrink(stack), CLICK));
+            return Ok(Success(shrink(stack)));
         }
-        let mut stack = stack;
-        let equipped = self.dispense_equipment(pos, facing, &mut stack);
-        Ok((
-            Some(stack).filter(|s| s.count > 0),
-            if equipped { CLICK } else { FAIL },
-        ))
+        Ok(Pass(stack))
     }
-    /// `ShulkerBoxDispenseBehavior`: place it like a `DirectionalPlaceContext`.
-    fn dispense_shulker_box(
+    /// `PlaceBlockDispenseBehavior.execute`: place a BlockItem through a
+    /// `DirectionalPlaceContext`.
+    fn dispense_place_block(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
         slot: Option<u16>,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let front = offset(pos, facing);
         let below_empty = self
             .res
@@ -2005,13 +1856,13 @@ impl Game<'_> {
                 &mut canceled,
             );
             if canceled {
-                return Ok((Some(stack), FAIL));
+                return Ok(Pass(stack));
             }
         }
         let outcome = self.place_reviewed(&ctx, &stack, &review);
         let PlaceOutcome::Placed { pos: placed, state } = outcome else {
             self.process_level_events()?;
-            return Ok((Some(stack), FAIL));
+            return Ok(Pass(stack));
         };
         let target = (placed.x, placed.y, placed.z);
         let state = self.apply_item_block_state([target.0, target.1, target.2], state, &stack)?;
@@ -2025,6 +1876,7 @@ impl Game<'_> {
         self.block_item_placed(&stack, None, placed, &ctx);
         self.process_level_events()?;
         if stack.count == 1
+            && horizon_client::containers::is_vanilla_shulker_box_item(&stack.item)
             && let Some(slot) = slot
             && self
                 .lan
@@ -2043,7 +1895,7 @@ impl Game<'_> {
                 Actor::Server,
             );
         }
-        Ok((shrink(stack), CLICK))
+        Ok(Success(shrink(stack)))
     }
 
     // ---- bottles, glowstone, shears, brush, honeycomb ----
@@ -2064,12 +1916,13 @@ impl Game<'_> {
             1.0,
         );
     }
+    /// `FillBottleDispenseBehavior.execute`.
     fn dispense_glass_bottle(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         let state = self.block_at(target);
         let name = self.dispenser_block_name(target);
@@ -2088,25 +1941,23 @@ impl Game<'_> {
             let bottle = ItemStack::new("minecraft:honey_bottle", 1);
             self.post_block_game_event("minecraft:fluid_pickup", [pos.0, pos.1, pos.2], None, None);
             let left = self.consume_with_remainder(pos, facing, stack, bottle);
-            self.bottle_fill_sound(pos, facing);
-            return Ok((left, 0));
+            return Ok(Success(left));
         }
         if self.water_at(target) {
             let water = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
             self.post_block_game_event("minecraft:fluid_pickup", [pos.0, pos.1, pos.2], None, None);
             let left = self.consume_with_remainder(pos, facing, stack, water);
-            self.bottle_fill_sound(pos, facing);
-            return Ok((left, 0));
+            return Ok(Success(left));
         }
-        // The chain's next behaviour is drop_item.
-        Ok((self.default_execute(pos, facing, stack), CLICK))
+        Ok(Pass(stack))
     }
+    /// `ChargeRespawnAnchorDispenseBehavior.execute`.
     fn dispense_glowstone(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         let state = self.block_at(target);
         if &*self.dispenser_block_name(target) == "minecraft:respawn_anchor" {
@@ -2133,24 +1984,26 @@ impl Game<'_> {
                     1.0,
                     1.0,
                 );
-                return Ok((shrink(stack), CLICK));
+                return Ok(Success(shrink(stack)));
             }
-            return Ok((Some(stack), FAIL));
+            return Ok(Stop(stack));
         }
-        Ok((self.default_execute(pos, facing, stack), CLICK))
+        Ok(Pass(stack))
     }
+    /// `ShearDispenseBehavior.execute`.
     fn dispense_shears(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
-        let sheared = self.shear_beehive(target)? || self.shear_entity(target)?;
+        let sheared =
+            self.shear_beehive(target, &stack)? || self.shear_entity_with(target, &stack)?;
         if sheared {
-            return Ok((self.hurt_and_break(stack, 1), CLICK));
+            return Ok(Success(self.hurt_and_break(stack, 1)));
         }
-        Ok((Some(stack), FAIL))
+        Ok(Pass(stack))
     }
     /// The bees of a hive a dispenser harvested come out (`BEE_RELEASED`:
     /// not at night nor in the rain), through the front of its old state.
@@ -2162,7 +2015,8 @@ impl Game<'_> {
             horizon_client::beehive::Release::BeeReleased,
         );
     }
-    fn shear_beehive(&mut self, target: Pos) -> Result<bool> {
+    /// `ShearDispenseBehavior.tryShearBeehive`: the harvest loot sees the actual tool.
+    fn shear_beehive(&mut self, target: Pos, tool: &ItemStack) -> Result<bool> {
         let state = self.block_at(target);
         let name = self.dispenser_block_name(target);
         let level = self
@@ -2183,7 +2037,7 @@ impl Game<'_> {
         for stack in self.sequence_loot(
             "minecraft:harvest/beehive",
             "minecraft:harvest/beehive",
-            None,
+            Some(tool),
             Self::center(target),
         ) {
             self.pop_resource(p, stack);
@@ -2390,10 +2244,18 @@ impl Game<'_> {
             },
         );
     }
-    /// `ShearsDispenseItemBehavior.tryShearEntity`: the first live, ready
-    /// `Shearable` in the block is sheared (an entity part's `IShearable` answer comes first).
+    /// Shearing without a supplied tool, including calls from native mods.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "native mods may shear without a supplied tool")
+    )]
     pub(super) fn shear_entity(&mut self, target: Pos) -> Result<bool> {
-        let shears = ItemStack::new("minecraft:shears", 1);
+        self.shear_entity_with(target, &ItemStack::new("minecraft:shears", 1))
+    }
+
+    /// `ShearDispenseBehavior.tryShearEntity`: the first live, ready
+    /// `Shearable` in the block, after any entity part's answer.
+    fn shear_entity_with(&mut self, target: Pos, tool: &ItemStack) -> Result<bool> {
         for t in self.targets_at(target) {
             // Entity.shearOffAllLeashConnections comes first, for any entity.
             if self.shear_off_leashes(t) {
@@ -2401,7 +2263,7 @@ impl Game<'_> {
             }
             let Target::Mob(i) = t else { continue };
             let (entity_id, kind) = (self.mobs[i].id, self.mobs[i].kind.id.clone());
-            if !self.shear_mob(i, &shears) {
+            if !self.shear_mob(i, tool) {
                 continue;
             }
             self.native_block_shear_entity(
@@ -2420,7 +2282,7 @@ impl Game<'_> {
         }
         Ok(false)
     }
-    /// `ShearsDispenseItemBehavior.tryShearEntity` for one mob: the shearing of mob `i` with `shears`
+    /// `ShearDispenseBehavior.tryShearEntity` for one mob: the shearing of mob `i` with `shears`
     /// (`Shearable.shear`, its sounds, drops and state). False when the mob cannot be sheared now: not alive,
     /// a part that refuses, or a species or state that does not match.
     pub(in crate::game) fn shear_mob(&mut self, i: usize, shears: &ItemStack) -> bool {
@@ -2635,8 +2497,8 @@ impl Game<'_> {
             .play("minecraft:item.shears.snip", Some(block), 1.0, 1.0);
         true
     }
-    /// The brush behaviour: the first armadillo in front that `brushOffScute`s.
-    fn dispense_brush(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
+    /// `BrushArmadilloDispenseBehavior.execute`: brush the first willing armadillo.
+    fn dispense_brush(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> DispenseResult {
         let target = offset(pos, facing);
         let armadillos: Vec<usize> = self
             .targets_at(target)
@@ -2682,11 +2544,11 @@ impl Game<'_> {
             let who = horizon_client::mobs::Who::Mob(self.mobs[i].id);
             let ctx = self.who_context(Some(who), None);
             self.post_game_event("minecraft:entity_interact", [at.x, at.y, at.z], ctx);
-            return (self.hurt_and_break(stack, 16), CLICK);
+            return Success(self.hurt_and_break(stack, 16));
         }
-        (Some(stack), FAIL)
+        Pass(stack)
     }
-    /// `SulfurCubeBlockDispenseItemBehavior.dispenseBlock`: the first sulfur
+    /// `EquipSulfurCubeDispenseBehavior.execute`: the first sulfur
     /// cube in the block that `equipItem`s the stack swallows one.
     fn sulfur_cube_swallow(&mut self, target: Pos, stack: &ItemStack) -> bool {
         let cubes: Vec<usize> = self
@@ -2736,54 +2598,75 @@ impl Game<'_> {
         }
         false
     }
-    fn dispense_honeycomb(
+    /// `TransformBlockDispenseBehavior.execute`: hit the near face with the
+    /// method's transformer. Neither the player's hand nor their stats change.
+    fn dispense_transform(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+        id: &str,
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
-        let state = self.block_at(target);
-        // HoneycombItem.getWaxed, as the player's honeycomb waxes.
-        let Some(waxed) = self.honeycomb_waxed(state) else {
-            // The chain's next behaviour is drop_item.
-            return Ok((self.default_execute(pos, facing, stack), CLICK));
+        let edge = Self::dispense_position(pos, facing, 0.500_009_999_999_747_4, [0.; 3]);
+        let hit = super::Hit {
+            pos: [target.0, target.1, target.2],
+            face: step(facing.opposite()),
+            point: [edge.x, edge.y, edge.z],
+            inside: false,
         };
-        self.level_set([target.0, target.1, target.2], waxed)?;
-        self.post_block_game_event(
-            "minecraft:block_change",
-            [target.0, target.1, target.2],
-            None,
-            Some(waxed),
-        );
-        self.level_events
-            .push(horizon_world::level::LevelEvent::LevelEvent {
-                id: 3003,
-                pos: Self::pos_of(target),
-                data: 0,
-                source: None,
-            });
-        self.process_level_events()?;
-        self.audio.play(
-            "minecraft:item.honeycomb.wax_on",
-            Some(Self::center(target)),
-            1.0,
-            1.0,
-        );
-        Ok((shrink(stack), CLICK))
+        let mapped = (id == "minecraft:honeycomb")
+            .then(|| self.res.behaviours().mapped_waxed(self.block_at(target)))
+            .flatten();
+        let transform = if let Some(waxed) = mapped {
+            (
+                waxed,
+                "minecraft:item.honeycomb.wax_on".into(),
+                None,
+                1,
+                "wax_on".into(),
+                String::new(),
+                "from_middle".into(),
+                true,
+                false,
+            )
+        } else {
+            let mut random = self.world.random.clone();
+            let transform = self.block_transform_in(
+                &stack,
+                &hit,
+                super::TransformContext {
+                    world: &self.world,
+                    player: None,
+                    hand: mod_api::Hand::Main,
+                    blocking: false,
+                    simulated: false,
+                },
+                Some((id, &mut random)),
+            );
+            self.world.random = random;
+            let Some(transform) = transform else {
+                return Ok(Pass(stack));
+            };
+            transform
+        };
+        Ok(Success(
+            self.apply_block_transform(&stack, &hit, transform, true)?,
+        ))
     }
+
+    /// `ConvertToMudDispenseBehavior.execute`.
     fn dispense_potion(
         &mut self,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
-    ) -> Result<Dispensed> {
+    ) -> Result<DispenseResult> {
         let target = offset(pos, facing);
         let water = stack.potion() == Some("minecraft:water");
         let name = self.dispenser_block_name(target);
         if !water || !self.in_block_tag("minecraft:convertible_to_mud", &name) {
-            // The chain's next behaviour is drop_item.
-            return Ok((self.default_execute(pos, facing, stack), CLICK));
+            return Ok(Pass(stack));
         }
         // The server picks the splash positions with the level random.
         for _ in 0..5 {
@@ -2807,9 +2690,8 @@ impl Game<'_> {
             self.level_set([target.0, target.1, target.2], mud)?;
         }
         let bottle = ItemStack::new("minecraft:glass_bottle", 1);
-        Ok((
+        Ok(Success(
             self.consume_with_remainder(pos, facing, stack, bottle),
-            CLICK,
         ))
     }
 }

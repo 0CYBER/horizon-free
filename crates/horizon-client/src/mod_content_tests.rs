@@ -1544,7 +1544,9 @@ fn block_items_patch_their_template_item() {
         r#"{"states": [{"item": "minecraft:iron_block"}]}"#,
     )
     .unwrap();
+    // As with TNT, the item and its dispense behavior share a name in different registries.
     let items = r##"{"minecraft:iron_block": {"minecraft:max_stack_size": 64,
+        "minecraft:dispense_behavior": "minecraft:iron_block",
         "minecraft:item_name": {"translate": "block.minecraft.iron_block"}},
         "minecraft:netherite_block": {"minecraft:damage_resistant": {"types": "#minecraft:is_fire"}}}"##;
     let block = |dir: &str, components: &str| {
@@ -1574,6 +1576,7 @@ fn block_items_patch_their_template_item() {
     assert_eq!(
         doc["ruby:ruby_block"],
         serde_json::json!({"minecraft:max_stack_size": 16,
+            "minecraft:dispense_behavior": "minecraft:iron_block",
             "minecraft:item_name": {"translate": "block.ruby.ruby_block"},
             "minecraft:damage_resistant": {"types": "#minecraft:is_fire"}})
     );

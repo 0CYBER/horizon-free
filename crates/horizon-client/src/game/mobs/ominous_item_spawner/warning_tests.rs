@@ -261,3 +261,39 @@ fn residency_command_positions_and_client_spawner_clock() {
         assert_eq!(game.ominous_spawners[0].tick_count, 1);
     });
 }
+
+/// `OminousItemSpawner.spawnProjectile` selects the first shooting method,
+/// independent of its place in the dispenser's chain and its position settings.
+#[test]
+#[ignore = "daily"]
+fn a_spawner_fires_down_with_the_first_projectile_method() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let (tag, _) = horizon_core::nbt::parse_snbt(r#"{
+            Pos:[2d,80d,3d],spawn_item_after_ticks:1L,
+            item:{id:"minecraft:snowball",count:1,components:{"minecraft:dispense_behavior":[
+                {type:"minecraft:drop_item"},
+                {type:"minecraft:shoot_projectile",offset:[1d,2d,3d],scale:5d,power:2f,uncertainty:0f,
+                 sound:{sound:{sound_id:"minecraft:block.note_block.bell",range:64f},volume:0.5f,pitch:1.25f}},
+                {type:"minecraft:shoot_projectile",offset:[0d,0d,0d],scale:1d,power:3f,uncertainty:0f}
+            ]}}
+        }"#).unwrap();
+        game.audio.capture = Some(Vec::new());
+        game.load_ominous_item_spawner(tag);
+        game.tick_ominous_item_spawners();
+        let shot = &game.creatures.projectiles[0];
+        assert_eq!(shot.position, Vec3::new(2.0, 80.0, 3.0));
+        assert_eq!(shot.velocity, Vec3::new(0.0, -2.0, 0.0));
+        let sound = game
+            .audio
+            .capture
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|sound| sound.event == "minecraft:block.note_block.bell")
+            .unwrap();
+        assert_eq!(sound.source, horizon_client::sound_engine::NEUTRAL);
+        assert_eq!(sound.position, [2.0, 80.0, 3.0]);
+        assert_eq!((sound.volume, sound.pitch), (0.5, 1.25));
+        assert_eq!(sound.fixed_range, Some(64.0));
+    });
+}

@@ -24,6 +24,7 @@ type Trace = Arc<Mutex<Vec<String>>>;
 struct Rules {
     slots: Option<usize>,
     accept: Option<&'static str>,
+    meal_left: Option<u32>,
     notify: bool,
     release_first: bool,
     nontransactional: bool,
@@ -293,6 +294,19 @@ impl BlockPart for CommitMover {
 
 #[mod_api::__subscriptions]
 impl Hooks for Probe {
+    fn bonemeal(&self, _: HostSide, event: &mut BonemealEvent<'_>) -> Flow {
+        let Some(count) = self.rules.lock().unwrap().meal_left else {
+            return Flow::Continue;
+        };
+        if count == 0 {
+            *event.stack = None;
+        } else {
+            event.stack.as_mut().unwrap().set_count(count).unwrap();
+        }
+        event.successful = false;
+        Flow::Cancel
+    }
+
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         for block in [
             "minecraft:barrel",
@@ -675,6 +689,64 @@ fn full_storage_and_fully_stacked_hopper_are_the_only_capacity_shortcuts() {
             game.tick_hopper(HOPPER);
             assert_eq!(trace(&probe), ["face:Up"]);
             assert_eq!(game.hopper_cooldown(HOPPER), 0);
+        },
+    );
+}
+
+/// The growth hook edits the offered stack, then declines the action.
+fn dispense_meal(game: &mut Game<'_>, methods: &str) -> Option<u32> {
+    place(game, HOPPER, "minecraft:dispenser");
+    let state = game.world.block(8, 64, 8);
+    let down = game.with_props(state, &[("facing", "down")]).unwrap();
+    game.world.set(8, 64, 8, down).unwrap();
+    let mut meal = ItemStack::new("minecraft:bone_meal", 5);
+    meal.data_mut().set_other(
+        "minecraft:dispense_behavior",
+        Some(horizon_core::nbt::parse_snbt(methods).unwrap().0),
+    );
+    let mut slots = vec![None; 9];
+    slots[0] = Some(meal);
+    hopper(game, slots);
+    game.dispense_from(BlockPos::new(8, 64, 8), down).unwrap();
+    game.world.block_entities.get(&HOPPER).unwrap().slots()[0]
+        .as_ref()
+        .map(|s| s.count)
+}
+
+#[test]
+#[ignore = "daily"]
+fn dispenser_does_not_drop_an_empty_hook_remainder() {
+    fixture(
+        "game::machines::native_items::storage_attempt_tests::dispenser_does_not_drop_an_empty_hook_remainder",
+        |game, _, probe| {
+            place(game, BELOW, "minecraft:stone");
+            probe.rules.lock().unwrap().meal_left = Some(0);
+            for methods in [
+                r#"[{type:"minecraft:grow_plant"},{type:"minecraft:drop_item"}]"#,
+                r#"[{type:"minecraft:grow_plant"}]"#,
+            ] {
+                assert_eq!(dispense_meal(game, methods), None);
+                assert!(game.dropped.is_empty());
+            }
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn dispenser_reserves_the_remainder_of_a_growth_hook() {
+    fixture(
+        "game::machines::native_items::storage_attempt_tests::dispenser_reserves_the_remainder_of_a_growth_hook",
+        |game, _, probe| {
+            probe.rules.lock().unwrap().meal_left = Some(4);
+            for (accept, left, stored) in [(true, 3, 1), (false, 4, 0)] {
+                storage(game, BELOW, vec![None; 2]);
+                probe.rules.lock().unwrap().accept = accept.then_some("minecraft:bone_meal");
+                let methods = r#"[{type:"minecraft:grow_plant"},{type:"minecraft:insert_into_container"},{type:"minecraft:drop_item"}]"#;
+                assert_eq!(dispense_meal(game, methods), Some(left));
+                assert_eq!(count(game, BELOW, 0), stored);
+                assert!(game.dropped.is_empty());
+            }
         },
     );
 }

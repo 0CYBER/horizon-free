@@ -630,6 +630,7 @@ fn validate_pack_entry(dir: &str, value: &mut Value) -> Result<(), String> {
         "instrument" => validate_instrument(value),
         "banner_pattern" => validate_banner_pattern(value),
         "block_transformer" => crate::block_transform::validate(value),
+        "dispense_behavior" => crate::dispense_behavior::decode(value).map(|_| ()),
         "decorated_pot_pattern" => value["asset_id"]
             .as_str()
             .and_then(horizon_client_core::identifier::parse_identifier)
@@ -2817,6 +2818,35 @@ mod tests {
             json_to_nbt(&json(480.0)).get("attributes")
         );
         assert_eq!(sent.get("min_y"), Some(&Tag::Int(-64)));
+    }
+
+    #[test]
+    fn an_empty_dispense_override_is_sent_even_to_clients_with_the_core_pack() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("registries.json"), "{}").unwrap();
+        std::fs::write(root.path().join("items.json"), "{}").unwrap();
+        let dir = root.path().join("data/minecraft/dispense_behavior");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dropper.json"), r#"[{"type":"drop_item"}]"#).unwrap();
+        let files = [(
+            "dispense_behavior/minecraft:dropper".to_owned(),
+            vec![b"[]".to_vec()],
+        )];
+        let sync = SyncData::load(
+            root.path(),
+            &PackOverlay::new(&files),
+            &horizon_world::item_defaults::read(root.path()).unwrap(),
+            &crate::crafting::ResolvedSources::default(),
+        )
+        .unwrap();
+        let packet = sync
+            .registry_packets(true, &LevelShapes::VANILLA)
+            .into_iter()
+            .find(|p| p.registry == "minecraft:dispense_behavior")
+            .unwrap();
+        assert_eq!(packet.entries.len(), 1);
+        assert_eq!(packet.entries[0].id, "minecraft:dropper");
+        assert_eq!(packet.entries[0].data, Some(Tag::List(Vec::new())));
     }
 
     #[test]

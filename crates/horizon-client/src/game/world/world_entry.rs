@@ -3,6 +3,7 @@
 use super::*;
 use horizon_assets::resource_source::ResourceSource;
 use horizon_client::block_transform::Transformers;
+use horizon_client::dispense_behavior::{self, Behaviors};
 use horizon_client::lan::data::world::{Definitions, Refused};
 use horizon_client::mobs::{sulfur_cube, trial_spawner};
 
@@ -17,6 +18,7 @@ pub(super) struct BoundWorld {
     pub(super) markers: HashMap<String, HashMap<String, chat::TimeMarker>>,
     pub(super) tests: test_instances::Tests,
     transformers: Transformers,
+    pub(super) dispense_behaviors: Behaviors,
     environments: HashMap<String, BoundType>,
     /// The levels whose stem writes its dimension type out. Such a type has no id of its own and
     /// goes by its level's, which can also be a registered type's (`minecraft:overworld`).
@@ -28,6 +30,7 @@ pub(super) struct BoundWorld {
 type BoundDefinitions = (
     test_instances::Tests,
     Transformers,
+    Behaviors,
     trial_spawner::Configs,
     sulfur_cube::Archetypes,
 );
@@ -154,12 +157,13 @@ impl Game<'_> {
             files.entries("block_transformer"),
             files.entries("worldgen/block_state_provider"),
         )?;
+        let dispense_behaviors = dispense_behavior::bind(files, items, &transformers)?;
         let spawners = trial_spawner::Configs::bind(files)?;
         let sulfur =
             sulfur_cube::Archetypes::bind(files, items, &self.res.motion().attributes, &|name| {
                 horizon_client::mobs::NamedDamage::registered(damage, name)
             })?;
-        Ok((tests, transformers, spawners, sulfur))
+        Ok((tests, transformers, dispense_behaviors, spawners, sulfur))
     }
 
     /// `content` holds the content mods' files: one that is refused is left out and logged.
@@ -172,7 +176,7 @@ impl Game<'_> {
         damage: &horizon_world::damage_source::Catalog,
     ) -> Result<BoundWorld> {
         let mut files = Definitions::load_for_world(root, overlay, content)?;
-        let (tests, transformers, spawners, sulfur) = loop {
+        let (tests, transformers, dispense_behaviors, spawners, sulfur) = loop {
             match self.bind_definitions(&files, items, damage) {
                 Ok(bound) => break bound,
                 Err(refused) if files.leave_out(&refused, root, overlay, content) => {}
@@ -249,6 +253,7 @@ impl Game<'_> {
             files,
             tests,
             transformers,
+            dispense_behaviors,
             environments,
             inline_environments,
             spawners,

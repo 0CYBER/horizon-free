@@ -150,6 +150,7 @@ fn a_second_guests_fill_does_not_steal_the_first_guests_from_the_capture() {
         .unwrap()
         .push(horizon_client::audio::CapturedSound {
             event: "minecraft:item.bucket.fill_powder_snow".into(),
+            fixed_range: None,
             position: first_fill_at,
             volume: 1.0,
             pitch: 1.0,

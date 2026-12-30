@@ -2460,7 +2460,18 @@ impl<'a> Plan<'a> {
                 continue;
             };
             let mut v = v.clone();
+            // A template and its dispense behavior may share an id (e.g. TNT).
+            // The holder names a separate registry, so renaming the item must leave it alone.
+            let behavior = v.get("minecraft:dispense_behavior").cloned();
             v.rename(&i.rename, false);
+            if let Some(mut behavior) = behavior {
+                // A mod's ordinary BlockItem does not inherit the special placement
+                // of a shulker box. An explicit component patch below still wins.
+                if matches!(&behavior, J::Str(id) if id == "minecraft:shulker_box") {
+                    behavior = J::Str("minecraft:default".into());
+                }
+                v.set("minecraft:dispense_behavior", behavior);
+            }
             // A generated `BlockItem` points at its own mod block in `block-behaviours.json`,
             // even when its template shares an item whose `fields.block` named another block.
             if !components

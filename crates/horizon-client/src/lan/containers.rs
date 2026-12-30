@@ -32,9 +32,11 @@ pub fn captured_sound_packet(
     sound_id: Option<i32>,
     seed: i64,
 ) -> (C, f64) {
+    // A pack can define a fixed range even for a registered location.
+    // Sending the registry id would discard that override.
     let holder = match sound_id {
-        Some(id) => (id, None),
-        None => (-1, Some((sound.event.clone(), None))),
+        Some(id) if sound.fixed_range.is_none() => (id, None),
+        _ => (-1, Some((sound.event.clone(), sound.fixed_range))),
     };
     let packet = match sound.entity {
         Some(id) => C::SoundEntity(play::SoundEntity {
@@ -61,11 +63,12 @@ pub fn captured_sound_packet(
 
 pub(super) fn captured_sound_range(sound: &crate::audio::CapturedSound) -> f64 {
     // SoundEvent.getRange multiplies as floats before the broadcast widens it.
-    f64::from(if sound.volume > 1.0 {
+    let variable = if sound.volume > 1.0 {
         16.0 * sound.volume
     } else {
         16.0
-    })
+    };
+    f64::from(sound.fixed_range.unwrap_or(variable))
 }
 
 /// A container click read from the world and not yet run (`Hub::prepare_click`).

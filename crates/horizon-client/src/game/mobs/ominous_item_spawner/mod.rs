@@ -32,6 +32,7 @@ pub(super) struct OminousItemSpawner {
     pub(super) position: [f64; 3],
     pub(super) spawn_item_after: i64,
     tick_count: i64,
+    random: horizon_core::random::EntityRandom,
     /// Its UUID, and the compound it was loaded from (fields Horizon doesn't
     /// model survive a save).
     pub(super) uuid: [i32; 4],
@@ -41,27 +42,27 @@ pub(super) struct OminousItemSpawner {
 horizon_client::impl_joined!(OminousItemSpawner);
 horizon_mod_runtime::impl_attachment_lifetime!(OminousItemSpawner);
 
-/// `ProjectileItem.DispenseConfig` of the items fired down: power,
-/// uncertainty and `overrideDispenseEvent`; None for items that just fall.
-fn projectile(item: &str) -> Option<(f32, f32, Option<i32>)> {
-    Some(match item {
-        "minecraft:fire_charge" => (1.0, 6.666_666_5, Some(1018)),
-        "minecraft:wind_charge" => (1.0, 6.666_666_5, Some(1051)),
-        "minecraft:firework_rocket" => (0.5, 1.0, Some(1004)),
-        "minecraft:experience_bottle"
-        | "minecraft:splash_potion"
-        | "minecraft:lingering_potion" => (1.375, 3.0, None),
-        "minecraft:arrow"
-        | "minecraft:spectral_arrow"
-        | "minecraft:tipped_arrow"
-        | "minecraft:snowball"
-        | "minecraft:ice_ball"
-        | "minecraft:egg"
-        | "minecraft:blue_egg"
-        | "minecraft:brown_egg"
-        | "minecraft:trident" => (1.1, 6.0, None),
-        _ => return None,
-    })
+/// Items implementing `ProjectileItem`, including the trident whose default
+/// dispense behavior is a drop.
+pub(super) fn projectile(item: &str) -> bool {
+    matches!(
+        item,
+        "minecraft:fire_charge"
+            | "minecraft:wind_charge"
+            | "minecraft:firework_rocket"
+            | "minecraft:experience_bottle"
+            | "minecraft:splash_potion"
+            | "minecraft:lingering_potion"
+            | "minecraft:arrow"
+            | "minecraft:spectral_arrow"
+            | "minecraft:tipped_arrow"
+            | "minecraft:snowball"
+            | "minecraft:ice_ball"
+            | "minecraft:egg"
+            | "minecraft:blue_egg"
+            | "minecraft:brown_egg"
+            | "minecraft:trident"
+    )
 }
 
 fn block(p: [f64; 3]) -> [i32; 3] {
@@ -78,6 +79,7 @@ impl Game<'_> {
         delay: i32,
     ) {
         self.next_entity += 1;
+        let (random, uuid) = horizon_client::mobs::living_random();
         self.ominous_spawners.push(OminousItemSpawner {
             attachment_lifetime: Default::default(),
             join: Default::default(),
@@ -86,7 +88,8 @@ impl Game<'_> {
             position,
             spawn_item_after: i64::from(delay),
             tick_count: 0,
-            uuid: horizon_client::save::insecure_uuid(&mut horizon_client::random_source::entity()),
+            random,
+            uuid,
             raw: None,
         });
     }
@@ -110,7 +113,8 @@ impl Game<'_> {
         self.next_entity += 1;
         let id = self.next_entity;
         // Its constructor draws a UUID even when the saved one replaces it.
-        let saved = super::persist::with_constructor_uuid(horizon_client::entity_nbt::uuid(&tag));
+        let (random, made_uuid) = horizon_client::mobs::living_random();
+        let saved = Some(horizon_client::entity_nbt::uuid(&tag).unwrap_or(made_uuid));
         // Its saved UUID and the attachments saved under it (#7398).
         if let Some(state) = transferred {
             self.adopt_transferred_entity_state(id, state);
@@ -136,6 +140,7 @@ impl Game<'_> {
             position: [at.x, at.y, at.z],
             spawn_item_after,
             tick_count: 0,
+            random,
             uuid,
             raw: Some(Box::new(tag)),
         });
@@ -195,6 +200,10 @@ impl Game<'_> {
             position,
             spawn_item_after: 0,
             tick_count: 0,
+            random: horizon_client::mobs::entity_random(
+                id,
+                Vec3::new(position[0], position[1], position[2]),
+            ),
             uuid: [0; 4],
             raw: None,
         });
@@ -212,31 +221,42 @@ impl Game<'_> {
     }
     /// `spawnItem`: a projectile shot down, or an item entity; level event
     /// 3021 and the entity_place game event.
-    fn spawn_ominous_item(&mut self, s: &OminousItemSpawner) {
+    fn spawn_ominous_item(&mut self, s: &mut OminousItemSpawner) {
         // An empty item spawns nothing, and no event marks it.
         if &*s.item.item == "minecraft:air" {
             return;
         }
         let at = block(s.position);
         let p = s.position;
-        match projectile(&s.item.item) {
-            Some((power, uncertainty, event)) => {
-                if let Some(event) = event {
-                    self.level_event_at(event, at, 0);
-                }
-                let from = Vec3::new(p[0], p[1], p[2]);
-                let down = [0.0, -1.0, 0.0];
-                // `spawnProjectile` then `setOwner(this)`.
-                if &*s.item.item == "minecraft:trident" {
-                    let owner = Some(s.uuid);
-                    self.shoot_trident_item(from, down, &s.item, power, uncertainty, owner);
-                } else {
-                    self.shoot_projectile_item(from, down, &s.item, power, uncertainty);
-                }
+        if projectile(&s.item.item) {
+            // `OminousItemSpawner.spawnProjectile` takes the first shooting method,
+            // even after a drop. Its position and downward direction are fixed.
+            let methods = self.stack_dispense_behaviors(&s.item);
+            let shot = methods.iter().find_map(|method| match method {
+                horizon_client::dispense_behavior::Behavior::ShootProjectile(shot) => Some(shot),
+                _ => None,
+            });
+            if let Some(sound) = shot.and_then(|config| config.sound.as_ref()) {
+                self.audio.play_on_with_range(
+                    horizon_client::sound_engine::NEUTRAL,
+                    &sound.id,
+                    Some(p),
+                    sound.volume.sample(&mut s.random),
+                    sound.pitch.sample(&mut s.random),
+                    sound.fixed_range,
+                );
             }
-            None => {
-                self.spawn_item_own(s.item.clone(), p, 0);
+            let (power, uncertainty) =
+                shot.map_or((1.1, 6.0), |shot| (shot.power, shot.uncertainty));
+            let from = Vec3::new(p[0], p[1], p[2]);
+            let down = [0.0, -1.0, 0.0];
+            if &*s.item.item == "minecraft:trident" {
+                self.shoot_trident_item(from, down, &s.item, power, uncertainty, Some(s.uuid));
+            } else {
+                self.shoot_projectile_item(from, down, &s.item, power, uncertainty);
             }
+        } else {
+            self.spawn_item_own(s.item.clone(), p, 0);
         }
         self.level_event_at(3021, at, 1);
         self.post_block_game_event("minecraft:entity_place", at, None, None);

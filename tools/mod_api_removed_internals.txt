@@ -512,6 +512,12 @@ horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
 horizon_client::game::dispenser::LAUNCH  #22313
 horizon_client::game::dispenser::optional_event  #22313
 horizon_client::game::dispenser::set_success  #22313
+# Dispense lists own fallbacks, placement and transformation. Sound sampling uses FloatProvider.
+horizon_client::game::dispenser::Game<'_>::dispense_default_in_level  kind=method  #27679
+horizon_client::game::dispenser::Game<'_>::dispense_default_method  kind=method  #27679
+horizon_client::game::dispenser::Game<'_>::dispense_honeycomb  kind=method  #27679
+horizon_client::game::dispenser::Game<'_>::dispense_shulker_box  kind=method  #27679
+horizon_client::game::dispenser::trapezoid_float  kind=fn  #27679
 horizon_client::game::perspective::Game<'_>::snap_player_model_pitch  kind=method  #23289
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371
 horizon_client_render::audio::Muffle  #21122

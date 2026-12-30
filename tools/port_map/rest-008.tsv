@@ -123,21 +123,21 @@ JukeboxPlayablePredicate.matches	port	crates/horizon-client/src/advancements.rs:
 PotionsPredicate.matches	port	crates/horizon-client/src/advancements.rs::potions
 WritableBookPredicate.matches	port	crates/horizon-world/src/item_predicate.rs::eval_sub_predicate	the commands, loot filters and `advancements.rs::item` test it
 WrittenBookPredicate.matches	port	crates/horizon-world/src/item_predicate.rs::eval_sub_predicate	the commands, loot filters and `advancements.rs::item` test it
-BoatDispenseItemBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_boat
-DefaultDispenseItemBehavior.dispense	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_default	the click and dispense events of dispense_default
-DefaultDispenseItemBehavior.addToInventoryOrDispense	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::consume_with_remainder
-EquipmentDispenseItemBehavior.execute	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_default_method	the equippable branch of dispense_default_method
-FlintAndSteelDispenseItemBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_flint_and_steel
-FlintAndSteelDispenseItemBehavior.tryIgniteExplosiveEntities	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_flint_and_steel	the sulfur cube priming branch
-MinecartDispenseItemBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_minecart
-MinecartDispenseItemBehavior.getRailShape	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_minecart	the slope test on the rail
-ProjectileDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile
-ProjectileDispenseBehavior.playSound	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	returns the level event that dispense_item posts
-ShearsDispenseItemBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_shears
-ShearsDispenseItemBehavior.tryShearBeehive	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shear_beehive
-ShulkerBoxDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_shulker_box
-SpawnEggItemBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_spawn_egg
-SulfurCubeBlockDispenseItemBehavior.execute	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_default_method	the swallow branch of dispense_default_method
+PlaceBoatDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_boat
+DispenseBehavior.dispense	port	crates/horizon-client/src/game/blocks/dispenser/behavior.rs::Game::run_dispense_methods
+DispenseBehavior.addToInventoryOrDispense	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::consume_with_remainder	Try to insert the remainder before ejecting it.
+EquipDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_equipment
+IgniteDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_flint_and_steel
+IgniteDispenseBehavior.tryIgniteExplosiveEntities	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_flint_and_steel	the sulfur cube priming branch
+PlaceMinecartDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_minecart
+PlaceMinecartDispenseBehavior.getRailShape	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_minecart	the slope test on the rail
+ShootProjectileDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile
+ShootProjectileDispenseBehavior.playSuccessSound	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::projectile_sound
+ShearDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_shears
+ShearDispenseBehavior.tryShearBeehive	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shear_beehive
+PlaceBlockDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_place_block
+SpawnMobDispenseBehavior.execute	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_spawn_egg
+EquipSulfurCubeDispenseBehavior.execute	inline	crates/horizon-client/src/game/blocks/dispenser/behavior.rs::Game::run_dispense_methods	check the tag, then try sulfur_cube_swallow
 BlockParticleOption.codec	skip:java		codec; the field check is horizon-command args.rs::particle_options
 BlockParticleOption.streamCodec	port	crates/horizon-protocol/src/entity_data.rs::Particle::read	read side of the stream codec
 ColorParticleOption.codec	skip:java		codec; the field check is horizon-command args.rs::particle_options

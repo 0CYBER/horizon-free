@@ -1375,6 +1375,14 @@ impl Game<'_> {
             .map(horizon_client::item_data::command_components)
         {
             Some(Ok(mut tag)) => {
+                if let Some(value) = tag.get("minecraft:dispense_behavior")
+                    && let Err(why) = self.decode_dispense_behavior(value)
+                {
+                    return Err(err(
+                        "arguments.item.component.malformed",
+                        &[&"minecraft:dispense_behavior", &why],
+                    ));
+                }
                 // PatchedDataComponentMap.applyPatch drops values equal to the
                 // prototype. In vanilla, common item components include empty
                 // enchantments; a native mod can change or remove that default.

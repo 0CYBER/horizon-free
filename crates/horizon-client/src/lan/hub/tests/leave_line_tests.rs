@@ -67,6 +67,7 @@ fn a_vanished_players_horn_is_not_heard() {
     hub.guests.update(0, |g| g.position = [0.0; 3]);
     let sound = crate::audio::CapturedSound {
         event: "fixture:horn".into(),
+        fixed_range: None,
         position: [0.0; 3],
         volume: 1.0,
         pitch: 1.0,

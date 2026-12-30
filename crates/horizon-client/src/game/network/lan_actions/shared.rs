@@ -570,6 +570,7 @@ mod tests {
     fn a_block_break_suppresses_its_positional_duplicate_but_not_an_entity_sound() {
         let mut sound = horizon_client::audio::CapturedSound {
             event: "minecraft:block.stone.break".into(),
+            fixed_range: None,
             position: [1.5, 64.5, -2.5],
             volume: 1.0,
             pitch: 1.0,

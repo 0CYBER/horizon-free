@@ -1150,6 +1150,7 @@ impl Game<'_> {
                     blocking,
                     simulated: true,
                 },
+                None,
             )?;
         // Execution adjusts the new state to its neighbours when the
         // transform asks (`Block.updateFromNeighbourShapes` in

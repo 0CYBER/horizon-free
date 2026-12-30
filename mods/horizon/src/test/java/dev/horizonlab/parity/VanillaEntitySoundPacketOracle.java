@@ -132,10 +132,15 @@ public final class VanillaEntitySoundPacketOracle {
                 double x = d(a.get(0).getAsString()), y = d(a.get(1).getAsString()), z = d(a.get(2).getAsString());
                 set(emitter, Entity.class, "position", new Vec3(x, y, z));
                 Holder<SoundEvent> event;
-                if (c.get("sound_id").isJsonNull()) {
+                if (c.has("fixed_range")) {
+                    event = Holder.direct(SoundEvent.createFixedRangeEvent(Identifier.parse("fixture:bound"),
+                            f(c.get("fixed_range").getAsString())));
+                } else if (c.get("sound_id").isJsonNull()) {
                     event = Holder.direct(SoundEvent.createVariableRangeEvent(Identifier.parse("fixture:bound")));
                 } else { event = BuiltInRegistries.SOUND_EVENT.get(c.get("sound_id").getAsInt()).orElseThrow(); }
-                if (event.value().fixedRange().isPresent()) { throw new AssertionError("fixture requires a variable-range event"); }
+                if (event.value().fixedRange().isPresent() != c.has("fixed_range")) {
+                    throw new AssertionError("unexpected range type");
+                }
                 var source = SoundSource.values()[c.get("source").getAsInt()];
                 float volume = f(c.get("volume").getAsString()), pitch = f(c.get("pitch").getAsString());
                 long seed = c.get("seed").getAsLong();

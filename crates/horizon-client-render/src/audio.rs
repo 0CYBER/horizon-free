@@ -580,6 +580,8 @@ type Stream = std::convert::Infallible;
 #[derive(Clone, Debug)]
 pub struct CapturedSound {
     pub event: String,
+    /// A direct SoundEvent's fixed broadcast radius, independent of volume.
+    pub fixed_range: Option<f32>,
     pub position: [f64; 3],
     pub volume: f32,
     pub pitch: f32,
@@ -3527,6 +3529,7 @@ impl Audio {
         if let Some(capture) = self.capture.as_mut() {
             capture.push(CapturedSound {
                 event: event.to_owned(),
+                fixed_range: None,
                 position: at,
                 volume,
                 pitch,
@@ -3555,6 +3558,7 @@ impl Audio {
         if let Some(capture) = self.capture.as_mut().filter(|_| !sound.relative) {
             capture.push(CapturedSound {
                 event: sound.identifier.clone(),
+                fixed_range: None,
                 position: sound.position,
                 volume: sound.volume,
                 pitch: sound.pitch,
@@ -3771,6 +3775,7 @@ impl Audio {
         if let Some(capture) = self.capture.as_mut() {
             capture.push(CapturedSound {
                 event: event.to_owned(),
+                fixed_range: None,
                 position: entity.state().position,
                 volume,
                 pitch,
@@ -3800,11 +3805,23 @@ impl Audio {
         seed: i64,
         source: Option<usize>,
     ) {
+        self.play_seeded_event((event, None), at, volume, pitch, seed, source);
+    }
+    fn play_seeded_event(
+        &mut self,
+        (event, fixed_range): (&str, Option<f32>),
+        at: Option<[f64; 3]>,
+        volume: f32,
+        pitch: f32,
+        seed: i64,
+        source: Option<usize>,
+    ) {
         let normalized = crate::sound_events::normalize_cow(event);
         let source = source.unwrap_or_else(|| crate::settings::sound_source(&normalized));
         if let (Some(capture), Some(at)) = (self.capture.as_mut(), at) {
             capture.push(CapturedSound {
                 event: event.to_owned(),
+                fixed_range,
                 position: at,
                 volume,
                 pitch,
@@ -3845,6 +3862,23 @@ impl Audio {
     ) {
         let seed = self.random.next_long();
         self.play_on_seeded(source, event, at, volume, pitch, seed);
+    }
+    /// `SoundEvent.getRange` controls server delivery. The sound asset still
+    /// determines the attenuation of local playback.
+    pub fn play_on_with_range(
+        &mut self,
+        source: usize,
+        event: &str,
+        at: Option<[f64; 3]>,
+        volume: f32,
+        pitch: f32,
+        fixed_range: Option<f32>,
+    ) {
+        if fixed_range.is_none() {
+            return self.play_on(source, event, at, volume, pitch);
+        }
+        let seed = self.random.next_long();
+        self.play_seeded_event((event, fixed_range), at, volume, pitch, seed, Some(source));
     }
     /// A level sound with an explicit category and seed, as received from the server.
     pub fn play_on_seeded(

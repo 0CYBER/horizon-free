@@ -493,7 +493,7 @@ pub fn mod_namespaces<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<Strin
 /// (`DIMENSION_REGISTRIES`) is not here: `onCreate` replaces it with the baked dimensions,
 /// judged by `checkStability`. The entries of these registries are saved by id (mob variants,
 /// biomes, trims, ...), so a content mod supplying any of them can lose saved content.
-pub const WORLD_REGISTRY_DIRS: [&str; 51] = [
+pub const WORLD_REGISTRY_DIRS: [&str; 52] = [
     "banner_pattern",
     "block_transformer",
     "cat_sound_variant",
@@ -507,6 +507,7 @@ pub const WORLD_REGISTRY_DIRS: [&str; 51] = [
     "decorated_pot_pattern",
     "dialog",
     "dimension_type",
+    "dispense_behavior",
     "enchantment",
     "enchantment_provider",
     "frog_variant",

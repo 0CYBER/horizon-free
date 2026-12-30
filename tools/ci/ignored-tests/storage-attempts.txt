@@ -1,8 +1,10 @@
-# Transactional storage attempts (hoppers, droppers, bookshelves): 18 resource-backed daily tests and 1 compiled wasm fixture daily test. Rows sorted LC_ALL=C.
+# Transactional storage attempts (hoppers, droppers, bookshelves): 20 resource-backed daily tests and 1 compiled wasm fixture daily test. Rows sorted LC_ALL=C.
 horizon-client game::machines::contents_changed_tests::bookshelf_abort_restores_items_flags_and_last_slot_but_keeps_issued_effects lib daily resources
 horizon-client game::machines::native_items::storage_attempt_tests::a_blocked_pull_slot_aborts_before_the_next_slot_commits lib daily resources
 horizon-client game::machines::native_items::storage_attempt_tests::blocked_pull_ticks_extract_abort_restore_without_hopper_mark_or_cooldown lib daily resources
 horizon-client game::machines::native_items::storage_attempt_tests::blocked_push_ticks_share_one_abort_and_restore_refused_source_slots lib daily resources
+horizon-client game::machines::native_items::storage_attempt_tests::dispenser_does_not_drop_an_empty_hook_remainder lib daily resources
+horizon-client game::machines::native_items::storage_attempt_tests::dispenser_reserves_the_remainder_of_a_growth_hook lib daily resources
 horizon-client game::machines::native_items::storage_attempt_tests::dropper_commits_refused_insertion_and_its_storage_notifications lib daily resources
 horizon-client game::machines::native_items::storage_attempt_tests::dropper_removes_accepted_source_before_a_real_root_commit_callback lib daily resources
 horizon-client game::machines::native_items::storage_attempt_tests::dropper_reserves_source_across_writable_insertion_notices lib daily resources
