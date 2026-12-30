@@ -199,6 +199,7 @@ impl Game<'_> {
         // entity/player tick hooks (`Entity.commonTick`). When the level is frozen
         // (`!running`), only players and entities carrying a player advance
         // (`TickRateManager.isEntityFrozen`).
+        let mut laps = horizon_client::spans::laps();
         let frozen_unfrozen: std::collections::HashSet<i32> = if running {
             Default::default()
         } else {
@@ -237,6 +238,7 @@ impl Game<'_> {
             self.tick_text_displays();
             self.tick_remote_ominous_item_spawners();
         }
+        laps.lap("ct_displays");
         // EntityFluidInteraction.update for the entities this window only displays: the
         // server never sends the fluid contact, and the renderers read it (cod, salmon and
         // tropical fish lie on their side without `in_water`, arismoko/horizon#1591).
@@ -283,6 +285,7 @@ impl Game<'_> {
             }));
             w.thundering
         };
+        laps.lap("ct_mob_blocks");
         // The window's own player already splashes from its motion tick.
         let own = self.remote.as_ref().map(|r| r.entity_id);
         for i in 0..self.mobs.len() {
@@ -784,6 +787,7 @@ impl Game<'_> {
         if running {
             self.native_client_armor_stand_sizes();
         }
+        laps.lap("ct_mobs");
         // ExperienceOrb.tick runs on a client too (all but the merges and the
         // push out of a block, which are the server's): gravity, buoyancy,
         // collisions and the pull of the nearest player between the server's
@@ -849,6 +853,7 @@ impl Game<'_> {
                 kept
             });
         }
+        laps.lap("ct_orbs");
         // ItemEntity.tick runs on a client too: gravity, collisions and
         // friction move the item between the server's updates (every 20
         // ticks). Ordinary removal remains server-authoritative. Mods can opt
@@ -868,6 +873,7 @@ impl Game<'_> {
         for splash in entered {
             self.apply_item_splash(splash);
         }
+        laps.lap("ct_items");
         let _ = self.handle_mob_events_reusable(&mut mob_fx);
         if let Some(r) = self.remote.as_mut() {
             r.tick_fluids = fluids;
@@ -878,6 +884,7 @@ impl Game<'_> {
         for (stack, ticks, at, eye, pitch, yaw) in using {
             self.remote_player_eating(&stack, ticks, at, eye, pitch, yaw);
         }
+        laps.lap("ct_mob_events");
         // ClientLevel.tick: the sky flash fades in a frozen level too.
         self.flash = self.flash.saturating_sub(1);
         if running {
@@ -958,5 +965,6 @@ impl Game<'_> {
                 r.cart_lerps.entry(id).or_insert(l);
             }
         }
+        laps.lap("ct_objects");
     }
 }

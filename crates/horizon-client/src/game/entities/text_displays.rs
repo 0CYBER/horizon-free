@@ -346,11 +346,12 @@ impl Game<'_> {
         let lights = horizon_client::block_entity_render::diffuse_lights(self.nether_lighting());
         let hdr_on = self.renderer.as_ref().is_some_and(|r| r.hdr_on());
         for shows in [Shows::Block, Shows::Item] {
-            let kind = if shows == Shows::Block {
-                "minecraft:block_display"
+            let (kind, span) = if shows == Shows::Block {
+                ("minecraft:block_display", "eg_block_displays")
             } else {
-                "minecraft:item_display"
+                ("minecraft:item_display", "eg_item_displays")
             };
+            let _span = horizon_client::spans::guard(span);
             self.mark_entity(out.len(), kind);
             for (id, display) in in_spawn_order(&mut displays, |d| d.shows == shows) {
                 display.last_progress = display.progress(partial as f32);
@@ -501,6 +502,7 @@ impl Game<'_> {
         normal: &mut Vec<Vertex>,
         see_through: &mut Vec<Vertex>,
     ) {
+        let _span = horizon_client::spans::guard("eg_text_displays");
         self.text_display_vertices = 0;
         self.mark_translucent_entity(normal.len(), "minecraft:text_display");
         let angles = self.display_camera_angles();

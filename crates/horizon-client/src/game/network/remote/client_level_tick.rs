@@ -45,6 +45,8 @@ impl Game<'_> {
     }
 
     fn tick_remote_level_body(&mut self) -> Result<()> {
+        // The tick's steps as spans; the player's body times its own.
+        let mut laps = horizon_client::spans::laps();
         self.fire_pending_block_entity_loads();
         self.ticks += 1;
         self.repro_tick();
@@ -95,10 +97,12 @@ impl Game<'_> {
         // Minecraft.handleKeybinds precedes entity ticking and sendChanges.
         // Window callbacks only queue clicks, so an interaction cannot leak
         // between CLIENT_TICK_END and a later pong.
+        laps.lap("ct_level");
         self.remote_handle_input();
         // GameRenderer.tick, before ClientLevel.tickEntities: Camera.tick eases the eye height and
         // field of view toward the player as its last tick left it (#16178).
         self.tick_fov();
+        laps.lap("ct_input");
         self.tick_remote_player(running, hold)
     }
 }

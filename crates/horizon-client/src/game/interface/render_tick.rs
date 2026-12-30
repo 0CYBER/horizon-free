@@ -1039,6 +1039,7 @@ impl Game<'_> {
             self.particles
                 .polytone_entity(&level, "minecraft:player", feet);
         }
+        laps.lap("tp_polytone");
         let player = self.player.as_ref();
         let mobs = &self.mobs;
         let mob_index = &mut self.mob_index;

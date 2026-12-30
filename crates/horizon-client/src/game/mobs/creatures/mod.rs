@@ -10222,7 +10222,11 @@ impl Game<'_> {
         };
         // An ordinary scene's bodies are posed ahead on the frame pool.
         let mut ahead = (skinning && !mob_packs.has_cem() && mod_api::__private::mods().is_empty())
-            .then(|| self.pose_mob_bodies(&view, &mob_packs))
+            .then(|| {
+                horizon_client::spans::time("eg_mob_pose", || {
+                    self.pose_mob_bodies(&view, &mob_packs)
+                })
+            })
             .flatten();
         move |mob, out| {
             let (visit, posed) = match ahead.as_mut().and_then(|ahead| ahead.take(mob.id)) {

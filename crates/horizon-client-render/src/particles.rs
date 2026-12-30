@@ -3777,6 +3777,7 @@ impl ParticleEngine {
         level: &ParticleLevel,
         mut tracking_body: impl FnMut(TrackingTarget) -> Option<TrackingBody>,
     ) {
+        let mut laps = crate::spans::laps();
         if !self.elder_guardians.is_empty() {
             self.elder_guardians.retain_mut(|left| {
                 *left -= 1;
@@ -3808,6 +3809,7 @@ impl ParticleEngine {
             });
             self.emitters = emitters;
         }
+        laps.lap("tp_emitters");
         let has_live_groups = self.groups.iter().any(|g| !g.particles.is_empty());
         if !self.particles.is_empty() || has_live_groups {
             self.spawned_in_tick = Some(Vec::new());
@@ -3830,6 +3832,7 @@ impl ParticleEngine {
                     self.groups[handle].particles = particles;
                 }
             }
+            laps.lap("tp_particles");
             if let Some(spawned) = self.spawned_in_tick.take() {
                 for (options, pos, velocity) in spawned {
                     self.add(&options, pos, velocity);
@@ -3886,6 +3889,7 @@ impl ParticleEngine {
                 self.pending = pending;
             }
         }
+        laps.lap("tp_added");
     }
     /// `ParticleGroup.add`: each group's last quarter fills with decreasing probability.
     fn group_has_space(&mut self, size: usize) -> bool {

@@ -1,0 +1,2 @@
+# A client tick and the entity geometry record their profiler spans by step and by family.
+horizon-client game::remote::tick::tests::client_tick_and_entity_draw_record_their_spans lib daily resources
