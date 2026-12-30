@@ -18,8 +18,6 @@ pub(super) struct Options {
     pub(super) allow_jar_downloads: bool,
     pub(super) version: Option<String>,
     pub(super) instance: Option<String>,
-    #[cfg(target_os = "linux")]
-    pub(super) steam_instance: Option<String>,
     pub(super) world: Option<String>,
     pub(super) creative: bool,
     pub(super) join: Option<String>,
@@ -32,8 +30,6 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
         allow_jar_downloads,
         version,
         instance,
-        #[cfg(target_os = "linux")]
-        steam_instance,
         world,
         creative,
         join,
@@ -41,37 +37,10 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
         arg,
         account,
     } = options;
-    #[cfg(target_os = "linux")]
-    let instance = match &steam_instance {
-        Some(encoded) => horizon_launcher::steam::instance(encoded).map_err(|error| {
-            trf(
-                "Steam could not start this instance. {error}",
-                &[("error", &error)],
-            )
-        })?,
-        None => instances::for_launch(instance.as_deref())?,
-    };
-    #[cfg(not(target_os = "linux"))]
     let instance = instances::for_launch(instance.as_deref())?;
-    #[cfg(not(target_os = "linux"))]
-    let steam_instance: Option<String> = None;
-    let explain = |error: String| {
-        if steam_instance.is_some() {
-            trf(
-                "Steam could not start “{name}”. {error}",
-                &[("name", &instance.name), ("error", &error)],
-            )
-        } else {
-            error
-        }
-    };
     let play = |cmd, recheck| {
-        let run = |cmd| attached_with_recheck(cmd, recheck);
-        #[cfg(target_os = "linux")]
-        if steam_instance.is_some() {
-            return horizon_launcher::steam::play(cmd, &instance.launch, run);
-        }
-        horizon_launcher::launch::wrap(cmd, &instance.launch).and_then(run)
+        horizon_launcher::launch::wrap(cmd, &instance.launch)
+            .and_then(|cmd| attached_with_recheck(cmd, recheck))
     };
     if instance.java.is_some() {
         if version.is_some() || world.is_some() || join.is_some() || creative || account.is_some() {
@@ -89,7 +58,7 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
         if let Some(e) = account::take_unsaved() {
             eprintln!("{e}");
         }
-        let mut cmd = cmd.map_err(explain)?;
+        let mut cmd = cmd?;
         cmd.args(arg);
         let vars = instance.vars(cmd.get_program());
         cmd.envs(vars.iter().map(|(k, v)| (k, v)));
@@ -99,7 +68,7 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
             eprintln!("Play time not saved: {e}");
         }
         after_exit(&instance, &vars);
-        return played.map_err(explain);
+        return played;
     }
     // Who plays this launch only.
     let who = match account {
@@ -119,22 +88,9 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
             .iter()
             .for_each(|line| eprintln!("{line}"));
     }
-    let tag = instance
-        .resolve_version(version.as_deref())
-        .map_err(explain)?;
-    #[cfg(target_os = "linux")]
-    let (mut cmd, recheck) = if steam_instance.is_some() {
-        let result = backend::client_with_refusal(&tag, who.as_deref(), steam_refusal);
-        if let Some(e) = account::take_unsaved() {
-            eprintln!("{e}");
-        }
-        result.map_err(explain)?
-    } else {
-        backend::client_as_with_recheck(&tag, who.as_deref())?
-    };
-    #[cfg(not(target_os = "linux"))]
+    let tag = instance.resolve_version(version.as_deref())?;
     let (mut cmd, recheck) = backend::client_as_with_recheck(&tag, who.as_deref())?;
-    instances::apply(&mut cmd, &instance).map_err(explain)?;
+    instances::apply(&mut cmd, &instance)?;
     if let Some(code) = join {
         backend::join_friend(&mut cmd, &code)?;
     }
@@ -158,13 +114,13 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
         &instance.launch,
         horizon_launcher::jars::Permission::headless(allow_jar_downloads),
     )
-    .map_err(|error| explain(error.to_string()))?;
+    .map_err(|error| error.to_string())?;
     let played = play(cmd, recheck);
     if let Err(e) = instances::record_play(&instance.id, started.elapsed()) {
         eprintln!("Play time not saved: {e}");
     }
     after_exit(&instance, &vars);
-    played.map_err(explain)
+    played
 }
 pub(super) fn prepare(
     minecraft: Option<PathBuf>,

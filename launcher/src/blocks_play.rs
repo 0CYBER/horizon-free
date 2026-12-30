@@ -121,14 +121,6 @@ impl Launcher {
                 // A version deleted while the window was open leaves none selected: why, here too.
                 .children(self.prepare_notice(cx))
                 .children(self.held_notice(cx))
-                // A failed Steam launch can open Home before any version is installed.
-                .children(self.client_error.clone().map(|message| {
-                    if t.glass {
-                        crate::glass_home::play_notice(message, &t)
-                    } else {
-                        notice(message, &t)
-                    }
-                }))
                 .child(middle)
                 .children(memory);
         };

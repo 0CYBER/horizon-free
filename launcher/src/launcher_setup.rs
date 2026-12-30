@@ -285,7 +285,7 @@ impl Launcher {
             client: None,
             clients_behind: Vec::new(),
             behind_lines: 0,
-            client_error: cli::steam_error(),
+            client_error: None,
             client_started: None,
             client_home: None,
             client_build: None,

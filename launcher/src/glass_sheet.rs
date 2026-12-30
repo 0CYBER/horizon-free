@@ -724,10 +724,6 @@ impl Launcher {
                 ),
             ));
         }
-        #[cfg(target_os = "linux")]
-        {
-            rows = rows.child(self.steam_shortcuts(editing, cx));
-        }
         if own {
             let has = self.has_shortcut(&id);
             rows = rows.child(ui::setting_row(
