@@ -2143,8 +2143,8 @@ impl KeepAliveLookahead {
         event: Event,
         map_refusal: impl FnOnce(ingress::Refused<Event>) -> Reason,
     ) -> Result<(), Reason> {
-        let event = match send.prepare(event) {
-            Ok(prepared) => return prepared.publish().map_err(map_refusal),
+        let event = match send.send(event) {
+            Ok(()) => return Ok(()),
             Err(refused)
                 if refused.reason == ingress::Refusal::Closed || !send.fits(&refused.value) =>
             {
@@ -2185,8 +2185,8 @@ impl KeepAliveLookahead {
         let mut last_bytes_in = reader.counters.bytes_in.load(Ordering::Relaxed);
         let mut last_byte_at = std::time::Instant::now();
         loop {
-            match send.prepare(event) {
-                Ok(prepared) => return prepared.publish().map_err(map_refusal),
+            match send.send(event) {
+                Ok(()) => return Ok(()),
                 Err(refused) if refused.reason == ingress::Refusal::Closed => {
                     return Err(map_refusal(refused));
                 }
