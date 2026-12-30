@@ -127,7 +127,7 @@ main stack to 4 MiB and prevents guest mods from starting.
 
 ## Run from a checkout
 
-Use current stable Rust (1.90+) and JDK 25 (Python 3.11+ only for the development
+Use current stable Rust (1.95 or newer) and JDK 25 (Python 3.11+ only for the development
 harnesses). A checkout never
 downloads the game: resource preparation imports **your own copy** (the 26.4.1
 client from your official launcher install, and the 26.4.1 server jar you
