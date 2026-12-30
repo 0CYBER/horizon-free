@@ -1792,6 +1792,16 @@ impl Creative {
     /// persists (its static selectedTab). selectTab on the reopened screen
     /// takes the oldTab != tab branch, so it empties and refocuses the box.
     pub fn reopen(&mut self) {
+        // A mod may have changed its tooltip text while the screen was closed,
+        // even when the catalog and language stayed the same.
+        let cache = self
+            .lines_cache
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        if matches!(cache, Some((_, true, _))) {
+            *cache = None;
+            self.forget_items();
+        }
         self.search.set_value("");
         self.release();
         self.scroll = 0.0;
