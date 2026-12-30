@@ -173,7 +173,7 @@ class RustChangesTests(unittest.TestCase):
         for path in [
             "crates/horizon-client-input/src/clipboard.rs", "crates/horizon-client-render/src/android_runtime.rs",
             "crates/horizon-client/src/game.rs", "crates/horizon-client-lib/Cargo.toml",
-            "crates/horizon-client-debug/src/debug_keys.rs",
+            "crates/horizon-client-debug/src/debug_keys.rs", "crates/horizon-client-services/src/desktop.rs",
             "crates/horizon-system/src/lib.rs", "crates/horizon-threads/src/lib.rs", "Cargo.toml", "Cargo.lock",
             ".cargo/config.toml", "rust-toolchain.toml", "tools/ci/rust-version",
             ".github/workflows/ci.yml", ".github/workflows/android-arm64.yml",

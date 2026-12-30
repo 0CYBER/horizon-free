@@ -33,6 +33,7 @@
     "horizon-client-gameplay": "engine",
     "horizon-client-perf": "engine",
     "horizon-client-render": "engine",
+    "horizon-client-services": "engine",
     "horizon-command": "engine",
     "horizon-core": "engine",
     "horizon-simd": "engine",

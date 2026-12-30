@@ -375,6 +375,7 @@ mod tests {
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
+        horizon_threads::test_game_dir::ensure_linked();
         let dir = std::env::current_dir()
             .unwrap()
             .join(format!("chunk-store-{name}-{}", std::process::id()));

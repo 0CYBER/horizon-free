@@ -1,0 +1,29 @@
+[package]
+name = "horizon-client-services"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Client text conversion, desktop integration, channel negotiation and chunk caching"
+
+[dependencies]
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+horizon-client-core = { path = "../horizon-client-core" }
+horizon-core = { path = "../horizon-core" }
+horizon-protocol = { path = "../horizon-protocol" }
+log = "0.4"
+mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
+
+[target.'cfg(windows)'.dependencies]
+# Use the registered URI handler without routing links through Explorer/cmd.
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
+# Resolve virtualized folders to shell-compatible physical paths (desktop.rs).
+dunce = "1.0.5"
+
+[dev-dependencies]
+horizon-threads = { path = "../horizon-threads", features = ["test-game-dir"] }
+
+[lints]
+workspace = true

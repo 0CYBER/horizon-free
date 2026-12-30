@@ -1,0 +1,2 @@
+# Deep API text conversion on a small stack.
+horizon-client-services api_text::iterative_tests::recursive_fields_survive_512_nodes_on_256_kib lib daily slow

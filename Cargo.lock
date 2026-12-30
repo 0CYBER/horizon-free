@@ -2592,7 +2592,6 @@ dependencies = [
  "cap-std",
  "chrono",
  "crc32fast",
- "dunce",
  "flate2",
  "fs4",
  "getrandom 0.3.4",
@@ -2606,6 +2605,7 @@ dependencies = [
  "horizon-client-input",
  "horizon-client-perf",
  "horizon-client-render",
+ "horizon-client-services",
  "horizon-command",
  "horizon-core",
  "horizon-game-discovery",
@@ -2639,7 +2639,6 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "open",
  "png",
  "pollster",
  "rayon",
@@ -2747,6 +2746,23 @@ dependencies = [
  "winit",
  "zip",
  "zune-jpeg",
+]
+
+[[package]]
+name = "horizon-client-services"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "flate2",
+ "horizon-client-core",
+ "horizon-core",
+ "horizon-mod-vocab",
+ "horizon-protocol",
+ "horizon-threads",
+ "log",
+ "open",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]

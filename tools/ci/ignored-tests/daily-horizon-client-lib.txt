@@ -5,7 +5,6 @@ horizon-client-lib a_refused_reload_disconnects_instead_of_retaining_the_old_gen
 horizon-client-lib a_reload_snapshot_gives_the_client_generation_two_and_stales_old_handles test:datapack_join daily network
 horizon-client-lib a_required_registry_refuses_a_client_without_the_mod_before_any_registry_data test:datapack_join daily network
 horizon-client-lib a_synced_mod_block_entity_reaches_the_chunks_players_once_a_tick test:lan_bot daily child-process
-horizon-client-lib api_text::iterative_tests::recursive_fields_survive_512_nodes_on_256_kib lib daily slow
 horizon-client-lib benchmark::tests::a_refused_command_ends_the_trip_with_the_games_reason lib daily child-process
 horizon-client-lib benchmark::tests::a_refused_switch_ends_the_run_with_the_games_reason_and_changes_nothing lib daily child-process
 horizon-client-lib benchmark::tests::a_setting_that_was_on_is_on_again_after_the_run lib daily child-process
