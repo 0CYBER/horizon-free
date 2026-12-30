@@ -7,7 +7,8 @@ struct Params {
     big: f32,
     // Number of boxes to test this frame (compute Hi-Z pass).
     count: u32,
-    pad: u32,
+    // Legs, in clip space, of the triangle that marks a box as seen (raster fallback).
+    mark: f32,
 }
 // The leading member of terrain.wgsl's Globals.
 struct Globals {
@@ -96,14 +97,15 @@ fn vs_box(@builtin(vertex_index) v: u32, @builtin(instance_index) t: u32) -> Box
     // A box within a block of the camera may cross the near plane, which
     // clips its front faces away, and a box over a large part of the screen
     // is nearly always in sight and costly to test: both count as seen,
-    // through a small triangle in the top left corner at the nearest depth.
+    // through a small triangle in the top left corner at the nearest depth,
+    // which covers a pixel centre at every target size (`params.mark`).
     let near = all(origin < vec3(1.0) - low) && all(origin > vec3(-1.0) - high);
     if near || (!behind && size.x * size.y > params.big * 4.0) {
         var p = vec2(-1.0, 1.0);
         if v == 1u {
-            p.y -= 0.05;
+            p.y -= params.mark;
         } else if v == 2u {
-            p.x += 0.05;
+            p.x += params.mark;
         }
         out.position = select(vec4(0.0, 0.0, 0.0, 1.0), vec4(p, 1.0, 1.0), v < 3u);
         return out;
