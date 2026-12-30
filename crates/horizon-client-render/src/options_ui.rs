@@ -2743,12 +2743,6 @@ impl OptionsUi {
     pub fn video_open(&self) -> bool {
         self.page() == Page::Video || Self::graphics_page(self.page()).is_some()
     }
-    /// The preset picker stays unchanged until a player chooses a preset.
-    pub fn set_graphics_suggestion(&mut self, hint: crate::graphics_ui::PresetSuggestion) {
-        if horizon_extras() {
-            self.graphics.screen.suggestion = Some(hint);
-        }
-    }
     /// Where the graphics screen opens for `page`, if it is one of its pages.
     fn graphics_page(page: Page) -> Option<crate::graphics_ui::Page> {
         match page {
@@ -9206,7 +9200,7 @@ mod tests {
                     Item::Horizon(h) => format!("graphics:{h:?}"),
                     Item::Extra(e) => format!("extra:{e:?}"),
                     // Benchmark actions and measurements are not settings.
-                    Item::Benchmark(_) | Item::SuggestedPreset => continue,
+                    Item::Benchmark(_) => continue,
                 };
                 graphics_rows.insert(id.clone());
                 put(id, "Graphics");

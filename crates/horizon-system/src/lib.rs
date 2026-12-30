@@ -635,113 +635,6 @@ pub fn vram_mb(vendor: &str) -> Option<u32> {
     })
 }
 
-/// Dedicated memory in MiB for a particular discrete adapter. Unlike [`vram_mb`], don't
-/// report the largest board from the same vendor on multi-GPU machines. The PCI address
-/// identifies a Linux board. When only a model name is available, take the smaller size
-/// among exact matches. Run on a worker as the driver query can take time.
-pub fn adapter_vram_mb(vendor: &str, model: &str, pci_bus: &str) -> Option<u32> {
-    if cfg!(target_os = "linux") {
-        if vendor == "nvidia" {
-            let text = command_output(
-                "nvidia-smi",
-                &[
-                    "--query-gpu=pci.bus_id,name,memory.total",
-                    "--format=csv,noheader,nounits",
-                ],
-            )?;
-            return nvidia_memory(&text, model, pci_bus);
-        }
-        if !pci_bus.is_empty() {
-            return drm_memory(Some(pci_bus));
-        }
-    } else if cfg!(windows) {
-        return model_memory(windows_memory(&windows_vram()?), model);
-    } else if cfg!(target_os = "macos") {
-        let text = command_output("system_profiler", &["SPDisplaysDataType"])?;
-        return model_memory(mac_memory(&text), model);
-    }
-    None
-}
-
-fn model_memory<'a>(cards: impl Iterator<Item = (&'a str, u32)>, model: &str) -> Option<u32> {
-    cards
-        .filter(|(name, _)| !model.is_empty() && name.eq_ignore_ascii_case(model))
-        .map(|(_, mib)| mib)
-        .min()
-}
-
-fn windows_memory(text: &str) -> impl Iterator<Item = (&str, u32)> {
-    text.lines().filter_map(|line| {
-        let (name, bytes) = line.split_once('|')?;
-        let mib = bytes.trim().parse::<u64>().ok()? >> 20;
-        Some((name.trim(), mib as u32))
-    })
-}
-
-fn mac_memory(text: &str) -> impl Iterator<Item = (&str, u32)> {
-    let mut model = "";
-    text.lines().filter_map(move |line| {
-        let (key, value) = line.split_once(':')?;
-        if key.trim() == "Chipset Model" {
-            model = value.trim();
-        }
-        if !key.trim().starts_with("VRAM") {
-            return None;
-        }
-        Some((model, size_mb(value)?))
-    })
-}
-
-fn nvidia_memory(text: &str, model: &str, pci_bus: &str) -> Option<u32> {
-    text.lines()
-        .filter_map(|line| {
-            let (bus, rest) = line.split_once(',')?;
-            let (name, mib) = rest.rsplit_once(',')?;
-            let matches = if pci_bus.is_empty() {
-                !model.is_empty() && name.trim().eq_ignore_ascii_case(model)
-            } else {
-                // nvidia-smi prints the domain with eight digits, Vulkan with four.
-                bus.trim()
-                    .trim_start_matches('0')
-                    .eq_ignore_ascii_case(pci_bus.trim_start_matches('0'))
-            };
-            matches.then(|| mib.trim().parse().ok())?
-        })
-        .min()
-}
-
-fn drm_memory(pci_bus: Option<&str>) -> Option<u32> {
-    // amdgpu (and Intel's discrete xe/i915 cards) in sysfs.
-    std::fs::read_dir("/sys/class/drm")
-        .ok()?
-        .flatten()
-        .filter_map(|e| {
-            let dev = e.path().join("device");
-            if let Some(bus) = pci_bus
-                && !std::fs::canonicalize(&dev)
-                    .ok()?
-                    .file_name()?
-                    .to_str()?
-                    .eq_ignore_ascii_case(bus)
-            {
-                return None;
-            }
-            let bytes = read(&dev.join("mem_info_vram_total").to_string_lossy())
-                .or_else(|| read(&dev.join("lmem_total_bytes").to_string_lossy()))?;
-            bytes.trim().parse::<u64>().ok().map(|b| (b >> 20) as u32)
-        })
-        .filter(|mb| pci_bus.is_some() || *mb >= 512)
-        .max()
-}
-
-fn windows_vram() -> Option<String> {
-    // AdapterRAM stops at 4 GB; the driver's registry value doesn't.
-    powershell(
-        "Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' \
-         -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.DriverDesc)|$($_.'HardwareInformation.qwMemorySize')\" }",
-    )
-}
-
 fn read_vram_mb(vendor: &str) -> Option<u32> {
     if cfg!(target_os = "linux") {
         if vendor.contains("nvidia") {
@@ -753,21 +646,42 @@ fn read_vram_mb(vendor: &str) -> Option<u32> {
             .filter_map(|l| l.trim().parse::<u32>().ok())
             .max();
         }
-        drm_memory(None)
+        // amdgpu (and Intel's discrete xe/i915 cards) in sysfs.
+        std::fs::read_dir("/sys/class/drm")
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let dev = e.path().join("device");
+                let bytes = read(&dev.join("mem_info_vram_total").to_string_lossy())
+                    .or_else(|| read(&dev.join("lmem_total_bytes").to_string_lossy()))?;
+                bytes.trim().parse::<u64>().ok().map(|b| (b >> 20) as u32)
+            })
+            .filter(|mb| *mb >= 512)
+            .max()
     } else if cfg!(target_os = "macos") {
         // Apple silicon shares the system's memory: no "VRAM" line.
         let text = command_output("system_profiler", &["SPDisplaysDataType"])?;
-        mac_memory(&text).map(|(_, mib)| mib).max()
+        text.lines()
+            .filter_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().starts_with("VRAM").then(|| size_mb(v))?
+            })
+            .max()
     } else if cfg!(windows) {
-        let out = windows_vram()?;
-        windows_memory(&out)
-            .filter(|(name, _)| {
-                vendor.is_empty()
+        // AdapterRAM stops at 4 GB; the driver's registry value doesn't.
+        let out = powershell(
+            "Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' \
+             -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.DriverDesc)|$($_.'HardwareInformation.qwMemorySize')\" }",
+        )?;
+        out.lines()
+            .filter_map(|l| {
+                let (name, bytes) = l.split_once('|')?;
+                let ok = vendor.is_empty()
                     || name.to_ascii_lowercase().contains(vendor)
                     || (vendor == "nvidia" && name.contains("GeForce"))
-                    || (vendor == "amd" && name.contains("Radeon"))
+                    || (vendor == "amd" && name.contains("Radeon"));
+                ok.then(|| bytes.trim().parse::<u64>().ok().map(|b| (b >> 20) as u32))?
             })
-            .map(|(_, mib)| mib)
             .max()
     } else {
         None
@@ -1058,36 +972,6 @@ pub fn gpu_vendor(name: &str, vendor_id: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn dedicated_memory_follows_the_selected_adapter() {
-        let cards = "00000000:01:00.0, NVIDIA Card, 12282\n00000000:AF:00.0, NVIDIA Card, 2048";
-        assert_eq!(
-            super::nvidia_memory(cards, "NVIDIA Card", "0000:af:00.0"),
-            Some(2048)
-        );
-        assert_eq!(
-            super::nvidia_memory(cards, "NVIDIA Card", "0000:01:00.0"),
-            Some(12282)
-        );
-        assert_eq!(
-            super::nvidia_memory(cards, "NVIDIA Card", "0000:03:00.0"),
-            None
-        );
-        assert_eq!(super::nvidia_memory(cards, "NVIDIA Card", ""), Some(2048));
-        assert_eq!(super::nvidia_memory(cards, "Other", ""), None);
-        let registry = "GPU One|8589934592\nGPU Two|1073741824";
-        assert_eq!(
-            super::model_memory(super::windows_memory(registry), "GPU Two"),
-            Some(1024)
-        );
-        let displays =
-            "Chipset Model: GPU One\nVRAM (Total): 8 GB\nChipset Model: GPU Two\nVRAM: 1536 MB";
-        assert_eq!(
-            super::model_memory(super::mac_memory(displays), "GPU Two"),
-            Some(1536)
-        );
-    }
-
     /// This process and a child it started have resident memory and CPU time, which grows with
     /// work; a process that doesn't exist has neither.
     #[test]

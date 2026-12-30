@@ -1115,3 +1115,21 @@ horizon_client::game::native_hooks::fishing_medium::NativeFishingMedium::loot_ta
 horizon_client::game::native_hooks::fishing_medium::NativeFishingMedium::lure_ticks  #31703
 horizon_client::game::native_hooks::fishing_medium::NativeFishingMedium::surface  #31703
 horizon_client::game::native_hooks::fishing_medium::super::Game<'_>::native_fishing_medium  #31703
+# The suggested graphics preset (#31748) was reverted.
+horizon_client::game::options::preset_suggestion  #29850
+horizon_client::game::options::recommendation  #29850
+horizon_client::game::options::recommendation::Choice  #29850
+horizon_client::game::options::recommendation::Hardware  #29850
+horizon_client::game::options::recommendation::Hardware::ram_mib  #29850
+horizon_client::game::options::recommendation::Hardware::read  #29850
+horizon_client::game::options::recommendation::Hardware::storage  #29850
+horizon_client::game::options::recommendation::Hardware::suggest  #29850
+horizon_client::game::options::recommendation::Hardware::threads  #29850
+horizon_client::game::options::recommendation::Hardware::vram_mib  #29850
+horizon_client::game::options::recommendation::Probe  #29850
+horizon_client::game::options::recommendation::Probe::adapter  #29850
+horizon_client::game::options::recommendation::Probe::hardware  #29850
+horizon_client::game::options::recommendation::Probe::start  #29850
+horizon_client::game::options::recommendation::Probe::started  #29850
+horizon_client::game::options::recommendation::suggest  #29850
+horizon_client_render::graphics_ui::PresetSuggestion  #29850

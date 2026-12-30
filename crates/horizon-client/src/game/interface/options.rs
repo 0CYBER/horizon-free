@@ -56,33 +56,6 @@ impl std::fmt::Display for FrameLimit {
 }
 
 #[cfg(feature = "horizon-extras")]
-#[path = "options/recommendation.rs"]
-mod recommendation;
-
-#[cfg(feature = "horizon-extras")]
-fn preset_suggestion(info: &wgpu::AdapterInfo) -> horizon_client::graphics_ui::PresetSuggestion {
-    use horizon_client::{graphics::Preset, graphics_ui::PresetSuggestion};
-    use horizon_threads::memory_budget::{self, Pressure};
-    use recommendation::Choice;
-
-    let memory = memory_budget::status();
-    let Some((choice, reason)) = recommendation::suggest(
-        info,
-        (memory.total_mb > 0).then_some(memory.total_mb),
-        memory.pressure != Pressure::Normal,
-    ) else {
-        return PresetSuggestion::Checking;
-    };
-    let preset = match choice {
-        Choice::Fastest => Preset::FullPerformance,
-        Choice::Fast => Preset::Performance,
-        Choice::Balanced => Preset::Balanced,
-        Choice::Quality => Preset::Quality,
-    };
-    PresetSuggestion::Ready(preset, reason)
-}
-
-#[cfg(feature = "horizon-extras")]
 mod frame_cap {
     #[derive(Clone, Copy)]
     pub(super) enum Source {
@@ -400,16 +373,6 @@ impl Game<'_> {
                 .as_ref()
                 .is_some_and(|r| r.shader_pack_loading()),
         );
-        #[cfg(feature = "horizon-extras")]
-        if matches!(
-            self.ui.options.page(),
-            Page::Graphics | Page::GraphicsAdvanced | Page::GraphicsHdr
-        ) && let Some(renderer) = &self.renderer
-        {
-            self.ui
-                .options
-                .set_graphics_suggestion(preset_suggestion(&renderer.info));
-        }
         let output = self
             .renderer
             .as_ref()
