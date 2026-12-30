@@ -2,7 +2,11 @@
 use super::*;
 use crate::game::native_entity_refs::tests::with_client_game;
 use horizon_client::motion::PlayerMotion;
-use mod_api::{ClientHost, Hooks, MovementInputEvent};
+use mod_api::{ClientHost, Hooks, ModEntry, MovementInputEvent, MovementInputV2Event};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, AtomicUsize, Ordering},
+};
 use winit::keyboard::KeyCode;
 
 #[path = "../../../../../horizon-mod-wasm/tests/fixture/src/movement.rs"]
@@ -192,6 +196,123 @@ fn matrix(mods: mod_api::Mods) {
                 assert!(!game.remote.as_ref().unwrap().was_sprinting);
                 assert_eq!(game.remote.as_ref().unwrap().last_input, 1 | 8);
             }
+            server.shutdown();
+        });
+    });
+}
+
+/// What [`Editing`] does to the tick's input.
+const PASSIVE: u8 = 0;
+const PRESS_SPRINT: u8 = 1;
+const HOLD_OFF: u8 = 2;
+
+/// A `movement_input_v2` listener that also implements the hook it replaces.
+struct Editing {
+    does: Arc<AtomicU8>,
+    old_calls: Arc<AtomicUsize>,
+}
+#[mod_api::__subscriptions]
+impl Hooks for Editing {
+    fn movement_input_v2(&self, _: &dyn ClientHost, event: &mut MovementInputV2Event) {
+        assert!(!event.hold_sprint_off);
+        match self.does.load(Ordering::Relaxed) {
+            PRESS_SPRINT => event.sprint = true,
+            HOLD_OFF => event.hold_sprint_off = true,
+            _ => {}
+        }
+    }
+    fn movement_input(&self, _: &dyn ClientHost, _: &mut MovementInputEvent) {
+        self.old_calls.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// A `movement_input` listener that only reads.
+struct Reading;
+#[mod_api::__subscriptions]
+impl Hooks for Reading {
+    fn movement_input(&self, _: &dyn ClientHost, _: &mut MovementInputEvent) {}
+}
+
+fn sprinting(game: &Game<'_>) -> bool {
+    game.player.as_ref().unwrap().sprinting
+}
+
+/// Presses forward, releases it and presses it again, a tick each.
+fn double_tap(game: &mut Game<'_>) {
+    reset_player(game, 20);
+    game.keys.insert(KeyCode::KeyW);
+    tick(game);
+    assert!(!sprinting(game), "one press walks");
+    game.keys.clear();
+    tick(game);
+    game.keys.insert(KeyCode::KeyW);
+    tick(game);
+}
+
+#[test]
+#[ignore = "daily"]
+fn movement_input_v2_leaves_sprint_to_the_game() {
+    let does = Arc::new(AtomicU8::new(PASSIVE));
+    let old_calls = Arc::new(AtomicUsize::new(0));
+    let editing = Editing {
+        does: does.clone(),
+        old_calls: old_calls.clone(),
+    };
+    let mods = vec![ModEntry::new("editing", Box::new(editing))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let server = connect(game);
+            double_tap(game);
+            assert!(sprinting(game), "vanilla double tap");
+
+            reset_player(game, 20);
+            game.keys.insert(KeyCode::KeyW);
+            game.keys.insert(KeyCode::ControlLeft);
+            tick(game);
+            game.keys.remove(&KeyCode::ControlLeft);
+            tick(game);
+            assert!(sprinting(game), "vanilla latch");
+
+            does.store(HOLD_OFF, Ordering::Relaxed);
+            game.keys.insert(KeyCode::ControlLeft);
+            tick(game);
+            assert!(!sprinting(game), "held off");
+            assert_eq!(game.remote.as_ref().unwrap().last_input, 1);
+            double_tap(game);
+            assert!(!sprinting(game), "no double tap while held off");
+
+            does.store(PRESS_SPRINT, Ordering::Relaxed);
+            reset_player(game, 20);
+            game.keys.insert(KeyCode::KeyW);
+            tick(game);
+            assert!(sprinting(game), "a pressed sprint key");
+            assert_eq!(game.remote.as_ref().unwrap().last_input, 1 | 64);
+            assert_eq!(old_calls.load(Ordering::Relaxed), 0, "replaced");
+            server.shutdown();
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_movement_input_listener_still_takes_sprint_beside_v2() {
+    let editing = Editing {
+        does: Arc::new(AtomicU8::new(PASSIVE)),
+        old_calls: Arc::default(),
+    };
+    let mods = vec![
+        ModEntry::new("editing", Box::new(editing)),
+        ModEntry::new("reading", Box::new(Reading)),
+    ]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let server = connect(game);
+            double_tap(game);
+            assert!(!sprinting(game));
+            assert!(mod_api::__private::set_mod_enabled("reading", false));
+            double_tap(game);
+            assert!(sprinting(game));
             server.shutdown();
         });
     });

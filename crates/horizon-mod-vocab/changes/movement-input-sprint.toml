@@ -1,0 +1,3 @@
+ids = ["hook:movement_input_v2", "type:MovementInputV2Event"]
+why = "A movement_input listener holds sprint off unless it asks for it. movement_input_v2 lets a mod read or change movement and leave sprint to the game, double tap included."
+migrate = "movement_input is unchanged. To leave sprint to the game, implement movement_input_v2: sprint is the sprint key, and hold_sprint_off holds sprint off. A mod with both hooks hears only movement_input_v2."

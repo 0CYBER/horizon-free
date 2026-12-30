@@ -12,30 +12,49 @@ impl Game<'_> {
 }
 
 impl Game<'_> {
-    /// Apply the listener's keys or independent axes before local movement and
+    /// Apply the listeners' keys or independent axes before local movement and
     /// packet construction. A key edit wins over all axis edits, including a
     /// controller's old vector; opposing keys remain independently observable.
     pub(in crate::game) fn mod_movement_keys(
         &self,
         mut keys: horizon_client::sprint::Keys,
     ) -> horizon_client::sprint::Keys {
-        if !mod_api::__private::enabled_listened(mod_api::HookId::MovementInput) {
+        let owns_sprint = mod_api::__private::enabled_listened(mod_api::HookId::MovementInput);
+        let edits = mod_api::__private::enabled_listened(mod_api::HookId::MovementInputV2);
+        if !owns_sprint && !edits {
             return keys;
         }
         let original_keys = [keys.forward, keys.backward, keys.left, keys.right];
         let [mut strafe, mut forward] = keys.direction();
         let original_axes = [strafe, forward];
-        self.native_movement_input(mod_api::__private::MovementInputCall {
-            forward: &mut forward,
-            strafe: &mut strafe,
-            jump: &mut keys.jump,
-            sneak: &mut keys.shift,
-            forward_key: &mut keys.forward,
-            backward_key: &mut keys.backward,
-            left_key: &mut keys.left,
-            right_key: &mut keys.right,
-            sprint: &mut keys.sprint,
-        });
+        let mut hold_sprint_off = false;
+        if edits {
+            self.native_movement_input_v2(mod_api::__private::MovementInputV2Call {
+                forward: &mut forward,
+                strafe: &mut strafe,
+                jump: &mut keys.jump,
+                sneak: &mut keys.shift,
+                forward_key: &mut keys.forward,
+                backward_key: &mut keys.backward,
+                left_key: &mut keys.left,
+                right_key: &mut keys.right,
+                sprint: &mut keys.sprint,
+                hold_sprint_off: &mut hold_sprint_off,
+            });
+        }
+        if owns_sprint {
+            self.native_movement_input(mod_api::__private::MovementInputCall {
+                forward: &mut forward,
+                strafe: &mut strafe,
+                jump: &mut keys.jump,
+                sneak: &mut keys.shift,
+                forward_key: &mut keys.forward,
+                backward_key: &mut keys.backward,
+                left_key: &mut keys.left,
+                right_key: &mut keys.right,
+                sprint: &mut keys.sprint,
+            });
+        }
         if [keys.forward, keys.backward, keys.left, keys.right] != original_keys {
             // KeyboardInput.calculateImpulse and tick: discard the stale
             // analog vector and derive the normalized direction from the keys.
@@ -53,9 +72,13 @@ impl Game<'_> {
             keys.analog = Some([strafe, forward]);
             keys.stick = None;
         }
-        // A subscribed listener owns sprint for this tick. Without one, the
-        // vanilla latch and double-tap behavior above are left untouched.
-        keys.sprint_suppressed = !keys.sprint;
+        // A `movement_input` listener owns sprint for this tick. Without one, the
+        // vanilla latch and double tap are left to work, unless a
+        // `movement_input_v2` listener holds sprint off.
+        keys.sprint_suppressed = hold_sprint_off || (owns_sprint && !keys.sprint);
+        if hold_sprint_off {
+            keys.sprint = false;
+        }
         keys
     }
 

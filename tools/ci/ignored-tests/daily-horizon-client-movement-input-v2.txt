@@ -1,0 +1,3 @@
+# The movement_input_v2 tests boot a client Game with prepared resources.
+horizon-client game::remote::movement_input_tests::movement_input_v2_leaves_sprint_to_the_game lib daily resources
+horizon-client game::remote::movement_input_tests::a_movement_input_listener_still_takes_sprint_beside_v2 lib daily resources
