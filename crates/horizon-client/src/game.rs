@@ -10705,7 +10705,6 @@ impl Game<'_> {
         // Renderer encoding and GPU waiting belong to render, not prepare.
         drop(prepare);
         let debug_passes = self.debug_lists_gpu_passes() || self.slowdown.times_passes();
-        let mut prepared_draws = std::mem::take(&mut *self.prepared_model_draws.borrow_mut());
         let result = match self.renderer.as_mut() {
             Some(renderer) => {
                 configure_frame_timing(
@@ -10724,17 +10723,18 @@ impl Game<'_> {
                         frame.shadow_scene_revision,
                     );
                 }
-                renderer.stage_prepared_draws(&prepared_draws);
+                renderer.stage_prepared_draws(&mut self.prepared_model_draws.borrow_mut());
                 renderer.stage_block_instances(&mut self.block_instances.borrow_mut());
                 renderer.stage_particle_quads(&mut self.particle_quads);
                 renderer.set_outline_radius(outline_radius);
                 renderer.set_hand_shading(&self.hand_shading);
                 consume(renderer, &frame)
             }
-            None => Err("renderer".into()),
+            None => {
+                self.prepared_model_draws.borrow_mut().clear();
+                Err("renderer".into())
+            }
         };
-        prepared_draws.clear();
-        *self.prepared_model_draws.borrow_mut() = prepared_draws;
         let _cleanup = spans::guard("pr_cleanup");
         // A frame the surface refused (occluded, lost, timed out) is `Ok(false)`.
         self.frame_drawn = matches!(result, Ok(true));

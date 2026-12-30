@@ -2515,7 +2515,6 @@ pub struct Renderer {
     /// Ordinary-stream cuts for `prepared_draws`, filled once per frame.
     prepared_cuts: Vec<u32>,
     prepared_ranges: Vec<prepared_model::OrderedSpan>,
-    prepared_uploaded: Vec<PreparedModelInstance>,
     prepared_instance_buffer: wgpu::Buffer,
     prepared_instance_capacity: u64,
     /// The entity resources with the hand's projection (`hand_globals`).
@@ -3704,10 +3703,10 @@ impl Renderer {
             .map(|models| models.generation())
     }
 
-    /// This frame's prepared copies, in entity-stream order. The stored list keeps its capacity.
-    pub fn stage_prepared_draws(&mut self, draws: &[PreparedModelDraw]) {
-        self.prepared_draws.clear();
-        self.prepared_draws.extend_from_slice(draws);
+    /// Hand off this frame's draws in entity-stream order, returning the previous allocation.
+    pub fn stage_prepared_draws(&mut self, draws: &mut Vec<PreparedModelDraw>) {
+        std::mem::swap(&mut self.prepared_draws, draws);
+        draws.clear();
     }
 
     /// Still heads write world depth. Frame generation and the upscaler get their camera
@@ -6293,7 +6292,6 @@ impl Renderer {
             block_draws: std::sync::OnceLock::new(),
             prepared_cuts: Vec::new(),
             prepared_ranges: Vec::new(),
-            prepared_uploaded: Vec::new(),
             prepared_instance_buffer,
             prepared_instance_capacity,
             static_entity_group,
@@ -10779,14 +10777,19 @@ impl Renderer {
             self.prepared_instance_capacity = slots;
         }
         if prepared_count > 0 {
-            self.prepared_uploaded.clear();
-            self.prepared_uploaded
-                .extend(self.prepared_draws.iter().map(|draw| draw.instance));
-            self.uploads.buffer(
+            self.uploads.write_buffer(
                 &mut encoder,
                 &self.prepared_instance_buffer,
                 0,
-                bytemuck::cast_slice(&self.prepared_uploaded),
+                prepared_count * stride,
+                |mut view| {
+                    for (i, draw) in self.prepared_draws.iter().enumerate() {
+                        let offset = i * size_of::<PreparedModelInstance>();
+                        let bytes = bytemuck::bytes_of(&draw.instance);
+                        view.slice(offset..offset + bytes.len())
+                            .copy_from_slice(bytes);
+                    }
+                },
             );
         }
         self.prepared_ranges.clear();

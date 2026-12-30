@@ -1167,3 +1167,5 @@ horizon_client::game::options::recommendation::Probe::start  #29850
 horizon_client::game::options::recommendation::Probe::started  #29850
 horizon_client::game::options::recommendation::suggest  #29850
 horizon_client_render::graphics_ui::PresetSuggestion  #29850
+# Prepared instances are written directly to the upload buffer, without a CPU mirror.
+horizon_client_render::gfx::Renderer::prepared_uploaded  kind=field  #28779
