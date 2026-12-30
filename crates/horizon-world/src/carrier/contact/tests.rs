@@ -890,3 +890,146 @@ fn duplicate_cells_are_refused_and_cells_sorted() {
     );
     assert_eq!(geometry.uuid(), 7);
 }
+
+fn platform(width: i32) -> (CarrierGeometry, RigidTransform, Vec<Obstacle>) {
+    let mut cells = Vec::new();
+    let mut floor = Vec::new();
+    for x in 0..width {
+        for z in 0..width {
+            cells.push(CarrierCell::new(
+                BlockPos::new(x, 0, z),
+                VoxelShape::block(),
+            ));
+            floor.push(Obstacle::world_block(
+                BlockPos::new(x, -1, z),
+                VoxelShape::block(),
+            ));
+        }
+    }
+    let geometry = CarrierGeometry::new(7, cells).unwrap();
+    let c = f64::from(width) * 0.5;
+    let placement =
+        RigidTransform::new(Vec3::ZERO, Vec3::new(c, 0.0, c), Rotation::IDENTITY).unwrap();
+    (geometry, placement, floor)
+}
+
+#[test]
+fn a_platform_lands_on_all_supports_within_the_contact_budget() {
+    let (geometry, placement, floor) = platform(17);
+    let start = placement.translated(Vec3::new(0.0, 0.375, 0.0));
+    let down = Vec3::new(0.0, -0.75, 0.0);
+    let hit = geometry
+        .translate_step(&start, down, &floor, &ContactBudget::default())
+        .unwrap();
+    assert_eq!(hit.fraction, 0.5);
+    assert_eq!(hit.contacts.len(), 289);
+    for (i, contact) in hit.contacts.iter().enumerate() {
+        let (x, z) = (i as i32 / 17, i as i32 % 17);
+        assert_eq!(contact.local_cell, BlockPos::new(x, 0, z));
+        assert_eq!(contact.obstacle_cell, BlockPos::new(x, -1, z));
+    }
+    // Every one of those contacts still has to fit. No partial answer
+    // when there is room for only 288 of them.
+    let budget = ContactBudget {
+        iterations: 288,
+        ..ContactBudget::default()
+    };
+    assert_eq!(
+        geometry.translate_step(&start, down, &floor, &budget),
+        Err(Refused::IterationBudget)
+    );
+}
+
+#[test]
+fn a_platform_turns_freely_on_the_floor_but_stops_at_a_corner_obstacle() {
+    let (geometry, placement, mut floor) = platform(17);
+    let turn = |obstacles: &[Obstacle]| {
+        geometry
+            .rotate_step(
+                &placement,
+                PLUS_Y,
+                FIVE_DEGREES,
+                obstacles,
+                &ContactBudget::default(),
+            )
+            .unwrap()
+    };
+    let clear = turn(&floor);
+    assert_eq!(clear.fraction, 1.0);
+    assert!(clear.contacts.is_empty());
+
+    let wall = BlockPos::new(17, 0, 16);
+    floor.push(Obstacle::world_block(wall, VoxelShape::block()));
+    let blocked = turn(&floor);
+    assert_eq!(blocked.fraction, 0.0);
+    assert!(
+        blocked
+            .contacts
+            .iter()
+            .any(|c| c.obstacle_cell == wall && c.local_cell == BlockPos::new(16, 0, 16))
+    );
+}
+
+#[test]
+fn a_platform_stops_partway_through_a_turn_at_a_lone_obstacle() {
+    let (geometry, placement, _) = platform(64);
+    let wall = BlockPos::new(64, 0, 63);
+    let obstacle =
+        Obstacle::with_identity(9, wall, Vec3::new(64.5, 0.0, 63.0), VoxelShape::block()).unwrap();
+    let hit = geometry
+        .rotate_step(
+            &placement,
+            PLUS_Y,
+            FIVE_DEGREES,
+            &[obstacle],
+            &ContactBudget::default(),
+        )
+        .unwrap();
+    // The furthest corner travels from (64, 64) about (32, 32).
+    let angle = hit.fraction * FIVE_DEGREES;
+    let x = 32.0 + 32.0 * (angle.cos() + angle.sin());
+    assert!((x - 64.5).abs() < 2.0 * COLLISION_EPSILON, "{x}");
+    assert_eq!(
+        hit.contacts,
+        [Contact {
+            uuid: 9,
+            obstacle_cell: wall,
+            local_cell: BlockPos::new(63, 0, 63),
+        }]
+    );
+}
+
+#[test]
+fn a_long_box_reaches_a_wall_past_a_shorter_neighbour() {
+    let part = |x, width| {
+        CarrierCell::new(
+            BlockPos::new(x, 0, 0),
+            VoxelShape::from_box(Aabb::new(Vec3::ZERO, Vec3::new(width, 1.0, 1.0))).unwrap(),
+        )
+    };
+    let mut cells = vec![part(0, 1.5), part(1, 0.125)];
+    cells.extend((4..=16).map(|x| part(x, 1.0)));
+    let geometry = CarrierGeometry::new(7, cells).unwrap();
+    let wall = BlockPos::new(2, 0, 0);
+    let obstacles = [
+        Obstacle::world_block(wall, VoxelShape::block()),
+        Obstacle::world_block(BlockPos::new(8, -1, 0), VoxelShape::block()),
+    ];
+    let hit = geometry
+        .translate_step(
+            &RigidTransform::identity_at(Vec3::ZERO).unwrap(),
+            Vec3::new(0.5, 0.0, 0.0),
+            &obstacles,
+            &ContactBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(hit.fraction, 1.0);
+    assert_eq!(
+        hit.contacts,
+        [Contact {
+            uuid: 0,
+            obstacle_cell: wall,
+            local_cell: BlockPos::new(0, 0, 0),
+        }]
+    );
+}
