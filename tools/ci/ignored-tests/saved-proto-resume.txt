@@ -6,3 +6,4 @@ horizon-client-lib vanillagen::resume_tests::an_old_chunk_without_blocks_gets_ne
 horizon-client-lib vanillagen::resume_tests::an_unreadable_retrogen_upgrades_only_saved_blocks lib daily resources
 horizon-client-lib vanillagen::resume_tests::a_resumed_old_chunk_saves_what_its_structure_pieces_placed lib daily resources
 horizon-client-lib vanillagen::resume_tests::new_land_reads_the_biomes_of_a_chunk_upgraded_this_session lib daily resources
+horizon-client-lib vanillagen::resume_tests::an_upgrading_chunks_items_are_decoded_when_it_finishes lib daily resources

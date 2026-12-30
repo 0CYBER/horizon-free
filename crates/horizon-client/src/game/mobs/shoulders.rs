@@ -6,6 +6,7 @@ use super::Game;
 use horizon_client::mobs::Species;
 use horizon_core::nbt::Tag;
 use horizon_core::{geometry::Vec3, random::RandomSource};
+use horizon_items::saved_items::drop_undecodable;
 
 const KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
@@ -217,6 +218,7 @@ impl Game<'_> {
                 Tag::List(pos.iter().map(|v| Tag::Double(v.to_bits())).collect()),
             );
             c.insert("Owner".into(), Tag::IntArray(uuid.to_vec()));
+            drop_undecodable(&mut tag, &self.items().component_registry);
             self.load_mob(tag, None);
         }
     }
@@ -366,6 +368,43 @@ mod mod_parrot_tests {
                 (back.species(), back.extra.owner),
                 (Species::Parrot, Some(owner))
             );
+        });
+    }
+
+    /// A mob from a shoulder or a spawner reads its items as any loaded entity does: a spawn
+    /// egg's old `id` is no entity type, so the egg loses it.
+    #[test]
+    #[ignore = "daily"]
+    fn shoulder_and_spawner_mobs_drop_undecodable_items() {
+        use crate::game::{commands::Target, spawner::Planned};
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let record = |kind: &str, components: &str| {
+                horizon_core::nbt::parse_snbt(&format!(
+                    r#"{{id:"minecraft:{kind}",Pos:[0.5d,100.0d,0.5d],equipment:{{head:{{id:"minecraft:bat_spawn_egg",count:3{components}}}}}}}"#
+                ))
+                .unwrap()
+                .0
+            };
+            let old = r#",components:{"minecraft:entity_data":{id:"Bat"}}"#;
+            game.level.player_uuid = Some([1, 2, 3, 4]);
+            let at = Vec3::new(0.5, 100.0, 0.5);
+            game.player = Some(PlayerMotion::new(game.motion, at).unwrap());
+            game.level.player_extra = Some(Tag::compound([(KEYS[0], record("parrot", old))]));
+            game.world.game_time += 40;
+            game.remove_entities_on_shoulder();
+            let zombie = Planned::Loaded(record("zombie", old), None, u32::MAX);
+            game.add_planned(vec![zombie], Vec::new(), Vec::new());
+            let ids: Vec<_> = game
+                .mobs
+                .iter()
+                .map(|m| (m.id, m.kind.id.clone()))
+                .collect();
+            assert_eq!(ids.len(), 2, "both load");
+            for (id, kind) in ids {
+                let saved = game.command_target_nbt(Target::Mob(id)).unwrap();
+                let want = record("zombie", "");
+                assert_eq!(saved.get("equipment"), want.get("equipment"), "{kind}");
+            }
         });
     }
 

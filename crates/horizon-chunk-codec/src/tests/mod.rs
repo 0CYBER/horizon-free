@@ -278,6 +278,7 @@ fn proto_nbt_round_trips() {
             noise_biomes: None,
             retrogen: None,
             terrain_pending: false,
+            item_registry: None,
         },
         ctx.registry,
         ctx.biomes,

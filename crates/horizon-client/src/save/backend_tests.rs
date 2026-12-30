@@ -47,6 +47,7 @@ fn tables() -> SaveTables {
         component_registry: None,
         component_items: HashSet::new(),
         component_item_tags: Default::default(),
+        saved_items: Default::default(),
     }
 }
 
@@ -763,6 +764,7 @@ fn a_generated_chunk_takes_the_entities_saved_in_it_once() {
             noise_biomes: None,
             retrogen: None,
             terrain_pending: false,
+            item_registry: None,
         }],
         registry(),
         biomes(),

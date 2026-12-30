@@ -248,7 +248,7 @@ fn text(nbt: &Compound, key: &str) -> Option<String> {
 /// before a container's loot is unpacked: `StructureTemplate.placeInWorld`
 /// hands the template's block entity NBT to `loadWithComponents`, which is
 /// what a chunk load does with a saved one.
-fn generated_block_entity(block: &str, nbt: &Compound) -> Option<BlockEntity> {
+pub(crate) fn generated_block_entity(block: &str, nbt: &Compound) -> Option<BlockEntity> {
     let declared = crate::block_entity_types::type_for(block);
     // A mod sign has no vanilla block name; its saved entity id is still vanilla's.
     let fallback = BlockEntity::for_block(block).or_else(|| {

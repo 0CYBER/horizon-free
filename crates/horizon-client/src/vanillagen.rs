@@ -12,6 +12,7 @@ use horizon_core::{
     position::ChunkPos,
     ticks::{ProtoChunkTicks, SavedTick, TickTypeId},
 };
+use horizon_items::saved_items::drop_undecodable;
 use std::{path::Path, sync::Arc};
 use {
     horizon_core::nbt::Tag,
@@ -142,6 +143,8 @@ struct ResidentProto {
     stand_in: bool,
     /// A saved chunk under upgrade: the structures it references as saved, which stay.
     old_structures: Option<StructureRefs>,
+    /// From `SavedProto`: the saved items are decoded as the chunk finishes.
+    item_registry: Option<Arc<horizon_client_core::registries::Registries>>,
 }
 type StructureRefs = Vec<(Arc<str>, (i32, i32))>;
 struct SavedBiomeCells {
@@ -1450,6 +1453,7 @@ impl ChunkGenerator for VanillaTerrain {
                     saved_noise_biomes: None,
                     stand_in: false,
                     old_structures: None,
+                    item_registry: None,
                 })))
             }
             Err(e) => {
@@ -1479,6 +1483,7 @@ impl ChunkGenerator for VanillaTerrain {
                 noise_biomes: None,
                 retrogen: None,
                 terrain_pending: false,
+                item_registry: None,
             },
         );
         // ChunkStatusTasks.full / SerializableChunkData.read: a full chunk stands in
@@ -1584,15 +1589,17 @@ impl ChunkGenerator for VanillaTerrain {
                         c.saved_biomes,
                         c.saved_noise_biomes,
                         c.old_structures,
+                        c.item_registry,
                     ),
                     VanillaProto::Failed(..) => unreachable!(),
                 })
                 .collect();
             let (mut chunks, mut saved_biomes, mut saved_noise_biomes) =
                 (Vec::new(), Vec::new(), Vec::new());
-            let mut old_structures = Vec::new();
-            for (chunk, biomes, noise, old) in values {
+            let (mut old_structures, mut item_registries) = (Vec::new(), Vec::new());
+            for (chunk, biomes, noise, old, items) in values {
                 old_structures.push(old);
+                item_registries.push(items);
                 chunks.push(chunk);
                 saved_biomes.push(biomes);
                 saved_noise_biomes.push(noise);
@@ -1623,14 +1630,17 @@ impl ChunkGenerator for VanillaTerrain {
             for (chunk, &[dx, dz]) in array.iter_mut().zip(&shifts) {
                 chunk.shift_chunks([-dx, -dz]);
             }
-            for (((((slot, chunk), saved_biomes), saved_noise_biomes), stand_in), old_structures) in
-                region
-                    .iter_mut()
-                    .zip(array)
-                    .zip(saved_biomes)
-                    .zip(saved_noise_biomes)
-                    .zip(stand_ins)
-                    .zip(old_structures)
+            for (
+                (((((slot, chunk), saved_biomes), saved_noise_biomes), stand_in), old_structures),
+                items,
+            ) in region
+                .iter_mut()
+                .zip(array)
+                .zip(saved_biomes)
+                .zip(saved_noise_biomes)
+                .zip(stand_ins)
+                .zip(old_structures)
+                .zip(item_registries)
             {
                 *slot = Box::new(VanillaProto::Ready(Box::new(ResidentProto {
                     terrain_chunk: chunk,
@@ -1638,6 +1648,7 @@ impl ChunkGenerator for VanillaTerrain {
                     saved_noise_biomes,
                     stand_in,
                     old_structures,
+                    item_registry: items,
                 })));
             }
         } else {
@@ -1762,6 +1773,7 @@ impl ChunkGenerator for VanillaTerrain {
             retrogen: chunk.terrain.below_zero_retrogen().cloned(),
             // A restored chunk has had its terrain step.
             terrain_pending: false,
+            item_registry: chunk.item_registry.clone(),
         })
     }
     fn resume_proto(&self, worker: &mut GeneratorWorker, saved: &SavedProto) -> Option<Proto> {
@@ -1796,6 +1808,7 @@ impl ChunkGenerator for VanillaTerrain {
             saved_noise_biomes: None,
             stand_in: false,
             old_structures: None,
+            item_registry: None,
         }))))
     }
     fn mark_stand_in(&self, proto: &mut Proto) {
@@ -1817,7 +1830,9 @@ impl ChunkGenerator for VanillaTerrain {
             noise_biomes,
             retrogen,
             terrain_pending,
+            item_registry,
         } = saved;
+        chunk.item_registry = item_registry;
         let column = &column;
         // SaveDir already baked biome-only upgrades. A chunk still to get its terrain below
         // y 0 has no block biomes yet: its noise biomes were resolved while generating. Until
@@ -1973,6 +1988,24 @@ impl ChunkGenerator for VanillaTerrain {
             .take()
             .map(Arc::unwrap_or_clone)
             .unwrap_or_default();
+        if let Some(registry) = chunk.item_registry.take() {
+            let mut pending = std::mem::take(&mut chunk.block_entities);
+            for ([x, y, z], nbt) in &mut pending {
+                // One that does not decode, or is packed, is kept as saved.
+                let block = chunk.block_name(*x, *y, *z);
+                if crate::structure_blocks::generated_block_entity(block, nbt).is_none() {
+                    continue;
+                }
+                let mut record = Tag::Compound(std::mem::take(nbt));
+                if !crate::entity_nbt::flag(&record, "keepPacked") {
+                    drop_undecodable(&mut record, &registry);
+                }
+                if let Tag::Compound(record) = record {
+                    *nbt = record;
+                }
+            }
+            chunk.block_entities = pending;
+        }
         out.block_entities = crate::structure_blocks::promote(
             &chunk.block_entities,
             |x, y, z| chunk.block_name(x, y, z),

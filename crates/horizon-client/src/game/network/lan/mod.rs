@@ -3740,6 +3740,7 @@ impl Game<'_> {
         let published = self.published_port().is_some();
         // The player's stacks are built against this world's item prototypes.
         let prototypes = self.items().component_defaults.clone();
+        let registry = self.items().component_registry.clone();
         let recipe_index = world_stations!(self).recipe_index.clone();
         let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
         let Some(host) = self.lan.as_mut() else {
@@ -3763,12 +3764,23 @@ impl Game<'_> {
             // everyone else their own.
             let known = match owner.filter(|o| o.uuid == g.uuid) {
                 Some(o) => {
-                    let known =
-                        playerdata::try_load_owner(g, &root, o.saved.as_deref(), &prototypes)?;
+                    let known = playerdata::try_load_owner(
+                        g,
+                        &root,
+                        o.saved.as_deref(),
+                        &prototypes,
+                        Some(&registry),
+                    )?;
                     o.saved = None;
                     known
                 }
-                None => playerdata::try_load_disk(g, &root, &prototypes, provenance.is_some())?,
+                None => playerdata::try_load_disk(
+                    g,
+                    &root,
+                    &prototypes,
+                    Some(&registry),
+                    provenance.is_some(),
+                )?,
             };
             // ServerRecipeBook.loadUntrusted: recipes the manager does not have are dropped.
             g.recipe_book.recipes.retain(|r| recipe_index.contains(r));

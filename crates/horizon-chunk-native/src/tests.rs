@@ -142,6 +142,7 @@ fn proto(chunk: Chunk) -> NamedTag {
             noise_biomes: None,
             retrogen: None,
             terrain_pending: false,
+            item_registry: None,
         },
         context.registry,
         context.biomes,

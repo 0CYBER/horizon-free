@@ -3242,6 +3242,7 @@ fn a_late_border_proto_cannot_replace_a_finished_chunk_until_deleted() {
         noise_biomes: None,
         retrogen: None,
         terrain_pending: false,
+        item_registry: None,
     };
     let full = Arc::new(Chunk::empty(-1, -33));
     save.save_later(&[full], assets.registry, &biomes).unwrap();

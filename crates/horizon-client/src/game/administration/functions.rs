@@ -955,6 +955,7 @@ impl Game<'_> {
             && let Some(tables) = self.save.tables.get()
         {
             tables.install_component_item_tags(&item_tags);
+            tables.install_saved_item_registry(self.items().component_registry.clone());
         }
         let reg = &mut self.ui.registries;
         reg.item_tags.clone_from(&item_tags);

@@ -3,3 +3,5 @@ horizon-client game::persist::completion_tests::a_saved_vehicle_without_its_atta
 horizon-client game::persist::completion_tests::a_saved_vehicle_already_in_the_world_without_its_attach_is_retried_not_discarded lib daily resources
 horizon-client game::persist::completion_tests::a_ridden_armor_stand_and_passenger_keep_their_attachments lib daily resources
 horizon-client game::shoulders::mod_parrot_tests::a_silent_players_shoulder_parrot_does_not_imitate lib daily resources
+horizon-client game::persist::completion_tests::saved_items_are_decoded_only_as_their_entity_loads lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::shoulder_and_spawner_mobs_drop_undecodable_items lib daily resources

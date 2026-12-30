@@ -1095,3 +1095,54 @@ fn off_level_boat_keeps_pending_leash_in_saves_and_transfers() {
         assert_eq!(saved.get("leash"), Some(&expected));
     });
 }
+
+/// `ItemStack.CODEC` leaves out what it cannot decode as an entity loads; a mob whose record has
+/// to stay as saved keeps it.
+#[test]
+#[ignore = "daily"]
+fn saved_items_are_decoded_only_as_their_entity_loads() {
+    with_game(|game| {
+        let record = |kind: &str, uuid: i32, at: &str, components: &str| {
+            horizon_core::nbt::parse_snbt(&format!(
+                r#"{{id:"{kind}",{at}UUID:[I;161,26,3,{uuid}],equipment:{{head:{{id:"minecraft:bat_spawn_egg",count:3{components}}}}}}}"#
+            ))
+            .unwrap()
+            .0
+        };
+        let old = r#",components:{"minecraft:entity_data":{id:"Bat"}}"#;
+        let pos = "Pos:[4.5d,200.0d,4.5d],";
+        game.spawn_loaded_entity((0, 0), record("minecraft:armor_stand", 700, pos, old), None);
+        let stand = game.armor_stands.last().expect("the stand loads").id;
+        let saved = game.command_target_nbt(Target::Stand(stand)).unwrap();
+        assert_eq!(
+            saved.get("equipment"),
+            record("minecraft:armor_stand", 700, pos, "").get("equipment")
+        );
+
+        // Of two riders, the one whose UUID is taken does not load and stays as saved.
+        let riders = [700, 703].map(|uuid| record("minecraft:armor_stand", uuid, pos, old));
+        let pig = passenger_record("pig", 702, riders.to_vec());
+        game.spawn_loaded_entity((0, 0), pig, None);
+        let pig = id(game, 702).expect("the pig loads");
+        let saved = game.command_target_nbt(Target::Mob(pig)).unwrap();
+        let Some(Tag::List(riders)) = saved.get("Passengers") else {
+            panic!("both riders are saved");
+        };
+        for (rider, components) in [(700, old), (703, "")] {
+            let saved = riders
+                .iter()
+                .find(|tag| entity_nbt::uuid(tag) == Some([161, 26, 3, rider]))
+                .expect("a saved rider");
+            assert_eq!(
+                saved.get("equipment"),
+                record("minecraft:armor_stand", rider, pos, components).get("equipment")
+            );
+        }
+
+        // A mob without a position waits for chunk (0, 0).
+        game.world.chunks.remove(&(0, 0));
+        let waiting = record("minecraft:zombie", 701, "", old);
+        game.spawn_loaded_entity((3, 3), waiting.clone(), None);
+        assert_eq!(game.persist.unknown.get(&(3, 3)), Some(&vec![waiting]));
+    });
+}

@@ -538,6 +538,7 @@ mod tests {
                         &mut joined,
                         world.path(),
                         &Default::default(),
+                        None,
                         active
                     )
                     .unwrap()

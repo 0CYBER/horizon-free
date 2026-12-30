@@ -9,6 +9,8 @@ use crate::{
         Level, load_player_file, load_player_with_source, put, uuid_from_tag, uuid_tag, write_dat,
     },
 };
+use horizon_client_core::registries::Registries;
+use horizon_items::saved_items::drop_undecodable;
 use horizon_protocol::crypto::uuid_string;
 use std::{
     path::{Path, PathBuf},
@@ -101,7 +103,7 @@ pub fn load_disk(
     prototypes: &crate::item_data::ItemPrototypes,
     provenance: bool,
 ) -> bool {
-    try_load_disk(guest, world, prototypes, provenance).unwrap_or(false)
+    try_load_disk(guest, world, prototypes, None, provenance).unwrap_or(false)
 }
 
 /// Keep local paths in the server log. Send a readable reason even to
@@ -118,11 +120,15 @@ pub fn try_load_disk(
     guest: &mut Guest,
     world: &Path,
     prototypes: &crate::item_data::ItemPrototypes,
+    registry: Option<&Registries>,
     provenance: bool,
 ) -> std::io::Result<bool> {
-    let Some(tag) = load_player_file(&path(world, guest.uuid))? else {
+    let Some(mut tag) = load_player_file(&path(world, guest.uuid))? else {
         return Ok(false);
     };
+    if let Some(registry) = registry {
+        drop_undecodable(&mut tag, registry);
+    }
     let mut level = Level {
         health: 20.0,
         food: 20,
@@ -151,7 +157,7 @@ pub fn load_owner(
     saved: Option<&Level>,
     prototypes: &crate::item_data::ItemPrototypes,
 ) -> bool {
-    try_load_owner(guest, world, saved, prototypes).unwrap_or(false)
+    try_load_owner(guest, world, saved, prototypes, None).unwrap_or(false)
 }
 
 pub fn try_load_owner(
@@ -159,6 +165,7 @@ pub fn try_load_owner(
     world: &Path,
     saved: Option<&Level>,
     prototypes: &crate::item_data::ItemPrototypes,
+    registry: Option<&Registries>,
 ) -> std::io::Result<bool> {
     if let Some(level) = saved.filter(|l| l.singleplayer_file) {
         if level.player_uuid != Some(uuid_ints(guest.uuid)) {
@@ -167,7 +174,7 @@ pub fn try_load_owner(
         apply(guest, level, prototypes);
         return Ok(level.position.is_some());
     }
-    if try_load_disk(guest, world, prototypes, false)? {
+    if try_load_disk(guest, world, prototypes, registry, false)? {
         return Ok(true);
     }
     Ok(saved.is_some_and(|level| {

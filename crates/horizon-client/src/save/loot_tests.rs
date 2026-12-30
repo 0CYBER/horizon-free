@@ -842,3 +842,117 @@ fn randomizable_container_distinguishes_chests_and_slotless_mod_entities() {
     )));
     assert!(!randomizable_container(&placeholder, "test:machine"));
 }
+
+/// A spawn egg whose saved entity type no registry holds, as a 1.10 world's upgrade leaves it.
+const OLD_EGG: &str = r#"{Slot:0b,id:"minecraft:bat_spawn_egg",count:3,components:{"minecraft:entity_data":{id:"Bat"}}}"#;
+const DECODED_EGG: &str = r#"{Slot:0b,id:"minecraft:bat_spawn_egg",count:3}"#;
+
+#[test]
+fn a_full_chunks_block_entity_items_are_decoded_against_the_worlds_registry() {
+    let (registry, biomes) = fixture();
+    let read = |input: &str| horizon_core::nbt::parse_snbt(input).unwrap().0;
+    let chest = registry.default_state("minecraft:chest").unwrap();
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.set(1, 64, 2, chest.0);
+    let mut saved = encode(&chunk, &registry, &biomes);
+    let Tag::Compound(fields) = &mut saved.tag else {
+        panic!("saved chunk must be a compound");
+    };
+    fields.insert(
+        "block_entities".into(),
+        Tag::List(vec![read(&format!(
+            r#"{{id:"minecraft:chest",x:1,y:64,z:2,Items:[{OLD_EGG}]}}"#
+        ))]),
+    );
+    let tables = SaveTables::for_heightmaps(crate::assets::Properties::for_tests(&[]));
+    tables.install_saved_item_registry(Arc::default());
+    let items = |saved: &NamedTag| {
+        let loaded = decode_with(
+            saved,
+            &registry,
+            &biomes,
+            Some(&tables),
+            ColumnLayout::VANILLA,
+        )
+        .expect("load chunk");
+        loaded.saved.as_ref().unwrap().block_entity_sources[0]
+            .1
+            .get("Items")
+            .cloned()
+    };
+    assert_eq!(items(&saved), Some(Tag::List(vec![read(DECODED_EGG)])));
+
+    // A strict read, as crash recovery does before it rewrites a chunk, changes nothing.
+    let context = BackendContext {
+        registry: &registry,
+        biomes: &biomes,
+        tables: Some(&tables),
+        shape: LevelShape::OVERWORLD,
+    };
+    let mut rest = Chunk::empty(0, 0);
+    rest.set(1, 64, 2, chest.0);
+    decode_rest_strict(&saved, &mut rest, &context).expect("a lossless read");
+    let full = decode_saved_full_strict(&saved, &context).expect("a lossless read");
+    for chunk in [rest, full] {
+        assert_eq!(
+            chunk.saved.as_ref().unwrap().block_entity_sources[0]
+                .1
+                .get("Items"),
+            Some(&Tag::List(vec![read(OLD_EGG)]))
+        );
+    }
+
+    // One without a position does not load, and is kept as saved.
+    let lost = read(&format!(r#"{{id:"minecraft:chest",Items:[{OLD_EGG}]}}"#));
+    let mut unplaced = saved.clone();
+    put(
+        &mut unplaced.tag,
+        "block_entities",
+        Tag::List(vec![lost.clone()]),
+    );
+    let loaded = decode_with(
+        &unplaced,
+        &registry,
+        &biomes,
+        Some(&tables),
+        ColumnLayout::VANILLA,
+    )
+    .expect("load chunk");
+    assert_eq!(loaded.saved.as_ref().unwrap().block_entities, [lost]);
+
+    // A proto chunk's block entities are saved again as they were.
+    let mut proto = saved.clone();
+    let Tag::Compound(fields) = &mut proto.tag else {
+        unreachable!()
+    };
+    fields.insert("status".into(), Tag::String("minecraft:features".into()));
+    let loaded = decode_proto(
+        &proto,
+        &registry,
+        &biomes,
+        Some(&tables),
+        ColumnLayout::VANILLA,
+    )
+    .expect("load proto chunk");
+    let again = encode_proto(&loaded, &registry, &biomes, None, LevelShape::OVERWORLD);
+    let block_entities = |saved: &NamedTag| saved.tag.get("block_entities").cloned();
+    assert_eq!(block_entities(&again), block_entities(&proto));
+}
+
+/// The world's opener is read before its registry is loaded.
+#[test]
+fn the_openers_saved_items_are_decoded_once_the_registry_is_loaded() {
+    let read = |input: &str| horizon_core::nbt::parse_snbt(input).unwrap().0;
+    let tag = read(&format!("{{Inventory:[{OLD_EGG}],EnderItems:[{OLD_EGG}]}}"));
+    let mut level = Level::default();
+    level.read_player(&tag);
+    level.player_extra = Some(tag);
+    level.drop_undecodable_items(&Default::default());
+    assert_eq!(
+        level.inventory,
+        [(0, "minecraft:bat_spawn_egg".to_owned(), 3, 0)]
+    );
+    assert!(level.inventory_components.is_empty());
+    let kept = level.ender_items[0].as_ref().expect("the egg");
+    assert_eq!((kept.count, &kept.extra), (3, &None));
+}

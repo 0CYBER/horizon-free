@@ -1014,6 +1014,47 @@ fn a_resumed_old_chunk_saves_what_its_structure_pieces_placed() {
     assert_eq!(pieces[0].get("hps"), Some(&Tag::Byte(1)));
 }
 
+#[test]
+#[ignore = "daily"]
+fn an_upgrading_chunks_items_are_decoded_when_it_finishes() {
+    let resources = resources();
+    let read = |input: &str| horizon_core::nbt::parse_snbt(input).unwrap().0;
+    // A spawn egg as a 1.10 world's upgrade leaves it: no registry holds "Bat".
+    let old = r#"{Slot:0b,id:"minecraft:bat_spawn_egg",count:3,components:{"minecraft:entity_data":{id:"Bat"}}}"#;
+    let decoded = r#"{Slot:0b,id:"minecraft:bat_spawn_egg",count:3}"#;
+    // A packed one is not decoded until its chunk runs.
+    for (packed, expected) in [(0, decoded), (1, old)] {
+        let mut record = old_record(
+            resources.assets.registry,
+            &resources.biomes,
+            crate::chunk::LevelShape::OVERWORLD,
+        );
+        let Tag::Compound(root) = &mut record.tag else {
+            panic!("a compound");
+        };
+        root.insert(
+            "block_entities".into(),
+            Tag::List(vec![read(&format!(
+                r#"{{id:"minecraft:chest",x:3,y:40,z:3,keepPacked:{packed}b,Items:[{old}]}}"#
+            ))]),
+        );
+        let (_folder, save, generator) = saved_world(&record, &resources);
+        let tables = save.tables.get().expect("tables");
+        tables.install_saved_item_registry(Arc::default());
+        let chunk = generator.finish(generator.proto(&mut generator.worker(), 0, 0));
+        generator.save_finished(chunk);
+        let saved = save.read_record("region", 0, 0).expect("record").tag;
+        let Some(Tag::List(chests)) = saved.get("block_entities") else {
+            panic!("block entities");
+        };
+        assert_eq!(
+            chests[0].get("Items"),
+            Some(&Tag::List(vec![read(expected)])),
+            "packed: {packed}"
+        );
+    }
+}
+
 /// Every name in a record: compound keys and strings.
 fn collect_strings(tag: &Tag, into: &mut std::collections::BTreeSet<String>) {
     match tag {

@@ -1970,6 +1970,9 @@ pub struct SavedProto {
     pub retrogen: Option<horizon_world::retrogen::BelowZeroRetrogen>,
     /// Saved before the retrogen ran its terrain step, so nothing below y 0 is generated yet.
     pub terrain_pending: bool,
+    /// The registry the saved block entities' items are decoded against once the chunk
+    /// finishes. Until then they stay as saved, as in vanilla's proto chunk.
+    pub item_registry: Option<std::sync::Arc<horizon_client_core::registries::Registries>>,
 }
 
 /// Original metadata for a container whose loot has not been accessed.

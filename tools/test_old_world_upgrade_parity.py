@@ -39,8 +39,6 @@ the blocks of chunks generated beside the old ones are not compared. The origina
 ores on upgrade, in a different order each run). A missing sample world is made by tools/datafix_worlds.py,
 which also checks that an existing one is still as it was made.
 
-1.12.2 runs only when named: its blocks and biomes upgrade as in vanilla, but some item data does not yet.
-
   test_old_world_upgrade_parity.py [--binary HORIZON] [VERSION...]
   test_old_world_upgrade_parity.py --compare VANILLA_WORLD OTHER_WORLD VERSION   # two saved worlds, no servers
 """
@@ -755,14 +753,14 @@ def serve(command, directory, label, area, running):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('versions', nargs='*', help=f'of {", ".join(AREAS)} (default: {", ".join(DEFAULT)})')
+    parser.add_argument('versions', nargs='*', help=f'of {", ".join(AREAS)} (default: all)')
     parser.add_argument('--binary', type=Path, help='prebuilt Horizon server (otherwise build fast)')
     parser.add_argument('--out', type=Path, default=lab.LOCAL / 'old-world-upgrade-parity', help='logs and report')
     parser.add_argument('--keep', action='store_true', help='keep the saved worlds')
     parser.add_argument('--compare', nargs=2, type=Path, metavar=('VANILLA_WORLD', 'OTHER_WORLD'),
                         help='compare two saved worlds of one version instead of running servers')
     args = parser.parse_args()
-    versions = list(dict.fromkeys(args.versions)) or list(DEFAULT)
+    versions = list(dict.fromkeys(args.versions)) or list(AREAS)
     unknown = [v for v in versions if v not in AREAS]
     if unknown:
         parser.error(f'no area for {", ".join(unknown)}: choose from {", ".join(AREAS)}')

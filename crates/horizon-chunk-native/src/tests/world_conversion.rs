@@ -103,6 +103,7 @@ fn fixture_dimension(root: &Path, shape: LevelShape, seed: u64) -> [NamedTag; 4]
             noise_biomes: None,
             retrogen: None,
             terrain_pending: false,
+            item_registry: None,
         },
         base.registry,
         base.biomes,

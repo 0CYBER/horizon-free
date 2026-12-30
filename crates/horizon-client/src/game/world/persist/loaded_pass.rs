@@ -1,5 +1,6 @@
 //! Save visibility while authoritative rows are lent out.
 use super::*;
+use horizon_items::saved_items::drop_undecodable;
 
 // A fresh summon also passes through the recursive entity loader. World
 // saves remain world saves when the optional provenance feature is off.
@@ -343,6 +344,10 @@ impl Game<'_> {
                 self.spawn_loaded_entity_inner(key, tree, None, reason, disk_provenance, child);
             }
             return;
+        }
+        // As the entity loads: a record kept instead keeps its items as saved.
+        if is_mob || entity_nbt::position(&tag).is_some() {
+            drop_undecodable(&mut tag, &self.items().component_registry);
         }
         if (matches!(
             kind.as_str(),

@@ -1,7 +1,7 @@
 use super::{
     ATTACHMENTS_KEY, BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, BackendContext, BlockState, Chunk,
-    HashSet, NamedTag, PalettedContainer, Result, Tag, block_strategy, decode_rest,
-    decode_saved_full, encode_rest, fluid_id, number,
+    HashSet, NamedTag, PalettedContainer, Result, Tag, block_strategy, decode_after_sections,
+    decode_saved_column, decode_structure_refs, encode_rest, fluid_id, number,
 };
 use horizon_core::paletted::Strategy;
 use std::collections::HashMap;
@@ -116,7 +116,9 @@ pub fn decode_saved_full_strict(root: &NamedTag, context: &BackendContext<'_>) -
             }
         }
     }
-    let chunk = decode_saved_full(root, context).ok_or("could not decode full Anvil chunk")?;
+    // Saved items stay as they are: the check below takes no loss.
+    let chunk =
+        decode_saved_column(root, context, None).ok_or("could not decode full Anvil chunk")?;
     let tables = context.tables.ok_or("strict decode requires SaveTables")?;
     check_ticks(tag, "block_ticks", (chunk.x, chunk.z), |name| {
         tables.block_ids.contains_key(name)
@@ -253,7 +255,9 @@ pub fn decode_rest_strict(
     chunk: &mut Chunk,
     context: &BackendContext<'_>,
 ) -> Result<()> {
-    decode_rest(root, chunk, context.registry, context.tables);
+    decode_structure_refs(&root.tag, chunk);
+    // Saved items stay as they are: the check below takes no loss.
+    decode_after_sections(root, chunk, context.registry, context.tables, None);
     check_block_entities(&root.tag, chunk, context)
 }
 

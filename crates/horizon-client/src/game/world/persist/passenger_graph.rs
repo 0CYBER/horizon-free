@@ -344,6 +344,10 @@ impl Game<'_> {
             let Some(at) = entity_nbt::position(&tag) else {
                 continue;
             };
+            horizon_items::saved_items::drop_undecodable(
+                &mut tag,
+                &self.items().component_registry,
+            );
             // The general codec validates and joins the entire subtree atomically.
             let children = if crate::game::general::general_type_catalog()
                 .slot(&kind)
