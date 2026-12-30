@@ -1505,6 +1505,74 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn a_double_chest_menus_second_half_slots_write_that_half() {
+        with_game(|game| {
+            open_to_lan(game);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let level = game.level("minecraft:overworld").unwrap();
+            let chest = game.pack.assets.registry.default_state("minecraft:chest");
+            // Facing north, the right half is east of the left one and comes first in the menu.
+            let (right, left) = ((1, 64, 0), (0, 64, 0));
+            for (pos, half) in [(left, "left"), (right, "right")] {
+                let registry = &game.pack.assets.registry;
+                let mut state = registry.state(chest.unwrap()).unwrap().clone();
+                state.properties.insert("type".into(), half.into());
+                let state = registry.resolve(&state).unwrap();
+                assert_eq!(
+                    game.level_set_block(
+                        level,
+                        [pos.0, pos.1, pos.2],
+                        state,
+                        BlockUpdateFlags::NONE
+                    ),
+                    Ok(true)
+                );
+            }
+            let fill = |game: &mut super::Game<'_>, pos, item: &str| {
+                let Some(BlockEntity::Chest(items)) = game.world.block_entities.get_mut(&pos)
+                else {
+                    panic!("no chest")
+                };
+                items[0] = Some(ItemStack::new(item, 5));
+            };
+            fill(game, right, "minecraft:dirt");
+            fill(game, left, "minecraft:stick");
+            game.lan.as_mut().unwrap().hub.guests.push(guest(1));
+            let title = horizon_core::nbt::Tag::String("chest".into());
+            game.lan.as_mut().unwrap().hub.open_container(
+                1,
+                "minecraft:generic_9x6",
+                None,
+                title,
+                right,
+                Slots::Double(right, left),
+                vec![None; 54],
+                None,
+            );
+            let menu = menu_of(game);
+            let held = |game: &super::Game<'_>, pos, slot: usize| {
+                let Some(BlockEntity::Chest(items)) = game.world.block_entities.get(&pos) else {
+                    panic!("no chest")
+                };
+                items[slot].as_ref().map(|s| (s.item.clone(), s.count))
+            };
+            let first = ItemPlace::MenuSlot { menu, slot: 27 };
+            let second = ItemPlace::MenuSlot { menu, slot: 28 };
+            assert_eq!(write(game, &first, "minecraft:stick", -2, false), 2);
+            assert_eq!(held(game, left, 0).unwrap().1, 5, "an abort puts it back");
+            assert_eq!(write(game, &first, "minecraft:stick", -2, true), 2);
+            assert_eq!(write(game, &second, "minecraft:stick", 4, true), 4);
+            assert_eq!(held(game, left, 0).unwrap().1, 3);
+            assert_eq!(held(game, left, 1).unwrap().1, 4);
+            assert_eq!(held(game, right, 0).unwrap().1, 5, "the right half is left");
+            assert_eq!(held(game, right, 1), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn a_chest_menus_slots_write_the_chest_and_the_inventory_and_an_abort_puts_them_back() {
         with_game(|game| {
             open_to_lan(game);

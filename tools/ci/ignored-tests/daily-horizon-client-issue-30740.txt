@@ -1,0 +1,1 @@
+horizon-client game::native_item_places::tests::a_double_chest_menus_second_half_slots_write_that_half lib daily resources

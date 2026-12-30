@@ -236,6 +236,55 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
     const MULTIBLOCK_ANCHOR: [i32; 3] = [10, 64, 10];
     const MULTIBLOCK_WING: [i32; 3] = [11, 64, 10];
     const DEFAULT_HANDLER_POS: [i32; 3] = [20, 64, 10];
+    const HALF_FIRST: [i32; 3] = [30, 64, 10];
+    const HALF_SECOND: [i32; 3] = [31, 64, 10];
+    // The indices written in the two halves' handler, by insert or extract.
+    static HALF_WRITES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+    /// Both halves of a double chest in one handler: 27 slots of each.
+    struct HalvesItems {
+        level: LevelRef,
+    }
+    impl ResourceHandler<ItemResource> for HalvesItems {
+        fn backing(&self, _host: &mut dyn ServerHost, index: usize) -> Option<StorageSlot> {
+            let pos = [HALF_FIRST, HALF_SECOND][index / 27];
+            Some(StorageSlot::new(self.level, pos, index % 27))
+        }
+        fn size(&self, _: &mut dyn ServerHost) -> usize {
+            54
+        }
+        fn resource(&self, _: &mut dyn ServerHost, _: usize) -> Option<ItemResource> {
+            None
+        }
+        fn amount(&self, _: &mut dyn ServerHost, _: usize) -> u32 {
+            0
+        }
+        fn capacity(&self, _: &mut dyn ServerHost, _: usize, _: &ItemResource) -> u32 {
+            64
+        }
+        fn insert(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            index: usize,
+            _: &ItemResource,
+            amount: u32,
+        ) -> u32 {
+            HALF_WRITES.lock().unwrap().push(index);
+            amount
+        }
+        fn extract(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            index: usize,
+            _: &ItemResource,
+            amount: u32,
+        ) -> u32 {
+            HALF_WRITES.lock().unwrap().push(index);
+            amount
+        }
+    }
 
     struct MultiblockItems {
         level: LevelRef,
@@ -350,6 +399,20 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
 
     const MULTI_BLOCK: BlockKey = BlockKey(1);
     const PLAIN_BLOCK: BlockKey = BlockKey(2);
+    const HALF_BLOCK: BlockKey = BlockKey(3);
+
+    /// Exposes only the second half's first slot, from either half.
+    struct HalfProvider;
+    impl BlockCapabilityProvider<dyn ResourceHandler<ItemResource>> for HalfProvider {
+        fn provide(
+            &self,
+            _host: &mut dyn ServerHost,
+            at: BlockSide,
+        ) -> Option<Box<dyn ResourceHandler<ItemResource>>> {
+            let halves = HalvesItems { level: at.level };
+            Some(Box::new(crate::SingleIndex::new(halves, 27)))
+        }
+    }
 
     struct TestProviders;
 
@@ -392,6 +455,12 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
             } else if block == Some(PLAIN_BLOCK) {
                 Some((
                     BlockProviderOf::ResourceHandlerItemResource(Arc::new(PlainProvider)),
+                    "testmod",
+                    false,
+                ))
+            } else if block == Some(HALF_BLOCK) {
+                Some((
+                    BlockProviderOf::ResourceHandlerItemResource(Arc::new(HalfProvider)),
                     "testmod",
                     false,
                 ))
@@ -459,6 +528,8 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
     struct BackingHost {
         level: LevelRef,
         menu: MenuRef,
+        // Only its transactions are used.
+        transactions: FakeHost,
     }
 
     impl crate::prelude::LevelsBackend for BackingHost {
@@ -473,6 +544,8 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
                 Some(MULTI_BLOCK)
             } else if pos == DEFAULT_HANDLER_POS {
                 Some(PLAIN_BLOCK)
+            } else if pos == HALF_FIRST || pos == HALF_SECOND {
+                Some(HALF_BLOCK)
             } else {
                 None
             }
@@ -491,8 +564,22 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
                     slot: 2,
                 }),
                 1 => Some(MenuSlotBacking::Player(0)),
+                2 | 3 => Some(MenuSlotBacking::BlockEntity {
+                    level: self.level,
+                    pos: [HALF_FIRST, HALF_SECOND][slot - 2],
+                    slot: 0,
+                }),
                 _ => None,
             }
+        }
+        fn menu_slot(&self, _: MenuRef, _: usize) -> Option<Option<ItemStack>> {
+            Some(None)
+        }
+        fn menu_slot_holds(&self, _: MenuRef, _: usize, _: &ItemStack) -> Option<u32> {
+            Some(64)
+        }
+        fn menu_slot_gives(&self, _: MenuRef, _: usize) -> Option<bool> {
+            Some(true)
         }
     }
 
@@ -507,7 +594,15 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
     impl Backend for BackingHost {}
     impl BackendMut for BackingHost {}
     crate::impl_host_areas!(BackingHost);
-    crate::impl_server_host_areas!(BackingHost);
+    crate::impl_server_host_areas!(BackingHost, except(mod_state));
+    impl crate::prelude::ModStateServerHost for BackingHost {
+        fn transaction_open(&mut self) -> crate::TransactionSeal {
+            self.transactions.transaction_open()
+        }
+        fn transaction_close(&mut self, seal: &crate::TransactionSeal, commit: bool) {
+            self.transactions.transaction_close(seal, commit);
+        }
+    }
     crate::impl_backend_areas!(BackingHost, except(items, levels, menus));
     crate::impl_backend_mut_areas!(BackingHost);
 
@@ -536,7 +631,11 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
         window: 1,
         generation: 1,
     };
-    let mut host = BackingHost { level, menu };
+    let mut host = BackingHost {
+        level,
+        menu,
+        transactions: FakeHost::new(),
+    };
 
     // Two blocks of a multiblock report identical backing slots.
     let anchor_cap = level
@@ -629,4 +728,27 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
         None
     );
     assert_eq!(ItemPlace::Scratch(1).backing(&mut host), None);
+
+    // Only the second half's first slot is exposed: the first half's slot 0 has the same
+    // number there, and writing it would change the second half's.
+    let (_, resources) = host_with(&[("minecraft:dirt", 64)]);
+    let moved = |host: &mut BackingHost, slot, insert| {
+        let place = ItemPlace::MenuSlot { menu, slot };
+        let host: &mut dyn ServerHost = host;
+        host.transaction(|host, tx| {
+            Ok::<_, ()>(match insert {
+                true => place.insert(host, tx, &resources[0], 4),
+                false => place.extract(host, tx, &resources[0], 4),
+            })
+        })
+        .unwrap()
+    };
+    for insert in [true, false] {
+        assert_eq!(moved(&mut host, 2, insert), 0);
+    }
+    assert_eq!(*HALF_WRITES.lock().unwrap(), [] as [usize; 0]);
+    for insert in [true, false] {
+        assert_eq!(moved(&mut host, 3, insert), 4);
+    }
+    assert_eq!(*HALF_WRITES.lock().unwrap(), [27, 27]);
 }

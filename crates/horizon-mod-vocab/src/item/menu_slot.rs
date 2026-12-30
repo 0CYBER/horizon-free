@@ -11,14 +11,18 @@ pub enum MenuSlotBacking {
     /// Index `.0` of the menu's player's [`ENTITY_ITEMS`](crate::ENTITY_ITEMS): the inventory
     /// 0..36, the armour 36..40 from feet to head, the off hand 40.
     Player(usize),
-    /// Slot `slot` of the block entity at `pos`, through its [`ITEMS`](crate::ITEMS) handler.
-    /// Shares the same `(level, pos, slot)` identity as [`StorageSlot`](crate::StorageSlot).
+    /// Slot `slot` of the block entity at `pos`: the same `(level, pos, slot)` identity as
+    /// [`StorageSlot`](crate::StorageSlot). `slot` is not always the index in the
+    /// [`ITEMS`](crate::ITEMS) handler at `pos`: a double chest's handler covers both halves
+    /// (54 slots) from either position. Write the menu slot through
+    /// [`ItemPlace::MenuSlot`](crate::ItemPlace::MenuSlot), or find the handler index whose
+    /// [`backing`](crate::ResourceHandler::backing) is this identity.
     BlockEntity {
         /// The level the block entity is in.
         level: LevelRef,
         /// The block entity's position.
         pos: [i32; 3],
-        /// The slot's index in the handler.
+        /// The slot's index in the block entity's own storage.
         slot: usize,
     },
     /// Slot `slot` of `entity`'s [`ENTITY_ITEMS`](crate::ENTITY_ITEMS): a chest minecart's, a
