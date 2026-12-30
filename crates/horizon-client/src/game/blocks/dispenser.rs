@@ -178,18 +178,7 @@ impl Slot {
 }
 
 fn equine(s: Species) -> bool {
-    matches!(
-        s,
-        Species::Horse
-            | Species::Donkey
-            | Species::Mule
-            | Species::SkeletonHorse
-            | Species::ZombieHorse
-            | Species::Camel
-            | Species::CamelHusk
-            | Species::Llama
-            | Species::TraderLlama
-    )
+    horizon_client::mobs::equine::is_equine(s)
 }
 /// Mobs with species-specific body equipment.
 pub(super) fn body_equipment_species(s: Species) -> bool {
