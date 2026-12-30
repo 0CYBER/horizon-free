@@ -474,11 +474,12 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
                     depth: &wgpu::TextureView,
                     view_proj: glam::Mat4,
                     boxes: &[TestBox]|
-     -> (u32, Vec<u32>, Vec<u32>) {
+     -> (u32, Vec<u32>, Vec<[u32; 3]>) {
         assert!(cull.begin(&device, false));
         let stamp = cull.stamp;
         let origins_data: Vec<[f32; 4]> = boxes
             .iter()
+            .chain(boxes)
             .map(|([x, y, z], _)| [*x, *y, *z, 0.0])
             .collect();
         let origins = device.create_buffer(&wgpu::BufferDescriptor {
@@ -497,16 +498,22 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
         queue.write_buffer(&globals, 0, bytemuck::bytes_of(&view_proj.to_cols_array()));
 
         let mut phase2 = deferred_draws(cull, boxes);
-        // Reverse the translucent list, with untested water in front and a tile last.
-        let mut water = vec![[12, 1, 0, 0, boxes.len() as u32]];
-        water.extend((0..boxes.len() as u32).rev().map(|i| [12, 1, 0, 0, i]));
-        water.push([12, 1, 0, 0, boxes.len() as u32 + 1]);
+        // In reverse order, each mixed section followed by a glass-only section with
+        // the same bounds. Unbounded water in front and a tile last must stay live.
+        let n = boxes.len() as u32;
+        let mut water = vec![[3072, 1, 0, 0, 2 * n]];
+        for i in (0..n).rev() {
+            water.push([12, 1, 0, 0, i]);
+            water.push([3072, 1, 0, 0, n + i]);
+        }
+        water.push([3072, 1, 0, 0, 2 * n + 1]);
         assert!(cull.attach_translucent(
             &device,
             &mut phase2,
             &water,
-            boxes.len() + 1,
-            &mut Vec::new()
+            origins_data.len() + 1,
+            &mut Vec::new(),
+            |i| boxes.get(i - boxes.len()).map(|&(_, bounds)| bounds),
         ));
         cull.bind_depth(&device, depth);
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -520,11 +527,21 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
         let (solid, translucent) = draws.as_chunks::<5>().0.split_at(boxes.len());
         assert_eq!(translucent.first(), water.first());
         assert_eq!(translucent.last(), water.last());
-        for (draw, &result) in translucent[1..=boxes.len()].iter().rev().zip(&results) {
-            assert_eq!(draw[1], u32::from(result == stamp));
-        }
-        (stamp, results, solid.iter().map(|d| d[1]).collect())
+        let pairs = translucent[1..=2 * boxes.len()].as_chunks::<2>().0;
+        let instances = solid
+            .iter()
+            .zip(pairs.iter().rev())
+            .enumerate()
+            .map(|(i, (draw, pair))| {
+                assert_eq!([pair[0][4], pair[1][4]], [i as u32, n + i as u32]);
+                [draw[1], pair[0][1], pair[1][1]]
+            })
+            .collect();
+        (stamp, results, instances)
     };
+    // The solid, paired translucent and standalone translucent counts for each box.
+    let hidden = [0; 3];
+    let seen = [1; 3];
 
     // Case 1: Even 64x36 reversed-Z perspective with a right-half wall at z = 0.002.
     let depth_even = make_depth(
@@ -562,7 +579,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     );
     let verdicts: Vec<bool> = results.iter().map(|&r| r == stamp).collect();
     assert_eq!(verdicts, vec![false, true, true, true, true, false]);
-    assert_eq!(instances, vec![0, 1, 1, 1, 1, 0]);
+    assert_eq!(instances, vec![hidden, seen, seen, seen, seen, hidden]);
 
     // Case 2: Odd 67x39 depth buffer filled to 0.875 (exact dyadic f32 so -10.0 + 0.875 + 10.0
     // roundtrips bit-exact for the depth-tie box) with a single-pixel sky hole (0.0) at the odd
@@ -607,7 +624,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
         vec![false, true, true, true],
         "odd 67x39 hole verdict"
     );
-    assert_eq!(instances, vec![0, 1, 1, 1]);
+    assert_eq!(instances, vec![hidden, seen, seen, seen]);
 
     // Case 3: OOM during pyramid allocation falls back to the 1x1 zeroed texture,
     // backs off repeated attempts at the same size, retries immediately when size
@@ -622,7 +639,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     frame_targets::begin_frame();
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_none()));
     assert_eq!(results, vec![stamp]);
-    assert_eq!(instances, vec![1]);
+    assert_eq!(instances, vec![seen]);
 
     // Same size during backoff: no retry attempt (`NO_ROOM` stays unspent) and
     // fallback remains active.
@@ -637,14 +654,14 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     frame_targets::NO_ROOM.set(0);
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_none()));
     assert_eq!(results, vec![stamp]);
-    assert_eq!(instances, vec![1]);
+    assert_eq!(instances, vec![seen]);
 
     // Size change clears backoff and retries immediately.
     let (stamp, results, instances) =
         run_case(&mut cull, &mut uploads, &depth_even, proj, &occluded_even);
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_some()));
     assert_ne!(results[0], stamp);
-    assert_eq!(instances, vec![0]);
+    assert_eq!(instances, vec![hidden]);
 
     // Same-size recovery after the bounded retry delay elapses.
     frame_targets::NO_ROOM.set(1);
@@ -654,7 +671,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     frame_targets::begin_frame();
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_none()));
     assert_eq!(results, vec![stamp]);
-    assert_eq!(instances, vec![1]);
+    assert_eq!(instances, vec![seen]);
     for frame in 0..HIZ_OOM_RETRY_MIN {
         if frame + 1 == HIZ_OOM_RETRY_MIN {
             frame_targets::NO_ROOM.set(1);
@@ -675,7 +692,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
         "pyramid allocation must recover at the same size after backoff expires"
     );
     assert_ne!(results[0], stamp);
-    assert_eq!(instances, vec![0]);
+    assert_eq!(instances, vec![hidden]);
 
     // Case 4: Same-size depth rebind under OOM is error-scoped, drops the stale
     // pyramid instead of caching a failed bind group, keeps the zero-depth fallback
@@ -693,7 +710,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     frame_targets::begin_frame();
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_none()));
     assert_eq!(results, vec![stamp]);
-    assert_eq!(instances, vec![1]);
+    assert_eq!(instances, vec![seen]);
 
     // Next frame with the same target never reuses a failed binding and stays backed off.
     frame_targets::NO_ROOM.set(1);
@@ -708,7 +725,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     frame_targets::NO_ROOM.set(0);
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_none()));
     assert_eq!(results, vec![stamp]);
-    assert_eq!(instances, vec![1]);
+    assert_eq!(instances, vec![seen]);
 
     cull.forget_depth();
     let (stamp, results, instances) = run_case(
@@ -720,7 +737,7 @@ fn compute_hiz_gpu_verdicts_visible_occluded_near_plane_and_odd_sizes() {
     );
     assert!(cull.hiz.as_ref().is_some_and(|h| h.pyramid.is_some()));
     assert_ne!(results[0], stamp);
-    assert_eq!(instances, vec![0]);
+    assert_eq!(instances, vec![hidden]);
 }
 
 #[test]
@@ -845,6 +862,12 @@ fn apply_readback_matches_pod_collect_aligned_and_unaligned() {
 fn a_small_hidden_count_leaves_the_gate_probing() {
     assert_eq!(gate(worth(0.9, 60_000), 3), (false, true));
     assert_eq!(gate(worth(0.9, 6_000_000), 3), (true, false));
+
+    // With one near section, the second draw is a far tile and cannot pay for a test.
+    let draws = [[60_000, 1, 0, 0, 0], [120_000, 1, 0, 0, 1]];
+    assert!(!worth_translucent(0.9, &draws, 1));
+    assert!(!worth_translucent(0.2, &draws, 2));
+    assert!(worth_translucent(0.9, &draws, 2));
 }
 
 #[test]
@@ -925,6 +948,7 @@ fn a_world_that_left_gives_its_cull_buffers_back() {
                 &[[12, 1, 0, 0, 0]],
                 count,
                 &mut Vec::new(),
+                |_| None,
             );
         assert_eq!(phase2.len(), count + usize::from(paired));
         let mut encoder = device.create_command_encoder(&Default::default());
