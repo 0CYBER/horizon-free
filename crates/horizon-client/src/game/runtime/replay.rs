@@ -1168,6 +1168,7 @@ impl Game<'_> {
             // The replay's synthetic connection goes: no detached menu
             // from it may outlive it.
             self.mod_screen_detached_menu = None;
+            self.tell_client_level_entities_leave();
             if let Some(mut remote) = self.remote.take() {
                 remote.session.disconnect();
             }

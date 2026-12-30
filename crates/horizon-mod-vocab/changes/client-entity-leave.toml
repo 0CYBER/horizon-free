@@ -1,0 +1,7 @@
+ids = [
+    "hook:client_entity_leave",
+    "type:ClientEntityLeaveEvent",
+    "type:ClientEntityLeaveReason",
+]
+why = "A client mod hears when an entity leaves the client's level (#31548), on any server, while its handle and attachments still answer: entity_leave_level and player_stop_tracking are server-side only, so it had to compare the whole list of entities every tick. ClientEntityLeaveReason tells a server's removal, a reused id and a closing level apart."
+migrate = "Additive hook with no effect when no mod listens."

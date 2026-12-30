@@ -359,6 +359,7 @@ impl Game<'_> {
                 r.stepped.remove(&id);
                 r.glowing.remove(&id);
                 r.entity_uuids.insert(uuid, id);
+                r.entities_left = false;
                 r.entities.insert(
                     id,
                     Tracked {
@@ -418,10 +419,14 @@ mod tests {
     }
 
     fn with_declared_type<R>(path: &'static str, f: impl FnOnce() -> R) -> R {
+        with_declared("testmod", Box::new(DeclareTypes(path)), f)
+    }
+
+    fn with_declared<R>(id: &'static str, hooks: Box<dyn Hooks>, f: impl FnOnce() -> R) -> R {
         mod_platform::__private::initialize().expect("test registration requires mod API runtime");
         let _phase =
             mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Registration);
-        let mods: Mods = vec![ModEntry::new("testmod", Box::new(DeclareTypes(path)))].into();
+        let mods: Mods = vec![ModEntry::new(id, hooks)].into();
         mod_platform::testing::with_mods(mods, || {
             let schema = mod_api::__private::RuleSchema {
                 category: &|_| false,
@@ -681,6 +686,57 @@ mod tests {
                 next.uuid = 7;
                 send(game, next);
                 assert!(game.remote.as_ref().unwrap().general_entities.contains(8));
+            });
+        });
+    }
+
+    /// `client_entity_leave` hears a mod's general entity too, and one that came alone into a new
+    /// level leaves with that one.
+    #[test]
+    #[ignore = "daily"]
+    fn a_general_entity_alone_in_a_new_level_is_told_to_leave() {
+        use mod_api::{ClientEntityLeaveEvent, ClientEntityLeaveReason, ClientHost};
+        type Told = std::sync::Arc<std::sync::Mutex<Vec<(u32, String, bool)>>>;
+        struct Heard(DeclareTypes, Told);
+        #[mod_api::__subscriptions]
+        impl Hooks for Heard {
+            fn register(&self, r: &mut dyn Registrar, context: &RegistrationContext) {
+                self.0.register(r, context);
+            }
+            fn client_entity_leave(
+                &self,
+                host: &mut dyn ClientHost,
+                event: &mut ClientEntityLeaveEvent<'_>,
+            ) {
+                assert_eq!(event.reason, ClientEntityLeaveReason::LevelClosed);
+                let reads = event.entity.position(host) == Some(event.position);
+                let told = (event.entity.id(), event.kind.to_string(), reads);
+                self.1.lock().unwrap().push(told);
+            }
+        }
+        let told = Told::default();
+        let heard = Heard(DeclareTypes("widget"), told.clone());
+        with_declared("testmod", Box::new(heard), || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                let (client, _server) = horizon_protocol::connection::Pipe::pair();
+                game.connect_local(client, "LeaveTest").unwrap();
+                // The declaration above holds the registration phase, which has no world to read.
+                let _world =
+                    mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+                game.remote.as_mut().unwrap().logged_in = true;
+                for id in [7, 8] {
+                    let row = spawn_msg(id, "testmod:widget", [0.0, 64.0, 0.0]);
+                    let spawn = Message::Spawn(row);
+                    game.remote_general_entity(&general_entity::encode(&spawn).unwrap());
+                    let rows = &mut game.remote.as_mut().unwrap().general_entities;
+                    rows.note_attachment_snapshot(id);
+                    // Asked at each step of a close, told once.
+                    game.tell_client_level_entities_leave();
+                    game.tell_client_level_entities_leave();
+                    let leaves = (id as u32, "testmod:widget".to_owned(), true);
+                    assert_eq!(std::mem::take(&mut *told.lock().unwrap()), [leaves]);
+                    game.drop_remote_entities(&[id]);
+                }
             });
         });
     }

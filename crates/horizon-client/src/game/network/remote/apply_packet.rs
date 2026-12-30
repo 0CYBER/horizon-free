@@ -1,7 +1,7 @@
 //! `apply_packet`: one play packet from the server, applied to the window's game.
 
 use super::*;
-use mod_api::DimensionTransitionCause;
+use mod_api::{ClientEntityLeaveReason, DimensionTransitionCause};
 
 /// The players a server can make the client keep; a whole network's list is a few thousand.
 pub(super) const MOST_PLAYERS: usize = 8192;
@@ -19,7 +19,11 @@ fn drop_long_properties(entries: &mut [horizon_protocol::packets::play::PlayerIn
 impl Game<'_> {
     pub(super) fn apply_packet_body(&mut self, packet: C) -> Result<()> {
         self.observe_client_packet(&packet);
-        if let Some(r) = self.remote.as_mut() {
+        // An entity's row starts and ends where the packet puts in or drops the entity itself: a
+        // mod told that one leaves (`client_entity_leave`) still reads the old row.
+        if !matches!(packet, C::AddEntity(_) | C::RemoveEntities(_))
+            && let Some(r) = self.remote.as_mut()
+        {
             r.entity_mirror.apply(&packet);
         }
         match packet {
@@ -159,6 +163,8 @@ impl Game<'_> {
                 }
             }
             C::Login(p) => {
+                // Another login takes the level it had.
+                self.tell_client_level_entities_leave();
                 // A client's parts, from the tags it plays with.
                 if let Err(e) = self.bind_parts() {
                     log::warn!("Horizon: {e}");
@@ -288,6 +294,9 @@ impl Game<'_> {
                 }
             }
             C::Respawn(p) => {
+                if (self.remote.as_ref()).is_some_and(|r| r.level != p.spawn.dimension) {
+                    self.tell_client_level_entities_leave();
+                }
                 self.ui.death_time = 0;
                 // The new LocalPlayer copies reduced debug info through its setter.
                 self.debug_entries.invalidate();
@@ -583,16 +592,19 @@ impl Game<'_> {
                         p.id
                     );
                     if self.tracks_remote_entity(p.id) {
-                        return self.apply_packet_body(C::RemoveEntities(play::RemoveEntities {
-                            ids: vec![p.id],
-                        }));
+                        let reason = ClientEntityLeaveReason::Replaced;
+                        self.tell_client_entities_leave(&[p.id], reason);
+                        self.drop_remote_entities(&[p.id]);
                     }
                     return Ok(());
                 }
+                // ClientLevel.addEntity removes the entity that had the id.
+                self.tell_client_entities_leave(&[p.id], ClientEntityLeaveReason::Replaced);
                 self.audio.remove_sound_entity(p.id as u32);
                 let rotation =
                     [p.yaw, p.pitch, p.head_yaw].map(horizon_protocol::buf::unpack_degrees);
                 if let Some(r) = self.remote.as_mut() {
+                    r.entity_mirror.apply(&C::AddEntity(p.clone()));
                     // ClientLevel.addEntity: an id it holds already is removed
                     // and added again, after the player.
                     r.ticked_before_player.remove(&(p.id as u32));
@@ -683,20 +695,8 @@ impl Game<'_> {
                 self.entity_initialization.constructing_kind = previous_kind;
             }
             C::RemoveEntities(p) => {
-                for &id in &p.ids {
-                    // ClientLevel.removeEntity: ClientDebugSubscriber.dropEntity.
-                    self.debug_subscriber.drop_entity(id);
-                    self.forget_remote_entity_construction(id);
-                    if let Some(r) = self.remote.as_mut() {
-                        if let Some(uuid) = r.level_players.remove(&id) {
-                            r.attachments.remove(&Holder::Player(uuid));
-                        }
-                        r.level_player_names.remove(&id);
-                        r.level_player_textures.remove(&id);
-                        r.attachments.remove(&Holder::Entity(id as u32));
-                    }
-                }
-                self.remove_entities(&p.ids);
+                self.tell_client_entities_leave(&p.ids, ClientEntityLeaveReason::Removed);
+                self.drop_remote_entities(&p.ids);
             }
             C::MoveEntityPos(play::MoveEntityPos(m))
             | C::MoveEntityPosRot(play::MoveEntityPosRot(m))
@@ -1326,9 +1326,10 @@ impl Game<'_> {
                         super::super::pickups::Taken::Arrow(Box::new(shot)),
                         collector,
                     );
-                } else if let Some(i) = self.tridents.iter().position(|t| t.id == p.item as u32) {
+                } else if let Some(trident) =
+                    (self.tridents.iter().find(|t| t.id == p.item as u32)).cloned()
+                {
                     // So does a trident: a server's client keeps them apart.
-                    let trident = self.tridents.remove(i);
                     self.add_pickup(
                         super::super::pickups::Taken::Trident(Box::new(trident)),
                         collector,
@@ -1346,6 +1347,7 @@ impl Game<'_> {
                     });
                 // An orb stays: the server may still hold merged ones in it.
                 if !orb && rest.is_none() {
+                    self.tell_client_entities_leave(&[p.item], ClientEntityLeaveReason::Removed);
                     self.remove_entity(p.item);
                 }
             }

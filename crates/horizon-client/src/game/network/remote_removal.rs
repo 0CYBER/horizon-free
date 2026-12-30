@@ -1,8 +1,77 @@
 //! Removing entities a server dropped (`RemoveEntities`), out of remote.rs,
 //! which may not grow.
 use super::Game;
+use horizon_mod_runtime::attachments::Holder;
+use mod_api::{ClientEntityLeaveReason, EntityUuid};
 
 impl Game<'_> {
+    /// Tells `client_entity_leave` of the entities this client has among `ids`, each once, with
+    /// all of its state still here. Not of the client's own player.
+    pub(super) fn tell_client_entities_leave(
+        &mut self,
+        ids: &[i32],
+        reason: ClientEntityLeaveReason,
+    ) {
+        if self.is_logical_server()
+            || !mod_api::__private::listened(mod_api::HookId::ClientEntityLeave)
+        {
+            return;
+        }
+        let mut told = horizon_client::fast_hash::FxHashSet::default();
+        for &id in ids {
+            let Some(remote) = self.remote.as_ref().filter(|r| r.entity_id != id) else {
+                continue;
+            };
+            let Some(tracked) = remote.entities.get(&id).filter(|_| told.insert(id)) else {
+                continue;
+            };
+            let (kind, uuid) = (tracked.kind.clone(), EntityUuid(tracked.uuid));
+            let last = tracked.position;
+            let Some(entity) = self.entity(id as u32) else {
+                continue;
+            };
+            let position = self.entity_position(entity).unwrap_or(last);
+            self.native_client_entity_leave(entity, &kind, uuid, position, reason);
+        }
+    }
+
+    /// `tell_client_entities_leave` for every entity of the level that is closing, by id. Told
+    /// before anything of the level goes, so a close that has further steps asks more than once;
+    /// only the first is told.
+    pub(super) fn tell_client_level_entities_leave(&mut self) {
+        if !mod_api::__private::listened(mod_api::HookId::ClientEntityLeave) {
+            return;
+        }
+        let Some(remote) = self.remote.as_mut().filter(|r| !r.entities_left) else {
+            return;
+        };
+        remote.entities_left = true;
+        let mut ids: Vec<i32> = remote.entities.keys().copied().collect();
+        ids.sort_unstable();
+        self.tell_client_entities_leave(&ids, ClientEntityLeaveReason::LevelClosed);
+    }
+
+    /// `ClientPacketListener.handleRemoveEntities`.
+    pub(super) fn drop_remote_entities(&mut self, ids: &[i32]) {
+        if let Some(r) = self.remote.as_mut() {
+            r.entity_mirror.remove(ids);
+        }
+        for &id in ids {
+            // ClientLevel.removeEntity: ClientDebugSubscriber.dropEntity.
+            self.debug_subscriber.drop_entity(id);
+            self.forget_remote_entity_construction(id);
+            if let Some(r) = self.remote.as_mut() {
+                if let Some(uuid) = r.level_players.remove(&id) {
+                    r.attachments.remove(&Holder::Player(uuid));
+                }
+                r.level_player_names.remove(&id);
+                r.level_player_textures.remove(&id);
+                r.attachments.remove(&Holder::Entity(id as u32));
+            }
+        }
+        self.remove_entities(ids);
+    }
+
     pub(super) fn remove_entity(&mut self, id: i32) {
         self.remove_entities(&[id]);
     }

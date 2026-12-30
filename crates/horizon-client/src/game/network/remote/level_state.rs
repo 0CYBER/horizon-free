@@ -465,6 +465,8 @@ impl Game<'_> {
     /// Every column goes with the client level. Returns the positions it
     /// freed (`forget_remote_columns`).
     pub(super) fn forget_all_remote_columns_body(&mut self) -> Vec<(i32, i32)> {
+        // The level is closing, so its entities go before the chunks under them.
+        self.tell_client_level_entities_leave();
         let mut gone = self.world.chunks.keys().copied().collect();
         let freed = self.forget_remote_columns(&mut gone, false);
         if let Some(r) = self.remote.as_mut() {

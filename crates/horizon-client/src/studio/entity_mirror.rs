@@ -63,11 +63,7 @@ impl EntityMirror {
                     },
                 );
             }
-            C::RemoveEntities(p) => {
-                for id in &p.ids {
-                    self.entities.remove(id);
-                }
-            }
+            C::RemoveEntities(p) => self.remove(&p.ids),
             C::SetEntityData(SetEntityData { id, values }) => {
                 if let Some(entity) = self.entities.get_mut(id) {
                     for value in values {
@@ -199,6 +195,13 @@ impl EntityMirror {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Forgets the entities `ids`.
+    pub fn remove(&mut self, ids: &[i32]) {
+        for id in ids {
+            self.entities.remove(id);
         }
     }
 

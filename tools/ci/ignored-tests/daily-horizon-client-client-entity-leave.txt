@@ -1,0 +1,4 @@
+# The client's entity leave hook (client_entity_leave, #31548) uses prepared client resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_hooks::client_entity_leave_tests::every_way_out_of_the_client_is_told_once lib daily resources
+horizon-client game::remote::general::tests::a_general_entity_alone_in_a_new_level_is_told_to_leave lib daily resources

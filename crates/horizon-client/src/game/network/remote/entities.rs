@@ -99,6 +99,7 @@ impl Game<'_> {
                 r.entity_uuids.remove(&old.uuid);
             }
             r.entity_uuids.insert(uuid, id);
+            r.entities_left = false;
             r.entities.insert(
                 id,
                 Tracked {

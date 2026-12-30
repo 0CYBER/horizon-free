@@ -7,6 +7,7 @@ use horizon_core::{
     random::{EntityRandom, RandomSource},
 };
 
+#[derive(Clone)]
 pub struct ThrownTrident {
     /// Entity-owned registration metadata; content clones are detached.
     pub attachment_lifetime: horizon_mod_runtime::attachments::AttachmentLifetime,
