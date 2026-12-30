@@ -585,47 +585,81 @@ fn http_within(
         if raw.len() > 1 << 20 {
             return Err(io::Error::other("router answer too big"));
         }
+        // Some routers keep the connection open though asked to close it.
+        if answer_ended(&raw) {
+            break;
+        }
     }
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    let (head, rest) = text
-        .split_once("\r\n\r\n")
-        .ok_or_else(|| io::Error::other("bad response"))?;
+    let (head, rest) = split_answer(&raw).ok_or_else(|| io::Error::other("bad response"))?;
     let status = head
         .split_whitespace()
         .nth(1)
         .and_then(|c| c.parse().ok())
         .ok_or_else(|| io::Error::other("bad status"))?;
-    let chunked = head.lines().any(|l| {
-        let l = l.to_ascii_lowercase();
-        l.starts_with("transfer-encoding:") && l.contains("chunked")
-    });
-    let body = if chunked {
-        dechunk(rest)
-    } else {
-        rest.to_owned()
+    let body = match length(&head) {
+        Length::Chunked => dechunk(rest).0,
+        Length::Bytes(n) => rest[..n.min(rest.len())].to_vec(),
+        Length::ToTheEnd => rest.to_vec(),
     };
-    Ok((status, body))
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
-fn dechunk(mut s: &str) -> String {
-    let mut out = String::new();
-    while let Some((size, rest)) = s.split_once("\r\n") {
+/// An answer's head, and what came after it.
+fn split_answer(raw: &[u8]) -> Option<(String, &[u8])> {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    Some((
+        String::from_utf8_lossy(&raw[..end]).into_owned(),
+        &raw[end + 4..],
+    ))
+}
+enum Length {
+    Chunked,
+    Bytes(usize),
+    ToTheEnd,
+}
+fn length(head: &str) -> Length {
+    let header = |name: &str| {
+        head.lines().skip(1).find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_ascii_lowercase())
+        })
+    };
+    if header("transfer-encoding").is_some_and(|v| v.contains("chunked")) {
+        return Length::Chunked;
+    }
+    header("content-length")
+        .and_then(|v| v.parse().ok())
+        .map_or(Length::ToTheEnd, Length::Bytes)
+}
+/// Whether the whole answer is there, so that nothing has to be waited for.
+fn answer_ended(raw: &[u8]) -> bool {
+    split_answer(raw).is_some_and(|(head, rest)| match length(&head) {
+        Length::Chunked => dechunk(rest).1,
+        Length::Bytes(n) => rest.len() >= n,
+        Length::ToTheEnd => false,
+    })
+}
+/// The chunks' bytes, and whether the last one came. The sizes count bytes, so the text is read from what the
+/// chunks hold together: one may end inside a character.
+fn dechunk(mut s: &[u8]) -> (Vec<u8>, bool) {
+    let mut out = Vec::new();
+    while let Some(end) = s.windows(2).position(|w| w == b"\r\n") {
+        let size = String::from_utf8_lossy(&s[..end]);
         let Ok(n) = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16) else {
             break;
         };
-        // `n` is the device's byte count: a chunk ending inside a character (the text went through
-        // `from_utf8_lossy`) or past the end stops here rather than panicking.
-        let (Some(chunk), Some(next)) = (rest.get(..n), rest.get(n..)) else {
+        if n == 0 {
+            return (out, true);
+        }
+        let Some((chunk, next)) = s[end + 2..].split_at_checked(n) else {
             break;
         };
-        if n == 0 {
-            break;
-        }
-        out.push_str(chunk);
-        s = next.trim_start_matches("\r\n");
+        out.extend_from_slice(chunk);
+        s = next.strip_prefix(b"\r\n").unwrap_or(next);
     }
-    out
+    (out, false)
 }
-
 /// The text of the first `<tag>` (any namespace prefix) in `xml`.
 fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let mut from = 0;
@@ -743,7 +777,9 @@ impl Igd {
             return Err(io::Error::other(format!("description: HTTP {status}")));
         }
         let (host, port, _) = split_url(location).ok_or_else(|| io::Error::other("bad URL"))?;
+        // Some routers send the optional URLBase empty: as good as none.
         let base = tag(&xml, "URLBase")
+            .filter(|b| !b.is_empty())
             .map(|b| b.trim_end_matches('/').to_owned())
             .unwrap_or_else(|| format!("http://{host}:{port}"));
         for block in xml.split("<service>").skip(1) {
@@ -919,9 +955,28 @@ mod tests {
     #[test]
     fn a_chunk_ending_inside_a_character_stops_the_body() {
         // "é" is two bytes: a one-byte chunk ends inside it.
-        assert_eq!(dechunk("2\r\nab\r\n1\r\né\r\n0\r\n\r\n"), "ab");
-        assert_eq!(dechunk("2\r\nab\r\n9\r\nshort"), "ab");
-        assert_eq!(dechunk("3\r\nabc\r\n2\r\né\r\n0\r\n\r\n"), "abcé");
+        let text = |s: &str| {
+            let (bytes, ended) = dechunk(s.as_bytes());
+            (String::from_utf8_lossy(&bytes).into_owned(), ended)
+        };
+        assert_eq!(
+            text("2\r\nab\r\n1\r\né\r\n0\r\n\r\n"),
+            ("ab\u{FFFD}".into(), false)
+        );
+        assert_eq!(text("2\r\nab\r\n9\r\nshort"), ("ab".into(), false));
+        assert_eq!(
+            text("3\r\nabc\r\n2\r\né\r\n0\r\n\r\n"),
+            ("abcé".into(), true)
+        );
+        // A Latin-1 letter is one byte, and a chunk may end inside a UTF-8 one.
+        assert_eq!(
+            dechunk(b"1\r\n\xFC\r\n2\r\nab\r\n0\r\n\r\n"),
+            (b"\xFCab".to_vec(), true)
+        );
+        assert_eq!(
+            dechunk(b"1\r\n\xC3\r\n1\r\n\xA9\r\n0\r\n\r\n"),
+            ("é".into(), true)
+        );
     }
 
     #[test]
@@ -1320,6 +1375,35 @@ mod tests {
             );
         });
         (port, rx)
+    }
+
+    #[test]
+    fn a_router_that_keeps_the_connection_open_is_read_at_once() {
+        for answer in [
+            "HTTP/1.1 200 OK\r\nCONTENT-LENGTH: 5\r\n\r\n<ok/>",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n<ok/>\r\n0\r\n\r\n",
+        ] {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/desc.xml", l.local_addr().unwrap());
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let router = std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0; 1024]);
+                s.write_all(answer.as_bytes()).unwrap();
+                let _ = wait.recv();
+            });
+            let read = http_within("GET", &url, &[], "", Duration::from_secs(3));
+            drop(done);
+            router.join().unwrap();
+            assert_eq!(read.unwrap(), (200, "<ok/>".into()), "{answer}");
+        }
+    }
+
+    #[test]
+    fn an_empty_url_base_is_as_good_as_none() {
+        let (port, _) = one_shot(description("<URLBase></URLBase>", "/ctl"));
+        let igd = Igd::from_location(&format!("http://127.0.0.1:{port}/desc.xml")).unwrap();
+        assert_eq!(igd.control, format!("http://127.0.0.1:{port}/ctl"));
     }
 
     /// A description that sends the control requests to another host than the one that answered.
