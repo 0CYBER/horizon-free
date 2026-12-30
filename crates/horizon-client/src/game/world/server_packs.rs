@@ -17,6 +17,7 @@ use horizon_client::{
 };
 use horizon_core::jmath;
 use horizon_protocol::{packets::configuration::ResourcePackPush, servers};
+use mod_api::ServerPackChoice;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -458,6 +459,32 @@ impl Game<'_> {
             self.send_pack_status(p.id, action::INVALID_URL);
             return;
         }
+        match self.mod_pack_choice(&p) {
+            Some(ServerPackChoice::Skip)
+                if !p.required
+                    && !self
+                        .server_packs
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|open| open.requests.iter().any(|(id, _, _)| *id == p.id))
+                    && !self.server_packs.packs.holds(
+                        p.id,
+                        &p.url,
+                        parse_sha1(&p.hash).as_deref(),
+                    ) =>
+            {
+                self.server_packs.packs.decline(p.id);
+                // Said at once, as for a refused URL.
+                for (id, status) in self.server_packs.packs.take_replies() {
+                    self.send_pack_status(id, status);
+                }
+                return;
+            }
+            choice => self
+                .server_packs
+                .packs
+                .set_without_shaders(p.id, choice == Some(ServerPackChoice::WithoutShaders)),
+        }
         let prompt = self.server_packs.packs.prompt();
         if prompt != Prompt::Pending && (!p.required || prompt != Prompt::Declined) {
             self.server_packs
@@ -493,8 +520,36 @@ impl Game<'_> {
         self.keys.clear();
         self.capture(false);
     }
+    /// `server_resource_pack_push`: what a mod does with this push, if it does not
+    /// leave it to the game.
+    fn mod_pack_choice(&mut self, p: &ResourcePackPush) -> Option<ServerPackChoice> {
+        if !mod_api::__private::listened(mod_api::HookId::ServerResourcePackPush) {
+            return None;
+        }
+        let prompt = p
+            .prompt
+            .as_ref()
+            .map(|t| comp_text(&tag_to_json(t)).plain());
+        let mut choice = None;
+        self.native_server_resource_pack_push(
+            p.id,
+            &p.url,
+            &p.hash,
+            p.required,
+            prompt.as_deref(),
+            &mut choice,
+        );
+        choice
+    }
     /// `handleResourcePackPop`: one pack, or all of them.
     pub(super) fn handle_pack_pop(&mut self, id: Option<u128>) {
+        if mod_api::__private::listened(mod_api::HookId::ServerResourcePackPop) {
+            let mut keep = false;
+            self.native_server_resource_pack_pop(id, &mut keep);
+            if keep {
+                return;
+            }
+        }
         match id {
             Some(id) => self.server_packs.packs.pop(id),
             None => self.server_packs.packs.pop_all(),
@@ -628,7 +683,15 @@ impl Game<'_> {
     fn start_pack_reload(&mut self, load: &[(u128, PathBuf)]) {
         let server: Option<Vec<_>> = load
             .iter()
-            .map(|(id, path)| packs::server_pack(*id, path))
+            .map(|(id, path)| {
+                let pack = packs::server_pack(*id, path)?;
+                if self.server_packs.packs.loads_without_shaders(*id, path) {
+                    // A pack that can't be listed fails the reload, like an unreadable one.
+                    packs::without_shaders(pack).ok()
+                } else {
+                    Some(pack)
+                }
+            })
             .collect();
         let Some(server) = server else {
             log::warn!("Horizon: invalid pack metadata in a server pack, ignoring all");

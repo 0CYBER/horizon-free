@@ -1,0 +1,3 @@
+ids = ["type:ServerPackChoice", "hook:server_resource_pack_push", "hook:server_resource_pack_pop"]
+why = "A client mod can decide what happens with a server's resource pack: skip an optional one (the server is told declined), keep one the server drops, or load one without its shaders. client_packet never hears these pushes and pops."
+migrate = "Nothing: a server's packs are handled as before until a mod subscribes."

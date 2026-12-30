@@ -6,7 +6,10 @@
 //! resources with [`ServerPacks::active`] when it asks for a reload.
 pub mod download;
 
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::{HashSet, VecDeque},
+    path::{Path, PathBuf},
+};
 
 /// `ServerboundResourcePackPacket.Action`, by its protocol number.
 pub mod action {
@@ -130,6 +133,8 @@ struct Pack {
     download: Download,
     activation: Activation,
     accepted: bool,
+    /// Loaded without its shaders (a client mod's choice).
+    without_shaders: bool,
 }
 impl Pack {
     fn remove(&mut self, reason: Removal) {
@@ -169,6 +174,8 @@ pub struct ServerPacks {
     /// statuses are only logged, as for a local world.
     reporting: bool,
     replies: Vec<(u128, i32)>,
+    /// The ids whose next pushes load without their shaders.
+    without_shaders: HashSet<u128>,
 }
 impl Default for ServerPacks {
     fn default() -> Self {
@@ -181,6 +188,7 @@ impl Default for ServerPacks {
             update: false,
             reporting: false,
             replies: Vec::new(),
+            without_shaders: HashSet::new(),
         }
     }
 }
@@ -229,7 +237,40 @@ impl ServerPacks {
         self.pop_all();
         self.reporting = false;
         self.replies.clear();
+        self.without_shaders.clear();
         self.prompt = Prompt::Pending;
+    }
+
+    /// Whether packs pushed from now on as `id` load without their shaders.
+    pub fn set_without_shaders(&mut self, id: u128, without: bool) {
+        if without {
+            self.without_shaders.insert(id);
+        } else {
+            self.without_shaders.remove(&id);
+        }
+    }
+    /// Whether the reload in progress loads pack `id`, from `path`, without its shaders.
+    pub fn loads_without_shaders(&self, id: u128, path: &Path) -> bool {
+        let Some(reload) = &self.reload else {
+            return false;
+        };
+        reload
+            .load
+            .iter()
+            .rev()
+            .filter_map(|generation| self.packs.iter().find(|p| p.generation == *generation))
+            .find(|p| p.id == id && p.path.as_deref() == Some(path))
+            .is_some_and(|p| p.without_shaders)
+    }
+    /// Whether this very pack (id, URL and hash) is already pushed and not dropped.
+    pub fn holds(&self, id: u128, url: &str, sha1: Option<&str>) -> bool {
+        self.packs
+            .iter()
+            .any(|p| !p.removed() && p.id == id && p.url == url && p.sha1.as_deref() == sha1)
+    }
+    /// Refuse a pushed pack without taking it: what is loaded stays, and the server is told.
+    pub fn decline(&mut self, id: u128) {
+        self.report(id, action::DECLINED);
     }
 
     pub fn push(&mut self, id: u128, url: &str, sha1: Option<String>) {
@@ -251,6 +292,7 @@ impl ServerPacks {
             download: Download::Requested,
             activation: Activation::Inactive,
             accepted: false,
+            without_shaders: self.without_shaders.contains(&id),
         });
         if self.prompt == Prompt::Allowed {
             self.accept(self.packs.len() - 1);
@@ -279,6 +321,7 @@ impl ServerPacks {
             download: Download::Done,
             activation: Activation::Inactive,
             accepted: false,
+            without_shaders: self.without_shaders.contains(&id),
         });
         if self.prompt == Prompt::Allowed {
             self.accept(self.packs.len() - 1);
@@ -381,8 +424,8 @@ impl ServerPacks {
         // A download is named after its content; a world's own pack may have been edited.
         if !wanted.clone().all(|p| is_loaded(&p) || !p.url.is_empty())
             || !wanted
-                .map(|p| (p.id, &p.path))
-                .eq(loaded.map(|p| (p.id, &p.path)))
+                .map(|p| (p.id, &p.path, p.without_shaders))
+                .eq(loaded.map(|p| (p.id, &p.path, p.without_shaders)))
         {
             return false;
         }
@@ -661,6 +704,38 @@ mod tests {
         );
         // The recovery reload has none of the server's packs.
         assert_eq!(reloads[1], []);
+    }
+
+    #[test]
+    fn a_declined_pack_leaves_the_loaded_one_and_shaderless_ones_reload() {
+        let mut packs = ServerPacks::default();
+        packs.connect(Prompt::Allowed);
+        let url = "https://example.com/a.zip";
+        let take = |packs: &mut ServerPacks| {
+            packs.push(1, url, None);
+            packs.tick();
+            packs.downloaded(Batch {
+                downloaded: vec![(1, PathBuf::from("a.zip"))],
+                failed: vec![],
+            });
+        };
+        take(&mut packs);
+        assert!(packs.tick().reload.is_some());
+        assert!(!packs.loads_without_shaders(1, Path::new("a.zip")));
+        packs.reloaded(true);
+        packs.tick();
+        packs.take_replies();
+        assert!(packs.holds(1, url, None) && !packs.holds(1, "https://example.com/b.zip", None));
+
+        packs.decline(2);
+        assert_eq!(packs.take_replies(), [(2, action::DECLINED)]);
+        assert_eq!(packs.tick().reload, None);
+
+        // The same file again, now without shaders: it is loaded anew, not kept as it is.
+        packs.set_without_shaders(1, true);
+        take(&mut packs);
+        assert!(packs.tick().reload.is_some());
+        assert!(packs.loads_without_shaders(1, Path::new("a.zip")));
     }
 
     #[test]
