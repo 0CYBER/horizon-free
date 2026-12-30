@@ -4267,7 +4267,7 @@ impl Lod {
         let present = self.ready.contains_key(&key);
         // Covered level-0 stand-ins complete their parent but are never drawn.
         let ready = present && !(key.level == 0 && self.covered.contains(&(key.x, key.z)));
-        // Mirrors `Plan::select`: a ready split tile away from the seam is a
+        // As `Plan::select`: a ready split tile away from the seam is a
         // complete stand-in even while its children are still incomplete,
         // so no second fallback is drawn above it.
         let (complete, active) = if self.plan.split.contains(&key) {
@@ -4275,7 +4275,11 @@ impl Lod {
                 !self.plan.nodes.contains(&child)
                     || self.complete.get(&child).copied().unwrap_or(false)
             });
-            let ready = ready && self.plan.stands_in(key);
+            // At the seam only one already drawn does: a larger render distance splits the
+            // tiles past the old edge, and dropped at once they left a ring of nothing there
+            // until their children were in (#31925). Not one of cells wider than a chunk.
+            let drawn = key.level <= RETURN_FINE_LEVEL && self.shown_version.contains_key(&key);
+            let ready = ready && (drawn || self.plan.stands_in(key));
             (children || ready, ready && !children)
         } else {
             (present, ready)
@@ -9902,6 +9906,53 @@ mod tests {
         assert!(lod.dirty.is_empty(), "completion remeshed descendants");
         assert!(lod.complete[&parent]);
         assert!(!lod.active.contains(&parent));
+    }
+
+    /// A larger render distance moves the seam out over tiles already drawn (#31925): the
+    /// ground there stays until the finer tiles are in, not a ring of nothing.
+    #[test]
+    fn a_grown_render_distance_keeps_drawn_tiles_until_their_children_are_meshed() {
+        let column = (20, 0);
+        let sample = || vec![Column::default(); CELLS * CELLS];
+        let accept = |lod: &mut Lod, key| {
+            let version = lod.mesh_version[&key];
+            lod.accept_mesh(key, version, SectionMesh::default(), false, &mut Vec::new());
+        };
+        // The tile over `column` at render distance 12, `drawn` or only sampled, once the
+        // distance is 24.
+        let grown = |drawn: bool| {
+            let mut lod = Lod::scheduler_for_test();
+            lod.update([0., 100., 0.], 12, 64, None, None);
+            let tile = lod.plan.planned_leaf(column).unwrap();
+            assert!(tile.level > 0);
+            lod.finish_sample(tile, sample());
+            if drawn {
+                accept(&mut lod, tile);
+            }
+            lod.update([0., 100., 0.], 24, 64, None, None);
+            assert!(lod.plan.split.contains(&tile) && !lod.plan.stands_in(tile));
+            (lod, tile)
+        };
+        let (mut lod, tile) = grown(true);
+        assert!(lod.active.contains(&tile), "dropped before its children");
+        assert!(lod.removed().is_empty());
+        let children = tile.children();
+        assert!(children.iter().all(|key| !lod.plan.split.contains(key)));
+        for child in children {
+            assert!(lod.active.contains(&tile), "dropped with a child missing");
+            lod.finish_sample(child, sample());
+        }
+        assert!(!lod.active.contains(&tile), "its children are all in");
+        for child in children {
+            lod.release_removed();
+            assert!(lod.removed().is_empty(), "released before {child:?}'s mesh");
+            accept(&mut lod, child);
+        }
+        lod.release_removed();
+        assert_eq!(lod.removed(), [tile]);
+        // One not drawn yet still waits for its children: no broad boxes at the seam.
+        let (lod, tile) = grown(false);
+        assert!(!lod.active.contains(&tile));
     }
 
     #[test]

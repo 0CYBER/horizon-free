@@ -728,6 +728,68 @@ fn exposed_buried_sides_take_the_sky_light_over_their_neighbor() {
     assert_eq!(bounds(cave[0]), (2.0, 6.0));
     assert!(cave[0].iter().all(|v| v.light == 0));
 }
+/// A cliff on its chunk's border, under an overhang in the next chunk: the
+/// air it faces is that chunk's, so its own summary recorded no light for it.
+#[test]
+fn a_cliff_on_a_chunk_border_is_lit_under_the_next_chunks_overhang() {
+    use crate::chunk::{Chunk, Light};
+    use std::sync::Arc;
+    // Two sections, y 64 to 96, of stone (1) from `ground` down and from
+    // `roof` up, with `sky` in the air between.
+    let summary = |ground: i32, roof: i32, sky: u8| {
+        let mut chunk = Chunk::empty(0, 0);
+        for (y, i) in (64..96).flat_map(|y| (0..256).map(move |i| (y, i))) {
+            if y < ground || y >= roof {
+                chunk.set(i % 16, y, i / 16, 1);
+            }
+        }
+        for low in [64, 80] {
+            let light = std::array::from_fn(|i| {
+                let y = low + (i / 256) as i32;
+                if y < ground || y >= roof { 0 } else { sky << 4 }
+            });
+            let section = ((low - chunk.min_y()) / 16) as usize;
+            Arc::make_mut(&mut chunk.sections[section]).light = Light::from_slice(&light);
+        }
+        // Air, then a kept block (`state_kinds`).
+        crate::lod::summarize(&chunk, &[4, 1])
+    };
+    let cliff = summary(96, 96, 0);
+    for sky in [14, 0] {
+        let next = summary(68, 90, sky);
+        // West, east, north and south: the next chunk lies east.
+        let mut around = vec![Column::default(); 4 * CELLS];
+        for z in 0..CELLS {
+            around[CELLS + z] = next[z * CELLS].clone();
+        }
+        let mesh = mesh_columns_with_neighbors(
+            TileKey {
+                x: 0,
+                z: 0,
+                level: 0,
+            },
+            &cliff[..],
+            &FxHashSet::default(),
+            None,
+            &around,
+            material,
+        );
+        let side: Vec<_> = mesh
+            .solid
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|q| q.iter().all(|v| v.pos[0] == 16.0) && normal(q).x > 0.0)
+            .flatten()
+            .collect();
+        let ys = side.iter().map(|v| v.pos[1]);
+        assert_eq!(ys.clone().fold(f32::INFINITY, f32::min), 68.0);
+        assert_eq!(ys.fold(0.0, f32::max), 90.0);
+        // Lit as the air there is; in a cave, still dark.
+        let light = u16::from(sky) << 4;
+        assert!(side.iter().all(|v| v.light == light), "sky {sky}");
+    }
+}
 #[test]
 fn cutout_leaves_expose_enclosed_ground_through_the_roof_or_side() {
     let (x, z) = (7, 6);

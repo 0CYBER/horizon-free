@@ -1282,6 +1282,12 @@ fn fill_buried_gaps<'a, L>(
 /// and the seals at full-detail edges expose sides that were buried (their
 /// recorded light is a cave's or none), so those take at least the sky light
 /// over the top of the neighbour (or of this column, with no neighbour).
+///
+/// A chunk's summary knows no light beyond the chunk (`summarize_sections`): a
+/// side on its border recorded none of the air it faces, and a cliff under the
+/// neighbour's overhang was black. There, parts below the neighbour's top take
+/// at least the sky light the neighbour recorded: a fluid's or leaves' own, in
+/// a gap the darker of the spans around it, which a cave leaves dark.
 fn add_side<L: Look>(
     faces: &mut Faces<L>,
     direction: Direction,
@@ -1307,16 +1313,38 @@ fn add_side<L: Look>(
                 side
             }
         };
-        let mut lit = side;
-        for paint in lit.faces.iter_mut().flatten() {
-            paint.light = (paint.light & 0xff00) | (paint.light & 0xff).max(sky);
-        }
-        let split = open.clamp(v0, v1);
-        for (v0, v1, material) in [(v0, split, side), (split, v1, lit)] {
+        let mut part = |v0: f32, v1: f32, sky: u16| {
             if v0 < v1 {
-                add_face(faces, direction, plane, Rect { u0, v0, u1, v1 }, material);
+                let mut lit = side;
+                for paint in lit.faces.iter_mut().flatten() {
+                    paint.light = (paint.light & 0xff00) | (paint.light & 0xff).max(sky);
+                }
+                add_face(faces, direction, plane, Rect { u0, v0, u1, v1 }, lit);
+            }
+        };
+        let split = open.clamp(v0, v1);
+        let mut from = v0;
+        let mut lit = 0;
+        if plane.rem_euclid(16.0) == 0.0 {
+            // A new part only where the light changes.
+            let paints = side.faces.iter().flatten();
+            let recorded = paints.map(|p| p.light & 0xff).min().unwrap_or(0);
+            let (mut below, mut top) = (0, f32::NEG_INFINITY);
+            for next in neighbor {
+                let own = next.span.light & 0xf0;
+                for (lo, sky) in [(top, own.min(below)), (next.min, own)] {
+                    let sky = if sky > recorded { sky } else { 0 };
+                    if sky != lit {
+                        let to = lo.clamp(from, split);
+                        part(from, to, lit);
+                        (from, lit) = (to, sky);
+                    }
+                }
+                (below, top) = (own, next.max);
             }
         }
+        part(from, split, lit);
+        part(split, v1, sky);
     };
     let mut floor = segment.min;
     for next in neighbor {
