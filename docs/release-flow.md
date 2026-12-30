@@ -869,12 +869,13 @@ reports before proposing a release gate.
 
 ### Published native mod compatibility
 
-Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After a live
-publish, a two-core Blacksmith job checks the signed releases list about every five minutes for up to an
+Before publication, a read-only job saves the previous Nightly's name and signed SDK index. After a successful
+live Nightly on main, the separate `nightly-mod-report.yml` workflow reads that run’s artifacts.
+A two-core Blacksmith job checks the signed releases list about every five minutes for up to an
 hour. The Nightly tag and the SDK tag for its full commit must both pin this run's `sdk.json`. Until then
 the launcher may be unable to check the mods. If the list never catches up, the summary says
 `skipped: not in the signed list yet` and the comparison job is skipped. Publication does not wait.
-The release train still waits for the workflow to finish. Dry runs and standalone smoke checks skip the wait.
+The release train can start another Nightly while the report runs. Failed builds and Nightly dry runs skip the report.
 
 The advisory job uses the original snapshot to compare the previous Nightly's SDK with the candidate's
 Linux x86-64 client SDK. It takes one snapshot of the launcher-verified registry. For each listed native mod it uses the
@@ -889,11 +890,15 @@ The Actions job summary names mods that built on the baseline and then reported 
 refusal on the candidate. If a required dependency failed, the summary includes the dependency chain.
 When a partial build succeeds after the launcher identifies one mod that failed to compile, the report
 includes the compiler error it recorded for that mod.
-The report separates exact-build packages and baseline failures from inconclusive comparisons, including
+The summary is also downloadable as the `native-mod-compatibility-<attempt>` artifact. It lists every
+incomplete comparison, shortening escaped diagnostics to fit GitHub's 1 MiB summary limit.
+When no eligible version of a mod or dependency fits the baseline, the launcher tries a fresh install
+on the candidate. A successful install is only a selection check. It does not establish a successful build.
+The report separates these cases, exact-build packages and baseline failures from inconclusive comparisons, including
 toolchain failures and timeouts. It processes native projects in descending order of registry downloads, with
-ties sorted by mod ID. Live runs install serially and compare up to six projects concurrently in separate
-containers. Each project must build on the baseline first. The report keeps download order and counts the
-projects that fit in the same one-hour budget. A dry run samples
+ties sorted by mod ID. Live runs install serially and compare up to eight projects concurrently in separate
+containers, refilling each slot as it opens. Candidate builds require a successful baseline build.
+The report keeps download order and has a two-hour comparison budget. A standalone smoke check samples
 five projects against the signed public SDK once each and requires at least one successful build.
 Mods that need to compile patches against the game's source also require that source to be pinned in the
 signed releases list. A candidate with no source pin can still be checked for fit, but an attempted patch
@@ -906,16 +911,16 @@ The coordinator installs packages without building them. Every build attempt run
 container on a disposable runner. The Nightly uses `blacksmith-32vcpu-ubuntu-2404` for the worker. Pull requests
 and standalone smoke runs use `blacksmith-16vcpu-ubuntu-2404`. Image preparation installs the launcher's
 verified Rust toolchain and refreshes the signed release records for each workflow attempt. The coordinator
-fetches registry dependencies before each build. Compile published mods without network and with limits.
+fetches registry dependencies before each build, including replacement versions from the SDK lock. Compile published mods without network and with limits.
 Each attempt gets its own writable launcher home and compiler caches. The SDK mirror, staged packages
 and dependency inputs are mounted read only.
 The report is a triage aid because package code can influence logs and results in its own build container.
 Publication waits for the baseline snapshot attempt and the existing release prerequisites. The advisory
-worker's 100-minute timeout includes setup and starts after the signed list is ready.
+worker's 160-minute timeout includes setup and starts after the signed list is ready.
 
 Only the first attempt saves the baseline. When both SDKs have the same commit, the worker reuses the
 baseline result. While the original artifacts are available (three days), retry the compatibility
-job to reuse the snapshot. If the wait expired, retry **Wait for the signed Nightly and SDK** instead
+job in the published mod report to reuse the snapshot. If the wait expired, retry **Wait for the signed Nightly and SDK** instead
 so it checks the list again and starts the comparison when ready. Check the wait logs for verification
 errors first. During a role rotation the list can move to a newer epoch before the checkout includes
 its signed roles file. A retry of that checkout cannot verify the newer epoch. The comparison stays

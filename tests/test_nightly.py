@@ -748,20 +748,23 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertNotIn("pull_request", build[True])
         self.assertNotIn("mod_compat_smoke", build[True]["workflow_dispatch"]["inputs"])
         self.assertEqual(set(worker[True]), {"pull_request", "workflow_dispatch", "workflow_call"})
-        self.assertEqual(worker["permissions"], {"contents": "read"})
+        self.assertEqual(worker["permissions"], {"contents": "read", "actions": "read"})
         self.assertEqual(set(worker["jobs"]), {"mod-compatibility"})
-        caller = build["jobs"]["mod-compatibility"]
+        caller = yaml.safe_load((WORKFLOWS / "nightly-mod-report.yml").read_text())["jobs"]["mod-compatibility"]
         self.assertEqual(caller["uses"], "./.github/workflows/nightly-mod-compat.yml")
         self.assertNotIn("secrets", caller)
         job = worker["jobs"]["mod-compatibility"]
         self.assertTrue(caller["with"]["candidate"])
-        self.assertEqual(worker[True]["workflow_call"]["inputs"]["candidate"]["default"], "")
+        self.assertTrue(worker[True]["workflow_call"]["inputs"]["candidate"]["required"])
         self.assertEqual(job["runs-on"], "${{ inputs.candidate && 'blacksmith-32vcpu-ubuntu-2404' || 'blacksmith-16vcpu-ubuntu-2404' }}")
         for step in job["steps"]:
             if "download-artifact@" in step.get("uses", ""):
-                self.assertEqual(step["if"], "inputs.candidate != '' && !inputs.smoke")
-        self.assertIn("inputs.candidate == ''", job["steps"][-1]["env"]["DRY_RUN"])
-        self.assertIn("--require-built", job["steps"][-1]["run"])
+                self.assertEqual(step["if"], "inputs.candidate != ''")
+                self.assertEqual(step["with"]["run-id"], "${{ inputs.source_run }}")
+                self.assertEqual(step["with"]["github-token"], "${{ github.token }}")
+        probe, = (step for step in job["steps"] if "DRY_RUN" in step.get("env", {}))
+        self.assertIn("inputs.candidate == ''", probe["env"]["DRY_RUN"])
+        self.assertIn("--require-built", probe["run"])
 
     def test_publishing_waits_for_the_baseline_snapshot_without_waiting_for_mod_builds(self):
         jobs = yaml.safe_load(self.build)["jobs"]
@@ -773,14 +776,29 @@ class ConcurrencyTests(unittest.TestCase):
             return set(needs).union(*(prerequisites(dep) for dep in needs))
 
         self.assertIn("mod-baseline", prerequisites("publish"))
-        self.assertIn("mod-baseline", prerequisites("mod-compatibility"))
-        self.assertNotIn("mod-compatibility", prerequisites("publish"))
-        self.assertNotIn("mod-list", prerequisites("publish"))
-        self.assertIn("publish", prerequisites("mod-list"))
-        self.assertIn("mod-list", prerequisites("mod-compatibility"))
-        self.assertIn("needs.pick.outputs.dry_run != 'true'", jobs["mod-list"]["if"])
-        self.assertIn("needs.pick.outputs.dry_run == 'true' || needs.mod-list.outputs.ready == 'true'",
-                      jobs["mod-compatibility"]["if"])
+        self.assertNotIn("mod-compatibility", jobs)
+        self.assertNotIn("mod-list", jobs)
+        report = yaml.safe_load((WORKFLOWS / "nightly-mod-report.yml").read_text())
+        self.assertEqual(report["permissions"], {"actions": "read", "contents": "read"})
+        jobs = report["jobs"]
+        gate = jobs["request"]["if"]
+        for condition in ("github.repository == 'horizon-rust/horizon'",
+                          "github.event.workflow_run.head_repository.full_name == github.repository",
+                          "github.event.workflow_run.path == '.github/workflows/nightly-build.yml'",
+                          "github.event.workflow_run.event == 'workflow_dispatch'",
+                          "github.event.workflow_run.conclusion == 'success'",
+                          "startsWith(github.event.workflow_run.display_title, 'nightly build (real)')"):
+            self.assertIn(condition, gate)
+        self.assertEqual(jobs["mod-list"]["needs"], "request")
+        self.assertEqual(jobs["mod-list"]["if"], "needs.request.outputs.candidate != ''")
+        download, = (step["with"] for step in jobs["mod-list"]["steps"]
+                     if "download-artifact@" in step.get("uses", ""))
+        self.assertEqual(download["run-id"], "${{ github.event.workflow_run.id }}")
+        self.assertEqual(download["name"], "sdk-index")
+        comparison = jobs["mod-compatibility"]
+        self.assertEqual(set(comparison["needs"]), {"request", "mod-list"})
+        self.assertEqual(comparison["if"], "needs.mod-list.outputs.ready == 'true'")
+        self.assertEqual(comparison["with"]["source_run"], "${{ format('{0}', github.event.workflow_run.id) }}")
 
     def test_catalog_report_cannot_hold_this_or_the_next_nightly(self):
         jobs = yaml.safe_load(self.build)["jobs"]

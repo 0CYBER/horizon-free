@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -19,6 +20,8 @@ AFTER = audit.Nightly("nightly-2026-12-24-bbbbbbb", "b" * 40, "26.4.1")
 
 
 class FakeLauncher:
+    install_version = BEFORE.version
+
     def __init__(self, root, changed_dependency=False):
         self.root = root
         self.home = root / "launcher"
@@ -54,8 +57,8 @@ class FakeLauncher:
             self.games[home] = args[-1]
             return 0, ""
         if args[:2] == ("mods", "install"):
-            assert self.games[home] == BEFORE.version
             id_ = args[-1]
+            assert self.games[home] == self.install_version
             if id_ == "gone":
                 return 1, "registry withdrew the package"
             refreshed = json.loads(audit.registry_snapshot(self.root / "game"))
@@ -92,7 +95,7 @@ class FakeLauncher:
         if nightly == AFTER:
             assert mod != "existing", "baseline failures cannot regress"
             if mod == "regression":
-                linker_error = "error: linking with `cc` failed: exit status: 1"
+                linker_error = "error: linking with `cc` failed: exit status: 1\nld: undefined reference to old_hook"
                 return audit.Result(mod, audit.refusal_status(linker_error), linker_error)
             if mod == "new":
                 return audit.Result(mod, "exact", "requires a specific game build")
@@ -137,8 +140,131 @@ class NightlyModCompatibilityTests(unittest.TestCase):
             serial = FakeLauncher(Path(first))
             expected = audit.evaluate(serial, serial, BEFORE, AFTER, None)
             parallel = ConcurrentWorker(Path(second))
-            actual = audit.evaluate(parallel, parallel, BEFORE, AFTER, None, jobs=6)
+            # The third project must start while the first is still running.
+            actual = audit.evaluate(parallel, parallel, BEFORE, AFTER, None, jobs=2)
         self.assertEqual(actual, expected)
+
+    def test_no_baseline_fit_can_install_on_candidate_without_claiming_a_build(self):
+        class CandidateOnly(FakeLauncher):
+            def command(self, home, *args):
+                if args[:2] == ("mods", "install") and args[-1] == "new":
+                    if self.games[home] == BEFORE.version:
+                        return 1, "No version of Example Mod fits the Dec 23 update. Ask its author for an update."
+                    self.install_version = AFTER.version
+                return super().command(home, *args)
+
+        with tempfile.TemporaryDirectory() as root:
+            launcher = CandidateOnly(Path(root))
+            report = audit.evaluate(launcher, launcher, BEFORE, AFTER, 2)
+        self.assertEqual(report["results"][1]["status"], "no_fit")
+        summary = audit.summarize(report)
+        self.assertIn("fits the baseline: 1", summary)
+        self.assertIn("Candidate install succeeded (not built)", summary)
+        self.assertIn("Built on each distinct SDK: 0", summary)
+
+    def test_summary_retains_all_names_with_large_escaped_diagnostics(self):
+        rows = [dict(id=f"mod_{i:04}", status="unavailable", diagnostic="'💡" * 2000) for i in range(470)]
+        report = dict(baseline=BEFORE.version, candidate=AFTER.version, registry_sha256="b" * 64,
+                      total=len(rows), results=rows)
+        summary = audit.summarize(report)
+        self.assertLess(len(summary.encode()), 1 << 20)
+        self.assertTrue(all(row["id"] in summary for row in rows))
+
+    def test_failed_sdk_read_does_not_inherit_another_mods_compiler_error(self):
+        class FailedRead(audit.Launcher):
+            def command(self, game_home, *args):
+                log = self.home / "native" / "build.log"
+                log.parent.mkdir(parents=True)
+                log.write_text("[other] stopped the build: error[E0308]: mismatched types\n")
+                return 1, "Could not read the SDK"
+
+        with tempfile.TemporaryDirectory() as root:
+            launcher = FailedRead(None, Path(root), None, 30, float("inf"))
+            result = launcher.probe(Path(root) / "game", AFTER, "requested")
+        self.assertEqual(result, audit.Result("requested", "unavailable", "Could not read the SDK"))
+
+    def test_candidate_install_error_cannot_start_a_markdown_heading(self):
+        row = dict(id="example", status="no_fit", diagnostic="refused\n\n## diagnostic heading")
+        report = dict(baseline=BEFORE.version, candidate=AFTER.version, registry_sha256="b" * 64,
+                      total=1, results=[row])
+        summary = audit.summarize(report)
+        self.assertIn("diagnostic heading", summary)
+        self.assertNotIn("\n## diagnostic heading", summary)
+
+    def test_partial_build_reports_only_the_terminal_dependency_refusal(self):
+        message = "The build log says why."
+        rows = [{"id": "root", "why": "needs", "with": "voice"},
+                {"id": "voice", "why": "did-not-build", "with": message}]
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root) / "build.log"
+            other = "[voice_extra] stopped the build: unrelated error"
+            log.write_text("[voice] stopped the build: missing provider libexample.so\n"
+                           + "retry succeeded\n" * 20 + other)
+            result = audit.left_out_result("root", rows, build_log=log)
+            self.assertIn("missing provider libexample.so", result.diagnostic)
+            self.assertNotIn("unrelated error", result.diagnostic)
+            log.write_text(other)
+            self.assertEqual(audit.left_out_result("root", rows, build_log=log),
+                             audit.left_out_result("root", rows))
+
+    def test_worker_exceptions_leave_a_complete_ordered_report(self):
+        class CrashingWorker(FakeLauncher):
+            def probe(self, home, nightly, mod):
+                if mod in ("regression", "good"):
+                    raise RecursionError("nested metadata")
+                return super().probe(home, nightly, mod)
+
+        with tempfile.TemporaryDirectory() as root:
+            launcher = CrashingWorker(Path(root))
+            results = audit.evaluate(launcher, launcher, BEFORE, AFTER, None, jobs=1)["results"]
+        self.assertEqual([(r["id"], r["status"]) for r in results], [
+            ("regression", "unavailable"), ("new", "exact"), ("timed_out", "unavailable"),
+            ("excluded", "exact"), ("existing", "baseline_failed"), ("gone", "unavailable"),
+            ("good", "unavailable"),
+        ])
+        self.assertIn("RecursionError", results[0]["diagnostic"])
+        self.assertIn("RecursionError", results[-1]["diagnostic"])
+
+    def test_linker_failures_need_symbol_evidence_and_machine_faults_take_priority(self):
+        link = "error: linking with `cc` failed: exit status: 1\n"
+        for reason in ("", "collect2: fatal error: ld terminated with signal 9 [Killed]",
+                       "ld: cannot find -lasound", "rust-lld: error: unable to find library -lasound"):
+            with self.subTest(reason=reason):
+                self.assertEqual(audit.refusal_status(link + reason), "unavailable")
+        self.assertEqual(audit.refusal_status(link + "ld: undefined symbol: old_hook"), "failed")
+        self.assertEqual(audit.refusal_status(link + "ld: undefined symbol: old_hook\nSIGKILL"), "unavailable")
+
+    def test_explicit_incompatibility_outweighs_an_exact_pin(self):
+        diagnostic = "It uses internals, so it works on exactly that build. Example isn't compatible with this game."
+        self.assertEqual(audit.refusal_status(diagnostic), "failed")
+
+    def test_offline_seed_includes_sdk_replacements_and_their_dependencies(self):
+        lock = f"""version = 4
+[[package]]
+name = "serde"
+version = "1.0.230"
+source = "{audit.CRATES_IO}"
+dependencies = ["serde_core"]
+[[package]]
+name = "serde_core"
+version = "1.0.230"
+source = "{audit.CRATES_IO}"
+[[package]]
+name = "other"
+version = "2.0.0"
+source = "{audit.CRATES_IO}"
+"""
+        with tempfile.TemporaryDirectory() as root:
+            sdk = Path(root) / f"sdk-{AFTER.commit}"
+            sdk.mkdir()
+            data = json.dumps(dict(commit=AFTER.commit, registry_lock=lock)).encode()
+            with tarfile.open(sdk / "runtime-x86_64-unknown-linux-gnu.tar.xz", "w:xz") as archive:
+                entry = tarfile.TarInfo("./horizon-prebuilt.json")
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+            game = audit.sdk_registry_lock(Path(root), AFTER.commit)
+        self.assertEqual(audit.sdk_pins({("serde", "1.0.229")}, game),
+                         {("serde", "1.0.230"), ("serde_core", "1.0.230")})
 
     def test_refreshed_registry_cannot_swap_a_dependency(self):
         with tempfile.TemporaryDirectory() as root:

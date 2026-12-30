@@ -14,6 +14,7 @@ jobs:
   request:
     if: >-
       github.repository == 'horizon-rust/horizon' &&
+      github.event.workflow_run.path == '.github/workflows/nightly-build.yml' &&
       github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -49,6 +50,47 @@ jobs:
       candidate: ${{ needs.request.outputs.candidate }}
       commit: ${{ needs.request.outputs.commit }}
 
+  # Only the advisory comparison waits for distribution. Publication never waits for this job.
+  mod-list:
+    name: Wait for the signed Nightly and SDK
+    needs: request
+    if: needs.request.outputs.candidate != ''
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 70
+    outputs:
+      ready: ${{ steps.list.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-index
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-index
+      - name: Build the release list verifier
+        run: cargo build --locked -p horizon-release-sign
+      - id: list
+        name: Check both tags against this build's SDK index
+        env:
+          CANDIDATE: ${{ needs.request.outputs.candidate }}
+          SHA: ${{ needs.request.outputs.commit }}
+        run: python3 tools/ci/nightly_mod_list.py "$CANDIDATE" "$SHA" "$RUNNER_TEMP/candidate-index/sdk.json"
+      - name: Explain a failed readiness check
+        if: failure()
+        run: echo 'Published native mod compatibility skipped because the signed list check could not run to completion. See the failed step above.' >> "$GITHUB_STEP_SUMMARY"
+
+  mod-compatibility:
+    name: Published native mod compatibility (advisory)
+    needs: [request, mod-list]
+    if: needs.mod-list.outputs.ready == 'true'
+    uses: ./.github/workflows/nightly-mod-compat.yml
+    with:
+      source_run: ${{ format('{0}', github.event.workflow_run.id) }}
+      candidate: ${{ needs.request.outputs.candidate }}
+      commit: ${{ needs.request.outputs.commit }}
+
   # A separate runner can still report a worker timeout or a lost runner.
   incomplete:
     needs: [request, catalog]
@@ -63,3 +105,15 @@ jobs:
       - run: |
           echo '## ❌ No complete published mod report' >> "$GITHUB_STEP_SUMMARY"
           echo 'Check the failed or cancelled job. Missing results do not mean the mods work.' >> "$GITHUB_STEP_SUMMARY"
+
+  native-incomplete:
+    needs: [request, mod-list, mod-compatibility]
+    if: >-
+      always() && needs.request.outputs.candidate != '' &&
+      (needs.mod-list.result != 'success' ||
+       (needs.mod-list.outputs.ready == 'true' && needs.mod-compatibility.result != 'success'))
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo '## ❌ No complete published native mod compatibility report' >> "$GITHUB_STEP_SUMMARY"

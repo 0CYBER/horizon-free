@@ -14,12 +14,13 @@ import re
 import shutil
 import signal
 import subprocess
+import tarfile
 import tempfile
 import time
 import tomllib
 import uuid
 import zipfile
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from tools import lab
 
 INDEX_LIMIT = 16 << 20
 DIAGNOSTIC_LIMIT = 4000
-RESULT_LIMIT = 8 << 20
+RESULT_LIMIT = 32 << 20  # JSON may escape each diagnostic character as a surrogate pair.
 MOD_ID = re.compile(r"[a-z0-9_]{1,64}")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -35,13 +36,19 @@ VERSION = re.compile(r"nightly-\d{4}-\d{2}-\d{2}-[0-9a-f]{7}")
 GAME = re.compile(r"[0-9]+(?:\.[0-9]+){1,3}")
 BUILD = re.compile(r"(?m)^(native-[0-9a-f]{7}-[0-9a-f]{12}) built and selected for its instance\.")
 COMPILER_FAILURE = re.compile(
-    r"\berror(?:\[(?P<code>E\d{4})\]:|: linking with [^\n]+ failed\b)"
-    r"|(?m:^error: [^\n]+\n[ \t]*--> [^\n]+\.rs:\d+:\d+\s*$)"
+    r"\berror(?:\[(?P<code>E\d{4})\]:|(?P<link>: linking with [^\n]+ failed\b))"
+    r"|(?m:^error: (?!linking with )[^\n]+\n[ \t]*--> [^\n]+\.rs:\d+:\d+\s*$)"
 )
 # Keep in step with the launcher's native_mods/culprit.rs. These describe
 # compiler/toolchain libraries, even when rustc points to a source line.
 TOOLCHAIN_ERRORS = {"E0460", "E0461", "E0462", "E0463", "E0464", "E0514", "E0786"}
-COMPUTER_ERRORS = ("internal compiler error", "LLVM ERROR", "No space left on device", "memory allocation of")
+COMPUTER_ERRORS = re.compile(
+    r"internal compiler error|LLVM ERROR|No space left on device|memory allocation of|out of memory"
+    r"|cannot allocate memory|SIGKILL|signal[: ]+9\b|\bkilled\b|cannot find -l|unable to find library"
+    r"|library not found for -l|cannot open shared object file|linker .+ not found", re.IGNORECASE,
+)
+LINK_FAILURE = re.compile(r"undefined (?:reference to|symbol:)|duplicate symbol:|multiple definition of")
+STOPPED = re.compile(r"(?m)^\[([a-z0-9_, ]+)\] stopped the build: ")
 NATIVE_PACKAGES = "horizon-native-mods"
 PACKAGE_DIRS = (NATIVE_PACKAGES, "horizon-mods")
 
@@ -191,19 +198,25 @@ def exact_pin(package):
 
 
 def compiler_failure(diagnostic):
-    return next((match for match in COMPILER_FAILURE.finditer(diagnostic)
-                 if match.group("code") not in TOOLCHAIN_ERRORS), None)
+    for match in COMPILER_FAILURE.finditer(diagnostic):
+        if match.group("link") and not LINK_FAILURE.search(diagnostic, match.end()):
+            continue
+        if match.group("code") not in TOOLCHAIN_ERRORS:
+            return match
+    return None
+
+
+def machine_failure(diagnostic):
+    return COMPUTER_ERRORS.search(diagnostic) or any(f"error[{code}]" in diagnostic for code in TOOLCHAIN_ERRORS)
 
 
 def refusal_status(diagnostic):
-    """Only a concrete compiler or launcher fit diagnostic establishes a regression.
-
-    Other refusals may be downloads, an unsupported SDK or a broken toolchain.
-    Keep those visible without attributing them to the candidate's API.
-    """
-    if any(reason in diagnostic for reason in COMPUTER_ERRORS):
+    """Only a concrete compiler or launcher fit diagnostic establishes a regression."""
+    if machine_failure(diagnostic):
         return "unavailable"
-    if compiler_failure(diagnostic):
+    if compiler_failure(diagnostic) or any(reason in diagnostic for reason in (
+        "isn't compatible with", "Since then the game changed",
+    )):
         return "failed"
     if any(reason in diagnostic for reason in (
         "so it works on exactly that build",
@@ -211,10 +224,6 @@ def refusal_status(diagnostic):
         "doesn't say what it uses",
     )):
         return "exact"
-    if any(reason in diagnostic for reason in (
-        "isn't compatible with", "Since then the game changed",
-    )):
-        return "failed"
     return "unavailable"
 
 
@@ -232,7 +241,24 @@ def partial_compile_diagnostic(diagnostics, mod):
     return ""
 
 
-def left_out_result(mod, rows, diagnostics=None):
+def build_excerpt(tail, mod):
+    """A successful retry may leave several different refusals in the same log."""
+    end = len(tail)
+    for stopped in reversed(list(STOPPED.finditer(tail))):
+        if mod in stopped[1].split(", "):
+            return tail[stopped.end():end].strip()
+        end = stopped.start()
+    # None means an unlabelled Cargo log. An unrelated refusal supplies no evidence.
+    return None if end == len(tail) else ""
+
+
+def build_detail(message, excerpt):
+    if not excerpt:
+        return message
+    return f"{message[:500]}\n{excerpt}"[:DIAGNOSTIC_LIMIT]
+
+
+def left_out_result(mod, rows, diagnostics=None, build_log=None):
     """Attribute a package omitted because of a dependency to the terminal refusal."""
     entries = {entry["id"]: entry for entry in rows}
     if mod not in entries:
@@ -251,7 +277,7 @@ def left_out_result(mod, rows, diagnostics=None):
         entry = entries[needed]
     detail = str(entry.get("with") or entry.get("why") or "the launcher left this mod out")
     status = refusal_status(detail)
-    if status == "unavailable" and entry.get("why") in ("unfit", "newer"):
+    if status == "unavailable" and entry.get("why") in ("unfit", "newer") and not machine_failure(detail):
         status = "failed"
     # A successful partial build records the launcher's English refusal text
     # from fit::code_did_not_compile in place of the compiler diagnostic.
@@ -262,6 +288,9 @@ def left_out_result(mod, rows, diagnostics=None):
         status = "failed"
         if diagnostic := partial_compile_diagnostic(diagnostics, chain[-1]):
             detail = f"{detail}\n{diagnostic}"
+    if status == "unavailable" and build_log and build_log.is_file():
+        excerpt = build_excerpt(text_tail(build_log, 128 << 10), chain[-1])
+        detail = build_detail(detail, excerpt)
     if len(chain) > 1:
         detail = f"Required dependency chain: {' -> '.join(chain)}\n{detail}"
     return Result(mod, status, detail[:DIAGNOSTIC_LIMIT])
@@ -327,13 +356,16 @@ class Launcher:
                                         "--version", nightly.version, "--trust-native-code")
         if code:
             log_tail = text_tail(build_log, 128 << 10) if build_log.is_file() else ""
-            evidence = diagnostic + "\n" + log_tail
+            excerpt = build_excerpt(log_tail, mod)
+            evidence = diagnostic + "\n" + (log_tail if excerpt is None else excerpt)
             status = refusal_status(evidence)
             compiler_error = compiler_failure(evidence)
             if compiler_error and status == "failed":
                 detail = evidence[compiler_error.start():]
             else:
-                detail = diagnostic or log_tail or f"native-build exited {code}"
+                if excerpt is None:
+                    excerpt = log_tail[log_tail.index("error:"):] if "error:" in log_tail else log_tail[-2000:]
+                detail = build_detail(diagnostic or f"native-build exited {code}", excerpt)
             return Result(mod, status, detail[:DIAGNOSTIC_LIMIT])
         match = BUILD.search(diagnostic)
         if match is None:
@@ -341,7 +373,8 @@ class Launcher:
         result = read_json(self.home / "versions" / match[1] / "native-mods.json")
         if result.get("horizon") != nightly.commit:
             raise AuditError("native-build selected a different SDK")
-        if left := left_out_result(mod, result.get("left_out", []), build_log.parent / "compile-diagnostics"):
+        if left := left_out_result(mod, result.get("left_out", []),
+                                   build_log.parent / "compile-diagnostics", build_log):
             return left
         if mod not in {entry["id"] for entry in result["mods"]}:
             raise AuditError("the selected native build did not account for the package")
@@ -384,8 +417,31 @@ def registry_pins(manifest, lock):
     return pins
 
 
-def fetch_registry(home, seed, deadline):
-    """Populate a fresh Cargo cache using only generated, empty projects and cargo fetch."""
+def sdk_registry_lock(mirror, commit):
+    """Read the prebuilt game's dependency pins, without unpacking the SDK."""
+    path = mirror / f"sdk-{commit}" / "runtime-x86_64-unknown-linux-gnu.tar.xz"
+    with tarfile.open(path, "r|xz") as archive:
+        for member in archive:
+            if member.name.removeprefix("./") == "horizon-prebuilt.json" and member.isfile():
+                if member.size > INDEX_LIMIT:
+                    raise AuditError("oversized SDK identity")
+                identity = json.load(archive.extractfile(member))
+                if identity["commit"] != commit:
+                    raise AuditError("wrong SDK identity")
+                return tomllib.loads(identity["registry_lock"])
+    raise AuditError("missing SDK identity")
+
+
+def sdk_pins(pins, lock):
+    # The launcher can substitute the game's versions for conflicting mod
+    # pins, including transitive ones. Cargo cannot fetch both compatible
+    # versions as exact dependencies in one generated project.
+    game = {(p["name"], p["version"]) for p in lock["package"] if p.get("source") == CRATES_IO}
+    names = {name for name, _ in pins - game} & {name for name, _ in game}
+    return registry_pins({"dependencies": dict.fromkeys(names)}, lock) - pins
+
+
+def dependency_groups(home, game_lock):
     for package in (home / NATIVE_PACKAGES).glob("*.hmod"):
         with zipfile.ZipFile(package) as archive:
             if "Cargo.lock" not in archive.namelist():
@@ -400,6 +456,14 @@ def fetch_registry(home, seed, deadline):
                 raise AuditError("invalid registry lock") from error
         if not pins:
             continue
+        yield pins
+        if game_lock and (extra := sdk_pins(pins, game_lock)):
+            yield extra
+
+
+def fetch_registry(home, seed, deadline, game_lock=None):
+    """Populate a fresh Cargo cache using only generated, empty projects and cargo fetch."""
+    for pins in dependency_groups(home, game_lock):
         if len(pins) > 1024:
             raise AuditError("too many registry dependencies")
         with tempfile.TemporaryDirectory() as folder:
@@ -432,7 +496,8 @@ def fetch_registry(home, seed, deadline):
 class DockerProbes:
     """One disposable container per attempt, including retries of the same SDK."""
 
-    def __init__(self, image, mirror, timeout, deadline):
+    def __init__(self, image, mirror, timeout, deadline, locks=None):
+        self.locks = locks or {}
         self.image = image
         self.mirror = mirror
         self.timeout = timeout
@@ -444,7 +509,8 @@ class DockerProbes:
             if not wasm:
                 if self.deadline <= time.monotonic():
                     raise AuditError("the comparison exhausted its time budget")
-                fetch_registry(installed_home, seed, min(self.deadline, time.monotonic() + self.timeout))
+                fetch_registry(installed_home, seed, min(self.deadline, time.monotonic() + self.timeout),
+                               self.locks.get(nightly.commit))
             return self._isolated(installed_home, nightly, mod, wasm, seed / "registry")
 
     def _isolated(self, installed_home, nightly, mod, wasm, registry):
@@ -527,18 +593,61 @@ PROJECT_ERRORS = (AuditError, ValueError, OSError, KeyError, zipfile.BadZipFile,
 
 def compare(worker, home, mod, baseline, candidate):
     """The pair uses one read-only installation. Never try the candidate if the baseline failed."""
+    side = "Baseline"
     try:
         before = worker.probe(home, baseline, mod)
         if before.status != "built":
             status = "baseline_failed" if before.status == "failed" else before.status
-            return Result(mod, status, before.diagnostic)
+            return Result(mod, status, f"{side}: {before.diagnostic}"[:DIAGNOSTIC_LIMIT])
         if candidate.commit == baseline.commit:
             return before
+        side = "Candidate"
         after = worker.probe(home, candidate, mod)
+        if after.status == "built":
+            return after
         status = "regression" if after.status == "failed" else after.status
-        return Result(mod, status, after.diagnostic)
+        return Result(mod, status, f"{side}: {after.diagnostic}"[:DIAGNOSTIC_LIMIT])
     except PROJECT_ERRORS as error:
-        return Result(mod, "unavailable", str(error)[:DIAGNOSTIC_LIMIT])
+        return Result(mod, "unavailable", f"{side}: {error}"[:DIAGNOSTIC_LIMIT])
+
+
+def install(launcher, home, nightly, mod, packages):
+    code, diag = launcher.command(home, "instance", "version", "horizon", nightly.version)
+    if code:
+        raise AuditError(diag)
+    code, diag = launcher.command(home, "mods", "install", "--source", "horizon", mod)
+    if not code:
+        return verify_install(home, mod, packages)
+    # NoFit::text is distinct from a failed lookup or a bounded search
+    # that left older releases unchecked. A required dependency can refuse too.
+    if re.search(r"No version of .+ fits .+\.", diag):
+        return None
+    raise AuditError(diag)
+
+
+def no_fit_result(launcher, mod, packages, baseline, candidate):
+    if baseline.commit == candidate.commit:
+        return Result(mod, "no_fit", "Both SDKs are the same.")
+    try:
+        with tempfile.TemporaryDirectory(dir=launcher.root) as folder:
+            offered = install(launcher, Path(folder), candidate, mod, packages)
+        if offered:
+            return Result(mod, "no_fit", "Candidate install succeeded (not built).")
+        return Result(mod, "no_fit", "No fit on the candidate either.")
+    except PROJECT_ERRORS as error:
+        return Result(mod, "no_fit", f"Candidate install inconclusive: {error}"[:DIAGNOSTIC_LIMIT])
+
+
+def collect(future, pending, rows):
+    mod, home = pending.pop(future)
+    try:
+        rows[mod] = future.result()
+    except Exception as error:
+        # A worker crash must not discard the rest of the catalog.
+        detail = f"Worker failed ({type(error).__name__}): {error}"
+        rows[mod] = Result(mod, "unavailable", detail[:DIAGNOSTIC_LIMIT])
+    finally:
+        shutil.rmtree(home, ignore_errors=True)  # The enclosing temporary directory retries on exit.
 
 
 def evaluate(launcher, worker, baseline, candidate, limit, deadline=float("inf"), jobs=1):
@@ -559,35 +668,38 @@ def evaluate(launcher, worker, baseline, candidate, limit, deadline=float("inf")
                                 f"packages for a cross-version comparison ({baseline.game} to {candidate.game}).")
         return report
     packages = registry_packages(index)
-    rows = []
-    selected = projects[:limit]
-    for start in range(0, len(selected), jobs):
-        if time.monotonic() >= deadline:
-            break
-        # The launcher shares one home and command log. Install in download order on this thread.
-        # Only independent Docker comparisons overlap. Join before deleting the batch's installations.
-        batch = []
-        with tempfile.TemporaryDirectory(dir=launcher.root) as folder, ThreadPoolExecutor(max_workers=jobs) as pool:
-            for mod in selected[start:start + jobs]:
-                if time.monotonic() >= deadline:
-                    break
-                home = Path(folder) / mod
-                try:
-                    code, diag = launcher.command(home, "instance", "version", "horizon", baseline.version)
-                    if not code:
-                        code, diag = launcher.command(home, "mods", "install", "--source", "horizon", mod)
-                    if code:
-                        batch.append(Result(mod, "unavailable", diag))
-                        continue
-                    package = verify_install(home, mod, packages)
-                    if (pin := exact_pin(package)) and pin != candidate.commit:
-                        batch.append(Result(mod, "exact", "the package requires its declared build"))
-                        continue
-                    batch.append(pool.submit(compare, worker, home, mod, baseline, candidate))
-                except PROJECT_ERRORS as error:
-                    batch.append(Result(mod, "unavailable", str(error)[:DIAGNOSTIC_LIMIT]))
-            rows.extend(item.result() if isinstance(item, Future) else item for item in batch)
-    report["results"] = [asdict(row) for row in rows]
+    if candidate.version != baseline.version:
+        candidate.stage(launcher.home)
+    rows = {}
+    pending = {}
+    # Only this thread touches the shared launcher home and command log.
+    # Reclaim finished installations before filling their slots, in any order.
+    with tempfile.TemporaryDirectory(dir=launcher.root) as folder, ThreadPoolExecutor(max_workers=jobs) as pool:
+        for mod in projects[:limit]:
+            if len(pending) == jobs:
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    collect(future, pending, rows)
+            if time.monotonic() >= deadline:
+                report["scope_note"] = "Time budget exhausted before the remaining installs."
+                break
+            home = Path(folder) / mod
+            try:
+                package = install(launcher, home, baseline, mod, packages)
+                if package is None:
+                    rows[mod] = no_fit_result(launcher, mod, packages, baseline, candidate)
+                elif (pin := exact_pin(package)) and pin != candidate.commit:
+                    rows[mod] = Result(mod, "exact", "the package requires its declared build")
+                else:
+                    pending[pool.submit(compare, worker, home, mod, baseline, candidate)] = (mod, home)
+                    continue
+            except PROJECT_ERRORS as error:
+                rows[mod] = Result(mod, "unavailable", f"Baseline install: {error}"[:DIAGNOSTIC_LIMIT])
+            if home.exists():
+                shutil.rmtree(home)
+        for future in list(pending):
+            collect(future, pending, rows)
+    report["results"] = [asdict(rows[mod]) for mod in projects if mod in rows]
     return report
 
 
@@ -611,7 +723,15 @@ def summarize(report):
         raise AuditError("invalid Nightly version in worker report")
     if not DIGEST.fullmatch(report["registry_sha256"]):
         raise AuditError("invalid registry digest in worker report")
-    statuses = {"built": [], "regression": [], "baseline_failed": [], "exact": [], "unavailable": []}
+    labels = {
+        "built": "Built on each distinct SDK",
+        "regression": "Built only on the baseline",
+        "baseline_failed": "Already failing on the baseline (candidate skipped)",
+        "exact": "Requires an exact build",
+        "no_fit": "No eligible version of the mod or a dependency fits the baseline",
+        "unavailable": "Could not compare (inconclusive)",
+    }
+    statuses = {status: [] for status in labels}
     seen = set()
     for row in report["results"]:
         id_, status, diagnostic = row["id"], row["status"], row["diagnostic"]
@@ -636,26 +756,26 @@ def summarize(report):
         if not isinstance(note, str) or len(note) > DIAGNOSTIC_LIMIT:
             raise AuditError("invalid comparison scope note")
         lines.extend((f"<p>{safe_text(note)}</p>", ""))
-    for status, label in (
-        ("built", "Built on each distinct SDK"),
-        ("regression", "Built only on the baseline"),
-        ("baseline_failed", "Already failing on the baseline"),
-        ("exact", "Pinned to an exact build"),
-        ("unavailable", "Could not compare"),
-    ):
-        rows = statuses[status]
-        lines.append(f"- {label}: {len(rows)}")
-    for status, label in (("regression", "New build failures"), ("unavailable", "Incomplete comparisons")):
-        if statuses[status]:
-            lines.extend(("", f"#### {label}", ""))
-        rows = statuses[status]
-        if status == "unavailable":
-            rows = rows[:20]
-        for id_, diagnostic in rows:
-            lines.extend((f"<details><summary>{id_}</summary>", "", f"<pre>{safe_text(diagnostic[:1000])}</pre>", "",
+    lines.extend(("A build checks compilation and launcher fit only. The game is never started.", ""))
+    for status, label in labels.items():
+        lines.append(f"- {label}: {len(statuses[status])}")
+    # Reserve room for every name and disclosure tag first. Bound escaped
+    # UTF-8 bytes, not source characters, to stay within Actions' 1 MiB.
+    header = "\n".join(lines) + "\n"
+    count = len(seen) - len(statuses["built"])
+    budget = min(4000, max(0, ((1 << 20) - len(header.encode()) - 2048) // max(count, 1) - 160))
+    for status, label in labels.items():
+        if status == "built" or not statuses[status]:
+            continue
+        lines.extend(("", f"#### {label}", ""))
+        for id_, diagnostic in statuses[status]:
+            detail = safe_text(diagnostic).encode()[:budget].decode(errors="ignore")
+            if status == "no_fit":
+                detail = " ".join(detail.splitlines())
+                lines.append(f"<p><code>{id_}</code> — {detail}</p>")
+                continue
+            lines.extend((f"<details><summary>{id_}</summary>", "", f"<pre>{detail}</pre>", "",
                           "</details>", ""))
-        if len(rows) < len(statuses[status]):
-            lines.append(f"Showing the first {len(rows)} incomplete comparisons.")
     return "\n".join(lines) + "\n"
 
 
@@ -705,9 +825,11 @@ def main():
         with tempfile.TemporaryDirectory(prefix="nightly-mod-compat-") as directory:
             deadline = time.monotonic() + args.budget
             launcher = Launcher(args.launcher, Path(directory), args.sdk_mirror, args.timeout, deadline)
-            worker = DockerProbes(args.worker_image, args.sdk_mirror, args.timeout, deadline)
+            locks = {commit: sdk_registry_lock(args.sdk_mirror, commit)
+                     for commit in {baseline.commit, candidate.commit}}
+            worker = DockerProbes(args.worker_image, args.sdk_mirror, args.timeout, deadline, locks)
             print(json.dumps(evaluate(launcher, worker, baseline, candidate, args.limit, deadline, args.jobs)))
-    except (AuditError, ValueError, TypeError, KeyError, OSError) as error:
+    except (AuditError, ValueError, TypeError, KeyError, OSError, tarfile.TarError) as error:
         parser.exit(1, f"nightly mod compatibility unavailable: {error}\n")
 
 
