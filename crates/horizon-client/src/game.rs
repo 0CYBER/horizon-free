@@ -1379,6 +1379,7 @@ struct Game<'a> {
     open_container_slots: Option<((i32, i32, i32), usize)>,
     /// Open workstation menu (enchanting table, anvil, ...).
     station: Option<stations::Station>,
+    hovered_tooltip: Option<Box<stations::HoveredTooltip>>,
     /// Status effects and thrown potions (game/items/potions.rs).
     potions: potions::PotionState,
     scratch_slot: Option<ItemStack>,
@@ -12568,6 +12569,7 @@ impl<'a> Game<'a> {
             container: None,
             open_container_slots: None,
             station: None,
+            hovered_tooltip: None,
             potions: Default::default(),
             scratch_slot: None,
             mining: None,

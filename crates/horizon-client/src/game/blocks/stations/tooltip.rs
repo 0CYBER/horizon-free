@@ -1,4 +1,79 @@
 use super::*;
+use std::sync::{Arc, Weak};
+
+/// Only the name of a plain block whose full tooltip had no detail lines.
+/// Weak references distinguish reloads without keeping old packs alive.
+pub(in crate::game) struct HoveredTooltip {
+    item: Arc<str>,
+    names: Weak<horizon_client::creative::Names>,
+    language: Weak<horizon_client::lang::Language>,
+    name: Text,
+}
+
+impl Game<'_> {
+    /// Ordinary inventory slots only. Creative tabs, ghosts and special slot
+    /// tooltips use their own paths. Recheck live inputs even on a hit.
+    pub(super) fn hovered_slot_lines(&mut self, stack: &ItemStack) -> Vec<(Text, u32)> {
+        use mod_api::{__private as hooks, HookId};
+        if stack.extra.is_some()
+            || stack.damage != 0
+            || !stack.item.starts_with("minecraft:")
+            || self.options_advanced_tooltips()
+            || self.tooltip_text_hooks_listened()
+            || hooks::listened(HookId::RenderTooltipPre)
+            || hooks::listened(HookId::RenderTooltipTransform)
+            || hooks::listened(HookId::RenderTooltipTexture)
+            || hooks::item_listens(HookId::TooltipComponent, &stack.item)
+            || hooks::item_listens(HookId::TooltipComponentDraw, &stack.item)
+            || hooks::listened(HookId::ItemAttributeModifier)
+            || hooks::listened(HookId::GetEnchantmentLevel)
+            || hooks::item_listens(HookId::ItemName, &stack.item)
+            || hooks::item_listens(HookId::Tooltip, &stack.item)
+            || !hooks::tooltip_appenders().is_empty()
+            || !self.items().get(&stack.item).is_some_and(|info| {
+                info.block.is_some()
+                    && info.modifiers.is_empty()
+                    && info.entity_data.is_none()
+                    && info.jukebox_song.is_none()
+                    && !stack.carries_component(Some(info), "minecraft:container_loot")
+            })
+            || stack.item_name_text().is_some()
+        {
+            return self.stack_tooltip(stack);
+        }
+        let features = self
+            .remote
+            .as_ref()
+            .map_or(&self.level.enabled_features, |r| &r.features);
+        if horizon_client::item_tooltip::disabled_line(features, &|_| None).is_some() {
+            return self.stack_tooltip(stack);
+        }
+        let Some(language) =
+            horizon_client::lang::current().or_else(|| self.pack.names.fallback_language())
+        else {
+            return self.stack_tooltip(stack);
+        };
+        let names = Arc::downgrade(&self.pack.names);
+        let language = Arc::downgrade(&language);
+        if let Some(last) = &self.hovered_tooltip
+            && last.item == stack.item
+            && last.names.ptr_eq(&names)
+            && last.language.ptr_eq(&language)
+        {
+            return vec![(last.name.clone(), self.rarity_color(stack))];
+        }
+        let lines = self.stack_tooltip(stack);
+        if let [(name, _)] = lines.as_slice() {
+            self.hovered_tooltip = Some(Box::new(HoveredTooltip {
+                item: stack.item.clone(),
+                names,
+                language,
+                name: name.clone(),
+            }));
+        }
+        lines
+    }
+}
 
 /// `Tooltip.MAX_WIDTH`.
 const MAX_WIDTH: f32 = 170.0;

@@ -11,8 +11,11 @@ mod draw;
 #[path = "stations/tooltip.rs"]
 mod tooltip;
 use super::smithing_icons::smithing_slot_icons;
+pub(super) use tooltip::HoveredTooltip;
 
 thread_local! {
+    #[cfg(test)]
+    static TOOLTIP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Nesting depth of tooltip mod callbacks on this thread; re-entrant `ItemResource::tooltip`
     /// queries fall back to base lines while non-zero.
     static IN_TOOLTIP_CALLBACK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -1853,6 +1856,8 @@ impl Game<'_> {
         advanced: bool,
         mod_callbacks: bool,
     ) -> Vec<(horizon_client::text::Text, u32)> {
+        #[cfg(test)]
+        TOOLTIP_BUILDS.with(|n| n.set(n.get() + 1));
         let _tooltip_callback_guard = mod_callbacks.then(TooltipCallbackGuard::enter);
         let e: &Enchantments = self.active_enchantment_definitions();
         let color = self.rarity_color(stack);
@@ -2747,7 +2752,12 @@ impl Game<'_> {
                 self.draw_item_tooltip(batch, &stack, lines, cursor, true);
                 return;
             }
-            self.draw_stack_tooltip(batch, &stack, cursor.0, cursor.1);
+            let lines = self.hovered_slot_lines(&stack);
+            if !lines.is_empty()
+                || horizon_client::item_tooltip::tooltip_display(&stack).name_visible(false)
+            {
+                self.draw_item_tooltip(batch, &stack, lines, cursor, true);
+            }
         } else if let Some(text) = self.crafter_tooltip(slot) {
             self.draw_tooltip_lines(
                 batch,
@@ -3149,6 +3159,108 @@ mod tests {
             });
         });
     }
+    #[test]
+    #[ignore = "daily"]
+    fn hovered_plain_block_tracks_live_tooltip_inputs() {
+        use horizon_client::lang::{Language, scoped};
+        use horizon_client::options_file::V;
+        use horizon_core::nbt::Tag;
+        use mod_api::{ClientHost, Hooks};
+        use std::sync::atomic::AtomicUsize;
+
+        struct Listener(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Listener {
+            fn item_tooltip(&self, _: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+                let frame = self.0.fetch_add(1, Ordering::Relaxed);
+                event
+                    .lines
+                    .push((mod_api::Text::literal(frame.to_string()), u32::MAX));
+            }
+        }
+
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let stone = super::ItemStack::new("minecraft:stone", 1);
+            game.settings
+                .file
+                .set("advancedItemTooltips", V::Bool(false));
+            let compare = |game: &mut super::Game<'_>, stack: &super::ItemStack| {
+                let expected = game.stack_tooltip(stack);
+                assert_eq!(game.hovered_slot_lines(stack), expected);
+                assert_eq!(game.hovered_slot_lines(stack), expected);
+            };
+            game.screen = super::Screen::Inventory;
+            game.inventory[0] = Some(stone.clone());
+            let batch = super::HudBatch::scratch([640, 480]);
+            let (x, y) = game.inventory_origin(&batch);
+            let (sx, sy) = game.slot_position(0);
+            game.cursor = (x + sx + 8.0, y + sy + 8.0).into();
+            // Compare the same stationary hover with a cold entry on every
+            // draw and with one entry shared across the draws.
+            for cold in [true, false] {
+                game.hovered_tooltip = None;
+                super::TOOLTIP_BUILDS.with(|n| n.set(0));
+                for _ in 0..240 {
+                    if cold {
+                        game.hovered_tooltip = None;
+                    }
+                    let mut batch = super::HudBatch::scratch([640, 480]);
+                    game.draw_slot_tooltip(&mut batch);
+                    assert!(!batch.vertices.is_empty());
+                }
+                let builds = super::TOOLTIP_BUILDS.with(|n| n.get());
+                eprintln!("240 slot draws cold={cold} builds {builds}");
+                assert_eq!(builds, if cold { 240 } else { 1 });
+            }
+            for label in ["Stone", "Pierre"] {
+                let language =
+                    Language::of("en_us", [("block.minecraft.stone".into(), label.into())]);
+                scoped(language, || compare(game, &stone));
+            }
+            compare(game, &stone);
+            let mut custom = stone.clone();
+            custom.data_mut().custom_name = Some(Tag::String("Named".into()));
+            compare(game, &custom);
+            custom.data_mut().set_other(
+                "minecraft:tooltip_display",
+                Some(Tag::compound([("hide_tooltip", Tag::Byte(1))])),
+            );
+            compare(game, &custom);
+            game.level.enabled_features = ["example:only".into()].into();
+            compare(game, &stone);
+            game.level.enabled_features = Default::default();
+            game.settings
+                .file
+                .set("advancedItemTooltips", V::Bool(true));
+            compare(game, &stone);
+            let mut map = super::ItemStack::new("minecraft:filled_map", 1);
+            map.data_mut().map_id = Some(7);
+            compare(game, &map);
+            game.maps.data.insert(
+                7,
+                crate::game::maps::MapData::fresh(0.0, 0.0, 2, "minecraft:overworld"),
+            );
+            compare(game, &map);
+            game.maps.data.get_mut(7).unwrap().locked = true;
+            compare(game, &map);
+            game.settings
+                .file
+                .set("advancedItemTooltips", V::Bool(false));
+            compare(game, &stone);
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mods = vec![ModEntry::new("hover", Box::new(Listener(calls.clone())))].into();
+            let mut expected = game.stack_tooltip(&stone);
+            mod_platform::testing::with_mods(mods, || {
+                for frame in 0..3 {
+                    expected.push((super::Text::literal(frame.to_string()), u32::MAX));
+                    assert_eq!(game.hovered_slot_lines(&stone), expected);
+                    expected.pop();
+                }
+            });
+            assert_eq!(calls.load(Ordering::Relaxed), 3);
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn resource_tooltip_uses_inventory_lines_and_explicit_flags() {
