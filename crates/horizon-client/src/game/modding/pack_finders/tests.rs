@@ -755,3 +755,38 @@ fn a_replaced_package_that_names_another_mod_is_not_mounted() {
     assert!(found.is_err());
     assert!(reloaded.packs.is_empty());
 }
+
+/// Lists the player's packs from inside the hook, and counts how often it is asked.
+struct Asking(std::sync::Arc<std::sync::atomic::AtomicU32>);
+#[mod_api::__subscriptions]
+impl Hooks for Asking {
+    fn add_pack_finders(&self, host: HostSide<'_>, _: &mut AddPackFindersEvent<'_>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let HostSide::Client(host) = host {
+            assert!(
+                host.resource_packs()
+                    .iter()
+                    .any(|pack| pack.id == "vanilla")
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_finder_that_lists_the_packs_is_not_asked_again() {
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let count = asked.clone();
+    with_mods(
+        vec![ModEntry::new("asking", Box::new(Asking(count)))].into(),
+        || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                for _ in 0..2 {
+                    asked.store(0, std::sync::atomic::Ordering::Relaxed);
+                    game.discover_mod_packs(PackType::ClientResources);
+                    assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+                }
+            });
+        },
+    );
+}

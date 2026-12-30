@@ -15,6 +15,23 @@ use mod_api::{
 #[cfg(test)]
 mod tests;
 
+thread_local! {
+    /// Whether the mods' pack finders are being asked on this thread.
+    static DISCOVERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+struct Discovering;
+impl Discovering {
+    /// None while a finder runs, which must not be asked again from within itself.
+    fn enter() -> Option<Self> {
+        (!DISCOVERING.replace(true)).then(|| Self)
+    }
+}
+impl Drop for Discovering {
+    fn drop(&mut self) {
+        DISCOVERING.set(false);
+    }
+}
+
 struct Registry {
     kind: PackType,
     mods: ModsState,
@@ -167,6 +184,9 @@ impl Game<'_> {
         if !mod_api::__private::listened(HookId::AddPackFinders) {
             return Vec::new();
         }
+        let Some(_discovering) = Discovering::enter() else {
+            return Vec::new();
+        };
         let mut registry = Registry::new(kind, self.mods.clone());
         self.native_add_pack_finders(&mut registry);
         registry.packs

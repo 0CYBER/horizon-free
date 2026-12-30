@@ -748,3 +748,21 @@ fn screen_mouse_button_pressed_pre(
   `ClientFolder` is `#[non_exhaustive]`. Returns `false` on a server, for a splitscreen guest, in
   headless mode, outside a mod call (for `Config` and `Data`), or if creating or opening the
   folder fails.
+
+## The player's resource packs
+
+`ClientHost::resource_packs()` lists the packs of the Resource Packs screen, for a pack screen of
+the mod's own or a mod that looks different when a certain pack is on:
+
+```rust,ignore
+let dark = host
+    .resource_packs()
+    .iter()
+    .any(|pack| pack.enabled && pack.id == "file/Dark GUI.zip");
+```
+
+The packs that are on come first, from the lowest priority to the highest (as `options.txt` has
+them), then the others by id. `required` packs are always on, and `hidden` ones are left out of
+the game's own screen. Each call reads the pack folder and every pack's metadata, so call it when
+a screen opens or resources reload, not every frame. The list can't be
+changed through this call. Inside `add_pack_finders` it leaves out the packs that mods add.

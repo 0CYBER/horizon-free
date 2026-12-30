@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientOptionsClientHost::resource_packs", "type:ResourcePackInfo"]
+why = "A client mod can add packs with add_pack_finders but could not see which resource packs the player has, which are on, or in what order (PackRepository.getAvailablePacks and getSelectedPacks)."
+migrate = "Additive. Call `ClientHost::resource_packs()` when a screen opens or resources reload; it reads the packs from disk each time."

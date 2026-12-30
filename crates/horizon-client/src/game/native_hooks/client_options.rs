@@ -88,6 +88,16 @@ impl Game<'_> {
             master_volume: self.settings.master_volume,
         }
     }
+    /// The player's resource packs: the selected ones from the lowest priority up, then the
+    /// others by id, as `PackSelectionModel` splits them.
+    pub(in crate::game) fn resource_packs(&mut self) -> Vec<ResourcePackInfo> {
+        let infos = self.resource_pack_infos();
+        // The server's packs lie over the player's own in the order they loaded (`startup_root`).
+        let server = self.server_packs.active.iter().map(|pack| &pack.id);
+        let selected: Vec<_> =
+            (self.settings.resource_packs.iter().chain(server).cloned()).collect();
+        resource_packs_snapshot(&infos, &selected)
+    }
     /// Whether fullbright is on as the player sees it: the extra's own switch
     /// (`extras.fullbright`), unless this window's server holds it off (`fullbright_held`, a
     /// connection to another's server; #3823, #14335).
@@ -123,6 +133,36 @@ impl Game<'_> {
         self.apply_client_settings(key, next)
             .map_err(|reason| ClientOptionError::Refused(option, reason.to_string()))
     }
+}
+
+/// `infos` in the order [`Game::resource_packs`] gives them, for the `selected` ids: those of
+/// options.txt, then the server's packs.
+fn resource_packs_snapshot(
+    infos: &[horizon_client::pack_screen::PackInfo],
+    selected: &[String],
+) -> Vec<ResourcePackInfo> {
+    use crate::game::api_values::TryIntoApi;
+    let model = horizon_client::packs::SelectionModel::new(
+        infos.iter().map(|info| info.selectable()).collect(),
+        selected,
+    );
+    // The model lists the selected packs as the screen does, highest priority first.
+    let on = model.selected.iter().rev().map(|pack| (pack, true));
+    on.chain(model.unselected.iter().map(|pack| (pack, false)))
+        .filter_map(|(pack, enabled)| {
+            let info = infos.iter().find(|info| info.id == pack.id)?;
+            // A text too deep for the API still leaves the pack in the list, under its id.
+            let text = |text: &horizon_client::text::Text| text.try_into_api().ok();
+            let title = text(&info.title).unwrap_or_else(|| mod_api::Text::literal(&*info.id));
+            let description = text(&info.description).unwrap_or_else(|| mod_api::Text::literal(""));
+            let mut listed = ResourcePackInfo::new(&*info.id, title, description);
+            listed.enabled = enabled;
+            listed.required = pack.required;
+            listed.compatible = pack.compatible;
+            listed.hidden = info.hidden;
+            Some(listed)
+        })
+        .collect()
 }
 
 /// The value shape a client option accepts.
@@ -273,6 +313,63 @@ fn resolved_gui_scale(framebuffer: Option<[u32; 2]>, gui_scale: u32, unicode: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Selected packs come first, bottom first as in options.txt; one that is always on is in
+    /// them without being named there, and the rest follow by id.
+    #[test]
+    fn resource_packs_list_the_selection_in_order_then_the_rest() {
+        use horizon_client::{pack_screen::*, packs::Position, text::Style, text::Text};
+        let pack = |id: &str, compat, required| PackInfo {
+            id: id.into(),
+            title: Text::literal(format!("Title of {id}")),
+            description: Text::literal(""),
+            description_style: Style::default(),
+            source: Source::BuiltIn,
+            compat,
+            icon: None,
+            required,
+            position: Position::Bottom,
+            fixed: required,
+            hidden: id == "mod/demo:hidden",
+        };
+        let infos = [
+            pack("mod/demo:hidden", Compat::Compatible, false),
+            pack("file/B", Compat::Compatible, false),
+            pack("file/Old", Compat::TooOld, false),
+            pack("file/A", Compat::Compatible, false),
+            pack("vanilla", Compat::Compatible, true),
+        ];
+        let selected = ["file/B", "file/A", "file/gone"].map(String::from);
+        let listed = resource_packs_snapshot(&infos, &selected);
+        let on: Vec<_> = listed.iter().map(|p| (&*p.id, p.enabled)).collect();
+        assert_eq!(
+            on,
+            [
+                ("vanilla", true),
+                ("file/B", true),
+                ("file/A", true),
+                ("file/Old", false),
+                ("mod/demo:hidden", false),
+            ]
+        );
+        // Two packs of a server, the later one loaded over the first.
+        let server = |id| PackInfo {
+            position: Position::Top,
+            ..pack(id, Compat::Compatible, true)
+        };
+        let infos_online = [server("server/2"), server("server/1"), infos[1].clone()];
+        let selected = ["file/B", "server/2", "server/1"].map(String::from);
+        let online = resource_packs_snapshot(&infos_online, &selected);
+        let order: Vec<_> = online.iter().map(|p| &*p.id).collect();
+        assert_eq!(order, ["file/B", "server/2", "server/1"]);
+        assert_eq!(listed[1].title.plain(), "Title of file/B");
+        let flags = |f: fn(&ResourcePackInfo) -> bool| -> Vec<&str> {
+            listed.iter().filter(|p| f(p)).map(|p| &*p.id).collect()
+        };
+        assert_eq!(flags(|p| p.required), ["vanilla"]);
+        assert_eq!(flags(|p| !p.compatible), ["file/Old"]);
+        assert_eq!(flags(|p| p.hidden), ["mod/demo:hidden"]);
+    }
 
     #[test]
     fn gui_snapshot_tracks_advanced_tooltip_toggle() {

@@ -66,6 +66,13 @@ pub trait ClientOptionsClientHost {
     #[access(ClientSetup)]
     fn audio_options(&self) -> ClientAudioOptions;
     /// Side: client.
+    /// The player's resource packs (`PackRepository.getAvailablePacks` and `getSelectedPacks`):
+    /// first the ones that are on, from the lowest priority to the highest, then the others by
+    /// id. Reads the pack folder and every pack's metadata each time, so call it when a screen
+    /// opens, not every frame. Inside `add_pack_finders` the packs that mods add are left out.
+    #[access(ClientSetup)]
+    fn resource_packs(&mut self) -> Vec<ResourcePackInfo>;
+    /// Side: client.
     /// Applies one validated vanilla option change, as the Options screen would:
     /// range and choice checks, the same live side effects (GUI scale, render
     /// distance, fullscreen, VSync, audio), and the normal `options.txt` save.
