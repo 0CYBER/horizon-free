@@ -671,6 +671,7 @@ fn a_screens_entity_registers_no_mod_goals() {
 #[test]
 #[ignore = "daily"]
 fn a_goal_jump_goes_through_the_jump_control_input() {
+    static GOAL_READ: Mutex<Option<bool>> = Mutex::new(None);
     struct Jumper;
     impl Goal for Jumper {
         fn flags(&self) -> GoalFlags {
@@ -684,6 +685,9 @@ fn a_goal_jump_goes_through_the_jump_control_input() {
         }
         fn start(&mut self, cx: &mut GoalContext<'_>) {
             cx.jump();
+        }
+        fn tick(&mut self, cx: &mut GoalContext<'_>) {
+            *GOAL_READ.lock().unwrap() = cx.mob().living().is_jumping(cx.host());
         }
     }
     struct Jumpers;
@@ -706,17 +710,18 @@ fn a_goal_jump_goes_through_the_jump_control_input() {
         zombie(game, 82, [3.5, 65.0, 3.5]);
         game.mobs[0].ai.goals.clear();
         mobs::part_goals::attach(&mut game.mobs[0]);
-        tick_goals(game, 0);
-        // The goal asked the jump control, not its output: the production
-        // `jump_control_tick` assigns the output from this wish.
-        assert!(game.mobs[0].ai.jump, "the goal set the control's input");
-        assert!(!game.mobs[0].ai.jumping, "not its output");
-        game.mobs[0].jump_control_tick();
-        assert!(
-            game.mobs[0].ai.jumping,
-            "the control jumps on the mob's next own tick"
-        );
-        assert!(!game.mobs[0].ai.jump, "the wish is consumed");
+        let living = game.living(game.entity(82).unwrap()).unwrap();
+        // Mob.serverAiStep ticks goals before JumpControl.tick. The request
+        // made on start sets the flag for one step on both host views.
+        for (queued, jumping) in [(true, false), (false, true), (false, false)] {
+            tick_goals(game, 0);
+            assert_eq!(game.mobs[0].ai.jump, queued);
+            assert_eq!(game.mobs[0].ai.jumping, jumping);
+            assert_eq!(GOAL_READ.lock().unwrap().take(), Some(jumping));
+            assert!(!living.set_is_jumping(game, !jumping));
+            assert_eq!(living.is_jumping(game), Some(jumping));
+            game.mobs[0].jump_control_tick();
+        }
     });
 }
 

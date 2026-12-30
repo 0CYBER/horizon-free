@@ -832,7 +832,7 @@ impl Game<'_> {
     }
     /// Locates a live mob by id without scanning `self.mobs` when the resident
     /// table or client mob index already points to its row.
-    fn native_mob_by_id(&self, id: u32) -> Option<&Mob> {
+    pub(super) fn native_mob_by_id(&self, id: u32) -> Option<&Mob> {
         use horizon_client::join_seq::residency::Kind;
         if let Some(at) = self
             .resident_entities

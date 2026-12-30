@@ -4,7 +4,7 @@
 //! `stopFallFlying`),
 //! the sleep of a player or a villager (`isSleeping`, `getSleepingPos`,
 //! `startSleeping`, `stopSleeping`, `setSleepingPos` and `clearSleepingPos`),
-//! the jump of the player in place (`isJumping`, `setJumping`), climbing
+//! the jump flag of a player or mob (`isJumping`, `setJumping`), climbing
 //! (`LivingEntity.onClimbable`), the baby age (`LivingEntity.isBaby` and
 //! `Mob.setBaby`) and the mob flags `Mob.isNoAi`/`setNoAi`,
 //! `isPersistenceRequired`/`setPersistenceRequired` and
@@ -318,16 +318,16 @@ impl Game<'_> {
             true
         })
     }
-    /// Whether the entity jumps (`LivingEntity.isJumping`; Paper's
-    /// `LivingEntity#isJumping`): the player in place answers from their
-    /// own jump state. The guests' jump is their client's, and a mob has no
-    /// jump controller in the game's own AI, so both read false. None for
-    /// an armor stand or the dragon.
+    /// The current jump flag (`LivingEntity.isJumping`, Paper's
+    /// `LivingEntity#isJumping`) of the player in place or a server mob.
+    /// A mob's jump request takes effect when its jump control ticks.
+    /// Guests outside their turn read false. None for an armor stand or
+    /// the dragon.
     pub(super) fn living_is_jumping(&self, living: LivingRef) -> Option<bool> {
         match self.native_living_read_target(living)? {
             Target::Player => Some(self.player.as_ref()?.jumping),
             Target::Guest(_) => Some(false),
-            Target::Mob(_) => Some(false),
+            Target::Mob(id) => Some(self.native_mob_by_id(id)?.ai.jumping),
             _ => None,
         }
     }

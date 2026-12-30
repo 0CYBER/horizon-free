@@ -70,7 +70,7 @@ impl GoalCx<'_, '_> {
     }
 
     pub(super) fn r_living_is_jumping(&self, living: LivingRef) -> Option<bool> {
-        self.live_living_mob(living).map(|_| false)
+        Some(self.live_living_mob(living)?.ai.jumping)
     }
 
     pub(super) fn r_living_baby(&self, living: LivingRef) -> Option<bool> {

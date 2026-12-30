@@ -70,11 +70,11 @@ pub trait LivingBackend {
     #[access(WorldOnly)]
     fn living_sleeping_pos(&self, living: LivingRef) -> Option<[i32; 3]>;
     /// Side: both.
-    /// Whether the entity jumps (`LivingEntity.isJumping`; Paper's
-    /// `LivingEntity#isJumping`): the player in place answers from their
-    /// own jump state. The guests' jump is their client's, and a mob has no
-    /// jump controller in the game's own AI, so both read false. None for
-    /// an armor stand or the dragon.
+    /// The current jump flag (`LivingEntity.isJumping`, Paper's
+    /// `LivingEntity#isJumping`) of the player in place or a server mob.
+    /// A mob's jump request takes effect when its jump control ticks.
+    /// Guests outside their turn read false. None for an armor stand or
+    /// the dragon.
     #[access(WorldOnly)]
     fn living_is_jumping(&self, living: LivingRef) -> Option<bool>;
     /// Side: both.

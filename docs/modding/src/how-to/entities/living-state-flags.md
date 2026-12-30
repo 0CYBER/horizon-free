@@ -8,7 +8,7 @@ no such state for reads `None` and writes `false`, as every handle does.
 
 Through `LivingRef`: the glide (`is_gliding`, `gliding_ticks`, `start_gliding`, `stop_gliding`), the sleep of a server player or a
 villager (`is_sleeping`, `sleeping_pos`, `start_sleeping`, `stop_sleeping`, `set_sleeping_pos`, `clear_sleeping_pos`),
-the jump of the player in place (`is_jumping`, `set_is_jumping`), climbing (`is_climbing`, the same `onClimbable`
+the jump flag (`is_jumping`, `set_is_jumping`), climbing (`is_climbing`, the same `onClimbable`
 movement uses, including the gliding exclusion for vines), the baby read (`baby`) and shield blocking
 (`is_blocking`: `LivingEntity.isBlocking`, an item with `blocks_attacks` in use past its block delay, for players
 and mobs). Server player sleep writes
@@ -18,6 +18,10 @@ mutation. A suspended outer actor is unavailable during a nested turn. Glide cou
 same authoritative body across turns; `LivingRef::start_gliding` (server) and `ClientHost::start_local_player_gliding`
 (client, typically from `player_tick_pre` so the tick sends `START_FALL_FLYING`) write the raw fall-flying flag
 without running `Player.tryToStartFallFlying` elytra eligibility checks. These reads do not add client tracked-entity coverage.
+
+`is_jumping` reads the current jump flag of the player in place or a mob. A guest outside their turn reads
+`false`. Only the player in place accepts `set_is_jumping`. For a mob, `MobRef::jump` queues a request that
+its jump control applies when it next ticks. The flag can clear while the mob is still in the air.
 
 `start_sleeping` requires a bed with an available sleep shape before changing any state (a villager also refuses an
 occupied bed). It moves the sleeper onto that shape and occupies the bed. `stop_sleeping` stands the sleeper up
