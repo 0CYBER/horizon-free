@@ -397,7 +397,14 @@ fn collider_memo_clear(
     let b: [usize; 3] = std::array::from_fn(|k| (hi[k] - memo.lo[k]) as usize + 1);
     let (at, height) = (memo.lo, memo.table.dims()[1] as i32);
     let held = memo.table.any(a, b, |x, z| {
-        collider_column(world, collision, at, height, x, z)
+        collider_column(
+            world,
+            |state| collision.may_collide(state),
+            at,
+            height,
+            x,
+            z,
+        )
     })?;
     Some(!held)
 }
@@ -406,18 +413,50 @@ fn collider_memo_clear(
 /// may collide at height y.
 fn collider_column(
     world: &World,
-    collision: &BlockCollisionRegistry,
+    may_collide: impl Fn(BlockStateId) -> bool,
     lo: [i32; 3],
     height: i32,
     x: usize,
     z: usize,
 ) -> u32 {
     let (wx, wz) = (lo[0] + x as i32, lo[2] + z as i32);
-    let chunk = world.chunks.get_chunk(wx >> 4, wz >> 4);
-    (0..height).fold(0, |marks, y| {
-        let block = chunk.map_or(world.air, |chunk| chunk.block(wx & 15, lo[1] + y, wz & 15));
-        marks | u32::from(collision.may_collide(block)) << y
-    })
+    let fill = |state: BlockStateId, n: i32| {
+        if may_collide(state) {
+            ((1u64 << n) - 1) as u32
+        } else {
+            0
+        }
+    };
+    let Some(chunk) = world.chunks.get_chunk(wx >> 4, wz >> 4) else {
+        return fill(world.air, height);
+    };
+    let (x, z) = (wx & 15, wz & 15);
+    let mut marks = 0;
+    let mut at = 0;
+    while at < height {
+        let y = lo[1] + at;
+        // Split at the column's section boundary, not the world origin.
+        let n = (16 - (y.wrapping_sub(chunk.min_y()) & 15)).min(height - at);
+        match chunk.section_blocks(y) {
+            // Outside a loaded column, use Chunk::block's fallback, which can differ from world.air.
+            None => marks |= fill(chunk.block(x, y, z), n) << at,
+            Some((_, blocks)) => {
+                if let Some(state) = blocks.single_value() {
+                    marks |= fill(BlockStateId(state), n) << at;
+                } else {
+                    // Read top down so the bottom of the run ends up in bit zero.
+                    let mut col = 0u32;
+                    for i in (0..n).rev() {
+                        let state = blocks.get(horizon_client::chunk::index(x, y + i, z));
+                        col = (col << 1) | u32::from(may_collide(BlockStateId(state)));
+                    }
+                    marks |= col << at;
+                }
+            }
+        }
+        at += n;
+    }
+    marks
 }
 
 /// Whether the block at `p` may collide, by the blast's collider table; None when `p` is outside it.
@@ -436,7 +475,14 @@ fn collider_memo_marked(
     ];
     let height = memo.table.dims()[1] as i32;
     memo.table.marked(cell, || {
-        collider_column(world, collision, lo, height, cell[0], cell[2])
+        collider_column(
+            world,
+            |state| collision.may_collide(state),
+            lo,
+            height,
+            cell[0],
+            cell[2],
+        )
     })
 }
 /// The largest squared distance from a blast's centre that is still within `diameter`: for `d2` above it, and
@@ -3016,6 +3062,42 @@ fn blast_resistance(base: f32, cap: Option<f32>, kept: bool) -> f32 {
 mod tests {
     use super::*;
     use horizon_core::java_hash_map::JavaHashMap;
+
+    #[test]
+    fn collider_columns_match_block_reads_across_sections_and_missing_chunks() {
+        use horizon_client::chunk::{Chunk, ColumnLayout, Section};
+        use std::sync::Arc;
+
+        let mut world = World::new(BlockStateId(5), 0);
+        let mut chunk = Chunk::with_layout(-1, 0, ColumnLayout::new(-32, 64).unwrap());
+        Arc::make_mut(&mut chunk.sections[0]).blocks = Section::from_blocks(&[9; 4096]);
+        let mixed = std::array::from_fn(|i| {
+            let (x, y, z) = (i & 15, i >> 8, (i >> 4) & 15);
+            if (3 * x + 5 * y + z) % 7 < 3 { 9 } else { 0 }
+        });
+        Arc::make_mut(&mut chunk.sections[1]).blocks = Section::from_blocks(&mixed);
+        world.chunks.insert((-1, 0), Arc::new(chunk));
+
+        let may_collide = |state: BlockStateId| matches!(state.0, 5 | 9);
+        for y in -50..=36 {
+            let lo = [-17, y, -1];
+            for (x, z) in [(0, 1), (1, 1), (3, 15), (16, 16), (17, 1), (1, 17)] {
+                let (wx, wz) = (lo[0] + x as i32, lo[2] + z as i32);
+                let chunk = world.chunks.get_chunk(wx >> 4, wz >> 4);
+                for height in [1, 16, 25, 32] {
+                    let expected = (0..height).fold(0, |marks, i| {
+                        let block = chunk.map_or(world.air, |c| c.block(wx & 15, y + i, wz & 15));
+                        marks | (u32::from(may_collide(block)) << i)
+                    });
+                    assert_eq!(
+                        collider_column(&world, may_collide, lo, height, x, z),
+                        expected,
+                        "at {wx},{y},{wz} with height {height}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn air_targets_are_rechecked_after_a_block_appears_in_another_section() {
