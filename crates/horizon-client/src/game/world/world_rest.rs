@@ -97,7 +97,7 @@ pub(super) fn load_world_rest(
     let facts = resources.facts();
     let biomes = resources.biomes();
     let threads = resources.threads();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     // The world tables of this root tick this registry: it takes the root's own mod owners.
     crate::game::code_block_owners::bind(registry, root);
     let files = content_files(resource_root.data_changes());

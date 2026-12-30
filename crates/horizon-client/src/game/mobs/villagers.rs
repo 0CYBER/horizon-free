@@ -449,7 +449,7 @@ impl VillagerLevel for Game<'_> {
             at.z.floor() as i32,
         ];
         let facts = self.res.facts();
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let mut level = crate::health::DamageLevel::of(
             &mut self.world,
             registry,

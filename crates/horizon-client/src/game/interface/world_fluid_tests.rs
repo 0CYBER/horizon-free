@@ -67,7 +67,7 @@ fn a_mods_fluid_is_placed_flows_is_collected_and_saved() {
                         .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
                 }
             }
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let oil = registry.default_state("oily:oil").unwrap();
             let water = registry.default_state("minecraft:water").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();

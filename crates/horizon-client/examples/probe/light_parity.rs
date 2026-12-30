@@ -30,14 +30,14 @@ pub fn main() -> horizon_client::Result<()> {
     let dim = PathBuf::from(args.get(1).ok_or("missing dimension directory")?);
     let sky_light = !args.iter().any(|a| a == "--nether");
     let assets = Assets::load(&root)?;
-    let facts = BlockFacts::load(&root, assets.registry)?;
+    let facts = BlockFacts::load(&root, &assets.registry)?;
     let biomes = Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
         root.to_path_buf(),
     ))?;
     let tables = if args.iter().any(|a| a == "--no-shapes") {
         LightTables::new(&facts)
     } else {
-        LightTables::load(&root, assets.registry, &facts)?
+        LightTables::load(&root, &assets.registry, &facts)?
     };
     let mut chunks: HashMap<(i32, i32), Chunk> = HashMap::new();
     let mut arrays: HashMap<(i32, i32), Arrays> = HashMap::new();
@@ -58,7 +58,7 @@ pub fn main() -> horizon_client::Result<()> {
             if tag.get("isLightOn") != Some(&Tag::Byte(1)) {
                 continue;
             }
-            let Some(chunk) = save::decode(&root_tag, assets.registry, &biomes) else {
+            let Some(chunk) = save::decode(&root_tag, &assets.registry, &biomes) else {
                 continue;
             };
             let mut light = Arrays::new();
@@ -117,7 +117,7 @@ pub fn main() -> horizon_client::Result<()> {
     }
     if let Some(i) = args.iter().position(|a| a == "--incremental") {
         let edits: usize = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(200);
-        incremental(&chunks, &tables, &facts, assets.registry, sky_light, edits);
+        incremental(&chunks, &tables, &facts, &assets.registry, sky_light, edits);
         return Ok(());
     }
     let mut keys: Vec<(i32, i32)> = chunks

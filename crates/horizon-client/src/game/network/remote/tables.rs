@@ -202,7 +202,7 @@ mod tests {
         assert!(
             !game.entity_type_in_tag("minecraft:wind_charge", "minecraft:redirectable_projectile")
         );
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let oak_fence = registry.default_state("minecraft:oak_fence").unwrap();
         assert!(game.world_climbing().get(stone).unwrap().is_climbable());

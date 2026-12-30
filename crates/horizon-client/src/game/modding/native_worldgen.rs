@@ -182,21 +182,22 @@ mod tests {
             .join("worldgen");
         let mut first = None;
         with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let index = prepare(registry).unwrap();
             let metadata = WorkerResources::get(registry).unwrap().metadata.clone();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let state = index.to_api(stone).unwrap();
             let data = horizon_client::vanillagen::shared_data(&root, registry).unwrap();
             assert!(data.registry().same_installation(registry));
-            first = Some((registry, index, metadata, stone, state, data));
+            first = Some((registry.clone(), index, metadata, stone, state, data));
         });
         let (old_registry, old_index, old_metadata, stone, state, old_data) = first.unwrap();
+        let old_worker = Arc::downgrade(&WorkerResources::shared(&old_registry).unwrap());
         with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             assert!(!old_registry.same_installation(registry));
             assert_eq!(
-                prepare(old_registry).err().unwrap(),
+                prepare(&old_registry).err().unwrap(),
                 "worker block registry belongs to a different metadata snapshot"
             );
             let index = prepare(registry).unwrap();
@@ -212,10 +213,10 @@ mod tests {
                 &data,
                 &horizon_client::vanillagen::shared_data(&root, registry).unwrap()
             ));
-            assert!(old_data.registry().same_installation(old_registry));
+            assert!(old_data.registry().same_installation(&old_registry));
             // A worker with no owning-thread TLS still reads the original immutable snapshot.
             std::thread::spawn(move || {
-                let worker = WorkerResources::get(old_registry).unwrap();
+                let worker = WorkerResources::get(&old_registry).unwrap();
                 assert!(Arc::ptr_eq(&worker.index, &old_index));
                 assert!(Arc::ptr_eq(&worker.metadata, &old_metadata));
                 assert_eq!(worker.index.to_api(stone), Ok(state));
@@ -225,6 +226,11 @@ mod tests {
             .join()
             .unwrap();
         });
+        drop(old_data);
+        assert!(
+            old_worker.upgrade().is_none(),
+            "the first game must release its worker snapshot"
+        );
     }
 
     #[test]

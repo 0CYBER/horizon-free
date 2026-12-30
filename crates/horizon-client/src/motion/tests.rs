@@ -535,7 +535,7 @@ fn a_player_lands_on_a_block_a_piston_is_moving() {
         return;
     };
     let assets = &v.assets;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let moving = registry.default_state("minecraft:moving_piston").unwrap();
     let stone = registry.default_state("minecraft:stone").unwrap();
     scene.set(20, 4, 20, moving).unwrap();
@@ -910,7 +910,7 @@ fn a_player_landing_in_the_shallowest_water_in_one_tick_takes_no_fall_damage() {
     let Some(v) = vanilla() else {
         return;
     };
-    let registry = v.assets.registry;
+    let registry = &v.assets.registry;
     let mut scene = motion_scene(v, 1);
     let mut shallow = registry
         .state(registry.default_state("minecraft:water").unwrap())

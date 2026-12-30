@@ -153,7 +153,7 @@ fn a_mod_blocks_faces_turn_with_its_facing_and_an_unturnable_one_keeps_them_fixe
             let containers = game.native_containers();
             let fluids = game.native_fluid_tables();
             let energy = game.native_energy_tables();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             // (facing, front, back, top), from the module table.
             use Direction::{Down, East, North, South, Up, West};
             let expected = [

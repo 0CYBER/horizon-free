@@ -7,13 +7,13 @@ use crate::blocks::BlockFacts;
 use horizon_world::registry::{BlockRegistry, BlockStateId};
 
 /// The prepared 26.3 resources the game tests read: a missing folder fails the test.
-fn load() -> (&'static BlockRegistry, BlockFacts, MobData) {
+fn load() -> (BlockRegistry, BlockFacts, MobData) {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
             .expect("HORIZON_TEST_RESOURCES names the prepared 26.3 resources"),
     );
     let registry = crate::assets::Assets::load(&root).unwrap().registry;
-    let facts = BlockFacts::load(&root, registry).unwrap();
+    let facts = BlockFacts::load(&root, &registry).unwrap();
     let data = MobData::load(
         &horizon_assets::resource_source::ResourceRoot::directory(root),
         &facts,

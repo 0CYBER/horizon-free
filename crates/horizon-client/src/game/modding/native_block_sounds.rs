@@ -95,7 +95,7 @@ impl Game<'_> {
         SoundLevel {
             loop_context: &self.loop_context,
             world: &self.world,
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             facts: Some(self.res.facts()),
             fluid_tables: Some(&self.motion.fluids),
             behaviours: Some(self.res.behaviours()),
@@ -277,7 +277,7 @@ mod tests {
         // The client library asks the mods through the executable's callbacks.
         crate::entry::install_client_hooks();
         with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let player = Some((7, "minecraft:player"));
             let creeper = Some((8, "minecraft:creeper"));
             let sniffer = Some((9, "minecraft:sniffer"));

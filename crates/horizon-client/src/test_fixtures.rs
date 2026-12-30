@@ -50,8 +50,8 @@ pub(crate) fn vanilla() -> Option<&'static Vanilla> {
                     root.clone(),
                 ))
                 .unwrap();
-            let facts = BlockFacts::load(&root, assets.registry).unwrap();
-            let collision = Arc::new(crate::collisions::load(&root, assets.registry).unwrap());
+            let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+            let collision = Arc::new(crate::collisions::load(&root, &assets.registry).unwrap());
             let motion = MotionResources::load(&root, &assets).unwrap();
             let suffocation =
                 crate::mobs::suffocation::bind(collision.clone(), &motion.causes_suffocation)

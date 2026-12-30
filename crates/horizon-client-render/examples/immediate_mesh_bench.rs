@@ -128,11 +128,11 @@ fn main() -> Result<(), Error> {
     let render = Arc::new(assets.reload(
         &horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
     )?);
-    let facts = BlockFacts::load(&root, assets.registry)?;
-    let visibility = models::load_visibility(&root, assets.registry)?;
+    let facts = BlockFacts::load(&root, &assets.registry)?;
+    let visibility = models::load_visibility(&root, &assets.registry)?;
     let context = Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None)?),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts)?),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts)?),
         biomes: Arc::new(Biomes::load(
             &horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
         )?),

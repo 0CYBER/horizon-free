@@ -224,7 +224,7 @@ mod tests {
                 stand.tick_settle(StandMedium::Air, step);
                 stand.velocity.x
             };
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             for (block, player_friction, stand_x, item_friction) in [
                 // No part: the block's own value, for every entity.
                 ("minecraft:stone", 0.6, 0.10920001, 0.6),

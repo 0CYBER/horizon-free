@@ -110,7 +110,7 @@ mod tests {
                 game.world
                     .chunks
                     .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let stone = registry.default_state("minecraft:stone").unwrap();
                 let dirt = registry.default_state("minecraft:dirt").unwrap();
                 let cobble = registry.default_state("minecraft:cobblestone").unwrap();

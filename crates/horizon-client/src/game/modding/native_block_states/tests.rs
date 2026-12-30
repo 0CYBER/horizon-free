@@ -248,7 +248,7 @@ fn host_key_iteration_matches_the_26_3_registries_in_registry_order() {
         // read them the way a world open does.
         let items = horizon_client::items::Items::load(
             &root,
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             game.res.facts(),
             &horizon_world::loot::PackOverlay::NONE,
             game.res.item_defaults(),

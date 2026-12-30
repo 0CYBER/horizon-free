@@ -54,7 +54,7 @@ fn main() -> Result<()> {
     let into = into.ok_or(usage)?;
     let shape = dimension_shape(&dimension, shape)?;
     let assets = load_conversion_assets(&resources)?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     set_block_states(registry.len());
     let biomes = Biomes::load_for_server(&ResourceRoot::directory(resources))?;
     let tables = SaveTables::new(&assets);

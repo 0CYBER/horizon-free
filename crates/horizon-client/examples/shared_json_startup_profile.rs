@@ -30,17 +30,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut subphases = None;
     let (facts, behaviours) = if mode == "baseline" {
         (
-            BlockFacts::load(root, assets.registry)?,
-            Behaviours::load(assets.registry, root)?,
+            BlockFacts::load(root, &assets.registry)?,
+            Behaviours::load(&assets.registry, root)?,
         )
     } else if mode == "pr607" {
         // Original PR #607 sequence at a01d47f2, retained as a same-build comparator.
         let json: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(
             std::fs::File::open(root.join("block-behaviours.json"))?,
         ))?;
-        BlockFacts::load_with_behaviours(root, assets.registry, &json)?
+        BlockFacts::load_with_behaviours(root, &assets.registry, &json)?
     } else if mode == "shared" {
-        BlockFacts::load_pair(root, assets.registry)?
+        BlockFacts::load_pair(root, &assets.registry)?
     } else {
         let parse_started = Instant::now();
         let json: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(
@@ -49,10 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let parse_ms = parse_started.elapsed().as_secs_f64() * 1000.0;
         let facts_started = Instant::now();
         let (facts, gameplay) =
-            BlockFacts::load_with_projection(root, assets.registry, &json, true)?;
+            BlockFacts::load_with_projection(root, &assets.registry, &json, true)?;
         let facts_ms = facts_started.elapsed().as_secs_f64() * 1000.0;
         let behaviours_started = Instant::now();
-        let behaviours = Behaviours::load_with_gameplay(assets.registry, root, &json, &gameplay)?;
+        let behaviours = Behaviours::load_with_gameplay(&assets.registry, root, &json, &gameplay)?;
         let behaviours_ms = behaviours_started.elapsed().as_secs_f64() * 1000.0;
         subphases = Some((parse_ms, facts_ms, behaviours_ms));
         if mode == "deferred-held" {

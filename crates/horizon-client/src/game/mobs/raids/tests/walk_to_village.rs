@@ -37,7 +37,7 @@ fn run() {
             game.streaming.forced.insert((x, z));
         }
     }
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     for x in -160..160 {
         for z in -160..160 {

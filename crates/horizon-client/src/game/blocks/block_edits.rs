@@ -37,7 +37,7 @@ impl Game<'_> {
         // (what the registry, the tags and the facts tell of a state, beside the world being changed)
         self.ensure_stateful_entity_table();
         let stateful = self.world.block_entities.stateful_entities();
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         // (the tags as `block_matches` reads them for commands)
         let world_items = match &self.world_tables {
             Some(t) => &t.items,
@@ -594,7 +594,7 @@ mod tests {
             game.world
                 .chunks
                 .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let air = registry.default_state("minecraft:air").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let api_air = air.try_into_api().unwrap();

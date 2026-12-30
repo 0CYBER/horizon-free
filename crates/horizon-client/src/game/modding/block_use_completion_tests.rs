@@ -802,7 +802,7 @@ fn block_use_hive_bottles_report_shrink_and_exhaustion_on_both_routes() {
         g.world
             .chunks
             .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-        let registry = g.pack.assets.registry;
+        let registry = &g.pack.assets.registry.clone();
         let hive = registry.default_state("minecraft:beehive").unwrap();
         let mut full = registry.state(hive).unwrap().clone();
         full.properties.insert("honey_level".into(), "5".into());

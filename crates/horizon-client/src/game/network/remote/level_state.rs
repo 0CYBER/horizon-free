@@ -92,7 +92,7 @@ impl Game<'_> {
         let transformers = has("minecraft:block_transformer")
             .then(|| {
                 horizon_client::block_transform::Transformers::from_entries(
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     files.entries("block_transformer"),
                     files.entries("worldgen/block_state_provider"),
                 )

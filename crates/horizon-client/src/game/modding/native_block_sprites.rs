@@ -585,7 +585,7 @@ mod block_tint_color_tests {
     #[ignore = "daily"]
     fn a_tinted_face_takes_its_colour_where_it_stands() {
         super::super::native_entity_refs::tests::with_client_game(|game| {
-            let registry = game.pack.context.assets.registry;
+            let registry = &game.pack.context.assets.registry;
             let grass = registry.default_state("minecraft:grass_block").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let water = registry.default_state("minecraft:water").unwrap();

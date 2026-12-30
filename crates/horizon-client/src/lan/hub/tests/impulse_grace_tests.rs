@@ -15,7 +15,7 @@ fn a_wind_charged_guest_is_not_sent_back_for_moving_wrongly() {
     }
     let assets = crate::assets::Assets::load(&root).unwrap();
     let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let collision = crate::collisions::load(&root, registry).unwrap();
     let air = registry.default_state("minecraft:air").unwrap();
     let stone = registry.default_state("minecraft:stone").unwrap();

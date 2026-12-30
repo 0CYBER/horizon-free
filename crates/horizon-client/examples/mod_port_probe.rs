@@ -108,7 +108,7 @@ fn main() -> Result<()> {
     .map_err(step("content root"))?;
     let built = began.elapsed().as_secs_f64();
     let assets = Assets::load(&root).map_err(step("assets"))?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = BlockFacts::load(&root, registry).map_err(step("block facts"))?;
     let defaults =
         horizon_world::item_defaults::read(&root).map_err(|error| format!("items: {error}"))?;

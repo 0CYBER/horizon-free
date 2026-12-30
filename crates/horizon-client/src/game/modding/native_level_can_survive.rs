@@ -254,7 +254,7 @@ impl LevelHost for SurvivalView<'_, '_> {
     }
     fn state_property(&self, state: mod_api::BlockState, key: &str) -> Option<&str> {
         super::native_hooks::state_property(
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             state.try_into_engine(&()).ok()?,
             key,
         )
@@ -306,7 +306,7 @@ impl LevelHost for SurvivalView<'_, '_> {
         value: &str,
     ) -> Option<mod_api::BlockState> {
         super::native_hooks::with_property(
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             state.try_into_engine(&()).ok()?,
             key,
             value,
@@ -517,7 +517,7 @@ mod tests {
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             let level = game.level(game.dim.id()).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let grass = registry.default_state("minecraft:grass_block").unwrap();
             let farmland = registry.default_state("minecraft:farmland").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
@@ -654,7 +654,7 @@ mod tests {
                     .chunks
                     .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
                 let overworld = game.level(Dim::Overworld.id()).unwrap();
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let diamond = registry.default_state("minecraft:diamond_block").unwrap();
                 let obsidian = registry.default_state("minecraft:obsidian").unwrap();
                 let grass = registry.default_state("minecraft:grass_block").unwrap();

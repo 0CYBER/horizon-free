@@ -76,7 +76,7 @@ impl Game<'_> {
             1.0,
             1.0,
         );
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let carved = registry
             .default_state("minecraft:carved_pumpkin")
             .and_then(|d| {

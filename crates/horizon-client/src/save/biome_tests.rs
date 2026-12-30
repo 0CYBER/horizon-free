@@ -48,22 +48,22 @@ fn a_biome_the_world_lacks_is_saved_back_unchanged() {
             before.saved_id(&format!("gone_mod:cell_{i}")),
         );
     }
-    let saved = encode(&chunk, assets.registry, &before);
+    let saved = encode(&chunk, &assets.registry, &before);
     assert!(palette(&saved).contains(&"gone_mod:highland".to_owned()));
     // Reopened without that mod: the column plays as plains...
     let after = load();
-    let loaded = decode(&saved, assets.registry, &after).expect("chunk");
+    let loaded = decode(&saved, &assets.registry, &after).expect("chunk");
     // Quart (1, 20, 2) above the bottom at -64: block (4, 16, 8).
     let id = loaded.biome(4, 16, 8);
     assert_eq!(after.name(id), "minecraft:plains");
     // ...and its next save still names the missing biome, not plains.
-    let resaved = encode(&loaded, assets.registry, &after);
+    let resaved = encode(&loaded, &assets.registry, &after);
     let names = palette(&resaved);
     assert!(names.contains(&"gone_mod:highland".to_owned()), "{names:?}");
     assert!(!names.contains(&"minecraft:plains".to_owned()), "{names:?}");
     // Reopened again, still without the mod: the same name, still playing as plains.
     let again = load();
-    let reloaded = decode(&resaved, assets.registry, &again).expect("chunk");
+    let reloaded = decode(&resaved, &assets.registry, &again).expect("chunk");
     let id = reloaded.biome(4, 16, 8);
     assert_eq!(again.name(id), "minecraft:plains");
     assert_eq!(again.saved_name(id), "gone_mod:highland");
@@ -72,7 +72,7 @@ fn a_biome_the_world_lacks_is_saved_back_unchanged() {
         assert!(id > 255);
         assert_eq!(again.saved_name(id), format!("gone_mod:cell_{i}"));
     }
-    assert_eq!(palette(&encode(&reloaded, assets.registry, &again)), names);
+    assert_eq!(palette(&encode(&reloaded, &assets.registry, &again)), names);
 }
 
 #[test]
@@ -97,9 +97,9 @@ fn vanilla_biome_palettes_are_byte_identical_after_reload() {
             }),
         );
     }
-    let saved = encode(&chunk, assets.registry, &biomes);
-    let loaded = decode(&saved, assets.registry, &biomes).expect("chunk");
-    let resaved = encode(&loaded, assets.registry, &biomes);
+    let saved = encode(&chunk, &assets.registry, &biomes);
+    let loaded = decode(&saved, &assets.registry, &biomes).expect("chunk");
+    let resaved = encode(&loaded, &assets.registry, &biomes);
     let palettes = |root: &NamedTag| {
         let Some(Tag::List(sections)) = root.tag.get("sections") else {
             panic!("sections")

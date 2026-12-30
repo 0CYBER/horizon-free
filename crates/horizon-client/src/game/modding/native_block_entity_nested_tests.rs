@@ -98,7 +98,7 @@ fn a_mod_block_entity_is_drawn_away_from_its_block_under_the_callers_pose() {
         .prepared()
         .to_path_buf();
     with_game_role(root, ExecutionRole::Client, |game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let state = registry.default_state(BLOCK).unwrap();
         let stone = registry.default_state("minecraft:stone").unwrap();
         let chest = registry.default_state("minecraft:chest").unwrap();

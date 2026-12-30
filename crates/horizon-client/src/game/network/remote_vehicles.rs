@@ -1180,7 +1180,7 @@ impl Game<'_> {
     ) -> horizon_client::health::DamageLevel<'a> {
         horizon_client::health::DamageLevel::lent(
             &self.world,
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             lent,
             self.native_tag_items(),
             None,

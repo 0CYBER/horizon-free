@@ -182,7 +182,7 @@ impl Game<'_> {
         true
     }
     fn hive_with_honey(&self, state: BlockStateId, level: i32) -> Option<BlockStateId> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let mut s = registry.state(state)?.clone();
         s.properties
             .insert("honey_level".to_owned(), level.to_string());

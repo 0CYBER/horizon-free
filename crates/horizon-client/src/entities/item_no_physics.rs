@@ -55,9 +55,9 @@ mod tests {
                 root.clone(),
             ))
             .unwrap();
-        let facts = crate::blocks::BlockFacts::load(&root, assets.registry).unwrap();
+        let facts = crate::blocks::BlockFacts::load(&root, &assets.registry).unwrap();
         let fluids = crate::motion::FluidResources::new(&assets, &facts).unwrap();
-        let collision = crate::collisions::load(&root, assets.registry).unwrap();
+        let collision = crate::collisions::load(&root, &assets.registry).unwrap();
         let mut world = World::test_scene(&assets, &render, 3).unwrap();
         let stone = assets.registry.default_state("minecraft:stone").unwrap();
         world.set(20, 3, 20, stone).unwrap();
@@ -78,7 +78,7 @@ mod tests {
         for _ in 0..80 {
             item.tick(
                 &world,
-                assets.registry,
+                &assets.registry,
                 &facts,
                 &collision,
                 false,
@@ -111,8 +111,8 @@ mod tests {
                 root.clone(),
             ))
             .unwrap();
-        let facts = crate::blocks::BlockFacts::load(&root, assets.registry).unwrap();
-        let collision = crate::collisions::load(&root, assets.registry).unwrap();
+        let facts = crate::blocks::BlockFacts::load(&root, &assets.registry).unwrap();
+        let collision = crate::collisions::load(&root, &assets.registry).unwrap();
         let world = World::test_scene(&assets, &render, 3).unwrap();
         let context = crate::test_resources::server_loop_context();
         let mut item = falling_item(20.5, 40.0, 20.5, 1.0, 0.0, 0.0);

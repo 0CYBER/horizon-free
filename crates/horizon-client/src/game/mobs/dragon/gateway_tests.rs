@@ -17,7 +17,7 @@ fn a_gateway_waits_for_its_chunks_and_a_removed_one_stays_removed() {
         }
         game.load_fight();
         game.fight.players = true;
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let gateway = registry.default_state("minecraft:end_gateway").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
 

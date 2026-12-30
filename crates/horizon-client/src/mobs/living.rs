@@ -3318,7 +3318,7 @@ mod tests {
         let Some(resources) = TestResources::load(&root) else {
             return;
         };
-        let registry = resources.assets.registry;
+        let registry = &resources.assets.registry;
         let types = &resources.types;
         let lid_openers = std::collections::HashMap::new();
         for (ground, bounces, health) in [
@@ -3378,7 +3378,7 @@ mod tests {
             std::env::var_os("HORIZON_TEST_RESOURCES").expect("prepared resources"),
         );
         let resources = TestResources::load(&root).expect("prepared resources");
-        let registry = resources.assets.registry;
+        let registry = &resources.assets.registry;
         let types = &resources.types;
         let lid_openers = std::collections::HashMap::new();
         for (ground, expected) in [("minecraft:slime_block", 1.0), ("minecraft:stone", 0.0)] {
@@ -3426,7 +3426,7 @@ mod tests {
         let Some(resources) = TestResources::load(&root) else {
             return;
         };
-        let registry = resources.assets.registry;
+        let registry = &resources.assets.registry;
         let types = &resources.types;
         let lid_openers = std::collections::HashMap::new();
         let air = registry.default_state("minecraft:air").unwrap();
@@ -3508,7 +3508,7 @@ mod tests {
         let Some(resources) = TestResources::load(&root) else {
             return;
         };
-        let registry = resources.assets.registry;
+        let registry = &resources.assets.registry;
         let types = &resources.types;
         let lid_openers = std::collections::HashMap::new();
         let air = registry.default_state("minecraft:air").unwrap();

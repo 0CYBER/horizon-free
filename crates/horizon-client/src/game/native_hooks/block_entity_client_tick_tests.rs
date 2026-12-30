@@ -224,7 +224,7 @@ fn a_clients_frames_tick_its_declared_copies_until_they_go() {
             game.streaming
                 .insert_remote(&mut game.world, Chunk::empty(x, z));
         }
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let hum = registry.default_state(HUM).unwrap();
         let quiet = registry.default_state(QUIET).unwrap();
         // Arrival order: the second hum, the quiet one, the first hum, the other column's.

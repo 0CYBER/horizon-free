@@ -982,7 +982,7 @@ mod tests {
     fn a_beacon_builds_its_beam_and_levels_on_both_sides() {
         let mut resources = None;
         let mut game = super::super::game_tests::tests::server_game(&mut resources);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let state = |name: &str| registry.default_state(name).unwrap();
         let mut chunk = horizon_client::chunk::Chunk::empty(0, 0);
         chunk.lit = true;

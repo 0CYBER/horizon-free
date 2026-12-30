@@ -78,7 +78,7 @@ fn stateful_creation_uses_actual_state_and_preserves_existing_entity() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let default = registry.default_state(BLOCK).unwrap();
         let populated =
             crate::game::native_hooks::with_property(registry, default, "rotation", "1").unwrap();

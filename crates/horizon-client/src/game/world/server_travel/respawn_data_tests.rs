@@ -208,7 +208,7 @@ fn a_nether_spawn_search_starts_below_the_roof() {
     let (mut game, _rx) = server(&mut resources);
     game.enter_level(Dim::Nether).unwrap();
     light(&mut game, 0);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     let bedrock = registry.default_state("minecraft:bedrock").unwrap();
     game.world.set(0, 63, 0, stone).unwrap();

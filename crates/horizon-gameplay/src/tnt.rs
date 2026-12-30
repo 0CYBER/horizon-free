@@ -277,7 +277,7 @@ impl PrimedTnt {
                     // `bubble_column_at` answers for no other block.
                     "minecraft:bubble_column" => horizon_client::motion::bubble_column_at(
                         world,
-                        assets.registry,
+                        &assets.registry,
                         facts,
                         collision,
                         p,

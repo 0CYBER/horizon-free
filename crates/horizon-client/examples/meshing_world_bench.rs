@@ -115,8 +115,8 @@ fn main() -> Result<(), Error> {
     let assets = Assets::load(&root)?;
     let resources = horizon_client::resource_source::ResourceRoot::directory(root.clone());
     let render = assets.reload(&resources)?;
-    let facts = BlockFacts::load(&root, assets.registry)?;
-    let visibility = models::load_visibility(&root, assets.registry)?;
+    let facts = BlockFacts::load(&root, &assets.registry)?;
+    let visibility = models::load_visibility(&root, &assets.registry)?;
     let tables = MeshTables::new(&assets, &render, &facts, visibility.clone(), None)?;
     let biomes = Biomes::load(&resources)?;
 
@@ -145,7 +145,7 @@ fn main() -> Result<(), Error> {
                 continue;
             };
             let chunk =
-                save::decode_lit(&nbt, assets.registry, &biomes, ColumnLayout::VANILLA, true);
+                save::decode_lit(&nbt, &assets.registry, &biomes, ColumnLayout::VANILLA, true);
             if let Some(chunk) = chunk {
                 chunks.insert((at.x, at.z), chunk);
             }
@@ -304,7 +304,7 @@ fn main() -> Result<(), Error> {
 fn states_level(assets: &Assets, chunks: &mut HashMap<(i32, i32), Chunk>) {
     const ORIGIN: i32 = 4000;
     const SIDE: i32 = 12;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let state = |name: &str| registry.default_state(name).expect("vanilla block").0;
     let fillers = [
         state("minecraft:stone"),

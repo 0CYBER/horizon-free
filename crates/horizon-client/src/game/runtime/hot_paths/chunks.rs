@@ -47,7 +47,7 @@ impl Game<'_> {
             }
         }
         self.hot_hoppers(128, RADIUS)?;
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let mut keys: Vec<(i32, i32)> = (-RADIUS..=RADIUS)
             .flat_map(|x| (-RADIUS..=RADIUS).map(move |z| (x, z)))
             .collect();

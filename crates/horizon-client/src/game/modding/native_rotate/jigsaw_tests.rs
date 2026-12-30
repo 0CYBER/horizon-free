@@ -417,7 +417,7 @@ fn position_sensitive_part_connects_at_built_height_in_both_assemblers() {
     mod_platform::testing::with_mods(mods, || {
         with_game(|game| {
             publish(game);
-            let resources = resources(game.pack.assets.registry, &game.options.resources);
+            let resources = resources(&game.pack.assets.registry, &game.options.resources);
             let bindings =
                 FeatureBlockBindings::new(&resources.registry, Default::default()).unwrap();
             let aliases = BTreeMap::new();
@@ -585,7 +585,7 @@ fn no_part_fixed_seed_layout_bytes_and_draws_stay_unchanged() {
         mod_platform::testing::with_mods(mods, || {
             with_game(|game| {
                 publish(game);
-                let resources = resources(game.pack.assets.registry, &game.options.resources);
+                let resources = resources(&game.pack.assets.registry, &game.options.resources);
                 let bindings =
                     FeatureBlockBindings::new(&resources.registry, Default::default()).unwrap();
                 let pools = pools();
@@ -689,7 +689,7 @@ fn placed_palette_keeps_connector_identity_and_named_start_requirement() {
     mod_platform::testing::with_mods(mods, || {
         with_game(|game| {
             publish(game);
-            let resources = resources(game.pack.assets.registry, &game.options.resources);
+            let resources = resources(&game.pack.assets.registry, &game.options.resources);
             let bindings =
                 FeatureBlockBindings::new(&resources.registry, Default::default()).unwrap();
             let pools = pools();

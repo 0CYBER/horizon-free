@@ -23,7 +23,7 @@ fn a_pearl_feels_the_water_its_box_touches() {
             root.to_path_buf(),
         ))
         .unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = horizon_client::blocks::BlockFacts::load(&root, registry).unwrap();
     let motion = horizon_client::motion::MotionResources::load(&root, &assets).unwrap();
     let data = horizon_client::mobs::MobData::load(

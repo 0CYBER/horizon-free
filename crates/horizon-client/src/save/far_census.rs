@@ -174,7 +174,7 @@ fn far_floating_cells_per_level() {
         ))
         .expect("biomes"),
     );
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let item_data = crate::test_resources::item_data(
         &root,
         horizon_world::native_load_context::DataLoadOrigin::ServerDataLoad,

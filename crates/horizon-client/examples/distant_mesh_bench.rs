@@ -88,8 +88,8 @@ fn main() -> Result<(), Error> {
     let assets = Arc::new(Assets::load(&root)?);
     let resources = horizon_assets::resource_source::ResourceRoot::directory(root.clone());
     let render = Arc::new(assets.reload(&resources)?);
-    let facts = BlockFacts::load(&root, assets.registry)?;
-    let visibility = models::load_visibility(&root, assets.registry)?;
+    let facts = BlockFacts::load(&root, &assets.registry)?;
+    let visibility = models::load_visibility(&root, &assets.registry)?;
     let biomes = Arc::new(Biomes::load(&resources)?);
     let context = Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(
@@ -99,7 +99,7 @@ fn main() -> Result<(), Error> {
             visibility.clone(),
             None,
         )?),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts)?),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts)?),
         biomes: biomes.clone(),
         assets: assets.clone(),
         render: render.clone(),
@@ -112,7 +112,7 @@ fn main() -> Result<(), Error> {
             TerrainResources {
                 data: None,
                 dir: &root.join("worldgen"),
-                registry: assets.registry,
+                registry: &assets.registry,
                 biomes: &biomes,
                 item_data: &item_data,
             },

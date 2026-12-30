@@ -923,7 +923,7 @@ impl Game<'_> {
         if &*stack.item != "minecraft:ender_eye" {
             return Ok(false);
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let target = self.pick().and_then(|hit| {
             let state = registry.state(self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]))?;
             (state.name == "minecraft:end_portal_frame").then(|| (hit, state.clone()))
@@ -994,7 +994,7 @@ impl Game<'_> {
     /// ring (corners free) of filled frames, all facing the centre or all
     /// facing away from it. Returns the centre of the 3×3 opening.
     fn portal_ring_center(&self, frame: [i32; 3]) -> Option<[i32; 3]> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         // (offset from the centre, facing when the frames face the centre)
         let mut ring = Vec::with_capacity(12);
         for i in -1..=1 {
@@ -1322,7 +1322,7 @@ impl Game<'_> {
                 &[],
             )?;
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         for (facing, d) in [
             ("north", [0, -1]),
             ("south", [0, 1]),
@@ -2735,7 +2735,7 @@ mod tests {
                 horizon_client::vanillagen::TerrainResources {
                     dir: &root.join("worldgen"),
                     data: Some(&game.pack.data_changes),
-                    registry: game.pack.assets.registry,
+                    registry: &game.pack.assets.registry,
                     biomes: &game.res.core.biomes,
                     item_data: &game.res.core.item_data,
                 },

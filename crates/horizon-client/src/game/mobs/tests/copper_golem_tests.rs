@@ -25,7 +25,7 @@ fn copper_above_below_or_beside_the_pumpkin_builds_the_golem() {
     let air = game.world.air;
     let head = [8, 64, 8];
     let (carved, copper) = {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         (
             registry.default_state("minecraft:carved_pumpkin").unwrap(),
             registry.default_state("minecraft:copper_block").unwrap(),

@@ -889,7 +889,7 @@ impl Game<'_> {
                 for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
                     if let Some(column) = bubble_column_at(
                         &self.world,
-                        self.pack.assets.registry,
+                        &self.pack.assets.registry,
                         self.res.facts(),
                         self.collision,
                         BlockPos::new(x, y, z),

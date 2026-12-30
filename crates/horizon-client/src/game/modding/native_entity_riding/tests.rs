@@ -1055,7 +1055,7 @@ fn a_player_gets_off_where_the_query_says() {
         // Animal searches neighbouring block centres, then the other side past a wall.
         let cow = add_mob(game, 120, "minecraft:cow", at);
         assert_near(get_off(game, player, cow), [-0.5, 64.0, 0.5]);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
         for y in [64, 65] {
@@ -1177,7 +1177,7 @@ fn leash_writes_change_the_holder_and_tell_the_mods() {
         with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             lay_floor(game);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let fence = registry.default_state("minecraft:oak_fence").unwrap();
             game.world.set(2, 64, 2, fence).unwrap();
             let at = Vec3::new(0.5, 64.0, 0.5);

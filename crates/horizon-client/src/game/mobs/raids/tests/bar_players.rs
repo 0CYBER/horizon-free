@@ -32,7 +32,7 @@ fn the_raid_bar_keeps_a_viewer_until_the_next_twenty_tick_beat() {
                 .unwrap();
         }
     }
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     // A village: a claimed bed, which `raid_center` turns into the raid's.
     let foot = registry.default_state("minecraft:white_bed").unwrap();
     let mut head_state = registry.state(foot).unwrap().clone();

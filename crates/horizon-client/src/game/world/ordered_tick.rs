@@ -550,7 +550,7 @@ impl Game<'_> {
                         .raw
                         .get(&orb_id)
                         .is_some_and(|tag| horizon_client::entity_nbt::flag(tag, "Silent"));
-                    let registry = self.pack.assets.registry;
+                    let registry = &self.pack.assets.registry;
                     let tags = world_items!(self);
                     let block_registries = &self.pack.block_registries;
                     let hooks = &self.damage_hooks;

@@ -234,7 +234,7 @@ fn a_brain_boarding_mob_drops_its_lead() {
         {
             let mut level = horizon_client::health::DamageLevel::lent(
                 &game.world,
-                game.pack.assets.registry,
+                &game.pack.assets.registry,
                 &mut lent,
                 Some(world_items!(game)),
                 Some(&game.pack.block_registries),

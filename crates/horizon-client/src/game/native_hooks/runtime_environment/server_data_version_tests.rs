@@ -18,7 +18,7 @@ fn host_data_version_matches_a_freshly_saved_chunk() {
         assert_eq!(
             save.save(
                 &[Arc::new(Chunk::empty(0, 0))],
-                game.pack.assets.registry,
+                &game.pack.assets.registry,
                 game.res.biomes(),
             )
             .unwrap(),

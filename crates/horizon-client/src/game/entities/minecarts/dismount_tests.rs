@@ -7,7 +7,7 @@ use horizon_client::{chunk::Chunk, motion::PlayerMotion};
 /// west, x − 1) in a 3×3 column of stone at y 63 with `blocks` set, press
 /// Shift, and say where the player stands and in which pose.
 fn dismount(game: &mut Game<'_>, cart: Vec3, blocks: &[([i32; 3], BlockStateId)]) -> (Vec3, Pose) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let (air, stone) = (
         registry.default_state("minecraft:air").unwrap(),
         registry.default_state("minecraft:stone").unwrap(),
@@ -47,7 +47,7 @@ fn a_player_leaves_a_cart_by_floor_heights_and_the_box_of_each_pose() {
                 .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
         }
         game.options.dedicated = Some(Vec::new());
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let slab = |half| {
             registry
                 .id_by_properties(
@@ -115,7 +115,7 @@ fn a_mob_walled_in_by_a_cart_gets_out_on_top_in_the_pose_that_fits() {
                 .chunks
                 .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
         }
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let (air, stone) = (
             registry.default_state("minecraft:air").unwrap(),
             registry.default_state("minecraft:stone").unwrap(),
@@ -181,7 +181,7 @@ fn a_shulker_walled_in_by_a_cart_lands_on_the_block_centre_on_top() {
                 .chunks
                 .insert((cx, cz), Arc::new(Chunk::empty(cx, cz)));
         }
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let (air, stone) = (
             registry.default_state("minecraft:air").unwrap(),
             registry.default_state("minecraft:stone").unwrap(),

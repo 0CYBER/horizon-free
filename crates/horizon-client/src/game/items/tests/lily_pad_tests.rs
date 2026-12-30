@@ -29,7 +29,7 @@ fn a_lily_pad_places_on_the_water_above_a_kelp_plant() {
     let mut resources = None;
     let mut game = server_game(&mut resources);
     game.set_mode(GameMode::Survival);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let sand = registry.default_state("minecraft:sand").unwrap();
     let kelp = registry.default_state("minecraft:kelp").unwrap();
     let kelp_plant = registry.default_state("minecraft:kelp_plant").unwrap();
@@ -80,7 +80,7 @@ fn lily_pads_and_frogspawn_go_on_top_of_waterlogged_blocks() {
     let mut resources = None;
     let mut game = server_game(&mut resources);
     game.set_mode(GameMode::Survival);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let air = registry.default_state("minecraft:air").unwrap();
     let dirt = registry.default_state("minecraft:dirt").unwrap();
     game.world.set(0, 62, 0, dirt).unwrap();
@@ -130,7 +130,7 @@ fn look_down(game: &mut Game<'_>, y: f64) {
 fn fluid_placement_waits_for_the_item_use_packet() {
     let mut resources = None;
     let mut game = server_game(&mut resources);
-    let registry = game.pack.assets.registry;
+    let registry = game.pack.assets.registry.clone();
     let stone = registry.default_state("minecraft:stone").unwrap();
     let water = registry.default_state("minecraft:water").unwrap();
     let air = registry.default_state("minecraft:air").unwrap();
@@ -169,7 +169,7 @@ fn fluid_placement_failure_leaves_the_off_hand_its_turn() {
     let mut resources = None;
     let mut game = server_game(&mut resources);
     game.set_mode(GameMode::Survival);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     let dirt = registry.default_state("minecraft:dirt").unwrap();
     game.world.set(0, 63, 0, stone).unwrap();
@@ -226,7 +226,7 @@ fn fluid_placement_uses_the_worlds_support_tags() {
         ["minecraft:stone".to_owned()].into_iter().collect(),
     );
     game.server_items = Some(std::sync::Arc::new(items));
-    let registry = game.pack.assets.registry;
+    let registry = game.pack.assets.registry.clone();
     let stone = registry.default_state("minecraft:stone").unwrap();
     let air = game.world.air;
     game.world.set(0, 62, 0, stone).unwrap();

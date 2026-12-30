@@ -18,7 +18,7 @@ fn exploration_maps_skip_the_starts_a_chunk_saved_as_referenced() {
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: None,
         dir: &base.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };
@@ -63,7 +63,7 @@ fn a_saved_chunks_record_is_read_once_across_map_searches() {
         crate::vanillagen::TerrainResources {
             data: None,
             dir: &base.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &item_data,
         },
@@ -122,7 +122,7 @@ fn exploration_maps_skip_the_structures_maps_pointed_at() {
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: None,
         dir: &base.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };
@@ -179,7 +179,7 @@ fn debug_density_facts_list_the_noise_settings_functions() {
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: None,
         dir: &base.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };

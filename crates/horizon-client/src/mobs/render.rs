@@ -5753,7 +5753,7 @@ mod tests {
             return;
         };
         let assets = crate::assets::Assets::load(&root).unwrap();
-        let facts = crate::blocks::BlockFacts::load(&root, assets.registry).unwrap();
+        let facts = crate::blocks::BlockFacts::load(&root, &assets.registry).unwrap();
         let data = MobData::load(
             &horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
             &facts,

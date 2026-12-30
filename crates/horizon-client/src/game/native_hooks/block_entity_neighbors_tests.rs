@@ -57,7 +57,7 @@ fn installed_block_entity_neighbor_parts_dispatch_through_game() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let chest = registry.default_state("minecraft:chest").unwrap();
             let glass = registry.default_state("minecraft:glass").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
@@ -134,7 +134,7 @@ fn block_entity_neighbor_traversal_keeps_far_chunk_unloaded() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let chest = registry.default_state("minecraft:chest").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             // Each case has its conductor loaded and its far cell across a chunk edge.

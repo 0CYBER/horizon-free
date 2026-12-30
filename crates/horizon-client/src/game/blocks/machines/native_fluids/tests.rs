@@ -234,7 +234,7 @@ fn a_mods_cauldron_fills_and_drains_by_its_levels_and_a_refusal_names_both_sides
             // The refusals name both sides; the rest of the mod's contents still apply,
             // and water and lava keep theirs.
             let (contents, refusals) = super::super::super::mods::collect_cauldron_fluid_contents(
-                game.pack.assets.registry,
+                &game.pack.assets.registry,
             );
             assert_eq!(refusals.len(), 3, "{refusals:?}");
             for (refusal, named) in refusals.iter().zip([
@@ -810,12 +810,12 @@ fn a_scoped_tank_can_refuse_a_fluid() {
             disk.enable_trusted_fluid_load();
             disk.save(
                 &[Arc::new(saved)],
-                game.pack.assets.registry,
+                &game.pack.assets.registry,
                 game.res.biomes(),
             )
             .unwrap();
             let loaded = disk
-                .load(0, 0, game.pack.assets.registry, game.res.biomes())
+                .load(0, 0, &game.pack.assets.registry, game.res.biomes())
                 .unwrap();
             let BlockEntity::Mod(loaded) = &loaded.block_entities[0].1 else {
                 panic!("saved mod tank")

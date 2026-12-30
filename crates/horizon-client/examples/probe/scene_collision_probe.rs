@@ -44,7 +44,7 @@ pub fn main() -> Result<()> {
         resources.to_path_buf(),
     ))?;
     let world = world::World::test_scene(&assets, &render, radius)?;
-    let binding = collisions::load(&resources, assets.registry)?;
+    let binding = collisions::load(&resources, &assets.registry)?;
     let mut scene = collisions::SceneCollisions {
         world: &world,
         binding: &binding,

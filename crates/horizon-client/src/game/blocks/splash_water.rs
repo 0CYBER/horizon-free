@@ -334,7 +334,7 @@ mod tests {
         let mut resources = None;
         let mut game = server_game(&mut resources);
         let pos = [2, 4, 3];
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let mut candle = registry
             .state(registry.default_state("minecraft:candle").unwrap())
             .unwrap()
@@ -347,7 +347,7 @@ mod tests {
         game.douse_fire(pos, None);
 
         let after = game.world.block(pos[0], pos[1], pos[2]);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         assert!(
             !registry
                 .state(after)

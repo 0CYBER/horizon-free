@@ -196,7 +196,7 @@ fn a_players_completed_break_is_heard_once_with_the_removed_state() {
             cancel_break.store(false, Ordering::Relaxed);
 
             // A piston pushing a torch breaks it from the level's side: not heard.
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let piston = registry.default_state("minecraft:piston").unwrap();
             let piston = game.with_props(piston, &[("facing", "east")]).unwrap();
             let torch = registry.default_state("minecraft:torch").unwrap();

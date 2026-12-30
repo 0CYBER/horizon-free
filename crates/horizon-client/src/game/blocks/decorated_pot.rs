@@ -391,7 +391,7 @@ mod saved_stack_tests {
             game.clean_loaded_stacks();
             let chunk = &game.world.chunks[&(0, 0)];
             let root =
-                horizon_client::save::encode(chunk, game.pack.assets.registry, game.res.biomes());
+                horizon_client::save::encode(chunk, &game.pack.assets.registry, game.res.biomes());
             let Some(horizon_core::nbt::Tag::List(pots)) = root.tag.get("block_entities") else {
                 panic!("the chunk keeps its block entities");
             };

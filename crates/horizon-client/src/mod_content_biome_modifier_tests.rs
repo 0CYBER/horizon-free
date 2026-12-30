@@ -681,7 +681,7 @@ fn content_root_generates_a_biome_modifier_ore() {
         let terrain_resources = crate::vanillagen::TerrainResources {
             data: None,
             dir: &root.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &item_data,
         };

@@ -125,15 +125,10 @@ fn loader_workers_keep_owning_mod_sets_and_share_only_matching_numeric_payloads(
             .collect()
     });
     // Different Parts epochs keep different worker owners, even with the same Mods Arc.
-    assert!(!std::ptr::eq(loaded[0], loaded[1]));
-    let state = |registry: &'static horizon_world::registry::BlockRegistry| {
-        registry
-            .state(registry.default_state("minecraft:stone").unwrap())
-            .unwrap()
-    };
-    // References to the same immutable Vec element prove payload sharing without a new API.
-    assert!(std::ptr::eq(state(loaded[0]), state(loaded[1])));
-    assert!(!std::ptr::eq(state(loaded[0]), state(loaded[2])));
+    assert!(!loaded[0].same_installation(&loaded[1]));
+    let first = loaded[0].state_table_identity();
+    assert!(first.ptr_eq(&loaded[1].state_table_identity()));
+    assert!(!first.ptr_eq(&loaded[2].state_table_identity()));
 }
 
 /// A menu load for a role with no window (a dedicated server) prepares the

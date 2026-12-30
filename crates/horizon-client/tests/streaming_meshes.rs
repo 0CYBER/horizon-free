@@ -66,11 +66,11 @@ fn columns_loaded_past_the_render_distance_mesh_when_they_come_in_range() {
             ))
             .unwrap(),
     );
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let visibility = models::load_visibility(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let visibility = models::load_visibility(&root, &assets.registry).unwrap();
     let context = Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
         biomes: Arc::new(
             Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                 root.to_path_buf(),
@@ -177,11 +177,11 @@ fn relit_columns_keep_every_mesh_current() {
             ))
             .unwrap(),
     );
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let visibility = models::load_visibility(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let visibility = models::load_visibility(&root, &assets.registry).unwrap();
     let context = Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
         biomes: Arc::new(
             Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                 root.to_path_buf(),
@@ -316,13 +316,13 @@ fn every_extra_area_loads_however_the_areas_change() {
             ))
             .unwrap(),
     );
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let visibility = models::load_visibility(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let visibility = models::load_visibility(&root, &assets.registry).unwrap();
     let context = Arc::new(WorkerContext {
         hidden_states: Default::default(),
         part_tables: Default::default(),
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
         biomes: Arc::new(
             Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                 root.clone(),
@@ -388,11 +388,11 @@ fn meshes_waiting_for_upload_hold_back_new_mesh_jobs() {
     let assets = Arc::new(Assets::load(&root).unwrap());
     let source = horizon_assets::resource_source::ResourceRoot::directory(root.clone());
     let render = Arc::new(assets.reload(&source).unwrap());
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let visibility = models::load_visibility(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let visibility = models::load_visibility(&root, &assets.registry).unwrap();
     let context = Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
         biomes: Arc::new(Biomes::load(&source).unwrap()),
         assets,
         render,

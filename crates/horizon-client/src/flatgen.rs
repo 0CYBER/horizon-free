@@ -516,7 +516,7 @@ mod tests {
             return;
         }
         let assets = crate::assets::Assets::load(&root).unwrap();
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let biomes = crate::biome::Biomes::load(
             &horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
         )

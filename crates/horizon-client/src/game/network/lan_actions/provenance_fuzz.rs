@@ -1927,7 +1927,7 @@ impl Fuzz {
         game.publish_provenance_census(Pass::Save, &census);
         let resident = game.world.chunks.get(&(0, 0)).unwrap();
         let chunks = game.with_entities([resident]);
-        let (registry, biomes) = (game.pack.assets.registry, game.res.biomes());
+        let (registry, biomes) = (&game.pack.assets.registry, game.res.biomes());
         game.save.save(&chunks, registry, biomes).unwrap();
         self.dirty = true;
         let mut loaded = game.save.load(0, 0, registry, biomes).unwrap();

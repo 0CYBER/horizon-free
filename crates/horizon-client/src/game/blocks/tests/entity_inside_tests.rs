@@ -16,7 +16,7 @@ fn a_boat_breaks_a_lily_pad_only_inside_the_simulation_distance() {
     let mut game = server_game(&mut resources);
     game.settings.simulation_distance = 4;
     game.settings.render_distance = 12;
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let water = registry.default_state("minecraft:water").unwrap();
     let pad = registry.default_state("minecraft:lily_pad").unwrap();
     let air = registry.default_state("minecraft:air").unwrap();
@@ -103,7 +103,7 @@ fn a_cart_sees_a_plate_added_by_the_previous_contact_in_the_same_chunk() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = game.pack.assets.registry.clone();
             let [glass, plate, stone] = [
                 "minecraft:glass",
                 "minecraft:stone_pressure_plate",

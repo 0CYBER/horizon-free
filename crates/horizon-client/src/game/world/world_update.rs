@@ -295,7 +295,7 @@ impl Game<'_> {
                 "Horizon: far terrain also reads Bobby's chunks of {}",
                 remote.level
             );
-            let registry = self.pack.assets.registry;
+            let registry = self.pack.assets.registry.clone();
             let biomes = self.res.biomes().clone();
             let dimension = &remote.dimension;
             let layout =
@@ -303,7 +303,7 @@ impl Game<'_> {
             let sky_light = dimension.has_skylight;
             let decode: terrain::DecodeChunk =
                 Box::new(move |root: &horizon_core::nbt::NamedTag| {
-                    horizon_client::save::decode_lit(root, registry, &biomes, layout, sky_light)
+                    horizon_client::save::decode_lit(root, &registry, &biomes, layout, sky_light)
                 });
             terrain::Bobby::new(bobby, decode, self.res.facts())
         });
@@ -811,7 +811,7 @@ impl Game<'_> {
                 let poi_claims = self.poi_claim_snapshot();
                 self.save.save_later_with_poi_claims(
                     &modified,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     world_biomes!(self),
                     self.regions.abandoned.as_deref(),
                     Some(poi_claims),

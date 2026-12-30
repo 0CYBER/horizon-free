@@ -96,7 +96,7 @@ fn parts_change_mining_and_break_quads_without_changing_sound() {
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             let pos = BlockPos::new(5, 63, 4);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let glass = registry.default_state("minecraft:glass").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             game.audio.record_heard = true;

@@ -862,7 +862,7 @@ impl mod_api::prelude::BlockStatesBackend for BlockTables<'_> {
 impl Game<'_> {
     pub(in crate::game) fn block_tables(&self) -> BlockTables<'_> {
         BlockTables {
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             block_registries: &self.pack.block_registries,
             facts: self.res.facts(),
             behaviours: self.res.behaviours(),
@@ -999,7 +999,11 @@ impl Game<'_> {
     /// (`{...}`); and, as `/setblock`'s argument, for anything after the
     /// block.
     pub(super) fn block_state_id(&self, name: &str) -> Option<BlockStateId> {
-        parse(&self.pack.block_registries, self.pack.assets.registry, name)
+        parse(
+            &self.pack.block_registries,
+            &self.pack.assets.registry,
+            name,
+        )
     }
     /// The state `state` as `/setblock` takes it back
     /// (`BlockStateParser.serialize`): its block, then each property in

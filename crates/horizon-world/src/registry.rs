@@ -60,10 +60,8 @@ pub struct RegistryInstallation {
     /// column; this outlives one column, unlike the cache it replaces.
     saved_states: saved_cache::SavedStates,
 }
-// Bound retained cache entries across all registries, even registries leaked by
-// asset loading. Slots are not reclaimed when a registry is dropped.
+// Bound retained cache entries across all live registries.
 static SAVED_STATE_SLOTS: AtomicUsize = AtomicUsize::new(0);
-
 const MAX_SAVED_STATES: usize = 8192;
 
 fn saved_state_slots_left() -> bool {
@@ -86,8 +84,8 @@ fn reserve_saved_state_slot() -> bool {
     false
 }
 
-fn release_saved_state_slot() {
-    SAVED_STATE_SLOTS.fetch_sub(1, Ordering::Relaxed);
+fn release_saved_state_slots(count: usize) {
+    SAVED_STATE_SLOTS.fetch_sub(count, Ordering::Relaxed);
 }
 
 // Bound both the count and size of cached keys. Unusual or oversized NBT is
@@ -1138,5 +1136,11 @@ mod tests {
             other.saved_state_id(&state("test:log", &[])),
             Some(BlockStateId(0))
         );
+        drop(registry);
+        // A finished game gives its budget back. A newly looked-up
+        // missing state can now be retained by the surviving registry.
+        let missing = state("test:absent", &[]);
+        assert_eq!(other.saved_state_id(&missing), None);
+        assert_eq!(other.saved_states.get(&missing), Some(None));
     }
 }

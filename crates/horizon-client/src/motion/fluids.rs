@@ -39,7 +39,7 @@ pub struct FluidResources {
 }
 impl FluidResources {
     pub fn new(assets: &Assets, facts: &crate::blocks::BlockFacts) -> Result<Self> {
-        Self::from_registry(assets.registry, facts, &assets.blocks_fluid_flow)
+        Self::from_registry(&assets.registry, facts, &assets.blocks_fluid_flow)
     }
     /// Build fluid queries from the same registry, block facts and flow tag as the scene.
     pub fn from_registry(

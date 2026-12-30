@@ -318,7 +318,7 @@ fn a_declared_type_ticks_once_whichever_path_named_it() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let press = registry.default_state(BOTH_BLOCK).unwrap();
             let bare = registry.default_state(BARE_BLOCK).unwrap();
             game.world.set(1, 64, 1, press).unwrap();

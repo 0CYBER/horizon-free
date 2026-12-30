@@ -209,7 +209,7 @@ fn default_drop_rng_continues_identically_with_table_sequence_or_level_fallback(
                 "loot_table/minecraft:blocks/gravel".to_owned(),
                 vec![serde_json::to_vec(&table).unwrap()],
             )];
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             // The level callback requires its catalog for the world lifetime.
             // These two fixture catalogs live only for this test process.
             let items: &'static horizon_client::items::Items = Box::leak(Box::new(

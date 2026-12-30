@@ -134,7 +134,7 @@ fn vanilla_template_membership_creates_ticks_and_saves() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let state = registry.default_state(BLOCK).unwrap();
         let level = game.level(game.dim.id()).unwrap();
         assert!(

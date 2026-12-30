@@ -192,7 +192,7 @@ impl Game<'_> {
         let mut registrar = Registrar {
             table: Table::default(),
             items,
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             all: Vec::new(),
             error: None,
         };

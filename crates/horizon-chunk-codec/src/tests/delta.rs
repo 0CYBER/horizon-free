@@ -63,7 +63,7 @@ fn changed_id_tables_require_a_new_base() {
     save_base(&mut tracker, &chunk);
     let alternate = assets("minecraft:oak_log");
     let changed = BackendContext {
-        registry: alternate.registry,
+        registry: &alternate.registry,
         tables: None,
         ..context()
     };

@@ -117,7 +117,7 @@ impl FarSummaries {
     pub(super) fn new(level: &Path, assets: &crate::assets::Assets, biomes: &Biomes) -> Self {
         Self {
             dir: level.join(FOLDER),
-            tables: tables_hash(assets.registry, biomes),
+            tables: tables_hash(&assets.registry, biomes),
             regions: Default::default(),
             clock: unix_seconds,
         }
@@ -449,7 +449,7 @@ mod tests {
                 chunk.set(3, y, 5, stone.0);
             }
             chunk.lit = true;
-            encode(&chunk, assets.registry, &biomes)
+            encode(&chunk, &assets.registry, &biomes)
         };
         let dir =
             std::env::temp_dir().join(format!("horizon-far-summaries-{}", std::process::id()));
@@ -525,7 +525,7 @@ mod tests {
                 chunk.set(3, y, 5, stone.0);
             }
             chunk.lit = true;
-            encode(&chunk, assets.registry, &biomes)
+            encode(&chunk, &assets.registry, &biomes)
         };
         let dir = std::env::temp_dir().join(format!(
             "horizon-far-summaries-second-{}",
@@ -586,7 +586,7 @@ mod tests {
                 chunk.set(3, y, 5, stone.0);
             }
             chunk.lit = true;
-            encode(&chunk, assets.registry, &biomes)
+            encode(&chunk, &assets.registry, &biomes)
         };
         let dir =
             std::env::temp_dir().join(format!("horizon-far-summaries-race-{}", std::process::id()));

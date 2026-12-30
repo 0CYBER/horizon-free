@@ -320,8 +320,8 @@ impl Game<'_> {
             None => self.command_block(s.pos),
         }
     }
-    fn block_state_at(&self, pos: Pos) -> Option<&'static BlockState> {
-        let registry = self.pack.assets.registry;
+    fn block_state_at(&self, pos: Pos) -> Option<&BlockState> {
+        let registry = &self.pack.assets.registry;
         state_of(registry, self.world.block(pos.0, pos.1, pos.2))
     }
     fn schedule_command_block(&mut self, pos: Pos) {
@@ -352,7 +352,7 @@ impl Game<'_> {
     }
     /// `CommandBlockEntity.scheduleTick`.
     fn schedule_command_block_tick(&mut self, pos: Pos) {
-        mark_condition_met(&mut self.world, self.pack.assets.registry, pos);
+        mark_condition_met(&mut self.world, &self.pack.assets.registry, pos);
         self.schedule_command_block(pos);
     }
     fn update_output_signal(&mut self, pos: Pos) {
@@ -406,10 +406,10 @@ impl Game<'_> {
         let Some(name) = self.block_state_at(pos).map(|s| s.name.as_str()) else {
             return;
         };
-        let auto = command_block::automatic_block(name);
+        let automatic = command_block::automatic_block(name);
         if defaults && let Some(c) = command_block_mut(&mut self.world, pos) {
             c.track_output = feedback;
-            c.auto = auto;
+            c.auto = automatic;
         }
         if !defaults {
             // `updateCustomBlockEntityTag` loaded the carried data before the
@@ -422,12 +422,12 @@ impl Game<'_> {
         }
         let at = BlockPos::new(pos.0, pos.1, pos.2);
         let signal = self.with_level(|b, level, ticks| b.has_neighbor_signal(level, ticks, at));
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         if let Some((was, auto)) = set_powered(&mut self.world, registry, pos, signal)
             && signal
             && !was
             && !auto
-            && !command_block::automatic_block(name)
+            && !automatic
         {
             self.schedule_command_block(pos);
         }
@@ -436,7 +436,10 @@ impl Game<'_> {
     /// `CommandBlock.tick`.
     pub(super) fn command_block_tick(&mut self, pos: BlockPos) {
         let key = (pos.x, pos.y, pos.z);
-        let Some(state) = self.block_state_at(key) else {
+        let Some(state) = state_of(
+            &self.pack.assets.registry,
+            self.world.block(pos.x, pos.y, pos.z),
+        ) else {
             return;
         };
         let Some(mode) = Mode::of_block(&state.name) else {
@@ -446,10 +449,10 @@ impl Game<'_> {
             return;
         };
         if mode == Mode::Auto {
-            mark_condition_met(&mut self.world, self.pack.assets.registry, key);
+            mark_condition_met(&mut self.world, &self.pack.assets.registry, key);
         }
         match command_block::tick_action(mode, was_met, conditional(state)) {
-            Some(true) => self.command_block_execute(key, state),
+            Some(true) => self.command_block_execute(key, facing_step(state)),
             Some(false) => {
                 if let Some(c) = command_block_mut(&mut self.world, key) {
                     c.success_count = 0;
@@ -466,7 +469,7 @@ impl Game<'_> {
     }
     /// `CommandBlock.execute`: the command (or no successes without one),
     /// then the chain in front.
-    fn command_block_execute(&mut self, pos: Pos, state: &BlockState) {
+    fn command_block_execute(&mut self, pos: Pos, step: [i32; 3]) {
         let has_command = self
             .command_block(pos)
             .is_some_and(|c| !c.command.is_empty());
@@ -475,12 +478,11 @@ impl Game<'_> {
         } else if let Some(c) = command_block_mut(&mut self.world, pos) {
             c.success_count = 0;
         }
-        self.execute_chain(pos, facing_step(state));
+        self.execute_chain(pos, step);
     }
     /// `CommandBlock.executeChain`: the chain command blocks in front, each
     /// facing on to the next, up to `max_command_sequence_length`.
     fn execute_chain(&mut self, start: Pos, mut step: [i32; 3]) {
-        let registry = self.pack.assets.registry;
         let limit = self
             .ui
             .rules
@@ -490,7 +492,8 @@ impl Game<'_> {
         while remaining > 0 {
             remaining -= 1;
             pos = offset(pos, step);
-            let Some(state) = self.block_state_at(pos) else {
+            let registry = &self.pack.assets.registry;
+            let Some(state) = state_of(registry, self.world.block(pos.0, pos.1, pos.2)) else {
                 break;
             };
             if Mode::of_block(&state.name) != Some(Mode::Sequence) {
@@ -499,6 +502,7 @@ impl Game<'_> {
             let Some(c) = self.command_block(pos) else {
                 break;
             };
+            step = facing_step(state);
             if c.powered || c.auto {
                 if mark_condition_met(&mut self.world, registry, pos) {
                     if !self.perform_command_block(pos) {
@@ -511,7 +515,6 @@ impl Game<'_> {
                     c.success_count = 0;
                 }
             }
-            step = facing_step(state);
         }
         if remaining <= 0 {
             log::warn!(
@@ -547,7 +550,7 @@ impl Game<'_> {
             if let Some(c) = command_block_mut(&mut self.world, pos) {
                 c.last_output = None;
             }
-            let Some(state) = self.block_state_at(pos) else {
+            let Some(yaw) = self.block_state_at(pos).map(facing_yaw) else {
                 return false;
             };
             // The mods' `command_block_command`: they may run the line themselves and answer.
@@ -576,7 +579,7 @@ impl Game<'_> {
                             f64::from(pos.1) + 0.5,
                             f64::from(pos.2) + 0.5,
                         ],
-                        rot: [facing_yaw(state), 0.0],
+                        rot: [yaw, 0.0],
                         eyes: false,
                         silent: false,
                         store: None,
@@ -1121,7 +1124,7 @@ impl Game<'_> {
     /// What `handleSetCommandBlock` does once the player may edit the block.
     pub(super) fn apply_command_block(&mut self, s: &CommandBlockEdit) {
         let pos = s.pos;
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let Some(current) = self.block_state_at(pos) else {
             return;
         };

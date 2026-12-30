@@ -686,7 +686,7 @@ fn fluid_placement_counts_toward_the_guests_placement_cadence() {
     })
     .unwrap();
 
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let water = registry.default_state("minecraft:water").unwrap();
     let pad = registry.default_state("minecraft:lily_pad").unwrap();
     game.world.set(14, 98, 8, water).unwrap();

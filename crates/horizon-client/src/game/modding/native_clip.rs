@@ -303,7 +303,7 @@ impl Game<'_> {
             context,
             facts: self.res.facts(),
             tables: &self.pack.context.tables,
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             anims,
         };
         let mode = match blocks {

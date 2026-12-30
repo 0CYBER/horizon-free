@@ -76,7 +76,7 @@ struct Seen {
 }
 
 fn sulfur(game: &Game<'_>, state: &str) -> BlockStateId {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let id = registry.default_state("minecraft:potent_sulfur").unwrap();
     let mut block = registry.state(id).unwrap().clone();
     block

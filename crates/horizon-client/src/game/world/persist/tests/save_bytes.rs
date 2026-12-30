@@ -13,7 +13,7 @@ fn save_bytes_match_single_batch_and_eager_paths_across_chunk_borders() {
 
     super::super::native_entity_refs::tests::with_game(|game| {
         game.world.game_time = 1234;
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let comparator = registry.default_state("minecraft:comparator").unwrap().0;
         let hopper = registry.default_state("minecraft:hopper").unwrap().0;
         let barrel = registry.default_state("minecraft:barrel").unwrap().0;

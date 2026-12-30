@@ -21,7 +21,7 @@ impl Game<'_> {
             Some(tables) => &tables.items,
             None => self.res.items(),
         };
-        let table = items.block_loot_table(self.pack.assets.registry, state);
+        let table = items.block_loot_table(&self.pack.assets.registry, state);
         let Ok(state) = state.try_into_api() else {
             return;
         };

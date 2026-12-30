@@ -71,7 +71,7 @@ fn record(f: impl FnOnce()) -> Vec<(&'static str, [f64; 3], Option<Who>)> {
 /// are full and the block entity holds a book in `books`. They may disagree,
 /// as `/setblock` leaves them.
 fn place_shelf(game: &mut Game<'_>, occupied: &[usize], books: &[usize]) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let default = registry
         .default_state("minecraft:chiseled_bookshelf")
         .unwrap();
@@ -98,7 +98,7 @@ fn place_shelf(game: &mut Game<'_>, occupied: &[usize], books: &[usize]) {
 /// `ChiseledBookShelfBlock.getAnalogOutputSignal`: the last slot touched, plus
 /// one, as a comparator beside the shelf reads it.
 fn signal(game: &Game<'_>) -> i32 {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let state = game.world.block(POS[0], POS[1], POS[2]);
     let at = BlockPos::new(POS[0], POS[1], POS[2]);
     shelf_signal(&game.world, registry, state, at, Direction::South).expect("a chiseled bookshelf")

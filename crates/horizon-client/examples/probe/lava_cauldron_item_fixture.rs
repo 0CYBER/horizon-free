@@ -9,7 +9,7 @@ pub fn main() -> horizon_client::Result<()> {
     let args: Vec<_> = crate::args().collect();
     let root = Path::new(args.get(1).ok_or("missing resources")?);
     let assets = Assets::load(root)?;
-    let facts = BlockFacts::load(root, assets.registry)?;
+    let facts = BlockFacts::load(root, &assets.registry)?;
     let defaults = horizon_world::item_defaults::read(root)?;
     let damage = horizon_client::health::HealthResources::load(root)?;
     let can_hurt = |stack: &horizon_client::items::ItemStack, name: &str| {

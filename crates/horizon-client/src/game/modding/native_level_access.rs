@@ -307,7 +307,7 @@ mod tests {
     fn saved_chunks_have_a_timestamp_and_a_backup_precedes_the_erase() {
         with_game(|game| {
             let level = game.level(game.dim.id()).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let mut saved = Chunk::empty(3, 3);
             saved.lit = true;
             game.save

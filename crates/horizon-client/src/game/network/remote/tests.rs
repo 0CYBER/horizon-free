@@ -823,7 +823,7 @@ fn client_sleep_metadata_and_tick_preserve_shape_and_authoritative_positions() {
         game.mobs.push(Mob::new(66, kind, authoritative, 0.0));
         game.streaming
             .insert_remote(&mut game.world, Chunk::empty(0, 0));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let air = registry.default_state("minecraft:air").unwrap();
         let stone = registry.default_state("minecraft:stone").unwrap();
 

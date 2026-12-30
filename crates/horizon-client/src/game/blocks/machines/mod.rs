@@ -989,7 +989,7 @@ impl Game<'_> {
             behaviours: self.res.behaviours(),
             items: self.items(),
             loop_context: &self.loop_context,
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             brewing: Some(&self.stations().brewing),
             mobs: &self.mobs,
         }
@@ -3820,7 +3820,7 @@ mod capacity_tests {
             return;
         }
         let assets = horizon_client::assets::Assets::load(&root).unwrap();
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let facts = horizon_client::blocks::BlockFacts::load(&root, registry).unwrap();
         let overlay = &horizon_world::loot::PackOverlay::NONE;
         let defaults = horizon_world::item_defaults::read(&root).unwrap();
@@ -4718,7 +4718,7 @@ mod tests {
                 .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
             let hopper = (2, 65, 2);
             let chest = (2, 64, 2);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             for (pos, block) in [(hopper, "minecraft:hopper"), (chest, "minecraft:chest")] {
                 game.world
                     .set(pos.0, pos.1, pos.2, registry.default_state(block).unwrap())
@@ -4882,7 +4882,7 @@ mod tests {
             // catcher has only an item entity over it.
             let (above, hopper, below) = ((2, 66, 2), (2, 65, 2), (2, 64, 2));
             let (dropper, catcher) = ((5, 64, 2), (8, 65, 2));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             for (pos, block) in [
                 (above, "minecraft:chest"),
                 (hopper, "minecraft:hopper"),
@@ -5095,7 +5095,7 @@ mod can_take_tests {
                 behaviours: game.res.behaviours(),
                 items,
                 loop_context: &game.loop_context,
-                registry: game.pack.assets.registry,
+                registry: &game.pack.assets.registry,
                 brewing: None,
                 mobs: &[],
             }
@@ -5434,7 +5434,7 @@ mod stack_size_tests {
                 install_parts(&mods).unwrap();
                 let mut resources = None;
                 let mut game = server_game(&mut resources);
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let stone = registry.default_state("minecraft:stone").unwrap();
                 let unlit_furnace = registry.default_state("minecraft:furnace").unwrap();
                 let lit_furnace = {

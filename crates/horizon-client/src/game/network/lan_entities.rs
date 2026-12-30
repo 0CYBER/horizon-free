@@ -309,7 +309,7 @@ impl Game<'_> {
             }
             let p = c.position;
             let shown = c.custom_display.as_ref().and_then(|t| {
-                horizon_client::entity_nbt::state_from_nbt(self.pack.assets.registry, t)
+                horizon_client::entity_nbt::state_from_nbt(&self.pack.assets.registry, t)
             });
             let default = super::minecarts::default_display_offset(c.kind) as i32;
             let e = add_state(

@@ -918,7 +918,7 @@ fn provenance_a_hopper_take_from_a_vehicle_moves_a_deposited_stack() {
             assert!(guest_carried(game).is_none());
             game.guest_close_menus_and_tell(12);
 
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let hopper = (0, 63, 0);
             let state = registry.default_state("minecraft:hopper").unwrap();
             game.world.set(hopper.0, hopper.1, hopper.2, state).unwrap();
@@ -966,7 +966,7 @@ fn provenance_a_hopper_take_from_a_vehicle_moves_a_deposited_stack() {
 
 /// A hopper under the vehicles, holding `items`.
 fn hopper_under(game: &mut Game<'_>, items: Vec<Option<ItemStack>>) -> (i32, i32, i32) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let hopper = (0, 63, 0);
     let state = registry.default_state("minecraft:hopper").unwrap();
     game.world.set(hopper.0, hopper.1, hopper.2, state).unwrap();

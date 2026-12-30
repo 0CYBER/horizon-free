@@ -345,7 +345,7 @@ mod tests {
     fn is_unobstructed_tests_the_supplied_states_shape_against_building_entities() {
         crate::game::native_entity_refs::tests::with_game(|game| {
             let overworld = game.level("minecraft:overworld").unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry
                 .default_state("minecraft:stone")
                 .unwrap()

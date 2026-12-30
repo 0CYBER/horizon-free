@@ -257,7 +257,7 @@ fn piston_push_reaction_parts_cache_reload_and_replay() {
                 ExecutionRole::IntegratedServer
             },
             |game| {
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let a = state(registry, "test:lock", &[("locked", "false")]);
                 let z = state(registry, "test:lock", &[("locked", "true")]);
                 assert_eq!(
@@ -504,7 +504,7 @@ fn piston_push_reaction_real_block_entity_payload_lifecycle() {
             game.block_ticks
                 .add_empty_chunk(ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let piston = state(registry, "minecraft:sticky_piston", &[("facing", "east")]);
             let chest = registry.default_state("minecraft:chest").unwrap();
             let power = registry.default_state("minecraft:redstone_block").unwrap();
@@ -665,7 +665,7 @@ fn piston_push_reaction_client_received_tags_refresh_the_cache() {
             use horizon_protocol::packets::configuration::{RegistryTags, TagEntry, UpdateTags};
             let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
             game.connect_local(pipe, "PistonTags").unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let protocol_stone = game
                 .remote
@@ -778,7 +778,7 @@ fn piston_push_reaction_position_state_opens_ticks_and_saves() {
                 }
                 let from = (3, 64, 2);
                 let to = (4, 64, 2);
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry.clone();
                 let name = match case.as_str() {
                     "furnace" => "minecraft:furnace",
                     "hopper" | "same-scope" => "minecraft:hopper",
@@ -1162,7 +1162,7 @@ fn piston_push_reaction_unowned_vanilla_data_stays_refused() {
             game.block_ticks
                 .add_empty_chunk(ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let comparator = registry.default_state("minecraft:comparator").unwrap();
             let piston = state(registry, "minecraft:piston", &[("facing", "east")]);
             let power = registry.default_state("minecraft:redstone_block").unwrap();

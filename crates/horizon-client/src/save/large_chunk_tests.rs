@@ -43,7 +43,7 @@ fn a_chunk_past_32_mib_loads_saves_and_loads_again() {
     let item = large_chest();
     let mut chunk = Chunk::empty(20, 20);
     chunk.set(1, 64, 2, chest);
-    let mut record = encode(&chunk, assets.registry, &biomes);
+    let mut record = encode(&chunk, &assets.registry, &biomes);
     let Tag::Compound(fields) = &mut record.tag else {
         unreachable!()
     };
@@ -70,10 +70,10 @@ fn a_chunk_past_32_mib_loads_saves_and_loads_again() {
     for pass in ["the vanilla record", "Horizon's record"] {
         let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
         let chunk = save
-            .load(20, 20, assets.registry, &biomes)
+            .load(20, 20, &assets.registry, &biomes)
             .unwrap_or_else(|| panic!("{pass} did not load"));
         assert_eq!(chunk.get(1, 64, 2), chest, "{pass}");
-        save.save(&[Arc::new(chunk)], assets.registry, &biomes)
+        save.save(&[Arc::new(chunk)], &assets.registry, &biomes)
             .unwrap_or_else(|e| panic!("{pass} did not save: {e}"));
     }
     let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
@@ -124,7 +124,7 @@ fn a_stand_in_is_not_written_over_a_record_that_may_be_whole() {
     let external = folder.join("c.20.20.mcc");
     let mut region =
         RegionFile::open_writable(region_path(dir.path(), "region", 0, 0), true).unwrap();
-    let mut record = encode(&original, assets.registry, &biomes);
+    let mut record = encode(&original, &assets.registry, &biomes);
     let Tag::Compound(fields) = &mut record.tag else {
         unreachable!()
     };
@@ -168,9 +168,9 @@ fn a_stand_in_is_not_written_over_a_record_that_may_be_whole() {
     let save = |world: &Persistent<Empty>, chunk: &Chunk, later: bool| {
         let chunks = [Arc::new(chunk.clone())];
         let saved = if later {
-            world.save.save_later(&chunks, assets.registry, &biomes)
+            world.save.save_later(&chunks, &assets.registry, &biomes)
         } else {
-            world.save.save(&chunks, assets.registry, &biomes)
+            world.save.save(&chunks, &assets.registry, &biomes)
         };
         saved.unwrap();
         world.save.flush().unwrap();

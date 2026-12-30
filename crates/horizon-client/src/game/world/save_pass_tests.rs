@@ -186,7 +186,7 @@ fn a_save_right_after_a_floor_keeps_no_daylight_under_it() {
                 }
             }
             game.save_level(true).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let floor = (0..16).flat_map(|x| (0..16).map(move |z| (x, z)));
             if bulk {
@@ -211,7 +211,7 @@ fn a_save_right_after_a_floor_keeps_no_daylight_under_it() {
                 for cx in -1..=1 {
                     let saved = game
                         .save
-                        .load(cx, cz, game.pack.assets.registry, world_biomes!(game))
+                        .load(cx, cz, &game.pack.assets.registry, world_biomes!(game))
                         .unwrap();
                     assert!(!saved.light_loaded, "bulk={bulk} chunk {cx} {cz}");
                     // Only the saved copy: the level goes on with its chunk.
@@ -233,7 +233,7 @@ fn a_large_light_backlog_keeps_no_block_from_the_disk() {
 
     with_game(|game| {
         open_sky(game, 10);
-        let stone = game.pack.assets.registry;
+        let stone = &game.pack.assets.registry;
         let stone = stone.default_state("minecraft:stone").unwrap();
         let runs: Vec<Run> = (-9..=9)
             .flat_map(|cx| (-9..=9).map(move |cz| (cx * 16, cz * 16)))
@@ -257,7 +257,7 @@ fn a_large_light_backlog_keeps_no_block_from_the_disk() {
                 .load(
                     run.x >> 4,
                     run.z >> 4,
-                    game.pack.assets.registry,
+                    &game.pack.assets.registry,
                     world_biomes!(game),
                 )
                 .unwrap();

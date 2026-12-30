@@ -1260,7 +1260,7 @@ impl Game<'_> {
     /// (`native_block_entity_view_distance`) the first time they're needed, and kept.
     fn view_distances(&self) -> &ViewDistances {
         self.mod_view_distances.get_or_init(|| {
-            let registry = self.pack.assets.registry;
+            let registry = &self.pack.assets.registry;
             let states = (0..registry.len() as u32).filter_map(|i| {
                 registry
                     .state(BlockStateId(i))

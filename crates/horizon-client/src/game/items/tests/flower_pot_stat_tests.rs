@@ -21,7 +21,7 @@ fn potting_a_plant_counts_flowers_potted_but_not_the_plant_as_used() {
         )
         .unwrap(),
     );
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let pot = registry.default_state("minecraft:flower_pot").unwrap();
     game.world.set(POS[0], POS[1], POS[2], pot).unwrap();
     *game.held_mut() = Some(ItemStack::new("minecraft:poppy", 2));

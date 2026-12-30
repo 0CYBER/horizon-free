@@ -129,7 +129,7 @@ fn block_parts_xp_and_explosion_contract() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let ore = registry.default_state("minecraft:diamond_ore").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let spawner = registry.default_state("minecraft:spawner").unwrap();
@@ -380,7 +380,7 @@ fn blast() -> ExplosionStart<'static> {
 fn block_parts_answer_explosion_resistance() {
     let answers = Answers::default();
     with_answers(&answers, |game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let [dirt, obsidian, rail] = ["minecraft:dirt", "minecraft:obsidian", "minecraft:rail"]
             .map(|name| registry.default_state(name).unwrap());
         let start = blast();
@@ -472,7 +472,7 @@ fn block_parts_answer_explosion_resistance() {
 #[ignore = "daily"]
 fn block_parts_answer_drops_from_explosions() {
     with_answers(&Answers::default(), |game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let [dirt, tnt, infested] = [
             "minecraft:dirt",
             "minecraft:tnt",

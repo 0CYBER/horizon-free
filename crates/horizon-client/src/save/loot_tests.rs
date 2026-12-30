@@ -487,7 +487,7 @@ fn generated_structure_chest_stays_pending_after_save_and_reload() {
         TerrainResources {
             data: None,
             dir: &root.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &items,
         },
@@ -531,11 +531,11 @@ fn generated_structure_chest_stays_pending_after_save_and_reload() {
     ));
     fs::create_dir(&dir).unwrap();
     let save = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
-    save.save(&[Arc::new(chunk)], assets.registry, &biomes)
+    save.save(&[Arc::new(chunk)], &assets.registry, &biomes)
         .unwrap();
     save.flush().unwrap();
     let reopened = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
-    let reloaded = reopened.load(43, 21, assets.registry, &biomes).unwrap();
+    let reloaded = reopened.load(43, 21, &assets.registry, &biomes).unwrap();
     assert_eq!(
         reloaded.saved.as_ref().unwrap().pending_loot.get(&CHEST),
         Some(&expected)
@@ -551,7 +551,7 @@ fn generated_structure_chest_stays_pending_after_save_and_reload() {
             .iter()
             .all(Option::is_none)
     );
-    let saved = encode(&reloaded, assets.registry, &biomes);
+    let saved = encode(&reloaded, &assets.registry, &biomes);
     let Tag::List(entities) = saved.tag.get("block_entities").unwrap() else {
         panic!()
     };

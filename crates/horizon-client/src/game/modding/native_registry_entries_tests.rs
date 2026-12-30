@@ -539,7 +539,7 @@ fn generic_worldgen_entries_use_published_decoded_owner_without_terrain_locator(
         );
         let data = GeneratorData::load_with(
             &game.options.resources.join("worldgen"),
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             &overrides,
         )
         .unwrap();
@@ -651,7 +651,7 @@ fn generic_worldgen_entries_use_published_decoded_owner_without_terrain_locator(
         );
         let replacement = GeneratorData::load_with(
             &game.options.resources.join("worldgen"),
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             &replacement,
         )
         .unwrap();

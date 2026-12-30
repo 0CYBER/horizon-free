@@ -119,7 +119,7 @@ fn resident_kib() -> Option<u64> {
 /// `HashMap`s in `BlockFacts` are hashed in sorted-key order so the digest
 /// does not depend on hash-map iteration order.
 fn hash_state(assets: &Assets, facts: &BlockFacts, behaviours: &Behaviours) -> (String, Counts) {
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let mut h = Fnv::new();
 
     // Assets: material states and the fluid-flow tag set (BTreeSet: ordered).
@@ -280,11 +280,11 @@ fn run_once(root: &Path) -> Result<Repeat> {
     let assets_ms = started.elapsed().as_secs_f64() * 1000.0;
 
     let started = Instant::now();
-    let facts = BlockFacts::load(root, assets.registry)?;
+    let facts = BlockFacts::load(root, &assets.registry)?;
     let blockfacts_ms = started.elapsed().as_secs_f64() * 1000.0;
 
     let started = Instant::now();
-    let behaviours = Behaviours::load(assets.registry, root)?;
+    let behaviours = Behaviours::load(&assets.registry, root)?;
     let behaviours_ms = started.elapsed().as_secs_f64() * 1000.0;
 
     let (hash, counts) = hash_state(&assets, &facts, &behaviours);

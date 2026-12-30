@@ -718,7 +718,7 @@ impl Game<'_> {
             !gate.skipped() && (moved > 1.0e-7 || wanted.length_squared() - moved < 1.0e-7);
         let world = &self.world;
         let facts = self.res.facts();
-        let (registry, collision) = (self.pack.assets.registry, self.collision);
+        let (registry, collision) = (&self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
         let behaviours = self.res.behaviours();
         let mut spawn = Vec::new();

@@ -40,7 +40,7 @@ fn wasm_selectors_resolve_in_game_and_refuse_before_guest_dispatch_on_guest_stac
     mod_platform::testing::with_mods(loaded.into_mods().into(), || {
         super::super::native_guest_turn_tests::with_guests(|game| {
             game.build_registries();
-            crate::game::mods::register_cauldron_fluid_contents(game.pack.assets.registry);
+            crate::game::mods::register_cauldron_fluid_contents(&game.pack.assets.registry);
             game.register_native_commands();
             let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
             for (id, x) in [(101, 12.0), (103, 4.0), (102, 7.0)] {

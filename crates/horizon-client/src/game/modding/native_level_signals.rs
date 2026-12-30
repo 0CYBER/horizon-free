@@ -173,7 +173,7 @@ impl SignalAccess for ReadLevel<'_, '_> {
     fn block_entity_signal(&self, pos: BlockPos, state: BlockStateId, _: Direction) -> i32 {
         block_entity_signal(
             &self.game.world,
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             self.game.items(),
             &self.game.lid_openers,
             pos,
@@ -212,7 +212,7 @@ impl LevelHost for ReadLevel<'_, '_> {
     }
     fn state_property(&self, state: mod_api::BlockState, key: &str) -> Option<&str> {
         super::native_hooks::state_property(
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             state.try_into_engine(&()).ok()?,
             key,
         )
@@ -261,7 +261,7 @@ impl LevelHost for ReadLevel<'_, '_> {
         value: &str,
     ) -> Option<mod_api::BlockState> {
         super::native_hooks::with_property(
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             state.try_into_engine(&()).ok()?,
             key,
             value,
@@ -290,7 +290,7 @@ impl LevelHost for ReadLevel<'_, '_> {
     fn has_item_capability(&self, pos: [i32; 3], side: Option<mod_api::Direction>) -> Option<bool> {
         crate::game::machines::native_items::world_has_item_capability(
             &self.game.world,
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             Some(self.level),
             self,
             pos,

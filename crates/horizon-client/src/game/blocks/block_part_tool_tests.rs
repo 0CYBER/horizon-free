@@ -26,7 +26,7 @@ fn a_block_part_allows_replaces_or_denies_a_tool_action_and_a_preview_changes_no
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let state = |name: &str| registry.default_state(name).unwrap();
         let axe = ItemStack::new("minecraft:iron_axe", 1);
         let value = Some(axe.clone());
@@ -113,7 +113,7 @@ fn a_block_part_can_deny_a_shovel_putting_out_a_campfire() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let state = |name: &str| registry.default_state(name).unwrap();
         let shovel = ItemStack::new("minecraft:iron_shovel", 1);
         let is_lit = |game: &Game<'_>, pos: [i32; 3], block: &str| {

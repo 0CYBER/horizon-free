@@ -294,7 +294,7 @@ fn build_world(registry: &horizon_world::registry::BlockRegistry, seed_i64: i64)
 // ---------- loaded resources (setup, untimed) ----------
 
 struct Resources {
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: horizon_world::registry::BlockRegistry,
     facts: BlockFacts,
     motion: MotionResources,
     data: horizon_client::mobs::MobData,
@@ -310,7 +310,7 @@ struct Resources {
 
 fn load_resources(root: &Path) -> Result<Resources, String> {
     let assets = Assets::load(root).map_err(|e| format!("assets: {e:?}"))?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = BlockFacts::load(root, registry).map_err(|e| format!("facts: {e:?}"))?;
     let motion = MotionResources::load(root, &assets).map_err(|e| format!("motion: {e:?}"))?;
     let source = horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf());
@@ -345,7 +345,7 @@ fn load_resources(root: &Path) -> Result<Resources, String> {
         load_ctx.loop_context(horizon_world::native_load_context::LoopSide::Server, []),
     ));
     Ok(Resources {
-        registry,
+        registry: assets.registry,
         facts,
         motion,
         data,
@@ -855,7 +855,7 @@ fn real_main() -> Result<std::process::ExitCode, String> {
 
     // ---- setup (untimed) ----
     let res = load_resources(&config.resources)?;
-    let registry = res.registry;
+    let registry = &res.registry;
     let world = build_world(registry, config.seed);
     let placements = placements(config.seed, config.mobs);
     if placements.len() != config.mobs {

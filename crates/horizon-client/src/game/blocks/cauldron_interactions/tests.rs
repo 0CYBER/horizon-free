@@ -339,7 +339,7 @@ fn cauldron_duplicates_name_both_owners() {
         let mut registrar = Registrar {
             table: Table::default(),
             items: game.items(),
-            registry: game.pack.assets.registry,
+            registry: &game.pack.assets.registry,
             all: Vec::new(),
             error: None,
         };
@@ -502,7 +502,7 @@ fn cauldron_register_to_all_and_admission_errors() {
         let make = || Registrar {
             table: Table::default(),
             items: game.items(),
-            registry: game.pack.assets.registry,
+            registry: &game.pack.assets.registry,
             all: Vec::new(),
             error: None,
         };
@@ -548,7 +548,7 @@ fn cauldron_register_to_all_and_admission_errors() {
         let mut registrar = Registrar {
             table: Table::default(),
             items: &items,
-            registry: game.pack.assets.registry,
+            registry: &game.pack.assets.registry,
             all: Vec::new(),
             error: None,
         };
@@ -567,7 +567,7 @@ fn cauldron_register_to_all_and_admission_errors() {
         let mut registrar = Registrar {
             table: Table::default(),
             items: &items,
-            registry: game.pack.assets.registry,
+            registry: &game.pack.assets.registry,
             all: Vec::new(),
             error: None,
         };
@@ -715,7 +715,7 @@ fn cauldron_tag_registration_normalizes_admits_and_expands_over_the_complete_set
         let make = || Registrar {
             table: Table::default(),
             items: game.items(),
-            registry: game.pack.assets.registry,
+            registry: &game.pack.assets.registry,
             all: Vec::new(),
             error: None,
         };

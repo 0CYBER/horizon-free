@@ -161,7 +161,7 @@ impl Game<'_> {
             Game::api_block_entity_update_tag(pos, level, entity, &mut tag);
             tag
         });
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         encoder.trial_active = (0..registry.len() as u32)
             .filter(|&i| {
                 registry

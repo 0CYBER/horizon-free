@@ -660,7 +660,7 @@ impl Game<'_> {
                 && let Some(i) = self.tnt_index.find(&self.tnts, |t| t.id, id)
             {
                 if let Some(t) = self.tnts.get_mut(i) {
-                    super::tnt_sync::apply_tnt_data(t, *index, value, self.pack.assets.registry);
+                    super::tnt_sync::apply_tnt_data(t, *index, value, &self.pack.assets.registry);
                 }
             } else if let Some(i) = self.falling_index.find(&self.falling, |f| f.id, id) {
                 match (index, value) {

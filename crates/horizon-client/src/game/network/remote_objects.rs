@@ -347,7 +347,7 @@ impl Game<'_> {
                     (11, Value::Id(state)) => {
                         c.custom_display = (*state > 0).then(|| {
                             horizon_client::entity_nbt::state_to_nbt(
-                                self.pack.assets.registry,
+                                &self.pack.assets.registry,
                                 horizon_world::registry::BlockStateId(*state as u32),
                             )
                         });

@@ -68,7 +68,7 @@ fn a_bolt_away_from_players_starts_no_fire() {
 fn a_struck_rod_updates_the_wire_beside_the_block_behind_it() {
     let mut resources = None;
     let mut game = crate::game::game_tests::tests::server_game(&mut resources);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let stone = registry.default_state("minecraft:stone").unwrap();
     let wire = registry.default_state("minecraft:redstone_wire").unwrap();
     let mut rod = registry

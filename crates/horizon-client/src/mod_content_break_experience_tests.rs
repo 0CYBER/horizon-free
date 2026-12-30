@@ -36,7 +36,7 @@ fn a_templated_block_drops_its_templates_experience() {
     );
     let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
     let assets = Assets::load(&root).unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
     // DiamondOre: DropExperienceBlock(UniformInt.of(3, 7)); sculk sensor: ConstantInt.of(5).
     assert_eq!(
         facts.experience("xptest:ore"),

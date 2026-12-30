@@ -958,7 +958,7 @@ impl<'a> BackendRecovery<'a> {
             .unwrap_or_else(|| Arc::new(SaveTables::new(assets)));
         Some(Self {
             backend,
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes,
             tables,
             shape: save.shape,

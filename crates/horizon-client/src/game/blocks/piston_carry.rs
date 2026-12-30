@@ -296,7 +296,7 @@ mod tests {
     #[ignore = "daily"]
     fn a_restored_carried_chest_lands_with_world_item_stacks() {
         crate::game::native_entity_refs::tests::with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let piston = MovingPiston {
                 moved_state: registry.default_state("minecraft:chest").unwrap(),
                 direction: Direction::East,
@@ -343,7 +343,7 @@ mod tests {
     #[ignore = "daily"]
     fn a_save_mid_move_keeps_the_carried_block_entity_and_a_bad_key_is_left_out() {
         crate::game::native_entity_refs::tests::with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let chest = registry.default_state("minecraft:chest").unwrap();
             let moving = registry.default_state("minecraft:moving_piston").unwrap();
             let (from, to) = ((1, 64, 1), (2, 64, 1));

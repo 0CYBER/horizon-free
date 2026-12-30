@@ -58,7 +58,7 @@ fn mining_uses_admitted_stack_tools_and_actual_eye_immersion() {
     game.block_ticks
         .add_empty_chunk(ChunkPos::new(0, 0))
         .unwrap();
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let stone = registry.default_state("minecraft:stone").unwrap();
     let pos = [5, 63, 4];
     game.world.set(pos[0], pos[1], pos[2], stone).unwrap();
@@ -194,7 +194,7 @@ fn with_survival_game(f: impl FnOnce(&mut Game<'_>)) {
 #[ignore = "daily"]
 fn a_custom_durable_stick_wears_while_mining() {
     with_survival_game(|game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let pos = [5, 63, 4];
         let stone = registry
             .default_state("minecraft:stone")
@@ -240,7 +240,7 @@ fn a_custom_durable_stick_wears_while_mining() {
 #[ignore = "daily"]
 fn efficiency_applies_to_a_same_item_swap() {
     with_survival_game(|game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let pos = [5, 63, 4];
         // Player.getDestroySpeed: the tool's speed, plus Efficiency's
         // mining_efficiency (level squared + 1) when that speed exceeds 1. The

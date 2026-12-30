@@ -57,7 +57,7 @@ impl Game<'_> {
         let mirror = engine_mirror(mirror)?;
         let id = template_id(id)?;
         let transforms = self.state_transforms()?;
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         let with_entities = horizon_mod_runtime::guest_wire::revision_of(current_native_mod())
             .is_none_or(|revision| revision >= ENTITIES_REVISION);
         let entry = self.cached_template(&id)?;

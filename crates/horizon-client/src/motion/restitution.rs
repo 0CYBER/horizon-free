@@ -24,7 +24,7 @@ impl MotionWorld<'_, '_, '_> {
         };
         let level = DamageLevel::of(
             &mut *self.scene,
-            self.assets.registry,
+            &self.assets.registry,
             self.tag_items,
             self.block_registries,
             self.damage_hooks,

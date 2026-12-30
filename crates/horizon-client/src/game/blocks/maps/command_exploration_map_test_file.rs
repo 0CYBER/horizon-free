@@ -32,7 +32,7 @@ mod command_exploration_map_tests {
             horizon_client::vanillagen::TerrainResources {
                 dir: &root.join("worldgen"),
                 data: Some(&game.pack.data_changes),
-                registry: game.pack.assets.registry,
+                registry: &game.pack.assets.registry,
                 biomes: &game.res.core.biomes,
                 item_data: &game.res.core.item_data,
             },

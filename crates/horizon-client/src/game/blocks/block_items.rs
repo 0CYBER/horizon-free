@@ -436,7 +436,7 @@ impl Game<'_> {
 
     /// `BlockItemStateProperties.updateState` (see [`item_block_state_in`]).
     pub(super) fn item_block_state(&self, state: BlockStateId, stack: &ItemStack) -> BlockStateId {
-        item_block_state_in(self.pack.assets.registry, state, stack)
+        item_block_state_in(&self.pack.assets.registry, state, stack)
     }
 
     pub(super) fn apply_item_block_state(

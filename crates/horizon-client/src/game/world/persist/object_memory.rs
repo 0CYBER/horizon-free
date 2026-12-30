@@ -276,7 +276,7 @@ impl Game<'_> {
         if let Some((state, position, velocity, age, fall_distance)) =
             entity_nbt::falling_block_from_nbt(&tag)
             && let Some(state) =
-                entity_nbt::falling_state_from_nbt(self.pack.assets.registry, &state)
+                entity_nbt::falling_state_from_nbt(&self.pack.assets.registry, &state)
         {
             let (no_gravity, drop_item) = entity_nbt::falling_block_flags(&tag);
             self.next_entity += 1;
@@ -331,7 +331,7 @@ impl Game<'_> {
         self.clean_saved_stack(&mut tag, "item");
         if let Some(n) = entity_nbt::trident_from_nbt(&tag) {
             let mut t =
-                crate::game::trident::ThrownTrident::from_nbt(n, &tag, self.pack.assets.registry);
+                crate::game::trident::ThrownTrident::from_nbt(n, &tag, &self.pack.assets.registry);
             let fresh = horizon_client::save::insecure_uuid(&mut t.random);
             t.read_loyalty(&world_stations!(self).enchantments, &mut self.world.random);
             t.id = self.take_entity_id();
@@ -424,7 +424,7 @@ impl Game<'_> {
                 power: entity_nbt::tnt_power(&tag),
                 block_state: tag
                     .get("block_state")
-                    .and_then(|v| entity_nbt::state_from_nbt(self.pack.assets.registry, v)),
+                    .and_then(|v| entity_nbt::state_from_nbt(&self.pack.assets.registry, v)),
                 ..tnt
             });
             // `Entity.load`: the `PortalCooldown` of one that just came through,
@@ -590,7 +590,7 @@ impl Game<'_> {
             &tag,
             self.res.mob_types(),
             self.next_entity,
-            Some(self.pack.assets.registry),
+            Some(&self.pack.assets.registry),
             own,
             &self.items().component_defaults,
         )?;
@@ -1117,7 +1117,7 @@ impl Game<'_> {
             self.mob_at(object),
             uuid,
             self.persist.raw.get(&id),
-            Some(self.pack.assets.registry),
+            Some(&self.pack.assets.registry),
             |other| self.persist.uuid_of(other),
         );
         self.put_last_hurt_by_mob(self.mob_at(object), &mut tag);

@@ -156,7 +156,7 @@ mod tests {
 
     /// Publish `parts` resolved against `tags` with `registry`'s index, and an empty worldgen
     /// context.
-    fn publish(registry: &'static BlockRegistry, tags: &[(&str, &[&str])]) {
+    fn publish(registry: &BlockRegistry, tags: &[(&str, &[&str])]) {
         let tags = tags
             .iter()
             .map(|(tag, members)| {

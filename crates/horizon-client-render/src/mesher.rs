@@ -2318,13 +2318,13 @@ impl MeshTables {
             mod_tints: mod_tint::ModTints::default(),
             section_geometry: mod_geometry::registered(),
             face_pickers: mod_sprites::FacePickers::new(
-                assets.registry,
+                &assets.registry,
                 &render.sprite_layers,
                 mod_sprites::registered(),
             ),
         };
         if let Some(registered) = mod_tint::registered() {
-            tables.apply_tint_layers(assets.registry, registered, mod_tint_values)?;
+            tables.apply_tint_layers(&assets.registry, registered, mod_tint_values)?;
         } else if !tables.section_geometry.is_empty() || !tables.face_pickers.is_empty() {
             tables.mod_tints.values =
                 Some(mod_tint_values.ok_or(

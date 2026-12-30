@@ -295,7 +295,7 @@ impl Game<'_> {
     }
 
     fn set_dusted(&mut self, pos: [i32; 3], dusted: i32) {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let Some(mut state) = registry
             .state(self.world.block(pos[0], pos[1], pos[2]))
             .cloned()

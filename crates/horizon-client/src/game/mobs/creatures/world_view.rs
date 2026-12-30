@@ -31,7 +31,7 @@ impl Game<'_> {
             loop_context: &self.loop_context,
             foreign: None,
             world: &self.world,
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             facts: self.res.facts(),
             fluid_tables: &self.motion.fluids,
             attributes: &self.motion.attributes,

@@ -137,7 +137,7 @@ fn a_ghost_needs_a_loaded_position_a_known_state_and_a_server() {
 #[ignore = "daily"]
 fn a_piston_the_server_moves_ends_the_ghosts_it_writes_over() {
     with_player(|game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let piston = registry
             .resolve(&horizon_world::chunk::BlockState {
                 name: "minecraft:piston".into(),

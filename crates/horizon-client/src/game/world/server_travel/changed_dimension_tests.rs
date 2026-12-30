@@ -256,7 +256,7 @@ fn hook_on_plate(game: &mut Game<'_>) {
         .chunks
         .mutate_chunk((0, 0), |chunk| Arc::make_mut(chunk).lit = true)
         .unwrap();
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     let plate = registry
         .default_state("minecraft:oak_pressure_plate")

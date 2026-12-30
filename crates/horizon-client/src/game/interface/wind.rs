@@ -1291,10 +1291,10 @@ mod tests {
         &'static horizon_world::level::Behaviours,
     ) {
         static DATA: std::sync::OnceLock<(
-            &'static horizon_world::registry::BlockRegistry,
-            &'static horizon_world::level::Behaviours,
+            horizon_world::registry::BlockRegistry,
+            horizon_world::level::Behaviours,
         )> = std::sync::OnceLock::new();
-        *DATA.get_or_init(|| {
+        let (registry, behaviours) = DATA.get_or_init(|| {
             let root = std::env::var_os("HORIZON_TEST_RESOURCES")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
@@ -1307,11 +1307,12 @@ mod tests {
                 root.display()
             );
             let assets = horizon_client::assets::Assets::load(&root).expect("load assets");
-            let registry = assets.registry;
+            let registry = &assets.registry;
             let behaviours =
                 horizon_world::level::Behaviours::load(registry, &root).expect("load behaviours");
-            (registry, Box::leak(Box::new(behaviours)))
-        })
+            (assets.registry, behaviours)
+        });
+        (registry, behaviours)
     }
 
     /// A burst's block list is the block's class: a door or trapdoor asks its

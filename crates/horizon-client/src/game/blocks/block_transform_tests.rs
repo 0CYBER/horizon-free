@@ -26,7 +26,7 @@ fn a_stackable_transformer_stack_is_consumed_instead_of_hurt() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let log = registry.default_state("minecraft:oak_log").unwrap();
         let stripped = registry
             .default_state("minecraft:stripped_oak_log")
@@ -67,7 +67,7 @@ fn tilling_rooted_dirt_drops_the_loot_tables_hanging_roots() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let rooted = registry.default_state("minecraft:rooted_dirt").unwrap();
         let dirt = registry.default_state("minecraft:dirt").unwrap();
         game.world.set(0, 64, 0, rooted).unwrap();

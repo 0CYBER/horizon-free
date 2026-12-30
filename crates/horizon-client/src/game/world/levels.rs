@@ -3787,7 +3787,7 @@ mod tests {
         );
         let save = SaveDir::new(dimension_dir(&world, extra.id()), LevelShape::OVERWORLD);
         let read_back = save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .expect("the closed level's chunk is not in the region file");
         assert_eq!(
             read_back.block(1, 70, 2),
@@ -3854,7 +3854,7 @@ mod tests {
         game.close_parked_level(extra).unwrap();
         let save = SaveDir::new(dimension_dir(&world, extra.id()), LevelShape::OVERWORLD);
         let read_back = save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .expect("the closed level's chunk is not in the region file");
         assert_eq!(
             read_back.block(1, 70, 2),
@@ -3875,7 +3875,7 @@ mod tests {
         let mut resources = None;
         let mut game = open_game(&mut resources, &root, &home, &world);
         game.enter_level(Dim::Nether).unwrap();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let gold = registry.default_state("minecraft:gold_block").unwrap();
         for x in [0, 1] {
             let mut chunk = Chunk::with_layout(x, 0, game.world.shape.column());
@@ -3947,7 +3947,7 @@ mod tests {
         game.close_parked_level(extra).unwrap();
         let save = SaveDir::new(dimension_dir(&world, extra.id()), LevelShape::OVERWORLD);
         let read_back = save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .expect("the closed level's chunk is not in the region file");
         assert_eq!(
             read_back.block(1, 70, 2),
@@ -4318,7 +4318,7 @@ mod tests {
             hub.set_node_hidden(12, Some(node));
             game.load_ticking_neighbourhood(0, 0);
             let torch = [8, 64, 8];
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             for (y, name) in [
                 (63, "minecraft:redstone_block"),
                 (64, "minecraft:redstone_torch"),
@@ -4412,7 +4412,12 @@ mod tests {
         let _ = save
             .tables
             .get_or_init(|| Arc::new(horizon_client::save::SaveTables::new(&game.pack.assets)));
-        save.load(key.0, key.1, game.pack.assets.registry, world_biomes!(game))
+        save.load(
+            key.0,
+            key.1,
+            &game.pack.assets.registry,
+            world_biomes!(game),
+        )
     }
 
     /// The block ticks a saved chunk holds, with the delays it was written with.

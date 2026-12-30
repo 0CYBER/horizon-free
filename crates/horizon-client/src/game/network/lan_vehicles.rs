@@ -843,7 +843,7 @@ impl Game<'_> {
                 // ground and move: a landing hurts the horse and its riders.
                 let mut level = horizon_client::health::DamageLevel::lent(
                     &self.world,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     &mut lent,
                     Some(self.items()),
                     Some(&self.pack.block_registries),

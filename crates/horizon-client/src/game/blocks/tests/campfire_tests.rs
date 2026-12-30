@@ -223,7 +223,7 @@ fn pouring_water_on_a_lit_waterlogged_campfire_draws_no_douse_puffs() {
     const POS: [i32; 3] = [2, 4, 3];
     let mut resources = None;
     let mut game = campfire_game(POS, &mut resources);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let mut variant = registry
         .state(registry.default_state("minecraft:campfire").unwrap())
         .unwrap()

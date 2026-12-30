@@ -219,7 +219,7 @@ fn enhanced_attack_indicator_reads_live_client_play() {
             game.streaming
                 .insert_remote(&mut game.world, Chunk::empty(0, 0));
             game.poll_stationary_client().unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let air = registry.default_state("minecraft:air").unwrap();
             for x in 3..=6 {

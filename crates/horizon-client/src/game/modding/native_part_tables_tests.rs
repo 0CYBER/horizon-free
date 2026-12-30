@@ -55,7 +55,7 @@ fn a_fluid_face_part_answers_per_state_fluid_and_direction() {
     crate::game::api_values::install_parts(&mods).unwrap();
     mod_platform::testing::with_mods(mods, || {
         with_client_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let glass = registry.default_state("minecraft:glass").unwrap().0;
             let stone = registry.default_state("minecraft:stone").unwrap().0;
             let tables = game.resolve_part_tables();

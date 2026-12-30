@@ -67,18 +67,18 @@ pub fn main() -> Result<()> {
     let args: Vec<String> = crate::args().collect();
     let root = Path::new(".local/horizon-client/26.4.1");
     let assets = Assets::load(root)?;
-    let facts = BlockFacts::load(root, assets.registry)?;
+    let facts = BlockFacts::load(root, &assets.registry)?;
     let biomes = Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
         root.to_path_buf(),
     ))?;
-    let collision = collisions::load(root, assets.registry)?;
+    let collision = collisions::load(root, &assets.registry)?;
     let defaults = horizon_world::item_defaults::read(root)?;
     let items = horizon_client::items::Items::tags_only(
         root,
         &horizon_world::loot::PackOverlay::NONE,
         &defaults,
     )?;
-    let tables = AnimateTables::load(root, assets.registry)?;
+    let tables = AnimateTables::load(root, &assets.registry)?;
     let enchant_power = horizon_client::animate_tick::EnchantPower::default();
     enchant_power.rebuild(
         assets.registry.len(),
@@ -169,7 +169,7 @@ pub fn main() -> Result<()> {
                 facts: &facts,
                 collision: &collision,
                 biomes: &biomes,
-                registry: assets.registry,
+                registry: &assets.registry,
                 raining_at: &|_| false,
                 height_no_leaves: &|_| 0,
                 firefly_bush_sounds: false,
@@ -219,7 +219,7 @@ pub fn main() -> Result<()> {
                 facts: &facts,
                 collision: &collision,
                 biomes: &biomes,
-                registry: assets.registry,
+                registry: &assets.registry,
                 raining_at: &|_| false,
                 height_no_leaves: &|_| 0,
                 firefly_bush_sounds: false,
@@ -291,7 +291,7 @@ pub fn main() -> Result<()> {
             facts: &facts,
             collision: &collision,
             biomes: &biomes,
-            registry: assets.registry,
+            registry: &assets.registry,
             raining_at: &|_| false,
             height_no_leaves: &|_| 0,
             firefly_bush_sounds: false,

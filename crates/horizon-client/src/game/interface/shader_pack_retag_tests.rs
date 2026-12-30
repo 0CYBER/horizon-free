@@ -113,7 +113,7 @@ fn translucent_only(
     let properties =
         horizon_shaders::Properties::parse(&text, &horizon_shaders::Macros::standard());
     horizon_client::mesher::BlockLayerTable::resolve(
-        game.pack.assets.registry,
+        &game.pack.assets.registry,
         &horizon_shaders::BlockLayers::parse(&properties),
     )
 }
@@ -143,7 +143,7 @@ fn new_tags_reroute_a_shaders_pack_s_layers() {
         let file = shaders.join("block.properties");
         std::fs::write(&file, properties).unwrap();
         // A lit column holding a state of each block, which a remesh queues again.
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let mut chunk = horizon_client::chunk::Chunk::empty(0, 0);
         for (x, block) in ["minecraft:iron_bars", "minecraft:poppy"]
             .into_iter()

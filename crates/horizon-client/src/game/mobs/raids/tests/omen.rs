@@ -122,7 +122,7 @@ fn a_saved_omen_survives_a_new_game_and_is_consumed_once() {
 #[ignore = "daily"]
 fn a_moved_workstation_cannot_pull_a_new_raid_into_the_upper_raid() {
     with_guests(|game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let table = registry.default_state("minecraft:fletching_table").unwrap();
         let moving = registry.default_state("minecraft:moving_piston").unwrap();
         for y in [184, 239, 256, 288] {
@@ -173,7 +173,7 @@ fn a_moved_workstation_cannot_pull_a_new_raid_into_the_upper_raid() {
 #[ignore = "daily"]
 fn a_lower_raid_moves_only_toward_a_still_claimed_workstation() {
     with_guests(|game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let moving = registry.default_state("minecraft:moving_piston").unwrap();
         let other = registry.default_state("minecraft:lectern").unwrap();
         for y in [184, 239, 256, 288] {

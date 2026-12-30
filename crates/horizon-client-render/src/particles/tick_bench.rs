@@ -95,8 +95,8 @@ fn with_scene(f: impl FnOnce(&ParticleLevel)) {
         return;
     }
     let assets = crate::assets::Assets::load(&root).unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let collision = collisions::load(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let collision = collisions::load(&root, &assets.registry).unwrap();
     let mut world = World::new(facts.air, 0);
     let floor = assets
         .registry

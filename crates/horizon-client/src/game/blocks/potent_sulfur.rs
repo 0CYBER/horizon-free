@@ -353,7 +353,7 @@ impl Game<'_> {
         } else {
             "dormant"
         };
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let Some(mut next) = registry.state(state).cloned() else {
             return Ok(());
         };

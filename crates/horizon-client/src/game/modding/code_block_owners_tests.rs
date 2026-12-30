@@ -91,7 +91,7 @@ fn an_off_code_mods_blocks_keep_still_until_it_is_on_again() {
 
 /// A ripe cane's random tick and a loose cane's scheduled tick.
 fn ticks(game: &mut Game<'_>) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let air = registry.default_state("minecraft:air").unwrap();
     let sand = registry.default_state("minecraft:sand").unwrap();
     let cane = |age: &str| {
@@ -138,7 +138,7 @@ fn ticks(game: &mut Game<'_>) {
 
 /// A TNT template beside a new power source.
 fn neighbour(game: &mut Game<'_>) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let air = registry.default_state("minecraft:air").unwrap();
     let tnt = registry.default_state("frost:tnt").unwrap();
     let power = registry.default_state("minecraft:redstone_block").unwrap();

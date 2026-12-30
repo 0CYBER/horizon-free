@@ -205,7 +205,7 @@ fn changing_an_open_merchant_to_an_unknown_profession_closes_without_trading() {
             &game.mobs[0],
             [0; 4],
             None,
-            Some(game.pack.assets.registry),
+            Some(&game.pack.assets.registry),
             |_| None,
         );
         game.apply_entity_nbt(super::super::commands::Target::Mob(40), tag)
@@ -216,7 +216,7 @@ fn changing_an_open_merchant_to_an_unknown_profession_closes_without_trading() {
             &game.mobs[1],
             [0; 4],
             None,
-            Some(game.pack.assets.registry),
+            Some(&game.pack.assets.registry),
             |_| None,
         );
         if let Tag::Compound(data) = &mut tag {

@@ -677,7 +677,7 @@ pub struct SaveTables {
 }
 impl SaveTables {
     pub fn new(assets: &crate::assets::Assets) -> Self {
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let mut block_names: Vec<String> = Vec::new();
         let mut default_state = Vec::with_capacity(registry.len());
         for id in 0..registry.len() {
@@ -9688,7 +9688,7 @@ fn decode_lod_surfaces(
 ) -> Option<LodSurfaces> {
     decode_lod_surfaces_with(
         root,
-        assets.registry,
+        &assets.registry,
         &assets.properties,
         biomes,
         layout,
@@ -9929,7 +9929,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
         self.save
             .tables
             .get_or_init(|| Arc::new(SaveTables::new(&self.registry)));
-        let read = (self.save).try_load(x, z, self.registry.registry, &self.biomes);
+        let read = (self.save).try_load(x, z, &self.registry.registry, &self.biomes);
         let unread = matches!(&read, Err(Unread { whole: true })) && self.save.backend.is_none();
         let Some(mut chunk) = read.ok().flatten() else {
             return (None, unread);
@@ -9992,7 +9992,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
         self.inner.idle(worker);
     }
     fn proto(&self, worker: &mut G::Worker, x: i32, z: i32) -> crate::streaming::Proto {
-        let read = (self.save).try_load_proto(x, z, self.registry.registry, &self.biomes);
+        let read = (self.save).try_load_proto(x, z, &self.registry.registry, &self.biomes);
         // Of this attempt, not of the position: another read, before or in another streamer, says
         // nothing about it.
         let stand_in = matches!(&read, Err(Unread { whole: true })) && self.save.backend.is_none();
@@ -10054,7 +10054,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
             .collect();
         if let Err(e) = self
             .save
-            .save_protos(saved, self.registry.registry, &self.biomes)
+            .save_protos(saved, &self.registry.registry, &self.biomes)
             && !e.is::<StorageFailed>()
         {
             log::warn!("Horizon: failed to save proto chunks: {e}");
@@ -10081,7 +10081,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
             (chunk.entity_read != crate::chunk::EntityRead::Unreadable).then_some((key, trees));
         let saved = self
             .save
-            .save_later(&[Arc::new(chunk)], self.registry.registry, &self.biomes)
+            .save_later(&[Arc::new(chunk)], &self.registry.registry, &self.biomes)
             .and_then(|_| {
                 self.save.save_entity_snapshot(
                     entities.into_iter().collect(),

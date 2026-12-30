@@ -2544,7 +2544,7 @@ impl Game<'_> {
     /// `ReplaceDisk.apply`: the blocks of the disk around `at` that pass the
     /// predicate become the effect's state, and each placement is a game event.
     pub(super) fn replace_disk(&mut self, effect: &Value, level: u32, at: [f64; 3], who: Who) {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let spec = &effect["block_state"];
         let Some(default) = spec["id"].as_str().and_then(|n| registry.default_state(n)) else {
             return;

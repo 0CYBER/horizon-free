@@ -256,7 +256,7 @@ impl Game<'_> {
     fn find_lightning_rod(&self, center: [i32; 3]) -> Option<[i32; 3]> {
         const RANGE: i32 = 128;
         let facts = self.res.facts();
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let mut is_rod: std::collections::HashMap<u32, bool> = std::collections::HashMap::new();
         let mut best: Option<(i64, [i32; 3])> = None;
         let (cx0, cz0) = ((center[0] - RANGE) >> 4, (center[2] - RANGE) >> 4);
@@ -551,7 +551,7 @@ impl Game<'_> {
         {
             return;
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         if let Some(mut s) = registry.state(state).cloned() {
             s.properties.insert("powered".into(), "true".into());
             if let Some(powered) = registry.id(&s) {

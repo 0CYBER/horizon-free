@@ -2660,7 +2660,7 @@ mod stand_equip_event_tests {
         );
         game.build_registries();
         game.set_allow_commands(true);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
         let mut chunk = Chunk::empty(0, 0);
         chunk.set(9, 200, 10, sensor.0);

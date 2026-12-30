@@ -427,7 +427,7 @@ impl RegionCell {
         };
         st.ticking = Some(Instant::now());
         drop(st);
-        block_states.sync(w.pack.assets.registry);
+        block_states.sync(&w.pack.assets.registry);
         Game::sync_block_change_causes();
         let scope = w.regions.pass_owner.scope();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -519,7 +519,7 @@ impl RegionCell {
                 let game = st.game.take().expect("parked");
                 (game, std::mem::take(&mut st.inbox), due_at)
             };
-            block_states.sync(w.pack.assets.registry);
+            block_states.sync(&w.pack.assets.registry);
             Game::sync_block_change_causes();
             // A host shell it was given after its slot was made.
             if let Some(host) = w.lan.as_mut()

@@ -139,11 +139,11 @@ mod tests {
         let assets = Arc::new(Assets::load(&root).unwrap());
         let resources = ResourceRoot::directory(root.clone());
         let render = Arc::new(assets.reload(&resources).unwrap());
-        let facts = BlockFacts::load(&root, assets.registry).unwrap();
-        let visibility = models::load_visibility(&root, assets.registry).unwrap();
+        let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+        let visibility = models::load_visibility(&root, &assets.registry).unwrap();
         let tables = MeshTables::new(&assets, &render, &facts, visibility, None).unwrap();
         WorkerContext {
-            light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+            light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
             tables: Arc::new(tables),
             biomes: Arc::new(Biomes::load(&resources).unwrap()),
             assets,

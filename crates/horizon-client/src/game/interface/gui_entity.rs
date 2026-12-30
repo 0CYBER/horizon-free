@@ -627,7 +627,7 @@ impl Game<'_> {
                 &Tag::Compound(tag),
                 types,
                 u32::MAX,
-                Some(self.pack.assets.registry),
+                Some(&self.pack.assets.registry),
             )
             .filter(|m| Arc::ptr_eq(&m.kind, ty))
             .ok_or(GuiEntityError::BadData)?

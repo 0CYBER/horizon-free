@@ -3015,7 +3015,7 @@ impl Game<'_> {
     /// The state part of `block_matches`: name or tag, then properties.
     fn command_block_state_matches(&self, b: &BlockInput, state: BlockStateId) -> bool {
         block_input_matches(
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             [&self.res.items().block_tags, &self.items().block_tags],
             b,
             state,
@@ -3038,7 +3038,7 @@ impl Game<'_> {
             let updated = b.update_from_neighbour_shapes(level, ticks, at, state);
             if b.is_air(updated) { state } else { updated }
         });
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let mut descriptor = registry
             .state(updated)
             .expect("registered block state")
@@ -5246,7 +5246,7 @@ mod forced_respawn_tests {
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
         game.level.world_spawn = Some([0, 80, 0]);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let air = registry.default_state("minecraft:air").unwrap();
         // Liquid is a block property: aquatic plants such as kelp still permit
         // a forced point, while a bubble column does not, at feet or head.
@@ -5297,7 +5297,7 @@ mod forced_respawn_tests {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             for x in 0..16 {
                 for z in 0..16 {

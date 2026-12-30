@@ -45,7 +45,7 @@ pub(super) fn tables() -> BackendContext<'static> {
 
 fn save_tables(registry: &'static BlockRegistry) -> SaveTables {
     SaveTables::new(&Assets {
-        registry,
+        registry: registry.clone(),
         properties: Properties::for_tests(&[
             (true, false, false, false),
             (false, false, true, true),

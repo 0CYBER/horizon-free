@@ -76,7 +76,7 @@ fn block_parts_answer_what_the_dragon_and_the_wither_may_destroy() {
                 )
                 .unwrap();
             game.place_dragon_parts();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let [obsidian, stone, bedrock, dirt, glass] = [
                 "minecraft:obsidian",
                 "minecraft:stone",

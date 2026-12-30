@@ -209,7 +209,7 @@ impl World {
     fn load() -> Option<Self> {
         let root = resources()?;
         let assets = Assets::load(&root).unwrap();
-        let facts = BlockFacts::load(&root, assets.registry).unwrap();
+        let facts = BlockFacts::load(&root, &assets.registry).unwrap();
         let biomes = Biomes::load(&ResourceRoot::directory(root.clone())).unwrap();
         let render = assets
             .reload(&ResourceRoot::directory(root.clone()))
@@ -224,7 +224,7 @@ impl World {
     }
 
     fn visibility(&self) -> FaceVisibility {
-        crate::models::load_visibility(&self.root, self.assets.registry).unwrap()
+        crate::models::load_visibility(&self.root, &self.assets.registry).unwrap()
     }
 
     /// Mesh tables whose section geometry is `renderers`.
@@ -238,7 +238,7 @@ impl World {
         )
         .unwrap();
         tables.section_geometry = renderers.into_iter().map(Renderer::new).collect();
-        tables.mod_tints.values = Some(tint_values(self.assets.registry));
+        tables.mod_tints.values = Some(tint_values(&self.assets.registry));
         tables
     }
 

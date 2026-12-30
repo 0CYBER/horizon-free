@@ -294,7 +294,7 @@ fn enabled_world_registries_bind_consumers_and_travel_in_configuration() {
     let from_provider = |provider: serde_json::Value| {
         let entry = json!([{"block_state_provider":provider}]);
         horizon_client::block_transform::Transformers::from_entries(
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             [("fixture:tool", &entry)].into_iter(),
             std::iter::empty(),
         )
@@ -305,7 +305,7 @@ fn enabled_world_registries_bind_consumers_and_travel_in_configuration() {
         simple
             .apply(
                 game.items(),
-                game.pack.assets.registry,
+                &game.pack.assets.registry,
                 "fixture:tool",
                 "up",
                 &Block
@@ -325,7 +325,7 @@ fn enabled_world_registries_bind_consumers_and_travel_in_configuration() {
         .transformers()
         .apply(
             game.items(),
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             "minecraft:axe",
             "up",
             &Block,
@@ -439,7 +439,7 @@ fn enabled_world_registries_bind_consumers_and_travel_in_configuration() {
             .transformers()
             .apply(
                 guest.items(),
-                guest.pack.assets.registry,
+                &guest.pack.assets.registry,
                 "minecraft:axe",
                 "up",
                 &Block

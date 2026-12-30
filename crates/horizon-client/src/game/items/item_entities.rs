@@ -54,7 +54,7 @@ macro_rules! item_refuses {
         };
         horizon_client::health::DamageLevel::of(
             $world,
-            $s.pack.assets.registry,
+            &$s.pack.assets.registry,
             Some(world_items!($s)),
             Some(&$s.pack.block_registries),
             &$s.damage_hooks,
@@ -710,7 +710,7 @@ impl Game<'_> {
             } else if merging {
                 bubble_tops.extend(horizon_client::motion::bubble_column_surfaces(
                     &self.world,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     self.res.facts(),
                     self.collision,
                     item.bounds(),

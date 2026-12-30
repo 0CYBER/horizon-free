@@ -1390,7 +1390,7 @@ impl Game<'_> {
             self.search_drop_maps(&mut drops, origin, keep_empty);
             return drops;
         }
-        let (items, registry) = (world_items!(self), self.pack.assets.registry);
+        let (items, registry) = (world_items!(self), &self.pack.assets.registry);
         let chunks = &self.world.chunks;
         let location = |condition: &serde_json::Value| {
             loot_location_block(condition, pos, chunks, registry, items)
@@ -1748,7 +1748,7 @@ mod tests {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let dirt = registry.default_state("minecraft:dirt").unwrap();
             let ore = registry.default_state("minecraft:diamond_ore").unwrap();
             let pos = BlockPos::new(1, 64, 2);

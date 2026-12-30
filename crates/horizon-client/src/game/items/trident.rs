@@ -2007,7 +2007,7 @@ mod tests {
         crate::game::native_guest_turn_tests::with_guests(|game| {
             let empty = horizon_client::chunk::Chunk::empty(0, 0);
             game.world.chunks.insert((0, 0), Arc::new(empty));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let dripstone = registry.default_state("minecraft:pointed_dripstone");
             let dripstone = dripstone.unwrap();
             // The forced chunk ticks entities once its ticket is applied.

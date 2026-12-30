@@ -46,7 +46,7 @@ const SYNTHETIC_BLOCKS: [&str; 8] = [
     "minecraft:chest",
 ];
 
-fn write_synthetic_resources(root: &Path) -> (&'static BlockRegistry, Biomes, SaveTables) {
+fn write_synthetic_resources(root: &Path) -> (BlockRegistry, Biomes, SaveTables) {
     fs::create_dir_all(root.join("data/minecraft/worldgen/biome")).unwrap();
     fs::create_dir_all(root.join("data/minecraft/tags/item")).unwrap();
 
@@ -192,13 +192,12 @@ fn write_synthetic_resources(root: &Path) -> (&'static BlockRegistry, Biomes, Sa
     .unwrap();
 
     let assets = Assets::load(root).unwrap();
-    let registry = assets.registry;
     let tables = SaveTables::new(&assets);
     let biomes = Biomes::load_for_server(
         &horizon_client::resource_source::ResourceRoot::directory(root.to_path_buf()),
     )
     .unwrap();
-    (registry, biomes, tables)
+    (assets.registry, biomes, tables)
 }
 
 fn write_record(dir: &Path, file: &str, pos: (i32, i32), tag: &NamedTag) {
@@ -219,7 +218,7 @@ fn read_record(dir: &Path, file: &str, pos: (i32, i32)) -> NamedTag {
 fn populate_dimension(
     dir: &Path,
     shape: LevelShape,
-    registry: &'static BlockRegistry,
+    registry: &BlockRegistry,
     biomes: &Biomes,
     tables: &SaveTables,
     marker: i64,
@@ -337,7 +336,8 @@ fn convert_command_round_trips_synthetic_world_and_refuses_invalid_worlds() {
         .enumerate()
         .map(|(i, &(id, shape))| {
             let dir = save::dimension_dir(&world, id);
-            let records = populate_dimension(&dir, shape, registry, &biomes, &tables, i as i64 + 1);
+            let records =
+                populate_dimension(&dir, shape, &registry, &biomes, &tables, i as i64 + 1);
             (id, records)
         })
         .collect();
@@ -594,7 +594,7 @@ fn convert_command_preserves_feature_gated_mod_and_datapack_item_tags_both_ways(
         if include_server_tag {
             chunk.set(2, y, 0, 7); // minecraft:chest
         }
-        let mut full_tag = save::encode_with(&chunk, registry, &biomes, Some(&tables), shape);
+        let mut full_tag = save::encode_with(&chunk, &registry, &biomes, Some(&tables), shape);
         let lock_chest = |x: i32, z: i32, item_tag: &str| {
             Tag::compound([
                 ("id", Tag::String("minecraft:chest".into())),

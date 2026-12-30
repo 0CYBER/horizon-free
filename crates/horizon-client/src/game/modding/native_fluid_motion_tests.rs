@@ -77,7 +77,7 @@ fn motion(game: &mut Game<'_>, side: LoopSide, fluid: &str, resistant: bool) -> 
     game.world
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let state = if fluid == "minecraft:flowing_lava" {
         registry
             .resolve(&BlockState {

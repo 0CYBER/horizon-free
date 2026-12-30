@@ -2369,7 +2369,7 @@ mod tests {
             return;
         }
         let assets = Assets::load(&root).unwrap();
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let facts = BlockFacts::load(&root, registry).unwrap();
         let biomes = Biomes::load(&crate::resource_source::ResourceRoot::directory(
             root.clone(),
@@ -2487,7 +2487,7 @@ mod tests {
             return;
         }
         let assets = Assets::load(&root).unwrap();
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let facts = BlockFacts::load(&root, registry).unwrap();
         let biomes = Biomes::load(&crate::resource_source::ResourceRoot::directory(
             root.clone(),

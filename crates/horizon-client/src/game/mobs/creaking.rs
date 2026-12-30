@@ -281,7 +281,7 @@ impl Game<'_> {
     /// `Creaking.tearDown`: the crumble particles, drawn in this window and sent
     /// to each player within 32 blocks (`ServerLevel.sendParticles`).
     pub(super) fn creaking_tear_down(&mut self, center: [f64; 3], spread: [f64; 3]) {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         let crumble = |this: &mut Self, name: &str, props: &[(&str, &str)], count: i32| {
             let Some(mut state) = registry
                 .default_state(name)

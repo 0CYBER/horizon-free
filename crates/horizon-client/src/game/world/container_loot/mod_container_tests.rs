@@ -135,7 +135,7 @@ pub(super) fn mod_container_set_loot_table_and_unpack() {
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
         let level = game.level("minecraft:overworld").unwrap();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let granite = registry.default_state("minecraft:granite").unwrap();
         let chest_state = registry.default_state("minecraft:chest").unwrap();

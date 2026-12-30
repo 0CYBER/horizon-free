@@ -42,7 +42,7 @@ impl Game<'_> {
                     .flatten();
                 horizon_client::health::DamageLevel::of(
                     &mut self.world,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     Some(world_items!(self)),
                     Some(&self.pack.block_registries),
                     &self.damage_hooks,

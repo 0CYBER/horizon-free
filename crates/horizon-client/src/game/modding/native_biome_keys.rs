@@ -23,6 +23,6 @@ impl Game<'_> {
             .world_tables
             .as_ref()
             .map(|tables| tables.data_maps.biome_keys.clone());
-        super::native_worldgen::publish_biome_keys(self.pack.assets.registry, keys);
+        super::native_worldgen::publish_biome_keys(&self.pack.assets.registry, keys);
     }
 }

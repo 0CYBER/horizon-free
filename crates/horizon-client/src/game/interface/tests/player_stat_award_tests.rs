@@ -67,7 +67,7 @@ fn a_worn_out_helmet_awards_the_broken_statistic() {
 
 /// A bed's state with its `part`, facing north.
 fn bed_state(game: &Game<'_>, kind: &str, part: &str) -> BlockStateId {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let mut state = registry
         .state(registry.default_state(kind).unwrap())
         .unwrap()
@@ -96,7 +96,7 @@ fn a_suffocating_block_above_the_bed_obstructs_sleep() {
     let mut game = server_game(&mut resources);
     game.world.day_time = 18000;
     let head = place_bed(&mut game, 2, "minecraft:red_bed");
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let soul_sand = registry.default_state("minecraft:soul_sand").unwrap();
     let glass = registry.default_state("minecraft:glass").unwrap();
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(2.5, 64.0, 3.5)).unwrap());

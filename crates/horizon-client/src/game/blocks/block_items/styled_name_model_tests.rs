@@ -12,7 +12,7 @@ fn parse(input: &str) -> Tag {
 fn chunk_saved(game: &Game<'_>, pos: (i32, i32, i32)) -> Tag {
     let resident = game.world.chunks.get(&(0, 0)).unwrap();
     let snapshot = game.with_entities([resident]).remove(0);
-    let encoded = save::encode(&snapshot, game.pack.assets.registry, game.res.biomes());
+    let encoded = save::encode(&snapshot, &game.pack.assets.registry, game.res.biomes());
     let Tag::List(entities) = encoded.tag.get("block_entities").unwrap() else {
         panic!("actual chunk entities")
     };
@@ -25,7 +25,7 @@ fn chunk_saved(game: &Game<'_>, pos: (i32, i32, i32)) -> Tag {
         })
         .expect("actual saved block entity")
         .clone();
-    let decoded = save::decode(&encoded, game.pack.assets.registry, game.res.biomes()).unwrap();
+    let decoded = save::decode(&encoded, &game.pack.assets.registry, game.res.biomes()).unwrap();
     assert!(decoded.block_entities.iter().any(|(at, _)| *at == pos));
     saved
 }
@@ -360,7 +360,7 @@ fn provenance_placed_shulker_survives_disk_and_break_and_clone_rekeys_contents()
         game.publish_provenance_census(Pass::Save, &census);
         let resident = game.world.chunks.get(&(0, 0)).unwrap();
         let chunks = game.with_entities([resident]);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let biomes = game.res.biomes();
         game.save.set_provenance(true);
         game.save.save(&chunks, registry, biomes).unwrap();
@@ -699,7 +699,7 @@ fn provenance_a_stand_in_is_not_told_as_saved_but_its_neighbour_is() {
             game.world_root = dir.path().to_path_buf();
             game.save.set_provenance(true);
             (game.lan.as_mut().unwrap().hub).set_provenance(Some(sink.clone()));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let chest = registry.default_state("minecraft:chest").unwrap();
             let keys = [(0, 0), (1, 0)];
             let at = |(x, _): (i32, i32)| (x * 16 + 2, 64, 2);

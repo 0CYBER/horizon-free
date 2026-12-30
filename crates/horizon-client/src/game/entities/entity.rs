@@ -1113,7 +1113,7 @@ impl Game<'_> {
         let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
         let mut level = horizon_client::health::DamageLevel::lent(
             &self.world,
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             &mut lent,
             Some(world_items!(self)),
             Some(&self.pack.block_registries),
@@ -1779,7 +1779,7 @@ macro_rules! damage_level_of {
     (@attack $game:ident, $attack:expr) => {
         horizon_client::health::DamageLevel::of(
             &mut $game.world,
-            $game.pack.assets.registry,
+            &$game.pack.assets.registry,
             Some(world_items!($game)),
             Some(&$game.pack.block_registries),
             &$game.damage_hooks,
@@ -1792,7 +1792,7 @@ macro_rules! damage_level_of {
     ($game:ident) => {
         &mut horizon_client::health::DamageLevel::of(
             &mut $game.world,
-            $game.pack.assets.registry,
+            &$game.pack.assets.registry,
             Some(world_items!($game)),
             Some(&$game.pack.block_registries),
             &$game.damage_hooks,

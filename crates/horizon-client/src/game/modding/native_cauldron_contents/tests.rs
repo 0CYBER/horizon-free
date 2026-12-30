@@ -109,7 +109,7 @@ fn registered_contents_and_rebuilt_tables_are_read_through_public_host() {
             let old = cauldron_contents::current();
             cauldron_contents::install(cauldron_contents::CauldronContents::default());
             assert_eq!(host.cauldron_content_for_fluid(fluid("test:honey")), None);
-            crate::game::mods::register_cauldron_fluid_contents(game.pack.assets.registry);
+            crate::game::mods::register_cauldron_fluid_contents(&game.pack.assets.registry);
             assert_eq!(
                 host.cauldron_content_for_fluid(fluid("test:honey"))
                     .unwrap()

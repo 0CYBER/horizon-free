@@ -451,7 +451,7 @@ mod tests {
     fn saved_chunks_read_off_the_tick_and_delete_only_unloaded_ones() {
         with_game(|game| {
             let level = game.level(game.dim.id()).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let mut saved = Chunk::empty(3, 3);
             saved.lit = true;
             game.save
@@ -495,7 +495,7 @@ mod tests {
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             let level = game.level(game.dim.id()).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let fence = registry.default_state("minecraft:oak_fence").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             game.world.set(1, 64, 1, fence).unwrap();

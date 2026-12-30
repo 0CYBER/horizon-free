@@ -42,7 +42,7 @@ fn assets(extra: &str) -> Assets {
     );
     let (registry, _) = BlockRegistry::from_facts_json_bytes(facts.as_bytes()).unwrap();
     Assets {
-        registry: Box::leak(Box::new(registry)),
+        registry,
         properties: Properties::for_tests(&[
             (true, false, false, false),
             (false, false, true, true),
@@ -70,7 +70,7 @@ pub(super) fn context() -> BackendContext<'static> {
     static TABLES: OnceLock<SaveTables> = OnceLock::new();
     let assets = REGISTRY.get_or_init(|| assets("minecraft:lever"));
     BackendContext {
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: BIOMES.get_or_init(|| load_biomes("desert")),
         tables: Some(TABLES.get_or_init(|| SaveTables::new(assets))),
         shape: LevelShape::OVERWORLD,
@@ -465,7 +465,7 @@ fn different_block_state_table_rejected() {
     let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let alternate = assets("minecraft:oak_log");
     let different = BackendContext {
-        registry: alternate.registry,
+        registry: &alternate.registry,
         tables: None,
         ..context()
     };

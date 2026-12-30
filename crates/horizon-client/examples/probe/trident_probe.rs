@@ -49,8 +49,8 @@ pub fn main() -> Result<()> {
     if args[2] == "--describe" {
         return Ok(());
     }
-    let binding = collisions::load(&root, assets.registry)?;
-    let facts = BlockFacts::load(&root, assets.registry)?;
+    let binding = collisions::load(&root, &assets.registry)?;
+    let facts = BlockFacts::load(&root, &assets.registry)?;
     let side = &args[2];
     let mut out = std::io::BufWriter::new(fs::File::create(dir.join(format!("rust-{side}.txt")))?);
     for line in std::io::BufReader::new(fs::File::open(dir.join("inputs.txt"))?).lines() {

@@ -237,7 +237,7 @@ fn matrix(mods: mod_api::Mods) {
         crate::game::api_values::install_parts(&mods).unwrap();
         for client in [false, true] {
             with_interaction_game(client, |game| {
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let stone = registry.default_state("minecraft:stone").unwrap();
                 let lever = game
                     .with_props(

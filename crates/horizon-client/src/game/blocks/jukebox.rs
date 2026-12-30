@@ -178,7 +178,7 @@ impl Game<'_> {
     /// `JukeboxBlock.setPlacedBy` does not post.
     fn set_has_record_notify(&mut self, pos: [i32; 3], has: bool, notify: bool) -> bool {
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let Some(mut s) = registry.state(state).cloned() else {
             return false;
         };

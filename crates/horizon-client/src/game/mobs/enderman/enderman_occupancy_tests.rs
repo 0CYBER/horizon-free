@@ -44,7 +44,7 @@ fn a_carried_block_is_not_placed_into_an_entity() {
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
     assert!(game.run_command("fill 0 99 0 15 99 15 stone"));
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let (air, stone) = (
         registry.default_state("minecraft:air").unwrap(),
         registry.default_state("minecraft:stone").unwrap(),

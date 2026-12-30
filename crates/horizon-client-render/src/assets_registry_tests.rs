@@ -68,18 +68,33 @@ fn asset_loading_shares_equal_roots_only_within_the_installed_metadata_epoch() {
     mod_platform::testing::with_mods(first_mods, || {
         mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
         let first = Assets::load(first_root.path()).unwrap();
+        let owner = Arc::new(String::from("installation one"));
+        let worker = Arc::downgrade(&owner);
+        assert!(first.registry.mod_worker_resource.set(owner).is_ok());
         let equal = Assets::load(equal_root.path()).unwrap();
         assert!(
-            std::ptr::eq(first.registry, equal.registry),
+            first.registry.same_installation(&equal.registry),
             "resource paths are not registry identities"
         );
         mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
         let epoch = Assets::load(first_root.path()).unwrap();
-        assert!(!std::ptr::eq(first.registry, epoch.registry));
+        assert!(!first.registry.same_installation(&epoch.registry));
+        assert!(epoch.registry.mod_worker_resource.get().is_none());
         mod_platform::testing::with_mods(other_mods, || {
             mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
             let other = Assets::load(first_root.path()).unwrap();
-            assert!(!std::ptr::eq(first.registry, other.registry));
+            assert!(!first.registry.same_installation(&other.registry));
         });
+        drop(first);
+        assert!(
+            worker.upgrade().is_some(),
+            "equal roots still own the wrapper"
+        );
+        drop(equal);
+        assert!(
+            worker.upgrade().is_none(),
+            "a new epoch keeps only the shared states"
+        );
+        assert!(epoch.registry.mod_worker_resource.get().is_none());
     });
 }

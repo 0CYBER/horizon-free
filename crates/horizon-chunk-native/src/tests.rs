@@ -791,7 +791,7 @@ fn persistent(save: Arc<SaveDir>) -> Persistent<StartsProbe> {
         inner: Arc::default(),
         save,
         registry: Arc::new(Assets {
-            registry: context.registry,
+            registry: context.registry.clone(),
             properties: Properties::for_tests(&[
                 (true, false, false, false),
                 (false, false, true, true),
@@ -2144,7 +2144,7 @@ fn carrier_recovery_round_trips_assemble_disassemble_and_write_failure_on_native
 
     let ctx = conversion::tables();
     let tables = Arc::new(SaveTables::new(&Assets {
-        registry: ctx.registry,
+        registry: ctx.registry.clone(),
         properties: Properties::for_tests(&[
             (true, false, false, false),
             (false, false, true, true),
@@ -2481,7 +2481,7 @@ fn carrier_recovery_preserves_mixed_block_biomes_and_provenance_stack_ids() {
 
     let (registry, _) = fixture_tables();
     let tables = Arc::new(SaveTables::new(&Assets {
-        registry,
+        registry: registry.clone(),
         properties: Properties::for_tests(&[
             (true, false, false, false),
             (false, false, true, true),

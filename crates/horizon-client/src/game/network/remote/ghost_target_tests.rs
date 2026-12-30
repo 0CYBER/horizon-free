@@ -30,7 +30,7 @@ fn server_sends(game: &mut Game<'_>, pos: [i32; 3], state: BlockStateId) {
 fn lever_on(game: &Game<'_>) -> bool {
     let [x, y, z] = LEVER;
     let state = game.world.block(x, y, z);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     registry.state(state).unwrap().properties["powered"] == "true"
 }
 

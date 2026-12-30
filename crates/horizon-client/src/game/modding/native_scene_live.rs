@@ -543,7 +543,7 @@ impl Game<'_> {
             facts,
             collision: self.collision,
             biomes: world_biomes!(self),
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             raining_at: &|_| false,
             height_no_leaves: &|_| i32::MIN,
             firefly_bush_sounds: false,

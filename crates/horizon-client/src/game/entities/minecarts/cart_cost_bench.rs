@@ -38,7 +38,7 @@ fn tick_carts_with_many_parked_carts() {
         }
     }
     game.update_chunk_tickets();
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     let rail = registry.default_state("minecraft:rail").unwrap();
     let powered = registry.default_state("minecraft:powered_rail").unwrap();

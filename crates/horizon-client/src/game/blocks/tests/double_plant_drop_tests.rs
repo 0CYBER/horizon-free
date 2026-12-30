@@ -33,7 +33,7 @@ fn certain_seeds(game: &Game<'_>) -> Arc<Items> {
     Arc::new(
         Items::load(
             &root,
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             game.res.facts(),
             &horizon_world::loot::PackOverlay {
                 files: &files,

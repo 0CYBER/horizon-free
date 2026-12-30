@@ -12,7 +12,7 @@ impl Game<'_> {
         if let Some(waxed) = self.res.behaviours().mapped_waxed(state) {
             return Some(waxed);
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let waxed = self
             .transformers()
             .waxed(registry, registry.state(state)?)?;

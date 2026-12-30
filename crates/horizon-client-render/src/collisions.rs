@@ -1268,7 +1268,7 @@ mod section_tests {
                 root.to_path_buf(),
             ))
             .unwrap();
-        let binding = load(&root, assets.registry).unwrap();
+        let binding = load(&root, &assets.registry).unwrap();
         let mut world = World::test_scene(&assets, &render, 3).unwrap();
         let state = |name: &str| assets.registry.default_state(name).unwrap();
         // Torches, and a fence at the bottom of a section above air.

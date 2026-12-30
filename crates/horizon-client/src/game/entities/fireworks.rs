@@ -88,7 +88,7 @@ impl Game<'_> {
     ) {
         let original = horizon_client::entities::move_applies(wanted, moved).then_some(wanted);
         let (world, facts) = (&self.world, self.res.facts());
-        let (registry, collision) = (self.pack.assets.registry, self.collision);
+        let (registry, collision) = (&self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
         let dims = r.dims();
         let rocket = |p| Rocket::bounds_for_dims(p, dims);

@@ -26,7 +26,7 @@ fn a_strider_with_its_eyes_in_lava_refuses_a_rider() {
         return;
     };
     let (air, lava, water) = {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         (
             registry.default_state("minecraft:air").unwrap(),
             registry.default_state("minecraft:lava").unwrap(),

@@ -184,7 +184,7 @@ fn a_rollback_restores_a_chest_and_a_sign_from_what_block_changed_by_kept() {
             let (kept_chest, kept_sign) = (kept([1, 64, 0]), kept([2, 64, 0]));
             assert_eq!((&kept_chest, &kept_sign), (&chest, &sign));
             // The rollback: the blocks back in one edit, then their data.
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let state = |name: &str| {
                 registry
                     .default_state(name)
@@ -251,7 +251,7 @@ fn a_bulk_edit_reports_one_positions_writes_in_order() {
     mod_platform::testing::with_mods(mods, || {
         with_guests(|game| {
             open(game);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let state = |name: &str| {
                 registry
                     .default_state(name)
@@ -305,7 +305,7 @@ fn a_bulk_edits_second_removal_carries_the_chest_it_placed() {
             assert!(game.run_command(
                 "setblock 9 64 0 chest{Items:[{Slot:0b,id:\"minecraft:apple\",count:20}]}"
             ));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let state = |name: &str| {
                 registry
                     .default_state(name)
@@ -365,7 +365,7 @@ fn a_bulk_edits_second_removal_has_no_name_or_lock_from_the_first() {
             assert!(game.run_command(
                 r#"setblock 11 64 0 chest{CustomName:"Stash",lock:{items:"minecraft:diamond"}}"#
             ));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let state = |name: &str| {
                 registry
                     .default_state(name)
@@ -423,7 +423,7 @@ fn a_bulk_edit_gives_each_write_the_block_entity_made_for_it() {
         with_guests(|game| {
             open(game);
             assert!(game.run_command("setblock 12 64 0 chest[facing=east]"));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let state = |name: &str| {
                 registry
                     .default_state(name)
@@ -555,7 +555,7 @@ fn a_bulk_edit_reports_the_instance_it_removed_without_making_another() {
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
         super::Game::sync_block_change_causes();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let state = |name: &str| {
             registry
                 .default_state(name)

@@ -121,7 +121,7 @@ fn phantoms_spawn_under_a_glass_roof() {
     let Some(root) = resources() else { return };
     let mut resources = None;
     let mut game = game(&root, &mut resources);
-    let tables = LightTables::load(&root, game.pack.assets.registry, game.res.facts()).unwrap();
+    let tables = LightTables::load(&root, &game.pack.assets.registry, game.res.facts()).unwrap();
 
     // Open night sky.
     let (sky, phantoms) = attempt(&mut game, &tables, None);
@@ -193,7 +193,7 @@ fn phantoms_spawn_where_vanilla_empty_spawn_block_allows_the_cell() {
     let Some(root) = resources() else { return };
     let mut resources = None;
     let mut game = game(&root, &mut resources);
-    let tables = LightTables::load(&root, game.pack.assets.registry, game.res.facts()).unwrap();
+    let tables = LightTables::load(&root, &game.pack.assets.registry, game.res.facts()).unwrap();
     // Lit open-sky chunk (0, 0) so the player sees the sky.
     let (sky, _) = attempt(&mut game, &tables, None);
     assert_eq!(sky, 15, "open sky light");
@@ -234,7 +234,7 @@ fn no_phantoms_under_a_roof_the_sky_light_does_not_reach() {
     let Some(root) = resources() else { return };
     let mut resources = None;
     let mut game = game(&root, &mut resources);
-    let tables = LightTables::load(&root, game.pack.assets.registry, game.res.facts()).unwrap();
+    let tables = LightTables::load(&root, &game.pack.assets.registry, game.res.facts()).unwrap();
 
     // Stone stops the light; water and ice damp it by a level; a bottom slab
     // is no full cube yet its up face occludes the sky-light column.

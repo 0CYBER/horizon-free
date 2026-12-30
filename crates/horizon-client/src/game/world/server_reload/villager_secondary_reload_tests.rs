@@ -60,7 +60,7 @@ fn fixture(run: impl FnOnce(&mut crate::game::Game<'_>, &Arc<AtomicBool>, &mut M
                 let root = scratch.path().to_owned();
                 game.load_world(request(&root)).unwrap();
                 // Explicitly erase the complete sensor box so generated terrain cannot affect the fixture.
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 for x in -4..=4 {
                     for z in -4..=4 {
                         let chunk = (x >> 4, z >> 4);

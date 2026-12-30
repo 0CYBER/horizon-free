@@ -14,7 +14,7 @@ fn a_guest_hovering_in_cave_air_is_kicked_for_flying() {
         return; // CI has no vanilla data.
     }
     let assets = crate::assets::Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = crate::blocks::BlockFacts::load(&root, registry).unwrap();
     let collision = crate::collisions::load(&root, registry).unwrap();
     let air = registry.default_state("minecraft:air").unwrap();

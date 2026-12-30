@@ -482,7 +482,7 @@ pub fn main() -> horizon_client::Result<()> {
     );
     let input = fs::read_to_string(args.get(2).ok_or("missing INPUT")?)?;
     let assets = Assets::load(root)?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = BlockFacts::load(root, registry)?;
     let data = MobData::load(
         &horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),

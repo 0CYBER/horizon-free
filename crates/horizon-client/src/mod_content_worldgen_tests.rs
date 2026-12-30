@@ -256,7 +256,7 @@ fn content_root_carries_a_structure_mod() {
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: Some(resources.data_changes()),
         dir: &root.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };
@@ -289,7 +289,7 @@ fn a_superflat_world_runs_its_structure_sets_on_flat_ground() {
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: None,
         dir: &base.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };
@@ -419,7 +419,7 @@ fn content_root_inherits_simple_block_template_placement() {
         crate::vanillagen::TerrainResources {
             data: None,
             dir: &root.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &item_data,
         },
@@ -507,7 +507,7 @@ fn a_decorated_superflat_world_without_structures_grows_its_features() {
             crate::vanillagen::TerrainResources {
                 data: None,
                 dir: &base.join("worldgen"),
-                registry: assets.registry,
+                registry: &assets.registry,
                 biomes: &biomes,
                 item_data: &item_data,
             },
@@ -565,7 +565,7 @@ fn a_superflat_world_keeps_its_strongholds_on_every_seed_and_leaves_null_layers_
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: None,
         dir: &base.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };
@@ -651,7 +651,7 @@ fn a_superflat_structure_override_naming_no_set_lets_every_set_generate() {
     let terrain_resources = crate::vanillagen::TerrainResources {
         data: None,
         dir: &base.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };

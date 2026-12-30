@@ -55,7 +55,7 @@ fn main() -> Result<()> {
     )?;
     let assets = Assets::load(&resources)?;
     let biomes = Biomes::load_for_server(&ResourceRoot::directory(resources))?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     set_block_states(registry.len());
     let tables = Arc::new(SaveTables::new(&assets));
     let saves = SaveDir::new(dimension.clone(), shape);

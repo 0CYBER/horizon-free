@@ -3491,7 +3491,7 @@ impl Game<'_> {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut level = horizon_client::health::DamageLevel::lent(
                 &self.world,
-                self.pack.assets.registry,
+                &self.pack.assets.registry,
                 &mut lent,
                 Some(world_items!(self)),
                 Some(&self.pack.block_registries),
@@ -3835,10 +3835,10 @@ impl Game<'_> {
             } else {
                 self.server_loot.get()
             },
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             block_registries: &self.pack.block_registries,
             block_tables: native_block_states::BlockTables {
-                registry: self.pack.assets.registry,
+                registry: &self.pack.assets.registry,
                 block_registries: &self.pack.block_registries,
                 facts: self.res.facts(),
                 behaviours: self.res.behaviours(),
@@ -7395,7 +7395,7 @@ impl Game<'_> {
         &self,
         pos: [i32; 3],
     ) -> Option<(horizon_world::chunk::BlockState, bool)> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let id = self.world.block(pos[0], pos[1], pos[2]);
         let state = registry
             .state(id)
@@ -7592,7 +7592,7 @@ impl Game<'_> {
             [-1, 0, 0] => "west",
             _ => "east",
         };
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let block = world.block(pos[0], pos[1], pos[2]);
         let around = Column {
             game: self,
@@ -8025,7 +8025,7 @@ impl Game<'_> {
             return Ok(UseResult::Success { swing: true });
         }
         if self.may_use_on(hit.pos) && item == "honeycomb" {
-            let registry = self.pack.assets.registry;
+            let registry = &self.pack.assets.registry;
             let old = registry.state(clicked);
             if let Some(state) = self.honeycomb_waxed(clicked) {
                 let other = old.and_then(|old| {
@@ -8966,7 +8966,7 @@ impl Game<'_> {
                 let chunks = self.with_entities([chunk]);
                 match save.save_later_with_poi_claims_on_persisted(
                     &chunks,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     world_biomes!(self),
                     abandoned.as_deref(),
                     Some(poi_claims.clone()),
@@ -12877,7 +12877,7 @@ impl<'a> Game<'a> {
         let loop_side = options.execution_role.loop_side();
         let root = options.resources.clone();
         let mod_sources = options.mods.clone();
-        let registry = pack.assets.registry;
+        let registry = &pack.assets.registry.clone();
         // Until a world is opened the streamer is idle.
         let mut streaming = Streaming::new(
             Arc::new(TestTerrain::new(registry, res.biomes())?),

@@ -337,7 +337,7 @@ fn a_client_reports_the_piston_replay_before_the_matching_update() {
                 properties: [("facing".to_owned(), "east".to_owned())].into(),
             })
             .unwrap();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let torch = registry.default_state("minecraft:torch").unwrap();
         let block = game

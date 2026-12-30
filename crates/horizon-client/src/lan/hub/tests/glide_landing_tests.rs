@@ -18,7 +18,7 @@ fn a_glide_that_lands_on_a_flat_floor_opens_the_landing_window() {
         return; // CI has no vanilla data.
     }
     let assets = crate::assets::Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let collision = crate::collisions::load(&root, registry).unwrap();
     let air = registry.default_state("minecraft:air").unwrap();
     let stone = registry.default_state("minecraft:stone").unwrap();

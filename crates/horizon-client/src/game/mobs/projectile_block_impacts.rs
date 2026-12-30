@@ -41,7 +41,7 @@ impl Game<'_> {
         pos: [i32; 3],
     ) {
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        let Some(reaction) = burning_reaction(self.pack.assets.registry, self.res.facts(), state)
+        let Some(reaction) = burning_reaction(&self.pack.assets.registry, self.res.facts(), state)
         else {
             return;
         };
@@ -121,7 +121,7 @@ mod candle_tests {
     #[ignore = "daily"]
     fn a_burning_projectile_knows_a_candle_by_its_class_not_its_id() {
         crate::game::native_entity_refs::tests::with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             for (block, class, lights) in [
                 ("minecraft:redstone_lamp", "AbstractCandleBlock", true),
                 ("minecraft:candle", "RedstoneLampBlock", false),
@@ -178,7 +178,7 @@ mod tests {
             game.world.chunks.insert((0, 0), std::sync::Arc::new(empty));
             // The forced chunk ticks entities once its ticket is applied.
             game.tickets.update(None);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let lights = |game: &mut Game<'_>, name: &str, hit: &dyn Fn(&mut Game<'_>)| {
                 let state = registry.default_state(name).unwrap();
                 let mut unlit = registry.state(state).unwrap().clone();

@@ -32,7 +32,7 @@ fn block_parts_answer_the_enchanting_power_and_the_beam_colour() {
         place(game, [-1, 0, 0], "minecraft:stone");
         assert_eq!(game.count_bookshelves(TABLE), 0);
 
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let color = |game: &Game<'_>, block: &str| {
             let state = registry.default_state(block).unwrap();
             game.beacon_color(state, block, [8, 65, 8], [8, 64, 8])
@@ -65,7 +65,7 @@ pub(in crate::game) fn enchant_particles(game: &Game<'_>) -> usize {
         facts: game.res.facts(),
         collision: game.res.collision(),
         biomes: game.res.biomes(),
-        registry: game.pack.assets.registry,
+        registry: &game.pack.assets.registry,
         raining_at: &|_| false,
         height_no_leaves: &|_| 0,
         firefly_bush_sounds: false,

@@ -17,7 +17,7 @@ fn used(
     block: &str,
     face: [i32; 3],
 ) -> Option<(String, String, Option<String>, u32)> {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let id = registry.default_state(block).unwrap();
     game.world.set(0, 64, 0, id).unwrap();
     let hit = Hit {
@@ -147,7 +147,7 @@ fn pack_transforms_follow_vanillas_merge_by_tool_and_reach_clients() {
             let sent = SyncedDataMaps::decode(&bytes.unwrap()).unwrap();
             let mut received = DataMaps::from_synced(sent);
             received
-                .bind_synced_transformables(game.pack.assets.registry, Some(&tables.bound.files));
+                .bind_synced_transformables(&game.pack.assets.registry, Some(&tables.bound.files));
             tables.data_maps = received;
         }
 

@@ -204,7 +204,7 @@ impl Game<'_> {
     /// The fluid state `state` holds (`BlockState.getFluidState`): water for a waterlogged state,
     /// the empty fluid for most. None for an id no state has.
     pub(super) fn state_fluid_state(&self, state: BlockStateId) -> Option<FluidState> {
-        state_fluid(self.res.behaviours(), self.pack.assets.registry, state)
+        state_fluid(self.res.behaviours(), &self.pack.assets.registry, state)
     }
 
     /// Whether `fluid` is in the fluid tag `tag` (`FluidState.is(TagKey)`, `minecraft:water` or
@@ -423,7 +423,7 @@ impl Game<'_> {
             self.levels.parked_world(dim)
         }
         .ok_or(NativeBlockReadError::UnavailableDimension)?;
-        read_block(world, self.pack.assets.registry, pos)
+        read_block(world, &self.pack.assets.registry, pos)
     }
 }
 
@@ -664,7 +664,7 @@ mod tests {
             let dir =
                 std::env::temp_dir().join(format!("horizon-tag-reads-{}", std::process::id()));
             game.session_lock = Some(horizon_client::save::SessionLock::acquire(&dir).unwrap());
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let water = registry.default_state("minecraft:water").unwrap();
             let slab = game
@@ -934,7 +934,7 @@ mod tests {
                 let hit = super::super::native_hooks::HitLevel::new(
                     horizon_client::health::DamageLevel::of(
                         &mut game.world,
-                        game.pack.assets.registry,
+                        &game.pack.assets.registry,
                         Some(world_items!(game)),
                         Some(&game.pack.block_registries),
                         &game.damage_hooks,
@@ -973,7 +973,7 @@ mod tests {
                 let hit = super::super::native_hooks::HitLevel::new(
                     horizon_client::health::DamageLevel::of(
                         &mut game.world,
-                        game.pack.assets.registry,
+                        &game.pack.assets.registry,
                         None,
                         None,
                         &game.damage_hooks,

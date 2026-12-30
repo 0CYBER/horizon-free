@@ -27,7 +27,7 @@ fn fixture() -> Fixture {
                 .join("../../.local/horizon-client/26.4.1")
         });
     let assets = Assets::load(&root).unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
     let biomes = Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
         root.to_path_buf(),
     ))
@@ -37,7 +37,7 @@ fn fixture() -> Fixture {
             root.to_path_buf(),
         ))
         .unwrap();
-    let visibility = models::load_visibility(&root, assets.registry).unwrap();
+    let visibility = models::load_visibility(&root, &assets.registry).unwrap();
     let tables = MeshTables::new(&assets, &render, &facts, visibility.clone(), None).unwrap();
     Fixture {
         assets,

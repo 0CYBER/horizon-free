@@ -221,7 +221,7 @@ fn native_water_cauldron_saves_syncs_and_rolls_back_the_complete_bottle() {
         assert_eq!(original.data(game), None);
         let mut chunk = game
             .save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .unwrap();
         game.world.install_chunk_block_entities(&mut chunk);
         game.world.chunks.insert((0, 0), Arc::new(chunk));

@@ -358,7 +358,7 @@ impl Game<'_> {
             );
         horizon_client::health::query_invulnerability(
             &self.world,
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             Some(world_items!(self)),
             Some(&self.pack.block_registries),
             &self.damage_hooks,

@@ -23,7 +23,7 @@ impl Game<'_> {
     /// `CauldronInteractions` for the held item aimed at a cauldron.
     pub(super) fn use_on_cauldron(&mut self, pos: [i32; 3]) -> Result<bool> {
         use horizon_client::cauldron::{self, Outcome};
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         let Some((state, under_water)) = self.cauldron_at(pos) else {
             return Ok(false);
         };

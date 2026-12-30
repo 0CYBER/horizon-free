@@ -233,11 +233,11 @@ fn worker_context(root: &Path) -> Arc<WorkerContext> {
             ))
             .unwrap(),
     );
-    let facts = BlockFacts::load(root, assets.registry).unwrap();
-    let visibility = models::load_visibility(root, assets.registry).unwrap();
+    let facts = BlockFacts::load(root, &assets.registry).unwrap();
+    let visibility = models::load_visibility(root, &assets.registry).unwrap();
     Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-        light: Arc::new(LightTables::load(root, assets.registry, &facts).unwrap()),
+        light: Arc::new(LightTables::load(root, &assets.registry, &facts).unwrap()),
         biomes: Arc::new(
             Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                 root.to_path_buf(),
@@ -348,11 +348,11 @@ fn proto_chunks_are_viewed_once_per_state() {
             ))
             .unwrap(),
     );
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let visibility = models::load_visibility(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let visibility = models::load_visibility(&root, &assets.registry).unwrap();
     let context = Arc::new(WorkerContext {
         tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
-        light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+        light: Arc::new(LightTables::load(&root, &assets.registry, &facts).unwrap()),
         biomes: Arc::new(
             Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
                 root.to_path_buf(),
@@ -409,7 +409,7 @@ fn saved_proto_chunks_restore_exactly() {
         horizon_client::vanillagen::TerrainResources {
             data: None,
             dir: &root.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &item_data,
         },
@@ -448,7 +448,7 @@ fn saved_proto_chunks_restore_exactly() {
     )]);
     extras.attachments =
         horizon_mod_runtime::attachments::Attachments::from_nbt(attachment.clone());
-    save.save_protos(vec![seeded], assets.registry, &generator.biomes)
+    save.save_protos(vec![seeded], &assets.registry, &generator.biomes)
         .unwrap();
     save.flush().unwrap();
     let mut restored: [Proto; 9] = std::array::from_fn(|i| {
@@ -461,7 +461,7 @@ fn saved_proto_chunks_restore_exactly() {
     generator.save_protos(&[&restored[4]]);
     save.flush().unwrap();
     let proto = save
-        .load_proto(keys[4].0, keys[4].1, assets.registry, &generator.biomes)
+        .load_proto(keys[4].0, keys[4].1, &assets.registry, &generator.biomes)
         .unwrap();
     assert_eq!(
         proto
@@ -482,9 +482,11 @@ fn saved_proto_chunks_restore_exactly() {
         let (a, b) = (generator.finish(original), generator.finish(restored));
         let (x, z) = keys[i];
         if i == 4 {
-            save.save(&[Arc::new(b.clone())], assets.registry, &generator.biomes)
+            save.save(&[Arc::new(b.clone())], &assets.registry, &generator.biomes)
                 .unwrap();
-            let loaded = save.load(x, z, assets.registry, &generator.biomes).unwrap();
+            let loaded = save
+                .load(x, z, &assets.registry, &generator.biomes)
+                .unwrap();
             let extras = loaded.saved.unwrap();
             assert_eq!(
                 extras.root.get(&"example:unknown".into()),
@@ -550,7 +552,7 @@ fn saved_proto_block_entities_keep_their_id() {
         horizon_client::vanillagen::TerrainResources {
             data: None,
             dir: &root.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &item_data,
         },
@@ -689,7 +691,7 @@ fn the_end_asks_for_no_creature_packs_and_the_overworld_does() {
             horizon_client::vanillagen::TerrainResources {
                 data: None,
                 dir: &root.join("worldgen"),
-                registry: assets.registry,
+                registry: &assets.registry,
                 biomes: &biomes,
                 item_data: &item_data,
             },

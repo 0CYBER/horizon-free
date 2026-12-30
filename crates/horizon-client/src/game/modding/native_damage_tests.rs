@@ -823,7 +823,7 @@ fn a_damage_listener_reads_vanilla_and_datapack_damage_type_tags_across_reload()
                     let empty_hit = super::native_hooks::HitLevel::new(
                         horizon_client::health::DamageLevel::of(
                             &mut game.world,
-                            game.pack.assets.registry,
+                            &game.pack.assets.registry,
                             None,
                             None,
                             &game.damage_hooks,

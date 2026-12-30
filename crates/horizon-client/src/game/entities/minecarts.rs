@@ -3132,7 +3132,7 @@ mod tnt_impact_tests {
                 (0, 0),
                 std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
             );
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let rail = registry.default_state("minecraft:rail").unwrap();
             let mut east_west = registry.state(rail).unwrap().clone();
@@ -3171,7 +3171,7 @@ mod tnt_impact_tests {
     fn a_powered_rail_pushes_a_resting_cart_away_from_soul_sand() {
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let rail = registry.default_state("minecraft:powered_rail").unwrap();
         let mut state = registry.state(rail).unwrap().clone();
         state.properties.insert("shape".into(), "east_west".into());
@@ -3244,7 +3244,7 @@ mod tnt_impact_tests {
         // it on the slope; the tick's applyEffectsFromBlocks still sweeps the step.
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let stone = registry.default_state("minecraft:stone").unwrap();
         let plate = registry
             .default_state("minecraft:oak_pressure_plate")
@@ -3289,7 +3289,7 @@ mod tnt_impact_tests {
     fn a_cart_resting_against_a_fence_keeps_toggling_the_plate_above_it() {
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let stone = registry.default_state("minecraft:stone").unwrap();
         let fence = registry.default_state("minecraft:oak_fence").unwrap();
         let plate = registry

@@ -197,7 +197,7 @@ impl Game<'_> {
             Some((n, rest)) => (n, rest.trim_end_matches(']')),
             None => (text, ""),
         };
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let base = registry
             .default_state(name)
             .ok_or_else(|| format!("unknown block {name}"))?;

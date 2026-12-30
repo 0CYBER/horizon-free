@@ -82,7 +82,7 @@ impl SavedOldWorld {
         self.save
             .tables
             .get_or_init(|| Arc::new(crate::save::SaveTables::new(&self.assets)));
-        let registry = self.assets.registry;
+        let registry = &self.assets.registry;
         self.save.load(x, z, registry, &self.biomes).or_else(|| {
             let load = || self.save.load_proto(x, z, registry, &self.biomes);
             proto.then(load).flatten().map(|proto| proto.column)
@@ -106,7 +106,7 @@ impl SavedOldWorld {
     fn saved_noise(&self, x: i32, z: i32) -> Option<(Arc<BiomeChunk<BiomeId>>, ChunkStatus)> {
         let saved = self
             .save
-            .saved_noise_biomes(x, z, self.assets.registry, &self.biomes)?;
+            .saved_noise_biomes(x, z, &self.assets.registry, &self.biomes)?;
         let (min, height) = (saved.layout.min_y(), saved.layout.height());
         let mut noise = BiomeChunk::new(ChunkPos::new(x, z), min, height, BiomeId(0)).ok()?;
         noise
@@ -280,7 +280,7 @@ impl OldWorld for SavedOldWorld {
         }
         let saved = self
             .save
-            .saved_noise_biomes(x, z, self.assets.registry, &self.biomes)?;
+            .saved_noise_biomes(x, z, &self.assets.registry, &self.biomes)?;
         (saved.upgrading && saved.status < ChunkStatus::NoiseBiomes).then(|| {
             let known = |id: u32| self.data.biome_id(&self.biomes.get(id as u16).name);
             saved
@@ -391,7 +391,7 @@ mod tests {
         let assets = Arc::new(crate::assets::Assets::load(&root).unwrap());
         let resources = horizon_assets::resource_source::ResourceRoot::directory(root.clone());
         let biomes = Arc::new(Biomes::load(&resources).unwrap());
-        let data = GeneratorData::load(&root.join("worldgen"), assets.registry).unwrap();
+        let data = GeneratorData::load(&root.join("worldgen"), &assets.registry).unwrap();
         let folder = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(folder.path().join("region")).unwrap();
         let mut region =

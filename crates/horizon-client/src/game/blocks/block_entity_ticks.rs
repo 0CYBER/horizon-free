@@ -406,7 +406,7 @@ impl Game<'_> {
             || !self.launches(pos)
             || (self.native_authoritative()
                 && crate::game::code_block_owners::suppressed(
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     self.world.block(pos.0, pos.1, pos.2),
                 ))
         {
@@ -628,7 +628,7 @@ impl Game<'_> {
             let suppressed = !matches!(kind, TickedKind::Mod)
                 && this.native_authoritative()
                 && crate::game::code_block_owners::suppressed(
-                    this.pack.assets.registry,
+                    &this.pack.assets.registry,
                     this.world.block(pos.0, pos.1, pos.2),
                 );
             // The post notice is about the entity that ticks: its block and handle are
@@ -816,7 +816,7 @@ impl Game<'_> {
     /// here. A creaking heart keeps its slot while uprooted (see
     /// `tick_creaking_heart`).
     pub(in crate::game) fn ticking_states(&self) -> Vec<Ticking> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         (0..registry.len())
             .map(|i| {
                 let state = BlockStateId(i as u32);

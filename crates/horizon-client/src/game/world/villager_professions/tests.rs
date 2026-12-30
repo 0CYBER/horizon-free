@@ -449,7 +449,7 @@ fn assert_engineer_acquisition(game: &mut Game<'_>) {
     assert_eq!(table.acquiring("test:assembler"), Some(15));
     assert_eq!(table.trade_key("test:engineer", 1), Some("test:engineer"));
     assert_eq!(table.trade_key("test:engineer", 2), None);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     game.world
         .chunks
         .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
@@ -614,7 +614,7 @@ fn villager_game_load_resolves_saved_names_for_both_species_without_reroll() {
                     &game.mobs[index],
                     [11, 12, 13, 14],
                     None,
-                    Some(game.pack.assets.registry),
+                    Some(&game.pack.assets.registry),
                     |_| None,
                 );
                 assert_eq!(
@@ -649,7 +649,7 @@ fn villager_game_missing_mod_keeps_both_species_unresolved_and_offers_untouched(
                     &saved_engineer(kind),
                     game.res.mob_types(),
                     999,
-                    Some(game.pack.assets.registry),
+                    Some(&game.pack.assets.registry),
                 )
                 .unwrap();
                 let mut world = game.mob_world_base(&[]);
@@ -706,7 +706,7 @@ fn villager_load_world_save_dir_preserves_custom_workstation() {
                 .get_or_init(|| Arc::new(horizon_client::save::SaveTables::new(&game.pack.assets)));
             let chunks = vec![game.world.chunks[&(0, 0)].clone()];
             game.save
-                .save(&chunks, game.pack.assets.registry, world_biomes!(game))
+                .save(&chunks, &game.pack.assets.registry, world_biomes!(game))
                 .unwrap();
             let mut region =
                 horizon_world::region::RegionFile::open(game.save.root.join("poi/r.0.0.mca"))

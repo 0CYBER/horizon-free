@@ -413,7 +413,7 @@ pub fn main() -> horizon_client::Result<()> {
     let input = fs::read_to_string(args.get(2).ok_or("missing INPUT")?)?;
     let halloween = args.get(4).is_some_and(|h| h == "true");
     let assets = Assets::load(root)?;
-    let facts = BlockFacts::load(root, assets.registry)?;
+    let facts = BlockFacts::load(root, &assets.registry)?;
     let mob_data = MobData::load(
         &horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf()),
         &facts,

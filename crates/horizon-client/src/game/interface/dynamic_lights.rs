@@ -28,7 +28,7 @@ impl Game<'_> {
     /// How brightly each item glows, built on first use.
     pub(super) fn luminance(&self) -> &Luminance {
         self.luminance
-            .get_or_init(|| Luminance::new(self.res.facts(), self.pack.assets.registry))
+            .get_or_init(|| Luminance::new(self.res.facts(), &self.pack.assets.registry))
     }
     /// The player's, mobs' and dropped items' sources in their original order, with borrowed
     /// item names (none for fire). Nothing, including luminance, is visited while disabled.

@@ -342,7 +342,7 @@ fn a_guest_landing_inside_spawn_protection_neither_tramples_farmland_nor_breaks_
     let mut resources = None;
     let mut game = server(&mut resources);
     game.level.world_spawn = Some(SPAWN);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let farmland = registry.default_state("minecraft:farmland").unwrap();
     let dirt = registry.default_state("minecraft:dirt").unwrap();
     let egg = registry.default_state("minecraft:turtle_egg").unwrap();

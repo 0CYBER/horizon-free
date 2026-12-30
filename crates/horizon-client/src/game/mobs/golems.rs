@@ -272,7 +272,7 @@ impl Game<'_> {
         let pumpkin = self
             .world
             .block(pumpkin_at[0], pumpkin_at[1], pumpkin_at[2]);
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let facing = registry
             .state(pumpkin)
             .and_then(|s| s.properties.get("facing").cloned())

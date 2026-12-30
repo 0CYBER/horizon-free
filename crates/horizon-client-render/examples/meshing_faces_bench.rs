@@ -73,7 +73,7 @@ struct Palette {
 
 impl Palette {
     fn load(assets: &Assets) -> Self {
-        let reg = assets.registry;
+        let reg = &assets.registry;
         let state = |name: &str| -> u32 {
             reg.default_state(name)
                 .unwrap_or_else(|| panic!("bench block {name} missing from registry"))
@@ -434,12 +434,12 @@ fn main() {
         std::process::exit(2);
     }
     let assets = Assets::load(&root).expect("load assets");
-    let facts = BlockFacts::load(&root, assets.registry).expect("load block facts");
+    let facts = BlockFacts::load(&root, &assets.registry).expect("load block facts");
     let biomes = Biomes::load(&ResourceRoot::directory(root.to_path_buf())).expect("load biomes");
     let render = assets
         .reload(&ResourceRoot::directory(root.to_path_buf()))
         .expect("reload render assets");
-    let visibility = models::load_visibility(&root, assets.registry).expect("load visibility");
+    let visibility = models::load_visibility(&root, &assets.registry).expect("load visibility");
     let tables =
         MeshTables::new(&assets, &render, &facts, visibility.clone(), None).expect("mesh tables");
     let palette = Palette::load(&assets);

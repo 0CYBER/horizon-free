@@ -71,7 +71,7 @@ impl Game<'_> {
         ) {
             return;
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let Some(mut lit) = registry.state(state).cloned() else {
             return;
         };

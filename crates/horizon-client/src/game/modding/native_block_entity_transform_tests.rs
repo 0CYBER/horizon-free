@@ -516,7 +516,7 @@ fn structure_transform_survives_real_datapack_reload_with_its_registry() {
             .unwrap();
             request.save_root = dir.path().to_owned();
             game.load_world(request).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let frozen = registry
                 .structure_block_entity_transform
                 .get()
@@ -559,7 +559,7 @@ fn structure_transform_survives_real_datapack_reload_with_its_registry() {
             };
             check_placement();
             assert!(game.run_command("reload"));
-            assert!(std::ptr::eq(registry, game.pack.assets.registry));
+            assert!(registry.same_installation(&game.pack.assets.registry));
             assert!(Arc::ptr_eq(
                 &frozen,
                 game.pack

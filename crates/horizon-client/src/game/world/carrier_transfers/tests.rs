@@ -130,7 +130,7 @@ fn assembling_moves_a_chest_to_one_owner_and_commits() {
         // throwaway world of its own, as the save tests do.
         set_transfer_root(game, &root);
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
@@ -230,7 +230,7 @@ fn an_overflowing_destination_refuses() {
     let root = transfer_root("overflow");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
         game.carrier_assemble(52, &[BlockPos::new(4, 64, 4)])
@@ -259,7 +259,7 @@ fn a_ticking_block_entity_refuses_before_the_lift() {
     let root = transfer_root("passive");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let furnace = registry.default_state("minecraft:furnace").unwrap();
         game.world.set(4, 64, 4, furnace).unwrap();
         game.world.block_entities.insert(
@@ -303,7 +303,7 @@ fn repeated_transfers_beyond_the_index_capacity_stay_bounded() {
     let root = transfer_root("capacity");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         // Eight live index entries are allowed; tombstones have their
         // own independent section bound.
@@ -347,7 +347,7 @@ fn capacity_refusal_leaves_world_untouched() {
     let root = transfer_root("admission");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.carrier_fences.capacity_override = Some(0);
         game.world.set(4, 64, 4, chest).unwrap();
@@ -375,7 +375,7 @@ fn saved_tag_refuses_assembly_and_disassembly_without_mutation() {
     let root = transfer_root("saved-tag");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
@@ -444,7 +444,7 @@ fn assembly_revalidation_refuses_saved_tag_without_mutation() {
     let root = transfer_root("assembly-revalidation-saved-tag");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
         let entity = horizon_client::chunk::block_entity::BlockEntity::Chest(vec![
@@ -512,7 +512,7 @@ fn a_crash_after_a_finished_disassembly_recovers_clean() {
     let root = transfer_root("post-disassembly");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
         game.carrier_assemble(61, &[BlockPos::new(4, 64, 4)])
@@ -556,7 +556,7 @@ fn sparse_selection_geometry_survives_and_order_is_irrelevant() {
     ];
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         for pos in sparse {
             game.world.set(pos.x, pos.y, pos.z, stone).unwrap();
@@ -610,7 +610,7 @@ fn non_default_states_survive_the_round_trip() {
     let root = transfer_root("states");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         // Oak stairs, facing north, half bottom — not the default
         // (the default stairs face north only by luck; resolve the
         // exact state and check it differs from the default).
@@ -676,7 +676,7 @@ fn the_live_assembly_publishes_the_cargo_before_prepared() {
     let root = transfer_root("live-cargo");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let chest = registry.default_state("minecraft:chest").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
@@ -760,7 +760,7 @@ fn a_flush_failure_after_prepared_recovers_on_reopen() {
     write_level_dat(&root);
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
 
@@ -821,7 +821,7 @@ fn a_failed_commit_stops_the_session_until_recovery() {
     let root = transfer_root("fail-closed");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
 
@@ -907,7 +907,7 @@ fn assemble_then_disassemble_keeps_one_owner_at_every_step() {
     with_game(|game| {
         set_transfer_root(game, &root);
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
@@ -942,7 +942,7 @@ fn a_destination_with_a_block_entity_refuses() {
     with_game(|game| {
         set_transfer_root(game, &root);
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
         game.carrier_assemble(5, &[BlockPos::new(4, 64, 4)])
@@ -974,7 +974,7 @@ fn rotations_refuse_without_symmetry_or_an_adapter() {
     with_game(|game| {
         set_transfer_root(game, &root);
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
         game.carrier_assemble(6, &[BlockPos::new(4, 64, 4)])
@@ -1007,7 +1007,7 @@ fn rotations_refuse_without_symmetry_or_an_adapter() {
 fn revalidation_refuses_a_changed_cell_without_touching_the_world() {
     with_game(|game| {
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         let stone = registry.default_state("minecraft:stone").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
@@ -1056,7 +1056,7 @@ fn a_nether_transfer_recovers_while_the_world_opens_in_the_overworld() {
     // the same folder).
     with_game(|game| {
         set_transfer_root(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
 
         // The transfer happens in the Nether, opened on demand.
@@ -1185,7 +1185,7 @@ fn an_older_snapshot_completing_late_cannot_overwrite_the_post_state() {
             root.join("dimensions/minecraft/overworld"),
             horizon_client::save::LevelShape::OVERWORLD,
         ));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let dirt = registry.default_state("minecraft:dirt").unwrap();
         let mut pre_chunk = horizon_client::chunk::Chunk::empty(0, 0);
@@ -1235,7 +1235,7 @@ fn every_save_route_refuses_under_the_obligation_and_admits_after_commit() {
     with_game(|game| {
         set_transfer_root(game, &root);
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
 
@@ -1269,7 +1269,7 @@ fn the_supported_backup_restores_identical_carriers_and_chunks() {
     let root = transfer_root("backup");
     with_game(|game| {
         prepare_saved_transfer(game, &root);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let chest = registry.default_state("minecraft:chest").unwrap();
         game.world.set(4, 64, 4, chest).unwrap();
         game.carrier_assemble(14, &[BlockPos::new(4, 64, 4)])
@@ -1397,7 +1397,7 @@ fn a_world_without_transfers_writes_no_store_files() {
     with_game(|game| {
         set_transfer_root(game, &root);
         insert_transfer_chunk(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         game.world.set(4, 64, 4, stone).unwrap();
         assert!(!game.world.carrier_fences.locks_cell(&[4, 64, 4]));

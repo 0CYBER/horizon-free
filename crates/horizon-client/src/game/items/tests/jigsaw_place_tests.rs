@@ -53,7 +53,7 @@ fn click(pos: [i32; 3], face: [i32; 3]) -> Hit {
 
 /// The `orientation` of the block at `pos` (`JigsawBlock.getStateForPlacement`).
 fn orientation(game: &Game<'_>, pos: [i32; 3]) -> String {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let state = game.world.block(pos[0], pos[1], pos[2]);
     registry
         .state(state)

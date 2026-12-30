@@ -51,7 +51,7 @@ fn the_item_phase_criterion_sees_the_stack_from_before_the_block_phase() {
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
             install_criteria(game, &[1, 2], "minecraft:stick");
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             game.world.set(0, 64, 0, stone).unwrap();
             game.forced_hit = Some(hit());
@@ -92,7 +92,7 @@ fn compass_criterion_sees_two_compasses_before_the_block_takes_one() {
     mod_platform::testing::with_mods(mods, || {
         with_interaction_game(false, |game| {
             install_criteria(game, &[1, 2], "minecraft:compass");
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:lodestone").unwrap();
             game.world.set(0, 64, 0, stone).unwrap();
             game.forced_hit = Some(hit());

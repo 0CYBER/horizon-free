@@ -13,7 +13,7 @@ use horizon_client::{containers::BlockEntity, items::ItemStack};
 use horizon_core::geometry::Vec3;
 
 fn chest(game: &mut Game<'_>, x: i32) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let rail = registry.default_state("minecraft:rail").unwrap();
     let chest = registry.default_state("minecraft:chest").unwrap();
     // The rail holds the cart still; the chest sits in the block the cart

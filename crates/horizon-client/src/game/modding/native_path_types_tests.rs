@@ -209,7 +209,7 @@ fn with_parts(id: &'static str, hooks: impl Hooks + 'static, test: impl FnOnce(&
 #[ignore = "daily"]
 fn a_block_part_gives_its_block_a_path_type() {
     with_parts("thorny", ThornyMod, |game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let smooth = registry.default_state("minecraft:smooth_stone").unwrap();
         for x in 0..9 {
@@ -270,7 +270,7 @@ fn a_block_part_gives_its_block_a_path_type() {
 fn a_block_part_gives_the_nodes_beside_its_block_a_path_type() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     with_parts("beside", BesideMod(Arc::clone(&calls)), |game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let state = |name: &str| registry.default_state(name).unwrap();
         for x in 0..6 {
             for z in 0..6 {

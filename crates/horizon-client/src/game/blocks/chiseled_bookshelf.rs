@@ -25,7 +25,7 @@ impl Game<'_> {
     ) -> Option<mod_api::InteractionResult> {
         use mod_api::InteractionResult as Answer;
         let pos = hit.pos;
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         let info = registry.state(state).filter(|s| s.name == BLOCK)?;
         let item_phase = matches!(branch, horizon_world::level::UseBranch::ItemOn);
         if self.bookshelf_items(pos).is_none() {
@@ -149,7 +149,7 @@ impl Game<'_> {
         };
         b.last_slot = slot as i32;
         let occupied: Vec<bool> = b.items.iter().map(Option::is_some).collect();
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let Some(mut state) = registry
             .state(self.world.block(pos[0], pos[1], pos[2]))
             .cloned()

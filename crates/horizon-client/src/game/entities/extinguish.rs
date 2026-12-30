@@ -123,7 +123,7 @@ impl Game<'_> {
             return;
         }
         let at = [pos.x, pos.y, pos.z];
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         let Some(old) = registry
             .state(self.world.block(at[0], at[1], at[2]))
             .filter(|s| {

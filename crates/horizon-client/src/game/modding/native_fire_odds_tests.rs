@@ -40,7 +40,7 @@ fn a_block_part_answers_fire_odds_for_one_face() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let glass = registry.default_state("minecraft:glass").unwrap();
             let fire = registry.default_state("minecraft:fire").unwrap();
             game.world.set(1, 65, 0, glass).unwrap();
@@ -80,7 +80,7 @@ fn the_fire_odds_read_takes_the_parts_answer_then_vanillas_table() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let glass = registry
                 .default_state("minecraft:glass")
                 .unwrap()
@@ -218,7 +218,7 @@ fn fire_odds_view_answers_has_item_capability() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let glass = registry
                 .default_state("minecraft:glass")
                 .unwrap()

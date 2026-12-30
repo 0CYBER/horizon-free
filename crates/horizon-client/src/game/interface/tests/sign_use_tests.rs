@@ -44,7 +44,7 @@ fn click_sign_as(
     sign: SignData,
     stack: ItemStack,
 ) -> Vec<Posted> {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let sign_state = registry.default_state("minecraft:oak_sign").unwrap();
     game.world.set(2, 4, 3, sign_state).unwrap();
     game.world.set(2, 4, 4, game.res.facts().air).unwrap();

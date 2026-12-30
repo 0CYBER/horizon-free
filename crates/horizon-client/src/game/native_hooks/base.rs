@@ -4684,7 +4684,7 @@ impl Game<'_> {
             return false;
         }
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        let Some(id) = property_change(self.pack.assets.registry, state, key, value) else {
+        let Some(id) = property_change(&self.pack.assets.registry, state, key, value) else {
             return false;
         };
         let at = BlockPos::new(pos[0], pos[1], pos[2]);

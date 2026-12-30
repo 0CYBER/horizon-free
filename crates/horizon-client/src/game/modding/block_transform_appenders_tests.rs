@@ -28,7 +28,7 @@ fn used(
     block: &str,
     face: [i32; 3],
 ) -> Option<(String, String, Option<String>, u32)> {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let id = registry.default_state(block).unwrap();
     game.world.set(0, 64, 0, id).unwrap();
     let hit = Hit {

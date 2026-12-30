@@ -240,7 +240,7 @@ impl Game<'_> {
         let flat = settings.as_ref().and_then(|s| {
             horizon_client::flatgen::FlatTerrain::from_settings(
                 s,
-                self.pack.assets.registry,
+                &self.pack.assets.registry,
                 world_biomes!(self),
                 self.level_shapes.overworld,
             )
@@ -757,7 +757,7 @@ mod preset_spawn_tests {
             );
             let data = GeneratorData::load_with(
                 &game.options.resources.join("worldgen"),
-                game.pack.assets.registry,
+                &game.pack.assets.registry,
                 &overrides,
             )
             .unwrap();

@@ -152,7 +152,7 @@ impl Game<'_> {
         let vanilla = self
             .can_light(clicked, &name)
             .then(|| {
-                let registry = self.pack.assets.registry;
+                let registry = &self.pack.assets.registry;
                 let mut state = registry.state(clicked)?.clone();
                 state.properties.insert("lit".into(), "true".into());
                 registry.resolve(&state).ok()

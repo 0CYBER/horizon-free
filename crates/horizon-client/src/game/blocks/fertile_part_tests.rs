@@ -31,7 +31,7 @@ fn a_farmland_part_answers_fertility_and_hydration() {
     mod_platform::testing::with_mods(mods.clone(), || {
         crate::game::api_values::install_parts(&mods).unwrap();
         crate::game::native_entity_refs::tests::with_game(|game| {
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let dry = registry.default_state("minecraft:farmland").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let lava = game

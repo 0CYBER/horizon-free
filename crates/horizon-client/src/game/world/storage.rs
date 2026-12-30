@@ -387,7 +387,7 @@ impl Game<'_> {
         &self,
         key: (i32, i32, i32),
     ) -> Option<((i32, i32, i32), bool)> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let id = self.world.block(key.0, key.1, key.2);
         let state = registry.state(id)?;
         if !self.res.behaviours().is_chest_block(id) {
@@ -1078,7 +1078,7 @@ mod tests {
     fn a_shulker_box_with_a_blocked_lid_opens_nothing() {
         let mut resources = None;
         let mut game = super::super::game_tests::tests::server_game(&mut resources);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let shulker = registry.default_state("minecraft:shulker_box").unwrap();
         let stone = registry.default_state("minecraft:stone").unwrap();
         let key = (8, 64, 8);
@@ -1120,7 +1120,7 @@ mod reach_tests {
         game.player = Some(
             PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).expect("a player position"),
         );
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let half = |kind: &str| {
             let mut state = registry
                 .state(registry.default_state("minecraft:chest").unwrap())
@@ -1227,7 +1227,7 @@ mod lock_tests {
         let mut resources = None;
         let mut game = server_game(&mut resources);
         game.options.dedicated = None;
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let half = |kind: &str| {
             let mut state = registry
                 .state(registry.default_state("minecraft:chest").unwrap())

@@ -512,7 +512,7 @@ impl Game<'_> {
                 let state = self.world.block(p[0], p[1], p[2]);
                 let name = self.data_block_name(p);
                 let Some(table) =
-                    world_items!(self).block_loot_table(self.pack.assets.registry, state)
+                    world_items!(self).block_loot_table(&self.pack.assets.registry, state)
                 else {
                     // LootCommand.dropBlockLoot: the block's name
                     // (Block.getName()), not its registry id.

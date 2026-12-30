@@ -462,7 +462,7 @@ pub fn run(config: &BenchConfig) -> Result<BenchOutcome, String> {
     game.reset_entity_residency();
     game.native_lifecycle
         .begin_open(Authority::IntegratedServer);
-    super::api_values::resolve_block_definitions(game.pack.assets.registry)
+    super::api_values::resolve_block_definitions(&game.pack.assets.registry)
         .map_err(|e| format!("block definitions: {e}"))?;
     mod_api::__private::resolve_items(game.items().registry_order.iter().map(|id| &**id))
         .map_err(|errors| format!("fixture item keys refused: {errors:?}"))?;

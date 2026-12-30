@@ -49,7 +49,7 @@ fn admitted_raid_loses_removed_loaded_bed_without_erasing_memory() {
                 .unwrap();
         }
     }
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let air = registry.default_state("minecraft:air").unwrap();
     let stone = registry.default_state("minecraft:stone").unwrap();
     for x in -63..=63 {

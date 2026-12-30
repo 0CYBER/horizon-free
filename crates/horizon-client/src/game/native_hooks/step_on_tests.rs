@@ -245,7 +245,7 @@ fn check_contacts(game: &mut Game<'_>, client: bool, probe: &Probe) {
     let epoch = game.native_lifecycle.epoch().unwrap();
     game.streaming
         .insert_remote(&mut game.world, Chunk::empty(0, 0));
-    let registry = game.pack.assets.registry;
+    let registry = game.pack.assets.registry.clone();
     let state = |name| registry.default_state(name).unwrap();
     let set = |game: &mut Game<'_>, y, name| {
         game.world.set(8, y, 8, state(name)).unwrap();
@@ -375,7 +375,7 @@ fn check_server_entities(game: &mut Game<'_>, probe: &Probe) {
     )
     .unwrap()
     .unwrap();
-    let registry = game.pack.assets.registry;
+    let registry = game.pack.assets.registry.clone();
     let land_box = |game: &mut Game<'_>, id, floor, health| {
         game.world
             .set(8, 63, 8, registry.default_state(floor).unwrap())

@@ -89,8 +89,8 @@ pub fn main() -> Result<()> {
     let args: Vec<String> = crate::args().collect();
     let root = Path::new(".local/horizon-client").join(horizon_core::VANILLA_VERSION);
     let assets = Assets::load(&root)?;
-    let facts = BlockFacts::load(&root, assets.registry)?;
-    let collision = collisions::load(&root, assets.registry)?;
+    let facts = BlockFacts::load(&root, &assets.registry)?;
+    let collision = collisions::load(&root, &assets.registry)?;
     let world = World::new(facts.air, 0);
     let level = ParticleLevel {
         world: &world,

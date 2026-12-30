@@ -38,7 +38,7 @@ fn main() -> Result<()> {
     };
     let assets = Assets::load(&resources)?;
     let biomes = Biomes::load_for_server(&ResourceRoot::directory(resources))?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let stone = registry
         .default_state("minecraft:stone")
         .ok_or("missing stone")?

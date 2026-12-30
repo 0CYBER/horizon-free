@@ -1573,7 +1573,7 @@ impl Game<'_> {
         let nbt = self.adv.tree.tests_nbt().then(|| {
             let uuid = self.persist.uuids.get(&m.id).copied().unwrap_or_default();
             let raw = self.persist.raw.get(&m.id);
-            let registry = Some(self.pack.assets.registry);
+            let registry = Some(&self.pack.assets.registry);
             let mut tag = horizon_client::entity_nbt::mob_to_nbt(m, uuid, raw, registry, |other| {
                 self.persist.uuid_of(other)
             });

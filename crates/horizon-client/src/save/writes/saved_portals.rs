@@ -121,12 +121,12 @@ mod tests {
         let write = |save: &SaveDir, chunk: &Chunk| {
             let record = (
                 (chunk.x, chunk.z),
-                Some(encode(chunk, assets.registry, &biomes)),
+                Some(encode(chunk, &assets.registry, &biomes)),
             );
             save.write_records("region", vec![record], true).unwrap();
         };
         let found = |save: &SaveDir| -> Vec<BlockPos> {
-            save.saved_portal_blocks(3, -2, assets.registry, &biomes, is_portal)
+            save.saved_portal_blocks(3, -2, &assets.registry, &biomes, is_portal)
                 .to_vec()
         };
         let save = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(found(&reopened), found(&save));
         // A chunk never saved has none.
         assert!(
-            save.saved_portal_blocks(40, 40, assets.registry, &biomes, is_portal)
+            save.saved_portal_blocks(40, 40, &assets.registry, &biomes, is_portal)
                 .is_empty()
         );
         // A record that fails to read isn't kept as having none: once reads recover, so does the

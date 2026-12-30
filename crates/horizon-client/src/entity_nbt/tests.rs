@@ -2249,7 +2249,7 @@ fn loaded_item_lifetime_counters_tick_with_signed_sentinels() {
         return;
     }
     let assets = crate::assets::Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = crate::blocks::BlockFacts::load(&root, registry).unwrap();
     let collision = crate::collisions::load(&root, registry).unwrap();
     let fluids = crate::motion::FluidResources::new(&assets, &facts).unwrap();

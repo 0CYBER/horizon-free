@@ -266,7 +266,7 @@ fn the_tick_a_cart_leaves_lava_still_scales_each_fall_check() {
         (0, 0),
         std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
     );
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let lava = registry.default_state("minecraft:lava").unwrap();
     let air = registry.default_state("minecraft:air").unwrap();
     game.world.set(8, 64, 8, lava).unwrap();

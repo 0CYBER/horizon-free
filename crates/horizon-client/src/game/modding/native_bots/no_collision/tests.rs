@@ -29,7 +29,7 @@ fn block_context_and_border_follow_the_source_at_its_current_position() {
         let level = empty_column(game);
         bind_local_player(game, 1, 1);
         let source = Some(game.entity(1).unwrap());
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let scaffolding = registry.default_state("minecraft:scaffolding").unwrap();
         let snow = registry.default_state("minecraft:powder_snow").unwrap();
         game.world.set(4, 64, 5, scaffolding).unwrap();
@@ -137,7 +137,7 @@ fn vehicles_count_pushable_bodies_and_experimental_carts_skip_their_rail_support
         }
         assert_eq!(level.no_collision(game, cart, guests), Some(true));
 
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let rail = registry
             .tolerant_state_id("minecraft:rail", &[("shape", "ascending_east")])
             .unwrap();

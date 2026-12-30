@@ -114,7 +114,7 @@ impl Game<'_> {
     /// `BlockState.getTicker` with the client level, for every block state: a mod block's
     /// states tick when a part says so (asked once per block), every other state never.
     fn client_ticking_states(&self) -> Vec<Ticking> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let mut asked: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
         (0..registry.len())
             .map(|i| {

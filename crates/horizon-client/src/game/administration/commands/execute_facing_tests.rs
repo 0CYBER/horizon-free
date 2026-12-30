@@ -59,7 +59,7 @@ fn over_world_surface_skips_cave_air_and_void_air() {
     let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     let cave_air = registry.default_state("minecraft:cave_air").unwrap();
     let void_air = registry.default_state("minecraft:void_air").unwrap();
@@ -92,7 +92,7 @@ fn over_motion_heightmaps_pass_through_cobwebs_and_bamboo_saplings() {
     let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     // Both are `forceSolidOn()` (`BlockState.isSolid()`), but neither is in
     // `#blocks_motion_in_heightmap`: vanilla's OCEAN_FLOOR, MOTION_BLOCKING and
@@ -137,7 +137,7 @@ fn over_outside_the_world_edge_is_sea_level_plus_one() {
     let mut game = server_game(&mut resources);
     game.build_registries();
     game.set_allow_commands(true);
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let stone = registry.default_state("minecraft:stone").unwrap();
     // Stone at y=60 in every column: a scan answers 61.
     let inside = [(-30_000_000, -30_000_000), (29_999_999, 29_999_999)];

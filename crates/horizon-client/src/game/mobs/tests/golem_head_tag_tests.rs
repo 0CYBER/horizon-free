@@ -95,7 +95,7 @@ fn fixture(enabled_initially: bool, run: impl FnOnce(&mut Game<'_>, &Arc<AtomicB
 fn a_tagged_block_on_snow_iron_and_copper_builds_each_golem() {
     fixture(true, |game, _| {
         let (melon, hay, snow, iron, copper) = {
-            let reg = game.pack.assets.registry;
+            let reg = &game.pack.assets.registry;
             (
                 reg.default_state("minecraft:melon").unwrap(),
                 reg.default_state("minecraft:hay_block").unwrap(),
@@ -176,7 +176,7 @@ fn a_tagged_block_on_snow_iron_and_copper_builds_each_golem() {
 fn an_empty_tag_builds_nothing() {
     fixture(false, |game, _| {
         let (melon, carved, snow) = {
-            let reg = game.pack.assets.registry;
+            let reg = &game.pack.assets.registry;
             (
                 reg.default_state("minecraft:melon").unwrap(),
                 reg.default_state("minecraft:carved_pumpkin").unwrap(),
@@ -208,7 +208,7 @@ fn an_empty_tag_builds_nothing() {
 fn a_reload_that_removes_the_block_from_the_tag_stops_it_building() {
     fixture(true, |game, enabled| {
         let (melon, snow) = {
-            let reg = game.pack.assets.registry;
+            let reg = &game.pack.assets.registry;
             (
                 reg.default_state("minecraft:melon").unwrap(),
                 reg.default_state("minecraft:snow_block").unwrap(),

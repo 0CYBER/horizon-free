@@ -10,7 +10,7 @@ use horizon_world::chunk::BlockState as StateSpec;
 fn ice_creaks_ice_crystals_chime_and_icicles_shed_snow() {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let assets = crate::assets::Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = BlockFacts::load(&root, registry).unwrap();
     let collision = crate::collisions::load(&root, registry).unwrap();
     let tables = AnimateTables::load(&root, registry).unwrap();

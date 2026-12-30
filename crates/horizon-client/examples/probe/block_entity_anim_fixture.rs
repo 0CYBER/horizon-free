@@ -125,7 +125,7 @@ pub fn main() -> Result<()> {
         return Err("usage: block_entity_anim_fixture RESOURCES INPUTS OUTPUT".into());
     };
     let assets = Assets::load(root)?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = BlockFacts::load(root, registry)?;
     let defaults = horizon_world::item_defaults::read(root)?;
     let renderer = BlockEntityRenderer::load(

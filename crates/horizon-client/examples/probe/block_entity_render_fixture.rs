@@ -124,7 +124,7 @@ pub fn main() -> Result<()> {
         return Err("usage: block_entity_render_fixture RESOURCES INPUTS TEXTURES OUTPUT".into());
     };
     let assets = Assets::load(root)?;
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let item_data = crate::test_resources::item_data(
         root,
         horizon_world::native_load_context::DataLoadOrigin::ClientPreload,

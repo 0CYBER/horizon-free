@@ -168,7 +168,7 @@ fn a_scene_starts_over_when_its_blocks_change() {
 /// The game's lit furnace state, as the API names it.
 fn lit_furnace(game: &super::Game<'_>) -> mod_api::BlockState {
     use crate::game::api_values::TryIntoApi as _;
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let first = registry
         .default_state("minecraft:furnace")
         .expect("a furnace")

@@ -337,7 +337,7 @@ impl Game<'_> {
         include_entities: bool,
         ignore_air: bool,
     ) -> (Tag, TemplateOrder) {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         let void = registry.default_state("minecraft:structure_void");
         let air = ignore_air
             .then(|| registry.default_state("minecraft:air"))
@@ -569,7 +569,7 @@ impl Game<'_> {
                     let transforms = self.state_transforms().expect("structure block table");
                     (
                         save_nbt(
-                            self.pack.assets.registry,
+                            &self.pack.assets.registry,
                             transforms,
                             [0; 3],
                             Vec::new(),
@@ -691,7 +691,7 @@ impl Game<'_> {
         mirror: horizon_world::worldgen::structure::Mirror,
         rotation: horizon_world::worldgen::structure::Rotation,
     ) -> bool {
-        let (Some(transforms), registry) = (self.state_transforms(), self.pack.assets.registry)
+        let (Some(transforms), registry) = (self.state_transforms(), &self.pack.assets.registry)
         else {
             return false;
         };
@@ -800,7 +800,7 @@ impl Game<'_> {
     /// The `mode` of the block state at `pos` (if it is `block`), set with
     /// `UPDATE_CLIENTS` and the block entity kept.
     pub(super) fn set_mode_property(&mut self, pos: Pos, block: &str, mode: &str) {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let current = registry.state(self.world.block(pos.0, pos.1, pos.2));
         let Some(current) = current.filter(|s| s.name == block) else {
             return;

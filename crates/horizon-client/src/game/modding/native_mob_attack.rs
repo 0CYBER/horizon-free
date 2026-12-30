@@ -47,7 +47,7 @@ impl Game<'_> {
         {
             let mut level = horizon_client::health::DamageLevel::lent(
                 &self.world,
-                self.pack.assets.registry,
+                &self.pack.assets.registry,
                 &mut lent,
                 Some(world_items!(self)),
                 Some(&self.pack.block_registries),
@@ -130,7 +130,7 @@ impl Game<'_> {
             let answered_true = {
                 let mut level = horizon_client::health::DamageLevel::lent(
                     &game.world,
-                    game.pack.assets.registry,
+                    &game.pack.assets.registry,
                     &mut lent,
                     Some(world_items!(game)),
                     Some(&game.pack.block_registries),

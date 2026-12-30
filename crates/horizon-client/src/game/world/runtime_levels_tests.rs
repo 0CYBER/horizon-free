@@ -1676,7 +1676,7 @@ fn a_native_reset_is_not_held_up_by_the_far_ring_or_the_published_generator() {
             // Opened from the save, so its generator reads it.
             game.enter_level(super::Dim::Nether).unwrap();
             if far_ring {
-                let (registry, biomes) = (game.pack.assets.registry, game.res.biomes().clone());
+                let (registry, biomes) = (&game.pack.assets.registry, game.res.biomes().clone());
                 let hub = &mut game.lan.as_mut().unwrap().hub;
                 hub.far = Some(horizon_client::lan::far::Far::new(24, registry, biomes));
                 hub.far_level(&game.save);

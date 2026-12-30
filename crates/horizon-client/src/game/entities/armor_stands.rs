@@ -1797,7 +1797,7 @@ impl Game<'_> {
         }
         let (world, registry, facts, collision, climbing, movement) = (
             &self.world,
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             self.res.facts(),
             self.collision,
             world_climbing!(self),
@@ -1905,7 +1905,7 @@ impl Game<'_> {
         let saved = ["minecraft:on_fire", "minecraft:in_fire"]
             .map(|damage| self.saved_refuses_damage(id, damage, false));
         let tags = world_items!(self);
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let block_registries = &self.pack.block_registries;
         let hooks = &self.damage_hooks;
         if let Some(damage_type) = self.armor_stands[i].environment_tick_with_hook(
@@ -2101,7 +2101,7 @@ impl Game<'_> {
             })
         };
         let put_out_by = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
-            let registry = self.pack.assets.registry;
+            let registry = &self.pack.assets.registry;
             let fall = a.enchantment_fall_distance;
             horizon_client::block_contact::put_out_by(
                 a.previous,

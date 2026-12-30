@@ -174,7 +174,7 @@ impl mod_api::LevelHost for FireOddsView<'_, '_> {
     fn state_property(&self, state: mod_api::BlockState, key: &str) -> Option<&str> {
         use super::api_values::TryIntoEngine;
         super::native_hooks::state_property(
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             state.try_into_engine(&()).ok()?,
             key,
         )
@@ -225,7 +225,7 @@ impl mod_api::LevelHost for FireOddsView<'_, '_> {
     ) -> Option<mod_api::BlockState> {
         use super::api_values::{TryIntoApi, TryIntoEngine};
         super::native_hooks::with_property(
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             state.try_into_engine(&()).ok()?,
             key,
             value,
@@ -254,7 +254,7 @@ impl mod_api::LevelHost for FireOddsView<'_, '_> {
     fn has_item_capability(&self, pos: [i32; 3], side: Option<mod_api::Direction>) -> Option<bool> {
         crate::game::machines::native_items::world_has_item_capability(
             self.world,
-            self.game.pack.assets.registry,
+            &self.game.pack.assets.registry,
             Some(self.level),
             self,
             pos,
@@ -844,7 +844,7 @@ impl Game<'_> {
         if name.is_empty() {
             return Some(Vec::new());
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let min_section = loaded.min_y() >> 4;
         Some(
             loaded
@@ -2615,7 +2615,7 @@ mod tests {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let y = game.world.bottom_y() + 1;
         for x in 0..16 {
@@ -2767,7 +2767,7 @@ mod tests {
             game.block_ticks
                 .add_empty_chunk(ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let off = registry.default_state("minecraft:redstone_lamp").unwrap();
             let mut lit = registry.state(off).unwrap().clone();
             lit.properties.insert("lit".into(), "true".into());
@@ -3380,7 +3380,7 @@ mod tests {
         with_machines(|game| {
             game.install_live_features();
             let level = game.level(game.dim.id()).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let dry = registry.default_state("minecraft:farmland").unwrap();
             let wheat = registry.default_state("minecraft:wheat").unwrap();
             let air = registry.default_state("minecraft:air").unwrap();
@@ -3558,7 +3558,7 @@ mod tests {
 
         with_machines(|game| {
             let level = game.level(game.dim.id()).unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let dry = registry.default_state("minecraft:farmland").unwrap();
             game.world
                 .chunks
@@ -4866,7 +4866,7 @@ mod environment_read_tests {
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             let level = game.level("minecraft:overworld").unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let slab = registry.default_state("minecraft:oak_slab").unwrap();
             let fence = registry.default_state("minecraft:oak_fence").unwrap();
@@ -5169,7 +5169,7 @@ mod environment_read_tests {
             TerrainResources {
                 data: Some(&game.pack.data_changes),
                 dir: &directory,
-                registry: game.pack.assets.registry,
+                registry: &game.pack.assets.registry,
                 biomes: world_biomes!(game),
                 item_data: &game.res.core.item_data,
             },
@@ -5701,7 +5701,7 @@ mod environment_read_tests {
                     .insert((x, z), Arc::new(Chunk::empty(x, z)));
             }
         }
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let air = registry.default_state("minecraft:air").unwrap();
         let foot = registry.default_state("minecraft:white_bed").unwrap();
         let mut head_state = registry.state(foot).unwrap().clone();

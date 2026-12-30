@@ -99,8 +99,8 @@ fn registered_layers_replace_vanilla_and_each_reader_asks_its_method() {
     let render = assets
         .reload(&ResourceRoot::directory(root.clone()))
         .unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let visibility = crate::models::load_visibility(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let visibility = crate::models::load_visibility(&root, &assets.registry).unwrap();
     let mut tables = MeshTables::new(&assets, &render, &facts, visibility, None).unwrap();
     let biomes = Biomes::load(&ResourceRoot::directory(root.clone())).unwrap();
     let state = |name| assets.registry.default_state(name).unwrap();
@@ -127,12 +127,16 @@ fn registered_layers_replace_vanilla_and_each_reader_asks_its_method() {
     assert_eq!(tables.default_tint(state("minecraft:stone"), 0, 0), None);
     assert!(
         tables
-            .apply_tint_layers(assets.registry, &layers, None)
+            .apply_tint_layers(&assets.registry, &layers, None)
             .is_err()
     );
     assert_eq!(tables.default_tint(state("minecraft:stone"), 0, 0), None);
     tables
-        .apply_tint_layers(assets.registry, &layers, Some(tint_values(assets.registry)))
+        .apply_tint_layers(
+            &assets.registry,
+            &layers,
+            Some(tint_values(&assets.registry)),
+        )
         .unwrap();
     let center = Chunk::empty(0, 0);
     let mut region = [[None; 3]; 3];
@@ -214,14 +218,14 @@ fn the_mesher_asks_a_mod_source_once_per_block_with_the_world_around_it() {
         return;
     };
     let assets = Assets::load(&root).unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
     let biomes = Biomes::load(&ResourceRoot::directory(root.clone())).unwrap();
     let render = assets
         .reload(&ResourceRoot::directory(root.clone()))
         .unwrap();
-    let visibility = crate::models::load_visibility(&root, assets.registry).unwrap();
+    let visibility = crate::models::load_visibility(&root, &assets.registry).unwrap();
     let mut tables = MeshTables::new(&assets, &render, &facts, visibility.clone(), None).unwrap();
-    let values = tint_values(assets.registry);
+    let values = tint_values(&assets.registry);
     let source = Arc::new(ByGround {
         stone: mod_api::__private::block_key("minecraft:stone").unwrap(),
         calls: AtomicUsize::new(0),
@@ -231,9 +235,9 @@ fn the_mesher_asks_a_mod_source_once_per_block_with_the_world_around_it() {
         Arc::from([TintLayer::Source(source.clone())]),
     )]);
     tables
-        .apply_tint_layers(assets.registry, &layers, Some(values))
+        .apply_tint_layers(&assets.registry, &layers, Some(values))
         .unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let oak = registry.default_state("minecraft:oak_leaves").unwrap();
     let mut near = registry.state(oak).unwrap().clone();
     near.properties.insert("distance".into(), "1".into());
@@ -438,12 +442,12 @@ fn a_block_tinted_by_a_mod_resolver_meshes_with_its_colour_and_follows_its_input
         return;
     };
     let assets = Assets::load(&root).unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
     let mut biomes = Biomes::load(&ResourceRoot::directory(root.clone())).unwrap();
     let render = assets
         .reload(&ResourceRoot::directory(root.clone()))
         .unwrap();
-    let visibility = crate::models::load_visibility(&root, assets.registry).unwrap();
+    let visibility = crate::models::load_visibility(&root, &assets.registry).unwrap();
     let mut tables = MeshTables::new(&assets, &render, &facts, visibility.clone(), None).unwrap();
     let [foliage, _] = test_resolvers();
     let layers = BTreeMap::from([(
@@ -451,7 +455,11 @@ fn a_block_tinted_by_a_mod_resolver_meshes_with_its_colour_and_follows_its_input
         Arc::from([TintLayer::Source(Arc::new(Resolved(foliage)))]),
     )]);
     tables
-        .apply_tint_layers(assets.registry, &layers, Some(tint_values(assets.registry)))
+        .apply_tint_layers(
+            &assets.registry,
+            &layers,
+            Some(tint_values(&assets.registry)),
+        )
         .unwrap();
     let oak = assets
         .registry
@@ -516,12 +524,12 @@ fn a_block_tinted_by_a_mod_resolver_meshes_with_its_colour_and_follows_its_input
     let throwing = registry.register(Arc::new(Throwing));
     failing
         .apply_tint_layers(
-            assets.registry,
+            &assets.registry,
             &BTreeMap::from([(
                 "minecraft:oak_leaves".to_string(),
                 Arc::from([TintLayer::Source(Arc::new(Resolved(throwing)))]),
             )]),
-            Some(tint_values(assets.registry)),
+            Some(tint_values(&assets.registry)),
         )
         .unwrap();
     assert!(colours(&biomes, &failing).contains(&packed(0xFF_FFFF)));

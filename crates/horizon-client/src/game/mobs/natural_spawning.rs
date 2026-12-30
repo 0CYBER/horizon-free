@@ -2959,7 +2959,7 @@ mod tests {
                 horizon_client::vanillagen::TerrainResources {
                     dir: &root.join("worldgen"),
                     data: Some(&game.pack.data_changes),
-                    registry: game.pack.assets.registry,
+                    registry: &game.pack.assets.registry,
                     biomes: &game.res.core.biomes,
                     item_data: &game.res.core.item_data,
                 },
@@ -2967,7 +2967,7 @@ mod tests {
             )
             .unwrap();
             game.end.set_locator(Some(Arc::new(terrain)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let grass = registry.default_state("minecraft:grass_block").unwrap().0;
             let plains = u32::from(game.res.biomes().id("minecraft:plains"));
             game.install_live_features();

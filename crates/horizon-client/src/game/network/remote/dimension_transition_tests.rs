@@ -251,7 +251,7 @@ fn loading_does_not_spend_the_arrival_portal_cooldown() {
         remote.loaded_sent = true;
         game.streaming
             .insert_remote(&mut game.world, horizon_client::chunk::Chunk::empty(0, 0));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let portal = registry.default_state("minecraft:nether_portal").unwrap();
         for x in 0..=2 {

@@ -29,7 +29,7 @@ impl MotionWorld<'_, '_, '_> {
         let hurt = self.player.hurt(
             &mut crate::health::DamageLevel::of(
                 self.scene,
-                self.assets.registry,
+                &self.assets.registry,
                 self.tag_items,
                 self.block_registries,
                 self.damage_hooks,
@@ -176,7 +176,7 @@ impl MotionWorld<'_, '_, '_> {
             self.player.hurt(
                 &mut crate::health::DamageLevel::of(
                     self.scene,
-                    self.assets.registry,
+                    &self.assets.registry,
                     self.tag_items,
                     self.block_registries,
                     self.damage_hooks,
@@ -197,7 +197,7 @@ impl MotionWorld<'_, '_, '_> {
             self.player.fire_ticks = 0;
             return Ok(());
         }
-        let damage = fire_contact(self.scene, self.assets.registry, self.player.bounds());
+        let damage = fire_contact(self.scene, &self.assets.registry, self.player.bounds());
         if damage > 0.0 {
             self.player.ticks_frozen = 0;
             if !self.player.fluids.was_touching_water {
@@ -525,7 +525,7 @@ mod below_world_tests {
                 root.clone(),
             ))
             .unwrap();
-        let binding = crate::collisions::load(&root, assets.registry).unwrap();
+        let binding = crate::collisions::load(&root, &assets.registry).unwrap();
         let resources = MotionResources::load(&root, &assets).unwrap();
         let mut scene = World::test_scene(&assets, &render, 1).unwrap();
         scene.shape = shape;

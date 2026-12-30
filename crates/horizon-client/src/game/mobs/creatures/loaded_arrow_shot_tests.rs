@@ -559,7 +559,7 @@ fn an_anvils_wear_leaves_the_level_random_alone() {
         assert!(game.run_command(
             "summon falling_block 6.5 200 10.5 {BlockState:{id:\"minecraft:anvil\"},Time:1,HurtEntities:1b,FallHurtAmount:2f,FallHurtMax:40}"
         ));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let mut anvil = game.falling.last().unwrap().clone();
         anvil.state = registry.default_state("minecraft:anvil").unwrap();
         let mut level = game.world.random.clone();

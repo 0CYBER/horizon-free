@@ -39,7 +39,7 @@ impl Game<'_> {
         }
         // A turtle egg under the stand rolls the level's random every tick.
         let (cells, n) = a.on_pos_candidates();
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         if cells[..n].iter().any(|c| {
             registry
                 .state(self.world.block(c.x, c.y, c.z))

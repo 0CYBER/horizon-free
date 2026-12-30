@@ -3,7 +3,7 @@
 //! memory: behind a lock, the readers' count moved one cache line between all
 //! the workers' cores.
 use super::{
-    BlockStateId, release_saved_state_slot, reserve_saved_state_slot, saved_state_slots_left,
+    BlockStateId, release_saved_state_slots, reserve_saved_state_slot, saved_state_slots_left,
 };
 use horizon_core::{fast_hash::FxHasher, nbt::Tag};
 use std::{
@@ -43,7 +43,7 @@ impl SavedStates {
 
     /// Retains `id` for `tag`, unless it is there or no more may be retained.
     pub(super) fn insert(&self, tag: &Tag, id: Option<BlockStateId>) {
-        // Nothing is ever given back, so a full budget leaves a table empty for good.
+        // Avoid allocating an empty table while all slots are in use.
         if self.0.get().is_none() && !saved_state_slots_left() {
             return;
         }
@@ -59,7 +59,7 @@ impl SavedStates {
                     return;
                 }
                 // Another worker filled this slot first.
-                release_saved_state_slot();
+                release_saved_state_slots(1);
             }
             if slots[at].get().is_some_and(|entry| entry.0 == *tag) {
                 return;
@@ -67,10 +67,18 @@ impl SavedStates {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.0
             .get()
             .map_or(0, |slots| slots.iter().filter_map(OnceLock::get).count())
+    }
+}
+
+impl Drop for SavedStates {
+    fn drop(&mut self) {
+        let retained = self.len();
+        if retained != 0 {
+            release_saved_state_slots(retained);
+        }
     }
 }

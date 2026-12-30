@@ -29,7 +29,7 @@ mod tests {
                 2,
                 true,
             );
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let anvil = registry.default_state("minecraft:anvil").unwrap();
             let chipped = registry.default_state("minecraft:chipped_anvil").unwrap();
             game.level_events.push(LevelEvent::FallingBlock {

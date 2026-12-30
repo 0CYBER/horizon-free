@@ -61,7 +61,7 @@ fn a_block_part_decides_whether_a_player_breaking_a_block_destroyed_it() {
     mod_platform::__private::part_tests::destroyed_by_player_game_thread();
     with_game(|game| {
         let scratch = breaking_player(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let snow = |layers: u32| {
             registry
                 .resolve(&horizon_world::chunk::BlockState {
@@ -169,7 +169,7 @@ fn the_parts_answer_decides_the_tool_wear_and_the_statistics() {
     mod_platform::__private::part_tests::destroyed_by_player_game_thread();
     with_game(|game| {
         let scratch = breaking_player(game);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let two_layers = registry
             .resolve(&horizon_world::chunk::BlockState {
                 name: "minecraft:snow".into(),

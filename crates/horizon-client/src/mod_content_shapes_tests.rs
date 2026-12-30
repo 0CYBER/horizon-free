@@ -30,7 +30,7 @@ fn content_shapes_drive_outline_and_collision() {
     );
     let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
     let assets = Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let facts = BlockFacts::load(&root, registry).unwrap();
     let (named, _) = nbt::read_named(
         &fs::read(root.join("cached-collision.nbt")).unwrap(),
@@ -115,7 +115,7 @@ fn a_shulker_like_box_keeps_the_outline_it_declares() {
         ],
     );
     let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
-    let registry = Assets::load(&root).unwrap().registry;
+    let registry = &Assets::load(&root).unwrap().registry;
     let (named, _) = nbt::read_named(
         &fs::read(root.join("cached-collision.nbt")).unwrap(),
         nbt::Limits::tables(),
@@ -314,7 +314,7 @@ fn connecting_blocks_and_vanilla_fences_use_content_tags() {
     )
     .unwrap();
     let assets = Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let b = Behaviours::load(registry, &root).unwrap();
 
     struct Level {
@@ -874,7 +874,7 @@ fn a_block_on_the_scaffolding_template_collides_as_scaffolding() {
         ],
     );
     let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
-    let registry = Assets::load(&root).unwrap().registry;
+    let registry = &Assets::load(&root).unwrap().registry;
     let (named, _) = nbt::read_named(
         &fs::read(root.join("cached-collision.nbt")).unwrap(),
         nbt::Limits::tables(),
@@ -970,7 +970,7 @@ fn a_block_on_a_template_with_a_changing_shape_collides_as_its_template() {
     );
     let m = folder_mod(&scratch.join("mod"), &entries);
     let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
-    let registry = Assets::load(&root).unwrap().registry;
+    let registry = &Assets::load(&root).unwrap().registry;
     let table = |name: &str| {
         nbt::read_named(&fs::read(root.join(name)).unwrap(), nbt::Limits::tables())
             .unwrap()
@@ -1082,7 +1082,7 @@ fn declared_shapes_decide_which_faces_are_sturdy() {
     )
     .unwrap();
     let assets = Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let b = Behaviours::load(registry, &root).unwrap();
     // Full, centre and rigid support, on the top, bottom and east faces.
     let faces = |id: &str| {

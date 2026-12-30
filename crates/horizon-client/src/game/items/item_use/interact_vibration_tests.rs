@@ -583,7 +583,7 @@ fn thrown_eye_posts_projectile_shoot_at_eye_from_player() {
             horizon_client::vanillagen::TerrainResources {
                 dir: &root.join("worldgen"),
                 data: Some(&game.pack.data_changes),
-                registry: game.pack.assets.registry,
+                registry: &game.pack.assets.registry,
                 biomes: &game.res.core.biomes,
                 item_data: &game.res.core.item_data,
             },

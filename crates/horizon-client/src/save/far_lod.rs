@@ -565,7 +565,7 @@ impl SaveDir {
         biomes: &Biomes,
     ) -> std::result::Result<Option<LodSurfaces>, Unread> {
         match self
-            .far_chunk(x, z, assets.registry, biomes)
+            .far_chunk(x, z, &assets.registry, biomes)
             .ok_or(Unread)?
         {
             BackendChunk::Chunk(chunk) => Ok(Some(decode_chunk_lod_surfaces(
@@ -722,7 +722,7 @@ fn decode_chunk_lod_surfaces(
     biomes: &Biomes,
     shape: LevelShape,
 ) -> LodSurfaces {
-    decode_chunk_lod_surfaces_with(chunk, assets.registry, &assets.properties, biomes, shape)
+    decode_chunk_lod_surfaces_with(chunk, &assets.registry, &assets.properties, biomes, shape)
 }
 
 fn decode_chunk_lod_surfaces_with(

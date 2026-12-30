@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[ignore = "daily"]
 fn honeycomb_and_the_axe_read_the_block_maps_before_vanillas_tables() {
     with_game(|game| {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let state = |name: &str, props: &[(&str, &str)]| -> BlockStateId {
             let mut state = registry
                 .state(registry.default_state(name).unwrap())

@@ -42,7 +42,7 @@ impl<'w> Game<'w> {
             collision: self.collision,
             motion: self.res.motion(),
             blocks: self.world_movement(),
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             border: self.border.geometry(),
             context: &self.loop_context,
         }
@@ -372,7 +372,7 @@ mod tests {
         assert!(game.entity_ticking_area()(8, 8));
         game.border.set_center([8.0, 8.0]);
         game.border.set_size(16.0);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let water = registry.default_state("minecraft:water").unwrap();
         let bubble = registry.default_state("minecraft:bubble_column").unwrap();

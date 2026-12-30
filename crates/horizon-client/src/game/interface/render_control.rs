@@ -22,7 +22,7 @@ pub const HELP: &[&str] = &[
 impl Game<'_> {
     /// Parse `name[k=v,...]` into a registry state (defaults for missing properties).
     fn parse_state(&self, text: &str) -> Result<BlockStateId> {
-        parse_state(self.pack.assets.registry, text)
+        parse_state(&self.pack.assets.registry, text)
     }
     pub(super) fn render_command(
         &mut self,

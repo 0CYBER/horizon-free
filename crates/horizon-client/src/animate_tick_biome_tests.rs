@@ -5,13 +5,13 @@ use super::*;
 fn biome_ambient_particle_is_emitted_by_the_animate_tick() {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let assets = crate::assets::Assets::load(&root).unwrap();
-    let facts = BlockFacts::load(&root, assets.registry).unwrap();
-    let collision = crate::collisions::load(&root, assets.registry).unwrap();
+    let facts = BlockFacts::load(&root, &assets.registry).unwrap();
+    let collision = crate::collisions::load(&root, &assets.registry).unwrap();
     let defaults = horizon_world::item_defaults::read(&root).unwrap();
     let items =
         crate::items::Items::tags_only(&root, &horizon_world::loot::PackOverlay::NONE, &defaults)
             .unwrap();
-    let tables = AnimateTables::load(&root, assets.registry).unwrap();
+    let tables = AnimateTables::load(&root, &assets.registry).unwrap();
     let enchant_power = EnchantPower::default();
     enchant_power.rebuild(
         assets.registry.len(),
@@ -46,7 +46,7 @@ fn biome_ambient_particle_is_emitted_by_the_animate_tick() {
         facts: &facts,
         collision: &collision,
         biomes: &biomes,
-        registry: assets.registry,
+        registry: &assets.registry,
         raining_at: &|_| false,
         height_no_leaves: &|_| 0,
         firefly_bush_sounds: false,

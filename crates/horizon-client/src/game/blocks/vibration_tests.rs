@@ -226,7 +226,7 @@ fn a_landing_posts_the_block_game_event_its_rule_posts() {
     game.world
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     // `TurtleEggBlock`'s state with `eggs` eggs on it.
     let egg = |eggs: i32| {
         let base = registry.default_state("minecraft:turtle_egg").unwrap();
@@ -356,7 +356,7 @@ fn a_player_standing_on_brittle_ice_cracks_it() {
     game.world
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let ice = |age: i32| {
         let base = registry.default_state("minecraft:brittle_ice").unwrap();
         let mut state = registry.state(base).unwrap().clone();
@@ -460,7 +460,7 @@ fn a_cauldron_use_posts_its_fluid_event_after_the_sound() {
     game.world
         .chunks
         .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let cauldron = |name: &str, level: Option<u8>| {
         registry
             .resolve(&horizon_world::chunk::BlockState {

@@ -104,7 +104,7 @@ fn a_worldgen_return_gateway_on_an_outer_island_leads_to_the_spawn_island() {
     game.dim = Dim::End;
     let data = horizon_world::worldgen::generator::GeneratorData::load(
         &game.options.resources.join("worldgen"),
-        game.pack.assets.registry,
+        &game.pack.assets.registry,
     )
     .unwrap();
     let json: serde_json::Value = serde_json::from_str(

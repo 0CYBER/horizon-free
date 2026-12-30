@@ -122,28 +122,28 @@ fn main() -> Result<()> {
         render.pixels.len() as f64 / MB
     );
     // The game decodes gameplay facts once for both tables (BlockFacts::load_pair).
-    let (facts, behaviours) = if let Some(facts) = BlockFacts::load_snapshot(&root, assets.registry)
-    {
-        (
-            facts,
-            horizon_world::level::Behaviours::load(assets.registry, &root)?,
-        )
-    } else {
-        let stamps = game_dir
-            .as_ref()
-            .and_then(|_| horizon_world::level::data::snapshots::source_stamps(&root).ok());
-        let pair = BlockFacts::load_pair(&root, assets.registry)?;
-        if let Some(stamps) = stamps {
-            pair.0.store_snapshot(&root, assets.registry, &stamps);
-        }
-        pair
-    };
+    let (facts, behaviours) =
+        if let Some(facts) = BlockFacts::load_snapshot(&root, &assets.registry) {
+            (
+                facts,
+                horizon_world::level::Behaviours::load(&assets.registry, &root)?,
+            )
+        } else {
+            let stamps = game_dir
+                .as_ref()
+                .and_then(|_| horizon_world::level::data::snapshots::source_stamps(&root).ok());
+            let pair = BlockFacts::load_pair(&root, &assets.registry)?;
+            if let Some(stamps) = stamps {
+                pair.0.store_snapshot(&root, &assets.registry, &stamps);
+            }
+            pair
+        };
     step("block facts+behaviours");
     let item_data = test_resources::item_data(&root, DataLoadOrigin::ClientPreload)?;
     step("defaults");
     let items = Items::load(
         &root,
-        assets.registry,
+        &assets.registry,
         &facts,
         &PackOverlay::NONE,
         item_data.defaults(),
@@ -162,17 +162,17 @@ fn main() -> Result<()> {
         root.to_path_buf(),
     ))?;
     step("biomes");
-    let light = LightTables::load(&root, assets.registry, &facts)?;
+    let light = LightTables::load(&root, &assets.registry, &facts)?;
     step("light tables");
     let tables = MeshTables::new(
         &assets,
         &render,
         &facts,
-        models::load_visibility(&root, assets.registry)?,
+        models::load_visibility(&root, &assets.registry)?,
         None,
     )?;
     step("mesh tables");
-    let collision = collisions::load(&root, assets.registry)?;
+    let collision = collisions::load(&root, &assets.registry)?;
     step("collision");
     let motion = MotionResources::load_with_facts(&root, &assets, &facts)?;
     step("motion");
@@ -180,7 +180,7 @@ fn main() -> Result<()> {
         horizon_client::vanillagen::TerrainResources {
             data: None,
             dir: &root.join("worldgen"),
-            registry: assets.registry,
+            registry: &assets.registry,
             biomes: &biomes,
             item_data: &item_data,
         },
@@ -228,7 +228,7 @@ fn main() -> Result<()> {
         let next = test_resources::item_data(&root, DataLoadOrigin::ClientPreload)?;
         let new_items = Items::load(
             &root,
-            assets.registry,
+            &assets.registry,
             &facts,
             &PackOverlay::NONE,
             next.defaults(),

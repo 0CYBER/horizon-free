@@ -868,7 +868,7 @@ impl Game<'_> {
             facts,
             collision: self.collision,
             biomes,
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             raining_at: &raining_at,
             height_no_leaves: &height_no_leaves,
             firefly_bush_sounds,

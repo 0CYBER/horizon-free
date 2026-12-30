@@ -84,7 +84,7 @@ fn removed_actual_plain_name_stays_absent_in_saved_and_reloaded_model() {
                 assert!(source.get("lock").is_some());
             }
             let snapshot = game.with_entities([resident]).remove(0);
-            let encoded = save::encode(&snapshot, game.pack.assets.registry, game.res.biomes());
+            let encoded = save::encode(&snapshot, &game.pack.assets.registry, game.res.biomes());
             let Tag::List(entries) = encoded.tag.get("block_entities").unwrap() else {
                 panic!("actual saved entries")
             };
@@ -100,7 +100,7 @@ fn removed_actual_plain_name_stays_absent_in_saved_and_reloaded_model() {
                 assert!(saved.get("lock").is_some());
             }
             let reloaded =
-                save::decode(&encoded, game.pack.assets.registry, game.res.biomes()).unwrap();
+                save::decode(&encoded, &game.pack.assets.registry, game.res.biomes()).unwrap();
             if saved.get("CustomName").is_some()
                 || reloaded.block_names.iter().any(|(p, _)| *p == pos)
             {

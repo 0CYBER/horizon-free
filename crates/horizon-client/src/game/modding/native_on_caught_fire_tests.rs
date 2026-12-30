@@ -62,7 +62,7 @@ fn a_block_part_hears_it_burned_and_writes_the_level() {
             game.block_ticks
                 .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let wool = registry.default_state("minecraft:white_wool").unwrap();
             let air = registry.default_state("minecraft:air").unwrap();
             game.world.set(1, 64, 0, wool).unwrap();

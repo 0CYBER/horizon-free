@@ -61,7 +61,7 @@ fn the_block_beside_a_fence_answers_whether_it_connects() {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             // The connector at x 0 and the target east of it at x 1, on row `z`: the
             // connector's east side.
             let mut place = |connector: &str, target: &str, z| {

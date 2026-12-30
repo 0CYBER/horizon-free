@@ -541,7 +541,7 @@ impl Game<'_> {
         if self.sculk.tables.built {
             return;
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let n = registry.len();
         let tag = |name: &str| {
             self.res
@@ -1769,7 +1769,7 @@ impl Game<'_> {
         // template's own: it waits while the block's mod is off.
         let state = self.world.block(key.0, key.1, key.2);
         if self.native_authoritative()
-            && crate::game::code_block_owners::suppressed(self.pack.assets.registry, state)
+            && crate::game::code_block_owners::suppressed(&self.pack.assets.registry, state)
         {
             return Ok(());
         }
@@ -3963,7 +3963,7 @@ mod tests {
         let mut resources = None;
         let (mut game, _received) = game_of(&mut resources, &[(2, "Staff", 8.5)]);
         game.tick_guests();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
         let ore = registry.default_state("minecraft:redstone_ore").unwrap();
         game.sculk_prepare();
@@ -4107,7 +4107,7 @@ mod tests {
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
             // The dust limiter drops particles past 32 blocks of the camera.
             game.particles.camera = [1.5, 65.5, 1.5];
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let ore = registry.default_state("minecraft:redstone_ore").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             let air = registry.default_state("minecraft:air").unwrap();
@@ -4422,7 +4422,7 @@ mod tests {
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
             let shrieker = registry.default_state("minecraft:sculk_shrieker").unwrap();
             game.world.set(1, 64, 1, sensor).unwrap();
@@ -4767,7 +4767,7 @@ mod tests {
                 "the warden tracker itself still ticks down while idle"
             );
 
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
             game.world.set(1, 64, 1, sensor).unwrap();
             game.world.set(2, 64, 2, sensor).unwrap();
@@ -4837,7 +4837,7 @@ mod tests {
     fn idle_sculk_tick_still_lights_redstone_ore_under_a_mob() {
         with_game(|game| {
             step_on_world(game);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let ore = registry.default_state("minecraft:redstone_ore").unwrap();
             game.world.set(2, 64, 2, ore).unwrap();
             let pig_kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
@@ -4872,7 +4872,7 @@ mod tests {
 
         with_game(|game| {
             step_on_world(game);
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let ore = registry.default_state("minecraft:redstone_ore").unwrap();
             let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
             let kind = game.res.mob_types().get("minecraft:cat").unwrap().clone();

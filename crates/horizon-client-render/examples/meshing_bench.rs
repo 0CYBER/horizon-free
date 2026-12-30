@@ -143,7 +143,7 @@ struct Palette {
 }
 
 fn palette(assets: &Assets) -> Result<Palette, String> {
-    let reg = assets.registry;
+    let reg = &assets.registry;
     // Every palette state is load-bearing for the fixtures: a missing one
     // (say `minecraft:glass`) must fail the bench loudly, never silently
     // bench air under its name and report success.
@@ -425,8 +425,8 @@ fn run(opts: &Opts) -> Result<(u64, Vec<Row>), String> {
     let render: RenderAssets = assets
         .reload(&ResourceRoot::directory(root.clone()))
         .map_err(|e| e.to_string())?;
-    let facts = BlockFacts::load(&root, assets.registry).map_err(|e| e.to_string())?;
-    let visibility = models::load_visibility(&root, assets.registry).map_err(|e| e.to_string())?;
+    let facts = BlockFacts::load(&root, &assets.registry).map_err(|e| e.to_string())?;
+    let visibility = models::load_visibility(&root, &assets.registry).map_err(|e| e.to_string())?;
     let tables = MeshTables::new(&assets, &render, &facts, visibility.clone(), None)
         .map_err(|e| e.to_string())?;
     let biomes = Biomes::load(&ResourceRoot::directory(root.clone())).map_err(|e| e.to_string())?;

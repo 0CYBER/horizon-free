@@ -236,7 +236,7 @@ impl Game<'_> {
                 base.passenger_objects = passenger_objects;
                 let level = DamageLevel::lent(
                     &self.world,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     &mut lent,
                     Some(world_items!(self)),
                     Some(&self.pack.block_registries),

@@ -928,7 +928,7 @@ fn full_chunk_feature_entities_commit_to_saves_and_tracking_clients_only_on_succ
                     .insert((x, z), Arc::new(Chunk::empty(x, z)));
             }
         }
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let place = |game: &mut crate::game::Game<'_>, name: &str, x| {
             let json = format!(r#"{{"type":"test:{name}"}}"#);
             game.with_level(|b, level, ticks| {

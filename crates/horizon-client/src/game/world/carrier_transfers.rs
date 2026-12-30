@@ -219,7 +219,7 @@ impl Game<'_> {
         if cells.len() > MAX_CELLS {
             return Err(TransferError::TooManyCells(cells.len()));
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         envelope_preflight(registry).map_err(|_| TransferError::Envelope)?;
 
         // Preflight: loaded chunks; plain blocks or passive block
@@ -518,7 +518,7 @@ impl Game<'_> {
         if rotation != [1.0, 0.0, 0.0, 0.0] {
             return Err(TransferError::RotationNeedsAdapter);
         }
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         envelope_preflight(registry).map_err(|_| TransferError::Envelope)?;
 
         #[cfg(test)]
@@ -982,7 +982,7 @@ impl Game<'_> {
         if store.journal().in_progress.is_none() {
             return Ok(());
         }
-        let states = crate::carrier_store::RegistryStates::new(self.pack.assets.registry);
+        let states = crate::carrier_store::RegistryStates::new(&self.pack.assets.registry);
         if let Some(mut chunks) = crate::carrier_store::BackendRecovery::from_save(
             &self.save,
             &self.pack.assets,
@@ -1024,7 +1024,7 @@ impl Game<'_> {
         let poi_claims = self.poi_claim_snapshot();
         self.save.save_later_with_poi_claims(
             &chunks,
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             world_biomes!(self),
             self.regions.abandoned.as_deref(),
             Some(poi_claims),

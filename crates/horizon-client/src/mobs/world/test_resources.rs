@@ -24,7 +24,7 @@ impl TestResources {
             return None;
         }
         let assets = crate::assets::Assets::load(root).unwrap();
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let facts = BlockFacts::load(root, registry).unwrap();
         let motion = crate::motion::MotionResources::load(root, &assets).unwrap();
         let source = horizon_assets::resource_source::ResourceRoot::directory(root.to_path_buf());
@@ -88,7 +88,7 @@ impl TestResources {
             enabled_features: None,
             api_level: None,
             world,
-            registry: self.assets.registry,
+            registry: &self.assets.registry,
             facts: &self.facts,
             fluid_tables: &self.motion.fluids,
             attributes: &self.motion.attributes,

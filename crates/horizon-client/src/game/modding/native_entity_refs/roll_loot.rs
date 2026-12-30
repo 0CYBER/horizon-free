@@ -38,13 +38,13 @@ impl Game<'_> {
         {
             return None;
         }
+        // The roll borrows this block state while callbacks can mutate the game.
+        let registry;
         let block = match roll.block_state {
-            Some(state) => Some(
-                self.pack
-                    .assets
-                    .registry
-                    .state(state.try_into_engine(&()).ok()?)?,
-            ),
+            Some(state) => {
+                registry = self.pack.assets.registry.clone();
+                Some(registry.state(state.try_into_engine(&()).ok()?)?)
+            }
             None => None,
         };
         let entity = match roll.entity {
@@ -171,7 +171,7 @@ impl Game<'_> {
             condition,
             origin.map(|x| x.floor() as i32),
             &self.world.chunks,
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             self.items(),
         ) {
             return Some(matches);

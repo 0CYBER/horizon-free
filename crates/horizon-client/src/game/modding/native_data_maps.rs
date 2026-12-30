@@ -769,11 +769,11 @@ impl Game<'_> {
     pub(in crate::game) fn install_remote_data_maps(&mut self, bytes: &[u8]) -> Result<(), String> {
         let mut data_maps = DataMaps::from_synced(SyncedDataMaps::decode(bytes)?);
         data_maps.bind_synced_transformables(
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             self.remote.as_ref().and_then(|r| r.definitions.as_deref()),
         );
         data_maps.bind_synced_block_transform_appenders(
-            self.pack.assets.registry,
+            &self.pack.assets.registry,
             self.remote.as_ref().and_then(|r| r.definitions.as_deref()),
         );
         let remote = self.remote.as_mut().expect("a remote data map packet");

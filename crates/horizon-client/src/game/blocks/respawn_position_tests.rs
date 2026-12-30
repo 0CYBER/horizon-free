@@ -15,7 +15,7 @@ fn a_block_part_moves_or_refuses_the_respawn_spot() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let point = |pos: [i32; 3]| RespawnConfig {
             dim: Dim::Overworld,
             pos,

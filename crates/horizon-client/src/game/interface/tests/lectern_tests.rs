@@ -12,7 +12,7 @@ use horizon_client::{
 
 /// A lectern at `pos`: the state's `has_book`, and the entity's book.
 fn lectern(game: &mut Game<'_>, pos: [i32; 3], has_book: bool, book: Option<ItemStack>) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let default = registry.default_state("minecraft:lectern").unwrap();
     let mut state = registry.state(default).unwrap().clone();
     state
@@ -51,7 +51,7 @@ fn click(pos: [i32; 3]) -> Hit {
 /// The `has_book` of the lectern state at `pos`, and what a comparator beside
 /// it reads (`LecternBlock.getAnalogOutputSignal`).
 fn state_at(game: &Game<'_>, pos: [i32; 3]) -> (String, i32) {
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     let state = game.world.block(pos[0], pos[1], pos[2]);
     let has_book = registry
         .state(state)
@@ -159,7 +159,7 @@ fn placing_a_book_clears_powered_and_the_bulb_below() {
     let mut game = server_game(&mut resources);
     let pos = [8, 64, 8];
     let below = [8, 63, 8];
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let default = registry.default_state("minecraft:lectern").unwrap();
     let mut state = registry.state(default).unwrap().clone();
     state.properties.insert("powered".into(), "true".into());

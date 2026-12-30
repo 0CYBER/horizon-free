@@ -88,9 +88,7 @@ fn world_with(ctm: bool) -> World {
         ["casing",false,false,"","fixture:casing"],
         ["other",false,false,"","fixture:other"]
     ]});
-    let registry: &'static BlockRegistry = Box::leak(Box::new(
-        BlockRegistry::from_facts_json(registry.to_string().as_bytes()).unwrap(),
-    ));
+    let registry = BlockRegistry::from_facts_json(registry.to_string().as_bytes()).unwrap();
     let faces: serde_json::Map<String, serde_json::Value> =
         ["down", "up", "north", "south", "west", "east"]
             .into_iter()
@@ -146,7 +144,7 @@ fn world_with(ctm: bool) -> World {
     );
     let catalog = crate::models::StateModels::from_facts(
         &horizon_assets::resource_source::ResourceSource::directory(path.to_owned()),
-        registry,
+        &registry,
         &["fixture:casing", "fixture:other"],
         &mut sprites,
         &facts,
@@ -158,7 +156,7 @@ fn world_with(ctm: bool) -> World {
     let connected = crate::connected::ConnectedTextures::load(
         &source,
         horizon_optifine::ctm::load(&source),
-        registry,
+        &registry,
         &mut sprites,
         |_| false,
         |_, _| Some(u32::from(casing)),
@@ -282,7 +280,7 @@ impl World {
             .map(RegisteredPicker::new)
             .collect();
         self.tables.face_pickers = FacePickers::new(
-            self.assets.registry,
+            &self.assets.registry,
             &self.render.sprite_layers,
             Box::leak(registered.into_boxed_slice()),
         );

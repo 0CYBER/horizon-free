@@ -17,7 +17,7 @@ fn a_falling_part_hears_each_airborne_tick_and_not_the_landing() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         game.world.set(0, 60, 0, stone).unwrap();
         let sand = registry.default_state("minecraft:sand").unwrap();
@@ -122,7 +122,7 @@ fn a_falling_block_breaks_the_frogspawn_on_its_way() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = game.pack.assets.registry.clone();
         let state = |name: &str| registry.default_state(name).unwrap();
         for (y, name) in [(64, "stone"), (65, "frogspawn"), (68, "frogspawn")] {
             let state = state(&format!("minecraft:{name}"));
@@ -152,7 +152,7 @@ fn a_guests_falling_block_breaks_the_frogspawn_itself() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let spawn = registry.default_state("minecraft:frogspawn").unwrap();
         let air = registry.default_state("minecraft:air").unwrap();
         game.world.set(0, 68, 0, spawn).unwrap();

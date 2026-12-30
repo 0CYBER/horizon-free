@@ -12,7 +12,7 @@ fn getting_out_of_a_boat_facing_a_slab_stands_on_the_slab() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let slab = registry.default_state("minecraft:stone_slab").unwrap();
         for x in 6..=11 {

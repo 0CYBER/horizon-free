@@ -19,7 +19,7 @@ fn tick_registered_goals(game: &mut Game<'_>, mob: &mut Mob) -> Vec<MobEvent> {
         let world = game.mob_world_base(&snapshot);
         let mut level = horizon_client::health::DamageLevel::lent(
             &game.world,
-            game.pack.assets.registry,
+            &game.pack.assets.registry,
             &mut lent,
             Some(game.items()),
             Some(&game.pack.block_registries),
@@ -78,7 +78,7 @@ fn leave_block_goal_uses_real_neighbor_shapes_and_keeps_air_placement() {
     game.block_ticks
         .add_empty_chunk(ChunkPos::new(0, 0))
         .unwrap();
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry.clone();
     let air = registry.default_state("minecraft:air").unwrap();
     let stone = registry.default_state("minecraft:stone").unwrap();
     let kind = game
@@ -231,7 +231,7 @@ fn canceled_normalized_placements_keep_the_original_carried_block() {
             game.block_ticks
                 .add_empty_chunk(ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let air = registry.default_state("minecraft:air").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             game.world.set(3, 3, 3, stone).unwrap();
@@ -313,7 +313,7 @@ fn a_placement_listener_discarding_the_enderman_refuses_the_attempt() {
             game.block_ticks
                 .add_empty_chunk(ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let air = registry.default_state("minecraft:air").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             game.world.set(3, 3, 3, stone).unwrap();
@@ -382,7 +382,7 @@ fn an_air_normalized_placement_empties_the_hand_without_a_block_change_notice() 
             game.block_ticks
                 .add_empty_chunk(ChunkPos::new(0, 0))
                 .unwrap();
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry.clone();
             let air = registry.default_state("minecraft:air").unwrap();
             let stone = registry.default_state("minecraft:stone").unwrap();
             game.world.set(3, 3, 3, stone).unwrap();

@@ -726,7 +726,7 @@ mod tests {
             &oasis_stem(),
             &generators(),
             &sources,
-            assets.registry,
+            &assets.registry,
             biomes.index.clone(),
             shape,
             2,
@@ -736,10 +736,10 @@ mod tests {
         let chunk = chunk(&terrain, 3, -2);
         let tables = crate::save::SaveTables::new(&assets);
         let saved =
-            crate::save::encode_with(&chunk, assets.registry, &biomes, Some(&tables), shape);
+            crate::save::encode_with(&chunk, &assets.registry, &biomes, Some(&tables), shape);
         let back = crate::save::decode_with(
             &saved,
-            assets.registry,
+            &assets.registry,
             &biomes,
             Some(&tables),
             shape.column(),

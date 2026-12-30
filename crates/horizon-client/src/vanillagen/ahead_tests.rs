@@ -25,7 +25,7 @@ fn chunks_made_ahead_are_the_worlds_own() {
     let resources = TerrainResources {
         data: None,
         dir: &root.join("worldgen"),
-        registry: assets.registry,
+        registry: &assets.registry,
         biomes: &biomes,
         item_data: &item_data,
     };

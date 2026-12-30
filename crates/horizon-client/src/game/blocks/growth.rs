@@ -186,7 +186,7 @@ pub(super) fn install_live_features(
     let started = std::time::Instant::now();
     let built = live_features_for(
         &options.resources,
-        pack.assets.registry,
+        &pack.assets.registry,
         &pack.data_changes,
         overrides,
     );
@@ -295,7 +295,7 @@ mod tests {
                     (0, 0),
                     std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
                 );
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let farmland = registry.default_state("minecraft:farmland").unwrap();
                 game.world.set(0, 63, 0, farmland).unwrap();
                 let block = registry.default_state(target).unwrap();
@@ -404,7 +404,7 @@ mod tests {
     fn a_data_packs_feature_is_in_the_live_registry() {
         use horizon_world::worldgen::overrides::WorldgenOverrides;
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let registry = horizon_client::assets::Assets::load(&root)
+        let registry = &horizon_client::assets::Assets::load(&root)
             .unwrap()
             .registry;
         let source = horizon_assets::resource_source::ResourceSource::directory(root.clone());

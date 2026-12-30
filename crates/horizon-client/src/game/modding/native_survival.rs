@@ -211,7 +211,7 @@ mod tests {
 
     /// Publish this mod's parts, resolved against `tags`, and an empty worldgen context: what a
     /// server does when its world opens.
-    fn publish(registry: &'static BlockRegistry) {
+    fn publish(registry: &BlockRegistry) {
         let tags = HashMap::new();
         let parts = mod_api::__private::prepare_parts(
             &tags,

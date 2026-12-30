@@ -14,7 +14,7 @@ const VEHICLE: u32 = 70;
 fn floor(game: &mut Game<'_>, landing: &str) {
     let empty = horizon_client::chunk::Chunk::empty(0, 0);
     game.world.chunks.insert((0, 0), Arc::new(empty));
-    let registry = game.pack.assets.registry;
+    let registry = &game.pack.assets.registry;
     for (y, name) in [(63, "minecraft:stone"), (64, landing)] {
         let state = registry.default_state(name).unwrap();
         for x in 0..16 {

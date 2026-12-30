@@ -1168,7 +1168,7 @@ mod tests {
                         let w = game.mob_world_base(&[]);
                         let mut level = DamageLevel::lent(
                             &game.world,
-                            game.pack.assets.registry,
+                            &game.pack.assets.registry,
                             &mut lent,
                             None,
                             None,

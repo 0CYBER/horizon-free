@@ -347,7 +347,7 @@ impl Game<'_> {
             item: stack.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry.clone();
         self.with_placed_stack(stack, |b, level, live| {
             let mut level = DryLevel::new(level);
             let mut ticks = horizon_world::level::Ticks::default();
@@ -952,7 +952,7 @@ mod tests {
             spawn_menu_test(game);
             game.streaming
                 .insert_remote(&mut game.world, Chunk::empty(0, 0));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let stone = registry.default_state("minecraft:stone").unwrap();
             let water = registry.default_state("minecraft:water").unwrap();
             let pad = registry.default_state("minecraft:lily_pad").unwrap();
@@ -987,7 +987,7 @@ mod tests {
             spawn_menu_test(game);
             game.streaming
                 .insert_remote(&mut game.world, Chunk::empty(0, 0));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let lava = registry.default_state("minecraft:lava").unwrap();
             let pad = registry.default_state("minecraft:lily_pad").unwrap();
             game.world.set(0, 63, 0, lava).unwrap();
@@ -1234,7 +1234,7 @@ mod tests {
                 game.world
                     .chunks
                     .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-                let registry = game.pack.assets.registry;
+                let registry = &game.pack.assets.registry;
                 let air = game.res.facts().air;
                 let stone = registry.default_state("minecraft:stone").unwrap();
                 let expected_log = registry

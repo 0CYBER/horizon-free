@@ -298,7 +298,7 @@ fn a_native_wrap_uses_fresh_baked_faces_and_reaches_the_render_catalog() {
     publish_panel(path, 127, 16, "first");
     let registry = &*REGISTRY;
     let assets = Assets {
-        registry,
+        registry: registry.clone(),
         properties: Properties::for_tests(&vec![(false, false, false, false); registry.len()]),
         material_states: [BlockStateId(0); 6],
         blocks_fluid_flow: Default::default(),

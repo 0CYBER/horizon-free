@@ -18,7 +18,7 @@ fn a_mob_presses_a_plate_only_inside_the_simulation_distance() {
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
         game.settings.simulation_distance = 4;
         game.settings.render_distance = 12;
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let stone = registry.default_state("minecraft:stone").unwrap();
         let plate = registry
             .default_state("minecraft:stone_pressure_plate")

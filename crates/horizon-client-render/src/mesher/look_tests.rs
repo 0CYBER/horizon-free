@@ -50,7 +50,7 @@ fn mesh_for(
 }
 
 fn state(f: &Fixture, name: &str, properties: &[(&str, &str)]) -> u32 {
-    let registry = f.assets.registry;
+    let registry = &f.assets.registry;
     let mut state = registry
         .state(registry.default_state(name).unwrap())
         .unwrap()

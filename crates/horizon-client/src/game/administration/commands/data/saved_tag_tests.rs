@@ -386,7 +386,7 @@ fn block_entity_components_survive_commands_and_chunk_reload() {
 
         let live = game.world.chunks.get(&(0, 0)).unwrap().clone();
         let chunk = game.with_entities([&live]).remove(0);
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let encoded = save::encode(&chunk, registry, game.res.biomes());
         let mut reloaded = save::decode(&encoded, registry, game.res.biomes()).unwrap();
         game.world.install_chunk_block_entities(&mut reloaded);

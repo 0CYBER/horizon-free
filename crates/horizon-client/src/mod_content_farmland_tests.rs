@@ -187,7 +187,7 @@ fn farmland_base_reaches_drying_cover_and_trample() {
     );
     let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
     let assets = Assets::load(&root).unwrap();
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let behaviours = Behaviours::load(registry, &root).unwrap();
     let table = BlockTableFile::open(&root.join("movement-properties.nbt"), registry).unwrap();
     let properties = MovementProperties::from_table(table.table("movement").unwrap()).unwrap();

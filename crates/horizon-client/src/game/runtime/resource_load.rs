@@ -309,7 +309,7 @@ pub(super) fn load_core(
     progress.set(1);
     let item_data =
         Arc::new(mods::load_item_data(root, role, load_role.owning).map_err(|e| e.to_string())?);
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let occlusion = SharedOcclusion::default();
     let occlusion = &occlusion;
     let entity_models_for_render = entity_models.clone();
@@ -454,7 +454,7 @@ pub(super) fn gameplay_tables(
     // The game folder's snapshot when it matches this build and these
     // sources: parsing the two documents below is most of this step.
     let mut behaviours_read = Some(Vec::new());
-    let (facts, behaviour_sources) = match BlockFacts::load_snapshot(root, assets.registry) {
+    let (facts, behaviour_sources) = match BlockFacts::load_snapshot(root, &assets.registry) {
         Some(facts) => (facts, None),
         None => {
             // Stamps of the sources before they are read, so the background
@@ -469,10 +469,10 @@ pub(super) fn gameplay_tables(
                 horizon_world::json_file::read(&root.join("block-behaviours.json"))
                     .map_err(|e| e.to_string())?;
             let (facts, gameplay_projection) =
-                BlockFacts::load_with_projection(root, assets.registry, &behaviour_json, parallel)
+                BlockFacts::load_with_projection(root, &assets.registry, &behaviour_json, parallel)
                     .map_err(|e| e.to_string())?;
             if let Some(stamps_before) = &stamps_before {
-                facts.store_snapshot(root, assets.registry, stamps_before);
+                facts.store_snapshot(root, &assets.registry, stamps_before);
             }
             behaviours_read = stamps_before;
             (facts, Some((behaviour_json, gameplay_projection)))
@@ -482,7 +482,7 @@ pub(super) fn gameplay_tables(
     progress.set(2);
     let (light, motion) = std::thread::scope(|scope| {
         let light = Step::spawn(scope, parallel, "light", || {
-            let occlusion = shared_occlusion(root, assets.registry, occlusion)?;
+            let occlusion = shared_occlusion(root, &assets.registry, occlusion)?;
             startup::time("core.light", || {
                 LightTables::load_with_occlusion(occlusion, &facts)
             })
@@ -912,7 +912,7 @@ pub(super) fn load_resources_with_source(
     // open, which checks them, waits for these resources.
     {
         use horizon_client::save::level_mods;
-        let registry = assets.registry;
+        let registry = &assets.registry;
         let names = (0..registry.len() as u32)
             .filter_map(|id| registry.state(horizon_world::registry::BlockStateId(id)))
             .map(|state| state.name.as_str());
@@ -956,7 +956,7 @@ pub(super) fn load_resources_with_source(
         let data_namespaces = level_mods::registry_entry_namespaces(resolved.data_changes());
         // The mods' `without_mod` replacements, against everything registered.
         if let Some(replacements) = level_mods::replacements() {
-            let registry = assets.registry;
+            let registry = &assets.registry;
             let blocks = (0..registry.len() as u32)
                 .filter_map(|id| registry.state(horizon_world::registry::BlockStateId(id)))
                 .map(|state| state.name.as_str());
@@ -992,22 +992,22 @@ pub(super) fn load_resources_with_source(
             folder,
             &root,
             resolved.data_changes(),
-            assets.registry,
+            &assets.registry,
             biomes.clone(),
             item_data.clone(),
             &additional_data,
         );
     }
-    api_values::resolve_block_definitions(assets.registry)?;
-    mods::extend_poi_types(assets.registry);
-    mods::register_cauldron_fluid_contents(assets.registry);
+    api_values::resolve_block_definitions(&assets.registry)?;
+    mods::extend_poi_types(&assets.registry);
+    mods::register_cauldron_fluid_contents(&assets.registry);
     let tables = Arc::new(startup::time("pack.mesh_tables", || {
         MeshTables::new(
             &assets,
             &render,
             &facts,
             visibility,
-            api_values::mod_tint_values(assets.registry)?,
+            api_values::mod_tint_values(&assets.registry)?,
         )
         .map(|tables| {
             // The packs' Polytone colormaps only tint what a client draws
@@ -1015,7 +1015,7 @@ pub(super) fn load_resources_with_source(
             if headless {
                 tables
             } else {
-                tables.with_polytone_colormaps(resolved.source(), assets.registry)
+                tables.with_polytone_colormaps(resolved.source(), &assets.registry)
             }
         })
     })?);

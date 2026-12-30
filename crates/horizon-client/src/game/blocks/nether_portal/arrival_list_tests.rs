@@ -147,7 +147,7 @@ fn an_arriving_pearl_moves_in_its_regions_first_tick() {
 #[ignore = "daily"]
 fn a_falling_stand_leaves_its_region_before_it_moves() {
     regions_tests::with_worker_region(Dim::Overworld, |region, _| {
-        let registry = region.pack.assets.registry;
+        let registry = &region.pack.assets.registry;
         let portal = registry.default_state("minecraft:nether_portal").unwrap();
         region.world.set(4, 80, 4, portal).unwrap();
         let stand = horizon_client::entities::ArmorStand::new(1, Vec3::new(4.5, 80.5, 4.5), 0.0);

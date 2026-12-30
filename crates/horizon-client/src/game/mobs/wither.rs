@@ -50,7 +50,7 @@ impl Game<'_> {
             position[1].floor() as i32,
             position[2].floor() as i32,
         ];
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let rose = registry.default_state("minecraft:wither_rose");
         // NeoForge: `canEntityGrief` for the wither.
         if self.can_entity_grief(Some(wither))

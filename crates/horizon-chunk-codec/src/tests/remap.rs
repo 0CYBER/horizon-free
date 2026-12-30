@@ -44,7 +44,7 @@ fn registry_from_json(json: &[u8]) -> Assets {
     let mut flags = vec![(false, false, true, true); count];
     flags[0] = (true, false, false, false);
     Assets {
-        registry: Box::leak(Box::new(registry)),
+        registry,
         properties: Properties::for_tests(&flags),
         material_states: [BlockStateId(0); 6],
         blocks_fluid_flow: Default::default(),
@@ -123,7 +123,7 @@ fn remaps_blocks_biomes_and_ticks_across_reordered_and_extended_registries() {
     let biomes_b = biomes_from_names(&["desert", "forest", "plains"]);
     let tables_b = SaveTables::new(&assets_b);
     let ctx_b = BackendContext {
-        registry: assets_b.registry,
+        registry: &assets_b.registry,
         biomes: &biomes_b,
         tables: Some(&tables_b),
         shape: LevelShape::OVERWORLD,
@@ -216,7 +216,7 @@ fn missing_entries_fail_only_when_referenced_by_the_chunk() {
     let biomes_c = biomes_from_names(&["plains"]);
     let tables_c = SaveTables::new(&assets_c);
     let ctx_c = BackendContext {
-        registry: assets_c.registry,
+        registry: &assets_c.registry,
         biomes: &biomes_c,
         tables: Some(&tables_c),
         shape: LevelShape::OVERWORLD,
@@ -273,7 +273,7 @@ fn corrupt_or_missing_table_map_is_refused() {
         ],"defaults":{"minecraft:air":0,"minecraft:chest":1,"minecraft:stone":2}}"#,
     );
     let ctx_b = BackendContext {
-        registry: assets_b.registry,
+        registry: &assets_b.registry,
         ..ctx_a
     };
 
@@ -325,7 +325,7 @@ fn ignores_unused_stale_palette_entries_when_remapping() {
     let biomes_c = biomes_from_names(&["plains"]);
     let tables_c = SaveTables::new(&assets_c);
     let ctx_c = BackendContext {
-        registry: assets_c.registry,
+        registry: &assets_c.registry,
         biomes: &biomes_c,
         tables: Some(&tables_c),
         shape: LevelShape::OVERWORLD,
@@ -453,7 +453,7 @@ fn remaps_global_palette_across_global_width_change() {
     );
     let tables_narrow = SaveTables::new(&assets_narrow);
     let ctx_narrow = BackendContext {
-        registry: assets_narrow.registry,
+        registry: &assets_narrow.registry,
         biomes: ctx_a.biomes,
         tables: Some(&tables_narrow),
         shape: LevelShape::OVERWORLD,
@@ -527,7 +527,7 @@ fn delta_replacing_removed_block_section_remaps_cleanly_and_missing_property_is_
     let biomes_d = biomes_from_names(&["plains"]);
     let tables_d = SaveTables::new(&assets_d);
     let ctx_d = BackendContext {
-        registry: assets_d.registry,
+        registry: &assets_d.registry,
         biomes: &biomes_d,
         tables: Some(&tables_d),
         shape: LevelShape::OVERWORLD,
