@@ -282,6 +282,7 @@ One corner of a block's surface, for `fn vertex(input: VertexInput) -> vec3<f32>
 | `section_visibility` | `f32` | With `[vertex]`, the section's fade-in progress, 0..1, before the near-camera adjustment. 1 where no section is fading. The renderer still applies the usual fade. |
 | `quad_uv_center` | `vec3<f32>` | With `[vertex]`, xy is the average of the four original corner UVs, in the units of `uv`, and z is 1 when known. Available for solid terrain drawn from section pages and displacement grids, including their shadows. Direct vertex-buffer draws (including translucent terrain) have z = 0 and xy = 0. Test z before using xy. |
 | `block_emission` | `f32` | With `[vertex]`, the light level the block or fluid gives off divided by 15, as in `MaterialInput.emission`. This is independent of received block light (`light.x`). |
+| `block_center` | `vec4<f32>` | With `[vertex]`, xyz is the owning block centre minus the original position in blocks. The w component is 1 when the mesher verified a unique source and 0 otherwise. Check w first. Available on tagged solid section pages and displacement grids, including shadows. Direct vertex buffers, merged quads and unsupported geometry return zero. |
 
 Resources (bind group 3):
 

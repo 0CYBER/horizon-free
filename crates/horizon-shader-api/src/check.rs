@@ -242,7 +242,10 @@ impl CheckedStage {
 /// ray scene's own looks (`RAY_LOOK_FIELDS`), not the arenas'.
 const LOOK_FIELDS: [(&str, &[&str]); 2] = [
     ("MaterialInput", &["tint", "shade", "ao", "face"]),
-    ("VertexInput", &["tint", "shade", "ao", "face"]),
+    (
+        "VertexInput",
+        &["tint", "shade", "ao", "face", "block_center"],
+    ),
 ];
 
 /// A terrain hit's fields that only its quad's look holds: a stage against the scene that reads

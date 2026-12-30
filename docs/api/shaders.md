@@ -81,6 +81,7 @@ file = "vertex.wgsl"
 # (solid section pages and displacement grids). Direct vertex buffers, including
 # translucent terrain, have .z = 0. Keep the original position or use a fallback there.
 # VertexInput.block_emission gives the emitted block light level divided by 15.
+# VertexInput.block_center.xyz points to the owning centre when .w is 1.
 
 [frame]                    # optional
 fog = "pack"               # optional: the pack fogs what its stages draw itself (Horizon does under "engine", the default)

@@ -388,6 +388,65 @@ mod section_mesh_tests {
     use super::*;
 
     #[test]
+    fn coincident_faces_keep_distinct_source_cells() {
+        let quad = [[1., 0., 0.], [1., 1., 0.], [1., 1., 1.], [1., 0., 1.]]
+            .map(|pos| TerrainVertex::new(pos, [0.; 2], 0, 0, 0));
+        assert_eq!(QuadLook::owner_tag(&quad, [0, 0, 0]), 2);
+        assert_eq!(QuadLook::owner_tag(&quad, [1, 0, 0]), 1);
+        assert_eq!(QuadLook::owner_tag(&quad, [2, 0, 0]), 0);
+        let mut mesh = SectionMesh::default();
+        mesh.solid.extend(quad);
+        mesh.translucent.extend(quad);
+        let look = QuadLook([0x25234567, 0xabcdef01]);
+        mesh.solid_looks.push(look);
+        mesh.translucent_looks.push(look);
+        mesh.mark_owners([0, 0], [0, 0, 0]);
+        for marked in [mesh.solid_looks[0], mesh.translucent_looks[0]] {
+            assert_eq!(marked.0, [0xa5234567, 0xabcdef01]);
+        }
+    }
+
+    #[test]
+    fn owner_marks_only_new_model_and_fluid_quads_at_section_edges() {
+        let look = QuadLook([0x25234567, 0xabcdef01]);
+        for x in [0, 15] {
+            let cell = [x, 1, 0];
+            let corner = |dx, y, z| {
+                TerrainVertex::new([x as f32 + dx, y, z], [0.; 2], 5, 0xff123456, 0x8070)
+            };
+            // Offset cross plane extends outside the block. The fluid cap and
+            // its back face share the model's owner but have a different bias.
+            let plant = [
+                corner(-0.2, 1., 0.),
+                corner(0.8, 1., 1.),
+                corner(0.8, 2., 1.),
+                corner(-0.2, 2., 0.),
+            ];
+            let cap = [
+                corner(0., 2., 0.),
+                corner(1., 2., 0.),
+                corner(1., 2., 1.),
+                corner(0., 2., 1.),
+            ];
+            let mut mesh = SectionMesh::default();
+            mesh.solid.extend(cap);
+            mesh.solid.extend(plant);
+            mesh.solid_looks.extend([look; 2]);
+            mesh.translucent.extend(cap);
+            mesh.translucent.extend(cap.into_iter().rev());
+            mesh.translucent_looks.extend([look; 2]);
+            let before = bytemuck::cast_slice::<_, u8>(&mesh.solid).to_vec();
+            mesh.mark_owners([4, 0], cell);
+            assert_eq!(bytemuck::cast_slice::<_, u8>(&mesh.solid), before);
+            assert_eq!(mesh.solid_looks[0], look);
+            assert_eq!(mesh.solid_looks[1].0, [0x65234567, 0xabcdef01]);
+            for fluid in mesh.translucent_looks {
+                assert_eq!(fluid.0, [0xa5234567, 0xabcdef01]);
+            }
+        }
+    }
+
+    #[test]
     fn compute_bounds_empty_solid_and_translucent() {
         let mut mesh = SectionMesh::default();
         assert_eq!(mesh.compute_bounds(), None);
@@ -573,7 +632,8 @@ impl TerrainSource {
 /// shared by narrow records (`narrow::with_looks`).
 ///
 /// - word 0: the tint (0xBBGGRR, as the vertex colour holds it), bits 24..27 the face's shade
-///   (`SHADES`' index + 1; 0: no look), bits 27..30 the face (`Direction` order);
+///   (`SHADES`' index + 1; 0: no look), bits 27..30 the face (`Direction` order),
+///   bits 30..32 the source-verified centre selector (0 unavailable, 1 positive, 2 negative);
 /// - word 1: each corner's ambient occlusion before the shade (`floor(ao * 255)`), corner 0 low.
 ///
 /// The light level the surface gives off is the vertex's (`giving_off`).
@@ -584,6 +644,22 @@ pub struct QuadLook(pub [u32; 2]);
 /// (A fluid's side takes the top's shade times its own: 0.72 and 0.54 under Nether shading.)
 pub const SHADES: [f32; 7] = [0.5, 0.6, 0.8, 0.9, 1.0, 0.72, 0.54];
 impl QuadLook {
+    /// The shader can recover the cell from a face centre only if the mesher verified
+    /// it against the actual source. Bias towards either side of a boundary, leaving
+    /// a 1/64 block margin for packed positions and different summation orders.
+    fn owner_tag(quad: &[TerrainVertex; 4], cell: [i32; 3]) -> u32 {
+        let [a, b, c, d] = quad.each_ref().map(|v| glam::Vec3A::from_array(v.pos));
+        let midpoint = (a + b + c + d) * 0.25;
+        let delta = midpoint - glam::Vec3A::from_array(cell.map(|n| n as f32)) - 0.5;
+        if (delta + 0.03125).abs().max_element() < 0.484375 {
+            1
+        } else if (delta - 0.03125).abs().max_element() < 0.484375 {
+            2
+        } else {
+            0
+        }
+    }
+
     /// `tint` as 0xRRGGBB, `shade` one of `SHADES` (another reads as 1), `ao` each corner's
     /// brightness 0..1.
     pub(crate) fn new(tint: u32, shade: f32, face: u32, ao: [f32; 4]) -> Self {
@@ -1464,6 +1540,9 @@ impl SectionMesh {
                         self.solid_looks[write] = self.solid_looks[read];
                     }
                 }
+                if has_looks && dims[read] != [1, 1] {
+                    self.solid_looks[write].0[0] &= 0x3fff_ffff;
+                }
                 dims[write] = dims[read];
                 write += 1;
             }
@@ -1481,6 +1560,22 @@ impl SectionMesh {
 
     /// Every face emitted since `start` belongs to this block, including multipart,
     /// connected-texture pieces, overlays and duplicated/back-facing fluid faces.
+    fn mark_owners(&mut self, start: [usize; 2], cell: [i32; 3]) {
+        for (vertices, looks, first) in [
+            (&self.solid, &mut self.solid_looks, start[0]),
+            (&self.translucent, &mut self.translucent_looks, start[1]),
+        ] {
+            if vertices.len() == first || looks.len() * 4 != vertices.len() {
+                continue;
+            }
+            let quads = vertices[first..].as_chunks::<4>().0;
+            for (look, quad) in looks[first / 4..].iter_mut().zip(quads) {
+                look.0[0] = (look.0[0] & 0x3fff_ffff) | QuadLook::owner_tag(quad, cell) << 30;
+            }
+        }
+    }
+
+    /// Record the state and source cell for the translated shader layout.
     fn record_source(&mut self, start: [usize; 2], source: TerrainSource) {
         for (vertices, sources, start) in [
             (&self.solid, &mut self.solid_sources, start[0]),
@@ -4014,6 +4109,9 @@ impl Mesher<'_> {
                                 &mut out,
                                 [x, y, z],
                             );
+                            if self.looks {
+                                out.mark_owners(start, [x, y, z]);
+                            }
                             if self.shader_pack {
                                 out.record_source(
                                     start,
@@ -4242,6 +4340,9 @@ impl Mesher<'_> {
                                 side.map(|(_, side)| side),
                             );
                         }
+                    }
+                    if self.looks {
+                        out.mark_owners(start, [x, y, z]);
                     }
                     if self.shader_pack {
                         out.record_source(

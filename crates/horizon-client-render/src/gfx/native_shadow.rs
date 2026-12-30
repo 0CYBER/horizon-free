@@ -45,12 +45,12 @@ fn horizon_shadow_vertex(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<
     return out;
 }
 // `slot`: the quad's look address; `corner` its corner index.
-fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner: u32, center: vec3<f32>)
+fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner: u32, center: vec3<f32>, owner: vec4<f32>)
     -> HorizonShadowOut {
     let atlas = horizon_terrain_terrain_uv(c.uv, origin.w);
     let look = horizon_look(slot);
     let pos = horizon_material_displace(c.position + origin.xyz, atlas, c.layer, c.color, c.light,
-        look, horizon_look_ao(look, corner), origin.w, center);
+        look, horizon_look_ao(look, corner), origin.w, center, owner);
     return horizon_shadow_vertex(pos, atlas, c.layer, c.color);
 }
 @vertex fn horizon_shadow_vs(@builtin(vertex_index) vertex: u32,
@@ -58,7 +58,7 @@ fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner
     @location(2) layer: u32, @location(3) color: vec4<f32>, @location(4) light: vec2<u32>,
     @location(5) origin: vec4<f32>) -> HorizonShadowOut {
     return horizon_shadow_terrain(HorizonCorner(position, uv, layer, color, light), origin, vertex,
-        vertex & 3u, vec3<f32>(0.0));
+        vertex & 3u, vec3<f32>(0.0), vec4<f32>(0.0));
 }
 @vertex fn horizon_shadow_vs_flat(
     @builtin(vertex_index) index: u32,
@@ -67,7 +67,7 @@ fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner
 ) -> HorizonShadowOut {
     let origin = horizon_terrain_slot_origins[horizon_terrain_block_slots[index >> 6u]];
     return horizon_shadow_terrain(HorizonCorner(position, uv, layer, color, light), origin, index,
-        index & 3u, vec3<f32>(0.0));
+        index & 3u, vec3<f32>(0.0), vec4<f32>(0.0));
 }
 // Solid draws reading the arena page (`SECTION_CORNER`), in either layout of the solid quads.
 @vertex fn horizon_shadow_vs_section(@builtin(vertex_index) vertex: u32,
@@ -75,14 +75,16 @@ fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner
     let s = horizon_terrain_section_corner(vertex);
     return horizon_shadow_terrain(horizon_terrain_corner_inputs(s.c), origin,
         horizon_look_address(s, vertex), vertex & 3u,
-        horizon_quad_center(vertex, origin.w, horizon_terrain_corner_inputs(s.c).uv));
+        horizon_quad_center(vertex, origin.w, horizon_terrain_corner_inputs(s.c).uv),
+        horizon_cell_center(vertex, horizon_terrain_corner_inputs(s.c).position, horizon_look_address(s, vertex)));
 }
 @vertex fn horizon_shadow_vs_section_flat(@builtin(vertex_index) vertex: u32) -> HorizonShadowOut {
     let s = horizon_terrain_section_corner(vertex);
     let origin = horizon_corner_origin(s);
     return horizon_shadow_terrain(horizon_terrain_corner_inputs(s.c), origin,
         horizon_look_address(s, vertex), vertex & 3u,
-        horizon_quad_center(vertex, origin.w, horizon_terrain_corner_inputs(s.c).uv));
+        horizon_quad_center(vertex, origin.w, horizon_terrain_corner_inputs(s.c).uv),
+        horizon_cell_center(vertex, horizon_terrain_corner_inputs(s.c).position, horizon_look_address(s, vertex)));
 }
 @fragment fn horizon_shadow_fs(in: HorizonShadowOut) {
     if horizon_shadow_taken(in.base, in.layer) { discard; }
@@ -728,6 +730,7 @@ fn shader_source(
     };
     let displace = super::native_material::vertex_emission(displace, &head);
     let displace = super::native_material::quad_uv_entries(&head, &displace);
+    let displace = super::native_material::owner_entries(&head, &displace);
     let coverage = match caster {
         Some((source, extra_outputs)) => {
             let ids = if grid.is_none() && vertex.is_none() {

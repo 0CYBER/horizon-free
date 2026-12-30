@@ -1913,6 +1913,7 @@ struct InputFeatures {
     vertex: bool,
     quad_uv: bool,
     block_emission: bool,
+    owner: bool,
     shaded: bool,
     lit: bool,
     light_source: bool,
@@ -2114,8 +2115,15 @@ impl StageKind {
         let vertex = input.vertex;
         let quad_uv = input.quad_uv;
         let block_emission = input.block_emission;
+        let owner = input.owner;
         if self == StageKind::Vertex {
-            out += &crate::inputs::vertex_input_with_uv(shaded, vertex, quad_uv, block_emission);
+            out += &crate::inputs::vertex_input_with_uv(
+                shaded,
+                vertex,
+                quad_uv,
+                block_emission,
+                owner,
+            );
         } else {
             out += &crate::inputs::declared(
                 self.input(),
@@ -2130,7 +2138,13 @@ impl StageKind {
         }
         if self == StageKind::Material {
             // The vertex stage's file joins the material's module (`compose`).
-            out += &crate::inputs::vertex_input_with_uv(shaded, vertex, quad_uv, block_emission);
+            out += &crate::inputs::vertex_input_with_uv(
+                shaded,
+                vertex,
+                quad_uv,
+                block_emission,
+                owner,
+            );
             out += &DISPLACEMENT_INPUT.wgsl();
         }
         for r in self.resources() {
@@ -2863,6 +2877,13 @@ pub fn has_block_emission_input(source: &str) -> bool {
     )
 }
 
+/// Does the composed vertex/material module include the optional block centre input?
+/// The prelude carries the pack-wide decision even if another file opted in.
+/// Match the checker's identifiers, so comments and longer names do not count.
+pub fn has_owner_input(source: &str) -> bool {
+    texts_name(std::iter::once(source), &[crate::inputs::VERTEX_OWNER.name])
+}
+
 /// Whether the files of `pack` name one of `names` anywhere outside a comment, dead code included.
 fn files_name(pack: &Pack, names: &[&str]) -> bool {
     let texts = pack
@@ -3060,10 +3081,12 @@ pub(crate) fn compose_traced(
     let quad_uv = m.vertex.is_some() && files_name(pack, &[crate::inputs::VERTEX_QUAD_UV.name]);
     let block_emission =
         m.vertex.is_some() && files_name(pack, &[crate::inputs::VERTEX_BLOCK_EMISSION.name]);
+    let owner = m.vertex.is_some() && files_name(pack, &[crate::inputs::VERTEX_OWNER.name]);
     let input = InputFeatures {
         vertex: m.vertex.is_some(),
         quad_uv,
         block_emission,
+        owner,
         shaded: names_shaded_tint(pack),
         lit: names_lit_tint(pack),
         light_source: names_light_source(pack),
@@ -3205,6 +3228,9 @@ pub(crate) fn compose_traced(
         }
         if block_emission {
             args.push_str(", 0.0");
+        }
+        if owner {
+            args.push_str(", vec4<f32>(0.0)");
         }
         let vertex = kind.entries().replace(SHADED_TINT_ARGUMENT, &args);
         push("<entries>", &entries(&vertex));

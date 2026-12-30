@@ -243,7 +243,8 @@ fn horizon_displace_step(v: u32, q: HorizonDisplaceQuad) -> HorizonDisplacePoint
     p.ao = horizon_displace_ao(q.look, s, t);
     p.base = horizon_material_displace(position, p.uv, q.c0.layer, p.color,
         vec2<u32>(p.light + 0.5), p.look, p.ao, q.section_w,
-        vec3<f32>(0.25 * (q.c0.uv + q.c1.uv + q.c2.uv + q.c3.uv), 1.0));
+        vec3<f32>(0.25 * (q.c0.uv + q.c1.uv + q.c2.uv + q.c3.uv), 1.0),
+        horizon_owner_at(q.c0.position + q.c1.position + q.c2.position + q.c3.position, position - q.origin, p.look));
     p.near = 1.0 - smoothstep(0.75 * horizon_displace_distance, horizon_displace_distance - 0.1,
         length(p.base));
     p.position = p.base - p.normal * depth;
@@ -280,7 +281,8 @@ fn horizon_displace_point(v: u32, instance: u32) -> HorizonDisplacePoint {
     p.ao = horizon_displace_ao(look, s, t);
     p.base = horizon_material_displace(position + section.origin.xyz, p.uv, c0.layer, p.color,
         vec2<u32>(p.light + 0.5), p.look, p.ao, section.origin.w,
-        vec3<f32>(0.25 * (c0.uv + c1.uv + c2.uv + c3.uv), 1.0));
+        vec3<f32>(0.25 * (c0.uv + c1.uv + c2.uv + c3.uv), 1.0),
+        horizon_owner_at(c0.position + c1.position + c2.position + c3.position, position, p.look));
     let layer = c0.layer & 0x7fffu;
     // The heights at about a texel a cell.
     let lods = i32(textureNumLevels(horizon_pbr_normals)) - 1;

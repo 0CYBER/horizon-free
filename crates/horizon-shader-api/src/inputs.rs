@@ -799,8 +799,15 @@ pub const VERTEX_QUAD_UV: Field = Field {
     doc: "With `[vertex]`, xy is the average of the four original corner UVs, in the units of `uv`, and z is 1 when known. Available for solid terrain drawn from section pages and displacement grids, including their shadows. Direct vertex-buffer draws (including translucent terrain) have z = 0 and xy = 0. Test z before using xy.",
 };
 
+/// Vector to the owning block centre and an explicit availability flag.
+pub const VERTEX_OWNER: Field = Field {
+    name: "block_center",
+    ty: "vec4<f32>",
+    doc: "With `[vertex]`, xyz is the owning block centre minus the original position in blocks. The w component is 1 when the mesher verified a unique source and 0 otherwise. Check w first. Available on tagged solid section pages and displacement grids, including shadows. Direct vertex buffers, merged quads and unsupported geometry return zero.",
+};
+
 pub fn vertex_input(shaded_tint: bool, vertex: bool) -> String {
-    vertex_input_with_uv(shaded_tint, vertex, false, false)
+    vertex_input_with_uv(shaded_tint, vertex, false, false, false)
 }
 
 pub(crate) fn vertex_input_with_uv(
@@ -808,6 +815,7 @@ pub(crate) fn vertex_input_with_uv(
     vertex: bool,
     quad_uv: bool,
     block_emission: bool,
+    owner: bool,
 ) -> String {
     let mut out = shaded(&VERTEX_INPUT, shaded_tint);
     if vertex {
@@ -816,6 +824,7 @@ pub(crate) fn vertex_input_with_uv(
             .into_iter()
             .chain(quad_uv.then_some(VERTEX_QUAD_UV))
             .chain(block_emission.then_some(VERTEX_BLOCK_EMISSION))
+            .chain(owner.then_some(VERTEX_OWNER))
         {
             out += &format!("    {}: {},\n", f.name, f.ty);
         }

@@ -778,6 +778,38 @@ fn block_emission_is_opt_in_and_shared_with_the_material() {
 }
 
 #[test]
+fn block_center_is_opt_in_and_shared_with_the_material() {
+    let mut files = sample().files;
+    let manifest = String::from_utf8(files[MANIFEST].clone()).unwrap();
+    files.insert(
+        MANIFEST.into(),
+        format!("{manifest}\n[vertex]\nfile = \"corner.wgsl\"\n").into_bytes(),
+    );
+    for (input, enabled) in [
+        ("i.position", false),
+        ("i.position /* block_center: vec4<f32> */", false),
+        ("i.position // block_center: vec4<f32>\n", false),
+        ("i.position + i.block_center.xyz * i.block_center.w", true),
+    ] {
+        files.insert(
+            "corner.wgsl".into(),
+            format!("fn vertex(i: VertexInput) -> vec3<f32> {{ return {input}; }}").into_bytes(),
+        );
+        let report = check(&Pack::from_files(files.clone()).unwrap()).unwrap();
+        for kind in [StageKind::Vertex, StageKind::Material] {
+            let stage = report.stages.iter().find(|s| s.kind == kind).unwrap();
+            if kind == StageKind::Vertex {
+                assert_eq!(stage.reads_looks(), enabled);
+            }
+            assert_eq!(
+                horizon_shader_api::stages::has_owner_input(&stage.source),
+                enabled
+            );
+        }
+    }
+}
+
+#[test]
 fn a_material_reads_its_block_texture() {
     let mut files = sample().files;
     let pack = Pack::from_files(files.clone()).unwrap();
