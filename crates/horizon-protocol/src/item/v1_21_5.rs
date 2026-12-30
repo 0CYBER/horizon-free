@@ -207,29 +207,14 @@ fn typed_entity_down(kind: i32, r: &mut Reader) -> Result<Vec<u8>> {
             }
         }
         component::MOB_VISIBILITY => {
-            match r.varint()? {
-                0 => {
-                    w.varint(0);
-                    w.string(&r.string(32767)?);
-                }
-                first => {
-                    let n = usize::try_from(first)
-                        .map_err(|_| Error::new("negative holder set size"))?
-                        - 1;
-                    if n > r.remaining() {
-                        return Err(Error::new("holder set past the end"));
-                    }
-                    let types: Vec<i32> = (0..n)
-                        .map(|_| r.varint().map(ids::entity_type))
-                        .collect::<Result<Vec<_>>>()?
-                        .into_iter()
-                        .filter(|&ty| ty >= 0)
-                        .collect();
-                    w.varint(types.len() as i32 + 1);
-                    for ty in types {
-                        w.varint(ty);
-                    }
-                }
+            if let Some(n) = holder_set_len(r, &mut w)? {
+                let types: Vec<i32> = (0..n)
+                    .map(|_| r.varint().map(ids::entity_type))
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter()
+                    .filter(|&ty| ty >= 0)
+                    .collect();
+                write_holder_ids(&mut w, types);
             }
             w.f32(r.f32()?);
         }
@@ -246,30 +231,17 @@ fn typed_entity_down(kind: i32, r: &mut Reader) -> Result<Vec<u8>> {
 /// maps it.
 fn renumber_damage_holder_set(r: &mut Reader) -> Result<Vec<u8>> {
     let mut w = Writer::new();
-    match r.varint()? {
-        0 => {
-            w.varint(0);
-            w.string(&r.string(32767)?);
-        }
-        first => {
-            let n = usize::try_from(first).map_err(|_| Error::new("negative holder set size"))? - 1;
-            if n > r.remaining() {
-                return Err(Error::new("holder set past the end"));
-            }
-            let types: Vec<i32> = (0..n)
-                .map(|_| {
-                    r.varint()
-                        .map(|id| ids::synced_down("minecraft:damage_type", id))
-                })
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .flatten()
-                .collect();
-            w.varint(types.len() as i32 + 1);
-            for dtype in types {
-                w.varint(dtype);
-            }
-        }
+    if let Some(n) = holder_set_len(r, &mut w)? {
+        let types: Vec<i32> = (0..n)
+            .map(|_| {
+                r.varint()
+                    .map(|id| ids::synced_down("minecraft:damage_type", id))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        write_holder_ids(&mut w, types);
     }
     Ok(w.data)
 }
@@ -280,35 +252,22 @@ fn renumber_damage_holder_set(r: &mut Reader) -> Result<Vec<u8>> {
 /// an item with no counterpart on the other side drops out of the set.
 pub(super) fn renumber_item_holder_set(r: &mut Reader) -> Result<Vec<u8>> {
     let mut w = Writer::new();
-    match r.varint()? {
-        0 => {
-            w.varint(0);
-            w.string(&r.string(32767)?);
-        }
-        first => {
-            let n = usize::try_from(first).map_err(|_| Error::new("negative holder set size"))? - 1;
-            if n > r.remaining() {
-                return Err(Error::new("holder set past the end"));
-            }
-            let items: Vec<i32> = (0..n)
-                .map(|_| {
-                    r.varint().map(|item| match ids::active() {
-                        // Down keeps only direct counterparts: a stand-in would
-                        // read as a repair material the pinned set does not name
-                        // (recipe ingredients drop substitutes for the same reason).
-                        Some((ids, ids::Way::Down)) => ids.item.down(item),
-                        _ => Some(ids::item(item)).filter(|&mapped| mapped >= 0),
-                    })
+    if let Some(n) = holder_set_len(r, &mut w)? {
+        let items: Vec<i32> = (0..n)
+            .map(|_| {
+                r.varint().map(|item| match ids::active() {
+                    // Down keeps only direct counterparts: a stand-in would
+                    // read as a repair material the pinned set does not name
+                    // (recipe ingredients drop substitutes for the same reason).
+                    Some((ids, ids::Way::Down)) => ids.item.down(item),
+                    _ => Some(ids::item(item)).filter(|&mapped| mapped >= 0),
                 })
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .flatten()
-                .collect();
-            w.varint(items.len() as i32 + 1);
-            for item in items {
-                w.varint(item);
-            }
-        }
+            })
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        write_holder_ids(&mut w, items);
     }
     Ok(w.data)
 }
@@ -496,29 +455,14 @@ fn consume_effect_rewrite(r: &mut Reader, up: bool) -> Result<Vec<u8>> {
         // remove_effects: a mob effect holder set.
         1 => {
             w.varint(1);
-            match r.varint()? {
-                0 => {
-                    w.varint(0);
-                    w.string(&r.string(32767)?);
-                }
-                first => {
-                    let n = usize::try_from(first)
-                        .map_err(|_| Error::new("negative holder set size"))?
-                        - 1;
-                    if n > r.remaining() {
-                        return Err(Error::new("holder set past the end"));
-                    }
-                    let types: Vec<i32> = (0..n)
-                        .map(|_| r.varint().map(|id| remap_effect(id, up)))
-                        .collect::<Result<Vec<_>>>()?
-                        .into_iter()
-                        .flatten()
-                        .collect();
-                    w.varint(types.len() as i32 + 1);
-                    for ty in types {
-                        w.varint(ty);
-                    }
-                }
+            if let Some(n) = holder_set_len(r, &mut w)? {
+                let types: Vec<i32> = (0..n)
+                    .map(|_| r.varint().map(|id| remap_effect(id, up)))
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                write_holder_ids(&mut w, types);
             }
         }
         // clear_all_effects.
