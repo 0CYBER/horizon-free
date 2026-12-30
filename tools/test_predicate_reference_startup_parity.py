@@ -64,6 +64,19 @@ def add_case(name, files, predicate=None):
     EXTRA_FILES[name] = {f'data/prg/{path}.json': value for path, value in files.items()}
 
 
+add_case('nested_cycle', {}, {'type': 'inverted', 'term': {
+    'type': 'any_of', 'terms': [{'type': 'inverted', 'term': 'prg:ref'}, 'prg:ref']}})
+add_case('table_branches', {'loot_table/rec': {'pools': [{'rolls': 1, 'entries': [
+    {'type': 'loot_table', 'value': 'prg:rec'}, {'type': 'loot_table', 'value': 'prg:rec'}]}]}})
+add_case('tag_revisit', {'tags/predicate/yes': {'values': ['prg:ref', 'prg:tail']},
+                         'predicate/tail': {'type': 'any_of', 'terms': '#prg:yes'}},
+         {'type': 'all_of', 'terms': '#prg:yes'})
+add_case('mixed_registry_cycle', {
+    'loot_table/rec': {'pools': [{'rolls': 1, 'entries': [{'type': 'loot_table', 'value': 'prg:rec'}]}]},
+    'item_modifier/modify': {'type': 'sequence', 'functions': ['prg:modify']},
+    'slot_source/source': {'type': 'group', 'terms': ['prg:source']},
+    'context_float_provider/value': {'type': 'conditional', 'condition': 'prg:ref', 'on_true': 1}},
+    {'type': 'inverted', 'term': 'prg:ref'})
 add_case('tag_valid', {'tags/predicate/yes': {'values': ['prg:target']}},
          {'type': 'minecraft:any_of', 'terms': '#prg:yes'})
 add_case('tag_nested_valid', {'tags/predicate/yes': {'values': ['#prg:nested']},
@@ -423,11 +436,42 @@ DIAGNOSTICS = {
     'environment_kind': ['boolean: "true"'],
     'environment_range': ['not in range'],
     'missing': ['Unbound values in registry ResourceKey[minecraft:root / minecraft:predicate]: [prg:missing]'],
-    'cycle': ['Found validation problems in loot data: :',
-              '{prg:loop@minecraft:predicate}.term'
-              '->{prg:ref@minecraft:predicate}.terms[0]: [Error] prg:loop of type minecraft:predicate is recursively called',
-              '{prg:ref@minecraft:predicate}.terms[0]'
-              '->{prg:loop@minecraft:predicate}.term: [Error] prg:ref of type minecraft:predicate is recursively called'],
+    # One 26.4.1 tree per report. Include newlines and indentation to pin grouping and order.
+    'cycle': [
+        'Found validation problems in loot data: :\n'
+        '  {prg:loop@minecraft:predicate}.term->{prg:ref@minecraft:predicate}.terms[0]: '
+        '[Error] prg:loop of type minecraft:predicate is recursively called\n'
+        '  {prg:ref@minecraft:predicate}.terms[0]->{prg:loop@minecraft:predicate}.term: '
+        '[Error] prg:ref of type minecraft:predicate is recursively called'],
+    'nested_cycle': [
+        'Found validation problems in loot data: {prg:ref@minecraft:predicate}.term.terms:\n'
+        '  [0].term: [Error] prg:ref of type minecraft:predicate is recursively called\n'
+        '  [1]: [Error] prg:ref of type minecraft:predicate is recursively called'],
+    'table_branches': [
+        'Found validation problems in loot data: {prg:rec@minecraft:loot_table}.pools[0]:\n'
+        '  .entries[0].value[0]: [Error] prg:rec of type minecraft:loot_table is recursively called\n'
+        '  .entries[1].value[0]: [Error] prg:rec of type minecraft:loot_table is recursively called'],
+    'tag_revisit': [
+        'Found validation problems in loot data: :\n'
+        '  {prg:ref@minecraft:predicate}.terms->{#prg:yes@ResourceKey[minecraft:root / minecraft:predicate]}:\n'
+        '    [0]: [Error] prg:ref of type minecraft:predicate is recursively called\n'
+        '    [1]->{prg:tail@minecraft:predicate}.terms: '
+        '[Error] #prg:yes of type ResourceKey[minecraft:root / minecraft:predicate] is recursively called\n'
+        '  {prg:tail@minecraft:predicate}.terms->{#prg:yes@ResourceKey[minecraft:root / minecraft:predicate]}:\n'
+        '    [0]->{prg:ref@minecraft:predicate}.terms: '
+        '[Error] #prg:yes of type ResourceKey[minecraft:root / minecraft:predicate] is recursively called\n'
+        '    [1]: [Error] prg:tail of type minecraft:predicate is recursively called'],
+    'mixed_registry_cycle': [
+        'Found validation problems in loot data: :\n'
+        '  {prg:ref@minecraft:predicate}.term: [Error] prg:ref of type minecraft:predicate is recursively called\n'
+        '  {prg:modify@minecraft:item_modifier}.functions[0]: '
+        '[Error] prg:modify of type minecraft:item_modifier is recursively called\n'
+        '  {prg:source@minecraft:slot_source}.terms[0]: '
+        '[Error] prg:source of type minecraft:slot_source is recursively called\n'
+        '  {prg:rec@minecraft:loot_table}.pools[0].entries[0].value[0]: '
+        '[Error] prg:rec of type minecraft:loot_table is recursively called\n'
+        '  {prg:value@minecraft:context_float_provider}.condition->{prg:ref@minecraft:predicate}.term: '
+        '[Error] prg:ref of type minecraft:predicate is recursively called'],
     'tag_missing': ['Unbound tags in registry ResourceKey[minecraft:root / minecraft:predicate]: [prg:none]'],
 }
 # A lone holder is reported as the list form's first element.
@@ -444,17 +488,30 @@ for _case in ('loot_condition_missing', 'loot_inline_missing', 'modifier_conditi
 DIAGNOSTICS['tag_required_missing'] = DIAGNOSTICS['missing']
 DIAGNOSTICS['tag_required_unused'] = DIAGNOSTICS['missing']
 DIAGNOSTICS['tag_incomplete_unused'] = DIAGNOSTICS['missing']
-DIAGNOSTICS['tag_predicate_cycle'] = ['of type minecraft:predicate is recursively called']
+DIAGNOSTICS['tag_predicate_cycle'] = [
+    'Found validation problems in loot data: {prg:ref@minecraft:predicate}.terms'
+    '->{#prg:yes@ResourceKey[minecraft:root / minecraft:predicate]}[0]: '
+    '[Error] prg:ref of type minecraft:predicate is recursively called']
 DIAGNOSTICS['invalid_identifier'] = ['Not An Id']
 DIAGNOSTICS['legacy_reference'] = ['No key type']
 DIAGNOSTICS['removed_reference_type'] = ['minecraft:reference']
 DIAGNOSTICS['legacy_predicate_list'] = ['prg:missing']
 DIAGNOSTICS['legacy_modifier_list'] = ['prg:missing']
-DIAGNOSTICS['modifier_cycle'] = ['prg:change of type minecraft:item_modifier is recursively called']
-DIAGNOSTICS['loot_cycle'] = ['prg:table of type minecraft:loot_table is recursively called']
-DIAGNOSTICS['number_cross_cycle'] = ['of type minecraft:predicate is recursively called',
-                                    'of type minecraft:context_float_provider is recursively called']
-DIAGNOSTICS['slot_cycle'] = ['prg:source of type minecraft:slot_source is recursively called']
+DIAGNOSTICS['modifier_cycle'] = [
+    'Found validation problems in loot data: {prg:change@minecraft:item_modifier}.functions[0]: '
+    '[Error] prg:change of type minecraft:item_modifier is recursively called']
+DIAGNOSTICS['loot_cycle'] = [
+    'Found validation problems in loot data: {prg:table@minecraft:loot_table}.pools[0].entries[0].value[0]: '
+    '[Error] prg:table of type minecraft:loot_table is recursively called']
+DIAGNOSTICS['number_cross_cycle'] = [
+    'Found validation problems in loot data: :\n'
+    '  {prg:ref@minecraft:predicate}.value->{prg:chance@minecraft:context_float_provider}.condition: '
+    '[Error] prg:ref of type minecraft:predicate is recursively called\n'
+    '  {prg:chance@minecraft:context_float_provider}.condition->{prg:ref@minecraft:predicate}.value: '
+    '[Error] prg:chance of type minecraft:context_float_provider is recursively called']
+DIAGNOSTICS['slot_cycle'] = [
+    'Found validation problems in loot data: {prg:source@minecraft:slot_source}.terms[0]: '
+    '[Error] prg:source of type minecraft:slot_source is recursively called']
 DIAGNOSTICS['modifier_tag_missing'] = [
     'Unbound tags in registry ResourceKey[minecraft:root / minecraft:item_modifier]: [prg:none]']
 

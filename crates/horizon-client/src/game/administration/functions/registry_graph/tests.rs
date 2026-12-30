@@ -144,8 +144,31 @@ fn cycles_keep_the_vanilla_field_paths_from_each_root() {
         error.lines,
         [concat!(
             "Found validation problems in loot data: :\n",
-            "  {prg:loop@minecraft:predicate}.term->{prg:ref@minecraft:predicate}.terms[0]: [Error] prg:loop of type minecraft:predicate is recursively called\n",
-            "  {prg:ref@minecraft:predicate}.terms[0]->{prg:loop@minecraft:predicate}.term: [Error] prg:ref of type minecraft:predicate is recursively called",
+            "  {prg:loop@minecraft:predicate}.term->{prg:ref@minecraft:predicate}.terms[0]: ",
+            "[Error] prg:loop of type minecraft:predicate is recursively called\n",
+            "  {prg:ref@minecraft:predicate}.terms[0]->{prg:loop@minecraft:predicate}.term: ",
+            "[Error] prg:ref of type minecraft:predicate is recursively called",
+        )]
+    );
+}
+
+#[test]
+fn cycles_with_a_shared_prefix_branch_at_the_first_distinct_path_element() {
+    let mut graph = Graph::default();
+    predicate(
+        &mut graph,
+        "prg:ref",
+        json!({"type":"inverted", "term":{"type":"any_of", "terms":[
+            {"type":"inverted", "term":"prg:ref"}, "prg:ref"
+        ]}}),
+    );
+    let error = graph.validate().err().unwrap();
+    assert_eq!(
+        error.lines,
+        [concat!(
+            "Found validation problems in loot data: {prg:ref@minecraft:predicate}.term.terms:\n",
+            "  [0].term: [Error] prg:ref of type minecraft:predicate is recursively called\n",
+            "  [1]: [Error] prg:ref of type minecraft:predicate is recursively called",
         )]
     );
 }
@@ -185,11 +208,13 @@ fn tags_expand_nested_optional_entries_and_detect_predicate_recursion() {
     graph.tags.insert(nested, vec![("p:ref".into(), true)]);
     let error = graph.validate().err().unwrap();
     assert!(!error.binding);
-    assert!(
-        error
-            .lines
-            .iter()
-            .any(|line| line.ends_with("p:ref of type minecraft:predicate is recursively called"))
+    assert_eq!(
+        error.lines,
+        [concat!(
+            "Found validation problems in loot data: {p:ref@minecraft:predicate}.terms",
+            "->{#p:yes@ResourceKey[minecraft:root / minecraft:predicate]}[0]: ",
+            "[Error] p:ref of type minecraft:predicate is recursively called",
+        )]
     );
 }
 

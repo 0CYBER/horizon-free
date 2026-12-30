@@ -3,6 +3,8 @@
 //! This follows the holder positions in the 26.3 codecs, rather than treating arbitrary strings
 //! in JSON as references. Binding precedes cycle validation (`RegistryDataLoader` and
 //! `ReloadableServerRegistries`); tags obey pack order, `replace`, and optional entries.
+#[path = "registry_graph/cycles.rs"]
+mod cycles;
 #[path = "registry_graph/fields.rs"]
 mod fields;
 
@@ -875,8 +877,8 @@ impl Graph {
                     .collect(),
             );
         }
-        let mut problems = Vec::new();
         let mut acyclic = BTreeSet::new();
+        let mut cycles = cycles::Report::default();
         for root in self
             .values
             .keys()
@@ -885,10 +887,10 @@ impl Graph {
             walk(
                 &graph,
                 root,
-                &root.path(),
+                None,
                 &mut BTreeMap::new(),
                 &mut acyclic,
-                &mut problems,
+                &mut cycles,
                 &mut |key, active, start| {
                     // One of the mods' files in the loop has to go: the one that closes it, if
                     // any, and a tag, which vanilla and other mods share, only for want of another.
@@ -911,19 +913,14 @@ impl Graph {
                 },
             );
         }
-        if problems.is_empty() {
-            Ok(tags)
-        } else {
-            let mut report = String::from("Found validation problems in loot data: :");
-            for problem in problems {
-                report.push('\n');
-                report.push_str(&problem);
-            }
+        if let Some(report) = cycles.message() {
             Err(Error {
                 lines: vec![report],
                 binding: false,
                 faulty,
             })
+        } else {
+            Ok(tags)
         }
     }
 }
@@ -931,43 +928,39 @@ impl Graph {
 fn walk(
     graph: &BTreeMap<Key, Vec<Edge>>,
     key: &Key,
-    path: &str,
+    parent: Option<&cycles::Step<'_>>,
     active: &mut BTreeMap<Key, usize>,
     acyclic: &mut BTreeSet<Key>,
-    problems: &mut Vec<String>,
+    cycles: &mut cycles::Report,
     closes_loop: &mut impl FnMut(&Key, &BTreeMap<Key, usize>, usize),
 ) {
     if acyclic.contains(key) {
         return;
     }
     active.insert(key.clone(), active.len());
-    let before = problems.len();
+    let before = cycles.count;
     for edge in &graph[key] {
         if !edge.follow {
             continue;
         }
-        let here = format!("{path}{}", edge.path);
+        let here = cycles::Step { parent, key, edge };
         if let Some(&start) = active.get(&edge.target) {
             closes_loop(key, active, start);
-            problems.push(format!(
-                "  {here}: [Error] {} of type minecraft:{} is recursively called",
-                edge.target.display_id(),
-                edge.target.registry.directory(),
-            ));
+            cycles.record(&here);
         } else {
             walk(
                 graph,
                 &edge.target,
-                &format!("{here}->{}", edge.target.path()),
+                Some(&here),
                 active,
                 acyclic,
-                problems,
+                cycles,
                 closes_loop,
             );
         }
     }
     active.remove(key);
-    if before == problems.len() {
+    if before == cycles.count {
         acyclic.insert(key.clone());
     }
 }
