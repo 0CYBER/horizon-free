@@ -988,6 +988,84 @@ fn a_framed_read_gives_the_frame_as_it_was_sent() {
     );
 }
 
+#[test]
+fn forwarding_preserves_mixed_wire_order_and_reframes_for_other_thresholds() {
+    use flate2::{Compression, write::ZlibEncoder};
+
+    for (threshold, encrypted) in [(16, false), (16, true), (512, false)] {
+        let (a, b) = Pipe::pair();
+        let (c, d) = Pipe::pair();
+        let (mut game, mut input) = (network_pipe(a), network_pipe(b));
+        let (mut output, mut client) = (network_pipe(c), network_pipe(d));
+        game.set_compression(16);
+        input.set_compression(16);
+        output.set_compression(threshold);
+        client.set_compression(threshold);
+        if encrypted {
+            output.enable_encryption(&[3; 16]);
+            client.enable_encryption(&[3; 16]);
+        }
+        let mut scratch = ForwardScratch::new(&input.reader, &output.writer);
+        // A stored zlib block, unlike our normal compressor's output. Recompressing
+        // would decode correctly but would not preserve these bytes.
+        let mut zlib = ZlibEncoder::new(vec![101], Compression::none());
+        zlib.write_all(&[7; 101]).unwrap();
+        let stored = zlib.finish().unwrap();
+        let mut batch = Vec::new();
+        for i in 0..=33 {
+            game.send(&[0x80, 1, i]).unwrap();
+            batch.push(scratch.recv(&mut input.reader).unwrap());
+            if i != 33 {
+                game.writer.send_contents(&stored).unwrap();
+                batch.push(scratch.recv(&mut input.reader).unwrap());
+            }
+        }
+        output.writer.forward_batch(&batch, &mut scratch).unwrap();
+        drop(output);
+        for i in 0..=33 {
+            assert_eq!(client.recv().unwrap(), (128, vec![i]));
+            if i != 33 {
+                let packet = client.reader.recv_framed().unwrap();
+                assert_eq!((packet.id, packet.payload), (7, vec![7; 100]));
+                assert_eq!(
+                    packet.compressed.as_ref(),
+                    (threshold == 16).then_some(&stored)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn forwarding_does_not_bypass_an_older_clients_adapter() {
+    use crate::packets::play::{Clientbound, SetChunkCacheCenter};
+
+    let (a, b) = Pipe::pair();
+    let (mut output, mut client) = (network_pipe(a), network_pipe(b));
+    output.set_compression(1);
+    client.set_compression(1);
+    let version = crate::adapter::ServerVersion::V1_21_4;
+    let body = Clientbound::SetChunkCacheCenter(SetChunkCacheCenter { x: 2, z: 3 }).encode();
+    let mut scratch = ForwardScratch::new(&output.reader, &output.writer);
+    client.send(&body).unwrap();
+    let packet = scratch.recv(&mut output.reader).unwrap();
+    // Even a frame already retained must not bypass the destination's adapter.
+    output.writer.older_client = Some(Arc::new(crate::adapter::ClientSession::in_play(version)));
+    let expected = version
+        .clientbound_body_down(crate::State::Play, body)
+        .unwrap();
+    output
+        .writer
+        .forward_batch(&[packet], &mut scratch)
+        .unwrap();
+    drop(output);
+    let (id, payload) = client.recv().unwrap();
+    let mut got = Vec::new();
+    crate::buf::write_varint(&mut got, id);
+    got.extend_from_slice(&payload);
+    assert_eq!(got, expected);
+}
+
 /// With compression off no frame is compressed, so none is given.
 #[test]
 fn no_frame_with_compression_off() {

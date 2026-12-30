@@ -63,13 +63,13 @@ impl ClientWriter {
         sent
     }
 
-    fn send_batch_framed(
+    fn forward_batch(
         &mut self,
-        items: &[(&[u8], Option<&[u8]>)],
-        scratch: &mut Vec<u8>,
+        items: &[super::wire::Framed],
+        scratch: &mut super::wire::ForwardScratch,
     ) -> Result<(), super::wire::Error> {
         *self.since.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        let sent = self.inner.send_batch_framed(items, scratch);
+        let sent = self.inner.forward_batch(items, scratch);
         *self.since.lock().unwrap_or_else(|e| e.into_inner()) = None;
         sent
     }
@@ -469,12 +469,11 @@ impl Session {
         let _ = reader.set_read_timeout(Some(SILENCE));
         let mut next_packet: Option<super::wire::Framed> = None;
         let mut batch: Vec<super::wire::Framed> = Vec::new();
-        let mut bodies: Vec<Vec<u8>> = Vec::new();
-        let mut scratch: Vec<u8> = Vec::new();
+        let mut scratch = super::wire::ForwardScratch::new(&reader, &self.client().inner);
         loop {
             let first = match next_packet.take() {
                 Some(p) => p,
-                None => match reader.recv_framed() {
+                None => match scratch.recv(&mut reader) {
                     Ok(p) => p,
                     Err(_) => {
                         // The game's connection ended without a word: it died, or was stopped.
@@ -527,7 +526,7 @@ impl Session {
             let mut broken = false;
             if can_coalesce {
                 while batch.len() < MAX_BATCH_PACKETS && batch_bytes < MAX_BATCH_BYTES {
-                    match reader.buffered_framed() {
+                    match scratch.buffered(&mut reader) {
                         Ok(Some(pkt)) => {
                             let special = pkt.id == ids::play::clientbound::START_CONFIGURATION
                                 || pkt.id == ids::play::clientbound::LOGIN
@@ -550,26 +549,7 @@ impl Session {
                     }
                 }
             }
-            let same_framing = reader.framing() == client.inner.framing();
-            bodies.clear();
-            for pkt in &batch {
-                bodies.push(body(pkt.id, &pkt.payload));
-            }
-            let items: Vec<(&[u8], Option<&[u8]>)> = batch
-                .iter()
-                .zip(bodies.iter())
-                .map(|(pkt, b)| {
-                    (
-                        b.as_slice(),
-                        if same_framing {
-                            pkt.compressed.as_deref()
-                        } else {
-                            None
-                        },
-                    )
-                })
-                .collect();
-            if let Err(err) = client.send_batch_framed(&items, &mut scratch) {
+            if let Err(err) = client.forward_batch(&batch, &mut scratch) {
                 drop(replaying);
                 drop(client);
                 self.end_on_send_error("packet", &err);
@@ -579,10 +559,7 @@ impl Session {
             if broken {
                 return self.game_lost(generation);
             }
-            if scratch.capacity() > 256 << 10 {
-                scratch.clear();
-                scratch.shrink_to(64 << 10);
-            }
+            scratch.release_large_buffers();
             if first_disconnect {
                 self.end();
                 return;

@@ -3,7 +3,7 @@
 pub use horizon_platform::protocol::{
     Error, PROTOCOL_VERSION,
     buf::{Reader, Writer, write_varint},
-    connection::{Closer, ConnReader, ConnWriter, Connection, Framed},
+    connection::{Closer, ConnReader, ConnWriter, Connection, ForwardScratch, Framed},
     crypto::{KeyExchange, OPTION_COMPRESSION, offline_uuid},
     ids, login_client, login_server,
     packets::{Empty, handshake, login, status},
@@ -44,11 +44,9 @@ pub fn component_from_json(json: &str) -> Tag {
             serde_json::Value::Array(items) => {
                 Tag::List(items.iter().map(|i| convert(i, true)).collect())
             }
-            serde_json::Value::Object(map) => Tag::compound(
-                map.iter()
-                    .map(|(k, v)| (k.as_str(), convert(v, false)))
-                    .collect::<Vec<_>>(),
-            ),
+            serde_json::Value::Object(map) => {
+                Tag::compound(map.iter().map(|(k, v)| (k.as_str(), convert(v, false))))
+            }
             serde_json::Value::Null => Tag::String(JavaString::from("")),
         }
     }

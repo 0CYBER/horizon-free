@@ -18,6 +18,8 @@ use std::{
 };
 
 mod dial;
+mod forward;
+pub use forward::ForwardScratch;
 mod memory;
 pub use memory::Pipe;
 
