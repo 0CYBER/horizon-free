@@ -1,0 +1,3 @@
+ids = ["method:Hooks::item_look"]
+why = "A client mod can draw one stack with another item model and dye colour, in every display of the item (#31879)."
+migrate = "Additive. Implement Hooks::item_look and set event.model or event.dye; without a listener nothing changes."

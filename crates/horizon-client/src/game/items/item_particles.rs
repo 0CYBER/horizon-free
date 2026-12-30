@@ -121,9 +121,10 @@ impl Game<'_> {
         self.audio.play_unshared(&sound, Some(at), 0.8, pitch);
     }
     /// The slime ball, snowball and cobweb models behind `item_slime`,
-    /// `item_snowball` and `item_cobweb`, resolved on first use.
+    /// `item_snowball` and `item_cobweb`, resolved on first use, and each time while a mod
+    /// may change an item's look.
     pub(super) fn ensure_item_particle_sprites(&mut self) {
-        if !self.particles.item_sprites.is_empty() {
+        if !self.particles.item_sprites.is_empty() && !Self::item_looks_change() {
             return;
         }
         for (ty, item) in [

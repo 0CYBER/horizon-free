@@ -490,15 +490,15 @@ impl Game<'_> {
     /// Keep lighting local to this draw, even when the model is shared across frames.
     pub(super) fn static_item_for_draw(
         &self,
-        stack: &ItemStack,
+        drawn: &ItemStack,
         display: DisplayContext,
     ) -> Option<(Arc<item_render::CachedStaticItem>, (u8, u8))> {
         let cached = self
             .pack
             .item_renderer
-            .resolve_static_stack(stack, display)?;
+            .resolve_static_stack(drawn, display)?;
         let hdr_on = self.renderer.as_ref().is_some_and(|r| r.hdr_on());
-        Some((cached, self.item_hdr(&stack.item, hdr_on)))
+        Some((cached, self.item_hdr(&drawn.item, hdr_on)))
     }
     fn level_state_now(&self, dimension: &'static str) -> LevelState {
         let sky = self
@@ -599,17 +599,42 @@ impl Game<'_> {
         seed: i32,
         hand: CitHand,
     ) -> ItemRenderState {
-        if let Some((cached, (hdr_tier, hdr_light))) = self.static_item_for_draw(stack, display) {
+        let drawn = self.drawn_stack(stack);
+        self.resolve_drawn_item(&drawn, display, owner, seed, hand)
+    }
+    /// [`Self::resolve_item_in_hand`] of a stack [`Self::drawn_stack`] has answered.
+    pub(super) fn resolve_drawn_item(
+        &self,
+        drawn: &ItemStack,
+        display: DisplayContext,
+        owner: Option<&OwnerState>,
+        seed: i32,
+        hand: CitHand,
+    ) -> ItemRenderState {
+        if let Some((cached, (hdr_tier, hdr_light))) = self.static_item_for_draw(drawn, display) {
             let mut state = cached.state.clone();
             state.hdr_tier = hdr_tier;
             state.hdr_light = hdr_light;
             return state;
         }
-        self.resolve_item_uncached_into(stack, display, owner, seed, hand, Vec::new())
+        self.resolve_drawn_into(drawn, display, owner, seed, hand, Vec::new())
     }
     /// Full uncached item resolution (never touches `static_cache`, safe to call while holding a
     /// [`item_render::StaticDisplayCache`] guard), reusing the allocation of `layers`.
     pub(super) fn resolve_item_uncached_into(
+        &self,
+        stack: &ItemStack,
+        display: DisplayContext,
+        owner: Option<&OwnerState>,
+        seed: i32,
+        hand: CitHand,
+        layers: Vec<item_render::LayerRender>,
+    ) -> ItemRenderState {
+        let stack = &self.drawn_stack(stack);
+        self.resolve_drawn_into(stack, display, owner, seed, hand, layers)
+    }
+    /// [`Self::resolve_item_uncached_into`] of a stack [`Self::drawn_stack`] has answered.
+    pub(super) fn resolve_drawn_into(
         &self,
         stack: &ItemStack,
         display: DisplayContext,
@@ -681,8 +706,9 @@ impl Game<'_> {
         // draws: a panic's report (read by the crash hook at panic time)
         // names the item being rendered.
         let _crash = horizon_client::crash::DrawnItem::enter(stack, self.item_glint(stack));
+        let drawn = &*self.drawn_stack(stack);
         let renderer = &self.pack.item_renderer;
-        if let Some(cached) = renderer.resolve_static_stack(stack, DisplayContext::Gui) {
+        if let Some(cached) = renderer.resolve_static_stack(drawn, DisplayContext::Gui) {
             item_render::gui::draw(
                 &cached.state,
                 renderer,
@@ -697,9 +723,10 @@ impl Game<'_> {
             );
             return;
         }
+        // The owner predicates ask about the held stack, not the copy the mods changed.
         let owner = self.player_owner(Some(stack));
-        let state = self.resolve_item_uncached_into(
-            stack,
+        let state = self.resolve_drawn_into(
+            drawn,
             DisplayContext::Gui,
             Some(&owner),
             0,
@@ -1262,8 +1289,10 @@ impl Game<'_> {
             }
             // Fast path: plain stack with a statically classified item model — avoids `owner_at`,
             // `LevelState`, `StackView`, `Vec<LayerRender>`, per-item locks, and `bounding_box()`.
-            let plain =
-                item.stack.count > 0 && item.stack.damage == 0 && item.stack.data().is_none();
+            let plain = item.stack.count > 0
+                && item.stack.damage == 0
+                && item.stack.data().is_none()
+                && !Self::item_looks_change();
             let mut dynamic_state: Option<ItemRenderState> = None;
             let mut plain_item = plain
                 .then(|| {

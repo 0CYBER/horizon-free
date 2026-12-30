@@ -1440,7 +1440,10 @@ impl Game<'_> {
             }
             // `GlowItemFrame` items render full bright (15728880).
             let item_light = if f.glow { 0xFF } else { light };
-            let use_static = stack.count > 0 && stack.damage == 0 && stack.data().is_none();
+            let use_static = stack.count > 0
+                && stack.damage == 0
+                && stack.data().is_none()
+                && !Self::item_looks_change();
             let matrix = frame_item_pose(origin, facing_idx, f.rotation, f.invisible);
             let entity_start = out.len();
             self.mark_entity(entity_start, f.kind());

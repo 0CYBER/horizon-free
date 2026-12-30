@@ -44,6 +44,7 @@ impl Game<'_> {
             HookId,
         };
         self.cooldowns.is_empty()
+            && !Self::item_looks_change()
             && ![
                 HookId::ItemIconDraw,
                 HookId::ItemBar,

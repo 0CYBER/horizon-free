@@ -259,6 +259,7 @@ impl Game<'_> {
                     worn,
                     collect_bounds: needs_bounds || (distant && reuses_pose(mob)),
                     held: !distant
+                        && !Self::item_looks_change()
                         && held::only_hands(mob)
                         && horizon_client::mobs::render::layers_shown(mob),
                 });

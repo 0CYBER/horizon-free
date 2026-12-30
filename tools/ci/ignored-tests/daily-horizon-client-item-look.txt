@@ -1,0 +1,2 @@
+# Boots a client Game with prepared resources.
+horizon-client game::native_hooks::item_look::tests::a_stack_draws_as_the_model_and_dye_a_mod_names lib daily resources
