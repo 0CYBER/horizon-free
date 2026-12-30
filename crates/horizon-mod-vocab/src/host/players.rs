@@ -2111,6 +2111,23 @@ pub trait PlayersBackendMut {
         pitch: f32,
     ) -> bool;
     /// Side: server.
+    /// Play a sound at a fixed position in this player's world for this player alone.
+    /// The server sends it even at a distance. Client volume, range and resource packs
+    /// still determine whether it can be heard. Coordinates must fit the sound packet's
+    /// signed eighth-block units. Volume and pitch must be finite and nonnegative.
+    /// Uses [`PlayerRef::play_sound`]'s event checks and seed draw. A transaction
+    /// publishes the sound at root commit, provided the player is still available.
+    #[access(WorldOnly)]
+    fn player_play_sound_at(
+        &mut self,
+        player: PlayerRef,
+        sound: &str,
+        source: SoundSource,
+        at: [f64; 3],
+        volume: f32,
+        pitch: f32,
+    ) -> Result<(), PlayerSoundRefusal>;
+    /// Side: server.
     /// Applies the profile properties a mod set (`player_set_profile_property`) the way
     /// SkinsRestorer's `applySkin` does: the other players get the player again as
     /// `player_refresh` sends it, and the player's own client is sent their own entry in the player

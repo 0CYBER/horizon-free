@@ -36,6 +36,32 @@ has no client and leaves no one out, while a stale handle queues nothing and ret
 | Block-breaking/level-event effects, explosions, pickup packets | None | Client-level `playLocalSound` or direct sound manager playback |
 | Dragon/fang/sniffer local effects, ticking ambience, UI | None | Entity-local effects, sound instances or widgets, not `playSeededSound` |
 
+## A private sound at a position
+
+A puzzle mod can ring a bell at a hidden door for just the player who found a
+clue. `PlayerRef::play_sound_at` works from native and Wasm server mods.
+
+```rust,ignore
+fn hint(
+    host: &mut dyn mod_api::ServerHost,
+    player: mod_api::PlayerRef,
+    door: [f64; 3],
+) -> Result<(), mod_api::PlayerSoundRefusal> {
+    player.play_sound_at(host, "minecraft:block.bell.use", mod_api::SoundSource::Blocks,
+                         door, 1.0, 1.0)
+}
+```
+
+Use `player.play_sound` for a cue at the listener's feet. Both calls address
+one player. The server sends the cue even at a distance, and the client applies
+its usual attenuation and volume settings. A sound inside a transaction waits
+for the outermost commit and is dropped if the listener is no longer available.
+
+`Unavailable` means the player cannot be reached. `InvalidParameters` covers
+malformed identifiers, names longer than 32,767 characters, positions outside
+the sound packet's range, and negative or non-finite volume or pitch.
+`UnknownEvent` means the server's registry lacks that `minecraft:` event. Custom events travel by name.
+
 ## Engine playback and live parameters
 
 `play_sound` also observes transient playback updates. `event.starting` is true for a

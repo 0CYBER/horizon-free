@@ -1,1 +1,3 @@
-pub use entity::player_view::{PlayerMessageKind, PlayerScoreSlot, ViewerPresentationRefusal};
+pub use entity::player_view::{
+    PlayerMessageKind, PlayerScoreSlot, PlayerSoundRefusal, ViewerPresentationRefusal,
+};

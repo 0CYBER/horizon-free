@@ -57,6 +57,25 @@ impl From<crate::BlockStateError> for ViewerPresentationRefusal {
     }
 }
 
+/// Why a private sound request from [`crate::PlayerRef::play_sound_at`] was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum PlayerSoundRefusal {
+    /// The handle is stale or does not identify an available listener on this server.
+    Unavailable,
+    /// The event name is malformed, the position cannot be sent, or volume or pitch is invalid.
+    InvalidParameters,
+    /// The server's sound registry does not contain the requested `minecraft:` event.
+    UnknownEvent,
+}
+
+impl crate::NoBackend for PlayerSoundRefusal {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+
 /// Where `player.set_display_score` shows a number, in one viewer's client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]

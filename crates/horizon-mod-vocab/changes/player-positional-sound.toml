@@ -1,0 +1,2 @@
+ids = ["handle:PlayerRef::play_sound_at", "type:PlayerSoundRefusal"]
+why = "Native and Wasm server mods can play a private sound at a chosen position for one player, including a cue whose origin is away from the listener."

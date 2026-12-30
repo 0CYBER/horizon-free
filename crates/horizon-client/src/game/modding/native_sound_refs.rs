@@ -1,22 +1,21 @@
-//! Sounds to one player and sounds that follow an entity, for native server
-//! mods, through a `PlayerRef` and an `EntityRef` (docs/modding/src/how-to/native-mods.md):
+//! Sounds to one player and sounds that follow an entity, for server mods
+//! through a `PlayerRef` and an `EntityRef` (docs/modding/src/how-to/native-mods.md):
 //! `StopSoundCommand`'s packet, a `ClientboundSoundPacket` for one player
 //! (`PlaySoundCommand`) and `Level.playSound(null, entity, ...)`, which
-//! sends a `ClientboundSoundEntityPacket` to the players in range. They
-//! return false for a stale handle, a player who isn't online here, an
-//! unknown `minecraft:` event, and a volume or pitch that isn't a finite
-//! non-negative number.
+//! sends a `ClientboundSoundEntityPacket` to the players in range. Playback refuses
+//! stale handles, unavailable listeners, unknown `minecraft:` events when the
+//! server has a registry, and negative or non-finite volume and pitch.
 use super::{
     Game,
     commands::Target,
     native_hooks::{mod_sound_ok, sound_id},
     native_level_effects::{PendingLevelEffect, SoundBinding},
 };
-use mod_api::{EntityRef, PlayerRef, SoundSource};
+use mod_api::{EntityRef, PlayerRef, PlayerSoundRefusal, SoundSource};
 
 impl Game<'_> {
     /// Where `player` is reached now: the window's own player or a guest.
-    fn native_player_sound_target(&self, player: PlayerRef) -> Option<Target> {
+    pub(super) fn native_player_sound_target(&self, player: PlayerRef) -> Option<Target> {
         if self.player(player.uuid()) != Some(player) {
             return None;
         }
@@ -69,26 +68,52 @@ impl Game<'_> {
         volume: f32,
         pitch: f32,
     ) -> bool {
-        let Some(target) = self.native_player_sound_target(player) else {
-            return false;
-        };
-        let Some(at) = self.target_position(target) else {
-            return false;
-        };
-        if !mod_sound_ok(sound, at, source.index(), volume, pitch)
-            || !self.native_sound_known(sound)
-        {
-            return false;
+        self.queue_player_sound(player, sound, source, None, volume, pitch)
+            .is_ok()
+    }
+    pub(super) fn player_play_sound_at(
+        &mut self,
+        player: PlayerRef,
+        sound: &str,
+        source: SoundSource,
+        at: [f64; 3],
+        volume: f32,
+        pitch: f32,
+    ) -> Result<(), PlayerSoundRefusal> {
+        self.queue_player_sound(player, sound, source, Some(at), volume, pitch)
+    }
+    fn queue_player_sound(
+        &mut self,
+        player: PlayerRef,
+        sound: &str,
+        source: SoundSource,
+        at: Option<[f64; 3]>,
+        volume: f32,
+        pitch: f32,
+    ) -> Result<(), PlayerSoundRefusal> {
+        let target = self
+            .native_player_sound_target(player)
+            .ok_or(PlayerSoundRefusal::Unavailable)?;
+        let at = at
+            .or_else(|| self.target_position(target))
+            .ok_or(PlayerSoundRefusal::Unavailable)?;
+        // SoundHolder reads inline names with a 32,767-character limit.
+        // Valid sound identifiers are ASCII, so bytes and characters agree.
+        if sound.len() > 32_767 || !mod_sound_ok(sound, at, source.index(), volume, pitch) {
+            return Err(PlayerSoundRefusal::InvalidParameters);
+        }
+        if !self.native_sound_known(sound) {
+            return Err(PlayerSoundRefusal::UnknownEvent);
         }
         self.emit_level_effect(PendingLevelEffect::PlayerSound {
-            target,
+            target: player,
             sound: sound.to_owned(),
             at,
             volume,
             pitch,
             source: source.index(),
         });
-        true
+        Ok(())
     }
     /// Connection id of `except` to omit from a level sound
     /// (`Level.playSeededSound`). `Ok(None)` when `except` is `None` or refers
@@ -183,7 +208,7 @@ pub(super) mod tests {
     use horizon_core::geometry::Vec3;
     use horizon_protocol::packets::{configuration::ClientInformation, play::Clientbound};
     use mod_api::__private::game::*;
-    use mod_api::{SoundSource, WorldEpoch};
+    use mod_api::{PlayerSoundRefusal, SoundSource, WorldEpoch};
     use std::sync::{
         Arc,
         atomic::{AtomicI32, AtomicUsize},
@@ -312,6 +337,51 @@ pub(super) mod tests {
             assert!(!game.player_stop_sound(stale, None, None));
             assert!(!game.player_play_sound(stale, sound, SoundSource::Players, 1.0, 1.0));
             assert!(game.player(99).is_none());
+
+            // A cue by the first two guests is for the distant third guest alone.
+            // The enclosing transaction outlives that guest's turn.
+            let listener = game.player(23).unwrap();
+            let at = [1.625, 64.125, -2.25];
+            let source = SoundSource::Blocks;
+            assert_eq!(
+                stale.play_sound_at(game, sound, source, at, 1.0, 1.0),
+                Err(PlayerSoundRefusal::Unavailable)
+            );
+            assert_eq!(
+                listener.play_sound_at(game, "minecraft:no.such.sound", source, at, 1.0, 1.0),
+                Err(PlayerSoundRefusal::UnknownEvent)
+            );
+            for bad in [[f64::NAN, 0.0, 0.0], [0.0, 0.0, 268_435_456.0]] {
+                assert_eq!(
+                    listener.play_sound_at(game, sound, source, bad, 1.0, 1.0),
+                    Err(PlayerSoundRefusal::InvalidParameters)
+                );
+            }
+            // The largest inline event name must still decode at the listener.
+            let cue = format!("test:{}", "a".repeat(32_762));
+            assert_eq!(
+                listener.play_sound_at(game, &format!("{cue}a"), source, at, 1.0, 1.0),
+                Err(PlayerSoundRefusal::InvalidParameters)
+            );
+            let seal = game.transaction_open();
+            game.as_guest(23, |g| {
+                listener
+                    .play_sound_at(g, &cue, source, at, 0.75, 1.25)
+                    .unwrap();
+            })
+            .unwrap();
+            assert!(packets(&rx_far).is_empty());
+            game.transaction_close(&seal, true);
+            assert!(packets(&rx_a).is_empty());
+            assert!(packets(&rx_b).is_empty());
+            let got = packets(&rx_far);
+            let [Clientbound::Sound(p)] = got.as_slice() else {
+                panic!("expected one private sound")
+            };
+            assert_eq!(p.sound, (-1, Some((cue, None))));
+            assert_eq!((p.x, p.y, p.z), (13, 513, -18));
+            assert_eq!((p.volume, p.pitch), (0.75, 1.25));
+            assert_eq!(p.source, SoundSource::Blocks.index() as i32);
 
             // play_bound_sound: players in range get a SoundEntity packet.
             let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
