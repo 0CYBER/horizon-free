@@ -423,6 +423,11 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         }
         let value = args.next().ok_or(format!("{arg} needs a value"))?;
         let number = |what: &str| format!("{arg} needs {what}, not {value:?}");
+        // A comparison with NaN is never true: what waits for it would never start, without a word.
+        let from_zero = |what: &str| match value.parse::<f64>() {
+            Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
+            _ => Err(number(what)),
+        };
         match arg.as_str() {
             "--server" => {
                 (o.host, o.port) = server_address(&value).ok_or_else(|| number("HOST:PORT"))?;
@@ -456,7 +461,12 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     return Err(number(&format!("at most {MAX_SECONDS} seconds")));
                 }
             }
-            "--view-distance" => o.view_distance = value.parse().map_err(|_| number("2 to 32"))?,
+            "--view-distance" => {
+                o.view_distance = value.parse().map_err(|_| number("2 to 32"))?;
+                if !(2..=32).contains(&o.view_distance) {
+                    return Err(number("2 to 32"));
+                }
+            }
             "--seed" => o.seed = value.parse().map_err(|_| number("a number"))?,
             "--explore-speed" => {
                 o.explore_speed = value.parse().map_err(|_| number("blocks a second"))?;
@@ -499,10 +509,10 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--flood" => o.flood = value.parse().map_err(|_| number("packets a tick"))?,
             "--say-every" => o.chat_every = value.parse().map_err(|_| number("ticks"))?,
             "--attack" => o.attack = Some(value),
-            "--attack-after" => o.attack_after = value.parse().map_err(|_| number("seconds"))?,
+            "--attack-after" => o.attack_after = from_zero("0 or more finite seconds")?,
             "--attack-rounds" => o.attack_rounds = value.parse().map_err(|_| number("a number"))?,
-            "--clicks" => o.clicks = value.parse().map_err(|_| number("clicks a second"))?,
-            "--click-jitter" => o.click_jitter = value.parse().map_err(|_| number("a share"))?,
+            "--clicks" => o.clicks = from_zero("0 or more finite clicks a second")?,
+            "--click-jitter" => o.click_jitter = from_zero("a finite share, like 0.15")?,
             "--name" => o.name = value,
             "--report" => o.report = Some(value),
             "--capture" => o.capture = Some(value),
@@ -518,7 +528,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 }
             }
             "--first-index" => o.first_index = value.parse().map_err(|_| number("a number"))?,
-            "--far-after" => o.far_after = value.parse().map_err(|_| number("seconds"))?,
+            "--far-after" => o.far_after = from_zero("0 or more finite seconds")?,
             "--far-inflight" => {
                 o.far_inflight = value.parse().map_err(|_| number("1 or more"))?;
                 if o.far_inflight == 0 {
@@ -581,7 +591,12 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     ));
                 }
             }
-            "--height" => o.height = value.parse().map_err(|_| number("blocks"))?,
+            "--height" => {
+                o.height = value.parse().map_err(|_| number("blocks"))?;
+                if !o.height.is_finite() {
+                    return Err(number("finite blocks"));
+                }
+            }
             "--timer" => {
                 o.timer = value.parse().map_err(|_| number("a speed, like 1.5"))?;
                 if !(o.timer >= 0.1 && o.timer <= 20.0) {
@@ -2588,6 +2603,15 @@ mod tests {
             ("--explore-speed", "-22"),
             ("--explore-speed", "0"),
             ("--explore-speed", "inf"),
+            ("--view-distance", "-5"),
+            ("--view-distance", "1"),
+            ("--view-distance", "33"),
+            ("--attack-after", "NaN"),
+            ("--far-after", "-1"),
+            ("--clicks", "-12"),
+            ("--clicks", "inf"),
+            ("--click-jitter", "NaN"),
+            ("--height", "NaN"),
         ] {
             let error = one(flag, bad).expect_err(&format!("{flag} {bad}"));
             assert!(error.contains(flag) && error.contains(bad), "{error}");
@@ -2599,6 +2623,13 @@ mod tests {
             ("--seconds", "31536000"),
             ("--explore-speed", "0.5"),
             ("--explore-speed", "200"),
+            ("--view-distance", "2"),
+            ("--view-distance", "32"),
+            ("--attack-after", "0"),
+            ("--far-after", "1.5"),
+            ("--clicks", "0"),
+            ("--click-jitter", "0.15"),
+            ("--height", "-3.5"),
         ] {
             one(flag, good).unwrap_or_else(|e| panic!("{flag} {good}: {e}"));
         }
