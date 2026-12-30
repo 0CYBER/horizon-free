@@ -2,10 +2,38 @@
 //! filtering command sources, then run the final command once per source,
 //! reporting each result to the `store` callbacks of its source.
 use super::{Arg, Context, Dim, Game, R, Target, data::DataRef, err, wrap_degrees};
-use horizon_client::{command::CommandError, nbt_path::NbtPath, text::Text};
+use horizon_client::{
+    command::CommandError,
+    nbt_path::{NbtPath, PathError},
+    text::Text,
+};
 use horizon_core::geometry::trig;
 use horizon_core::nbt::Tag;
 use horizon_world::{heightmap::HeightmapType, worldgen::terrain::TerrainBlockStates};
+use std::cell::OnceCell;
+
+/// One if/unless step shared by its sources. Resolve the path only after
+/// reading the source data, and never reuse a source's match count.
+struct Condition<'a> {
+    context: &'a Context,
+    want: bool,
+    path: OnceCell<Result<NbtPath, PathError>>,
+}
+
+impl Condition<'_> {
+    fn data_matches(&self, data: &Tag) -> R<(bool, i32)> {
+        let Some(Arg::Str(text)) = self.context.get("path") else {
+            return Ok((false, 0));
+        };
+        let path = self
+            .path
+            .get_or_init(|| NbtPath::parse(text))
+            .as_ref()
+            .map_err(|e| horizon_client::data_cmd::path_error(e.clone()))?;
+        let n = path.count(data) as i32;
+        Ok((n > 0, n))
+    }
+}
 
 /// `CommandSourceStack` fields Horizon models: the executing entity (None for
 /// the server), position, rotation, anchor, whether feedback is suppressed
@@ -860,7 +888,6 @@ impl Game<'_> {
                 }
                 "if" | "unless" => {
                     function_batch_path = false;
-                    let want = word == "if";
                     // A test on what another game holds (another region's blocks, the server's scores): the
                     // rest of the chain runs there, from this test, with the one source it has now
                     // (region_scatter.rs).
@@ -870,8 +897,13 @@ impl Game<'_> {
                         self.with_source(s, |g| g.route_test_out(home, c));
                         return Ok(0);
                     }
+                    let condition = Condition {
+                        context: c,
+                        want: word == "if",
+                        path: OnceCell::new(),
+                    };
                     if c.child.is_none() {
-                        return self.run_conditional_terminal(c, sources, want, forked);
+                        return self.run_conditional_terminal(&condition, sources, forked);
                     }
                     forked = true;
                     let mut kept = Vec::new();
@@ -880,7 +912,7 @@ impl Game<'_> {
                         // silent and drops its source (`handleError` with
                         // `forked`); one that is not a `CommandSyntaxException`
                         // still reaches `Commands.performCommand`.
-                        let (keep, _) = match self.with_source(s, |g| g.condition(c, want)) {
+                        let (keep, _) = match self.with_source(s, |g| g.condition(&condition)) {
                             Ok(v) => v,
                             Err(e) if !e.unexpected => continue,
                             Err(e) => return Err(e),
@@ -930,20 +962,20 @@ impl Game<'_> {
     #[inline(never)]
     fn run_conditional_terminal(
         &mut self,
-        c: &Context,
+        condition: &Condition<'_>,
         sources: Vec<Source>,
-        want: bool,
         forked: bool,
     ) -> R<i32> {
+        let want = condition.want;
         let numeric = ["entity", "data", "blocks", "items", "slots"]
             .iter()
-            .any(|k| c.has(k));
+            .any(|k| condition.context.has(k));
         let many = sources.len() > 1;
         let mut total = 0;
         let mut failure: Option<CommandError> = None;
         for s in sources {
             self.exec.callback = None;
-            let (keep, count) = match self.with_source(s, |g| g.condition(c, want)) {
+            let (keep, count) = match self.with_source(s, |g| g.condition(condition)) {
                 Ok(v) => v,
                 Err(e) => {
                     self.deliver(s.store, false, 0);
@@ -1600,11 +1632,13 @@ impl Game<'_> {
     /// Whether the source stays for `if`/`unless` (`want`), and the count the
     /// numeric conditions report.
     #[inline(never)]
-    fn condition(&mut self, c: &Context, want: bool) -> R<(bool, i32)> {
+    fn condition(&mut self, condition: &Condition<'_>) -> R<(bool, i32)> {
+        let c = condition.context;
+        let want = condition.want;
         if c.has("function") {
             return self.condition_function(c, want);
         }
-        let (matched, count) = self.condition_matches(c)?;
+        let (matched, count) = self.condition_matches(condition)?;
         Ok((matched == want, count))
     }
     /// `FallthroughTask.execute`: a fallthrough supplies failure/zero to the
@@ -1635,17 +1669,13 @@ impl Game<'_> {
             && !self.world.loaded_entities.iter().any(|(key, _)| *key == (x, z))
     }
 
-    fn condition_matches(&mut self, c: &Context) -> R<(bool, i32)> {
+    fn condition_matches(&mut self, condition: &Condition<'_>) -> R<(bool, i32)> {
+        let c = condition.context;
         let flag = |b: bool| (b, i32::from(b));
         if c.has("data") {
             let r = self.data_ref_named(c, 0, "source", false)?;
             let data = self.data_of(&r)?;
-            let Some(Arg::Str(p)) = c.get("path") else {
-                return Ok((false, 0));
-            };
-            let path = NbtPath::parse(p).map_err(horizon_client::data_cmd::path_error)?;
-            let n = path.count(&data) as i32;
-            return Ok((n > 0, n));
+            return condition.data_matches(&data);
         }
         if c.has("items") || c.has("slots") {
             return self.condition_items(c);
@@ -1934,6 +1964,37 @@ mod execute_relation_tests;
 mod tests {
     use super::is_player_in_place;
     use horizon_client::lan::playerdata::ints_uuid;
+
+    #[test]
+    fn data_condition_counts_each_sources_current_matches() {
+        use horizon_command::{Registries, vanilla};
+        use horizon_core::nbt::parse_snbt_fully;
+
+        let parsed = vanilla::game_dispatcher().parse(
+            r#"execute if data entity @s "a.b"[{id:1}].values[]"#,
+            &Registries {
+                permission: 4,
+                ..Registries::default()
+            },
+        );
+        assert_eq!(parsed.error(), None);
+        let condition = super::Condition {
+            context: parsed.context.last_child(),
+            want: true,
+            path: Default::default(),
+        };
+        for (snbt, expected) in [
+            (
+                r#"{"a.b":[{id:1,values:[3,4]},{id:2,values:[5]}]}"#,
+                (true, 2),
+            ),
+            (r#"{"a.b":[{id:2,values:[5]}]}"#, (false, 0)),
+            (r#"{"a.b":[{id:1,values:[6]}]}"#, (true, 1)),
+        ] {
+            let data = parse_snbt_fully(snbt).unwrap();
+            assert_eq!(condition.data_matches(&data).unwrap(), expected);
+        }
+    }
 
     const OWNER: [i32; 4] = [0, 0, 0, 12];
     const GUEST: [i32; 4] = [0, 0, 0, 13];
