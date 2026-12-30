@@ -95,6 +95,7 @@ impl Game<'_> {
         self.dialog_open()
             || self.code_of_conduct.is_some()
             || self.link_prompt.is_some()
+            || self.session_joins.asking()
             || self.command_prompt.is_some()
             || self.server_packs.prompt.is_some()
     }
@@ -126,6 +127,7 @@ impl Game<'_> {
             && self.book.is_none()
             && self.sign_edit.is_none()
             && self.server_packs.prompt.is_none()
+            && !self.session_joins.asking()
             && !self.dialog_open()
         {
             self.pause_focus = None;
@@ -542,6 +544,7 @@ impl Game<'_> {
             keeps_pointer: self.server_packs.prompt.is_some()
                 || self.dialog_open()
                 || self.command_prompt.is_some()
+                || self.session_joins.asking()
                 || screen_keeps_pointer(self.screen, self.native_screen_pointer.grab),
         }
     }

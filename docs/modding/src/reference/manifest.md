@@ -121,6 +121,14 @@ websocket = true
 
 `websocket` (default off) allows `host.websocket_open` on a client; it reaches public `ws`/`wss` hosts only.
 
+`session_join` (default off) allows `host.session_join` on a client, after a question to the player that names the
+mod. See [Confirm a player's account](../how-to/client/networking.md#confirm-a-players-account).
+
+```toml
+[native]
+session_join = true
+```
+
 Set `saved_servers` in the `[native]` section (default off) to let the mod read the names and addresses on the player's
 Multiplayer list with `host.saved_servers()`, and change the list with `add_saved_server` and `remove_saved_server`:
 

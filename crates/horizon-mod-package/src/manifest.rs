@@ -262,6 +262,11 @@ pub struct Native {
     /// by default none does. On a client it reaches public hosts only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub http: bool,
+    /// Whether the mod may have the player's account join a server ID derived from the mod's own ID with
+    /// `session_join` on a client; default off. The game asks the player, naming the mod, before the first join.
+    /// The mod never gets the access token.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_join: bool,
     /// Whether the mod may open WebSockets with `websocket_open` on a client; default off. Only public hosts are
     /// reached.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

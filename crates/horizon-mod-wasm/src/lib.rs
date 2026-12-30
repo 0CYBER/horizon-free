@@ -78,6 +78,9 @@ pub(crate) fn native_only_hook(name: &str) -> Option<&'static str> {
         "client_http_response" => Some(
             "client_http_response: HTTP requests are native-only (`http_get` needs a native package's `[native] http`)",
         ),
+        "client_session_joined" => Some(
+            "client_session_joined: session joins are native-only (`session_join` needs a native package's `[native] session_join`)",
+        ),
         "websocket_event" => Some(
             "websocket_event: WebSockets are native-only (`websocket_open` needs a native package's `[native] websocket`)",
         ),

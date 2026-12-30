@@ -1,0 +1,3 @@
+ids = ["type:SessionJoinTicket", "type:SessionJoinRefusal", "type:SessionJoinOutcome", "method:prelude::SessionJoinClientHost::session_join"]
+why = "Adds session_join for native client mods: Mojang's joinServer for a server ID derived from the calling mod's ID and its input, after a question to the player naming the mod, so a mod's web service can check account ownership with hasJoined while the mod never gets the access token (#29075)."
+migrate = "Additive. Declare `[native] session_join = true`, call ClientHost::session_join(input, token), and hear client_session_joined; the service derives the server ID as session_join documents."

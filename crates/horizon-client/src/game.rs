@@ -1257,6 +1257,8 @@ struct Game<'a> {
     insecure_chat: insecure_chat::InsecureChatWarning,
     /// The link a chat click or client mod asks to open (`ConfirmLinkScreen`).
     link_prompt: Option<String>,
+    /// A client mod's `session_join` and its question (game/modding/native_session_join.rs).
+    session_joins: native_session_join::SessionJoins,
     /// A link queued by `ClientHost::open_url` from a read-only hook, opened as
     /// `link_prompt` as soon as `&mut self` is available.
     pending_mod_link: std::cell::RefCell<Option<String>>,
@@ -9163,6 +9165,7 @@ impl Game<'_> {
     ) -> Result<bool> {
         self.shader_overlay_frame = false;
         self.reload_overlay_draw = None;
+        self.session_joins.frame_start();
         // Every read of `hud_layer_bounds` in this frame sees the last HUD pass's boxes.
         self.hud_layers_drawn.frame_start();
         self.begin_frame_draws();
@@ -10303,55 +10306,10 @@ impl Game<'_> {
             // Show the covered opaque fallback immediately so no unshaded frame flashes,
             // and arm the shared overlay for subsequent frames.
             self.shader_overlay_frame = true;
-            let spec = self.reload_transition_spec().for_shader_compile();
-            let mut overlay = horizon_client::level_loading::ReloadOverlay::with_spec(spec);
-            let frame = overlay.frame(Instant::now(), 0.0, self.frame_ticks);
-            let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
-            let (style, _) = Self::native_loading_overlay_brand(
-                self.settings.file.bool("darkMojangStudiosBackground"),
-                gui.width,
-                gui.height,
-                mod_api::LoadingOverlayPhase::Startup,
-                frame.progress,
-            );
-            let v2_state = mod_api::ReloadOverlayState::new(
-                mod_api::ReloadOverlayCause::ShaderCompile,
-                0.0,
-                style,
-            )
-            .with_timing(frame.progress, 0.0, self.frame_ticks * 50.0, None);
-            self.shader_reload_overlay = Some(overlay);
-            if let Some((mut batch, rep)) = self.try_reload_overlay_v2(size, v2_state, "") {
-                let was_blocked = self.reload_overlay_shown();
-                self.reload_overlay_v2_policy = Some(rep);
-                if !was_blocked && rep.block_input {
-                    self.clear_held_inputs_for_overlay();
-                }
-                if rep.opaque {
-                    self.finish_opaque_overlay_batch(&mut batch);
-                    pr.lap("pr_loading");
-                    drop(prepare);
-                    return self
-                        .renderer
-                        .as_mut()
-                        .unwrap()
-                        .render(&loading_frame(&batch));
-                }
-                hud.append(&mut batch);
-            } else {
-                self.reload_overlay_v2_policy = None;
-                Self::draw_native_loading_overlay(
-                    &mut hud,
-                    &self.gui.atlas,
-                    "",
-                    0.0,
-                    self.settings.file.bool("darkMojangStudiosBackground"),
-                    mod_api::LoadingOverlayPhase::Startup,
-                );
-                pr.lap("pr_loading");
-                drop(prepare);
-                return self.renderer.as_mut().unwrap().render(&loading_frame(&hud));
-            }
+            self.cover_with_shader_loading(size, &mut hud);
+            pr.lap("pr_loading");
+            drop(prepare);
+            return self.renderer.as_mut().unwrap().render(&loading_frame(&hud));
         }
         // Building the frame inputs can install a native pack on this frame.
         if !entity_targeted
@@ -10764,6 +10722,53 @@ impl Game<'_> {
         result
     }
 
+    /// Turns `hud` into the loading overlay over a frame whose shader pack turned out to be
+    /// still compiling: a mod's opaque replacement takes its place, anything else goes over it.
+    fn cover_with_shader_loading(&mut self, size: [u32; 2], hud: &mut HudBatch) {
+        let spec = self.reload_transition_spec().for_shader_compile();
+        let mut overlay = horizon_client::level_loading::ReloadOverlay::with_spec(spec);
+        let frame = overlay.frame(Instant::now(), 0.0, self.frame_ticks);
+        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+        let (style, _) = Self::native_loading_overlay_brand(
+            self.settings.file.bool("darkMojangStudiosBackground"),
+            gui.width,
+            gui.height,
+            mod_api::LoadingOverlayPhase::Startup,
+            frame.progress,
+        );
+        let v2_state = mod_api::ReloadOverlayState::new(
+            mod_api::ReloadOverlayCause::ShaderCompile,
+            0.0,
+            style,
+        )
+        .with_timing(frame.progress, 0.0, self.frame_ticks * 50.0, None);
+        self.shader_reload_overlay = Some(overlay);
+        if let Some((mut batch, rep)) = self.try_reload_overlay_v2(size, v2_state, "") {
+            let was_blocked = self.reload_overlay_shown();
+            self.reload_overlay_v2_policy = Some(rep);
+            if !was_blocked && rep.block_input {
+                self.clear_held_inputs_for_overlay();
+            }
+            if rep.opaque {
+                self.finish_opaque_overlay_batch(&mut batch);
+                *hud = batch;
+            } else {
+                hud.append(&mut batch);
+            }
+        } else {
+            self.reload_overlay_v2_policy = None;
+            Self::draw_native_loading_overlay(
+                hud,
+                &self.gui.atlas,
+                "",
+                0.0,
+                self.settings.file.bool("darkMojangStudiosBackground"),
+                mod_api::LoadingOverlayPhase::Startup,
+            );
+        }
+        self.session_joins.hidden();
+    }
+
     /// Takes `hud_batch` for this frame's HUD; the frame gives it back when it ends.
     fn prepare_frame_hud(
         &mut self,
@@ -10789,6 +10794,14 @@ impl Game<'_> {
         // `reload_overlay`; its vertices ride on top of the HUD and screen.
         if let Some(mut draw) = self.reload_overlay_draw.take() {
             hud.append(&mut draw);
+        }
+        // Last, so no mod draws over the question or relabels its buttons.
+        self.draw_session_join_prompt(&mut hud);
+        // A loading overlay drawn below goes over it.
+        self.session_join_shown(reload.is_some());
+        if self.session_joins.asking() {
+            // A controller's pointer belongs over it.
+            self.draw_pad_over_hud(&mut hud);
         }
         self.resolve_inline_profiles(&hud.inline_profiles);
         if let Some((frame, style, logo)) = reload {
@@ -11675,7 +11688,10 @@ impl Game<'_> {
         // tells: the top one hears the wheel, as the click arms below pick it, and
         // nothing behind it does.
         if self.prompt_open() {
-            if self.command_prompt.is_some() || self.link_prompt.is_some() {
+            if self.command_prompt.is_some()
+                || self.link_prompt.is_some()
+                || self.session_joins.asking()
+            {
             } else if self.code_of_conduct.is_some() {
                 self.code_of_conduct_scroll(d);
             } else if self.server_packs.prompt.is_none() {
@@ -11794,6 +11810,11 @@ impl Game<'_> {
         origin: input_trace::InputOrigin,
     ) -> Result<()> {
         match (state, button) {
+            (state, button) if self.session_joins.asking() => {
+                if state == ElementState::Pressed && button == MouseButton::Left {
+                    self.session_join_prompt_click();
+                }
+            }
             (state, button) if self.command_prompt.is_some() => {
                 if state == ElementState::Pressed && button == MouseButton::Left {
                     self.command_prompt_click();
@@ -12125,6 +12146,13 @@ impl Game<'_> {
                 }
             }
             // ConfirmScreen.keyPressed: Escape answers no.
+            event if self.session_joins.asking() => {
+                if event.state == ElementState::Pressed
+                    && let PhysicalKey::Code(key) = event.physical_key
+                {
+                    self.session_join_prompt_key(key);
+                }
+            }
             event if self.command_prompt.is_some() => {
                 if event.state == ElementState::Pressed
                     && let PhysicalKey::Code(key) = event.physical_key
@@ -12949,6 +12977,7 @@ impl<'a> Game<'a> {
             server_packs: Default::default(),
             insecure_chat: Default::default(),
             link_prompt: None,
+            session_joins: Default::default(),
             pending_mod_link: std::cell::RefCell::new(None),
             command_prompt: None,
             code_of_conduct: None,

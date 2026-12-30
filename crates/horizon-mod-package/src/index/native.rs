@@ -180,6 +180,7 @@ pub fn changes_game(
             level_reset: _,
             level_unload: _,
             http: _,
+            session_join: _,
             websocket: _,
             microphone: _,
             udp_socket: _,

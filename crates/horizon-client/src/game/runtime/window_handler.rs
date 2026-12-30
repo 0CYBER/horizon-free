@@ -426,6 +426,16 @@ impl Game<'_> {
         {
             self.touch_yield();
         }
+        // The session join question takes a finger on any platform: a player with a touch screen alone
+        // has no other way to answer it.
+        if let WindowEvent::Touch(touch) = &event
+            && self.route_session_join_touch(touch)
+        {
+            if !self.scripted_run() {
+                self.last_input = Instant::now();
+            }
+            return;
+        }
         // Android only: part 11a promises no desktop change, so a
         // desktop touchscreen does not get the play controls.
         #[cfg(target_os = "android")]

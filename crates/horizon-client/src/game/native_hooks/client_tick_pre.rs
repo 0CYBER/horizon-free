@@ -6,5 +6,6 @@ impl Game<'_> {
     pub(in crate::game) fn native_client_tick_pre(&mut self) {
         self.fire_client_tick_pre();
         self.native_client_tick_network();
+        self.native_client_tick_session_join();
     }
 }

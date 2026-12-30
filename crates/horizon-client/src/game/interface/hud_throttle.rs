@@ -152,6 +152,7 @@ impl Game<'_> {
             && self.code_of_conduct.is_none()
             && self.command_prompt.is_none()
             && self.link_prompt.is_none()
+            && !self.session_joins.asking()
             && self.book.is_none()
             && self.sign_edit.is_none()
             && self.screenshot_sequence.is_none()

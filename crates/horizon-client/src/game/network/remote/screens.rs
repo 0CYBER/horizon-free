@@ -77,6 +77,7 @@ impl Game<'_> {
             || self.sign_edit.is_some()
             || self.command_prompt.is_some()
             || self.link_prompt.is_some()
+            || self.session_joins.asking()
             || self.code_of_conduct.is_some()
             || self.server_packs.prompt.is_some();
         if !dead || screen_open || self.replay.playing() {
