@@ -417,8 +417,13 @@ impl Game<'_> {
     pub(super) fn may_use_on(&self, clicked: [i32; 3]) -> bool {
         self.may_build() || self.can_place_on_in_adventure(clicked)
     }
-    /// `ServerPlayer.setGameMode(SPECTATOR)`: `stopRiding`.
+    /// `ServerPlayer.setGameMode(SPECTATOR)`: `stopRiding`. The server alone does it: a client
+    /// changes its mode in `MultiPlayerGameMode.setLocalMode`, which leaves the ride as it is,
+    /// and gets out on the server's `SetPassengers`.
     fn dismount_for_spectator(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
         let Some(id) = self.riding else {
             return;
         };

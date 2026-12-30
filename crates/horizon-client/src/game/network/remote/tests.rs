@@ -5157,6 +5157,47 @@ fn mod_open_chat_fills_the_box_only_over_the_world() {
     assert_eq!(game.ui.chat_screen.as_ref().unwrap().input.value, "/tp ");
 }
 
+/// `MultiPlayerGameMode.setLocalMode` changes the mode and the abilities, never the ride: a
+/// client that becomes a spectator stays seated until the server empties the seat
+/// (`ServerPlayer.setGameMode`'s `stopRiding`, then `SetPassengers`).
+#[test]
+#[ignore = "daily"]
+fn a_client_made_a_spectator_keeps_its_seat() {
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "SeatModeTest").unwrap();
+        game.remote.as_mut().unwrap().entity_id = 7;
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        for (id, kind) in [
+            (40, "minecraft:oak_boat"),
+            (41, "minecraft:minecart"),
+            (42, "minecraft:item_display"),
+        ] {
+            game.spawn_entity(id, id as u128, kind, [0.5, 64.0, 0.5], [0.0; 3]);
+            let seat = |game: &mut Game<'_>, passengers| {
+                game.handle_packet(C::SetPassengers(play::SetPassengers {
+                    vehicle: id,
+                    passengers,
+                }))
+                .unwrap();
+            };
+            let mode = |game: &mut Game<'_>, param| {
+                game.handle_packet(C::GameEvent(play::GameEvent { event: 3, param }))
+                    .unwrap();
+            };
+            seat(game, vec![7]);
+            assert_eq!(game.riding, Some(id as u32), "{kind}");
+            mode(game, 3.0);
+            assert!(game.spectator());
+            assert_eq!(game.riding, Some(id as u32), "still on its {kind}");
+            seat(game, Vec::new());
+            assert_eq!(game.riding, None, "the server emptied the {kind}");
+            mode(game, 0.0);
+        }
+    });
+}
+
 /// The packet riding graph must retain invisible intermediary entities. A custom
 /// sit plugin can use an area-effect cloud, whose server position stops updating
 /// while it rides a player, with a player or marker stand as its own passenger.

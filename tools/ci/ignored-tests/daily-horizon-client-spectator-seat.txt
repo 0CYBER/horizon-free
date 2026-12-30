@@ -1,0 +1,2 @@
+# A client that changes its mode on a seat boots a client Game with prepared resources.
+horizon-client game::remote::tests::a_client_made_a_spectator_keeps_its_seat lib daily resources
