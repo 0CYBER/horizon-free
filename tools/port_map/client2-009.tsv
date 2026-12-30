@@ -17,13 +17,13 @@ Font.prepareBackground	port	crates/horizon-client-render/src/hud_overlays.rs::te
 Font.getGlyph	port	crates/horizon-client-render/src/font.rs::Font::glyph_styled	obfuscated glyph is picked in HudBatch::text_styled via random_glyph
 Font.PreparedTextBuilder.markSize	skip:other		bounds bookkeeping of prepared text; Horizon has no prepared-text object and hit-tests by advance
 Font.PreparedTextBuilder.markBackground	inline	crates/horizon-client-render/src/hud_overlays.rs::text_with_backdrop	one pixel above and left of the glyphs, the advance right and nine down
-Font.PreparedTextBuilder.addGlyph	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	glyph quad pushed directly into the batch
-Font.PreparedTextBuilder.addEffect	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	underline and strikethrough rectangles drawn inline
+Font.PreparedTextBuilder.addGlyph	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	glyph quad pushed directly into the batch
+Font.PreparedTextBuilder.addEffect	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	underline and strikethrough rectangles drawn inline
 Font.PreparedTextBuilder.addEmptyGlyph	skip:other		hit areas for glyphs with no image; Chat::style_at hit-tests by advance width instead
-Font.PreparedTextBuilder.accept	port	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	per-character draw with bold, italic, shadow, underline and strikethrough
+Font.PreparedTextBuilder.accept	port	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	per-character draw with bold, italic, shadow, underline and strikethrough
 Font.PreparedTextBuilder.visit	skip:other		visitor over prepared glyphs for draw order and hit tests; Horizon draws straight into the batch
-Font.PreparedTextBuilder.getTextColor	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	style colour with the base colour's alpha
-Font.PreparedTextBuilder.getShadowColor	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	a styled glyph's shadow_color is used, its alpha scaled by the text's; otherwise the shadow is 0.25 of the text colour
+Font.PreparedTextBuilder.getTextColor	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	style colour with the base colour's alpha
+Font.PreparedTextBuilder.getShadowColor	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	a styled glyph's shadow_color is used, its alpha scaled by the text's; otherwise the shadow is 0.25 of the text colour
 Font.PreparedTextBuilder.bounds	skip:other		bounds of prepared text for vanilla hit tests; Horizon hit-tests by advance
 Gui.update	inline	crates/horizon-client/src/game/interface/narrator.rs::Game::narrate_screen	once a turn after the frame's widgets were read: ScreenNarrator::frame runs the narration handleDelayedNarration makes due and a new screen's
 Gui.isPausing	port	crates/horizon-client/src/game/interface/pointer_capture.rs::Game::pauses_game	gap: minor: checks the open screen only, not the overlay part
@@ -37,9 +37,9 @@ Gui.canInterruptScreen	missing		minor: unsure: no check that stops a server-open
 Gui.renderActiveTextDebug	skip:debug		debug overlay of text bounds
 GuiGraphicsExtractor.enableScissor	port	crates/horizon-client-render/src/screen_draw.rs::paint	a pushed rectangle is cut to the screen and to the one around it
 GuiGraphicsExtractor.outline	port	crates/horizon-client/src/game/interface/key_focus.rs::draw_outline	gap: minor: the one-pixel outline is drawn only as the keyboard focus ring, in white; no other screen outlines a rectangle
-GuiGraphicsExtractor.innerFill	port	crates/horizon-client-render/src/hud.rs::HudBatch::fill_gradient	two colours, top to bottom down the rectangle
+GuiGraphicsExtractor.innerFill	port	crates/horizon-client-render/src/hud/batch.rs::HudBatch::fill_gradient	two colours, top to bottom down the rectangle
 GuiGraphicsExtractor.textWithWordWrap	port	crates/horizon-client-render/src/screen_draw.rs::Measure::split	gap: minor: only the wrap; the caller draws each line at y+9
-GuiGraphicsExtractor.blitSprite	port	crates/horizon-client-render/src/hud.rs::HudBatch::sprite_scaled	gap: minor: tile and nine-slice scaling is in ui.rs (tiled, draw_nine_slice)
+GuiGraphicsExtractor.blitSprite	port	crates/horizon-client-render/src/hud/batch.rs::HudBatch::sprite_scaled	gap: minor: tile and nine-slice scaling is in ui.rs (tiled, draw_nine_slice)
 GuiGraphicsExtractor.blitNineSliceInnerSegment	port	crates/horizon-client-render/src/ui.rs::draw_nine_slice	inner segments of a nine-slice sprite
 GuiGraphicsExtractor.blitTiledSprite	port	crates/horizon-client-render/src/ui.rs::tiled
 GuiGraphicsExtractor.innerBlit	port	crates/horizon-client-render/src/hud/pictures.rs::HudBatch::texture_blit	standalone GUI texture by its UV rectangle; GUI atlas sprites use the atlas draw path
@@ -130,7 +130,7 @@ AbstractSliderButton.extractWidgetRenderState	port	crates/horizon-client-render/
 AbstractSliderButton.handleCursor	port	crates/horizon-client-render/src/widgets.rs::slider_cursor	a hovered slider points, a dragged one resizes horizontally, an inactive one is not allowed
 AbstractSliderButton.setFocused	port	crates/horizon-client/src/game/interface/key_focus.rs::slider_edit_on_focus	the arrows change the value only when the mouse or Tab focused the slider, not when an arrow did
 AbstractSliderButton.keyPressed	port	crates/horizon-client/src/game/interface/key_focus.rs::act	left and right nudge a focused slider once Tab or Enter let them (Act::Nudge), Enter toggles it (Act::ToggleSlider)
-AbstractSliderButton.setValue	port	crates/horizon-client-render/src/options_ui.rs::set_slider	gap: minor: the 0..1 clamp is done by the caller (ui.rs slider_value)
+AbstractSliderButton.setValue	port	crates/horizon-client-render/src/options_ui/opt.rs::set_slider	gap: minor: the 0..1 clamp is done by the caller (ui.rs slider_value)
 AbstractStringWidget.extractWidgetRenderState	port	crates/horizon-client-render/src/screen_draw.rs::string_widget	gap: minor: hover tooltip and click cursor for styled text are not drawn
 AbstractStringWidget.onClick	missing		minor: clicking a styled label with a click event does nothing here; book links and chat links do work
 AbstractStringWidget.setMessage	skip:ui		width is measured at draw time

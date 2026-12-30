@@ -1,16 +1,16 @@
-OptionInstance.SliderableEnum.toSliderValue	port	crates/horizon-client-render/src/options_ui.rs::Opt::kind	slider position of the graphics preset (index / 3)
-OptionInstance.SliderableEnum.next	inline	crates/horizon-client-render/src/options_ui.rs::Opt::set_slider	Opt::Preset is a 0..3 slider (unit/step at options_ui.rs:335, 417, 844), so stepping happens through the slider rather than a cycle arm
-OptionInstance.SliderableEnum.previous	inline	crates/horizon-client-render/src/options_ui.rs::Opt::set_slider	same slider
-OptionInstance.SliderableEnum.fromSliderValue	port	crates/horizon-client-render/src/options_ui.rs::preset_from_slider	floor(v * values.size()) with 1.0 just below and the last value clamped; the graphics preset slider's four stops
+OptionInstance.SliderableEnum.toSliderValue	port	crates/horizon-client-render/src/options_ui/opt.rs::Opt::kind	slider position of the graphics preset (index / 3)
+OptionInstance.SliderableEnum.next	inline	crates/horizon-client-render/src/options_ui/opt.rs::Opt::set_slider	Opt::Preset is a 0..3 slider (unit/step at options_ui.rs:335, 417, 844), so stepping happens through the slider rather than a cycle arm
+OptionInstance.SliderableEnum.previous	inline	crates/horizon-client-render/src/options_ui/opt.rs::Opt::set_slider	same slider
+OptionInstance.SliderableEnum.fromSliderValue	port	crates/horizon-client-render/src/options_ui/opt.rs::preset_from_slider	floor(v * values.size()) with 1.0 just below and the last value clamped; the graphics preset slider's four stops
 OptionInstance.SliderableEnum.validateValue	port	crates/horizon-client-render/src/options_file.rs::Spec::validate	named spec accepts the four preset indexes
-OptionInstance.SliderableOrCyclableValueSet.createButton	port	crates/horizon-client-render/src/options_ui.rs::option_widget	cycle or slider button by option kind
-OptionInstance.SliderableValueSet.createButton	port	crates/horizon-client-render/src/options_ui.rs::option_widget	slider button
+OptionInstance.SliderableOrCyclableValueSet.createButton	port	crates/horizon-client-render/src/options_ui/rows.rs::option_widget	cycle or slider button by option kind
+OptionInstance.SliderableValueSet.createButton	port	crates/horizon-client-render/src/options_ui/rows.rs::option_widget	slider button
 OptionInstance.UnitDouble.validateValue	port	crates/horizon-client-render/src/options_file.rs::Spec::validate	unit range 0..1
 OptionInstance.UnitDouble.codec	port	crates/horizon-client-render/src/options_file.rs::codec_double
 Options.updateResourcePacks	port	crates/horizon-client/src/game/interface/options.rs::Game::handle_option_events	gap: minor: saves and reloads on every packs event; vanilla only when the list changed
 Options.maxAnisotropyValue	port	crates/horizon-client-render/src/gfx.rs::sampler_anisotropy	the options.txt maxAnisotropyBit (and textureFiltering) reach the sampler
 Options.createSoundSliderOptionInstance	port	crates/horizon-client-render/src/audio.rs::Audio::sync_volumes	gap: player: no now-playing toast when master or music changes
-Options.setGraphicsPresetToCustom	inline	crates/horizon-client-render/src/options_ui.rs::Opt::set_slider	gap: minor: cycle buttons set custom in Opt::cycle as well
+Options.setGraphicsPresetToCustom	inline	crates/horizon-client-render/src/options_ui/opt.rs::Opt::set_slider	gap: minor: cycle buttons set custom in Opt::cycle as well
 Options.processOptions	inline	crates/horizon-client-render/src/options_file.rs::OptionsFile::parse	gap: minor: the save direction is OptionsFile::serialize
 Options.dataFix	port	crates/horizon-client-render/src/options_fixes.rs::update
 Options.getFullscreenVideoModeString	inline	crates/horizon-client-input/src/window.rs::VideoMode::write	options.txt keeps fullscreenResolution as `VideoMode::write`'s mode JSON, not as a separate 'WxH@Hz' string; `Settings.video_mode_index` reads it back to place the Video screen's mode slider
@@ -23,7 +23,7 @@ Options.dumpOptionsForReport	skip:debug		options dump for the debug report
 Options.pixelValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::chat_px	options.pixel_value of caption and the pixel count (f32 truncated to int)
 Options.percentValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::percent	options.percent_value of caption and (value*100) truncated to int, the value widened as a double as vanilla does
 Options.genericValueLabel	port	crates/horizon-client-render/src/options_ui_values.rs::generic	options.generic_value of caption and value; the int overload's literal is built by the caller
-Options.percentValueOrOffLabel	port	crates/horizon-client-render/src/options_ui.rs::Opt::value_text	gap: minor: OFF text is only drawn for sound volumes
+Options.percentValueOrOffLabel	port	crates/horizon-client-render/src/options_ui/opt.rs::Opt::value_text	gap: minor: OFF text is only drawn for sound volumes
 PeriodicNotificationManager.prepare	skip:other		regional play-time notices (REGIONAL_COMPLIANCIES, country check); none ship with the 26.3 assets and Horizon has no equivalent
 PeriodicNotificationManager.apply	skip:other		regional play-time notices (REGIONAL_COMPLIANCIES, country check); none ship with the 26.3 assets and Horizon has no equivalent
 PeriodicNotificationManager.calculateOptimalPeriod	skip:other		regional play-time notices (REGIONAL_COMPLIANCIES, country check); none ship with the 26.3 assets and Horizon has no equivalent

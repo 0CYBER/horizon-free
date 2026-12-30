@@ -23,12 +23,12 @@ MultilineTextField.overflowsLineLimit	port	crates/horizon-client/src/game/interf
 ObjectSelectionList.nextFocusPath	inline	crates/horizon-client/src/title.rs::Title::arrow_key	arrow keys move the world list's selection; multiplayer.rs::Screen::arrow does the server list; pack lists take no keyboard
 ObjectSelectionList.updateWidgetNarration	skip:other		screen-reader narration; Horizon has no narration output
 OptionsList.addBig	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Row::Big: 310 wide at width/2 - 155
-OptionsList.addHeader	port	crates/horizon-client-render/src/options_ui.rs::OptionsUi::heading_row	the header is a focusable widget (WKind::Header, vanilla's FocusableTextWidget): Tab lands on it and focused it fills black with a white border
+OptionsList.addHeader	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::heading_row	the header is a focusable widget (WKind::Header, vanilla's FocusableTextWidget): Tab lands on it and focused it fills black with a white border
 OptionsList.findOption	skip:ui		widget lookup only; rows are rebuilt from Settings in OptionsUi::layout each frame
-OptionsList.applyUnsavedChanges	inline	crates/horizon-client-render/src/options_ui.rs::set_slider	gap: minor: delayed sliders (render, simulation, biome blend distance, wheel sensitivity) apply on every step, not 600 ms after the last move or on close
-OptionsList.resetOption	inline	crates/horizon-client-render/src/options_ui.rs::OptionsUi::slider_shown	gap: minor: only sliders show the stored value at once; other options redraw from Settings each frame
-OptionsList.Entry.big	port	crates/horizon-client-render/src/options_ui.rs::option_widget	310 wide; the row's place is OptionsUi::layout (Row::Big)
-OptionsList.Entry.small	port	crates/horizon-client-render/src/options_ui.rs::option_widget	pair placement at width/2 - 155 and + 5 in OptionsUi::layout (Row::Pair)
+OptionsList.applyUnsavedChanges	inline	crates/horizon-client-render/src/options_ui/opt.rs::set_slider	gap: minor: delayed sliders (render, simulation, biome blend distance, wheel sensitivity) apply on every step, not 600 ms after the last move or on close
+OptionsList.resetOption	inline	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::slider_shown	gap: minor: only sliders show the stored value at once; other options redraw from Settings each frame
+OptionsList.Entry.big	port	crates/horizon-client-render/src/options_ui/rows.rs::option_widget	310 wide; the row's place is OptionsUi::layout (Row::Big)
+OptionsList.Entry.small	port	crates/horizon-client-render/src/options_ui/rows.rs::option_widget	pair placement at width/2 - 155 and + 5 in OptionsUi::layout (Row::Pair)
 OptionsList.Entry.extractContent	inline	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	positions the row's widgets; OptionsUi::draw_standard_contents paints them
 OptionsList.Entry.findOption	skip:ui		widget lookup only; rows are rebuilt from Settings each frame
 OptionsList.HeaderEntry.extractContent	inline	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	header centred on the row (Row::Header)
@@ -53,8 +53,8 @@ ScrollableLayout.setMaxHeight	skip:ui		sizing only; same screens
 ScrollableLayout.arrangeElements	skip:ui		scrollbar reserve and layout live in each screen's own code (10 px each side in dialog and LAN screens)
 ScrollableLayout.Container.refreshChildren	skip:ui		children are laid out each frame
 ScrollableLayout.Container.extractWidgetRenderState	skip:ui		each screen draws its own clipped list (server links, dialog, LAN)
-ScrollableLayout.Container.getBorderForArrowNavigation	inline	crates/horizon-client-render/src/options_ui.rs::OptionsUi::key	the arrow keys step the focus to the neighbour in that direction, across the list's edge too (gamepad::focus_step_rect, or focus_step_strict/vague for up and down), which is the child the border lookup would return
-ScrollableLayout.Container.setFocused	inline	crates/horizon-client-render/src/options_ui.rs::OptionsUi::key	Tab and the arrows scroll a list row that took the focus into the visible area, 4 pixels past the edge it crossed, then clamp the list
+ScrollableLayout.Container.getBorderForArrowNavigation	inline	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::key	the arrow keys step the focus to the neighbour in that direction, across the list's edge too (gamepad::focus_step_rect, or focus_step_strict/vague for up and down), which is the child the border lookup would return
+ScrollableLayout.Container.setFocused	inline	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::key	Tab and the arrows scroll a list row that took the focus into the visible area, 4 pixels past the edge it crossed, then clamp the list
 ScrollableLayout.Container.setX	skip:ui		positions set by each screen's layout
 ScrollableLayout.Container.setY	skip:ui		positions set by each screen's layout
 ScrollableLayout.Container.setScrollAmount	inline	crates/horizon-client/src/game/network/server_links.rs::Game::server_links_scroll	gap: minor: clamps the server links list only; other scroll areas clamp in their own code

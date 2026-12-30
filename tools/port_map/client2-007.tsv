@@ -117,7 +117,7 @@ DryFoliageColorReloadListener.prepare	port	crates/horizon-client-render/src/biom
 FoliageColorReloadListener.prepare	port	crates/horizon-client-render/src/biome.rs::colormap	PNG decode of colormap/foliage
 GrassColorReloadListener.prepare	port	crates/horizon-client-render/src/biome.rs::colormap	PNG decode of colormap/grass
 IndexedAssetSource.createIndexFs	skip:data		legacy objects/ asset index; Horizon reads assets/ folders directly
-LegacyStuffWrapper.getPixels	port	crates/horizon-client-render/src/hud.rs::decode	gap: minor: PNG decode to bytes; vanilla returns ARGB ints
+LegacyStuffWrapper.getPixels	port	crates/horizon-client-render/src/hud/image_decode.rs::decode	gap: minor: PNG decode to bytes; vanilla returns ARGB ints
 MapTextureManager.resetData	skip:other		frees GPU map textures on close; Horizon keeps its map atlas slots in Game::maps, no gameplay effect
 MapTextureManager.getOrCreateMapInstance	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::map_texture	gives the map its atlas slot, allocated on first use
 MapTextureManager.MapInstance.replaceMapData	port	crates/horizon-client/src/game/blocks/maps/mod.rs::MapData::update_color	gap: minor: vanilla also flags an upload when the saved-data object is swapped; Horizon flags per changed colour

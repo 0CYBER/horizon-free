@@ -83,15 +83,15 @@ CodepointMap.remove	skip:java		codepoint lookup table; Horizon uses HashMap and 
 CodepointMap.forEach	skip:java		codepoint lookup table; Horizon uses HashMap and BTreeSet
 CodepointMap.keySet	skip:java		codepoint lookup table; Horizon uses HashMap and BTreeSet
 FontManager.createFontSet	port	crates/horizon-client-render/src/font.rs::Font::load_set	a font's providers into a set
-FontManager.reload	port	crates/horizon-client-render/src/hud.rs::HudAtlas::pack	fonts are rebuilt with the atlas (Font::load at hud.rs:582); no async reload
+FontManager.reload	port	crates/horizon-client-render/src/hud/atlas.rs::HudAtlas::pack	fonts are rebuilt with the atlas (Font::load at hud.rs:582); no async reload
 FontManager.safeLoad	inline	crates/horizon-client-render/src/font.rs::Font::load_set	a TrueType provider that fails to load is dropped; a bitmap sheet that fails warns
 FontManager.resolveProviders	port	crates/horizon-client-render/src/font.rs::providers	reference expansion in order, depth 8; no dependency sort
 FontManager.finalizeProviderLoading	skip:java		prewarm of glyph lookups; the fallback is the missing box that Font::resolve gives
 FontManager.getFontOptions	port	crates/horizon-client/src/game/interface/options.rs::Game::apply_ui_settings	force unicode and japanese flags read from settings
-FontManager.apply	port	crates/horizon-client-render/src/hud.rs::HudAtlas::pack	new font sets replace the old ones with the atlas
+FontManager.apply	port	crates/horizon-client-render/src/hud/atlas.rs::HudAtlas::pack	new font sets replace the old ones with the atlas
 FontManager.updateOptions	port	crates/horizon-client/src/game/interface/options.rs::Game::apply_ui_settings	sets the Font uniform and japanese flags when they change (options.rs:299-301)
 FontManager.loadResourceStack	inline	crates/horizon-client-render/src/font.rs::providers	gap: minor: one fonts.json per font id from the resource root, not a stack of packs
-FontManager.getSpriteFont	inline	crates/horizon-client-render/src/hud.rs::HudBatch::draw_inline_object	sprite objects in text are drawn straight from the HUD atlas at the pen (8 px square, the missing sprite when the atlas lacks it), so no font set is looked up for them
+FontManager.getSpriteFont	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::draw_inline_object	sprite objects in text are drawn straight from the HUD atlas at the pen (8 px square, the missing sprite when the atlas lacks it), so no font set is looked up for them
 FontManager.close	skip:java		Rust drop frees the atlas, font sets and providers
 FontManager.BuilderResult.resolve	port	crates/horizon-client-render/src/font.rs::providers	reference builders expanded in place
 FontManager.BuilderResult.mergeFilters	inline	crates/horizon-client-render/src/font.rs::providers	the reference's filter merged onto each expanded provider
@@ -116,9 +116,9 @@ GlyphRenderTypes.createForColorTexture	port	crates/horizon-client-render/src/hud
 GlyphRenderTypes.select	port	crates/horizon-client-render/src/gfx/core_text.rs::CoreText::draw_runs	normal, polygon-offset and see-through variants select a pipeline and texture by page
 GlyphStitcher.reset	port	crates/horizon-client-render/src/font/pages.rs::FontPages::reset	reload drops the old pages and render bindings
 GlyphStitcher.stitch	port	crates/horizon-client-render/src/font/pages.rs::Stitcher::stitch	tries matching pages in allocation order before making another page
-PlainTextRenderable.render	port	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	shadow pass first, then the front text
-PlayerGlyphProvider.Instance.renderSprite	port	crates/horizon-client-render/src/hud.rs::HudBatch::draw_inline_object	the face is the resolved skin's 8x8 head sprite (profile id first, then name, else the default skin), drawn at the text pen
-PlayerGlyphProvider.Instance.renderQuad	port	crates/horizon-client-render/src/hud.rs::HudBatch::draw_inline_object	the second quad is the same skin 32 texels right for the hat layer, drawn only when the object asks for the hat
+PlainTextRenderable.render	port	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	shadow pass first, then the front text
+PlayerGlyphProvider.Instance.renderSprite	port	crates/horizon-client-render/src/hud/text.rs::HudBatch::draw_inline_object	the face is the resolved skin's 8x8 head sprite (profile id first, then name, else the default skin), drawn at the text pen
+PlayerGlyphProvider.Instance.renderQuad	port	crates/horizon-client-render/src/hud/text.rs::HudBatch::draw_inline_object	the second quad is the same skin 32 texels right for the hat layer, drawn only when the object asks for the hat
 TextFieldHelper.charTyped	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::sign_input	typed-text branch; EditBox::insert_text filters the text
 TextFieldHelper.moveBy	inline	crates/horizon-client-render/src/ui.rs::EditBox::key	arrow keys; Ctrl moves by word
 TextFieldHelper.moveByChars	inline	crates/horizon-client-render/src/ui.rs::EditBox::key	arrow keys, Home and End
@@ -133,19 +133,19 @@ TextFieldHelper.deleteSelection	inline	crates/horizon-client-render/src/ui.rs::E
 TextFieldHelper.setCursorToEnd	port	crates/horizon-client-render/src/ui.rs::EditBox::move_cursor_to_end
 TextFieldHelper.setCursorPos	port	crates/horizon-client-render/src/ui.rs::EditBox::set_cursor	no vanilla caller (callers 0)
 TextFieldHelper.setSelectionRange	skip:other		no vanilla caller; Horizon sets cursor and highlight separately (EditBox::set_cursor)
-BakedSheetGlyph.left	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
-BakedSheetGlyph.top	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
-BakedSheetGlyph.right	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
-BakedSheetGlyph.bottom	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
-BakedSheetGlyph.renderChar	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	shadow pass, bold double draw, italic shear
-BakedSheetGlyph.render	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	glyph quad with shear and bold
-BakedSheetGlyph.renderEffect	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	underline and strikethrough rectangles
-BakedSheetGlyph.buildEffect	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	rectangle quad of an effect
+BakedSheetGlyph.left	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
+BakedSheetGlyph.top	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
+BakedSheetGlyph.right	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
+BakedSheetGlyph.bottom	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	glyph edge with bold thickness and italic shear
+BakedSheetGlyph.renderChar	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	shadow pass, bold double draw, italic shear
+BakedSheetGlyph.render	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	glyph quad with shear and bold
+BakedSheetGlyph.renderEffect	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	underline and strikethrough rectangles
+BakedSheetGlyph.buildEffect	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	rectangle quad of an effect
 BakedSheetGlyph.createGlyph	skip:java		factory for a glyph instance
 BakedSheetGlyph.createEffect	skip:java		factory for an effect instance
-BakedSheetGlyph.EffectInstance.right	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	underline end: pen x plus advance
-BakedSheetGlyph.EffectInstance.bottom	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	underline row, 1 px at pen y plus 8
-BakedSheetGlyph.GlyphInstance.activeRight	inline	crates/horizon-client-render/src/hud.rs::HudBatch::text_styled	advance including the bold offset
+BakedSheetGlyph.EffectInstance.right	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	underline end: pen x plus advance
+BakedSheetGlyph.EffectInstance.bottom	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	underline row, 1 px at pen y plus 8
+BakedSheetGlyph.GlyphInstance.activeRight	inline	crates/horizon-client-render/src/hud/text.rs::HudBatch::text_styled	advance including the bold offset
 SpecialGlyphs.generate	port	crates/horizon-client-render/src/font/pages.rs::PageSet::new	5 by 8 missing border and white bitmap on the first color page
 BitmapProvider.Definition.validateDimensions	missing		minor: no check of the bitmap grid; a ragged grid loads
 BitmapProvider.Definition.validate	missing		minor: no check that ascent is at most height

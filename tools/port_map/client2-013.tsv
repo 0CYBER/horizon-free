@@ -70,7 +70,7 @@ GuiRenderer.render	inline	crates/horizon-client-render/src/screen_draw.rs::paint
 GuiRenderer.clearUnusedOversizedItemRenderers	skip:other		GPU renderer cache cleanup; Horizon's gui_drawn cache is bounded (DRAWN_LIMIT)
 GuiRenderer.prepare	inline	crates/horizon-client-render/src/screen_draw.rs::paint	gap: minor: the prepare step is folded into paint's single pass; no separate mesh build
 GuiRenderer.addElementsToMeshes	skip:other		vertex batching by pipeline and scissor; HudBatch appends quads in order
-GuiRenderer.executeDrawRange	port	crates/horizon-client-render/src/hud.rs::HudRenderer::draw_range	draws a range of the batch with its blend, depth and scissor state
+GuiRenderer.executeDrawRange	port	crates/horizon-client-render/src/hud/renderer.rs::HudRenderer::draw_range	draws a range of the batch with its blend, depth and scissor state
 GuiRenderer.addElementToMesh	skip:other		vertex batching by pipeline and scissor; HudBatch appends quads in order
 GuiRenderer.prepareText	inline	crates/horizon-client-render/src/screen_draw.rs::paint	text is drawn at its own pose through Draw::Text (batch.text_styled)
 GuiRenderer.prepareItemElements	port	crates/horizon-client/src/item_render/gui.rs::draw	gap: minor: oversized items are drawn unclipped into the HUD batch, not into a picture-in-picture texture
@@ -79,9 +79,9 @@ GuiRenderer.preparePictureInPictureState	skip:other		picture-in-picture pool dis
 GuiRenderer.submitBlitFromItemAtlas	inline	crates/horizon-client/src/item_render/gui.rs::draw	the atlas slot blit is the item drawn at its GUI position
 GuiRenderer.prepareItemAtlas	skip:other		item atlas creation and resize; Horizon has no item atlas
 GuiRenderer.getGuiScaleInvalidatingItemAtlasIfChanged	skip:other		item atlas invalidation on GUI scale change; Horizon has no item atlas
-GuiRenderer.executeDraw	port	crates/horizon-client-render/src/hud.rs::HudRenderer::draw_range	one pipeline, vertex buffer, scissor and index range draw
+GuiRenderer.executeDraw	port	crates/horizon-client-render/src/hud/renderer.rs::HudRenderer::draw_range	one pipeline, vertex buffer, scissor and index range draw
 GuiRenderer.scissorChanged	skip:other		batching compare of scissor rectangles
-GuiRenderer.enableScissor	port	crates/horizon-client-render/src/hud.rs::HudBatch::clip_since	gap: minor: the rectangle arrives already intersected with the outer scissor (GuiGraphicsExtractor); a nested clip replaces the outer one in paint
+GuiRenderer.enableScissor	port	crates/horizon-client-render/src/hud/batch.rs::HudBatch::clip_since	gap: minor: the rectangle arrives already intersected with the outer scissor (GuiGraphicsExtractor); a nested clip replaces the outer one in paint
 GuiRenderer.close	skip:other		GPU resource release
 TextureSetup.singleTextureWithLightmap	skip:other		GPU texture binding with the lightmap; Horizon's lighting is in the mesh
 TextureSetup.getSortKey	skip:other		draw sort key for batching; Horizon appends in order
