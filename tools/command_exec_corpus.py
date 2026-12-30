@@ -4849,18 +4849,27 @@ def marker_data_mutation():
             cmd(f'/kill {marker}', expect_result=1), cmd(f'/kill {pig}', expect_result=1)]
     return ops + setup(f'/scoreboard objectives remove {objective}', '/forceload remove 0 0')
 def recipe_special_arguments():
-    """Recipe commands reject specials before book mutation; displays still count (#8883)."""
+    """Recipe commands reject specials before book mutation and count displays (#8883, #31731)."""
     objective = 'recipe_result'
     ops = setup(f'/scoreboard objectives add {objective} dummy', '/recipe take @s *')
     ops.append(cmd('/execute if entity @s[type=player]', expect_result=1))
 
     def recipe(verb, recipe_id, expected):
+        call = cmd(f'/execute store result score result {objective} '
+                   f'store success score success {objective} run recipe {verb} @s {recipe_id}')
+        if expected is None:
+            # ResourceArgument.parse fails before execute installs either store.
+            call['expect_values'] = []
+            result = success = -99
+        else:
+            # A registered special fails in getLearnableRecipe with a failure callback.
+            call['expect_callback'] = [expected > 0, expected]
+            result, success = expected, int(expected > 0)
         return setup(f'/scoreboard players set result {objective} -99',
                      f'/scoreboard players set success {objective} -99') + [
-            cmd(f'/execute store result score result {objective} '
-                f'store success score success {objective} run recipe {verb} @s {recipe_id}'),
-            cmd(f'/scoreboard players get result {objective}', expect_result=expected),
-            cmd(f'/scoreboard players get success {objective}', expect_result=int(expected > 0))]
+            call,
+            cmd(f'/scoreboard players get result {objective}', expect_result=result),
+            cmd(f'/scoreboard players get success {objective}', expect_result=success)]
 
     for recipe_id, displays in [('minecraft:crafting_table', 1),
                                 ('minecraft:leather_helmet_dyed', 1),
@@ -4869,18 +4878,15 @@ def recipe_special_arguments():
             ops += recipe(verb, recipe_id, expected)
     special = ['black_banner_duplicate', 'book_cloning', 'decorated_pot',
                'firework_rocket', 'repair_item', 'shield_decoration']
-    invalid = special + ['h206_no_such_recipe', 'lingering_potion_awkward_blaze_powder']
-    for recipe_id in invalid:
-        for verb in ('give', 'take'):
-            ops += recipe(verb, 'minecraft:' + recipe_id, 0)
-    ops += recipe('give', '*', 1746)
-    ops += recipe('give', '*', 0)
-    # Explicit argument rejection is independent of whether the book is empty or full.
-    for recipe_id in invalid:
-        for verb in ('give', 'take'):
-            ops += recipe(verb, 'minecraft:' + recipe_id, 0)
-    ops += recipe('take', '*', 1746)
-    ops += recipe('take', '*', 0)
+    missing = ['h206_no_such_recipe', 'lingering_potion_awkward_blaze_powder']
+    invalid = [(name, 0) for name in special] + [(name, None) for name in missing]
+    # Reject both kinds with an empty book and again with all 26.4.1 displays unlocked.
+    for wildcard in ('give', 'take'):
+        for recipe_id, expected in invalid:
+            for verb in ('give', 'take'):
+                ops += recipe(verb, 'minecraft:' + recipe_id, expected)
+        ops += recipe(wildcard, '*', 1798)
+        ops += recipe(wildcard, '*', 0)
     return ops + setup(f'/scoreboard objectives remove {objective}')
 def mob_effect_update_result():
     """EffectCommands counts active/visibility updates, without advancing effect clocks (#8862)."""

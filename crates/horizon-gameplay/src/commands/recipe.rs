@@ -28,7 +28,7 @@ pub fn recipe(host: &mut dyn RecipeHost, id: &str, ctx: &Context) -> R<i32> {
     let recipes: Vec<String> = match ctx.get("recipe") {
         Some(Arg::Resource(r)) => {
             if !host.learnable_recipes().contains(r) {
-                return Err(host.error("recipe.notFound", &[r]));
+                return Err(host.error("argument.resource.not_found", &[r, &"minecraft:recipe"]));
             }
             vec![r.clone()]
         }

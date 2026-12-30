@@ -33,10 +33,10 @@ OperationArgument.getSimpleOperation	port	crates/horizon-client/src/scoreboard_c
 ParticleArgument.readParticleType	port	crates/horizon-command/src/args.rs::ArgType::parse	ArgType::Particle arm: id, registry check, options
 ParticleArgument.listSuggestions	port	crates/horizon-command/src/args.rs::ArgType::suggest	ArgType::Particle arm
 ResourceArgument.getResource	port	crates/horizon-command/src/args.rs::ArgType::parse	ArgType::Resource arm checks the registry
+ResourceArgument.getLearnableRecipe	port	crates/horizon-gameplay/src/commands/recipe.rs::recipe	reject a registered special recipe before changing the book
 ResourceKeyArgument.key	skip:java		builder: Horizon names the registry in the ArgType::ResKey variant
 ResourceKeyArgument.getRegistryKey	port	crates/horizon-command/src/args.rs::ArgType::parse	gap: minor: ResKey arm does not check membership; consumers do
 ResourceKeyArgument.resolveKey	port	crates/horizon-command/src/args.rs::ArgType::parse	gap: minor: registry lookup is done by the consumer (cmd_recipe, cmd_advancement)
-ResourceKeyArgument.getRecipe	port	crates/horizon-gameplay/src/commands/recipe.rs::recipe	gap: minor: checks learnable recipes, not every non-special recipe
 ResourceKeyArgument.getAdvancement	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_advancement	advancementNotFound lookup
 ResourceOrIdArgument.createGrammar	port	crates/horizon-command/src/codec.rs::resource_or_id	id or inline value
 ResourceOrTagArgument.getResourceOrTag	port	crates/horizon-command/src/args.rs::ArgType::parse	ArgType::ResOrTag arm
