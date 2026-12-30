@@ -100,6 +100,17 @@ enum ResourceStorage {
     Bytes(Arc<[u8]>),
 }
 impl Resource {
+    fn fingerprint(&self, archives: &mut HashMap<usize, u64>) -> Option<u64> {
+        match &self.0 {
+            ResourceStorage::File { source, name } => source.file_fingerprint(name, archives),
+            ResourceStorage::Bytes(bytes) => {
+                let mut hash = DefaultHasher::new();
+                bytes.hash(&mut hash);
+                Some(hash.finish())
+            }
+        }
+    }
+
     pub fn file(source: ResourceSource, name: String) -> Self {
         Self(ResourceStorage::File { source, name }, None)
     }
@@ -361,6 +372,18 @@ pub fn stays_inside(name: &str) -> bool {
 
 fn prefix_inside(prefix: &str) -> bool {
     prefix.is_empty() || stays_inside(prefix.trim_end_matches('/'))
+}
+
+fn matches_kind(name: &str, top: &str, kinds: &[&str]) -> bool {
+    name.strip_prefix(top)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, rest)| {
+            kinds.iter().any(|kind| {
+                rest.strip_prefix(kind)
+                    .is_some_and(|tail| tail.starts_with('/'))
+            })
+        })
 }
 
 fn valid_scope(top: &str, kinds: &[&str]) -> bool {
@@ -881,17 +904,7 @@ impl ResourceSource {
             _ => self
                 .list(&format!("{top}/"))
                 .into_iter()
-                .filter(|name| {
-                    name.strip_prefix(top)
-                        .and_then(|rest| rest.strip_prefix('/'))
-                        .and_then(|rest| rest.split_once('/'))
-                        .is_some_and(|(_, rest)| {
-                            kinds.iter().any(|kind| {
-                                rest.strip_prefix(kind)
-                                    .is_some_and(|tail| tail.starts_with('/'))
-                            })
-                        })
-                })
+                .filter(|name| matches_kind(name, top, kinds))
                 .collect(),
         }
     }
@@ -909,6 +922,23 @@ impl ResourceSource {
         }
         let mut hash = DefaultHasher::new();
         let mut archives = HashMap::new();
+        // Resolved packs already hold the winning resources in name order.
+        // Borrow them in place, but verify their backing files on every load.
+        if let Storage::Index { files, .. } = self.0.as_ref()
+            && valid_scope(top, kinds)
+        {
+            let prefix = format!("{top}/");
+            for (name, resource) in files.range(prefix.clone()..) {
+                if !name.starts_with(&prefix) {
+                    break;
+                }
+                if matches_kind(name, top, kinds) {
+                    name.hash(&mut hash);
+                    resource.fingerprint(&mut archives)?.hash(&mut hash);
+                }
+            }
+            return Some(hash.finish());
+        }
         for name in self.list_under(top, kinds) {
             name.hash(&mut hash);
             self.file_fingerprint(&name, &mut archives)?.hash(&mut hash);
@@ -939,14 +969,7 @@ impl ResourceSource {
             Storage::Prefix { source, prefix } => {
                 source.file_fingerprint(&format!("{prefix}{name}"), archives)
             }
-            Storage::Index { files, .. } => match &files.get(name)?.0 {
-                ResourceStorage::File { source, name } => source.file_fingerprint(name, archives),
-                ResourceStorage::Bytes(bytes) => {
-                    let mut hash = DefaultHasher::new();
-                    bytes.hash(&mut hash);
-                    Some(hash.finish())
-                }
-            },
+            Storage::Index { files, .. } => files.get(name)?.fingerprint(archives),
             Storage::Overlaid(_) => self.layer_of(name)?.file_fingerprint(name, archives),
         }
     }
@@ -1086,6 +1109,43 @@ mod tests {
             source.fingerprint_under("assets", &["textures"]),
             Some(first)
         );
+    }
+
+    #[test]
+    fn indexed_texture_fingerprint_uses_visible_names_and_live_backing_files() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("sheet.png");
+        let file = Resource::file(
+            ResourceSource::directory(fixture.0.clone()),
+            "sheet.png".into(),
+        );
+        let png = "assets/a/textures/block/tile.png";
+        let meta = "assets/z/textures/tile.png.mcmeta";
+        let source = ResourceSource::indexed(BTreeMap::from([
+            (meta.into(), Resource::bytes(vec![1, 2, 3])),
+            (
+                "assets/a/textures_extra/tile.png".into(),
+                Resource::bytes(vec![4]),
+            ),
+            (png.into(), file),
+            ("data/a/textures/other.png".into(), Resource::bytes(vec![5])),
+        ]));
+        let fingerprint = || source.fingerprint_under("assets", &["textures"]);
+        for contents in ["old", "new contents"] {
+            fs::write(&path, contents).unwrap();
+            let mut expected = DefaultHasher::new();
+            png.hash(&mut expected);
+            metadata_fingerprint(&fs::metadata(&path).unwrap())
+                .unwrap()
+                .hash(&mut expected);
+            meta.hash(&mut expected);
+            let mut bytes = DefaultHasher::new();
+            [1u8, 2, 3].as_slice().hash(&mut bytes);
+            bytes.finish().hash(&mut expected);
+            assert_eq!(fingerprint(), Some(expected.finish()));
+        }
+        fs::remove_file(path).unwrap();
+        assert_eq!(fingerprint(), None);
     }
 
     #[test]
