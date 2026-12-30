@@ -19,12 +19,12 @@ impl ModelRef {
     }
 }
 
-/// Why a standalone model could not be resolved or drawn. Errors append no geometry.
+/// Why a model could not be resolved or drawn. Errors append no geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum ModelError {
-    /// The name is not a registered, successfully baked standalone model, or its slot is absent.
+    /// The requested block state, model binding or successfully baked model is absent.
     UnknownModel,
     /// A successful resource replacement superseded the handle's generation.
     StaleModel,

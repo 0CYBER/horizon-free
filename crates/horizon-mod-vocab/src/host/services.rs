@@ -750,6 +750,24 @@ pub trait RenderAssets {
     }
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
+    /// All model keys the exact [`BlockState`] can select in the current client bake.
+    /// Each matching multipart part contributes its alternatives in definition order, with
+    /// weights and duplicates intact. No position or RNG is sampled. A bound multipart root
+    /// with no matching parts gives an empty list. An unknown state, absent binding or
+    /// missing model in any selected part returns [`ModelError::UnknownModel`], never a
+    /// partial list. Ask again after a successful resource reload.
+    fn block_state_model_keys(
+        &self,
+        state: BlockState,
+    ) -> Result<Vec<BakedModelAlternative>, ModelError> {
+        crate::world::phase::unprovided(
+            "RenderAssets::block_state_model_keys",
+            "block_state_model_keys",
+            crate::world::phase::LoadAccess::PublishedResources,
+        )
+    }
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
     /// Resolve a pipeline registered in `register_render_pipelines` once in `client_setup` and
     /// again in `client_resources_reloaded`, not each frame. `Unknown` for an id no mod
     /// registered, `Invalid` for one whose shader the current resources don't give or that

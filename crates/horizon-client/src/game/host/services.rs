@@ -353,6 +353,19 @@ impl RenderAssets for Game<'_> {
         );
         self.native_block_state_model(horizon_world::registry::BlockStateId(state.0))
     }
+    fn block_state_model_keys(
+        &self,
+        state: BlockState,
+    ) -> Result<Vec<BakedModelAlternative>, ModelError> {
+        mod_api::__private::check_access(
+            "block_state_model_keys",
+            mod_api::__private::LoadAccess::PublishedResources,
+        );
+        let state = state
+            .try_into_engine(&())
+            .map_err(|_| ModelError::UnknownModel)?;
+        self.pack.render.model_catalog.block_state_model_keys(state)
+    }
     fn render_pipeline(&self, id: &Identifier) -> Result<RenderPipelineRef, RenderPipelineError> {
         mod_api::__private::check_access(
             "render_pipeline",

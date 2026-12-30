@@ -145,6 +145,126 @@ fn a_client_mod_hears_model_baking_completed_once_per_load_and_keeps_its_handles
     });
 }
 
+/// A mod keeps a state across a reload. Only publication makes the staged choices visible,
+/// starting with the reload hook.
+#[test]
+#[ignore = "daily"]
+fn block_state_model_keys_change_only_when_the_new_pack_is_published() {
+    use mod_api::{
+        BakedModelAlternative, BlockState, BlockStateRecord, HostBlockStates, StateConstraint,
+    };
+    use std::fs;
+
+    #[derive(Default)]
+    struct Observations {
+        state: Option<BlockState>,
+        choices: Vec<Vec<BakedModelAlternative>>,
+    }
+    struct Observer(Arc<Mutex<Observations>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Observer {
+        fn model_baking_completed(
+            &self,
+            host: &mut dyn ClientHost,
+            _: &mut ModelBakingCompletedEvent,
+        ) {
+            let mut seen = self.0.lock().unwrap();
+            let state = *seen.state.get_or_insert_with(|| {
+                BlockState::of(
+                    &host.block_states(),
+                    host.block_key("minecraft:oak_log").unwrap(),
+                    &[StateConstraint::new("axis", "y")],
+                )
+                .unwrap()
+            });
+            seen.choices
+                .push(host.render_assets().block_state_model_keys(state).unwrap());
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let pack = dir.path().join("override");
+    let states = pack.join("assets/minecraft/blockstates");
+    fs::create_dir_all(&states).unwrap();
+    let format = horizon_core::version::RESOURCE_PACK_FORMAT;
+    fs::write(
+        pack.join("pack.mcmeta"),
+        serde_json::json!({"pack":{"description":"test","min_format":format,"max_format":format}})
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        states.join("oak_log.json"),
+        r#"{"variants":{"axis=y":[
+            {"model":"minecraft:block/stone","x":90,"y":180,"z":270,"uvlock":true,"weight":5},
+            {"model":"minecraft:block/dirt","weight":2}
+        ]}}"#,
+    )
+    .unwrap();
+    let packs = horizon_client::packs::folder(dir.path(), horizon_client::packs::RESOURCE_FORMAT);
+    assert_eq!(packs.len(), 1);
+    let seen = Arc::new(Mutex::new(Observations::default()));
+    let mods = vec![ModEntry::new("observer", Box::new(Observer(seen.clone())))].into();
+    let _language =
+        horizon_client::lang::isolate_publication(horizon_client::lang::Language::of("en_us", []));
+    with_mods(mods, || {
+        with_client_game(|game| {
+            game.publish_initial_client_models().unwrap();
+            let state = seen.lock().unwrap().state.unwrap();
+            let host: &dyn ClientHost = game;
+            let x = state.with(&host.block_states(), "axis", "x").unwrap();
+            let horizontal = host.render_assets().block_state_model_keys(x).unwrap();
+            let vertical = seen.lock().unwrap().choices[0].clone();
+            assert_ne!(
+                horizontal, vertical,
+                "properties select distinct transforms"
+            );
+            let invalid = BlockStateRecord::new(state.block(), u16::MAX).into();
+            assert_eq!(
+                host.render_assets().block_state_model_keys(invalid),
+                Err(ModelError::UnknownModel)
+            );
+            let staged = super::packs::stage_pack(
+                &game.vanilla_root(),
+                &[],
+                &packs,
+                &game.mods,
+                game.register_client_reload_listeners(),
+                &[],
+                &[],
+                &game.pack.assets,
+                &game.res,
+                &game.pack.context,
+                game.settings.force_unicode,
+                game.settings.japanese_glyphs,
+                &super::Progress::new(),
+            )
+            .unwrap();
+            let host: &dyn ClientHost = game;
+            assert_eq!(
+                host.render_assets().block_state_model_keys(state),
+                Ok(vertical)
+            );
+            game.apply_staged_pack(staged).unwrap();
+            let expected = vec![
+                BakedModelAlternative::new("minecraft:block/stone".into(), [1, 2, 3], true, 0, 5),
+                BakedModelAlternative::new("minecraft:block/dirt".into(), [0; 3], false, 0, 2),
+            ];
+            assert_eq!(seen.lock().unwrap().choices[1], expected);
+            let host: &dyn ClientHost = game;
+            assert_eq!(
+                host.render_assets().block_state_model_keys(state),
+                Ok(expected)
+            );
+            assert_eq!(
+                host.render_assets().block_state_model_keys(x),
+                Ok(horizontal),
+                "the partial overlay leaves the other binding intact"
+            );
+        });
+    });
+}
+
 /// Real Game/resource-load/model-registry proof, not a GPU render proof.
 #[test]
 #[ignore = "daily"]

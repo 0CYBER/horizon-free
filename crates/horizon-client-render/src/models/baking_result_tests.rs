@@ -204,6 +204,74 @@ fn fixture_registry() -> BlockRegistry {
 }
 
 #[test]
+fn block_state_model_keys_follow_the_bound_parts_and_refuse_missing_alternatives() {
+    use mod_api::ModelError;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    publish_panel(path, 127, 16, "first");
+    let registry = &*REGISTRY;
+    let on = registry.id_by_properties("fixture:panel", POWERED).unwrap();
+    let off = registry.default_state("fixture:panel").unwrap();
+    let facts = BTreeMap::from([(
+        "fixture:panel".into(),
+        json!({
+            "schema":{"powered":{"named":["false","true"]}},
+            "states":[{"powered":"false"},{"powered":"true"}]
+        }),
+    )]);
+    let bake = |definition| {
+        write_json(path, "assets/fixture/blockstates/panel.json", definition);
+        let root = ResourceRoot::directory(path.to_owned());
+        StateModels::from_facts(
+            root.source(),
+            registry,
+            &["fixture:panel"],
+            &mut Sprites::new(root.source().clone()),
+            &facts,
+        )
+        .unwrap()
+    };
+    let plain = json!({"model":"fixture:block/panel"});
+    let turned = json!({"model":"fixture:block/panel","y":90,"uvlock":true,"weight":7});
+    let variants = bake(json!({"variants":{"powered=true":[turned, plain, turned]}}));
+    let choices = variants.block_state_model_keys(on).unwrap();
+    assert_eq!(
+        choices
+            .iter()
+            .map(|c| (c.key(), c.part, c.weight))
+            .collect::<Vec<_>>(),
+        [(WRAPPED, 0, 7), (CONTROL, 0, 1), (WRAPPED, 0, 7)]
+    );
+    assert_eq!(
+        variants.block_state_model_keys(off),
+        Err(ModelError::UnknownModel),
+        "a registered state can lack a binding"
+    );
+
+    let multipart = bake(json!({"multipart":[
+        {"when":{"powered":"false"},"apply":{"model":"fixture:block/missing"}},
+        {"apply":plain},
+        {"when":{"powered":"true"},"apply":[turned, plain]}
+    ]}));
+    let choices = multipart.block_state_model_keys(on).unwrap();
+    assert_eq!(
+        choices
+            .iter()
+            .map(|c| (c.key(), c.part, c.weight))
+            .collect::<Vec<_>>(),
+        [(CONTROL, 0, 1), (WRAPPED, 1, 7), (CONTROL, 1, 1)]
+    );
+    assert_eq!(
+        multipart.block_state_model_keys(off),
+        Err(ModelError::UnknownModel),
+        "a missing part must not leave a partial answer"
+    );
+    let only_on = bake(json!({"multipart":[{"when":{"powered":"true"},"apply":plain}]}));
+    assert_eq!(only_on.block_state_model_keys(off), Ok(vec![]));
+}
+
+#[test]
 fn a_native_wrap_uses_fresh_baked_faces_and_reaches_the_render_catalog() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();

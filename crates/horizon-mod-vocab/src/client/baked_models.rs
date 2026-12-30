@@ -1,4 +1,4 @@
-//! The client-native model catalog borrowed by `modify_baking_result`.
+//! Published block model choices and the native catalog borrowed by `modify_baking_result`.
 use crate::Direction;
 
 /// A model in the current block and standalone bake, addressed without renderer slots.
@@ -17,6 +17,46 @@ pub enum BakedModelKey<'a> {
     },
     /// A registered standalone identifier, including the result of a derived form.
     Standalone(&'a str),
+}
+
+/// One possible choice of a block model in [`crate::RenderAssets::block_state_model_keys`].
+/// This value describes the published bake at the time of the lookup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct BakedModelAlternative {
+    /// Namespaced model identifier, such as `minecraft:block/oak_stairs`.
+    pub model: String,
+    /// X, Y, Z blockstate rotations in quarter turns.
+    pub rotations: [u8; 3],
+    /// Whether UVs were locked to the unrotated world faces.
+    pub uv_lock: bool,
+    /// Zero-based position among the matching multipart parts, or zero for a variants root.
+    pub part: u32,
+    /// Positive weight within this part, one for an unweighted model.
+    pub weight: i32,
+}
+
+impl BakedModelAlternative {
+    /// Construct a model choice with its transform and selection information.
+    pub fn new(model: String, rotations: [u8; 3], uv_lock: bool, part: u32, weight: i32) -> Self {
+        Self {
+            model,
+            rotations,
+            uv_lock,
+            part,
+            weight,
+        }
+    }
+
+    /// The same key the native bake-time visitor reports, without the selection information.
+    pub fn key(&self) -> BakedModelKey<'_> {
+        BakedModelKey::Variant {
+            model: &self.model,
+            rotations: self.rotations,
+            uv_lock: self.uv_lock,
+        }
+    }
 }
 
 /// One already transformed quad, borrowed directly from the current bake.

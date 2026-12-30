@@ -11,6 +11,36 @@ every face (`with_color`, alpha below `0xFF` draws translucent) and a `hidden_fa
 mobs and kept/spinning renderers use their CPU routes; groups are a world-drawing facility,
 not another renderer.
 
+## Looking up a block state's model keys
+
+A resource pack inspector can show every model the targeted block might draw.
+For example, an oak fence with a single east connection has a post and a rotated
+side. If a pack gives the side three weighted alternatives, the inspector can
+list all three. Native and Wasm client mods can pass the exact `BlockState`
+directly, without picking a random variant.
+
+```rust,ignore
+fn choices(host: &dyn mod_api::ClientHost, state: mod_api::BlockState)
+    -> Result<Vec<mod_api::BakedModelAlternative>, mod_api::ModelError>
+{
+    host.render_assets().block_state_model_keys(state)
+}
+```
+
+For a `variants` entry, all alternatives have `part == 0`. For `multipart`, only
+matching parts appear, numbered from zero in file order. Each part's alternatives
+stay together, in order, even when two have the same `model`, `rotations` (XYZ
+quarter turns) and `uv_lock`. Compare `weight` within a single part. A weight of
+three makes a choice three times as likely as one with a weight of one.
+`choice.key()` gives the corresponding `BakedModelKey::Variant` used by the
+native bake visitor below.
+
+A multipart state that matches no parts returns an empty list. An unknown state,
+a state without a model binding or a missing selected model returns
+`ModelError::UnknownModel` for the whole lookup. You can read the current bake in
+`model_baking_completed`, during setup or in the world. A pack being prepared
+stays invisible until publication. Refresh saved answers after a successful reload.
+
 ## Bake-time standalone forms
 
 `standalone_models` contract version 2 keeps `event.models: &mut Vec<String>` for plain

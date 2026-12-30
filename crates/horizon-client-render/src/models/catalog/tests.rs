@@ -244,6 +244,11 @@ fn a_model_that_does_not_resolve_is_the_missing_model_for_its_block_only() -> Re
     };
     assert_eq!(faces(0)?, 1, "the good block keeps its own model");
     assert_eq!(faces(1)?, 6, "the other one is the missing cube");
+    assert_eq!(
+        catalog.block_state_model_keys(BlockStateId(1)),
+        Err(mod_api::ModelError::UnknownModel),
+        "the fallback cube does not make the broken model available"
+    );
     Ok(())
 }
 
@@ -602,6 +607,7 @@ fn model_slots_at_small_matches_models_at_inline_and_spilled() {
         ]
         .into(),
         single_models: vec![Some(0), None, None],
+        missing: Box::default(),
         baked,
         standalone: BTreeMap::new(),
     };

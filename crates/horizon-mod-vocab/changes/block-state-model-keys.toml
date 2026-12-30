@@ -1,0 +1,2 @@
+ids = ["method:RenderAssets::block_state_model_keys", "type:BakedModelAlternative"]
+why = "Native and Wasm clients can use a BlockState to list the published model keys, transforms and weights of every matching part without picking a random variant or drawing the model."

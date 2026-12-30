@@ -1,0 +1,3 @@
+# The client publishes the initial models and a new pack over the prepared vanilla registry.
+# PACKAGE TEST TARGET daily REASON
+horizon-client game::model_baking_completed_tests::block_state_model_keys_change_only_when_the_new_pack_is_published lib daily resources
