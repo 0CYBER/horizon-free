@@ -229,6 +229,8 @@ fn worker_loop(weak_inner: Weak<Inner>) {
                     // when it asks (`release_everywhere`).
                     if wait.timed_out() && horizon_threads::release_asked(&mut release_seen) {
                         drop(queue);
+                        super::tick_bytes::release_scratch();
+                        horizon_world::compression::release_zlib_encoder();
                         horizon_threads::release_free_memory();
                         queue = inner.queue.lock().unwrap_or_else(|e| e.into_inner());
                     }

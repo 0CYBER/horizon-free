@@ -652,6 +652,7 @@ impl WorkerLoop {
                     self.free = Vec::new();
                     self.pending_reads = Vec::new();
                     self.read_scratch = Vec::new();
+                    horizon_protocol::frame::release_compressor();
                 }
                 horizon_threads::release_free_memory();
             }

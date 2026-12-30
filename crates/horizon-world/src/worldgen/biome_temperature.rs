@@ -211,6 +211,12 @@ impl BiomeTemperature {
     pub fn snow_start_offset(&self) -> Option<i32> {
         self.snow_start_offset
     }
+    /// A generation worker keeps one cache per biome. At a fixed sea level
+    /// every value can be computed again after the worker goes idle.
+    pub(super) fn release_generation_cache(&mut self) {
+        self.values = FxHashMap::default();
+        self.order = VecDeque::new();
+    }
     pub fn temperature(&mut self, position: BlockPos, sea_level: i32) -> f32 {
         let key = position.pack();
         if let Some(value) = self
@@ -292,7 +298,10 @@ mod tests {
         let mut vanilla = BiomeTemperature::new(settings);
         let mut small = BiomeTemperature::for_generation(settings);
         let mut seed = 0x9e37_79b9_u32;
-        for _ in 0..20_000 {
+        for i in 0..20_000 {
+            if i == 10_000 {
+                small.release_generation_cache();
+            }
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;

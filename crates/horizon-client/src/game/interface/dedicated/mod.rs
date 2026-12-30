@@ -3665,6 +3665,16 @@ impl Game<'_> {
             host.hub.encoder.forget_cache();
         }
         if state.given_back == GIVE_BACK_AFTER.len() {
+            // A crowd that spread out can leave large per-chunk tables behind
+            // without ever changing the view distance. Block contact scratch
+            // also keeps two section maps sized for every ticking chunk.
+            if !self.streaming.has_parked_work(&self.world) && !self.streaming.busy() {
+                // Mobs that despawned before unload can still have their
+                // saved UUID and original NBT until the next autosave.
+                self.prune_entity_memory();
+                self.shrink_level_tables();
+                self.tick_scratch = Default::default();
+            }
             // Unloading can still write regions after the first pass. Their open files
             // keep the headers in memory even after the last column goes.
             for save in self.level_saves() {

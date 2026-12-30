@@ -1165,7 +1165,7 @@ impl Game<'_> {
     }
     /// A map or list keeps the room of its fullest moment. These hold an entry for each column,
     /// mob or block entity of the level, so a smaller view that has settled needs far less of it.
-    fn shrink_level_tables(&mut self) {
+    pub(in crate::game) fn shrink_level_tables(&mut self) {
         self.streaming.shrink_to_fit();
         self.world.chunks.shrink_to_fit();
         self.world.inhabited.shrink_to_fit();

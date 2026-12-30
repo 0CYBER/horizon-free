@@ -1316,6 +1316,7 @@ fn warm_pool() -> Option<&'static WarmPool> {
                                         && horizon_threads::release_asked(&mut release_seen)
                                     {
                                         drop(slot);
+                                        horizon_protocol::frame::release_compressor();
                                         horizon_threads::release_free_memory();
                                         slot = pool.job.lock().unwrap();
                                     }

@@ -121,6 +121,11 @@ thread_local! {
     static DEFLATER: RefCell<Option<Compress>> = const { RefCell::new(None) };
 }
 
+/// Drop the idle worker's packet compressor. Each packet starts its own zlib stream.
+pub fn release_compressor() {
+    DEFLATER.set(None);
+}
+
 /// `body` as one zlib stream at level 2, appended to `out`: the
 /// bytes a new `ZlibEncoder` writes for it, from a reset compressor.
 fn deflate_into(body: &[u8], out: &mut Vec<u8>) -> Result<()> {
@@ -315,6 +320,7 @@ mod tests {
                 );
             }
             bodies.reverse();
+            release_compressor();
         }
     }
 

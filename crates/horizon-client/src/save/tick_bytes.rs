@@ -13,6 +13,11 @@ thread_local! {
     static BUFFERS: Cell<[Vec<u8>; 2]> = const { Cell::new([Vec::new(), Vec::new()]) };
 }
 
+/// Give back the idle worker's tick list and record buffers.
+pub(super) fn release_scratch() {
+    BUFFERS.set(Default::default());
+}
+
 impl Record {
     /// Hands `then` the bytes [`Record::tag`] would be written as, with the tick lists last in the
     /// root compound; `None` for a record without a tag.

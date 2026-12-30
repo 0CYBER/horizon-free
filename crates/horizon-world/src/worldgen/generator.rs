@@ -4598,6 +4598,9 @@ impl GeneratorWorker {
     /// Results do not change: they are made again on demand.
     pub fn release(&mut self) {
         let state = &mut self.state;
+        for temperature in &mut state.temperatures {
+            temperature.release_generation_cache();
+        }
         for context in [
             &mut state.terrain_context,
             &mut state.biome_context,
