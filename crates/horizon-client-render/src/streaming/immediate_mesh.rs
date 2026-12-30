@@ -362,9 +362,15 @@ impl Streaming {
             budget,
             || start.elapsed(),
             |(x, sy, z)| {
-                // Invalidate any older in-flight worker job for this section so its stale
-                // `Done::Meshed` is discarded when it finishes.
-                self.meshing.remove(&(x, sy, z));
+                // Invalidate any older queued compile and its result if it already started.
+                if let Some(seq) = self.meshing.remove(&(x, sy, z)) {
+                    self.shared
+                        .queue
+                        .lock()
+                        .unwrap()
+                        .cancelled_meshes
+                        .insert(seq);
+                }
                 let recycled = self.shared.meshes.lock().unwrap().take();
                 let mesh = mesh_section(
                     &context,

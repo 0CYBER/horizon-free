@@ -185,7 +185,10 @@ mod tests {
             [(4, 0), (0, -9)]
         );
 
-        let mut queue = BinaryHeap::from([square(1)]);
+        let mut queue = super::super::JobQueue {
+            pending: BinaryHeap::from([square(1)]),
+            ..Default::default()
+        };
         let mut gone = [(4, 0), (5, 0), (4, 1)].into_iter().collect();
         assert_eq!(release_columns(&mut queue, &gone), 0);
         gone.insert((5, 1));

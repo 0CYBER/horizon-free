@@ -17,7 +17,11 @@ impl Streaming {
         let table = |capacity: usize, entry: usize| capacity * (entry + 1);
         let queued = {
             let queue = self.shared.queue.lock().unwrap();
-            (queue.len(), queue.capacity() * size_of::<Queued>())
+            (
+                queue.pending.len(),
+                queue.pending.capacity() * size_of::<Queued>()
+                    + table(queue.cancelled_meshes.capacity(), size_of::<u64>()),
+            )
         };
         QueueCensus {
             generation: (
