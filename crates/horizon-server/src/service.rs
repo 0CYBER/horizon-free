@@ -322,6 +322,9 @@ fn definition(dir: &Path, system: bool) -> Result<(PathBuf, String), String> {
 }
 
 pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
+    if let Some(word) = args.iter().skip(1).find(|word| *word != "--system") {
+        return Err(crate::unknown_word("service", word));
+    }
     let dir = dir
         .canonicalize()
         .map_err(|e| format!("{}: {e}", dir.display()))?;
