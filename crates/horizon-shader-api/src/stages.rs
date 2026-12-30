@@ -3130,9 +3130,10 @@ pub(crate) fn compose_traced(
     };
     if kind == StageKind::Vertex && m.vertex.is_some() {
         // The checker packs the pass into a spare flag. The renderer specializes it.
-        let vertex = kind
-            .entries()
-            .replace(SHADED_TINT_ARGUMENT, "@shaded_tint@, (flags & 8u) != 0u");
+        let vertex = kind.entries().replace(
+            SHADED_TINT_ARGUMENT,
+            "@shaded_tint@, (flags & 8u) != 0u, 1.0",
+        );
         push("<entries>", &entries(&vertex));
     } else if kind == StageKind::Material && m.displacement.is_some() {
         push(

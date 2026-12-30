@@ -50,7 +50,7 @@ fn horizon_shadow_terrain(c: HorizonCorner, origin: vec4<f32>, slot: u32, corner
     let atlas = horizon_terrain_terrain_uv(c.uv, origin.w);
     let look = horizon_look(slot);
     let pos = horizon_material_displace(c.position + origin.xyz, atlas, c.layer, c.color, c.light,
-        look, horizon_look_ao(look, corner));
+        look, horizon_look_ao(look, corner), origin.w);
     return horizon_shadow_vertex(pos, atlas, c.layer, c.color);
 }
 @vertex fn horizon_shadow_vs(@builtin(vertex_index) vertex: u32,

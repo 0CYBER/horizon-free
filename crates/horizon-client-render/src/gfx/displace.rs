@@ -140,6 +140,7 @@ struct HorizonDisplaceQuad {
     c2: HorizonDisplaceCorner,
     c3: HorizonDisplaceCorner,
     origin: vec3<f32>,
+    section_w: f32,
     normal: vec3<f32>,
     look: vec2<u32>,
 }
@@ -241,7 +242,7 @@ fn horizon_displace_step(v: u32, q: HorizonDisplaceQuad) -> HorizonDisplacePoint
     p.look = q.look;
     p.ao = horizon_displace_ao(q.look, s, t);
     p.base = horizon_material_displace(position, p.uv, q.c0.layer, p.color,
-        vec2<u32>(p.light + 0.5), p.look, p.ao);
+        vec2<u32>(p.light + 0.5), p.look, p.ao, q.section_w);
     p.near = 1.0 - smoothstep(0.75 * horizon_displace_distance, horizon_displace_distance - 0.1,
         length(p.base));
     p.position = p.base - p.normal * depth;
@@ -251,13 +252,14 @@ fn horizon_displace_step(v: u32, q: HorizonDisplaceQuad) -> HorizonDisplacePoint
 fn horizon_displace_point(v: u32, instance: u32) -> HorizonDisplacePoint {
     let pick = horizon_displace_picked[instance];
     let section = horizon_displace_sections[pick.y];
-    let c0 = horizon_displace_corner(pick.x, 0u, section.origin.w);
-    let c1 = horizon_displace_corner(pick.x, 1u, section.origin.w);
-    let c2 = horizon_displace_corner(pick.x, 2u, section.origin.w);
-    let c3 = horizon_displace_corner(pick.x, 3u, section.origin.w);
+    let uv_step = horizon_terrain_instance_step(section.origin.w);
+    let c0 = horizon_displace_corner(pick.x, 0u, uv_step);
+    let c1 = horizon_displace_corner(pick.x, 1u, uv_step);
+    let c2 = horizon_displace_corner(pick.x, 2u, uv_step);
+    let c3 = horizon_displace_corner(pick.x, 3u, uv_step);
     let look = horizon_look(section.looks + (pick.x - section.first) * section.stride);
     if horizon_displace_steps {
-        return horizon_displace_step(v, HorizonDisplaceQuad(c0, c1, c2, c3, section.origin.xyz,
+        return horizon_displace_step(v, HorizonDisplaceQuad(c0, c1, c2, c3, section.origin.xyz, section.origin.w,
             normalize(cross(c1.position - c0.position, c2.position - c0.position)), look));
     }
     // The cell's two triangles wind as the quad's (0, 1, 2) and (0, 2, 3).
@@ -276,7 +278,7 @@ fn horizon_displace_point(v: u32, instance: u32) -> HorizonDisplacePoint {
     p.look = look;
     p.ao = horizon_displace_ao(look, s, t);
     p.base = horizon_material_displace(position + section.origin.xyz, p.uv, c0.layer, p.color,
-        vec2<u32>(p.light + 0.5), p.look, p.ao);
+        vec2<u32>(p.light + 0.5), p.look, p.ao, section.origin.w);
     let layer = c0.layer & 0x7fffu;
     // The heights at about a texel a cell.
     let lods = i32(textureNumLevels(horizon_pbr_normals)) - 1;
@@ -728,12 +730,7 @@ impl Displacement {
                 _ => (MAX_LOOKS as u32, 0),
             };
             self.table.push(Section {
-                origin: [
-                    n.origin[0],
-                    n.origin[1],
-                    n.origin[2],
-                    1.0 / crate::mesher::UV_STEPS,
-                ],
+                origin: [n.origin[0], n.origin[1], n.origin[2], n.section_w],
                 first: first as u32,
                 quads: quads as u32,
                 looks,
@@ -865,9 +862,11 @@ mod tests {
                     base: 0,
                     quads: 1,
                     origin: [0.0; 3],
+                    section_w: super::super::section_instance([0.0; 3], 0, 0.5)[3],
                 }];
                 let mut encoder = device.create_command_encoder(&Default::default());
                 displacement.prepare(&device, &queue, &mut encoder, &near, glam::Mat4::IDENTITY);
+                assert_eq!(displacement.table[0].origin[3], near[0].section_w);
                 queue.submit([encoder.finish()]);
                 let shadow = &displacement.shadow.as_ref().unwrap().draw;
                 assert_eq!(
@@ -1035,6 +1034,7 @@ mod tests {
                 base,
                 quads: v.len() as u32 / 4,
                 origin: [0.0; 3],
+                section_w: 1.0 / crate::mesher::UV_STEPS,
             };
             let near = [
                 near(&one, &looks_one, base(8), &a),
@@ -1149,6 +1149,7 @@ mod tests {
                 base: 0,
                 quads: 1,
                 origin: [0.0; 3],
+                section_w: 1.0 / crate::mesher::UV_STEPS,
             }];
             let mut encoder = device.create_command_encoder(&Default::default());
             displacement.prepare(&device, &queue, &mut encoder, &near, glam::Mat4::IDENTITY);

@@ -78,7 +78,7 @@ fn horizon_material_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color
     light: vec2<u32>, origin: vec4<f32>, slot: u32, corner: u32) -> HorizonMaterialOut {
     let look = horizon_look(slot);
     let ao = horizon_look_ao(look, corner);
-    let pos = horizon_material_displace(position + origin.xyz, uv, layer, color, light, look, ao);
+    let pos = horizon_material_displace(position + origin.xyz, uv, layer, color, light, look, ao, origin.w);
     var out = horizon_material_out(pos, uv, layer, color, vec2<f32>(light), look, ao);
     // The section's fade-in (`RenderSection.getVisibility`), as how far it is from whole: 0
     // (whole) where nothing fades. It is the same for the whole section, so the flat varying
@@ -658,7 +658,7 @@ pub(super) fn layer_table(name: &str, table: &[(u32, u32)]) -> String {
 /// Where a corner of terrain is drawn without a vertex stage.
 pub(super) const DISPLACE_VANILLA: &str = "
 fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
-    light: vec2<u32>, look: vec2<u32>, ao: f32) -> vec3<f32> {
+    light: vec2<u32>, look: vec2<u32>, ao: f32, section_w: f32) -> vec3<f32> {
     return pos;
 }
 ";
@@ -670,7 +670,7 @@ fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: v
 pub(super) const DISPLACE_PACK: &str = "
 override horizon_material_translucent: bool = false;
 fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
-    light: vec2<u32>, look: vec2<u32>, ao: f32) -> vec3<f32> {
+    light: vec2<u32>, look: vec2<u32>, ao: f32, section_w: f32) -> vec3<f32> {
     let fluid = (u32(round(color.a * 255.0)) & 8u) == 0u;
     let lit = min(vec2(f32(light.y), f32(light.x)) / 240.0, vec2(1.0));
     let code = (look.x >> 24u) & 7u;
@@ -680,7 +680,8 @@ fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: v
     let horizon_shaded = vec4(horizon_line_in(color.rgb), 1.0);
     return vertex(VertexInput(pos, uv, horizon_sprite_material(layer & 0x7fffu), lit,
         vec4(horizon_line_in(tint), 1.0), horizon_line_in(vec3(horizon_look_shade(code))).x,
-        horizon_line_in(vec3(ao)).x, face, kind@shaded_tint@, horizon_material_translucent));
+        horizon_line_in(vec3(ao)).x, face, kind@shaded_tint@, horizon_material_translucent,
+        horizon_terrain_instance_visibility(section_w)));
 }
 ";
 

@@ -1658,7 +1658,7 @@ fn vertex_pass_is_available_with_and_without_shaded_tint() {
     for tint in ["tint", "shaded_tint"] {
         let vertex = format!(
             "fn vertex(i: VertexInput) -> vec3f {{\n\
-             return i.position + select(vec3f(0.), i.{tint}.rgb, i.translucent);\n}}\n"
+             return i.position + select(vec3f(0.), i.{tint}.rgb * i.section_visibility, i.translucent);\n}}\n"
         );
         traced_material(MATERIAL, keys, &[("vertex.wgsl", &vertex)]).unwrap();
     }

@@ -604,6 +604,8 @@ pub struct Near<'a> {
     pub base: u32,
     pub quads: u32,
     pub origin: [f32; 3],
+    /// Packed UV step and fade, shared with the regular terrain draw.
+    pub section_w: f32,
 }
 
 /// Sets the pipeline of the entity stream's ordinary quads, or of the `retained` block
