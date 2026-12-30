@@ -455,6 +455,243 @@ fn structure_resting_on_floor_slides_and_rotates() {
 }
 
 #[test]
+fn tiny_tilt_does_not_catch_the_next_floor_edge() {
+    let geometry = CarrierGeometry::new(7, two_full_cells()).unwrap();
+    let floor =
+        [10, 11, 12].map(|x| Obstacle::world_block(BlockPos::new(x, 63, 10), VoxelShape::block()));
+    let turn = geometry
+        .rotate_step(
+            &scene_placement(),
+            Vec3::new(1.0e-12, 1.0, 0.0),
+            FIVE_DEGREES,
+            &floor,
+            &ContactBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(turn.fraction, 1.0);
+    assert!(turn.contacts.is_empty());
+}
+
+#[test]
+fn tiny_tilt_above_separate_floor_tiles_completes_within_budget() {
+    let cells = (0..20)
+        .map(|i| CarrierCell::new(BlockPos::new(i * 3, 0, 0), VoxelShape::block()))
+        .collect();
+    let geometry = CarrierGeometry::new(7, cells).unwrap();
+    let floor: Vec<_> = (0..20)
+        .map(|i| Obstacle::world_block(BlockPos::new(i * 3, -1, 0), VoxelShape::block()))
+        .collect();
+    let turn = geometry
+        .rotate_step(
+            &RigidTransform::identity_at(Vec3::ZERO).unwrap(),
+            Vec3::new(1.0e-12, 1.0, 0.0),
+            FIVE_DEGREES,
+            &floor,
+            &ContactBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(turn.fraction, 1.0);
+    assert!(turn.contacts.is_empty());
+}
+
+#[test]
+fn tiny_tilt_respects_the_remaining_contact_tolerance() {
+    let local = BlockPos::new(0, 0, 1);
+    let geometry =
+        CarrierGeometry::new(7, vec![CarrierCell::new(local, VoxelShape::block())]).unwrap();
+    let floor = [Obstacle::world_block(
+        BlockPos::new(0, -1, 1),
+        VoxelShape::block(),
+    )];
+    // At z=2 this tilt spends about 7e-10 blocks. Only 1e-10 remains
+    // in the contact band for the initial pose.
+    let pose = RigidTransform::identity_at(Vec3::new(0.0, -9.99e-8, 0.0)).unwrap();
+    let axis = Vec3::new(4.0e-9, 1.0, 0.0);
+    let turn = geometry
+        .rotate_step(&pose, axis, FIVE_DEGREES, &floor, &ContactBudget::default())
+        .unwrap();
+    assert!(turn.fraction < 1.0);
+    assert_eq!(turn.contacts.len(), 1);
+    let end = pose.rotated(axis, FIVE_DEGREES * turn.fraction).unwrap();
+    assert!(!touches(&geometry, &end, &floor));
+}
+
+#[test]
+fn tilted_turn_stops_before_using_up_the_contact_band() {
+    let geometry = CarrierGeometry::new(
+        7,
+        vec![CarrierCell::new(
+            BlockPos::new(0, 0, 0),
+            VoxelShape::block(),
+        )],
+    )
+    .unwrap();
+    let floor = [Obstacle::world_block(
+        BlockPos::new(0, -1, 0),
+        VoxelShape::from_box(Aabb::new(
+            Vec3::new(-1.0, 0.0, -1.0),
+            Vec3::new(2.0, 1.0, 2.0),
+        ))
+        .unwrap(),
+    )];
+    // The lower edge at z=0 starts with zero vertical speed. Its x=1
+    // corner drops by 1e-5 (1 - cos(a)) to first order in the tilt.
+    // Even the short turn spends more than the 1e-14 blocks left.
+    let pose = RigidTransform::identity_at(Vec3::new(0.0, -9.999999e-8, 0.0)).unwrap();
+    let axis = Vec3::new(-1.0e-5, 1.0, 0.0);
+    assert!(!touches(&geometry, &pose, &floor));
+    for angle in [1.0e-4, FIVE_DEGREES] {
+        let turn = geometry
+            .rotate_step(&pose, axis, angle, &floor, &ContactBudget::default())
+            .unwrap();
+        assert!(turn.fraction < 1.0);
+        assert_eq!(turn.contacts.len(), 1);
+        let end = pose.rotated(axis, angle * turn.fraction).unwrap();
+        assert!(!touches(&geometry, &end, &floor));
+    }
+}
+
+#[test]
+fn a_slightly_tilted_turn_can_press_into_the_floor_or_lift_off() {
+    let local = BlockPos::new(0, 0, 1);
+    let support = BlockPos::new(0, -1, 1);
+    let geometry =
+        CarrierGeometry::new(7, vec![CarrierCell::new(local, VoxelShape::block())]).unwrap();
+    let floor = [Obstacle::world_block(support, VoxelShape::block())];
+    let pose = RigidTransform::identity_at(Vec3::ZERO).unwrap();
+    let turn = |tilt| {
+        geometry
+            .rotate_step(
+                &pose,
+                Vec3::new(tilt, 1.0, 0.0),
+                FIVE_DEGREES,
+                &floor,
+                &ContactBudget::default(),
+            )
+            .unwrap()
+    };
+    // At positive Z the initial vertical speed is -tilt * z times the
+    // angular speed. Even this small tilt drives the bottom into the floor.
+    let down = turn(1.0e-5);
+    assert_eq!(down.fraction, 0.0);
+    assert_eq!(
+        down.contacts,
+        [Contact {
+            uuid: 0,
+            local_cell: local,
+            obstacle_cell: support
+        }]
+    );
+    let up = turn(-1.0e-5);
+    assert_eq!(up.fraction, 1.0);
+    assert!(up.contacts.is_empty());
+}
+
+#[test]
+fn a_slightly_tilted_turn_clears_neighbouring_floor_edges() {
+    let local = BlockPos::new(1, 0, 1);
+    let geometry =
+        CarrierGeometry::new(7, vec![CarrierCell::new(local, VoxelShape::block())]).unwrap();
+    let pose = RigidTransform::identity_at(Vec3::ZERO).unwrap();
+    let turn = |floor: &[Obstacle]| {
+        geometry
+            .rotate_step(
+                &pose,
+                Vec3::new(1.0e-5, 1.0, 0.0),
+                FIVE_DEGREES,
+                floor,
+                &ContactBudget::default(),
+            )
+            .unwrap()
+    };
+    // While the bottom presses down, the box turns toward +X and -Z.
+    // The neighbours on the other two sides only touch at the start.
+    let block = |x, z| Obstacle::world_block(BlockPos::new(x, -1, z), VoxelShape::block());
+    let floor = [block(0, 1), block(1, 2), block(1, 1)];
+    let open = turn(&floor[..2]);
+    assert_eq!(open.fraction, 1.0);
+    assert!(open.contacts.is_empty());
+    let pressed = turn(&floor);
+    assert_eq!(pressed.fraction, 0.0);
+    assert_eq!(
+        pressed.contacts,
+        [Contact {
+            uuid: 0,
+            local_cell: local,
+            obstacle_cell: BlockPos::new(1, -1, 1)
+        }]
+    );
+}
+
+#[test]
+fn a_tilted_axis_separates_the_edge_even_when_opposite_corners_approach_it() {
+    let geometry = CarrierGeometry::new(
+        7,
+        vec![CarrierCell::new(
+            BlockPos::new(0, 0, 0),
+            VoxelShape::block(),
+        )],
+    )
+    .unwrap();
+    let pose =
+        RigidTransform::new(Vec3::ZERO, Vec3::new(0.5, 0.5, 0.5), Rotation::IDENTITY).unwrap();
+    let floor = [Obstacle::world_block(
+        BlockPos::new(-1, -1, 0),
+        VoxelShape::block(),
+    )];
+    // One half of the cube moves toward -X and the other toward -Y.
+    // Rotation preserves 0.00001 x + y, nonnegative throughout the
+    // cube and negative everywhere inside the neighbouring floor block.
+    let turn = geometry
+        .rotate_step(
+            &pose,
+            Vec3::new(1.0e-5, 1.0, 0.0),
+            FIVE_DEGREES,
+            &floor,
+            &ContactBudget::default(),
+        )
+        .unwrap();
+    assert_eq!(turn.fraction, 1.0);
+    assert!(turn.contacts.is_empty());
+}
+
+#[test]
+fn a_slightly_tilted_turn_that_reverses_vertical_motion_stops_before_penetrating() {
+    let geometry = CarrierGeometry::new(
+        7,
+        vec![CarrierCell::new(
+            BlockPos::new(6, 0, 0),
+            VoxelShape::block(),
+        )],
+    )
+    .unwrap();
+    let floor = [Obstacle::world_block(
+        BlockPos::new(6, -1, 0),
+        VoxelShape::from_box(Aabb::new(
+            Vec3::new(0.0, 0.0, -1.0),
+            Vec3::new(1.0, 1.0, 2.0),
+        ))
+        .unwrap(),
+    )];
+    let pose =
+        RigidTransform::new(Vec3::ZERO, Vec3::new(0.0, 0.0, -0.05), Rotation::IDENTITY).unwrap();
+    let axis = Vec3::new(-1.0e-5, 1.0, 0.0);
+    // All bottom corners initially lift. To first order in the tilt, the
+    // near edge rises by 1e-5 times 0.05 sin(a) - x (1 - cos(a)), which
+    // becomes negative before the end of the turn.
+    let hit = geometry
+        .rotate_step(&pose, axis, FIVE_DEGREES, &floor, &ContactBudget::default())
+        .unwrap();
+    assert!(0.0 < hit.fraction && hit.fraction < 1.0);
+    assert_eq!(hit.contacts.len(), 1);
+    assert!(!touches(
+        &geometry,
+        &pose.rotated(axis, FIVE_DEGREES * hit.fraction).unwrap(),
+        &floor
+    ));
+}
+
+#[test]
 fn pressed_against_wall_backs_off_and_turns_away() {
     let geometry = CarrierGeometry::new(7, two_full_cells()).unwrap();
     let wall = [Obstacle::world_block(

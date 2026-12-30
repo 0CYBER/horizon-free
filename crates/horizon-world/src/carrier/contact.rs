@@ -47,9 +47,8 @@ pub const MAX_ROTATION_RADIANS: f64 = 5.0 * std::f64::consts::PI / 180.0;
 const ADVANCEMENT_SHARE: f64 = 0.5;
 /// Remaining step fraction below which a rotation interval counts as swept.
 const FRACTION_RESOLUTION: f64 = 1.0e-9;
-/// Closing-rate threshold for touching rotation contacts: a rate this small
-/// cannot spend more than a billionth of the epsilon band per unit step
-/// fraction, far inside the zero-penetration tolerance.
+/// A constant closing rate this small spends at most a billionth of a
+/// block over a full turn, well inside the contact tolerance.
 const RATE_EPSILON: f64 = 1.0e-9;
 /// The world coordinate axes, the face axes of axis-aligned obstacle boxes.
 const WORLD_AXES: [Vec3; 3] = [
@@ -551,12 +550,34 @@ enum PairState {
     Clear(f64),
     /// Touching and closing, or overlapping: the sweep presses this pair.
     Blocked { overlap: bool },
-    /// Touching without closing anywhere: excluded from the sub-step
-    /// restriction. `constant_gap` marks pairs whose touching normal is
-    /// parallel to the rotation axis — the contact plane is invariant under
-    /// rotation about its own normal, so the gap cannot change and the pair
-    /// is dropped for the whole step.
-    Excluded { constant_gap: bool },
+    /// Touching without closing. A separating plane that holds for the
+    /// whole turn also removes the need for a curvature bound.
+    Excluded { plane_holds: bool },
+}
+
+/// Does every corner stay behind the support plane along `normal`,
+/// within the remaining contact tolerance, throughout this turn?
+fn holds_for_turn(
+    corners: &[Vec3; 8],
+    normal: Vec3,
+    support: f64,
+    allowance: f64,
+    unit_axis: Vec3,
+    angle_rad: f64,
+    pivot: Vec3,
+) -> bool {
+    let tangent = normal.cross(unit_axis).scale(angle_rad);
+    // For a corner at r from the pivot, Rodrigues' formula gives the
+    // displacement along the normal at angle a as sin(a)/angle_rad times
+    // r · (tangent + (tangent × unit_axis) tan(a/2)). The factor is
+    // in [0, 1] and tan(a/2) is monotone over a signed five-degree
+    // turn, so both endpoints fitting the available gap suffices.
+    let chord = tangent.add_vector(tangent.cross(unit_axis).scale((angle_rad * 0.5).tan()));
+    corners.iter().all(|corner| {
+        let r = corner.subtract(pivot);
+        let gap = support - corner.dot(normal) + allowance;
+        r.dot(tangent) <= gap && r.dot(chord) <= gap
+    })
 }
 
 /// Classifies one carrier-box/obstacle pair under a rotation step by
@@ -570,11 +591,9 @@ enum PairState {
 /// pivot — projected onto the touching axis's oriented normal, maximized
 /// over the face's corners (a box's support set along an axis is exactly
 /// one face's corners). A touch with no closing axis only slides or pulls
-/// away. If additionally some touching normal is parallel to the rotation
-/// axis, that axis's gap is provably constant for any rotation about that
-/// axis — rotation about a plane's normal maps the plane to itself — so the
-/// pair can be dropped entirely. A non-closing touch with no such invariant
-/// axis still cannot slip into closing unnoticed within a sub-step: the
+/// away. If the box stays behind any touching plane throughout the turn,
+/// the pair can be dropped entirely. A non-closing touch with no such
+/// plane still cannot slip into closing unnoticed within a sub-step: the
 /// caller caps the sub-step by the corner paths' curvature (at most
 /// `2 * angle^2 * radius` of gap change per unit fraction squared), so at
 /// most `COLLISION_EPSILON` of gap can be lost before the next
@@ -591,23 +610,29 @@ fn rotation_pair_state(
     let corners = carrier.corners();
     let mut separation = f64::NEG_INFINITY;
     let mut closing = false;
-    let mut constant_gap = false;
+    let mut aligned_touch = false;
+    let mut separating_plane = false;
     for_each_sat_axis(&carrier.axes, |axis| {
         let offset = center_offset.dot(axis);
         let gap = offset.abs()
             - projected_half(carrier.half, &carrier.axes, axis)
             - projected_half(obstacle_half, &WORLD_AXES, axis);
         separation = separation.max(gap);
-        if gap.abs() > COLLISION_EPSILON {
+        // Once a touching plane holds, later axes can still increase
+        // separation for advancement but cannot make the pair close.
+        if (aligned_touch && separating_plane) || gap.abs() > COLLISION_EPSILON {
+            return;
+        }
+        if axis == unit_axis || axis == unit_axis.reverse() {
+            aligned_touch = true;
+            separating_plane = true;
             return;
         }
         let normal = if offset >= 0.0 { axis } else { axis.reverse() };
-        if normal.dot(unit_axis).abs() >= 1.0 - 1.0e-9 {
-            // Rotation about the contact plane's own normal leaves this
-            // axis's gap unchanged.
-            constant_gap = true;
-            return;
-        }
+        // Near alignment alone cannot establish that the plane holds.
+        // At an edge another touching plane can keep the boxes apart
+        // even as this one closes. Check both regardless of axis order.
+        aligned_touch |= normal.dot(unit_axis).abs() >= 1.0 - 1.0e-9;
         let support = corners
             .iter()
             .map(|corner| corner.dot(normal))
@@ -622,17 +647,38 @@ fn rotation_pair_state(
                     .dot(normal)
             })
             .fold(f64::NEG_INFINITY, f64::max);
-        if rate > RATE_EPSILON {
+        // Allow the same negligible motion in both tests. Keep half
+        // the remaining contact band in reserve for rounding.
+        let allowance = RATE_EPSILON.min(0.5 * (COLLISION_EPSILON + gap));
+        if rate > allowance {
             closing = true;
+        } else if !separating_plane
+            && holds_for_turn(
+                &corners, normal, support, allowance, unit_axis, angle_rad, pivot,
+            )
+        {
+            separating_plane = true;
         }
     });
     if separation < -COLLISION_EPSILON {
         PairState::Blocked { overlap: true }
     } else if separation <= COLLISION_EPSILON {
-        if closing && !constant_gap {
+        // Different corners can approach the two sides of an edge.
+        // The projection along the rotation axis itself never changes,
+        // so disjoint interiors on that axis still rule out penetration.
+        let plane_holds = aligned_touch
+            && (separating_plane
+                || center_offset.dot(unit_axis).abs()
+                    >= projected_half(carrier.half, &carrier.axes, unit_axis)
+                        + projected_half(obstacle_half, &WORLD_AXES, unit_axis));
+        // At the limit, even an initially stationary edge may curve
+        // through the floor before the next sample. Require a proof
+        // that the plane holds when less than a rate tolerance remains.
+        let at_limit = aligned_touch && COLLISION_EPSILON + separation < RATE_EPSILON;
+        if (closing || at_limit) && !plane_holds {
             PairState::Blocked { overlap: false }
         } else {
-            PairState::Excluded { constant_gap }
+            PairState::Excluded { plane_holds }
         }
     } else {
         PairState::Clear(separation)
@@ -1038,8 +1084,8 @@ impl CarrierGeometry {
                                 });
                             }
                             PairState::Clear(gap) => separation = separation.min(gap),
-                            PairState::Excluded { constant_gap } => {
-                                if !constant_gap {
+                            PairState::Excluded { plane_holds } => {
+                                if !plane_holds {
                                     touch_capped = true;
                                 }
                             }
@@ -1048,9 +1094,8 @@ impl CarrierGeometry {
                 }
             }
             if !contacts.is_empty() {
-                // A closing touch stops here (zero penetration); an overlap,
-                // which only a start pose that already penetrated can
-                // produce, rolls back to the last proven-safe configuration.
+                // A closing touch stops here. An overlap rolls back to
+                // the last configuration that passed the contact tests.
                 let fraction = if overlap_block { last_clear } else { advanced };
                 contacts.sort_by_key(contact_order);
                 return Ok(StepContact { fraction, contacts });
@@ -1069,8 +1114,8 @@ impl CarrierGeometry {
                     contacts: Vec::new(),
                 });
             }
-            advanced += step;
             last_clear = advanced;
+            advanced += step;
             current = placement.rotated(axis, angle_rad * advanced)?;
         }
     }
