@@ -362,6 +362,18 @@ impl Uploads {
 /// How much one band of a large texture stages.
 const BAND: usize = 2 << 20;
 
+/// V3DV on the Pi 5 corrupts the shared HUD atlas when a buffer-to-image
+/// copy starts below row zero (#29304). One copy from the origin works.
+/// Keep the staging belt for arrays and mip chains, including block sprites.
+fn needs_whole_image(backend: wgpu::Backend, driver: &str, layers: u32, mips: u32) -> bool {
+    layers == 1
+        && mips == 1
+        && backend == wgpu::Backend::Vulkan
+        && driver
+            .split_ascii_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("v3dv"))
+}
+
 /// `device.create_texture_with_data(queue, desc, LayerMajor, data)`, staged a
 /// band at a time through a belt of its own: each band is submitted, and the
 /// one before waited for, so the next one is written into its buffer.
@@ -387,7 +399,9 @@ fn create_banded(
 ) -> wgpu::Texture {
     use wgpu::util::DeviceExt as _;
     let layers = desc.array_layer_count();
+    let info = device.adapter_info();
     if (data.len() <= band && layers == 1)
+        || needs_whole_image(info.backend, &info.driver, layers, desc.mip_level_count)
         // `Uploads::texture` copies four bytes a texel.
         || desc.format.block_copy_size(None) != Some(4)
         || desc.dimension != wgpu::TextureDimension::D2
@@ -814,6 +828,17 @@ mod tests {
             );
             readback.unmap();
         }
+    }
+
+    #[test]
+    fn only_single_images_on_v3dv_need_the_whole_upload() {
+        use wgpu::Backend::{Gl, Vulkan};
+
+        assert!(needs_whole_image(Vulkan, "V3DV Mesa", 1, 1));
+        assert!(!needs_whole_image(Vulkan, "V3DV Mesa", 6, 1));
+        assert!(!needs_whole_image(Vulkan, "V3DV Mesa", 1, 5));
+        assert!(!needs_whole_image(Vulkan, "llvmpipe", 1, 1));
+        assert!(!needs_whole_image(Gl, "V3DV Mesa", 1, 1));
     }
 
     /// Banded uploads, by rows of a layer and by layers of a mip level, put
