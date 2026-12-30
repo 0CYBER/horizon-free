@@ -807,6 +807,10 @@ pub fn releases() -> Result<Vec<Release>, String> {
 /// The game's builds in `list`, newest first. A Nightly is listed under the version it installs as
 /// ([`crate::nightly::version_of`]). Only the newest Nightly with a build here is an update.
 pub(crate) fn game_releases(list: &horizon_release_sign::dist::Releases) -> Vec<Release> {
+    // The app brings its own game, and Android runs no other.
+    if cfg!(target_os = "android") {
+        return Vec::new();
+    }
     let settings = Settings::load();
     let assets = game_assets_for(
         std::env::consts::OS,
@@ -3836,6 +3840,9 @@ pub fn client_command(tag: &str) -> Command {
 /// player's game folder for that slot.
 pub fn client_command_in(tag: &str, home: PathBuf) -> Command {
     let _ = fs::create_dir_all(&home);
+    #[cfg(target_os = "android")]
+    let mut cmd = crate::android::client(tag);
+    #[cfg(not(target_os = "android"))]
     let mut cmd = Command::new(client_program(tag));
     if crate::developer_install::uses_developer(tag) {
         cmd.env("HORIZON_TELEMETRY_URL", "off");
@@ -4713,6 +4720,9 @@ pub fn exe_path() -> &'static Path {
 fn started_from() -> &'static (PathBuf, Option<(u64, u64)>) {
     static EXE: std::sync::OnceLock<(PathBuf, Option<(u64, u64)>)> = std::sync::OnceLock::new();
     EXE.get_or_init(|| {
+        #[cfg(target_os = "android")]
+        let exe = crate::android::program();
+        #[cfg(not(target_os = "android"))]
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(LAUNCHER_BINARY));
         let id = file_id(&exe);
         (exe, id)

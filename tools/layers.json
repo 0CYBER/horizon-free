@@ -118,6 +118,7 @@
     "horizon-hooks": "engine",
     "horizon-game": "platform",
     "horizon-ios": "platform",
+    "horizon-gpui-android": "horizon",
     "horizon-mod-host": "platform",
     "horizon-telemetry": "horizon",
     "horizon-telemetry-server": "horizon",

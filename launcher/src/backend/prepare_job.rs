@@ -194,24 +194,45 @@ fn run(
     output: Option<&mut Lines<'_>>,
     stop: &Stop<'_>,
 ) -> Result<ExitStatus, String> {
-    let (cmd, minecraft) = super::preparer(tag, minecraft, from, log, stop)?;
-    if stop.requested() {
-        return Err(cancelled());
+    #[cfg(target_os = "android")]
+    {
+        let _ = (tag, minecraft, from);
+        let mut lines = output;
+        let ended = execute(
+            crate::android::setup()?,
+            Some(
+                &mut |stderr, line| match (&mut lines, crate::android::said(&line)) {
+                    (Some(lines), Some(line)) => lines(stderr, line),
+                    (None, Some(line)) => log(line),
+                    (_, None) => {}
+                },
+            ),
+            stop,
+        );
+        crate::android::setup_ended();
+        ended
     }
-    if output.is_some() {
-        super::sounds(tag, &minecraft, log, stop);
-    } else {
-        super::sounds(tag, &minecraft, &|line| println!("{line}"), stop);
+    #[cfg(not(target_os = "android"))]
+    {
+        let (cmd, minecraft) = super::preparer(tag, minecraft, from, log, stop)?;
+        if stop.requested() {
+            return Err(cancelled());
+        }
+        if output.is_some() {
+            super::sounds(tag, &minecraft, log, stop);
+        } else {
+            super::sounds(tag, &minecraft, &|line| println!("{line}"), stop);
+        }
+        if stop.requested() {
+            return Err(cancelled());
+        }
+        super::set_prepare_step(super::PrepareStep::Prepare);
+        let (cmd, mut runtime) = super::prepare_command(cmd)?;
+        if let Some(warning) = runtime.warning.take() {
+            log(warning);
+        }
+        execute(cmd, output, stop)
     }
-    if stop.requested() {
-        return Err(cancelled());
-    }
-    super::set_prepare_step(super::PrepareStep::Prepare);
-    let (cmd, mut runtime) = super::prepare_command(cmd)?;
-    if let Some(warning) = runtime.warning.take() {
-        log(warning);
-    }
-    execute(cmd, output, stop)
 }
 
 // A source-matched release still uses the launcher's linked preparer, not an

@@ -1515,6 +1515,11 @@ impl<'a> InstallPlanner<'a> {
         let (Some(newest), true) = (first, self.downloads.is_some()) else {
             return Ok(first);
         };
+        // The app's game has no published SDK to compare a mod with, so its compile on the phone
+        // tells; a mod that fails there is left out of the build.
+        if cfg!(target_os = "android") && build.is_none_or(|build| build.sdk_id().is_none()) {
+            return Ok(first);
+        }
         let build = build.ok_or_else(|| fit::not_checked(p))?;
         if let Some(v) = installed.filter(|v| offered.contains(v)) {
             let verdict = fit::fits(p, v, build, || self.checked_file(p, v))?;

@@ -114,7 +114,9 @@ pub(in crate::browser) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     return move_new_windows(from, to);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    return move_new_android(from, to);
+    #[cfg(not(any(windows, target_os = "android")))]
     claim_move(from, to)
 }
 
@@ -140,6 +142,31 @@ fn move_new_linux(from: &Path, to: &Path) -> Option<io::Result<()>> {
     let e = io::Error::last_os_error();
     // renameat2 unavailable (very old kernel): the caller claims the name.
     (e.raw_os_error() != Some(libc::ENOSYS)).then_some(Err(e))
+}
+
+/// Android refuses hard links to every app, and allows them `renameat2` from Android 11. Before that
+/// a look comes ahead of the rename, in the app's own folders.
+#[cfg(target_os = "android")]
+fn move_new_android(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    if crate::android::level() < 30 {
+        return vacant(to).and_then(|()| fs::rename(from, to));
+    }
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (from, to) = (c(from)?, c(to)?);
+    // SAFETY: a plain system call on two strings that outlive it. Its name in the C library is
+    // missing from the Androids this app still starts on.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    (rc == 0).then_some(()).ok_or_else(io::Error::last_os_error)
 }
 
 #[cfg(target_os = "macos")]

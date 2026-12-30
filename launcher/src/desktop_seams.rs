@@ -37,6 +37,13 @@ pub fn to_folder(path: &Path, dir: &Path) -> Result<(), String> {
     std::fs::rename(path, &target).map_err(|e| e.to_string())
 }
 
+/// Android has no trash an app can use: the launcher keeps a folder of its own.
+#[cfg(target_os = "android")]
+fn system_trash(path: &Path) -> Result<(), String> {
+    to_folder(path, &crate::backend::data_dir().join("trash"))
+}
+
+#[cfg(not(target_os = "android"))]
 fn system_trash(path: &Path) -> Result<(), String> {
     // On Windows the crate starts COM on the calling thread and panics when that thread already
     // runs it in the other mode (RPC_E_CHANGED_MODE). A worker of GPUI's thread pool can, and a
@@ -56,6 +63,7 @@ fn system_trash(path: &Path) -> Result<(), String> {
 }
 
 /// Runs `f` on a new thread and waits for it; a panic there comes back as an error.
+#[cfg(any(test, not(target_os = "android")))]
 fn on_own_thread<T: Send>(f: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
     std::thread::scope(|s| s.spawn(f).join()).unwrap_or_else(|panic| {
         let why = panic

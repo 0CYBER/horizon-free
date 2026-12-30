@@ -1,0 +1,19 @@
+[package]
+name = "horizon-gpui-android"
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+description = "GPUI's platform on Android: the launcher's window in a NativeActivity"
+publish = false
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+anyhow = "1"
+futures = "0.3"
+gpui = { package = "gpui-fast", version = "0.1.15" }
+gpui_wgpu = { package = "gpui-fast-wgpu", version = "0.1.15" }
+jni = "0.21"
+libc = "0.2"
+ndk = { version = "0.9", features = ["nativewindow", "rwh_06"] }
+raw-window-handle = "0.6"
+uuid = "1"

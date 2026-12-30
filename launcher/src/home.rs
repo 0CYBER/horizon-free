@@ -658,6 +658,10 @@ impl Preparation {
     }
 
     pub fn label(self, version: &str, last: Option<&String>) -> String {
+        // The app's setup says what it downloads, and how much of everything is done.
+        if cfg!(target_os = "android") {
+            return last.cloned().unwrap_or_default();
+        }
         match (self.download, self.step) {
             (Some((done, total)), backend::PrepareStep::Files) => trf(
                 "Downloading Minecraft {version} from Mojang · {done} of {total} files",

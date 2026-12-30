@@ -458,11 +458,24 @@ fn link_tree(slice: &Path, dir: &Path, into: &Path) -> Result<(), String> {
             ));
         }
         fs::create_dir_all(to.parent().expect("a file has a folder")).map_err(|e| e.to_string())?;
-        if fs::hard_link(&path, &to).is_err() {
-            fs::copy(&path, &to).map_err(|e| format!("{}: {e}", path.display()))?;
-        }
+        share(&path, &to).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
+}
+
+/// The file `from` at `to` as well: linked, or copied where a link can't be made. Android refuses
+/// apps hard links, and phones have no room for a copy of the game each time. A manifest is copied
+/// there: whose crate it is goes by the folder it is in.
+fn share(from: &Path, to: &Path) -> std::io::Result<()> {
+    let linked = fs::hard_link(from, to);
+    #[cfg(target_os = "android")]
+    let linked = linked.or_else(|refused| {
+        if from.file_name().is_some_and(|name| name == "Cargo.toml") {
+            return Err(refused);
+        }
+        std::os::unix::fs::symlink(from.canonicalize()?, to)
+    });
+    linked.or_else(|_| fs::copy(from, to).map(drop))
 }
 
 /// Lay the whole prebuilt game in `whole` out as its three slices under `build` ([`Package`]),
@@ -513,7 +526,7 @@ fn lay_out(whole: &Path, build: &Path, link: bool) -> Result<Package, String> {
         });
         fs::create_dir_all(to.parent().expect("a file has a folder")).map_err(|e| e.to_string())?;
         let moved = if link {
-            fs::hard_link(&file, &to).or_else(|_| fs::copy(&file, &to).map(drop))
+            share(&file, &to)
         } else {
             fs::rename(&file, &to)
         };
@@ -767,8 +780,12 @@ pub(super) fn rustc_with(rust: &Toolchain, search: &[&Path], edition: &str) -> C
         "-C",
         OPT_LEVEL,
     ]);
+    // The compiler on Android is another system's (`rust_toolchain/android.rs`).
+    if cfg!(target_os = "android") {
+        cmd.args(["--target", rust.host.target]);
+    }
     if let Some(origin) = match std::env::consts::OS {
-        "linux" => Some("-Wl,-rpath,$ORIGIN"),
+        "linux" | "android" => Some("-Wl,-rpath,$ORIGIN"),
         "macos" => Some("-Wl,-rpath,@loader_path"),
         _ => None,
     } {
@@ -954,7 +971,7 @@ pub(super) fn compile(
             resolution,
             super::registry_compile::Options {
                 consent,
-                adapter: &std::env::current_exe().map_err(|e| e.to_string())?,
+                adapter: crate::backend::exe_path(),
                 diagnostics,
                 on_timings,
                 on_units,

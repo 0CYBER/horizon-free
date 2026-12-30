@@ -12,11 +12,6 @@ horizon-addresses = { path = "../crates/horizon-addresses" }
 horizon-modrinth = { path = "../crates/horizon-modrinth" }
 # Reads the object members out of the mods' rlibs for the API route's C link (`native_mods/api_route.rs`).
 object = { version = "0.39", default-features = false, features = ["read_core", "archive", "elf", "pe", "std"] }
-# The catalog and mod-owned trait injections share their generation rules.
-# GPUI Fast (longbridge/gpui-fast): Zed's GPUI with retained views and cached scroll layers, under
-# its own name. wgpu renders on Linux, not blade (#3812).
-gpui = { package = "gpui-fast", version = "0.1.15" }
-gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["wayland", "x11", "font-kit"] }
 ureq = { version = "2", features = ["json", "tls", "native-certs"], default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 rustls-pemfile = "2"
@@ -34,9 +29,6 @@ sha1 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros", "net"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "socks", "stream"] }
 futures-util = "0.3"
-# A controller drives the launcher (`gamepad.rs`): the gilrs the game reads controllers with, and
-# the channel that hands its presses to the window (already in the lockfile through gpui).
-gilrs = "0.11"
 async-channel = "2"
 httpdate = "1"
 # The mod browser checks Modrinth's SHA-512 before a pack reaches the game folder (browser/download.rs).
@@ -58,8 +50,6 @@ clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 horizon-server-launch = { path = "../crates/horizon-server-launch" }
 horizon-theme = { path = "../crates/horizon-theme" }
-# The sunset scene, painted skies, rain and frosted glass (`scenery/`).
-horizon-launcher-scenery = { path = "scenery" }
 # The engine, through the platform's public API (docs/layers.md): the pinned version, No AI, the preparer,
 # level.dat and servers.dat (the worlds and server lists of instances), and the official server's SRV record.
 horizon-platform = { path = "../crates/horizon-platform", features = ["prepare", "protocol", "world", "mod-build", "mod-index", "mod-prebuilt", "mod-runtime-process"] }
@@ -77,8 +67,6 @@ horizon-shader-api = { path = "../crates/horizon-shader-api" }
 horizon-release-sign = { path = "../crates/horizon-release-sign" }
 # Opt-in data collection: the consent, the outbox and its upload (docs/telemetry.md).
 horizon-telemetry = { path = "../crates/horizon-telemetry" }
-# Deleting a world moves it to the system's trash
-trash = "5"
 # Backup names carry the local time, as vanilla's do
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -91,6 +79,27 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 png = "0.18"
 cap-std = "3"
 cap-fs-ext = "3"
+
+# The catalog and mod-owned trait injections share their generation rules.
+# GPUI Fast (longbridge/gpui-fast): Zed's GPUI with retained views and cached scroll layers, under
+# its own name. wgpu renders on Linux and Android, not blade (#3812).
+gpui = { package = "gpui-fast", version = "0.1.15" }
+# The sunset scene, painted skies, rain and frosted glass (`scenery/`).
+horizon-launcher-scenery = { path = "scenery" }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["wayland", "x11", "font-kit"] }
+# A controller drives the launcher (`gamepad.rs`): the gilrs the game reads controllers with, and
+# the channel that hands its presses to the window (already in the lockfile through gpui).
+gilrs = "0.11"
+# Deleting a world moves it to the system's trash
+trash = "5"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# GPUI's window and event loop there (`android/`).
+horizon-gpui-android = { path = "android" }
+# The mod kit in the APK (`android.rs`).
+xz4rust = { version = "0.2.3", default-features = false, features = ["std", "crc64"] }
 
 # Native builds at low priority (rust_toolchain::low_priority); already in the lockfile.
 [target.'cfg(unix)'.dependencies]

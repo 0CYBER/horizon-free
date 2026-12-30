@@ -3115,8 +3115,11 @@ fn pipeline(
     let sdk_base = sdk_cache::reader();
     // A developer install's checkout has no published surface to test against: its mods are
     // made for it exactly. Any other build tests each mod made for another build (SDK design §10).
+    // Android's app has a kit of its own instead of a published SDK (horizon-android-launcher's
+    // kit.rs): there the compile is the only test, and a mod that fails it is left out.
+    let compile_tells = cfg!(target_os = "android") && developer;
     let sdk = if developer {
-        if let Some(list) = mismatch(&mods, &revision) {
+        if let Some(list) = mismatch(&mods, &revision).filter(|_| !compile_tells) {
             return Err(Failed::Mismatch(list));
         }
         None
@@ -3127,7 +3130,11 @@ fn pipeline(
     timed("native.sdk", checking)?;
     let judging = std::time::Instant::now();
     let mut fitted: Vec<String> = Vec::new();
-    let mut untested: Vec<String> = Vec::new();
+    let mut untested: Vec<String> = mods
+        .iter()
+        .filter(|bundle| compile_tells && bundle.native().horizon != revision)
+        .map(|bundle| bundle.manifest.id.clone())
+        .collect();
     // Only the window can offer recovery after startup fails.
     let can_recover = target == Target::Client && options.interactive && !options.external_source;
     if let Some(sdk) = &sdk {
@@ -3428,6 +3435,9 @@ fn pipeline(
     timed("Planning the build", started)?;
     let fetching = std::time::Instant::now();
     let (game, sdk_index_sha256) = {
+        #[cfg(target_os = "android")]
+        let local = Some(crate::android::kit()?.join("sdk"));
+        #[cfg(not(target_os = "android"))]
         let local = developer_key
             .is_some()
             .then(|| std::env::var_os(prebuilt::DEVELOPER_SDK))
@@ -4220,6 +4230,8 @@ fn carried_over(name: &std::ffi::OsStr, target: Target) -> bool {
         "Horizon.app",
         "native-mods.json",
         "native-data",
+        // A developer version's source, which only that version is asked for.
+        "developer-source.tar",
         horizon_platform::mod_package::mod_list::NATIVE_DIR,
     ]
     .iter()

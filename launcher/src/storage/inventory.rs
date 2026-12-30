@@ -768,6 +768,7 @@ impl Storage {
         );
         // Also refuse an external Cargo holding a target lock before starting a cleanup.
         self.lease.check_target()?;
+        #[cfg(not(target_os = "android"))]
         if clear.is_some() || all {
             use horizon_platform::mod_package::runtime_leases::{
                 cleanup::Cleanup, Error as LeaseError,

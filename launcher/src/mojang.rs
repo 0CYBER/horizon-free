@@ -28,6 +28,10 @@ static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
 /// How far the download under way is, files done of how many; none when none runs.
 pub fn progress() -> Option<(usize, usize)> {
+    #[cfg(target_os = "android")]
+    if let Some(done) = crate::android::progress() {
+        return Some((done, 1000));
+    }
     if let Some(p) = crate::downloads::current_progress() {
         return Some((
             p.completed as usize,

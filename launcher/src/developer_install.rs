@@ -17,6 +17,10 @@ pub fn uses_developer(version: &str) -> bool {
 }
 
 pub fn label(version: &str) -> Option<String> {
+    // The app's own game, not one of the player's making.
+    if cfg!(target_os = "android") {
+        return None;
+    }
     uses_developer(version).then(|| {
         let base = crate::native_mods::about(version)
             .map(|a| a.base)
@@ -64,6 +68,9 @@ pub(crate) fn revision_in(directory: &Path) -> Result<String, String> {
 /// The committed-source snapshot (`developer-source.tar`) of an installed developer build made at
 /// `revision`: no releases list pins a developer commit, so a native build's mixins read this.
 pub(crate) fn source_snapshot(revision: &str) -> Option<std::path::PathBuf> {
+    // It comes with the mod kit.
+    #[cfg(target_os = "android")]
+    let _ = crate::android::kit();
     source_snapshot_in(&backend::version_dir(""), revision)
 }
 

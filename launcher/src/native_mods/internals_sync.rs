@@ -78,10 +78,7 @@ fn discover_catalog(folder: &Path, game: &Path) -> Result<Vec<ListedInternal>, E
     let mut cmd = super::cargo(&rust, &stage, "check");
     cmd.args(["--message-format=json", "-p", &projects[0].package, "--lib"])
         .env("CARGO_TARGET_DIR", cache.join("target"))
-        .env(
-            "RUSTC_WRAPPER",
-            std::env::current_exe().map_err(|e| e.to_string())?,
-        )
+        .env("RUSTC_WRAPPER", crate::backend::exe_path())
         .env("HORIZON_INTERNALS_CHECK_MOD", &mod_dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());

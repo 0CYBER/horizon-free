@@ -20,6 +20,9 @@ fn sibling_link_args() -> Vec<String> {
             "-Wl,--disable-new-dtags".into(),
             "-Wl,-rpath,$ORIGIN".into(),
         ]
+    } else if cfg!(target_os = "android") {
+        // Its loader ignores the old tag.
+        vec!["-Wl,-rpath,$ORIGIN".into()]
     } else if cfg!(target_os = "macos") {
         vec!["-Wl,-rpath,@loader_path".into()]
     } else {
@@ -692,6 +695,9 @@ pub(super) fn compile(
         link_args.push("-Wl,--disable-new-dtags".into());
         link_args.push("-Wl,-rpath,$ORIGIN".into());
     }
+    if cfg!(target_os = "android") {
+        link_args.push("-Wl,-rpath,$ORIGIN".into());
+    }
     if cfg!(target_os = "macos") {
         link_args.push("-Wl,-rpath,@executable_path".into());
     }
@@ -859,7 +865,7 @@ pub(super) fn compile(
             runtime.push(library);
         }
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "android")) {
         super::registry_runtime::shadows(&runtime[sdk_libraries..], &game_libraries)?;
     }
     Ok((binary, runtime))

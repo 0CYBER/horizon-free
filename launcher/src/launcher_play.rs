@@ -771,6 +771,8 @@ impl Launcher {
     pub(crate) fn stop_client(&mut self) {
         if let Some(client) = &self.client {
             self.client_stop_pressed = true;
+            #[cfg(target_os = "android")]
+            horizon_launcher::android::stop_game();
             client.kill();
         }
     }
