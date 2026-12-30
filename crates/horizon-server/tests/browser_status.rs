@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use gateway::Gateway;
 use horizon_platform::protocol::{
+    PROTOCOL_VERSION,
     connection::Connection,
     packets::{handshake, status},
 };
@@ -100,6 +101,15 @@ fn listen() -> TcpListener {
 }
 
 fn serve_status(listener: TcpListener, online: u32) -> thread::JoinHandle<()> {
+    let reply = json!({"description": "local fixture", "players": {"online": online, "max": 8}});
+    serve_reply(listener, reply, |_| {})
+}
+
+fn serve_reply(
+    listener: TcpListener,
+    reply: Value,
+    after_status: impl FnOnce(&mut Connection) + Send + 'static,
+) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut conn = Connection::from_stream(listener.accept().unwrap().0).unwrap();
         conn.reader
@@ -108,6 +118,7 @@ fn serve_status(listener: TcpListener, online: u32) -> thread::JoinHandle<()> {
         let (id, body) = conn.recv().unwrap();
         let hello = handshake::decode_intention(id, &body, 255).unwrap();
         assert_eq!(hello.intent, handshake::STATUS);
+        assert_eq!(hello.protocol, PROTOCOL_VERSION);
         assert_eq!(hello.host, "127.0.0.1");
         assert_eq!(hello.port, listener.local_addr().unwrap().port());
         let (id, body) = conn.recv().unwrap();
@@ -115,8 +126,6 @@ fn serve_status(listener: TcpListener, online: u32) -> thread::JoinHandle<()> {
             status::Serverbound::decode(id, &body).unwrap(),
             status::Serverbound::StatusRequest(_)
         ));
-        let reply =
-            json!({"description": "local fixture", "players": {"online": online, "max": 8}});
         conn.send(
             &status::Clientbound::StatusResponse(status::StatusResponse {
                 json: reply.to_string(),
@@ -124,7 +133,17 @@ fn serve_status(listener: TcpListener, online: u32) -> thread::JoinHandle<()> {
             .encode(),
         )
         .unwrap();
+        after_status(&mut conn);
     })
+}
+
+fn read_ping(conn: &mut Connection) -> status::Ping {
+    let (id, body) = conn.recv().unwrap();
+    let status::Serverbound::PingRequest(ping) = status::Serverbound::decode(id, &body).unwrap()
+    else {
+        panic!("expected a status ping");
+    };
+    ping
 }
 
 #[test]
@@ -145,11 +164,97 @@ fn the_selected_server_supplies_counts_only() {
 }
 
 #[test]
+fn a_probe_checks_the_selected_protocol_even_without_player_counts() {
+    let unused = listen();
+    let server = listen();
+    let browser = Browser::new(&[
+        format!("first={}", unused.local_addr().unwrap().port()),
+        format!("world={}", server.local_addr().unwrap().port()),
+    ]);
+    let status = json!({
+        "version": {"name": "private name", "protocol": PROTOCOL_VERSION},
+        "description": "private text",
+    });
+    let server = serve_reply(server, status, |conn| {
+        let ping = read_ping(conn);
+        conn.send(&status::Clientbound::PongResponse(ping).encode())
+            .unwrap();
+    });
+    let mut reply = browser.query("probe world");
+    assert!(
+        reply
+            .as_object_mut()
+            .unwrap()
+            .remove("pingUs")
+            .unwrap()
+            .is_u64()
+    );
+    assert_eq!(
+        reply,
+        json!({"protocol": PROTOCOL_VERSION, "expected": PROTOCOL_VERSION, "matches": true})
+    );
+    server.join().unwrap();
+    unused.set_nonblocking(true).unwrap();
+    assert_eq!(
+        unused.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn a_mismatched_protocol_and_wrong_echo_do_not_look_ready() {
+    let server = listen();
+    let browser = Browser::new(&[format!("old={}", server.local_addr().unwrap().port())]);
+    let status = json!({
+        "version": {"protocol": -1},
+        "players": {"online": 2, "max": 8, "sample": [{"name": "private player"}]},
+    });
+    let server = serve_reply(server, status, |conn| {
+        let mut ping = read_ping(conn);
+        ping.time ^= 1;
+        conn.send(&status::Clientbound::PongResponse(ping).encode())
+            .unwrap();
+    });
+    assert_eq!(
+        browser.query("probe old"),
+        json!({"protocol": -1, "expected": PROTOCOL_VERSION, "matches": false, "online": 2, "max": 8})
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn a_missing_pong_cannot_extend_the_browser_deadline() {
+    let server = listen();
+    let browser = Browser::new(&[format!("quiet={}", server.local_addr().unwrap().port())]);
+    let server = serve_reply(
+        server,
+        json!({"players": {"online": 1, "max": 12}}),
+        |conn| {
+            read_ping(conn);
+            // Withhold the Pong until the gateway closes its connection.
+            assert!(conn.recv().is_err());
+        },
+    );
+    let start = Instant::now();
+    let reply = browser
+        .gateway
+        .reply("probe quiet", start + Duration::from_millis(300));
+    assert!(start.elapsed() < Duration::from_millis(1500));
+    assert_eq!(
+        reply,
+        json!({"protocol": null, "expected": PROTOCOL_VERSION, "matches": null, "online": 1, "max": 12})
+    );
+    server.join().unwrap();
+}
+
+#[test]
 fn an_address_cannot_select_an_unlisted_server() {
     let other = listen();
     let browser = Browser::new(&["local=25565".into()]);
-    let query = format!("status {}", other.local_addr().unwrap());
-    assert_eq!(browser.query(&query), json!({"error": "Unknown server"}));
+    for action in ["status", "probe"] {
+        let query = format!("{action} {}", other.local_addr().unwrap());
+        assert_eq!(browser.query(&query), json!({"error": "Unknown server"}));
+    }
     other.set_nonblocking(true).unwrap();
     assert_eq!(
         other.accept().unwrap_err().kind(),
@@ -180,8 +285,10 @@ fn only_the_local_page_can_upgrade_to_websocket() {
 fn an_expired_command_never_opens_the_status_connection() {
     let target = listen();
     let browser = Browser::new(&[format!("local={}", target.local_addr().unwrap().port())]);
-    let reply = browser.gateway.reply("status local", Instant::now());
-    assert!(reply.get("error").is_some());
+    for command in ["status local", "probe local"] {
+        let reply = browser.gateway.reply(command, Instant::now());
+        assert!(reply.get("error").is_some());
+    }
     target.set_nonblocking(true).unwrap();
     assert_eq!(
         target.accept().unwrap_err().kind(),

@@ -6,7 +6,7 @@
 use super::{
     older_server, older_servers_enabled, pinged_version, pinned_older_server, status_exchange,
 };
-use horizon_protocol::adapter::ServerVersion;
+use horizon_protocol::{adapter::ServerVersion, server_status::protocol_of};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -223,12 +223,6 @@ fn remembered(address: &str) -> Option<Option<ServerVersion>> {
         .get(address)
         .filter(|(_, at)| at.elapsed() < REMEMBERED_FOR)
         .map(|(version, _)| *version)
-}
-
-fn protocol_of(status: &serde_json::Value) -> Option<i32> {
-    status["version"]["protocol"]
-        .as_i64()
-        .and_then(|p| i32::try_from(p).ok())
 }
 
 /// The release a status answer names; `None` for one Horizon doesn't know.

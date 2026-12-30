@@ -1,12 +1,12 @@
 //! One local HTTPS page, one WSS request per connection. Only the server-list
-//! status query goes out to a configured port. No browser bytes go on that wire.
+//! packets go out to a configured port. No browser bytes go on that wire.
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_platform::protocol::server_status;
+use horizon_platform::protocol::{PROTOCOL_VERSION, server_status};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
@@ -68,24 +68,28 @@ impl Gateway {
         if command == "list" {
             return json!({"servers": self.ports.keys().collect::<Vec<_>>()});
         }
-        let Some(port) = command
-            .strip_prefix("status ")
-            .and_then(|id| self.ports.get(id))
-        else {
+        let (action, name) = command.split_once(' ').unwrap_or_default();
+        let Some(&port) = self.ports.get(name) else {
             return json!({"error": "Unknown server"});
         };
-        // The listener handles one browser at a time. A late command cannot
-        // start a new two-second wait after spending its budget on the handshake.
-        let address = format!("127.0.0.1:{port}");
-        let timeout = deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(2));
-        if !timeout.is_zero()
-            && let Ok(players) = server_status::players(&address, timeout)
-        {
-            json!({"online": players.online, "max": players.max})
-        } else {
-            json!({"error": "No player counts available"})
+        // The browser handshake and both directions of the game status
+        // exchange share one budget. A late command gets only what remains.
+        let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+        match action {
+            "probe" => {
+                probe(port, deadline).unwrap_or_else(|_| json!({"error": "No status reply"}))
+            }
+            "status" => {
+                let address = format!("127.0.0.1:{port}");
+                if let Ok(timeout) = remaining(deadline)
+                    && let Ok(players) = server_status::players(&address, timeout)
+                {
+                    json!({"online": players.online, "max": players.max})
+                } else {
+                    json!({"error": "No player counts available"})
+                }
+            }
+            _ => json!({"error": "Unknown server"}),
         }
     }
 
@@ -155,6 +159,26 @@ impl Gateway {
     }
 }
 
+/// The selected name never becomes a host, handshake field or payload.
+fn probe(port: u16, deadline: Instant) -> Result<Value> {
+    let target = (Ipv4Addr::LOCALHOST, port).into();
+    let tcp = TcpStream::connect_timeout(&target, remaining(deadline)?)?;
+    let status = server_status::probe(tcp, deadline)?;
+    let mut reply = json!({
+        "protocol": status.protocol,
+        "expected": PROTOCOL_VERSION,
+        "matches": status.protocol.map(|number| number == PROTOCOL_VERSION),
+    });
+    if let Some(players) = status.players {
+        reply["online"] = json!(players.online);
+        reply["max"] = json!(players.max);
+    }
+    if let Some(ping) = status.ping {
+        reply["pingUs"] = json!(ping.as_micros());
+    }
+    Ok(reply)
+}
+
 fn read_request(mut stream: impl Read) -> Result<server::Request> {
     let mut buf = [0; 8192];
     let mut used = 0;
@@ -183,25 +207,24 @@ struct Peer {
     deadline: Instant,
 }
 
-impl Peer {
-    fn left(&self) -> io::Result<Duration> {
-        self.deadline
-            .checked_duration_since(Instant::now())
-            .filter(|t| !t.is_zero())
-            .ok_or(io::ErrorKind::TimedOut.into())
-    }
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|t| !t.is_zero())
+        .ok_or(io::ErrorKind::TimedOut.into())
 }
 
 impl Read for Peer {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.tcp.set_read_timeout(Some(self.left()?))?;
+        self.tcp.set_read_timeout(Some(remaining(self.deadline)?))?;
         self.tcp.read(buf)
     }
 }
 
 impl Write for Peer {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.tcp.set_write_timeout(Some(self.left()?))?;
+        self.tcp
+            .set_write_timeout(Some(remaining(self.deadline)?))?;
         self.tcp.write(buf)
     }
 

@@ -13,8 +13,16 @@ function exchange(command) {
         if (reply.servers) {
             for (const id of reply.servers) servers.add(new Option(id, id));
             result.value = "Choose a server and check its status.";
+        } else if (reply.error) {
+            result.value = reply.error;
         } else {
-            result.value = reply.error ?? `${reply.online} / ${reply.max} players online`;
+            const version = reply.protocol == null ? "Protocol unknown"
+                : reply.matches ? `Protocol ${reply.protocol} matches Horizon`
+                : `Protocol mismatch (server ${reply.protocol}, Horizon ${reply.expected})`;
+            const latency = reply.pingUs == null ? "No matching pong" : `Ping ${reply.pingUs} µs`;
+            const players = reply.online == null ? "Player count unavailable"
+                : `${reply.online} / ${reply.max} players online`;
+            result.value = [version, latency, players].join(" · ");
         }
         answered = true;
     };
@@ -24,9 +32,10 @@ function exchange(command) {
     };
 }
 
+servers.onchange = () => { result.value = ""; };
 form.onsubmit = event => {
     event.preventDefault();
     result.value = "Checking…";
-    exchange(`status ${servers.value}`);
+    exchange(`probe ${servers.value}`);
 };
 exchange("list");

@@ -1,9 +1,10 @@
-//! How many play on a Minecraft server, by the server-list status ping every client sends to show
-//! a server in its Multiplayer list (vanilla's `ServerStatusPinger`): a handshake asking for the
-//! status state, a status request, and the server's JSON answer. Nothing about the asker is sent.
+//! The server-list status exchange (vanilla's `ServerStatusPinger`). The handshake asks for
+//! the status state. A status request gets the server's JSON answer and an optional Ping times
+//! the round trip. No account details are sent.
 //!
 //! The launcher's server list asks for it when the list or a server's page is shown, never in
 //! the background.
+use crate::packets::status;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -23,6 +24,49 @@ const MAX_ANSWER: usize = 256 * 1024;
 pub struct Players {
     pub online: u64,
     pub max: u64,
+}
+
+/// A server-list check with the optional fields a server can leave out.
+#[derive(Clone, Copy, Debug)]
+pub struct Probe {
+    pub protocol: Option<i32>,
+    pub players: Option<Players>,
+    pub ping: Option<Duration>,
+}
+
+/// Query the connected endpoint directly. The handshake names its address
+/// and port. A missing or invalid Pong leaves the status information usable.
+pub fn probe(mut stream: TcpStream, deadline: Instant) -> Result<Probe, String> {
+    let peer = stream.peer_addr().map_err(|e| e.to_string())?;
+    let status = query(&mut stream, &peer.ip().to_string(), peer.port(), deadline)?;
+    Ok(Probe {
+        protocol: protocol_of(&status),
+        players: player_counts(&status).ok(),
+        ping: ping(&mut stream, deadline),
+    })
+}
+
+/// The protocol a server advertises in its status, if present.
+pub fn protocol_of(status: &serde_json::Value) -> Option<i32> {
+    status["version"]["protocol"]
+        .as_i64()
+        .and_then(|p| i32::try_from(p).ok())
+}
+
+/// Time only the Ping and Pong. Both have a fixed shape, so compare the
+/// whole frame with the expected echo without allocating a peer-supplied size.
+fn ping(stream: &mut TcpStream, deadline: Instant) -> Option<Duration> {
+    let ping = status::Ping { time: 1 };
+    let request = crate::frame::prefixed(&status::Serverbound::PingRequest(ping.clone()).encode());
+    let pong = crate::frame::prefixed(&status::Clientbound::PongResponse(ping).encode());
+    let mut reply = vec![0; pong.len()];
+    stream.set_write_timeout(Some(left(deadline).ok()?)).ok()?;
+    let start = Instant::now();
+    stream.write_all(&request).ok()?;
+    DeadlineReader { stream, deadline }
+        .read_exact(&mut reply)
+        .ok()?;
+    (reply == pong).then(|| start.elapsed())
 }
 
 /// `host`, `host:port` or `[v6]:port` as host and port. SRV records are not looked up.
@@ -69,17 +113,23 @@ pub fn players_at(
         .unwrap_or_else(|| Instant::now() + Duration::from_secs(24 * 3600));
     let mut stream =
         TcpStream::connect_timeout(&addr, left(deadline)?).map_err(|e| e.to_string())?;
+    player_counts(&query(&mut stream, &host, port, deadline)?)
+}
+
+fn query(
+    stream: &mut TcpStream,
+    host: &str,
+    port: u16,
+    deadline: Instant,
+) -> Result<serde_json::Value, String> {
     stream
         .set_write_timeout(Some(left(deadline)?))
         .map_err(|e| e.to_string())?;
     stream
-        .write_all(&request(&host, port))
+        .write_all(&request(host, port))
         .map_err(|e| e.to_string())?;
-    let json = read_answer(&mut DeadlineReader {
-        stream: &mut stream,
-        deadline,
-    })?;
-    parse_players(&json)
+    let json = read_answer(&mut DeadlineReader { stream, deadline })?;
+    serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
 fn first_address(target: (&str, u16)) -> Result<SocketAddr, String> {
@@ -191,6 +241,10 @@ pub fn read_answer(r: &mut impl Read) -> Result<String, String> {
 /// `players.online` and `players.max` from a status answer.
 pub fn parse_players(json: &str) -> Result<Players, String> {
     let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    player_counts(&value)
+}
+
+fn player_counts(value: &serde_json::Value) -> Result<Players, String> {
     let players = value.get("players").ok_or("no players in the answer")?;
     let field = |k: &str| players.get(k).and_then(serde_json::Value::as_u64);
     Ok(Players {

@@ -51,7 +51,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 - [Parallel mob tick](mob-islands.md): reach and acceptance requirements for the opt-in `upstream-parallel-mobs` mob-island loop.
 - [Survival multiplayer](smp.md): the official server's `smp` native mod (economy, market, auction house, trades, games of chance, spawn, homes, warps, claims): what it is, how it's built, its permission nodes and data; commands are in its README in horizon-mods.
 - [Hosting a server: design](server.md): `horizon-server`, the design and the plan: install, `server.toml`, the CLI, the web panel, backups, services, Docker, and the bot benchmark against vanilla.
-- [Browser status experiment](browser-status.md) lets a browser choose a local server and read its player count over WSS.
+- [Browser status experiment](browser-status.md) checks a selected local server’s protocol, ping and player counts over WSS.
 
 ## Mods, shaders and APIs
 
