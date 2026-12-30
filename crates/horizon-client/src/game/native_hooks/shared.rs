@@ -1802,13 +1802,22 @@ impl Game<'_> {
         if !heard && !body {
             return;
         }
-        let view = client_packet_view(packet);
-        if heard {
-            self.native_client_packet(&view);
+        let view = heard.then(|| client_packet_view(packet));
+        if let Some(view) = &view {
+            self.native_client_packet(view);
         }
         if body {
-            let mut bytes = body_after_id(&packet.encode());
-            self.native_client_packet_body(&view, &mut bytes);
+            // A metadata listener can disable a body listener. Check after it ran,
+            // before cloning even a custom payload if nobody needs the view.
+            let id = view.as_ref().map_or_else(
+                || packet_type(clientbound_packet_types(), packet.id()),
+                |view| &view.id,
+            );
+            if mod_api::__private::client_packet_body_listened(id) {
+                let view = view.unwrap_or_else(|| client_packet_view(packet));
+                let mut bytes = body_after_id(&packet.encode());
+                self.native_client_packet_body(&view, &mut bytes);
+            }
         }
     }
     /// Whether a mod cancelled `packet` on its way to the server (`client_packet_send`).
@@ -5030,18 +5039,22 @@ pub(in crate::game) fn body_after_id(encoded: &[u8]) -> Vec<u8> {
     reader.rest().to_vec()
 }
 
-fn client_packet_view(packet: &horizon_protocol::packets::play::Clientbound) -> ClientPacket {
-    use horizon_protocol::packets::play::Clientbound;
+fn clientbound_packet_types() -> &'static [mod_api::Identifier] {
     use mod_api::Identifier;
     use std::sync::LazyLock;
 
     static TYPES: LazyLock<Vec<Identifier>> =
         LazyLock::new(|| packet_types(horizon_protocol::ids::play::clientbound::NAMES));
+    &TYPES
+}
+
+fn client_packet_view(packet: &horizon_protocol::packets::play::Clientbound) -> ClientPacket {
+    use horizon_protocol::packets::play::Clientbound;
     let payload = match packet {
         Clientbound::CustomPayload(payload) => Some(payload),
         _ => None,
     };
-    packet_view(&TYPES, packet.id(), payload)
+    packet_view(clientbound_packet_types(), packet.id(), payload)
 }
 
 /// `server_packet`'s view of a clientbound play packet already encoded: its type by `id`, and for a
@@ -5049,11 +5062,7 @@ fn client_packet_view(packet: &horizon_protocol::packets::play::Clientbound) -> 
 /// channel does not read is shown as a plain packet.
 pub(in crate::game) fn clientbound_body_view(id: i32, payload: &[u8]) -> ClientPacket {
     use horizon_protocol::packets::configuration::CustomPayload;
-    use mod_api::Identifier;
-    use std::sync::LazyLock;
 
-    static TYPES: LazyLock<Vec<Identifier>> =
-        LazyLock::new(|| packet_types(horizon_protocol::ids::play::clientbound::NAMES));
     let custom = (id == horizon_protocol::ids::play::clientbound::CUSTOM_PAYLOAD)
         .then(|| {
             let mut reader = horizon_protocol::buf::Reader::new(payload);
@@ -5065,7 +5074,7 @@ pub(in crate::game) fn clientbound_body_view(id: i32, payload: &[u8]) -> ClientP
             })
         })
         .flatten();
-    packet_view(&TYPES, id, custom.as_ref())
+    packet_view(clientbound_packet_types(), id, custom.as_ref())
 }
 
 /// `client_packet_send`'s view of a packet the game sends, and `serverbound_packet`'s of one a player
@@ -5094,22 +5103,25 @@ fn packet_types(names: &[&str]) -> Vec<mod_api::Identifier> {
         .collect()
 }
 
-/// A packet's type, `horizon:unknown` outside the protocol's table, and its custom payload.
-fn packet_view(
-    types: &[mod_api::Identifier],
-    id: i32,
-    payload: Option<&horizon_protocol::packets::configuration::CustomPayload>,
-) -> ClientPacket {
+/// A packet's type or `horizon:unknown` outside the protocol's table.
+fn packet_type(types: &[mod_api::Identifier], id: i32) -> &mod_api::Identifier {
     use mod_api::Identifier;
     use std::sync::LazyLock;
 
     static UNKNOWN: LazyLock<Identifier> =
         LazyLock::new(|| Identifier::parse("horizon:unknown").unwrap());
-    let id = usize::try_from(id)
+    usize::try_from(id)
         .ok()
         .and_then(|id| types.get(id))
         .unwrap_or(&UNKNOWN)
-        .clone();
+}
+
+fn packet_view(
+    types: &[mod_api::Identifier],
+    id: i32,
+    payload: Option<&horizon_protocol::packets::configuration::CustomPayload>,
+) -> ClientPacket {
+    let id = packet_type(types, id).clone();
     let payload = payload.map(|p| ClientPayload::new(p.channel.clone(), p.data.clone()));
     ClientPacket::new(id, payload)
 }

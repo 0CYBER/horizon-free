@@ -710,6 +710,8 @@ pub struct WasmMod {
 
 #[derive(Clone)]
 struct ModuleResources {
+    /// Load-time subscription metadata for this member, shared with its proxies.
+    client_packets: Option<Arc<[String]>>,
     /// Also available to a proxy before it borrows the group's store so it
     /// can lend only the host that this revision received.
     revision: u32,
@@ -1192,6 +1194,14 @@ impl WasmMod {
         self.resources.revision
     }
 
+    pub(crate) fn selected_client_packets(&self) -> Option<&[String]> {
+        self.resources.client_packets.as_deref()
+    }
+
+    pub(crate) fn set_client_packets(&mut self, packets: Option<Arc<[String]>>) {
+        self.resources.client_packets = packets;
+    }
+
     pub(crate) fn check_prepared_hooks(&self, hooks: &[Option<HookId>]) -> Result<(), String> {
         // Asking a handler for its subscriptions can stop the mod (`refuse_changed`).
         if self.is_stopped() {
@@ -1496,6 +1506,7 @@ impl WasmMod {
                 subscribed: &[],
                 listeners: &[],
                 resources: ModuleResources {
+                    client_packets: None,
                     revision,
                     released: Arc::default(),
                     prepared_releases: Arc::default(),

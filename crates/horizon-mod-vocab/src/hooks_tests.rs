@@ -1155,6 +1155,44 @@ fn entity_leave_level_carries_the_reason_and_the_item_stack() {
 }
 
 #[test]
+fn enabled_client_body_listeners_determine_which_packet_types_need_encoding() {
+    struct Selected;
+    #[mod_api::__subscriptions]
+    impl Hooks for Selected {
+        #[listener(packets = "minecraft:ping")]
+        fn client_packet_body(&self, _: &mut dyn ClientHost, _: &mut ClientPacketBodyEvent<'_>) {}
+    }
+    struct Empty;
+    #[mod_api::__subscriptions]
+    impl Hooks for Empty {
+        #[listener(packets = [])]
+        fn client_packet_body(&self, _: &mut dyn ClientHost, _: &mut ClientPacketBodyEvent<'_>) {}
+    }
+    struct All;
+    #[mod_api::__subscriptions]
+    impl Hooks for All {
+        fn client_packet_body(&self, _: &mut dyn ClientHost, _: &mut ClientPacketBodyEvent<'_>) {}
+    }
+    let mods = vec![
+        ModEntry::new("pings", Box::new(Selected)),
+        ModEntry::new("none", Box::new(Empty)),
+        ModEntry::new("recorder", Box::new(All)),
+    ];
+    testing::with_dispatch(mods.into(), || {
+        let ping = Identifier::parse("minecraft:ping").unwrap();
+        let chunk = Identifier::parse("minecraft:level_chunk_with_light").unwrap();
+        assert!(__private::client_packet_body_listened(&chunk));
+        assert!(__private::set_mod_enabled("recorder", false));
+        assert!(!__private::client_packet_body_listened(&chunk));
+        assert!(__private::client_packet_body_listened(&ping));
+        assert!(__private::set_mod_enabled("pings", false));
+        assert!(!__private::client_packet_body_listened(&ping));
+        assert!(__private::set_mod_enabled("recorder", true));
+        assert!(__private::client_packet_body_listened(&chunk));
+    });
+}
+
+#[test]
 fn serverbound_packet_body_packet_selection_filters_only_matching_listeners() {
     use std::sync::{Arc, Mutex};
     type Heard = Arc<Mutex<Vec<(&'static str, Vec<u8>, bool)>>>;

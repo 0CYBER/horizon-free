@@ -13,12 +13,16 @@ fn body_of(packet: &S) -> Vec<u8> {
 /// The protocol id a packet type id in `#[listener(packets = ...)]` names, when it is a
 /// serverbound play packet.
 pub(super) fn play_packet_id(filter: &str) -> Option<i32> {
+    play_packet_index(horizon_protocol::ids::play::serverbound::NAMES, filter)
+}
+
+fn play_packet_index(names: &[&str], filter: &str) -> Option<i32> {
     let path = match filter.split_once(':') {
         Some((namespace, path)) if namespace.is_empty() || namespace == "minecraft" => path,
         Some(_) => return None,
         None => filter,
     };
-    horizon_protocol::ids::play::serverbound::NAMES
+    names
         .iter()
         .position(|name| *name == path)
         .and_then(|id| i32::try_from(id).ok())
@@ -33,9 +37,17 @@ fn unknown_selections<'a>(selections: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'
         .collect()
 }
 
-/// Warns at start of each `#[listener(packets = ...)]` id that names no serverbound play packet,
+/// Warns at start of each `#[listener(packets = ...)]` id that names no play packet in its direction,
 /// so its listener is not silently never called.
 pub(in crate::game) fn warn_unknown_packet_ids() {
+    let clientbound = horizon_protocol::ids::play::clientbound::NAMES;
+    for (module, filter) in mod_api::__private::client_packet_body_selections() {
+        if filter != "horizon:unknown" && play_packet_index(clientbound, filter).is_none() {
+            log::warn!(
+                "Horizon: mod {module} listens for clientbound packet {filter}, which does not exist"
+            );
+        }
+    }
     let selections = mod_api::__private::serverbound_packet_body_selections();
     for (module, filter) in unknown_selections(&selections) {
         log::warn!(

@@ -151,6 +151,16 @@ pub fn subscribes_to(id: &str, hook: HookId) -> bool {
     })
 }
 
+/// Whether the client needs to encode this play packet for a body listener.
+pub fn client_packet_body_listened(id: &Identifier) -> bool {
+    crate::runtime::client_packet_body_listened(id)
+}
+
+#[doc(hidden)]
+pub fn client_packet_body_selections() -> Vec<(&'static str, &'static str)> {
+    crate::runtime::client_packet_body_selections()
+}
+
 /// Whether any installed `serverbound_packet_body` listener selects `packet`.
 pub fn serverbound_packet_body_listened(packet: &ClientPacket) -> bool {
     crate::runtime::serverbound_packet_body_listened(packet)

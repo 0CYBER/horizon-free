@@ -95,9 +95,10 @@ installed. Every cancellable hook's event has a `cancelled` field: a mod without
 `false`, since it is not called once the event is cancelled. A mod that receives cancelled events and sets it back to
 `false` lets the game's behaviour run, and the mods after it are told again. An event the game hands over already
 cancelled reaches only mods that receive cancelled events. `receive_cancelled` on a hook without a cancel does not
-compile, and `#[listener]` is for a mod's hooks only: a part is called for its own thing, in no order. A native
-`serverbound_packet_body` listener can also carry `packets = [...]` to select the packet type ids it hears
-(`minecraft:sign_update` or `sign_update`); omitted means every packet, wasm mods cannot use it, and
+compile, and `#[listener]` is for a mod's hooks only: a part is called for its own thing, in no order.
+A `client_packet_body` listener can select the packet types it hears with `packets = ["minecraft:ping"]`
+or `packets = "ping"`. Native mods can also select `serverbound_packet_body` types such as
+`sign_update`. Omitting `packets` selects every packet. The separate `client_packet` and
 `serverbound_packet` listeners stay independent.
 
 A mod that records what happened (a block log, an audit) listens last, `#[listener(priority = i32::MIN)]`, without

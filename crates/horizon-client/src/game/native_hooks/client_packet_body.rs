@@ -21,7 +21,7 @@ mod client_packet_body_tests {
         configuration::{CustomPayload, Ping},
         play::Clientbound,
     };
-    use mod_api::{ClientHost, ClientPacketBodyEvent, Hooks, ModEntry};
+    use mod_api::{ClientHost, ClientPacketBodyEvent, ClientPacketEvent, Hooks, ModEntry};
     use mod_platform::testing::with_mods;
     use std::sync::{Arc, Mutex};
 
@@ -40,6 +40,29 @@ mod client_packet_body_tests {
                 .lock()
                 .unwrap()
                 .push((event.packet.id.to_string(), event.body.clone()));
+        }
+    }
+
+    struct Pings(Heard);
+    #[mod_api::__subscriptions]
+    impl Hooks for Pings {
+        fn client_packet(&self, _: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.packet.id.to_string(), vec![]));
+        }
+
+        #[listener(packets = ["ping", "example:custom_payload"], priority = 10)]
+        fn client_packet_body(
+            &self,
+            _: &mut dyn ClientHost,
+            event: &mut ClientPacketBodyEvent<'_>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(("selected".into(), event.body.clone()));
         }
     }
 
@@ -67,10 +90,10 @@ mod client_packet_body_tests {
             game.observe_client_packet(&payload);
         });
         assert!(heard.lock().unwrap().is_empty());
-        let mods: mod_api::Mods = vec![ModEntry::new(
-            "recorder",
-            Box::new(Recorder(Arc::clone(&heard))),
-        )]
+        let mods: mod_api::Mods = vec![
+            ModEntry::new("recorder", Box::new(Recorder(Arc::clone(&heard)))),
+            ModEntry::new("pings", Box::new(Pings(Arc::clone(&heard)))),
+        ]
         .into();
         with_mods(mods, || {
             crate::game::native_entity_refs::tests::with_game(|game| {
@@ -81,7 +104,10 @@ mod client_packet_body_tests {
         assert_eq!(
             *heard.lock().unwrap(),
             [
+                ("minecraft:ping".to_owned(), vec![]),
+                ("selected".to_owned(), body(&ping)),
                 ("minecraft:ping".to_owned(), body(&ping)),
+                ("minecraft:custom_payload".to_owned(), vec![]),
                 ("minecraft:custom_payload".to_owned(), body(&payload)),
             ]
         );

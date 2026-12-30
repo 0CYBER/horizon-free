@@ -567,6 +567,45 @@ fn packet_filter_names(id: &Identifier, filter: &str) -> bool {
     id.namespace() == namespace && id.path() == path
 }
 
+/// Both the encode decision and dispatch consult the enabled mods' selections.
+fn client_packet_listeners(id: &Identifier) -> impl Iterator<Item = &'static ModEntry> {
+    listening(generated::HookId::ClientPacketBody).filter_map(move |(_, entry)| {
+        entry
+            .hooks
+            .client_packet_body_packets()
+            .is_none_or(|paths| paths.iter().any(|filter| packet_filter_names(id, filter)))
+            .then_some(entry)
+    })
+}
+
+pub(crate) fn client_packet_body_listened(id: &Identifier) -> bool {
+    patched(generated::HookId::ClientPacketBody) || client_packet_listeners(id).next().is_some()
+}
+
+pub(crate) fn entered_client_packet_body(
+    packet: &ClientPacket,
+) -> impl Iterator<Item = &'static dyn Hooks> {
+    let mut scope = ListenerScope::new();
+    client_packet_listeners(&packet.id).map(move |entry| scope.enter(entry, "client_packet_body"))
+}
+
+/// Selections paired with the mod id for diagnostics at startup.
+pub(crate) fn client_packet_body_selections() -> Vec<(&'static str, &'static str)> {
+    let mut selections = Vec::new();
+    if let Some(installed) = installed() {
+        for index in installed
+            .subscribers
+            .indices(generated::HookId::ClientPacketBody as usize)
+        {
+            let entry = &installed.mods[index];
+            if let Some(paths) = entry.hooks.client_packet_body_packets() {
+                selections.extend(paths.iter().map(|filter| (entry.id, filter.as_str())));
+            }
+        }
+    }
+    selections
+}
+
 /// Whether `entry`'s native `serverbound_packet_body` listener selects `packet`; a listener with
 /// no packet selection hears all packets.
 pub(crate) fn packet_filter_matches(entry: &ModEntry, packet: &ClientPacket) -> bool {

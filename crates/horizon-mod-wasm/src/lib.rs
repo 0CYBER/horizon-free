@@ -8,6 +8,7 @@
 use mod_render as _;
 
 mod calls;
+mod client_packets;
 pub mod compile_budget;
 #[cfg(all(test, unix))]
 mod compile_budget_tests;
@@ -1175,7 +1176,7 @@ fn load_with_cache(
                 }
                 let _timer = load_times::timer(load_times::Phase::Subscribe);
                 let mut checked = Vec::new();
-                for mut module in mods {
+                for (mut module, &index) in mods.into_iter().zip(&indices) {
                     let subscriptions: mod_api::wire::SubscribedAnswer = module
                         .call_at_load(boundary::Frame::default(), boundary::SUBSCRIBED, |_| {}, |r| {
                             r.take()
@@ -1195,6 +1196,12 @@ fn load_with_cache(
                     registration_capabilities::check(&subscriptions)?;
                     let hooks: Vec<String> =
                         subscriptions.iter().map(|(name, ..)| name.clone()).collect();
+                    if hooks.iter().any(|name| name == "client_packet_body") {
+                        let member = package(index);
+                        let packets = client_packets::selection(&member.module)
+                            .map_err(|why| Refusal::Runtime(format!("{}: {why}", member.manifest.id)))?;
+                        module.set_client_packets(packets);
+                    }
                     if let Some(call) = module.changed_subscription("Hooks", &hooks) {
                         return Err(Refusal::Call {
                             call,

@@ -888,7 +888,7 @@ impl Cx {
             }
             if receiver == "WasmMod" && group == "Hooks" {
                 code.push_str(
-                    "fn listeners(&self) -> &'static [mod_api::Listener] { self.listeners }\n",
+                    "fn listeners(&self) -> &'static [mod_api::Listener] { self.listeners }\nfn client_packet_body_packets(&self) -> Option<&[String]> { self.selected_client_packets() }\n",
                 );
             }
             for (id, m) in surface

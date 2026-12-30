@@ -190,6 +190,9 @@ fn receives_cancelled(hook: HookId) -> bool {
 fn packet_filter_matches(_: &ModEntry, _: &ClientPacket) -> bool {
     true
 }
+fn entered_client_packet_body(_: &ClientPacket) -> impl Iterator<Item = &'static dyn Hooks> {
+    entered(HookId::ClientPacketBody, "client_packet_body")
+}
 fn contain_listener_refusal(f: impl FnOnce() -> bool) -> bool {
     f()
 }

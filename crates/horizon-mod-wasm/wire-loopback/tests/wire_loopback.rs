@@ -116,6 +116,10 @@ impl Drop for TransportScope {
     }
 }
 impl WasmMod {
+    fn selected_client_packets(&self) -> Option<&[String]> {
+        mod_api::Hooks::client_packet_body_packets(&Mod)
+    }
+
     fn wire_revision(&self) -> u32 {
         OLDER_GUEST
             .get()
