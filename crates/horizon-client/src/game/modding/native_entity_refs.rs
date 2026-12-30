@@ -1962,6 +1962,50 @@ pub(super) mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "daily"]
+    fn player_gaze_orders_visible_entities_and_stops_at_blocks() {
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(4.5, 64.0, 2.5)).unwrap());
+            bind_local_player(game, 11, 123);
+            game.yaw = 0.0;
+            game.pitch = 0.0;
+
+            let kind = game.res.mob_types().get("minecraft:zombie").unwrap();
+            for (id, z) in [(12, 8.5), (13, 4.5)] {
+                game.mobs
+                    .push(Mob::new(id, kind.clone(), Vec3::new(4.5, 64.0, z), 0.0));
+            }
+            let player = game.player(123).unwrap();
+            let hits = |game: &super::Game<'_>| {
+                player
+                    .gaze_hits(game, 10.0)
+                    .unwrap()
+                    .into_iter()
+                    .map(|hit| hit.entity.id())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(hits(game), [13, 12]);
+
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(4, 65, 6, stone).unwrap();
+            assert_eq!(hits(game), [13]);
+
+            game.yaw = 180.0;
+            assert!(player.gaze_hits(game, 2.0).unwrap().is_empty());
+            assert!(player.gaze_hits(game, 4.0).is_none());
+            assert!(player.gaze_hits(game, f64::NAN).is_none());
+        });
+    }
+
     /// Held while a test fixture loads the resources: two loads at once in one process share the mod platform's
     /// phase (`PhaseGuard`'s "scoped phase returns to its declared destination" panicked on one of them).
     pub(in crate::game) fn resource_load_lock() -> std::sync::MutexGuard<'static, ()> {

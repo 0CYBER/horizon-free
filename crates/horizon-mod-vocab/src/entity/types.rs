@@ -1237,6 +1237,36 @@ impl PlayerRef {
     pub fn uuid(self) -> u128 {
         self.uuid
     }
+    /// Side: server.
+    /// Entity boxes intersected by the player's view ray, nearest first, up to
+    /// `distance` blocks from their eyes. Block outlines stop the ray, and fluids
+    /// are ignored. The player is excluded. Candidates follow
+    /// [`LevelRef::ray_trace_entities`]; callers can filter the returned hits for
+    /// their own targeting rules.
+    ///
+    /// Returns an empty list when the ray finds no entity, or `None` when the
+    /// player or ray is unavailable (including unloaded columns) or `distance`
+    /// is outside `(0, 128]`. This uses the server's latest player pose.
+    pub fn gaze_hits(self, host: &dyn Host, distance: f64) -> Option<Vec<EntityRayHit>> {
+        if !distance.is_finite() || distance <= 0.0 || distance > 128.0 {
+            return None;
+        }
+        let player = self.entity();
+        let level = player.level(host)?;
+        let from = player.eye_position(host)?;
+        let end = player.pick(host, distance)?;
+        let mut hits = level.ray_trace_entities(host, from, end.location, 0.0, Some(player))?;
+        if !end.miss {
+            let block_distance = from
+                .into_iter()
+                .zip(end.location)
+                .map(|(start, end)| (end - start).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            hits.retain(|hit| hit.distance < block_distance);
+        }
+        Some(hits)
+    }
     /// Runs every mod's `anvil_update` listeners for this player at `pos` with `inputs`'s
     /// inputs, baseline result and starting costs, in the same priority and dependency order
     /// as the vanilla anvil menu (`CommonHooks.onAnvilUpdate`).

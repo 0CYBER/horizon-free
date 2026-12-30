@@ -1,0 +1,1 @@
+horizon-client game::native_entity_refs::tests::player_gaze_orders_visible_entities_and_stops_at_blocks lib daily resources
