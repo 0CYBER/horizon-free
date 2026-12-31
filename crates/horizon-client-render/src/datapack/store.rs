@@ -1,7 +1,9 @@
 /// The data of every enabled pack: functions, function tags, predicates.
 #[derive(Default)]
 pub struct DataStore {
-    pub functions: BTreeMap<String, Function>,
+    /// Shared so a call clones the `Arc`, not the whole function: definitions
+    /// are immutable once loaded, and regions share the server's copy.
+    pub functions: BTreeMap<String, Arc<Function>>,
     /// Function tag id -> entries (`ns:f`, `#ns:tag`), with `required` flags.
     pub function_tags: BTreeMap<String, Vec<TagEntryOf>>,
     pub predicates: BTreeMap<String, serde_json::Value>,
@@ -286,7 +288,7 @@ impl DataStore {
                         .and_then(|bytes| parse_function(&id, &String::from_utf8_lossy(&bytes)))
                     {
                         Ok(func) => {
-                            s.functions.insert(id, func);
+                            s.functions.insert(id, Arc::new(func));
                         }
                         Err(e) => {
                             failed_functions.insert(id.clone());

@@ -334,11 +334,11 @@ fn function_removals_use_finished_members_and_ignore_missing_ids() {
     let mut store = DataStore::default();
     store.functions.insert(
         "t:f".into(),
-        Function {
+        Arc::new(Function {
             id: "t:f".into(),
             lines: Vec::new(),
             parameters: Vec::new(),
-        },
+        }),
     );
     store.function_tags.insert(
         "t:child".into(),
@@ -370,11 +370,11 @@ fn tag_resolution_dedupes_fast_ends_cycles_and_nests_deeply() {
     {
         store.functions.insert(
             id.clone(),
-            Function {
+            Arc::new(Function {
                 id,
                 lines: Vec::new(),
                 parameters: Vec::new(),
-            },
+            }),
         );
     }
     let big: Vec<TagEntryOf> = (0..50_000)
@@ -415,11 +415,11 @@ fn tag_resolution_expands_shared_tags_once_and_survives_long_chains() {
     for id in ["t:a", "t:b", "t:leaf"] {
         store.functions.insert(
             id.into(),
-            Function {
+            Arc::new(Function {
                 id: id.into(),
                 lines: Vec::new(),
                 parameters: Vec::new(),
-            },
+            }),
         );
     }
     // Each level includes the next one twice: 2^24 visits without memoising.
@@ -472,11 +472,11 @@ fn a_chain_of_tags_that_each_add_a_function_resolves_in_order() {
         let id = format!("f:{i}");
         store.functions.insert(
             id.clone(),
-            Function {
+            Arc::new(Function {
                 id,
                 lines: Vec::new(),
                 parameters: Vec::new(),
-            },
+            }),
         );
         let mut entries = vec![(format!("f:{i}"), true, false)];
         if i + 1 < N {
@@ -557,11 +557,11 @@ fn cached_tag_expansion_matches_expanding_every_reference_afresh() {
             let id = format!("f:{i}");
             store.functions.insert(
                 id.clone(),
-                Function {
+                Arc::new(Function {
                     id,
                     lines: Vec::new(),
                     parameters: Vec::new(),
-                },
+                }),
             );
         }
         for t in 0..6 {
@@ -601,11 +601,11 @@ fn a_tag_cut_by_an_open_ancestor_is_not_reused_as_whole() {
     for id in ["f:1", "f:2", "f:3"] {
         store.functions.insert(
             id.into(),
-            Function {
+            Arc::new(Function {
                 id: id.into(),
                 lines: Vec::new(),
                 parameters: Vec::new(),
-            },
+            }),
         );
     }
     let entry = |id: &str, remove: bool| (id.to_owned(), true, remove);

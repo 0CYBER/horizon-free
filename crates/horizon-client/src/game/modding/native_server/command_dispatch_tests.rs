@@ -879,7 +879,7 @@ fn native_commands_keep_function_block_and_cart_sources() {
                 game.fns
                     .store
                     .functions
-                    .insert(function.id.clone(), function.clone());
+                    .insert(function.id.clone(), Arc::new(function.clone()));
                 function.id = "test:outer".into();
                 function.lines = vec![FunctionLine::Command("function test:inner".into())];
                 let before = heard.lock().unwrap().len();

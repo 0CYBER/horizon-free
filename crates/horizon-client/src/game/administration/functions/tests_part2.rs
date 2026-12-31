@@ -621,11 +621,11 @@ fn unless_function_keeps_a_fallthrough_after_running_it_once() {
         }
         game.fns.store.functions.insert(
             id.clone(),
-            Function {
+            Arc::new(Function {
                 id,
                 lines,
                 parameters: Vec::new(),
-            },
+            }),
         );
     }
     // Explicit returns establish both signs before the old fallthrough

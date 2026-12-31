@@ -7,14 +7,14 @@ use horizon_client::datapack::FunctionLine;
 fn add_function(game: &mut Game<'_>, id: &str, lines: &[&str]) {
     game.fns.store.functions.insert(
         id.into(),
-        Function {
+        Arc::new(Function {
             id: id.into(),
             lines: lines
                 .iter()
                 .map(|l| FunctionLine::Command((*l).into()))
                 .collect(),
             parameters: Vec::new(),
-        },
+        }),
     );
 }
 

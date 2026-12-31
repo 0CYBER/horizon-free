@@ -439,7 +439,7 @@ fn the_tick_tag_is_resolved_once_per_loaded_store() {
     let store_with = |ids: &[&str]| {
         let mut store = DataStore::default();
         for id in ids {
-            store.functions.insert((*id).into(), function(id));
+            store.functions.insert((*id).into(), Arc::new(function(id)));
         }
         store.function_tags.insert(
             "minecraft:tick".into(),
@@ -468,11 +468,11 @@ fn region_store_handoff_uses_revision_and_shares_data_files() {
         let mut store = DataStore::default();
         store.functions.insert(
             "test:fn".into(),
-            Function {
+            Arc::new(Function {
                 id: "test:fn".into(),
                 lines: vec![datapack::FunctionLine::Command(command.into())],
                 parameters: Vec::new(),
-            },
+            }),
         );
         store
             .files

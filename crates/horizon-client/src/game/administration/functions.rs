@@ -252,7 +252,7 @@ pub(super) enum Outcome {
 
 #[derive(Clone)]
 struct FunctionCall {
-    functions: Vec<Function>,
+    functions: Vec<Arc<Function>>,
     args: Option<Tag>,
 }
 /// One owned call for the still-live parsed invocation, not a generic queue.
@@ -656,3 +656,7 @@ mod loading_tests;
 #[cfg(test)]
 #[path = "functions/recursion_tests.rs"]
 mod recursion_tests;
+
+#[cfg(test)]
+#[path = "functions/share_tests.rs"]
+mod share_tests;

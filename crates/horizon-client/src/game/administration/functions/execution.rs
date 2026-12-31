@@ -112,10 +112,24 @@ impl Game<'_> {
                 &[&f.id, &horizon_client::text::Text::tr(key, &args).plain()],
             )
         };
-        let lines = f.instantiate(args).map_err(|(key, a)| failure(&key, &a))?;
-        if let Err((key, a)) = self.parse_macro_lines(f, &lines) {
-            return Err(failure(&key, &a));
-        }
+        // A macro function substitutes its arguments and pre-parses the
+        // substituted `$` lines. A plain function's `instantiate` would only
+        // clone its lines, so the loop below borrows them instead; a `$` line
+        // without parameters cannot come from `parse_function`, and a
+        // programmatically built one keeps the old substitution path.
+        let mut substituted = if f.is_macro()
+            || f.lines
+                .iter()
+                .any(|l| matches!(l, datapack::FunctionLine::Macro(_)))
+        {
+            let lines = f.instantiate(args).map_err(|(key, a)| failure(&key, &a))?;
+            if let Err((key, a)) = self.parse_macro_lines(f, &lines) {
+                return Err(failure(&key, &a));
+            }
+            Some(lines)
+        } else {
+            None
+        };
         // `CallFunction.execute` queues the body one frame deeper with no depth
         // limit; vanilla only stops it at the command quota
         // (`ExecutionContext.runCommandQueue`). Here each call is a native
@@ -147,8 +161,24 @@ impl Game<'_> {
             store: None,
             ..source
         };
-        for line in lines {
-            let _ = self.execute_line(&line, inner);
+        for (index, entry) in f.lines.iter().enumerate() {
+            let owned;
+            let line = match &mut substituted {
+                Some(lines) => {
+                    // Consume each substituted line so a recursive call does not
+                    // retain its caller's completed strings, as the previous
+                    // consuming loop released them while iterating.
+                    owned = std::mem::take(&mut lines[index]);
+                    owned.as_str()
+                }
+                None => match entry {
+                    datapack::FunctionLine::Command(c) => c.as_str(),
+                    datapack::FunctionLine::Macro(_) => {
+                        unreachable!("a `$` line takes the substituted path above")
+                    }
+                },
+            };
+            let _ = self.execute_line(line, inner);
             if self.exec.returned.is_some() {
                 break;
             }
@@ -210,7 +240,7 @@ impl Game<'_> {
         self.ui.dispatcher.0.clone()
     }
     /// The functions a `FunctionArgument` names: a function or a tag.
-    pub(in crate::game) fn functions_named(&mut self, name: &str) -> R<Vec<Function>> {
+    pub(in crate::game) fn functions_named(&mut self, name: &str) -> R<Vec<Arc<Function>>> {
         match name.strip_prefix('#') {
             // `FunctionArgument`'s lookup: an unknown tag, or one
             // `TagLoader.tryBuildTag` refused (a missing required member),
@@ -334,7 +364,7 @@ impl Game<'_> {
         Ok(Some(FunctionCall { functions, args }))
     }
     /// `FunctionCommand.FunctionCustomExecutor.runGuarded`: send the existing start reply.
-    fn start_function_call(&mut self, functions: &[Function]) {
+    fn start_function_call(&mut self, functions: &[Arc<Function>]) {
         let message = if functions.len() == 1 {
             Text::translate(
                 "commands.function.scheduled.single",

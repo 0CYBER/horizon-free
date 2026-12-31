@@ -7,6 +7,7 @@ use crate::zip::Zip;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use {
     horizon_core::nbt::Tag,
