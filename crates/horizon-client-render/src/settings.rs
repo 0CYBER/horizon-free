@@ -382,6 +382,15 @@ fn put_scaled(f: &mut OptionsFile, key: &str, v: f32, k: f64) {
         f.set(key, V::Double(snapped));
     }
 }
+/// Recover the logarithmic slider step before validation floors it. Widening
+/// 0.01f32 directly gives step -201, which resets the option to its default.
+fn put_wheel_sensitivity(f: &mut OptionsFile, v: f32) {
+    let key = "mouseWheelSensitivity";
+    if v != f.double(key) as f32 {
+        let step = (horizon_core::jmath::log10(f64::from(v)) * 100.0).round();
+        f.set(key, V::Double(crate::options_file::log_mouse(step as i32)));
+    }
+}
 fn put_i(f: &mut OptionsFile, key: &str, v: i32) {
     if v != f.int(key) {
         f.set(key, V::Int(v));
@@ -755,11 +764,7 @@ impl Settings {
         put_i(&mut f, "menuBackgroundBlurriness", self.menu_blur);
         put_b(&mut f, "invertXMouse", self.invert_x);
         put_b(&mut f, "invertYMouse", self.invert_y);
-        put_f(
-            &mut f,
-            "mouseWheelSensitivity",
-            self.mouse_wheel_sensitivity,
-        );
+        put_wheel_sensitivity(&mut f, self.mouse_wheel_sensitivity);
         put_b(&mut f, "discrete_mouse_scroll", self.discrete_scroll);
         put_b(&mut f, "allowCursorChanges", self.allow_cursor_changes);
         put_b(&mut f, "toggleCrouch", self.toggle_crouch);

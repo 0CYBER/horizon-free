@@ -22,9 +22,10 @@ pub(crate) fn slider_unsnapped(opt: Opt, held: bool, moved: Instant) -> bool {
 }
 /// `Options.unlogMouse`: the stored sensitivity as its hundredth-log step,
 /// -200..=100, which the `IntRange(-200, 100)` slider runs over (0.01 to 10.0).
+/// Round away the error from storing the validated value as an `f32`.
 pub(crate) fn step(value: f32) -> f32 {
     (value.max(1.0e-6).log10() * 100.0)
-        .floor()
+        .round()
         .clamp(-200.0, 100.0)
 }
 /// `IntRange(-200, 100).toSliderValue`: the step over the slider's span.
@@ -67,5 +68,42 @@ mod tests {
         assert!((s.mouse_wheel_sensitivity - 1.0).abs() < 1e-5);
         set_slider(Opt::WheelSensitivity, &mut s, 0.0);
         assert!((s.mouse_wheel_sensitivity - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn wheel_steps_survive_the_settings_round_trip_like_doubles() {
+        use crate::options_file::{OptionsFile, V};
+
+        let key = "mouseWheelSensitivity";
+        let mut settings = Settings::default();
+        for i in -200..=100 {
+            let value = horizon_core::jmath::pow(10.0, f64::from(i) / 100.0);
+            let mut expected = OptionsFile::default();
+            expected.set(key, V::Double(value));
+
+            set_slider(
+                Opt::WheelSensitivity,
+                &mut settings,
+                (i + 200) as f32 / 300.0,
+            );
+            let saved = settings.to_file();
+            assert_eq!(saved.double(key), expected.double(key), "saved step {i}");
+            let loaded = Settings::parse(&saved.serialize());
+            let reference = Settings::parse(&expected.serialize());
+            assert_eq!(
+                loaded.mouse_wheel_sensitivity, reference.mouse_wheel_sensitivity,
+                "loaded step {i}"
+            );
+            assert_eq!(step(value as f32), i as f32, "displayed step {i}");
+        }
+        for (i, value) in [(-200, 0.01), (-100, 0.1), (0, 1.0), (100, 10.0)] {
+            set_slider(
+                Opt::WheelSensitivity,
+                &mut settings,
+                (i + 200) as f32 / 300.0,
+            );
+            let loaded = Settings::parse(&settings.to_file().serialize());
+            assert_eq!(loaded.mouse_wheel_sensitivity, value, "reloaded step {i}");
+        }
     }
 }
