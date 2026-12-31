@@ -104,6 +104,7 @@ pub fn register(m: &mut Mob) {
                 Species::Skeleton,
                 Species::Stray,
                 Species::Bogged,
+                Species::Parched,
                 Species::WitherSkeleton,
             ],
             false,
@@ -356,6 +357,10 @@ mod goal_timing_tests;
 #[cfg(test)]
 #[path = "tame/texture_table_tests.rs"]
 mod texture_table_tests;
+
+#[cfg(test)]
+#[path = "wolf_skeleton_target_tests.rs"]
+mod wolf_skeleton_target_tests;
 
 #[cfg(test)]
 #[path = "wolf_whine_tests.rs"]

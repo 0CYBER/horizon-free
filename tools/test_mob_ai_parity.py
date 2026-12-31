@@ -503,6 +503,11 @@ def scenarios():
                                 'mob minecraft:cow 12.5 -60 0.5 0 196 persistent noai'], 'difficulty=0')
     add('parrot_tree', 400, TREE + ['mob minecraft:parrot 0.5 -60 0.5 0 183 persistent'], 'difficulty=0')
     add('parrot_falling', 100, ['mob minecraft:parrot 0.5 -50 0.5 0 184 persistent'], 'difficulty=0')
+    # Wolf.registerGoals targets AbstractSkeleton.class, Parched included (#32043), wild or tamed.
+    for i, owned in enumerate(['', ' owned']):
+        add(f'wolf{owned[1:] and "_owned"}_parched', 100, [
+            'player 5.5 -60 0.5', f'mob minecraft:wolf 0.5 -60 0.5 0 {382 + i} persistent{owned}',
+            f'mob minecraft:parched 0.5 -60 6.5 0 {384 + i} persistent noai'], 'time=18000')
     # A wolf the player hits (#3185, #2820): any wolf with a target is angry (the angry texture):
     # NeutralMob.updatePersistentAnger in Wolf.aiStep restarts the 20-39 s timer, one random draw,
     # every tick it has one, not once when hurt.
