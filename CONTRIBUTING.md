@@ -183,6 +183,7 @@ it (edited on every push, never repeated): talk to its author in the thread befo
   only change how the code is spelled.
 - **Adding to the mod API?** Read [what new API looks like](docs/design/mod-api/direction.md#what-new-api-looks-like)
   first. Once a Nightly has it, it stays. Link the approved issue with `Design: #123` on its own line.
+  Add new exported IDs and Wasm calls to a [Preview group](docs/design/mod-api/lifecycle.md).
   A reviewer checks the actual PR scope against that proposal before merge.
 - **Fill in the template**: what and why, the vanilla reference, the pr_ready block, screenshots for anything you
   can see.

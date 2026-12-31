@@ -106,6 +106,26 @@ jobs:
             test -s surface-diff.json
             echo "phase surface-diff end $(date -u +%T)"
           fi
+      # Use the exact checkout's policy. Historical builds predate the catalog.
+      # Existing SDK verifiers expect the precise set of release files in dist/.
+      - name: Check published API levels and prepare the review inventory
+        id: lifecycle
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.build }}
+        run: |
+          policy=$(git log -1 --format=%H -- tools/ci/api-lifecycle.json tools/ci/api_lifecycle.py)
+          if [[ -n "$policy" ]]; then
+            python3 tools/ci/surface_report.py --release-inventory
+            echo 'inventory=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.lifecycle.outputs.inventory == 'true'
+        with:
+          name: sdk-lifecycle-${{ inputs.commit }}
+          path: lifecycle.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
       - name: Index and validate every exact-host asset and patch
         env:
           PREVIOUS: ${{ steps.previous.outputs.build }}

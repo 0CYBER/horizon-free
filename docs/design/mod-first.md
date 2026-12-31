@@ -43,6 +43,7 @@ For an existing issue, use the same seven `###` headings. A short answer to each
    proposal and posts the exact `/design approve <revision>` command alone in a new comment. The reviewer
    must be independent of the issue author and the person taking the work. Wait for approval before `/claim`.
 2. Include `Design: #123` on its own line in the PR description. Keep `Fixes #123` too when closing the issue.
+   Record new public IDs and Wasm calls in the [lifecycle catalog](mod-api/lifecycle.md).
    Large changes can use the same issue for [the spec](../../CONTRIBUTING.md#large-pull-requests).
 3. A reviewer compares the actual diff to the approved scope and uses the **PR's** approval command on the PR.
    The same independent reviewer can do both checks. A push requires a new scope check. A changed proposal

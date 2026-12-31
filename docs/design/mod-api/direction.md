@@ -14,7 +14,8 @@ same vanilla call site are one hook, and the old one is deleted, unless
 [an SDK has published it](#what-is-published-stays). A veto before an action and a notice after it stay separate
 when vanilla runs code between them. A hook whose vanilla call site is gone leaves the catalog.
 
-What no published SDK has may still change freely: no aliases, deprecated names or fallback paths for it.
+Try unpublished experiments in development checkouts. Once a public ID lands on main,
+the [lifecycle checks](lifecycle.md) protect it for the next SDK.
 Removing a path updates every caller, the catalog, these docs, the tests and the sample mod in the same change.
 A hook with no NeoForge counterpart is judged on its merits like any other.
 
@@ -25,7 +26,8 @@ editing match arms.
 
 ## What is published stays
 
-Once an SDK is published, its functions, hooks and types keep their shape. Something new gets a name of its own:
+Once an SDK is published, its functions, hooks and types keep their shape. This includes Preview
+and deprecated entries. Something new gets a name of its own:
 
 - **A function or hook** keeps its arguments and its answer. One that needs more is a second one beside it.
   `neighbor_changed_v2`, `use_animation_v2` and `critical_hit_v2` replace the hooks they are named after: a mod or

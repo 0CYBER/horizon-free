@@ -38,9 +38,8 @@ class DetectionTests(unittest.TestCase):
 
     def test_surface_additions_even_in_fix_prs_and_new_wire_calls(self):
         old = {"items": [{"id": "type:Old"}]}
-        self.assertFalse(surface_report.api_growth(old, old, {}, {}))
-        self.assertTrue(surface_report.api_growth(old, [old, {"id": "hook:new"}], {}, {}))
-        self.assertTrue(surface_report.api_growth(old, old, {}, {"calls": [{"key": "Host::view"}]}))
+        after = surface_report.api_keys([old, {"id": "hook:new"}], {"calls": [{"key": "Host::view"}]})
+        self.assertEqual(after - surface_report.api_keys(old, {}), {("item", "hook:new"), ("call", "Host::view")})
         self.assertTrue(gate.reasons({"title": "fix: narrow change"}, [], growth=True))
 
     def test_non_vanilla_features_and_new_platform_declarations(self):

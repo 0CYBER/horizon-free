@@ -34,6 +34,10 @@ argument or JSON field (readers must ignore fields they don't know); faster, or 
 
 ## Stability levels
 
+For public mod SDK items, follow the stronger [published contract](../design/mod-api/direction.md#what-is-published-stays)
+and [per-item lifecycle](../design/mod-api/lifecycle.md). The native build pin applies to a binary.
+It does not permit removing source APIs. The windows below never automatically retire a mod SDK item.
+
 Every part of an API has one level, shown in its reference and its surface page.
 
 | | Experimental | Preview | Stable |
@@ -68,7 +72,7 @@ Every preview and stable API has tests that run old users against the current co
 | API | The test |
 | --- | --- |
 | Content mods | the content template builds and checks with `cargo horizon-mod`, and `mod_content`'s tests load content mods; a manifest's `api` must exactly match the content format this build supports |
-| Native mods | a mod builds against one exact Horizon source revision, named by its pin, and the launcher rebuilds it for that revision; no compatibility across revisions is promised |
+| Native mods | each binary has an exact build ID. API-only source may be recompiled after the [fit checks](../modding/src/reference/sdk/04-fit.md) |
 | Agent control | a transcript per protocol version: commands and the reply keys each must have |
 | Server | `api::ROUTES` against `route()` (generated reference); a `server.toml` from each release line parses to the same settings; golden replies per endpoint |
 | Launcher | the generated reference; golden `--json` output per command |
@@ -89,7 +93,8 @@ Deprecations and breaking changes are in bold. The release notes of the game rel
 | Part | Level | Version |
 | --- | --- | --- |
 | Content mods (`registries`: data-driven blocks, items, mob effects, thrown entity types and menu types) | preview | manifest `api = "0.2"` |
-| Native mods (flat Rust projects, [../modding/src/how-to/native-mods.md](../modding/src/how-to/native-mods.md)) | experimental | the pinned revisions |
+| Native binaries and engine internals | experimental | the pinned revisions |
+| Public mod SDK source and Wasm calls | [per item](../design/mod-api/lifecycle.md) | SDK export and wire revision |
 | `cargo horizon-mod` (`new`, `build`, `run`, `check`) | preview | none yet (unversioned) |
 | Shader API (linear light, [hdr-linear-light.md](../design/hdr-linear-light.md)) | preview | 0.2 |
 | `horizon-ctl` commands and MCP tools | preview | none yet (unversioned) |

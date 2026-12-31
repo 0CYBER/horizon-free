@@ -8,6 +8,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -30,6 +31,15 @@ SINGLE = "tree t\nparent aaaa\nauthor x\n\nA commit\n"
 
 
 class BaseCommitTests(unittest.TestCase):
+    def test_compatibility_checker_can_load_the_report_without_the_repo_on_sys_path(self):
+        # published_names() adds tools/ci when check_mod_api_unchanged.py runs as a script.
+        subprocess.run([sys.executable, "-I", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+import surface_report
+assert surface_report.previous_sdk("base", lambda *args: "", lambda path: []) is None
+""", str(ROOT / "tools/ci")], check=True)
+
     def test_previous_sdk_is_the_nearest_published_ancestor(self):
         listed = ("--format=%(refname:strip=2)", "refs/tags/sdk-*")
         answers = {
@@ -190,6 +200,8 @@ exit {diff_exit}
             # so cmd.exe never splits temp paths containing '&'.
             tool: str | list[str] = [BASH, stub.as_posix()] if os.name == "nt" else str(stub)
             (work / "base").mkdir()
+            (work / "head/tools/ci").mkdir(parents=True)
+            (work / "head/tools/ci/api-lifecycle.json").write_text('{"schema":1,"groups":[]}')
             code, text = surface_report.report(tool, work / "base", work / "head", work, gate_on, layouts)
             return code, text, (work / "calls").read_text()
 
@@ -237,7 +249,7 @@ exit {diff_exit}
 
     def test_the_diff_decides_and_the_gate_is_passed_on(self):
         code, text, calls = self.run_report()
-        self.assertEqual((code, text), (0, "Surface: report\n"))
+        self.assertEqual((code, text), (0, "Surface: report\nLifecycle: 0 SDK records and calls, 0 new.\n"))
         self.assertNotIn("--gate", calls)
         self.assertIn(f"--notes ", calls)
         # Both exports write their calls, and the diff compares them.
