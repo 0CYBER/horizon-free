@@ -54,6 +54,8 @@ Deprecation is separate from the level. Add both `deprecated_since` (YYYY-MM-DD)
 mixed dependencies and a save/load cycle. Keep the old implementation or a compatible adapter.
 A date never authorizes removal. An exceptional retirement under the published SDK policy needs
 its own reviewed migration and an explicit change to the checks.
+The [proposed retirement process](retirement.md) is for council review. It does not change
+the published promise or authorize a removal.
 
 ## Checks and inventory
 
