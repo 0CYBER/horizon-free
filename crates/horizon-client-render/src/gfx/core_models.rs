@@ -1,6 +1,7 @@
 //! Pack core stages for the native GUI item and ordinary world model paths.
 use std::{collections::HashMap, ops::Range};
 
+use crate::block_entity_render::{END_GATEWAY_LAYER, END_PORTAL_LAYER};
 use crate::core_shader::{CoreProgram, FragmentGlue, Glue, other_binding, translate_core_mapped};
 use crate::hud::{HudAtlas, Rect, TextureFlags};
 use crate::resource_source::ResourceSource;
@@ -107,6 +108,25 @@ const WORLD_COLOR: FragmentGlue = FragmentGlue {
     color: "hz_frame.x != 0.0 ? vec4(min(pow(max(hz_color.rgb, vec3(0.0)), vec3(2.2)), vec3(65504.0)), hz_color.a) : vec4(max(hz_color.rgb, vec3(0.0)), hz_color.a)",
 };
 
+/// `AbstractEndPortalRenderer.submitCube` (`RenderPipelines.endPortal`): the
+/// faces have a position only.
+const PORTAL: Glue = Glue {
+    inputs: &[("Position", "vec3")],
+    prelude: WORLD_INPUTS,
+    setup: "Position = hz_pos;",
+    finish: "",
+    vertex_id: "int(gl_VertexIndex)",
+};
+
+/// [`WORLD_COLOR`] for vanilla's unblended portal pipelines: the alpha a pack writes doesn't show.
+const PORTAL_COLOR: FragmentGlue = FragmentGlue {
+    color: "hz_frame.x != 0.0 ? vec4(min(pow(max(hz_color.rgb, vec3(0.0)), vec3(2.2)), vec3(65504.0)), 1.0) : vec4(max(hz_color.rgb, vec3(0.0)), 1.0)",
+    ..WORLD_COLOR
+};
+
+/// `Sampler0` and `Sampler1` of the portal pipelines (`AbstractEndPortalRenderer`).
+const PORTAL_SPRITES: [&str; 2] = ["environment/end_sky", "entity/end_portal/end_portal"];
+
 #[derive(Default)]
 pub struct ModelShaders {
     pub(crate) item: Option<CoreProgram>,
@@ -114,6 +134,8 @@ pub struct ModelShaders {
     world_item: Option<CoreProgram>,
     entity: Option<CoreProgram>,
     entity_cull: Option<CoreProgram>,
+    /// `core/rendertype_end_portal` for End portals, then End gateways.
+    portals: [Option<CoreProgram>; 2],
 }
 
 impl ModelShaders {
@@ -172,6 +194,16 @@ impl ModelShaders {
                 &ENTITY,
                 Some(&WORLD_COLOR),
             ),
+            portals: ["PORTAL_LAYERS 15", "PORTAL_LAYERS 16"].map(|layers| {
+                load(
+                    root,
+                    defaults,
+                    "rendertype_end_portal",
+                    &[layers],
+                    &PORTAL,
+                    Some(&PORTAL_COLOR),
+                )
+            }),
         }
     }
 }
@@ -460,6 +492,18 @@ impl Resources {
         bounds: Option<[f32; 4]>,
         base: u64,
     ) -> wgpu::BindGroup {
+        let textures = [(diffuse, sampler), (&self.overlay, &self.nearest), lightmap];
+        self.group_of(device, textures, bounds, base)
+    }
+
+    /// `textures`: `Sampler0` to `Sampler2`.
+    fn group_of(
+        &self,
+        device: &wgpu::Device,
+        textures: [(&wgpu::TextureView, &wgpu::Sampler); 3],
+        bounds: Option<[f32; 4]>,
+        base: u64,
+    ) -> wgpu::BindGroup {
         let block = |binding, i: usize| wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -486,11 +530,9 @@ impl Resources {
                 resource: bounds.as_ref().unwrap().as_entire_binding(),
             });
         }
-        for ((_, binding), (view, sampler)) in crate::core_shader::SAMPLERS.into_iter().zip([
-            (diffuse, sampler),
-            (&self.overlay, &self.nearest),
-            lightmap,
-        ]) {
+        for ((_, binding), (view, sampler)) in
+            crate::core_shader::SAMPLERS.into_iter().zip(textures)
+        {
             entries.push(wgpu::BindGroupEntry {
                 binding,
                 resource: wgpu::BindingResource::TextureView(view),
@@ -760,12 +802,14 @@ struct Material {
 }
 
 /// What draws a run of the entity geometry: Horizon's own pipeline, the pack's `core/entity`
-/// with an entity image (its key and cull variant), or its `core/item` (cull variant).
+/// with an entity image (its key and cull variant), its `core/item` (cull variant), or its
+/// `core/rendertype_end_portal` (portal, gateway).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Run {
     Native,
     Entity([u32; 2], usize),
     Item(usize),
+    Portal(usize),
 }
 
 pub(super) struct World {
@@ -774,6 +818,8 @@ pub(super) struct World {
     /// `core/item` over the whole atlas, which `WorldSink`'s UVs index, without and with
     /// back-face culling.
     items: [Option<(Variant, wgpu::BindGroup)>; 2],
+    /// `core/rendertype_end_portal` for End portals, then End gateways.
+    portals: [Option<(Variant, wgpu::BindGroup)>; 2],
     runs: Vec<(Range<u32>, Run)>,
     /// The atlas the materials come from.
     source: wgpu::Texture,
@@ -853,7 +899,9 @@ impl World {
                 group,
             ))
         });
-        if variants.iter().all(Option::is_none) && items.iter().all(Option::is_none) {
+        let portals = portals(device, queue, format, source, atlas, lightmap);
+        if variants.iter().all(Option::is_none) && items.iter().chain(&portals).all(Option::is_none)
+        {
             return None;
         }
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -899,6 +947,7 @@ impl World {
             variants,
             materials,
             items,
+            portals,
             runs: Vec::new(),
             source: source.clone(),
         })
@@ -913,8 +962,9 @@ impl World {
         posed: u32,
         cpu: &[super::Vertex],
     ) {
-        let item_variants = self.items.iter().flatten().map(|(variant, _)| variant);
-        for variant in self.variants.iter().flatten().chain(item_variants) {
+        let bound = self.items.iter().chain(&self.portals).flatten();
+        let bound = bound.map(|(variant, _)| variant);
+        for variant in self.variants.iter().flatten().chain(bound) {
             queue.write_buffer(&variant.resources.uniform, 0, uniforms.bytes());
         }
         self.runs.clear();
@@ -944,6 +994,9 @@ impl World {
                 // WorldSink's plain item quad: w is 0, or CULL_BACK's 1 for a culling one.
                 let index = usize::from(v.normal[3] != 0);
                 self.items[index].as_ref().map(|_| Run::Item(index))
+            } else if let END_PORTAL_LAYER | END_GATEWAY_LAYER = v.layer {
+                let index = usize::from(v.layer == END_GATEWAY_LAYER);
+                self.portals[index].as_ref().map(|_| Run::Portal(index))
             } else {
                 (tagged_v.is_sign_negative()
                     && ordinary(v.layer)
@@ -998,6 +1051,11 @@ impl World {
                     pass.set_pipeline(variant.pipeline.get(false));
                     pass.set_bind_group(0, items, &[]);
                 }
+                Run::Portal(i) => {
+                    let (variant, textures) = self.portals[*i].as_ref().unwrap();
+                    pass.set_pipeline(variant.pipeline.get(false));
+                    pass.set_bind_group(0, textures, &[]);
+                }
                 Run::Native => {
                     pass.set_pipeline(native);
                     pass.set_bind_group(0, group, &[]);
@@ -1006,6 +1064,68 @@ impl World {
             pass.draw_indexed(start * 6..end * 6, 0, 0..1);
         }
     }
+}
+
+/// The pack's portal pipelines, each with the two portal textures as images of their own: a
+/// pack's shader reads them with coordinates of the whole texture, which may repeat.
+fn portals(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+    source: &wgpu::Texture,
+    atlas: &HudAtlas,
+    lightmap: (&wgpu::TextureView, &wgpu::Sampler),
+) -> [Option<(Variant, wgpu::BindGroup)>; 2] {
+    let programs = &atlas.model_shaders.portals;
+    if programs.iter().all(Option::is_none) {
+        return [None, None];
+    }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("Core portal textures"),
+    });
+    let mut image = |name: &str| {
+        let rect = *atlas.sprites.get(name)?;
+        let size = rect.texels((atlas.width, atlas.height));
+        if size.0 == 0 || size.1 == 0 {
+            return None;
+        }
+        let texture = try_texture(device, "Core portal texture", [size.0, size.1])?;
+        copy_sprite(&mut encoder, source, rect, &texture, [0, 0]);
+        let flags = atlas.flags.get(name).copied().unwrap_or_default();
+        Some((
+            texture.create_view(&Default::default()),
+            material_sampler(device, flags),
+        ))
+    };
+    let [Some(sky), Some(portal)] = PORTAL_SPRITES.map(&mut image) else {
+        return [None, None];
+    };
+    queue.submit([encoder.finish()]);
+    programs.each_ref().map(|program| {
+        let program = program.as_ref()?;
+        let resources = Resources::new(device, queue, program, true);
+        let pipeline = resources.pipeline(
+            device,
+            program,
+            format,
+            wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<super::Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &super::ENTITY_ATTRIBUTES,
+            },
+            true,
+            false,
+        )?;
+        let textures = [(&sky.0, &sky.1), (&portal.0, &portal.1), lightmap];
+        let group = resources.group_of(device, textures, Some([0.0, 0.0, 1.0, 1.0]), 0);
+        Some((
+            Variant {
+                resources,
+                pipeline,
+            },
+            group,
+        ))
+    })
 }
 
 fn push_run<K: Eq>(runs: &mut Vec<(Range<u32>, K)>, range: Range<u32>, key: K) {

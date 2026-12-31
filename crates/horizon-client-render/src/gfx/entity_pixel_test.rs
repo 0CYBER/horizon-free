@@ -596,6 +596,78 @@ void main() { fragColor = vec4(light, 0.0, 1.0); }
     assert_eq!(pixel(&vertices, &torch), [240, 48, 0, 255]);
 }
 
+/// `RenderPipelines.endPortal`: a pack's shader draws both, each with its own
+/// `PORTAL_LAYERS`, and reads `end_sky.png` and `end_portal.png` as whole, repeating textures.
+#[test]
+fn core_end_portal_draws_portals_and_gateways() {
+    use crate::block_entity_render::{END_GATEWAY_LAYER, END_PORTAL_LAYER};
+    use horizon_assets::resource_source::{Resource, ResourceSource};
+    let vertex = r#"
+layout(std140) uniform Projection {
+    mat4 ProjMat;
+};
+in vec3 Position;
+void main() { gl_Position = ProjMat * vec4(Position, 1.0); }
+"#;
+    // Alpha 0: vanilla's portal pipelines don't blend, so it must not show.
+    let fragment = r#"
+uniform sampler2D Sampler0;
+uniform sampler2D Sampler1;
+out vec4 fragColor;
+void main() {
+    float sky = texture(Sampler0, vec2(1.25, 0.5)).r;
+    float portal = texture(Sampler1, vec2(0.75, 0.5)).g;
+    fragColor = vec4(sky, portal, float(PORTAL_LAYERS) / 255.0, 0.0);
+}
+"#;
+    let pack = ResourceSource::indexed(
+        [("vsh", vertex), ("fsh", fragment)]
+            .map(|(stage, source)| {
+                (
+                    format!("assets/minecraft/shaders/core/rendertype_end_portal.{stage}"),
+                    Resource::bytes(source.as_bytes().to_vec()),
+                )
+            })
+            .into_iter()
+            .collect(),
+    );
+    let mut atlas = crate::hud::HudAtlas::boot();
+    atlas.width = 4;
+    atlas.height = 1;
+    for (name, u0) in [
+        ("environment/end_sky", 0.0),
+        ("entity/end_portal/end_portal", 0.5),
+    ] {
+        let rect = crate::hud::Rect {
+            u0,
+            v0: 0.0,
+            u1: u0 + 0.5,
+            v1: 1.0,
+            w: 2,
+            h: 1,
+        };
+        atlas.sprites.insert(name.into(), rect);
+    }
+    atlas.model_shaders =
+        core_models::ModelShaders::load(&pack, &ResourceSource::indexed(Default::default()));
+    let pixels = [200, 1, 1, 255, 10, 1, 1, 255, 1, 20, 1, 255, 1, 150, 1, 255];
+    for (layer, layers) in [(END_PORTAL_LAYER, 15), (END_GATEWAY_LAYER, 16)] {
+        let vertices = [[-0.6, -0.8], [0.6, -0.8], [0.6, 0.8], [-0.6, 0.8]].map(|[x, y]| Vertex {
+            pos: [x, y, 0.5],
+            layer,
+            ..Vertex::zeroed()
+        });
+        let core = Some((&atlas, false, false));
+        let out = match render_with_core(&vertices, [4, 1], &pixels, Mat4::IDENTITY, 0.0, core, &[])
+        {
+            Ok(out) => out,
+            Err(error) => return test_gpu::skip_or_fail(error),
+        };
+        let at = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
+        assert_eq!(out[at..at + 4], [200, 150, layers, 255]);
+    }
+}
+
 /// Inputs for one offscreen prepared instance. Fields stay named so the draw is not a long argument list.
 pub struct PreparedInstanceDraw<'a> {
     pub vertices: &'a [super::prepared_model::PreparedModelVertex],
