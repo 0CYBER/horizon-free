@@ -20,6 +20,20 @@ struct Info {
     last_access: u64,
 }
 
+fn entries_to_json<'a>(entries: impl IntoIterator<Item = &'a Info>) -> String {
+    let items = entries
+        .into_iter()
+        .take(MRU_LIMIT)
+        .map(|info| {
+            let mut o = Json::Object(Vec::new());
+            info.user.append_to(&mut o);
+            o.add("expiresOn", Json::String(format_date(info.expires)));
+            o
+        })
+        .collect();
+    Json::Array(items).gson()
+}
+
 /// `Calendar.getInstance()` plus `add(Calendar.MONTH, 1)`: the same day and time a month later on the
 /// server machine's calendar, the day clamped to the end of a shorter month.
 pub fn one_month_later(millis: i64) -> i64 {
@@ -253,19 +267,23 @@ impl UserCache {
     /// The file's text: the 1000 most recently used entries, most recent
     /// first, as Gson writes them (compact, HTML-safe).
     pub fn to_json(&self) -> String {
-        let mut entries: Vec<&Info> = self.by_uuid.values().map(|&i| &self.infos[i]).collect();
-        entries.sort_by_key(|info| std::cmp::Reverse(info.last_access));
-        let items = entries
-            .into_iter()
-            .take(MRU_LIMIT)
-            .map(|info| {
-                let mut o = Json::Object(Vec::new());
-                info.user.append_to(&mut o);
-                o.add("expiresOn", Json::String(format_date(info.expires)));
-                o
-            })
+        if self.by_uuid.len() <= MRU_LIMIT {
+            let mut entries: Vec<&Info> = self.by_uuid.values().map(|&i| &self.infos[i]).collect();
+            entries.sort_by_key(|info| std::cmp::Reverse(info.last_access));
+            return entries_to_json(entries);
+        }
+        let mut entries: Vec<(usize, &Info)> = self
+            .by_uuid
+            .values()
+            .map(|&i| &self.infos[i])
+            .enumerate()
             .collect();
-        Json::Array(items).gson()
+        // The ordinal makes this total order match the old stable sort even when keys tie.
+        let order = |(index, info): &(usize, &Info)| (std::cmp::Reverse(info.last_access), *index);
+        entries.select_nth_unstable_by_key(MRU_LIMIT, order);
+        entries.truncate(MRU_LIMIT);
+        entries.sort_unstable_by_key(order);
+        entries_to_json(entries.into_iter().map(|(_, info)| info))
     }
 
     /// `save`: errors are ignored, as vanilla does.
@@ -294,6 +312,107 @@ mod tests {
         let file = dir.join("usercache.json");
         std::fs::write(&file, text).unwrap();
         UserCache::load(file)
+    }
+
+    fn empty_cache() -> UserCache {
+        UserCache {
+            file: std::path::PathBuf::new(),
+            infos: Vec::new(),
+            by_name: std::collections::HashMap::new(),
+            by_uuid: std::collections::HashMap::new(),
+            operations: 0,
+            resolve_offline_users: true,
+        }
+    }
+
+    fn expiry() -> i64 {
+        parse_date("2099-01-01 00:00:00 +0000").unwrap()
+    }
+
+    fn add_entries(cache: &mut UserCache, count: usize) {
+        for index in 0..count {
+            cache.safe_add(Info {
+                user: NameAndId {
+                    id: index as u128,
+                    name: format!("Player{index:05}"),
+                },
+                expires: expiry(),
+                last_access: 0,
+            });
+        }
+    }
+
+    fn reference_to_json(cache: &UserCache) -> String {
+        let mut entries: Vec<&Info> = cache.by_uuid.values().map(|&i| &cache.infos[i]).collect();
+        entries.sort_by_key(|info| std::cmp::Reverse(info.last_access));
+        let items = entries
+            .into_iter()
+            .take(MRU_LIMIT)
+            .map(|info| {
+                let mut o = Json::Object(Vec::new());
+                info.user.append_to(&mut o);
+                o.add("expiresOn", Json::String(format_date(info.expires)));
+                o
+            })
+            .collect();
+        Json::Array(items).gson()
+    }
+
+    fn fixture(count: usize) -> String {
+        let expires = format_date(expiry());
+        let mut text = String::from("[");
+        for index in 0..count {
+            if index != 0 {
+                text.push(',');
+            }
+            text.push_str(&format!(
+                r#"{{"uuid":"00000000-0000-0000-0000-{index:012x}","name":"Player{index:05}","expiresOn":"{expires}"}}"#
+            ));
+        }
+        text.push(']');
+        text
+    }
+
+    #[test]
+    fn selection_preserves_reference_bytes_at_boundaries() {
+        for count in [0, 1, 16, 999, 1000, 1001, 10000] {
+            let mut cache = empty_cache();
+            add_entries(&mut cache, count);
+            assert_eq!(
+                cache.to_json(),
+                reference_to_json(&cache),
+                "entries={count}"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_preserves_stable_tie_order() {
+        for count in [16, 1005] {
+            let mut cache = empty_cache();
+            add_entries(&mut cache, count);
+            for info in &mut cache.infos {
+                info.last_access = 99;
+            }
+            assert_eq!(
+                cache.to_json(),
+                reference_to_json(&cache),
+                "entries={count}"
+            );
+        }
+    }
+
+    #[test]
+    fn selection_preserves_loaded_mru_bytes() {
+        let dir = crate::durable::scratch_dir("usercache-selection-load");
+        let file = dir.join("usercache.json");
+        std::fs::write(&file, fixture(1001)).unwrap();
+        let (cache, warnings) = UserCache::load(&file);
+        assert!(warnings.is_empty());
+        let actual = cache.to_json();
+        assert_eq!(actual, fixture(1000));
+        assert_eq!(actual, reference_to_json(&cache));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
