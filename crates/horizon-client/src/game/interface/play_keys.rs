@@ -56,6 +56,11 @@ impl Game<'_> {
         // `CreativeModeInventoryScreen.keyPressed` clears `ignoreTextInput` on
         // every key, before it decides anything.
         self.creative_ignore_text = false;
+        // Vanilla's screen is the loading screen here, so the key is that
+        // screen's: no mapping clicks, and it does not close on Escape.
+        if self.loading_screen_up() && key != KeyCode::F11 {
+            return Ok(false);
+        }
         if self.sleeping.is_some()
             && self.screen == Screen::Playing
             && !matches!(

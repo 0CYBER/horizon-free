@@ -102,7 +102,13 @@ impl Game<'_> {
         }
         match self.screen {
             Screen::GameModeSwitcher => OpenScreen::GameModeSwitcher,
-            Screen::Playing if self.book.is_none() && self.sign_edit.is_none() => OpenScreen::None,
+            // A connection's screen is over `Playing`, and it is a screen to
+            // `KeyboardHandler`: no F3+Escape pause or F3+F4 behind it.
+            Screen::Playing
+                if self.book.is_none() && self.sign_edit.is_none() && !self.remote_screen_up() =>
+            {
+                OpenScreen::None
+            }
             Screen::Paused if !self.pause_menu => OpenScreen::PauseWithoutMenu,
             _ => OpenScreen::Other,
         }

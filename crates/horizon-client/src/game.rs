@@ -2862,3 +2862,7 @@ mod camera_roll_tests;
 #[cfg(test)]
 #[path = "game/interface/tests/level_event_sound_share_tests.rs"]
 mod level_event_sound_share_tests;
+
+#[cfg(test)]
+#[path = "game/interface/tests/loading_screen_keys_tests.rs"]
+mod loading_screen_keys_tests;

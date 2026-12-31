@@ -539,6 +539,7 @@ impl Game<'_> {
     pub(super) fn hotbar_takes_wheel(&self) -> bool {
         self.screen == Screen::Playing
             && !self.screen_over_playing()
+            && !self.loading_screen_up()
             && self.sleeping.is_none()
             && self.player.is_some()
     }

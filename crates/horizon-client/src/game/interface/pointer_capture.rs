@@ -89,6 +89,12 @@ impl Game<'_> {
     pub(super) fn screen_over_playing(&self) -> bool {
         self.book.is_some() || self.sign_edit.is_some() || self.prompt_open()
     }
+    /// A connection's screen is over the world (`remote_screen_up`) with no
+    /// screen of the player's own: vanilla's `screen` is the `ConnectScreen`
+    /// or `LevelLoadingScreen` then, not null, though `screen` reads `Playing`.
+    pub(super) fn loading_screen_up(&self) -> bool {
+        self.screen == Screen::Playing && self.remote_screen_up()
+    }
     /// A prompt is up: over the world or over another open screen, it takes the input and is
     /// answered first, in the order of `handle_window_event`'s arms and of what draws on top.
     pub(super) fn prompt_open(&self) -> bool {

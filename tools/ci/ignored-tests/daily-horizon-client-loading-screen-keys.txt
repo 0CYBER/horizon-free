@@ -1,0 +1,3 @@
+# The level loading screen takes the keys and the wheel, so nothing opens or turns behind it (#32107).
+horizon-client game::loading_screen_keys_tests::keys_open_nothing_behind_the_level_loading_screen lib daily resources
+horizon-client game::loading_screen_keys_tests::the_wheel_leaves_the_hotbar_behind_the_level_loading_screen lib daily resources
