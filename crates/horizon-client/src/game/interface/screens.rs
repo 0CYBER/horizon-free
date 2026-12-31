@@ -635,7 +635,13 @@ impl Game<'_> {
                 self.set_screen(Screen::ServerLinks);
             }
             // ConfirmLinkScreen.confirmLink(this, CommonLinks...) on the pause screen.
-            12 => self.confirm_trusted_link(BUGS_LINK, Screen::Paused),
+            12 => {
+                #[cfg(feature = "horizon-extras")]
+                let url = crate::game::bugs_link::product_bugs_link();
+                #[cfg(not(feature = "horizon-extras"))]
+                let url: Option<String> = None;
+                self.confirm_trusted_link(url.as_deref().unwrap_or(BUGS_LINK), Screen::Paused);
+            }
             13 => self.confirm_trusted_link(feedback_link(), Screen::Paused),
             // PauseScreen: `new SocialInteractionsScreen(this)`. A stale
             // focus does not press it off a multiplayer server.
