@@ -419,20 +419,28 @@ pub(super) fn sync_behind(root: &Path, cache: &RegionCache, folder: &str) -> Res
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let behind = std::mem::take(&mut lock().behind);
-    let mut result = Ok(());
+    let (mut result, mut written) = (Ok(()), Vec::new());
     for (rx, rz) in behind {
         let path = region_path(root, folder, rx, rz);
         let synced = std::fs::OpenOptions::new()
             .write(true)
-            .open(path)
+            .open(&path)
             .and_then(|file| file.sync_data());
         match synced {
+            Ok(()) => written.push(((rx, rz), path)),
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 lock().behind.insert((rx, rz));
                 result = Err(format!("{folder} region {rx},{rz}: {e}").into());
             }
-            _ => {}
+            Err(_) => {}
         }
+    }
+    let (keys, paths): (Vec<_>, Vec<_>) = written.into_iter().unzip();
+    if !paths.is_empty()
+        && let Err(e) = horizon_world::region::sync_names(&root.join(folder), &paths)
+    {
+        lock().behind.extend(keys);
+        result = Err(format!("the {folder} folder: {e}").into());
     }
     result
 }
