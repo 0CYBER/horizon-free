@@ -237,6 +237,7 @@ impl Hub {
     pub(super) fn copy_region_anticheat(&mut self, server: Option<&super::anticheat::Anticheat>) {
         // The region's players are checked on its thread, with the server's settings, flag log and kicks.
         if self.anticheat.is_some() != server.is_some() {
+            self.clear_lifts();
             self.anticheat = server.map(|a| Box::new(a.for_region()));
         } else if let (Some(own), Some(server)) = (self.anticheat.as_deref_mut(), server) {
             #[cfg(any(test, feature = "test-anticheat-clock"))]
@@ -483,6 +484,7 @@ impl Hub {
         self.entities.clear();
         self.solids.clear();
         self.lids.clear();
+        self.clear_lifts();
         self.geysers.clear();
     }
 }

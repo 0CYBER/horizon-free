@@ -234,6 +234,7 @@ impl Guest {
             position_this_tick: false,
             movement_this_tick: false,
             anticheat: Default::default(),
+            lift: None,
             record: None,
             client_sprinting: false,
             replay: None,

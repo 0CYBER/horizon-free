@@ -655,6 +655,9 @@ impl Hub {
                 ac.test_now_ms,
             )
         });
+        if self.anticheat.is_some() && !config.runs(Check::Ground) {
+            self.clear_lifts();
+        }
         self.anticheat = config.enabled.then(|| Box::new(Anticheat::new(config)));
         if let (Some(ac), Some(clock)) = (self.anticheat.as_mut(), clock) {
             ac.clock_ms = clock.0;
@@ -697,8 +700,14 @@ impl Hub {
         if runs_timer {
             ac.tick_rate = tick_rate;
         }
+        let ground = ac.config.runs(Check::Ground);
         let timer_cfg = &ac.config.timer;
         self.guests.update_all(|g| {
+            if let Some(lift) = &mut g.lift
+                && (!ground || !lift.advance())
+            {
+                g.lift = None;
+            }
             let lat = g.latency.load(Ordering::Relaxed).max(0);
             let diff = (lat - g.last_latency_ms).unsigned_abs();
             g.last_latency_ms = lat;
@@ -1712,6 +1721,10 @@ impl Hub {
             .ground
             .is_some_and(|(t, y)| ticks.saturating_sub(t) <= grace && (y - to[1]).abs() < 1.0E-3)
         {
+            return None;
+        }
+        // The lift supports only this landing. Don't save it as stationary ground.
+        if self.on_lift(i, to, ctx) {
             return None;
         }
         if self.ghost_grace(i, to) {

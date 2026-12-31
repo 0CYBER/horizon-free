@@ -303,6 +303,7 @@ impl Hub {
             g.pending_move = None;
             g.movement.boundary = None;
             g.displacements.clear();
+            g.lift = None;
             if let Some(p) = position {
                 g.position = p;
                 (g.previous_position, g.first_good) = (p, p); // connection.resetPosition

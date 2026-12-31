@@ -12,7 +12,7 @@ use horizon_core::geometry::{Aabb, Vec3};
 use std::borrow::Cow;
 
 /// The most server ticks a place is remembered, however far behind the client is.
-const KEPT: u64 = 40;
+pub(super) const KEPT: u64 = 40;
 
 /// Ticks a client's copy trails what it heard: its three interpolation steps, and the three ticks
 /// between two updates of a boat, a shulker or a ghast.
@@ -245,11 +245,16 @@ impl Solids {
 /// copy trails.
 pub(super) fn heard_since(now: u64, answered: Option<u64>, ping_ms: i32) -> u64 {
     let answered = answered
-        .unwrap_or_else(|| now.saturating_sub(ping_ms.max(0) as u64 / 50 + 2))
+        .unwrap_or_else(|| now.saturating_sub(round_trip(ping_ms)))
         .min(now);
     answered
         .saturating_sub(TRAILS)
         .max(now.saturating_sub(KEPT))
+}
+
+/// Estimated round trip in ticks when there is no acknowledgement yet.
+pub(super) fn round_trip(ping_ms: i32) -> u64 {
+    ping_ms.max(0) as u64 / 50 + 2
 }
 
 #[cfg(test)]

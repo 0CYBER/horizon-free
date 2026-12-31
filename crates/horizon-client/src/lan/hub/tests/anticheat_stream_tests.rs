@@ -1255,6 +1255,7 @@ fn attacks_no_vanilla_client_sends_are_flagged_and_then_dropped() {
     }
 }
 
+mod on_lifts;
 mod over_water;
 mod quiet_play;
 mod recorder_fidelity;

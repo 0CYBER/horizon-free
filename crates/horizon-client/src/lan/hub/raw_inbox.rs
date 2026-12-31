@@ -5,6 +5,7 @@ pub(super) struct PacketDrain {
     pub(super) conns: Vec<u32>,
     pub(super) next: usize,
     pub(super) started: bool,
+    lift_tick: u64,
     // Ordinary action deferral survives raw yields until this guest turn ends.
     pub(super) movement_held: bool,
     // A START has gone to the game in this guest turn (`process_inbox`'s hold).
@@ -28,7 +29,16 @@ impl Hub {
             .note(&self.config.dimension, &self.entity_colliders, self.ticks);
         self.lids.forget(self.ticks);
         self.geysers.forget(self.ticks);
+        // Raw actions can pause the pass. Observe each new tick even on a resumed turn.
+        if self
+            .packet_drain
+            .as_ref()
+            .is_none_or(|pass| pass.lift_tick != self.ticks)
+        {
+            self.note_lifts(&ctx.world.moving_pistons);
+        }
         let mut pass = self.packet_drain.take().unwrap_or_else(|| PacketDrain {
+            lift_tick: self.ticks,
             conns: self
                 .guests
                 .iter()
@@ -100,6 +110,7 @@ impl Hub {
                 &mut pass.crossing_held,
             ) {
                 pass.started = true;
+                pass.lift_tick = self.ticks;
                 self.packet_drain = Some(pass);
                 return events;
             }

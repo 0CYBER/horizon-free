@@ -49,6 +49,7 @@ pub mod hub;
 pub mod import;
 mod io_pool;
 pub mod lids;
+mod lifts;
 pub mod menu;
 pub mod menu_extra_rev;
 pub mod outgoing_watch;
