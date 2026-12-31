@@ -313,3 +313,129 @@ fn skipped_sdk_notes_survive_pruning_and_expiry_but_not_tampering() {
         fs::remove_dir_all(cache.join(B)).unwrap();
     }
 }
+
+#[test]
+#[ignore = "daily"]
+fn build_and_check_distinguish_an_unreadable_scan_from_an_exact_build() {
+    let project = tempfile::tempdir().unwrap();
+    let mirror = project.path().join("mirror");
+    let key = SigningKey::generate().unwrap().0;
+    const NEXT: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    release(&mirror, &key, A, None, &[]);
+    release(&mirror, &key, NEXT, Some(A), &[]);
+    let run = |cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cargo-horizon-mod"))
+            .args(args)
+            .current_dir(cwd)
+            .env("HORIZON_SDK_BASE", &mirror)
+            .env("HORIZON_HOME", project.path().join("home"))
+            .env(SDK_KEY_VAR, key.public_base64())
+            .output()
+            .unwrap()
+    };
+    let made = run(
+        project.path(),
+        &["new", "demo", "--template", "native", "--horizon", A],
+    );
+    assert!(made.status.success(), "{made:?}");
+    let root = project.path().join("demo");
+    let file = "target/horizon-mod/demo.hmod";
+    let manifest = fs::read_to_string(root.join(MANIFEST)).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    fs::write(
+        project.path().join("Cargo.toml"),
+        "[workspace]\nmembers=['crates/horizon-mod-api']",
+    )
+    .unwrap();
+    fs::create_dir_all(project.path().join("crates/horizon-mod-api")).unwrap();
+    fs::write(root.join("src/extra.rs"), "").unwrap();
+    for (case, expected) in [
+        ("computed path", "unknown"),
+        ("game checkout", "unknown"),
+        ("native.module", "may try"),
+        ("horizon-internals", "exact-build-only"),
+    ] {
+        let mut deps = cargo.clone();
+        let mut text = manifest.clone();
+        let mut source = "fn example_event() {}";
+        match case {
+            "computed path" => source = r#"include!(concat!("extra", ".rs"));"#,
+            "game checkout" => deps = cargo.replace(".horizon/sdk/api/crates", "../crates"),
+            "native.module" => text.push_str(
+                "[[native.module]]\nid='extra'\nfile='game.rs'\nname='extra'\nsource='src/extra.rs'\n",
+            ),
+            "horizon-internals" => deps.push_str(
+                "\nhorizon-internals={path='.horizon/sdk/api/crates/horizon-internals'}\n",
+            ),
+            _ => unreachable!(),
+        }
+        fs::write(root.join("src/lib.rs"), source).unwrap();
+        fs::write(root.join("Cargo.toml"), deps).unwrap();
+        fs::write(root.join(MANIFEST), text).unwrap();
+        // Packaging precedes local compilation, for which the mirror has no native slices.
+        let built = run(&root, &["build"]);
+        let hint = String::from_utf8_lossy(&built.stderr);
+        assert_eq!(
+            hint.lines().filter(|l| !l.starts_with("error:")).count(),
+            1,
+            "{hint}"
+        );
+        assert!(hint.contains(case) && hint.contains(expected), "{hint}");
+        let checked = run(&root, &["check", file]);
+        assert!(checked.status.success(), "{built:?} {checked:?}");
+        if case == "horizon-internals" {
+            let bytes = horizon_mod_package::Package::entry(&root.join(file), "uses.json", 1 << 20)
+                .unwrap()
+                .unwrap();
+            let table = mod_surface::uses::UsesTable::read(&bytes).unwrap();
+            assert_eq!(table.made_for, A);
+            assert!(!table.entries.is_empty());
+            let folder = run(&root, &["fits", "--build", NEXT]);
+            assert_eq!(folder.status.code(), Some(2), "{folder:?}");
+        }
+        let fits = run(&root, &["fits", file, "--build", NEXT]);
+        assert_eq!(fits.status.code(), Some(2), "{fits:?}");
+        for message in [&checked.stderr, &fits.stdout] {
+            let message = String::from_utf8_lossy(message);
+            assert!(message.contains(expected), "{message}");
+        }
+    }
+
+    // A converter can ship just a manifest and a module. A known mismatch is still
+    // different from a missing record, but neither can be fixed with a Cargo build.
+    let module = wat::parse_str(r#"(module (@custom "dylink.0" "\01\04\00\00\00\00")
+        (import "horizon" "ClientHost::clipboard_text#1" (func))
+        (func (export "horizon_layout")) (func (export "horizon_in")) (func (export "horizon_hook")))"#).unwrap();
+    let converted = format!(
+        "id='m'\nname='M'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n\
+         [wasm]\nsha512='{}'\ntoolchain='1.99.1'\nbuilt_with='example-converter@abc123'\n",
+        horizon_mod_package::manifest::sha512_of(&module)
+    );
+    let record = serde_json::json!({
+        "schema": 1, "made_for": A,
+        "entries": [{"id": "method:ClientHost::clipboard_text", "hash": "1".repeat(32)}]
+    })
+    .to_string();
+    for (table, status, reason) in [
+        (None, 2, "unknown"),
+        (Some(record.as_bytes()), 1, "does not fit"),
+    ] {
+        let mut files = vec![("mod.wasm", module.as_slice())];
+        if let Some(table) = table {
+            files.push(("uses.json", table));
+        }
+        let bytes = horizon_mod_package::Package::write_files(&converted, &files).unwrap();
+        fs::write(root.join("converted.hmod"), bytes).unwrap();
+        let fits = run(&root, &["fits", "converted.hmod", "--build", NEXT]);
+        assert_eq!(fits.status.code(), Some(status), "{fits:?}");
+        let text = String::from_utf8_lossy(&fits.stdout);
+        assert!(
+            text.contains(reason) && text.contains("example-converter@abc123"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Rebuild") && !text.contains("pinned SDK"),
+            "{text}"
+        );
+    }
+}

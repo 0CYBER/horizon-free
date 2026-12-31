@@ -160,7 +160,7 @@ fn code_project(dir: &Path) -> bool {
 }
 
 /// The SDK the project at `dir` pins, fetched into its `.horizon/sdk/` when missing or stale; a
-/// project inside a game checkout builds against that tree instead.
+/// project using the enclosing game workspace's API builds against that tree instead.
 fn fetched(dir: &Path) -> Result<(), String> {
     if let Some(tree) = sdk_fetch::game_tree(dir)? {
         println!("Building against the game checkout {}", tree.display());
@@ -876,8 +876,7 @@ fn read_manifest(root: &Path) -> Result<Manifest, String> {
 
 /// Packs the mod in `root` into `target/horizon-mod/<id>.hmod`: the manifest and
 /// the files in `assets/` and `data/`, and for a code mod its source and its uses table, scanned
-/// against the pinned build (none for a mod made for exactly one build, or built against the game
-/// checkout it lies in, which has no published surface to scan against).
+/// against the pinned build when the tool can determine its usage.
 fn build(
     entry: mod_surface::child::ChildEntry,
     root: &Path,
@@ -898,27 +897,26 @@ fn build(
     }
     let package = Package::read(root)?;
     let code = package.manifest.native.is_some() || package.manifest.wasm.is_some();
-    let uses = if code && sdk_fetch::game_tree(root)?.is_none() {
+    let mut skipped = None;
+    let uses = if !code {
+        None
+    } else if sdk_fetch::game_tree(root)?.is_some() {
+        skipped = Some("the mod uses the game checkout. Point horizon-mod-api at .horizon/sdk/api/crates/horizon-mod-api".into());
+        None
+    } else {
         let sdk = sdk_fetch::ensure_sdk(root)?;
         match uses_table::scan_for_sdk(entry, root, &sdk)? {
             uses_table::Scanned::Uses(uses) => Some(uses.table(sdk.build).to_json().into_bytes()),
             uses_table::Scanned::Exact(_) => None,
             uses_table::Scanned::Unread(why) => {
-                println!(
-                    "note: no uses table packed ({why}); the package counts as made for build {} only.",
-                    sdk.name
-                );
+                skipped = Some(format!("fix the source scan issue ({why})"));
                 None
             }
         }
-    } else {
-        None
     };
     pack_prepared(root, &package, &output, uses.as_deref(), None)?;
     println!("Built {}", output.path.display());
-    if package.manifest.native.is_some()
-        && let Some(hint) = uses_table::package_hint(&output.path)
-    {
+    if code && let Some(hint) = uses_table::package_hint(&output.path, skipped) {
         eprintln!("{hint}");
     }
     Ok(())
@@ -1068,8 +1066,8 @@ fn check_file(
     }
     let report = report?;
     write!(stdout, "{}", report.text()).map_err(|e| e.to_string())?;
-    if report.kind == horizon_mod_package::index::Kind::NativeMod
-        && let Some(hint) = uses_table::package_hint(path)
+    if (report.kind == horizon_mod_package::index::Kind::NativeMod || report.wasm)
+        && let Some(hint) = uses_table::package_hint(path, None)
     {
         writeln!(stderr, "{hint}").map_err(|e| e.to_string())?;
     }

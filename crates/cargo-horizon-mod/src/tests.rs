@@ -152,6 +152,111 @@ fn native_package_check_keeps_the_json_output_contract() {
     assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(&stderr));
 }
 
+pub(super) fn usage_table(pin: &str) -> String {
+    serde_json::json!({
+        "schema": 1, "made_for": pin,
+        "entries": [{"id": "type:ItemStack", "hash": "1".repeat(32)}]
+    })
+    .to_string()
+}
+
+#[test]
+fn package_check_reports_uses_problems_for_native_and_wasm() {
+    use horizon_mod_package::manifest::sha512_of;
+    let dir = tempfile::tempdir().unwrap();
+    let pin = "0123456789abcdef0123456789abcdef01234567";
+    let other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let module = wat::parse_str(r#"(module (@custom "dylink.0" "\01\04\00\00\00\00")
+        (func (export "horizon_layout")) (func (export "horizon_in")) (func (export "horizon_hook")))"#).unwrap();
+    let native_manifest = format!(
+        "id='m'\nname='M'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='26.3'\nhorizon='{pin}'\nmixins='{pin}'\n"
+    );
+    let wasm_manifest = format!(
+        "id='m'\nname='M'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[wasm]\nsha512='{}'\ntoolchain='1.99.1'\n",
+        sha512_of(&module)
+    );
+    let cargo = format!(
+        "[package]\nname='m'\nversion='1'\n[package.metadata.horizon]\nsdk='{pin}'\n[dependencies]\nhorizon-mod-api={{path='.horizon/sdk/api/crates/horizon-mod-api'}}\n"
+    );
+    let wrong = usage_table(other);
+    let valid = usage_table(pin);
+    let empty = serde_json::json!({"schema": 1, "made_for": pin, "entries": []}).to_string();
+    let bad_revision = usage_table("latest");
+    let bad_hash = valid.replace(&"1".repeat(32), "invalid");
+    for (manifest, wasm) in [(&native_manifest, false), (&wasm_manifest, true)] {
+        for (table, expected) in [
+            (None, "missing uses.json"),
+            (Some("{"), "invalid uses.json"),
+            (Some(wrong.as_str()), "was made for SDK"),
+            (Some(empty.as_str()), "uses.json lists no API items"),
+            (Some(bad_revision.as_str()), "invalid uses.json SDK"),
+            (Some(bad_hash.as_str()), "invalid uses.json item"),
+            (Some(valid.as_str()), ""),
+        ] {
+            let mut files: Vec<(&str, &[u8])> =
+                vec![("Cargo.toml", cargo.as_bytes()), ("src/lib.rs", b"")];
+            if wasm {
+                files.push(("mod.wasm", &module));
+            }
+            if let Some(table) = table {
+                files.push(("uses.json", table.as_bytes()));
+            }
+            let path = dir.path().join("m.hmod");
+            std::fs::write(&path, Package::write_files(manifest, &files).unwrap()).unwrap();
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            check(&[path.to_str().unwrap().into()], &mut out, &mut err).unwrap();
+            let text = String::from_utf8(err).unwrap();
+            if expected.is_empty() {
+                assert!(!text.contains("Compatibility evidence:"), "{text}");
+            } else {
+                assert!(text.contains(expected), "{text}");
+                assert!(
+                    text.contains("unknown") && !text.contains("exact-build-only"),
+                    "{text}"
+                );
+                if table == Some(empty.as_str()) {
+                    assert!(
+                        text.contains("unknown") && text.contains("If the source uses the API"),
+                        "{text}"
+                    );
+                    assert!(!text.contains("portable"), "{text}");
+                }
+                assert!(
+                    text.contains(if wasm {
+                        "cargo horizon-mod build --wasm"
+                    } else {
+                        "cargo horizon-mod build"
+                    }),
+                    "{text}"
+                );
+            }
+        }
+    }
+    let external = format!("{wasm_manifest}built_with='example-converter@abc123'\n");
+    let path = dir.path().join("external.hmod");
+    for (table, expected) in [
+        (None, "missing uses.json"),
+        (Some(empty.as_str()), "uses.json lists no API items"),
+        (Some(valid.as_str()), "no SDK pin to compare"),
+    ] {
+        let mut files = vec![("mod.wasm", module.as_slice())];
+        if let Some(table) = table {
+            files.push(("uses.json", table.as_bytes()));
+        }
+        std::fs::write(&path, Package::write_files(&external, &files).unwrap()).unwrap();
+        let mut err = Vec::new();
+        check(&[path.to_str().unwrap().into()], &mut Vec::new(), &mut err).unwrap();
+        let text = String::from_utf8(err).unwrap();
+        assert!(text.contains(expected), "{text}");
+        assert!(
+            text.contains("unknown") && text.contains("example-converter@abc123"),
+            "{text}"
+        );
+        assert!(!text.contains("cargo horizon-mod"), "{text}");
+    }
+}
+
 #[test]
 fn the_content_template_builds_and_checks_with_no_code() {
     let dir = std::env::temp_dir().join(format!("horizon-mod-content-{}", std::process::id()));

@@ -1,4 +1,5 @@
 # SDK migrations against a local, signed mirror and the offline cache.
+cargo-horizon-mod build_and_check_distinguish_an_unreadable_scan_from_an_exact_build test:sdk_history daily child-process
 cargo-horizon-mod compatible_only_moves_source_pins_across_releases_and_stops_at_a_changed_hook test:sdk_history daily child-process
 cargo-horizon-mod compatible_only_preserves_pins_when_cargo_names_a_different_sdk_source test:sdk_history daily child-process
 cargo-horizon-mod skipped_sdk_notes_survive_pruning_and_expiry_but_not_tampering test:sdk_history daily child-process

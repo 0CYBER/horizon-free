@@ -351,7 +351,7 @@ enum Subject {
     Table {
         name: String,
         table: UsesTable,
-        wasm: Option<WasmImports>,
+        wasm: Option<(WasmImports, Option<String>)>,
     },
     /// The answer to print, with exit status 2.
     NotApplicable(String),
@@ -361,15 +361,19 @@ enum Subject {
 fn package_subject(path: &Path) -> Result<Subject, String> {
     let package = Package::read(path)?;
     let name = package.manifest.name.clone();
-    if let Some(why) = package.manifest.exact_build_reason() {
-        return Ok(Subject::NotApplicable(exact_text(&name, &why)));
+    if let Some(reason) = uses_table::fits_limit(&package.manifest, path) {
+        return Ok(Subject::NotApplicable(reason));
     }
     if package.manifest.native.is_none() && package.manifest.wasm.is_none() {
         return Ok(Subject::NotApplicable(content_text(&name)));
     }
+    let converter = uses_table::converter_advice(&package.manifest);
     let Some(bytes) = Package::entry(path, USES_FILE, MAX_USES)? else {
+        let advice = converter
+            .as_deref()
+            .unwrap_or("Rebuild the original project against its pinned SDK.");
         return Ok(Subject::NotApplicable(format!(
-            "{name}'s package was made by an older tool and doesn't say what it uses, so it works on the build it was made for only. Rebuild it with the current `cargo horizon-mod`."
+            "{name}'s package has no uses.json. Compatibility with other builds is unknown. {advice}"
         )));
     };
     let table = UsesTable::read(&bytes).map_err(|e| format!("{USES_FILE}: {e}"))?;
@@ -377,7 +381,9 @@ fn package_subject(path: &Path) -> Result<Subject, String> {
         if !manifest::revision(&table.made_for) {
             return Err(format!("{USES_FILE}: invalid Wasm SDK build"));
         }
-        Some(manifest::inspect_wasm_imports(&package.wasm(path)?).map_err(|e| e.to_string())?)
+        let imports =
+            manifest::inspect_wasm_imports(&package.wasm(path)?).map_err(|e| e.to_string())?;
+        Some((imports, converter))
     } else {
         None
     };
@@ -391,8 +397,8 @@ fn folder_subject(entry: ChildEntry, root: &Path) -> Result<Subject, String> {
     if parsed.native.is_none() && parsed.wasm.is_none() {
         return Ok(Subject::NotApplicable(content_text(&name)));
     }
-    if let Some(why) = parsed.exact_build_reason() {
-        return Ok(Subject::NotApplicable(exact_text(&name, &why)));
+    if let Some(reason) = uses_table::fits_limit(&parsed, root) {
+        return Ok(Subject::NotApplicable(reason));
     }
     let sdk = ensure_sdk(root)?;
     match uses_table::scan_for_sdk(entry, root, &sdk)? {
@@ -401,17 +407,15 @@ fn folder_subject(entry: ChildEntry, root: &Path) -> Result<Subject, String> {
             table: uses.table(sdk.build),
             wasm: None,
         }),
-        Scanned::Exact(why) => Ok(Subject::NotApplicable(exact_text(&name, &why))),
+        Scanned::Exact(why) => Ok(Subject::NotApplicable(format!(
+            "Cannot judge {name} because {why}."
+        ))),
         Scanned::Unread(why) => Err(why),
     }
 }
 
 fn content_text(name: &str) -> String {
     format!("{name} is a content mod, with no code to check against a build; `fits` doesn't apply.")
-}
-
-fn exact_text(name: &str, why: &str) -> String {
-    format!("{name} is made for exactly one build ({why}), so `fits` doesn't apply.")
 }
 
 /// `fits [<file.hmod>] [--build <name>]…`: one line per build (the current Nightly unless
@@ -463,13 +467,11 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
     let mut unknown = false;
     for build in builds {
         let target = fetch_build(project, build)?;
-        if let Some(imports) = &wasm {
+        if let Some((imports, converter)) = &wasm {
             match wasm_mismatch(project, imports, &table, &target, &mut built) {
                 Ok(Some(reason)) => {
-                    println!(
-                        "{}  does not fit: {reason}. Rebuild for this game.",
-                        target.name
-                    );
+                    let advice = converter.as_deref().unwrap_or("Rebuild for this game.");
+                    println!("{}  does not fit: {reason}. {advice}", target.name);
                     all = false;
                     continue;
                 }
@@ -594,7 +596,7 @@ pub(crate) fn closest<'s>(old: &Surface, new: &'s Surface, id: &str) -> Option<R
 
 /// What moving the pin from the build the mod is pinned to to `to` (the current Nightly when
 /// `None`) breaks in this mod, item by item with the lines that use it; printed before `update`
-/// repins: the build reported. A mod made for exactly one build is only named.
+/// repins: the build reported. Unscannable declarations are checked during the move.
 pub(crate) fn update_report(
     entry: ChildEntry,
     root: &Path,
@@ -619,12 +621,11 @@ pub(crate) fn update_report(
         }
     }
     let name = parsed.name.clone();
-    let exact_line = || {
-        println!("{name} is made for exactly one build; its declarations are checked as it moves.")
-    };
+    let skipped_line =
+        || println!("{name} has no scan to compare. Its declarations are checked as it moves.");
     // Known from the manifest: such a mod has no table to compare, so nothing is fetched for it.
     if parsed.exact_build_reason().is_some() {
-        exact_line();
+        skipped_line();
         return Ok(None);
     }
     let old = match ensure_sdk(root) {
@@ -644,7 +645,7 @@ pub(crate) fn update_report(
     let uses = match uses_table::scan_for_sdk(entry, root, &old)? {
         Scanned::Uses(uses) => uses,
         Scanned::Exact(_) => {
-            exact_line();
+            skipped_line();
             return Ok(None);
         }
         Scanned::Unread(why) => return Err(why),
@@ -829,24 +830,19 @@ pub(crate) fn check_mod(entry: ChildEntry, show_uses: bool) -> Result<(), String
                 Ok(None)
             }
         }
-        Scanned::Exact(_) => {
-            println!(
-                "{} is made for exactly one build ({}); it has no uses table.",
-                package.manifest.name, sdk.name
-            );
-            Ok(None)
-        }
-        Scanned::Unread(why) => Err(why),
+        Scanned::Exact(_) => Ok(None),
+        Scanned::Unread(why) => Err(format!(
+            "cannot produce uses.json: {why}. Fix the source scan issue, then run `cargo horizon-mod check` and rebuild."
+        )),
     };
-    if let Some(hint) = uses_table::compatibility_hint(
-        &package.manifest,
-        cargo_toml.as_deref(),
-        Ok(uses
-            .as_ref()
-            .ok()
-            .and_then(Option::as_deref)
-            .map(str::as_bytes)),
-    ) {
+    if let Ok(table) = &uses
+        && package.manifest.native.is_some()
+        && let Some(hint) = uses_table::compatibility_hint(
+            &package.manifest,
+            cargo_toml.as_deref(),
+            Ok(table.as_deref().map(str::as_bytes)),
+        )
+    {
         eprintln!("{hint}");
     }
     if unbuilt {

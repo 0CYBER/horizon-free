@@ -7,15 +7,15 @@ later build that kept every call it makes ([Wasm mods on a later build](02-surfa
 
 ## The rule
 
-The launcher asks, for each enabled native mod of an instance, in this order:
+For another build of the same game version, the launcher checks each enabled native mod in this order:
 
 1. **Made for this build?** Then it is built, as always.
-2. **Exact by nature?** A mod with a `[native.*]` table (`mixin`, `module`, `bridge`, `state`, `loop`) or game
-   internals (an `internals` list, or a dependency on `horizon-internals`) changes or reads game code, so it works on
-   the build it was made for only. No test runs.
-3. **Does its package say what it uses?** Its `uses.json` must be one this launcher reads and be made for the mod's
-   pin. A package without one (made by an older tool) works on the build it was made for only.
-4. **Is every item it uses unchanged?** Each entry of the list must hold in this build's `surface.json`:
+2. **Requires the exact build?** A `[[native.state]]` table or a dependency on `horizon-internals` without
+   any `[[internals]]` declarations requires the pinned build.
+3. **Does its package say what it uses?** A missing, unreadable or mismatched `uses.json` leaves compatibility
+   unknown. The launcher can try compiling an API-only mod. It checks fingerprints for mixins, loops and
+   declared internals. A separate check can allow a trial build for eligible mixins, modules and `INVOKE` bridges.
+4. **Is every item it uses unchanged?** The launcher compares API entries with this build's `surface.json`:
    - the record exists, with the same hash, under every public path the mod writes it by;
    - a type keeps every trait impl it had;
    - a struct the mod builds with a literal can still be built that way, and, built field by field (no `..`), still
@@ -37,8 +37,9 @@ contract, as for any library.
 
 ## `uses.json`
 
-`cargo horizon-mod build` packs `uses.json` beside `horizon-mod.toml` in every code mod's package, except a mod with
-a `[native.*]` table or an `internals` list, or one whose source the scan cannot judge (the build says so and packs none). The list holds
+`cargo horizon-mod build` packs `uses.json` beside `horizon-mod.toml` when it can scan the source against the pinned
+SDK. The scan skips native modules, bridges and state tables. It also skips projects that depend directly on
+the enclosing game checkout's API crate. The list holds
 every surface item whose name occurs as an identifier in the mod's source or that its manifest names, then every
 item those items' signatures reference, transitively. A member counts only when its owner is reached, and a hook's
 name after a `.` is a method's, not the hook. How the scan reads source, and what it counts as doubt, is in
