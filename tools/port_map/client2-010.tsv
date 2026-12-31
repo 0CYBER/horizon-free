@@ -27,7 +27,7 @@ ChatComponent.DrawingFocusedGraphicsAccess.updatePose	skip:ui		pose bookkeeping;
 ChatComponent.DrawingFocusedGraphicsAccess.handleMessage	port	crates/horizon-client-render/src/chat.rs::Chat::style_at	gap: player: no pointing-hand cursor over clickable chat text; only widgets set the cursor (widgets.rs:28)
 ChatComponent.DrawingFocusedGraphicsAccess.isMouseOver	inline	crates/horizon-client-render/src/chat.rs::Chat::focused_tags	the cursor test of the tag bar and its icons, folded into the tag lookup
 ChatComponent.DrawingFocusedGraphicsAccess.handleTagIcon	port	crates/horizon-client-render/src/chat.rs::Chat::focused_tags	the modified-message tags under the cursor: the tooltip of the bar or icon, and the icons of the message the cursor is over
-ChatComponent.DrawingFocusedGraphicsAccess.showTooltip	port	crates/horizon-client/src/game/interface/chat.rs::Game::draw_chat_screen	gap: minor: every indicator shows the systemSinglePlayer text as its tooltip
+ChatComponent.DrawingFocusedGraphicsAccess.showTooltip	port	crates/horizon-client/src/game/interface/chat/screen.rs::Game::draw_chat_screen	gap: minor: every indicator shows the systemSinglePlayer text as its tooltip
 Checkbox.adjustWidth	port	crates/horizon-client/src/dialog_screen.rs::input	gap: minor: width not capped, label not wrapped
 Checkbox.overflowsRowLimit	missing		minor: no tooltip for a label that wraps past two rows; Horizon dialog labels never wrap
 Checkbox.onPress	port	crates/horizon-client/src/game/interface/dialogs.rs::Game::dialog_click	toggles the boolean input value (dialogs.rs:448)

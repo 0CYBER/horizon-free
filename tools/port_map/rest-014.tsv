@@ -22,7 +22,7 @@ ServerTickRateManager.updateJoiningPlayer	port	crates/horizon-client/src/lan/hub
 ServerTickRateManager.updateStepTicks	inline	crates/horizon-client/src/lan/hub.rs::Hub::sync_ticking	a step's revision change broadcasts TickingStep, and the same fn sends the ticking state when the rate or the freeze changed
 SuppressedExceptionCollector.addEntry	skip:server		feeds the system report's suppressed-exception section; no player-facing behaviour
 SuppressedExceptionCollector.dump	skip:server		system report section only
-WorldLoader.PackConfig.createResourceManager	port	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	discovers packs and rebuilds the data store; no resource manager object
+WorldLoader.PackConfig.createResourceManager	port	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::reload_datapacks	discovers packs and rebuilds the data store; no resource manager object
 AdvancementVisibilityEvaluator.evaluateVisibility	port	crates/horizon-client/src/advancements.rs::Tree::visible	done, ancestors and near unhidden advancements in one walk
 AdvancementVisibilityEvaluator.evaluateVisibilityRule	inline	crates/horizon-client/src/advancements.rs::Tree::visible	rule match inside the walk
 AdvancementVisibilityEvaluator.evaluateVisiblityForUnfinishedNode	inline	crates/horizon-client/src/advancements.rs::Tree::visible	two-level check on the top three rules, in the walk
@@ -101,10 +101,10 @@ CommandResponseTracker.MessagesWithArgs.throwIfZero	skip:java		zero-target error
 ComputeCommand.computeAsFloat	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::cmd_compute	float value, floor(value * scale), exact and inexact feedback
 ComputeCommand.throwInvalidValue	inline	crates/horizon-client/src/game/administration/commands/compute.rs::Game::cmd_compute	invalid-value message closure inside cmd_compute
 DamageCommand.register	port	crates/horizon-command/src/tree_world.rs::damage	damage syntax tree
-DataPackCommand.createPack	port	crates/horizon-client/src/game/administration/functions.rs::Game::create_pack	the name is checked as a path segment, then pack.mcmeta with the pack format, data/ and the folder are written under the world's datapacks/
-DataPackCommand.enablePack	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_datapack	datapack.enable arm; apply_pack_change reloads
-DataPackCommand.disablePack	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_datapack	disable branch; apply_pack_change reloads
-DataPackCommand.getPack	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_datapack	unknown, already enabled or disabled, and feature checks
+DataPackCommand.createPack	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::create_pack	the name is checked as a path segment, then pack.mcmeta with the pack format, data/ and the folder are written under the world's datapacks/
+DataPackCommand.enablePack	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::cmd_datapack	datapack.enable arm; apply_pack_change reloads
+DataPackCommand.disablePack	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::cmd_datapack	disable branch; apply_pack_change reloads
+DataPackCommand.getPack	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::cmd_datapack	unknown, already enabled or disabled, and feature checks
 DeOpCommands.register	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::execute_command	"deop" reaches the deop arm of cmd_profiles on a dedicated server: the op entry goes, commands.deop.success is said, and a player left unlisted is kicked
 DebugCommand.start	port	crates/horizon-gameplay/src/commands/profiler.rs::debug	profiler start, already-running error
 DebugCommand.stop	port	crates/horizon-gameplay/src/commands/profiler.rs::debug	profiler stop, ticks and tps
@@ -141,7 +141,7 @@ net/minecraft/server/commands/ExecuteCommand#isChunkLoaded	port	crates/horizon-c
 net/minecraft/server/commands/ExecuteCommand#countItems	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::condition_items	item count predicate
 net/minecraft/server/commands/ExecuteCommand#checkScore	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::condition_score	score comparison, both score holders
 net/minecraft/server/commands/ExecuteCommand#checkStopwatch	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::condition_stopwatch	stopwatch range check
-net/minecraft/server/commands/ExecuteCommand#checkCustomPredicate	port	crates/horizon-client/src/game/administration/functions.rs::Game::check_predicate	Inline SNBT or named predicate through the existing source-context evaluator; gap: partial predicate-family codecs/evaluation and nested holder references remain unverified.
+net/minecraft/server/commands/ExecuteCommand#checkCustomPredicate	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::check_predicate	Inline SNBT or named predicate through the existing source-context evaluator; gap: partial predicate-family codecs/evaluation and nested holder references remain unverified.
 net/minecraft/server/commands/ExecuteCommand#addConditional	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_conditional_terminal	terminal pass/count feedback; CommandSourceStack.handleError uses the existing fork flag for failures, including one-source forks; callbacks retained
 net/minecraft/server/commands/ExecuteCommand#addIfBlocksConditional	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_conditional_terminal	if and unless blocks through the shared terminal
 net/minecraft/server/commands/ExecuteCommand#checkIfRegions	inline	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_conditional_terminal	pass_count message folded into the terminal

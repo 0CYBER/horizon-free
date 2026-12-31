@@ -57,7 +57,7 @@ GuiGraphicsExtractor.setTooltipForNextFrame	inline	crates/horizon-client-render/
 GuiGraphicsExtractor.setComponentTooltipForNextFrame	port	crates/horizon-client-render/src/screen_draw.rs::tooltip	gap: minor: tooltip images (TooltipComponent) are not drawn
 GuiGraphicsExtractor.setTooltipForNextFrameInternal	port	crates/horizon-client-render/src/ui.rs::tooltip	frame and background sprites beside the cursor
 GuiGraphicsExtractor.extractDeferredElements	port	crates/horizon-client-render/src/screen_draw.rs::paint	gap: minor: deferred hover effects come from chat only (see componentHoverEffect)
-GuiGraphicsExtractor.componentHoverEffect	port	crates/horizon-client/src/game/interface/chat.rs::Game::draw_chat_screen	gap: player: hover tooltips exist only for text in chat; item and entity hover events show nothing
+GuiGraphicsExtractor.componentHoverEffect	port	crates/horizon-client/src/game/interface/chat/screen.rs::Game::draw_chat_screen	gap: player: hover tooltips exist only for text in chat; item and entity hover events show nothing
 GuiGraphicsExtractor.textRendererForWidget	skip:ui		builds a text collector for a widget; Horizon draws widget text directly
 GuiGraphicsExtractor.textRenderer	skip:ui		builds a text collector; Horizon draws text directly
 GuiGraphicsExtractor.createDefaultTextParameters	skip:ui		default pose, opacity and scissor for text; Horizon passes colour and rectangle directly

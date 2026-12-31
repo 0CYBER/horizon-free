@@ -109,13 +109,13 @@ ints/Sum.getIntUnsafe	port	crates/horizon-client/src/game/administration/command
 ints/UniformGenerator.getIntUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::int	uniform arm: inclusive random int between min and max
 ints/WeightedListValue.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	weighted list pick (the default branch)
 ScoreboardNameProviders	skip:data		registry bootstrap
-FunctionCallback.handle	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_function_by_id	runs the function by id when its time comes
-FunctionTagCallback.handle	inline	crates/horizon-client/src/game/administration/functions.rs::Game::tick_functions	tag branch: runs every function in the tag
-TimerQueue.createComparator	inline	crates/horizon-client/src/game/administration/functions.rs::Game::tick_functions	ordering by (time, seq) in the due-event search
-TimerQueue.pack	port	crates/horizon-client/src/game/administration/functions.rs::Game::save_schedule	writes data/minecraft/scheduled_events.dat sorted by (time, seq)
-TimerQueue.remove	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_schedule	schedule clear arm
-TimerQueue.schedule	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_schedule	schedule function arm
-TimerQueue.tick	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_scheduled_functions	runs due events in (time, seq) order via TimerQueue::pop_due; Game::tick_functions is ServerFunctionManager.tick (the #minecraft:tick tag)
+FunctionCallback.handle	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::run_function_by_id	runs the function by id when its time comes
+FunctionTagCallback.handle	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::tick_functions	tag branch: runs every function in the tag
+TimerQueue.createComparator	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::tick_functions	ordering by (time, seq) in the due-event search
+TimerQueue.pack	port	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::save_schedule	writes data/minecraft/scheduled_events.dat sorted by (time, seq)
+TimerQueue.remove	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_schedule	schedule clear arm
+TimerQueue.schedule	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_schedule	schedule function arm
+TimerQueue.tick	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::run_scheduled_functions	runs due events in (time, seq) order via TimerQueue::pop_due; Game::tick_functions is ServerFunctionManager.tick (the #minecraft:tick tag)
 TimerQueue.Event.Packed.codec	skip:java		codec
 TimerQueue.Packed.codec	skip:java		codec
 ContentValidationException.getMessage	skip:java		exception message getter

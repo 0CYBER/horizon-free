@@ -97,8 +97,8 @@ WorldCoordinates.getRotation	port	crates/horizon-command/src/args.rs::Coordinate
 WorldCoordinates.parseInt	port	crates/horizon-command/src/args.rs::parse_world	block = true
 WorldCoordinates.parseDouble	port	crates/horizon-command/src/args.rs::parse_world	block = false, center per axis
 WorldCoordinates.absolute	skip:java		builder: Horizon constructs Coordinates::World with absolute Coord values
-FunctionArgument.getFunction	port	crates/horizon-client/src/game/administration/functions.rs::Game::functions_named	arguments.function.unknown
-FunctionArgument.getFunctionTag	port	crates/horizon-client/src/game/administration/functions.rs::Game::functions_named	player: an unknown #tag is empty here, so /function says no functions; vanilla says arguments.function.tag.unknown
+FunctionArgument.getFunction	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::functions_named	arguments.function.unknown
+FunctionArgument.getFunctionTag	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::functions_named	player: an unknown #tag is empty here, so /function says no functions; vanilla says arguments.function.tag.unknown
 ItemInput.createItemStack	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::item_from_input
 ItemParser.State.readItem	port	crates/horizon-command/src/item.rs::ItemState::parse	item id check
 ItemParser.State.readComponent	inline	crates/horizon-command/src/item.rs::ItemState::read_components	component value decode and malformed error
@@ -140,7 +140,7 @@ EntitySelectorOptions.get	inline	crates/horizon-command/src/selector.rs::Selecto
 ChainModifiers.setFlag	inline	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_execute	forked flag set while walking the chain
 CustomCommandExecutor.WithErrorHandling.run	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_leaf	error sends failure to the store callbacks
 ExecutionContext.createTopFrame	skip:java		frame object of the queue; Horizon keeps the return value and depth in exec state
-ExecutionContext.queueInitialFunctionCall	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_function_by_id
+ExecutionContext.queueInitialFunctionCall	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::run_function_by_id
 ExecutionContext.queueInitialCommandExecution	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::run_command
 ExecutionContext.queueNext	skip:java		work queue of the 26.x engine; Horizon recurses through run_chain
 ExecutionContext.discardAtDepthOrHigher	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::finish_return	return discards the rest of the frame

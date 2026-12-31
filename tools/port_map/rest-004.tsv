@@ -43,9 +43,9 @@ RotatingSectionStorage.getValue	skip:java		ring of section nodes; Horizon keys d
 RotatingSectionStorage.containsSection	skip:java		ring of section nodes; Horizon keys dirty sections by coordinates (DirtySections)
 RotatingSectionStorage.getSectionIndex	skip:java		ring of section nodes; Horizon keys dirty sections by coordinates (DirtySections)
 RotatingSectionStorage.forEach	skip:java		ring of section nodes; Horizon keys dirty sections by coordinates (DirtySections)
-Screenshot.grab	port	crates/horizon-client/src/game/interface/chat.rs::Game::take_screenshot	gap: minor: no downscale factor and no callback; the result line comes from finish_screenshot
+Screenshot.grab	port	crates/horizon-client/src/game/interface/chat/world_state.rs::Game::take_screenshot	gap: minor: no downscale factor and no callback; the result line comes from finish_screenshot
 Screenshot.takeScreenshot	port	crates/horizon-client/src/lan/playerdata.rs::save_now	gap: minor: full size only, no downscale factor
-Screenshot.getFile	port	crates/horizon-client/src/game/interface/chat.rs::screenshot_name	minor: UTC instead of local time in the name
+Screenshot.getFile	port	crates/horizon-client/src/game/interface/chat/world_state.rs::screenshot_name	minor: UTC instead of local time in the name
 ScrollWheelHandler.getNextScrollWheelSelection	port	crates/horizon-client-input/src/mouse.rs::ScrollWheelHandler::next_selection
 SectionUpdateTracker.setDirty	port	crates/horizon-client-render/src/world.rs::DirtySections::insert	gap: minor: the from-player flag that orders remeshing is not kept
 SectionUpdateTracker.hasAllNeighbors	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	the meshing loop waits until all eight neighbouring columns are lit and not lighting, and Streaming::region yields None unless all nine chunks are there, as doesChunkExistAt's chunk-at-FULL test

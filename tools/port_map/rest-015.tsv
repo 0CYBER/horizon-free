@@ -17,12 +17,12 @@ ForceLoadCommand.queryForceLoad	port	crates/horizon-gameplay/src/commands/forcel
 ForceLoadCommand.removeAll	port	crates/horizon-gameplay/src/commands/forceload.rs::forceload	remove.all branch of cmd_forceload
 ForceLoadCommand.changeForceLoad	port	crates/horizon-gameplay/src/commands/forceload.rs::forceload	add/remove over a chunk box with the 256-chunk limit
 FunctionCommand.register	port	crates/horizon-command/src/tree_misc.rs::function	syntax of /function incl. with <source> [path]
-FunctionCommand.getArgumentTag	inline	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_function	with <path> branch reads the tag and rejects non-compound
-FunctionCommand.queueFunctions	inline	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_function	no-return path runs in cmd_function; return path goes through run_return_run
-FunctionCommand.instantiateAndQueueFunctions	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_function	instantiates with arguments and runs; instantiation failure reported
-FunctionCommand.decorateOutputIfNeeded	inline	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_function	per-function result feedback for explicit values and return fail (zero); failure callback remains false/0 and no-return functions stay silent; command-exec function return feedback controls
+FunctionCommand.getArgumentTag	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_function	with <path> branch reads the tag and rejects non-compound
+FunctionCommand.queueFunctions	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_function	no-return path runs in cmd_function; return path goes through run_return_run
+FunctionCommand.instantiateAndQueueFunctions	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::run_function	instantiates with arguments and runs; instantiation failure reported
+FunctionCommand.decorateOutputIfNeeded	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_function	per-function result feedback for explicit values and return fail (zero); failure callback remains false/0 and no-return functions stay silent; command-exec function return feedback controls
 FunctionCommand.queueFunctionsAsReturn	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_return_run	gap: minor: several functions under 'return run' return their sum; vanilla hands each result to the frame
-FunctionCommand.queueFunctionsNoReturn	inline	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_function	sums results into the caller's callback
+FunctionCommand.queueFunctionsNoReturn	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_function	sums results into the caller's callback
 GameModeCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	gamemode literal with gamemode and target arguments
 GameModeCommand.setMode	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_gamemode	sets each target's mode and counts changes
 GameRuleCommand.buildRuleArguments	port	crates/horizon-command/src/vanilla.rs::registered	one literal per rule (name and minecraft: id) with a value argument
@@ -103,18 +103,18 @@ RandomCommand.resetAllSequencesAndSetNewDefaults	port	crates/horizon-client/src/
 RecipeCommand.register	port	crates/horizon-command/src/tree_world.rs::recipe	recipe give|take literals with recipe and * arguments
 RecipeCommand.giveRecipes	port	crates/horizon-gameplay/src/commands/recipe.rs::recipe	give branch; recipes added through change_recipes
 RecipeCommand.takeRecipes	port	crates/horizon-gameplay/src/commands/recipe.rs::recipe	take branch; recipes removed through change_recipes
-ReloadCommand.discoverNewPacks	port	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	gap: minor: enables newly found packs that are not disabled; no NeoForge reorder of new packs
+ReloadCommand.discoverNewPacks	port	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::reload_datapacks	gap: minor: enables newly found packs that are not disabled; no NeoForge reorder of new packs
 ReloadCommand.register	port	crates/horizon-command/src/tree_misc.rs::register	reload literal
-ReloadCommand.reloadPacks	port	crates/horizon-client/src/game/administration/functions.rs::Game::apply_pack_change	no message of its own; the content tables are reloaded with the functions
-ReturnCommand.ReturnFailCustomExecutor.run	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_return	return fail branch: finish_return with no value
+ReloadCommand.reloadPacks	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::apply_pack_change	no message of its own; the content tables are reloaded with the functions
+ReturnCommand.ReturnFailCustomExecutor.run	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_return	return fail branch: finish_return with no value
 ReturnCommand.ReturnFromCommandCustomModifier.apply	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_return_run	return run: the command's result becomes the frame's return
-ReturnCommand.ReturnValueCustomExecutor.run	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_return	return value branch: finish_return with the value
+ReturnCommand.ReturnValueCustomExecutor.run	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_return	return value branch: finish_return with the value
 RideCommand.mount	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_ride	mount branch with already-riding, player and loop checks
 RideCommand.dismount	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_ride	dismount branch
 RotateCommand.register	port	crates/horizon-command/src/tree_world.rs::rotate_swing	rotate literal with entity, facing and rotation syntax
 SaveAllCommand.register	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_metadata	gap: minor: the full save exists here (level, advancements, scoreboard, world state) but no /save-all literal reaches it
 SayCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	say literal; message delivery is Game::cmd_say
-ScheduleCommand.remove	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_schedule	schedule.clear branch: removes by id, failure when none
+ScheduleCommand.remove	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_schedule	schedule.clear branch: removes by id, failure when none
 ScoreboardCommand.createRenderTypeModify	port	crates/horizon-command/src/tree_scoreboard.rs::scoreboard	rendertype literal per render type
 ScoreboardCommand.suggestTriggers	port	crates/horizon-command/src/lib.rs::Suggests::suggest	lists trigger objectives that are unlocked for the targets
 ScoreboardCommand.getScore	port	crates/horizon-client/src/scoreboard_cmd.rs::players	players get branch

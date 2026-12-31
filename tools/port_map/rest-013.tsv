@@ -60,7 +60,7 @@ DebugLoggedPrintStream.logLine	skip:debug		debug-only stream logging
 Eula.saveDefaults	port	crates/horizon-server-files/src/eula.rs::default_file	default eula.txt content; the write happens in agreed()
 net/minecraft/server/Main#createNewWorldData	port	crates/horizon-client/src/game/interface/dedicated/presets.rs::Game::write_world_gen	gap: minor: writes the world gen settings for a new world; --bonusChest is accepted and ignored (preflight); level settings come from the save code
 net/minecraft/server/Main#writePidFile	port	crates/horizon-client/src/game/interface/dedicated/config.rs::preflight	--pidFile writes the process id while the options are read
-net/minecraft/server/Main#loadOrCreateConfig	port	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	gap: minor: reads the saved datapack settings; no feature-flag check and no new-world default config
+net/minecraft/server/Main#loadOrCreateConfig	port	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::reload_datapacks	gap: minor: reads the saved datapack settings; no feature-flag check and no new-world default config
 net/minecraft/server/Main#forceUpgrade	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::force_upgrade	runs WorldUpgrader to the end with its status and progress lines; force_upgrade_existing_world runs the file fixes first, as Main.main
 MinecraftServer.<init>	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: setup is spread over run_dedicated and the Game fields
 MinecraftServer.loadLevel	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: the world is opened in run_dedicated; no JFR load profiling
@@ -89,11 +89,11 @@ MinecraftServer.updateMobSpawningFlags	inline	crates/horizon-client/src/game/mob
 MinecraftServer.sendDifficultyUpdate	inline	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player	gap: player: sent when a guest joins, respawns or changes dimension; see setDifficulty
 MinecraftServer.enforceGameTypeForPlayers	inline	crates/horizon-client/src/game/network/lan/mod.rs::enforce_guest_game_mode	applies the default mode to online players when force game mode is enabled
 MinecraftServer.executeIfPossible	skip:java		rejects tasks during shutdown
-MinecraftServer.reloadResources	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_reload	gap: minor: data packs only, via reload_datapacks
-MinecraftServer.configurePackRepository	port	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	gap: minor: the enabled packs are picked and new ones added through datapack::enabled_ids, feature flags and all; a dedicated server's --safeMode selects through datapack::select_safe_mode (vanilla, forced feature and required packs) and saves with datapack::save_safe_mode_selection
-MinecraftServer.configureRepositoryWithSelection	inline	crates/horizon-client/src/game/administration/functions.rs::Game::reload_datapacks	gap: minor: sets the enabled list only; the forced feature packs come from datapack::enabled_ids
+MinecraftServer.reloadResources	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::cmd_reload	gap: minor: data packs only, via reload_datapacks
+MinecraftServer.configurePackRepository	port	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::reload_datapacks	gap: minor: the enabled packs are picked and new ones added through datapack::enabled_ids, feature flags and all; a dedicated server's --safeMode selects through datapack::select_safe_mode (vanilla, forced feature and required packs) and saves with datapack::save_safe_mode_selection
+MinecraftServer.configureRepositoryWithSelection	inline	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::reload_datapacks	gap: minor: sets the enabled list only; the forced feature packs come from datapack::enabled_ids
 MinecraftServer.enableForcedFeaturePacks	inline	crates/horizon-client-render/src/datapack.rs::enabled_ids	the last loop forces on every feature pack whose flags the world enables, whatever the world's selection says; a pack's flags are its pack.mcmeta features.enabled
-MinecraftServer.getSelectedPacks	port	crates/horizon-client/src/game/administration/functions.rs::Game::selected_packs	selected_packs returns vanilla (unless disabled) then the enabled pack ids, lowest priority first
+MinecraftServer.getSelectedPacks	port	crates/horizon-client/src/game/administration/functions/datapack_cmds.rs::Game::selected_packs	selected_packs returns vanilla (unless disabled) then the enabled pack ids, lowest priority first
 MinecraftServer.findRespawnDimension	inline	crates/horizon-client/src/game/world/server_travel.rs::Game::world_spawn_trip	gap: minor: always the Overworld; /setworldspawn keeps no dimension
 MinecraftServer.setRespawnData	port	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_setworldspawn	gap: minor: the new spawn is not sent to guests here; they get it on join
 MinecraftServer.getCommandStorage	skip:java		getter for the command storage
@@ -134,9 +134,9 @@ ReloadableServerRegistries.createAndValidateFullContext	skip:data		registry cont
 ReloadableServerRegistries.validateLootRegistries	skip:data		loot table validation at load
 ReloadableServerResources.loadResources	skip:data		server resource loading
 ServerAdvancementManager.validate	skip:data		advancement validation logging at load
-ServerFunctionLibrary.reload	port	crates/horizon-client/src/game/administration/functions.rs::Game::load_datapacks	binds the content tables before compiling functions on world open and reload, then publishes the accepted library
+ServerFunctionLibrary.reload	port	crates/horizon-client/src/game/administration/functions/pack_load.rs::Game::load_datapacks	binds the content tables before compiling functions on world open and reload, then publishes the accepted library
 ServerFunctionLibrary.readLines	inline	crates/horizon-client-render/src/datapack.rs::parse_function	splits the function text into lines
-ServerFunctionManager.executeTagFunctions	port	crates/horizon-client/src/game/administration/functions.rs::Game::tick_functions	runs the functions of a tag
-ServerFunctionManager.execute	port	crates/horizon-client/src/game/administration/functions.rs::Game::run_function	runs one function as the sender
+ServerFunctionManager.executeTagFunctions	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::tick_functions	runs the functions of a tag
+ServerFunctionManager.execute	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::run_function	runs one function as the sender
 ServerLinks.findKnownType	port	crates/horizon-client/src/game/network/server_links.rs::bug_report_link	the client's only lookup, BUG_REPORT, for the disconnect report and screen
 ServerLinks.untrust	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	links are built as ServerLink entries for the net config, after valid_untrusted_uri

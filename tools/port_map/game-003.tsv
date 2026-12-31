@@ -129,15 +129,15 @@ ClockTimeMarker.getRepetitionCount	skip:other		no vanilla caller
 ClockTimeMarker.resolveTimeToMoveTo	port	crates/horizon-client/src/game/interface/chat.rs::TimeMarker::resolve
 ClockTimeMarker.occursAt	port	crates/horizon-client/src/game/interface/chat.rs::TimeMarker::occurs_at
 ClockTimeMarker.durationToNext	inline	crates/horizon-client/src/game/interface/chat.rs::TimeMarker::resolve	the d > 0 else period + d step
-ServerClockManager.init	inline	crates/horizon-client/src/game/interface/chat.rs::Game::build_registries	overworld timelines and time markers are loaded; gap: minor: command-only End state is independent, while running/network/save clock initialization remains separate
-ServerClockManager.getInstance	port	crates/horizon-client/src/game/interface/chat.rs::Game::command_clock_state	cites getInstance: rate/partial/pause per clock; active clock is world day_time, others end_clock/command_clocks; gap: minor: non-Overworld clocks are command state, not a ticking ServerClockManager lifecycle
+ServerClockManager.init	inline	crates/horizon-client/src/game/interface/chat/registries.rs::Game::build_registries	overworld timelines and time markers are loaded; gap: minor: command-only End state is independent, while running/network/save clock initialization remains separate
+ServerClockManager.getInstance	port	crates/horizon-client/src/game/interface/chat/world_state.rs::Game::command_clock_state	cites getInstance: rate/partial/pause per clock; active clock is world day_time, others end_clock/command_clocks; gap: minor: non-Overworld clocks are command state, not a ticking ServerClockManager lifecycle
 ServerClockManager.setTotalTicks	inline	crates/horizon-gameplay/src/commands/time.rs::time	/time set <ticks>
 ServerClockManager.moveToTimeMarker	inline	crates/horizon-gameplay/src/commands/time.rs::time	/time set <marker>: not found, already there, or moved
 ServerClockManager.addTicks	inline	crates/horizon-gameplay/src/commands/time.rs::time	/time add, floored at 0
 ServerClockManager.isAtTimeMarker	inline	crates/horizon-client/src/game/mobs/raids/mod.rs::Game::tick_village_siege	ROLL_VILLAGE_SIEGE marker as tick 18000 of the day
-ServerClockManager.commandTimeMarkersForClock	inline	crates/horizon-client/src/game/interface/chat.rs::Game::build_registries	markers with show_in_commands go to the command suggestions
-ServerClockManager.ServerClockInstance.loadFrom	port	crates/horizon-client/src/game/interface/chat.rs::Game::load_world_state	total ticks come from level data; rate, partial tick and paused are read from world_clocks.dat
-ServerClockManager.ServerClockInstance.packState	port	crates/horizon-client/src/game/interface/chat.rs::Game::save_world_state
+ServerClockManager.commandTimeMarkersForClock	inline	crates/horizon-client/src/game/interface/chat/registries.rs::Game::build_registries	markers with show_in_commands go to the command suggestions
+ServerClockManager.ServerClockInstance.loadFrom	port	crates/horizon-client/src/game/interface/chat/world_state.rs::Game::load_world_state	total ticks come from level data; rate, partial tick and paused are read from world_clocks.dat
+ServerClockManager.ServerClockInstance.packState	port	crates/horizon-client/src/game/interface/chat/world_state.rs::Game::save_world_state
 WorldClocks.bootstrap	skip:data		clock registration
 CombatTracker.getMessageForAssistedFall	port	crates/horizon-client/src/game/items/combat.rs::Game::combat_death_message_for	the assist and finish messages take the .item form with the killer's custom-named main-hand item (death_message_args)
 CombatTracker.getCombatDuration	skip:other		only feeds ClientboundPlayerCombatEndPacket, which the client ignores

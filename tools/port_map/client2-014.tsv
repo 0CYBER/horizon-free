@@ -68,7 +68,7 @@ GenericWaitingScreen.tick	skip:service		the report button's delay (reporting)
 GenericWaitingScreen.extractRenderState	port	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	Mode::Backup draws the waiting title, the message and the animated dots while the backup runs; the Created/Failed toast follows when it finishes
 GenericWaitingScreen.shouldCloseOnEsc	skip:service		Escape on the report waiting screen (reporting)
 GenericWaitingScreen.getNarrationMessage	port	crates/horizon-client/src/title/narration.rs::Title::narration	Mode::Backup: selectWorld.waitingForBackup.title and its message, joined
-InBedChatScreen.init	port	crates/horizon-client/src/game/interface/chat.rs::Game::draw_chat_screen	Leave Bed button over the chat; its click is in chat_click
+InBedChatScreen.init	port	crates/horizon-client/src/game/interface/chat/screen.rs::Game::draw_chat_screen	Leave Bed button over the chat; its click is in chat_click
 InBedChatScreen.onPlayerWokeUp	port	crates/horizon-client/src/game/interface/chat.rs::Game::tick_in_bed_chat	closes the chat, or turns it into the plain chat if text was typed; gap: minor: polled each tick, not on the wake event
 LevelLoadingScreen.updateNarratedWidget	port	crates/horizon-client/src/game/interface/screen_info.rs::level_loading	loading.progress with the server progress floored to a percent, in the title's place, said again every 2 s
 LevelLoadingScreen.extractChunksForRendering	port	crates/horizon-client-render/src/level_loading.rs::draw	chunk status colours; gap: minor: the debug red centre square is not drawn
