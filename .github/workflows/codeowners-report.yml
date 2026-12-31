@@ -1,0 +1,37 @@
+name: CODEOWNERS report
+# Permissions can change without a commit. Run independently of PRs, merges and releases.
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  report:
+    if: github.repository == 'horizon-rust/horizon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check both public main branches
+        shell: bash
+        run: |
+          failed=0
+          for repo in horizon-rust/horizon horizon-rust/horizon-mods; do
+            echo "### [$repo](https://github.com/$repo/blob/main/.github/CODEOWNERS)" >> "$GITHUB_STEP_SUMMARY"
+            # Bound Retry-After and truncate the previous response even if curl writes nothing.
+            if ! curl -q --fail --silent --show-error --retry 2 --retry-max-time 30 --max-time 15 \
+                "https://api.github.com/repos/$repo/codeowners/errors?ref=main" > report.json ||
+               ! jq -se 'length == 1 and (.[0].errors | type == "array")' report.json >/dev/null; then
+              echo "::error::Could not check CODEOWNERS for $repo"
+              echo "GitHub validation unavailable. Run the report again." >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            elif jq -e '.errors | length > 0' report.json >/dev/null; then
+              echo "::error::GitHub reported CODEOWNERS errors in $repo"
+              jq -r '.errors[] | "- Line \(.line) — \(.kind | @html)"' report.json >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            else
+              echo "GitHub reported no errors." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          exit "$failed"

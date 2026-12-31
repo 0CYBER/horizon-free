@@ -60,6 +60,17 @@ The Nightly's macOS builds and its smoke test run on GitHub's hosted macOS runne
 they wait for run on Blacksmith's. parity-main, a second look every night, runs on the dedicated z2-mini Linux runner
 described below; no Nightly waits for it.
 
+## Checking code owners
+
+The [CODEOWNERS report](https://github.com/horizon-rust/horizon/actions/workflows/codeowners-report.yml)
+checks both Horizon and horizon-mods on `main` daily at 07:17 UTC. Run it by hand after team permission
+changes. Its summary links each file and lists the lines GitHub flagged. For an unknown owner, check
+the team name, visibility and the team's own Write access to that repository. Individual members'
+permissions cannot substitute for the team's access.
+
+Only the report fails if GitHub finds errors or cannot validate a file. PRs, the merge queue, releases
+and admin overrides stay independent of it.
+
 ## Self-hosted runners are offline
 
 Some jobs require a dedicated runner with Minecraft files or a signing Mac
