@@ -474,11 +474,15 @@ pub(super) fn run(action: InstanceCmd, as_json: bool) -> Result<(), String> {
                 }
                 Dropped::Modpack => {
                     let pack = modpacks::import(&file, &|line: String| eprintln!("{line}"))?;
-                    println!("{} ({})", modpacks::outcome(&pack), pack.summary());
-                    println!(
-                        "Port and play it: horizon-launcher modpack port {}",
-                        pack.slug
-                    );
+                    if as_json {
+                        json(content::modpack_json(&pack));
+                    } else {
+                        println!("{} ({})", modpacks::outcome(&pack), pack.summary());
+                        println!(
+                            "Port and play it: horizon-launcher modpack port {}",
+                            pack.slug
+                        );
+                    }
                 }
                 // A game build is its own command: nothing signed it, so only
                 // `import-build --trust-unsigned` installs one. This command is
@@ -496,10 +500,13 @@ pub(super) fn run(action: InstanceCmd, as_json: bool) -> Result<(), String> {
                         None => instances::selected(),
                     };
                     let p = horizon_launcher::packs::add(&i.home, &file)?;
-                    println!(
-                        "Added {} to {}: turn it on with horizon-launcher packs on",
-                        p.title, i.name
-                    );
+                    match as_json {
+                        true => json(content::pack_json(&p)),
+                        false => println!(
+                            "Added {} to {}: turn it on with horizon-launcher packs on",
+                            p.title, i.name
+                        ),
+                    }
                 }
                 Dropped::DataPack => {
                     return Err(format!(

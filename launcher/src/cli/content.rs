@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn pack_json(p: &horizon_launcher::packs::Pack) -> serde_json::Value {
+    serde_json::json!({
+        "kind": format!("{:?}", p.kind).to_lowercase(), "file": p.file, "title": p.title,
+        "description": p.description, "enabled": p.enabled, "path": p.path,
+    })
+}
+
 pub(super) fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> {
     use horizon_launcher::packs::{self, Kind};
     let home = |instance: Option<String>| -> Result<PathBuf, String> {
@@ -8,11 +15,15 @@ pub(super) fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> 
             None => instances::selected().home,
         })
     };
-    let value = |p: &packs::Pack| {
-        serde_json::json!({
-            "kind": format!("{:?}", p.kind).to_lowercase(), "file": p.file, "title": p.title,
-            "description": p.description, "enabled": p.enabled, "path": p.path,
-        })
+    let set = |home: PathBuf, kind: Kind, query: &str, on: bool| -> Result<(), String> {
+        let mut pack = packs::find(&home, kind, query)?;
+        packs::set_enabled(&home, &pack, on)?;
+        pack.enabled = on;
+        match as_json {
+            true => json(pack_json(&pack)),
+            false => println!("{} is {}.", pack.title, if on { "on" } else { "off" }),
+        }
+        Ok(())
     };
     match action {
         PacksCmd::List { kind, instance } => {
@@ -23,7 +34,7 @@ pub(super) fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> 
             };
             let all: Vec<packs::Pack> = kinds.iter().flat_map(|k| packs::list(&home, *k)).collect();
             if as_json {
-                json(all.iter().map(value).collect());
+                json(all.iter().map(pack_json).collect());
             }
             for k in kinds.iter().filter(|_| !as_json) {
                 println!("{}:", k.folder());
@@ -43,7 +54,7 @@ pub(super) fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> 
         PacksCmd::Add { file, instance } => {
             let pack = packs::add(&home(instance)?, &file)?;
             match as_json {
-                true => json(value(&pack)),
+                true => json(pack_json(&pack)),
                 false => println!("Added {} to {} (off).", pack.file, pack.kind.folder()),
             }
         }
@@ -51,12 +62,12 @@ pub(super) fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> 
             pack,
             kind,
             instance,
-        } => set_pack(&home(instance)?, kind.into(), &pack, true)?,
+        } => set(home(instance)?, kind.into(), &pack, true)?,
         PacksCmd::Off {
             pack,
             kind,
             instance,
-        } => set_pack(&home(instance)?, kind.into(), &pack, false)?,
+        } => set(home(instance)?, kind.into(), &pack, false)?,
         PacksCmd::Remove {
             pack,
             kind,
@@ -65,23 +76,18 @@ pub(super) fn game_packs(action: PacksCmd, as_json: bool) -> Result<(), String> 
             let home = home(instance)?;
             let p = packs::find(&home, kind.into(), &pack)?;
             packs::remove(&home, &p)?;
-            println!("{} is in the trash.", p.file);
+            trashed(&p.file, &p.file, &p.path, as_json);
         }
     }
     Ok(())
 }
 
-fn set_pack(
-    home: &std::path::Path,
-    kind: horizon_launcher::packs::Kind,
-    query: &str,
-    on: bool,
-) -> Result<(), String> {
-    use horizon_launcher::packs;
-    let pack = packs::find(home, kind, query)?;
-    packs::set_enabled(home, &pack, on)?;
-    println!("{} is {}.", pack.title, if on { "on" } else { "off" });
-    Ok(())
+/// Reports what went to the trash: `id` is what the commands take.
+fn trashed(id: &str, name: &str, path: &std::path::Path, as_json: bool) {
+    match as_json {
+        true => json(serde_json::json!({ "deleted": id, "trashed": path })),
+        false => println!("{name} is in the trash."),
+    }
 }
 
 pub(super) fn screenshots(action: ScreenshotsCmd, as_json: bool) -> Result<(), String> {
@@ -122,7 +128,7 @@ pub(super) fn screenshots(action: ScreenshotsCmd, as_json: bool) -> Result<(), S
         } => {
             let shot = screenshots::find(&home(instance)?, &screenshot)?;
             screenshots::delete(&shot)?;
-            println!("{} is in the trash.", shot.name);
+            trashed(&shot.name, &shot.name, &shot.path, as_json);
         }
     }
     Ok(())
@@ -135,17 +141,13 @@ pub(super) fn multiplayer(action: MultiplayerCmd, as_json: bool) -> Result<(), S
             None => instances::selected().home,
         })
     };
+    let value = |s: &server_list::Server| serde_json::json!({ "name": s.name, "address": s.ip, "icon": s.icon.is_some() });
     match action {
         MultiplayerCmd::List { instance } => {
             let home = home(instance)?;
             let servers = server_list::List::load(&home).servers();
             if as_json {
-                json(
-                    servers
-                        .iter()
-                        .map(|s| serde_json::json!({ "name": s.name, "address": s.ip, "icon": s.icon.is_some() }))
-                        .collect(),
-                );
+                json(servers.iter().map(value).collect());
             } else if servers.is_empty() {
                 println!("No servers in {}", home.join("servers.dat").display());
             }
@@ -162,7 +164,12 @@ pub(super) fn multiplayer(action: MultiplayerCmd, as_json: bool) -> Result<(), S
             let mut list = server_list::List::load(&home);
             list.add(name.as_deref().unwrap_or(""), &address)?;
             list.save(&home)?;
-            println!("Added {}.", address.trim());
+            // `add` puts it last.
+            let added = list.servers().pop();
+            match added.filter(|_| as_json) {
+                Some(server) => json(value(&server)),
+                None => println!("Added {}.", address.trim()),
+            }
         }
         MultiplayerCmd::Remove { server, instance } => {
             let home = home(instance)?;
@@ -170,7 +177,10 @@ pub(super) fn multiplayer(action: MultiplayerCmd, as_json: bool) -> Result<(), S
             let (i, _) = server_list::find(&list, &server)?;
             let gone = list.remove(i)?;
             list.save(&home)?;
-            println!("Removed {} ({}).", gone.name, gone.ip);
+            match as_json {
+                true => json(serde_json::json!({ "removed": value(&gone) })),
+                false => println!("Removed {} ({}).", gone.name, gone.ip),
+            }
         }
     }
     Ok(())
@@ -195,6 +205,7 @@ pub(super) fn worlds(action: WorldsCmd, as_json: bool) -> Result<(), String> {
             "last_played_ms": millis, "size": w.size, "path": w.path, "icon": w.icon,
         })
     };
+    let pack_value = |p: &datapacks::DataPack| serde_json::json!({ "file": p.file, "description": p.description, "enabled": p.enabled, "path": p.path });
     match action {
         WorldsCmd::List { instance } => {
             let home = home(instance)?;
@@ -233,18 +244,13 @@ pub(super) fn worlds(action: WorldsCmd, as_json: bool) -> Result<(), String> {
             let home = home(instance)?;
             let w = worlds::find(&home, &world)?;
             worlds::delete(&w)?;
-            println!("{} is in the trash.", w.name);
+            trashed(&w.folder, &w.name, &w.path, as_json);
         }
         WorldsCmd::DatapackList { world, instance } => {
             let w = worlds::find(&home(instance)?, &world)?;
             let packs = datapacks::list(&w.path);
             if as_json {
-                json(
-                    packs
-                        .iter()
-                        .map(|p| serde_json::json!({ "file": p.file, "description": p.description, "enabled": p.enabled, "path": p.path }))
-                        .collect(),
-                );
+                json(packs.iter().map(pack_value).collect());
             } else if packs.is_empty() {
                 println!("No data packs in {}", w.name);
             }
@@ -260,10 +266,13 @@ pub(super) fn worlds(action: WorldsCmd, as_json: bool) -> Result<(), String> {
         } => {
             let w = worlds::find(&home(instance)?, &world)?;
             let p = datapacks::add(&w.path, &file)?;
-            println!(
-                "Added {} to {}: the game turns it on when the world opens.",
-                p.file, w.name
-            );
+            match as_json {
+                true => json(pack_value(&p)),
+                false => println!(
+                    "Added {} to {}: the game turns it on when the world opens.",
+                    p.file, w.name
+                ),
+            }
         }
         WorldsCmd::DatapackRemove {
             world,
@@ -273,7 +282,7 @@ pub(super) fn worlds(action: WorldsCmd, as_json: bool) -> Result<(), String> {
             let w = worlds::find(&home(instance)?, &world)?;
             let p = datapacks::find(&w.path, &pack)?;
             datapacks::remove(&w.path, &p)?;
-            println!("{} is in the trash.", p.file);
+            trashed(&p.file, &p.file, &p.path, as_json);
         }
     }
     Ok(())
@@ -299,6 +308,16 @@ pub(super) fn pack_play_command(
     Ok((cmd, recheck))
 }
 
+pub(super) fn modpack_json(p: &horizon_launcher::modpacks::Imported) -> serde_json::Value {
+    use horizon_port_pack::report::Status;
+    serde_json::json!({
+        "pack": p.slug, "name": p.title(), "summary": p.summary(),
+        "counts": Status::ALL.iter().map(|s| (s.label(), p.count(*s))).collect::<std::collections::BTreeMap<_, _>>(),
+        "portable": p.portable, "ported_mods": p.mods.len(), "jars": p.jars(),
+        "report": p.work.join("coverage.md"),
+    })
+}
+
 pub(super) fn modpack(action: ModpackCmd, as_json: bool) -> Result<i32, String> {
     use horizon_launcher::browser::horizon;
     use horizon_launcher::modpacks::{self, Imported};
@@ -318,12 +337,7 @@ pub(super) fn modpack(action: ModpackCmd, as_json: bool) -> Result<i32, String> 
             .map(|s| format!("{} {}", p.count(*s), s.label()))
             .collect();
         if as_json {
-            json(serde_json::json!({
-                "pack": p.slug, "name": p.title(), "summary": p.summary(),
-                "counts": Status::ALL.iter().map(|s| (s.label(), p.count(*s))).collect::<std::collections::BTreeMap<_, _>>(),
-                "portable": p.portable, "ported_mods": p.mods.len(), "jars": p.jars(),
-                "report": p.work.join("coverage.md"),
-            }));
+            json(modpack_json(p));
         } else {
             println!(
                 "{}  ({})\n  {}\n  {}",
@@ -348,24 +362,28 @@ pub(super) fn modpack(action: ModpackCmd, as_json: bool) -> Result<i32, String> 
         ModpackCmd::List => {
             let packs = modpacks::list();
             let registry = horizon::pack::list();
-            if packs.is_empty() && registry.is_empty() && !as_json {
+            if as_json {
+                let listed = registry.iter().map(|p| {
+                    serde_json::json!({
+                        "pack": p.id, "name": p.name, "version": p.version, "source": "horizon",
+                        "mods": p.mods,
+                    })
+                });
+                json(packs.iter().map(modpack_json).chain(listed).collect());
+                return Ok(0);
+            }
+            if packs.is_empty() && registry.is_empty() {
                 println!("No modpack imported yet: horizon-launcher modpack import <pack>");
             }
             packs.iter().for_each(show);
             for p in &registry {
-                if as_json {
-                    json(
-                        serde_json::json!({"pack": p.id, "name": p.name, "version": p.version, "source": "horizon", "mods": p.mods}),
-                    );
-                } else {
-                    println!(
-                        "{} {}  ({}, from Horizon's registry)\n  {}",
-                        p.name,
-                        p.version,
-                        p.id,
-                        p.mods.join(", ")
-                    );
-                }
+                println!(
+                    "{} {}  ({}, from Horizon's registry)\n  {}",
+                    p.name,
+                    p.version,
+                    p.id,
+                    p.mods.join(", ")
+                );
             }
         }
         ModpackCmd::Import { path } => show(&modpacks::import(&path, log)?),

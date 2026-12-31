@@ -1,5 +1,17 @@
 use super::*;
 
+/// Reports a mod turned on or off.
+fn switched(e: &horizon_launcher::browser::installed::Entry, on: bool, as_json: bool) {
+    match as_json {
+        true => {
+            let mut value = serde_json::to_value(e).unwrap_or_default();
+            value["enabled"] = on.into();
+            json(value);
+        }
+        false => println!("{} is {}.", e.title, if on { "on" } else { "off" }),
+    }
+}
+
 /// Installs the native mods of `found` (a GitHub link, resolved) into the game folder `home`: the
 /// warning and the exact source link first, and nothing downloaded without `trust`.
 pub(super) fn run(action: ModsCmd, as_json: bool) -> Result<(), String> {
@@ -325,8 +337,12 @@ pub(super) fn run(action: ModsCmd, as_json: bool) -> Result<(), String> {
                     .filter(|t| backend::check_prepared(t))
                     .map(|t| backend::resources(&t));
                 let pack = modpacks::import_and_port(&file, resources.as_deref(), log)?;
-                println!("{} ({})", modpacks::outcome(&pack), pack.summary());
-                println!("Play it: horizon-launcher modpack play {}", pack.slug);
+                if as_json {
+                    json(content::modpack_json(&pack));
+                } else {
+                    println!("{} ({})", modpacks::outcome(&pack), pack.summary());
+                    println!("Play it: horizon-launcher modpack play {}", pack.slug);
+                }
                 return Ok(());
             }
             let done = match &java {
@@ -502,14 +518,20 @@ pub(super) fn run(action: ModsCmd, as_json: bool) -> Result<(), String> {
             if java.is_none() && github_mods::origin(&home, &project).is_some() =>
         {
             github_mods::remove(&home, &project)?;
-            println!("Removed {project} (installed from GitHub).");
+            match as_json {
+                true => json(serde_json::json!({ "removed": project })),
+                false => println!("Removed {project} (installed from GitHub)."),
+            }
         }
         ModsCmd::Remove { project, .. } => {
             let e = match java {
                 Some(_) => java_instance::remove(&home, &project)?,
                 None => installed::remove(&home, &project)?,
             };
-            println!("Removed {} ({}).", e.title, e.file);
+            match as_json {
+                true => json(serde_json::json!({ "removed": entry_json(&e) })),
+                false => println!("Removed {} ({}).", e.title, e.file),
+            }
         }
         ModsCmd::Enable { project, .. } | ModsCmd::Disable { project, .. } if java.is_some() => {
             let e = installed::Installed::load(&home)?
@@ -517,7 +539,7 @@ pub(super) fn run(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 .cloned()
                 .ok_or_else(|| format!("{project} wasn't installed by the browser."))?;
             java_instance::set_on(&home, &e, on)?;
-            println!("{} is {}.", e.title, if on { "on" } else { "off" });
+            switched(&e, on, as_json);
         }
         ModsCmd::Enable { project, .. } | ModsCmd::Disable { project, .. } => {
             let e = installed::Installed::load(&home)?
@@ -540,7 +562,7 @@ pub(super) fn run(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 }
             }
             horizon_launcher::browser::java::set_enabled(&home, id, on)?;
-            println!("{} is {}.", e.title, if on { "on" } else { "off" });
+            switched(&e, on, as_json);
         }
     }
     Ok(())
