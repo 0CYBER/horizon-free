@@ -1111,7 +1111,7 @@ fn reviews_resource_pack(kind: PackKind, source: SourceId, java: Option<&Target>
 
 /// Whether a done line fits the toast whole: one line, short enough not to be cut off in the
 /// top bar. A longer result (a modpack's summary and what it left off) stays on the page.
-fn toasts(done: &str) -> bool {
+pub(crate) fn toasts(done: &str) -> bool {
     !done.contains('\n') && done.chars().count() <= 80
 }
 

@@ -86,8 +86,41 @@ impl NativeStateMemo {
 
 /// The running or finished native snapshot; serialize readers to avoid racing cache leases.
 pub(super) struct RouteMemo {
+    home: std::path::PathBuf,
+    /// The game build the routes were judged against.
+    base: Option<String>,
     key: String,
-    result: Option<Result<native_mods::Routes, String>>,
+    /// While `pending`, the routes last found for this folder.
+    routes: native_mods::Routes,
+    pending: bool,
+}
+
+impl RouteMemo {
+    fn routes_for(&self, home: &std::path::Path, base: Option<&str>) -> native_mods::Routes {
+        if self.home == home && self.base.as_deref() == base {
+            self.routes.clone()
+        } else {
+            native_mods::Routes::default()
+        }
+    }
+}
+
+/// What to show after a read of the folder, given the routes shown until then. A mod that is off
+/// isn't read, so its last route stays for when it is turned back on. A failed read says nothing
+/// about the mods that are on: their old routes go.
+fn carried(
+    read: Result<native_mods::Routes, String>,
+    last: &native_mods::Routes,
+    is_on: impl Fn(&str) -> bool,
+) -> native_mods::Routes {
+    let failed = read.is_err();
+    let mut routes = read.unwrap_or_default();
+    for (id, route) in &last.mods {
+        if !(failed && is_on(id)) && !routes.mods.iter().any(|(read, _)| read == id) {
+            routes.mods.push((id.clone(), route.clone()));
+        }
+    }
+    routes
 }
 
 /// The update check for one instance and newer game, while it runs (`None`) and once it ended.
@@ -1210,34 +1243,55 @@ impl Launcher {
             self.settings.native_mods_allowed_at
         );
         let mut memo = self.mods.native_routes.borrow_mut();
-        if let Some(previous) = memo.as_ref() {
-            let Some(result) = &previous.result else {
-                return native_mods::Routes::default();
-            };
-            if previous.key == key {
-                return result.as_ref().ok().cloned().unwrap_or_default();
-            }
+        // A switch changes the key: the folder's last routes stay up while it is read again,
+        // so the other rows don't flicker.
+        let last = memo
+            .as_ref()
+            .map(|memo| memo.routes_for(&home, base.as_deref()))
+            .unwrap_or_default();
+        if memo
+            .as_ref()
+            .is_some_and(|memo| memo.pending || memo.key == key)
+        {
+            return last;
         }
         *memo = Some(RouteMemo {
+            home: home.clone(),
+            base: base.clone(),
             key: key.clone(),
-            result: None,
+            routes: last.clone(),
+            pending: true,
         });
         drop(memo);
+        let read = home.clone();
+        let judged = base.clone();
         let work = cx.background_executor().spawn(async move {
-            native_mods::routes(&home, base.as_deref()).map_err(String::from)
+            native_mods::routes(&read, base.as_deref()).map_err(String::from)
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                *this.mods.native_routes.borrow_mut() = Some(RouteMemo {
-                    key,
-                    result: Some(result),
+                let mut memo = this.mods.native_routes.borrow_mut();
+                let last = memo
+                    .as_ref()
+                    .map(|memo| memo.routes_for(&home, judged.as_deref()))
+                    .unwrap_or_default();
+                let routes = carried(result, &last, |id| {
+                    horizon_launcher::browser::java::is_enabled(&home, id)
                 });
+                *memo = Some(RouteMemo {
+                    home,
+                    base: judged,
+                    key,
+                    routes,
+                    pending: false,
+                });
+                drop(memo);
                 cx.notify();
             });
         })
         .detach();
-        native_mods::Routes::default()
+        last
     }
 
     /// What the chip and menu of native mod `mod_id` say: its glyph and colour, a headline and why,
@@ -1734,6 +1788,36 @@ mod native_state_tests {
             crate::Launcher::stay_choice_label("", "nightly-2026.12.13"),
             native_mods::fit::dont_build()
         );
+    }
+
+    fn routes_of(ids: &[&str]) -> native_mods::Routes {
+        native_mods::Routes {
+            mods: (ids.iter())
+                .map(|id| (id.to_string(), Route::Prebuilt))
+                .collect(),
+            unavailable: None,
+        }
+    }
+
+    #[test]
+    fn cached_routes_belong_to_one_folder_and_game_build() {
+        let memo = RouteMemo {
+            home: "home".into(),
+            base: Some("26.3".into()),
+            key: String::new(),
+            routes: routes_of(&["a"]),
+            pending: false,
+        };
+        let home = std::path::Path::new("home");
+        assert_eq!(memo.routes_for(home, Some("26.3")), routes_of(&["a"]));
+        assert_eq!(memo.routes_for(home, Some("26.4")), routes_of(&[]));
+    }
+
+    #[test]
+    fn a_failed_read_keeps_only_the_routes_of_mods_that_are_off() {
+        let last = routes_of(&["on", "off"]);
+        let kept = carried(Err("unreadable".into()), &last, |id| id == "on");
+        assert_eq!(kept, routes_of(&["off"]));
     }
 
     #[test]

@@ -672,28 +672,9 @@ impl Launcher {
             right.child(if named {
                 self.with_reason(disabled(flip), reason)
             } else {
-                let display_name = display_name.clone();
+                let local = row.clone();
                 flip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if native && !on && this.settings.native_mods_allowed_at.is_none() {
-                        this.pending_consent = Some(PendingConsent::Local(
-                            native_consent::NamedMod::untracked(id.clone(), &display_name),
-                        ));
-                        cx.notify();
-                        return;
-                    }
-                    let home = this.mods.home();
-                    // An update holds the folder: the window doesn't wait for it.
-                    let Some(_lock) = horizon_launcher::browser::try_lock_home(&home) else {
-                        this.mods.message =
-                            Some(Err(tr("Wait for the current operation to finish.").into()));
-                        cx.notify();
-                        return;
-                    };
-                    this.mods.message =
-                        horizon_launcher::browser::java::set_enabled(&home, &id, !on)
-                            .err()
-                            .map(Err);
-                    this.instance_mods_changed();
+                    this.switch_native_mod(&local, on);
                     cx.notify();
                 }))
             })

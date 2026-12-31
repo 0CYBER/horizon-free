@@ -75,6 +75,22 @@ impl ModRow {
         self.native.as_ref().is_none_or(|n| n.switch)
     }
 
+    /// Whether the row says how its mod fits the game.
+    /// Not while it is off: the route kept for it is for when it returns.
+    pub(super) fn shows_route(&self) -> bool {
+        self.on && self.has_switch()
+    }
+
+    /// The native mod the Blocks row's route chip is about, if it has one.
+    fn route_chip_id(&self) -> Option<&str> {
+        self.kind
+            .as_ref()
+            .filter(|(kind, _)| *kind == ModKind::Native)
+            // Its menu can turn the mod off: not from a row that may not switch that id.
+            .filter(|_| self.shows_route())
+            .map(|(_, id)| id.as_str())
+    }
+
     /// Its file on disk: a turned-off Java jar is stored with `.disabled`.
     pub(super) fn actual_file(&self) -> String {
         if !self.on && self.file.ends_with(".jar") {
@@ -915,6 +931,14 @@ impl Launcher {
         }
     }
 
+    /// Says how a switch went, done or failed, over the page: on it, the line would push the
+    /// list down.
+    pub(super) fn say_switch(&mut self) {
+        if let Some(Ok(said) | Err(said)) = self.mods.message.take() {
+            crate::glass_toast::say(said);
+        }
+    }
+
     pub(super) fn switch_mod(&mut self, row: &ModRow) {
         // A row kept up while the folder is read again may be stale: a registry mod's switch
         // flips what is on disk, which could be the other way from what the row shows. It
@@ -945,7 +969,9 @@ impl Launcher {
                 }
             }
         }
+        // A failed switch leaves the row as it was: read the message before saying it.
         self.mark_switched(!row.on, |r| r.file == row.file);
+        self.say_switch();
         self.instance_mods.invalidate();
     }
 
@@ -1136,12 +1162,8 @@ impl Launcher {
             night::RADIUS_CONTROL,
         );
         let chip = row
-            .kind
-            .as_ref()
-            .filter(|(kind, _)| *kind == ModKind::Native)
-            // Its menu can turn the mod off: not from a row that may not switch that id.
-            .filter(|_| row.has_switch())
-            .and_then(|(_, id)| native_snapshot.and_then(|snap| self.route_chip_in(id, snap, cx)));
+            .route_chip_id()
+            .and_then(|id| native_snapshot.and_then(|snap| self.route_chip_in(id, snap, cx)));
         let controls = if row.missing {
             // A missing file has nothing to switch: its one action is Remove.
             let doomed = row.clone();

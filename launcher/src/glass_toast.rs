@@ -40,6 +40,18 @@ fn current() -> Option<(String, u64, bool)> {
         .map(|l| (l.0.clone(), l.2, l.1.elapsed() >= SHOWN))
 }
 
+/// Whether `line` is drawn floating over the page rather than in the top bar, which would cut
+/// a long one short.
+fn floats(line: &str, glass: bool, wide: bool, covered: bool) -> bool {
+    !(glass && wide && !covered && crate::mods_page::toasts(line))
+}
+
+/// What the toast is saying now.
+#[cfg(test)]
+pub(super) fn said() -> Option<String> {
+    current().map(|line| line.0)
+}
+
 /// How far the line is in, 0 to 1: it fades in as it is said and out when its time is up, and
 /// a new line said while one fades out turns back from where it was.
 fn shown(leaving: bool) -> f32 {
@@ -78,7 +90,7 @@ impl Launcher {
     /// The top bar's line, on a wide window (`hidden … xl:block`).
     pub(super) fn toast_in_topbar(&self) -> Option<Div> {
         (self.window_width >= 1280.).then(|| {
-            let line = current();
+            let line = current().filter(|l| crate::mods_page::toasts(&l.0));
             let p = line.as_ref().map_or(0., |l| shown(l.2));
             ui::text(13., FontWeight::NORMAL, 0.7)
                 .flex_1()
@@ -97,10 +109,10 @@ impl Launcher {
     pub(super) fn toast_float(&self) -> Option<Div> {
         let t = self.theme;
         let covered = self.asking_consent() || self.asking_owner();
-        if t.glass && self.window_width >= 1280. && !covered {
+        let (said, _, leaving) = current()?;
+        if !floats(&said, t.glass, self.window_width >= 1280., covered) {
             return None;
         }
-        let (said, _, leaving) = current()?;
         let p = shown(leaving);
         let (toast, line) = if t.glass {
             let line = ui::text(13., FontWeight::NORMAL, ink::FULL).text_color(white(ink::FULL));
@@ -121,6 +133,8 @@ impl Launcher {
                 .child(
                     toast
                         .relative()
+                        // A long line wraps inside the window.
+                        .min_w_0()
                         .px(px(16.))
                         .py(px(12.))
                         .opacity(p)
@@ -128,5 +142,16 @@ impl Launcher {
                         .child(line.relative().child(said)),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::floats;
+
+    #[test]
+    fn a_line_too_long_for_the_top_bar_floats_whole() {
+        assert!(!floats("Short.", true, true, false));
+        assert!(floats(&"A long reason. ".repeat(12), true, true, false));
     }
 }
