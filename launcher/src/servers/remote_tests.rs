@@ -77,6 +77,18 @@ fn problems_say_what_to_do() {
         ),
         "The game is starting or stopping: try again in a moment"
     );
+    // The server's own words are not a failed ssh connection.
+    assert_eq!(
+        says(
+            1,
+            "horizon-server: /srv/mc/server.toml: Permission denied (os error 13)"
+        ),
+        "/srv/mc/server.toml: Permission denied (os error 13)"
+    );
+    assert_eq!(
+        says(1, "horizon-server: the game didn't answer: timed out"),
+        "The game didn't answer: timed out"
+    );
 }
 
 /// The check, with a stand-in for ssh that runs the remote line in a local shell.

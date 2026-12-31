@@ -139,25 +139,30 @@ pub fn explain(host: &str, dir: &str, code: Option<i32>, stderr: &str) -> String
             &[("dir", dir), ("host", host)],
         );
     }
-    if has("Permission denied") {
+    // Only ssh's own failures end with 255: the same words from the server there are its own.
+    if code == Some(255) && has("Permission denied") {
         return trf(
             "{host} didn't accept your SSH key. Set one up once with ssh-copy-id {host} (or your host's control panel), then try again.",
             &[("host", host)],
         );
     }
-    if has("Host key verification failed") || has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+    if code == Some(255)
+        && (has("Host key verification failed") || has("REMOTE HOST IDENTIFICATION HAS CHANGED"))
+    {
         return trf(
             "ssh doesn't know {host}'s key yet, or it changed. Connect once in a terminal with ssh {host} to check and accept it.",
             &[("host", host)],
         );
     }
-    if has("Could not resolve hostname") {
+    if code == Some(255) && has("Could not resolve hostname") {
         return trf(
             "There's no computer called {host}. Check the address.",
             &[("host", host)],
         );
     }
-    if has("timed out") || has("Connection refused") || has("No route to host") {
+    if code == Some(255)
+        && (has("timed out") || has("Connection refused") || has("No route to host"))
+    {
         return trf(
             "Can't reach {host}. It may be off, or its SSH port closed.",
             &[("host", host)],
