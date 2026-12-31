@@ -1345,6 +1345,7 @@ pub(super) fn make(
         particle.model = Some(model);
     }
     particle.orientation = super::polytone_gpu::Orientation::parse(&def.rotation_mode);
+    particle.render_offset = def.offset;
     particle.additive = def.render_type == RenderType::AdditiveTranslucent;
     // `light_level`: the block light the particle gives itself (wiki "Custom Particle Types"),
     // a floor under the light where it is, as GPU particles have.

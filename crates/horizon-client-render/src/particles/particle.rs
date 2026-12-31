@@ -49,6 +49,7 @@ impl Particle {
             polytone_type: None,
             model: None,
             orientation: polytone_gpu::Orientation::Camera,
+            render_offset: [0.0; 3],
             additive: false,
             group: None,
         }

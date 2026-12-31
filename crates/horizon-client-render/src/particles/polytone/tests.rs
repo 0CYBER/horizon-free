@@ -1498,3 +1498,66 @@ fn packed_rgb_integer_colormaps_tint_custom_particles() {
     assert_eq!(&q.rgba[..3], &rgb);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn custom_particle_offset_shifts_rendered_quad_without_moving_physics() {
+    let blocks = blocks();
+    let root = pack(&[
+        (
+            "assets/test/polytone/custom_particles/spark.json",
+            serde_json::json!({
+                "has_physics": false,
+                "rotation_mode": "none",
+                "offset": [0.25, 0.42, -0.5],
+                "initializer": {"lifetime": "10", "size": "0.5"}
+            }),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/player.json",
+            serde_json::json!({"emitters": [{"particle": "test:spark", "chance": "1"}]}),
+        ),
+    ]);
+    let scene = scene(blocks);
+    let level = ParticleLevel {
+        world: &scene.world,
+        facts: &scene.facts,
+        collision: &scene.collision,
+        player: None,
+        cached_chunk: std::cell::Cell::new(None),
+    };
+    let mut engine = engine(Registry::read(
+        &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
+        Default::default(),
+        blocks,
+    ));
+    engine.rects.resize(13, None);
+    engine.rects[10] = Some(crate::hud::Rect {
+        u0: 0.0,
+        v0: 0.0,
+        u1: 1.0,
+        v1: 1.0,
+        w: 16,
+        h: 16,
+    });
+
+    engine.polytone_entity(&level, "minecraft:player", [1.5, 65.0, 1.5]);
+    engine.tick(&level);
+    assert_eq!(engine.particles.len(), 1);
+    // Physics position stays at the spawn point; only rendering shifts by `offset`.
+    assert_eq!(engine.particles[0].position, [1.5, 65.0, 1.5]);
+
+    let mut verts = Vec::new();
+    engine.render(
+        DVec3::new(1.5, 65.0, 1.5),
+        glam::Quat::IDENTITY,
+        0.0,
+        &|_| 0xFF,
+        &mut verts,
+    );
+    assert_eq!(verts.len(), 4);
+    let avg = |axis: usize| verts.iter().map(|v| v.pos[axis]).sum::<f32>() / 4.0;
+    assert!((avg(0) - 0.25).abs() < 1e-5, "x center: {}", avg(0));
+    assert!((avg(1) - 0.42).abs() < 1e-5, "y center: {}", avg(1));
+    assert!((avg(2) + 0.5).abs() < 1e-5, "z center: {}", avg(2));
+    std::fs::remove_dir_all(root).unwrap();
+}

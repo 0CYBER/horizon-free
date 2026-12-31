@@ -318,6 +318,8 @@ pub struct Particle {
     model: Option<std::sync::Arc<polytone_model::ParticleModel>>,
     /// How a Polytone custom particle's quad turns (`rotation_mode`).
     orientation: polytone_gpu::Orientation,
+    /// World-space render offset (`offset: [x, y, z]`) applied when drawing and culling.
+    render_offset: [f32; 3],
     /// Blended additively (a Polytone `additive_translucent` particle).
     additive: bool,
     /// The registered render group this particle belongs to, none for the built-in group.

@@ -374,9 +374,9 @@ impl Store {
                     (0.0, 0.0)
                 };
                 let world = [
-                    at[0] + offset[0] + sway,
-                    at[1] + offset[1],
-                    at[2] + offset[2] + sway_z,
+                    at[0] + offset[0] + f64::from(self.def.offset[0]) + sway,
+                    at[1] + offset[1] + f64::from(self.def.offset[1]),
+                    at[2] + offset[2] + f64::from(self.def.offset[2]) + sway_z,
                 ];
                 let block = ParticleLevel::block_at(world);
                 let packed = light_cache.get(block, light_at);

@@ -108,7 +108,12 @@ fn world_section(position: [f64; 3]) -> Option<[i32; 3]> {
 /// A position that is not finite as a float is dropped: `FrustumIntersection.testPoint`'s
 /// comparisons fail on it.
 pub(super) fn in_view(view: &crate::gfx::JoinedFrusta, particle: &Particle, camera: DVec3) -> bool {
-    let at = (DVec3::from_array(particle.position) - camera).as_vec3();
+    let world = [
+        particle.position[0] + f64::from(particle.render_offset[0]),
+        particle.position[1] + f64::from(particle.render_offset[1]),
+        particle.position[2] + f64::from(particle.render_offset[2]),
+    ];
+    let at = (DVec3::from_array(world) - camera).as_vec3();
     at.is_finite() && view.contains_point(at)
 }
 
