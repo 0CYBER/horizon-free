@@ -618,14 +618,18 @@ impl TransportHarness {
     }
 }
 
-fn copper_golem_at(pos: Vec3) -> Mob {
+fn copper_golem_kind() -> Arc<crate::mobs::MobType> {
     let mut kind = crate::mobs::sensor_scan_tests::kind();
     let k = Arc::make_mut(&mut kind);
     k.id = "minecraft:copper_golem".into();
     k.species = crate::mobs::Species::CopperGolem;
     k.width = 0.49;
     k.height = 0.98;
-    let mut m = Mob::new(1, kind, pos, 0.0);
+    kind
+}
+
+fn copper_golem_at(pos: Vec3) -> Mob {
+    let mut m = Mob::new(1, copper_golem_kind(), pos, 0.0);
     super::super::animal_brain::init(&mut m, 1);
     m
 }
@@ -838,4 +842,50 @@ fn replacing_right_half_with_non_chest_never_reads_or_writes_it() {
         assert_eq!(h.count_in_be(left, "minecraft:gold_ingot"), 4);
         assert!(held(&golem).is_none());
     }
+}
+
+#[test]
+fn a_golem_loaded_with_an_item_in_hand_puts_it_in_a_chest() {
+    use horizon_core::nbt::Tag;
+    let mut h = TransportHarness::new();
+    let left = [0, 64, 0];
+    let right = [1, 64, 0];
+    for (pos, state) in [(left, h.chest_left), (right, h.chest_right)] {
+        h.world.set(pos[0], pos[1], pos[2], state).unwrap();
+        h.world
+            .block_entities
+            .insert((pos[0], pos[1], pos[2]), BlockEntity::Chest(vec![None; 27]));
+    }
+    let saved = Tag::compound([
+        ("id", Tag::String("minecraft:copper_golem".into())),
+        (
+            "Pos",
+            Tag::List(
+                [0.5_f64, 64.0, 1.3]
+                    .map(|v| Tag::Double(v.to_bits()))
+                    .into(),
+            ),
+        ),
+        (
+            "equipment",
+            Tag::compound([(
+                "mainhand",
+                Tag::compound([
+                    ("id", Tag::String("minecraft:diamond".into())),
+                    ("count", Tag::Int(5)),
+                ]),
+            )]),
+        ),
+    ]);
+    let types = [("minecraft:copper_golem".to_string(), copper_golem_kind())].into();
+    let mut golem = crate::entity_nbt::mob_from_nbt(&saved, &types, 1, None).unwrap();
+    super::super::animal_brain::init(&mut golem, 1);
+
+    let mut transport = h.start_interaction(&mut golem, left);
+    for t in 32..=61 {
+        h.step(&mut transport, &mut golem, t);
+    }
+    // A double chest's slots start in its right half (`DoubleBlockCombiner`).
+    assert_eq!(h.count_in_be(right, "minecraft:diamond"), 5);
+    assert_eq!(golem.extra.main_hand_stack(), None);
 }

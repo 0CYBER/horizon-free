@@ -78,19 +78,20 @@ impl Default for Transport {
     }
 }
 
-/// The golem's held stack (`getMainHandItem`).
-pub fn held(m: &Mob) -> Option<&ItemStack> {
-    m.extra.items.first().and_then(Option::as_ref)
+/// The golem's held stack (`getMainHandItem`), with its enchantments and trim.
+pub fn held(m: &Mob) -> Option<ItemStack> {
+    super::finalize::item_stack(m, horizon_items::equipment::MAINHAND)
 }
-/// `setItemSlot(MAINHAND, ..)`, keeping the rendered copy in step.
+/// `!getMainHandItem().isEmpty()`.
+pub fn is_holding(m: &Mob) -> bool {
+    m.extra.main_hand_id().is_some()
+}
+/// `setItemSlot(MAINHAND, ..)`.
 pub fn set_held(m: &mut Mob, stack: Option<ItemStack>) {
-    let stack = stack.filter(|s| s.count > 0);
-    m.extra.set_main_hand_stack(stack.clone());
-    m.extra.ints[1] = stack.as_ref().map_or(0, |s| s.count as i32);
-    if m.extra.items.is_empty() {
-        m.extra.items.push(None);
-    }
-    m.extra.items[0] = stack;
+    m.set_equipment_stack(
+        horizon_items::equipment::MAINHAND,
+        stack.filter(|s| s.count > 0),
+    );
 }
 
 fn name_at(w: &MobWorld, p: [i32; 3]) -> String {
@@ -138,7 +139,7 @@ pub fn chest_hinge_sound(block: &str, is_chest: bool, open: bool) -> Option<&'st
 }
 /// `CopperGolemAi.TRANSPORT_ITEM_SOURCE_BLOCK` / `_DESTINATION_BLOCK`.
 fn wanted(w: &MobWorld, m: &Mob, name: &str) -> bool {
-    if held(m).is_none() {
+    if !is_holding(m) {
         w.has_tag("minecraft:copper_chests", name) || w.has_tag("copper_chests", name)
     } else {
         matches!(name, "minecraft:chest" | "minecraft:trapped_chest")
@@ -692,7 +693,7 @@ impl Transport {
         }
         if self.ticks >= 60 {
             let items = slots(cx.w, &halves);
-            if held(m).is_none() {
+            if !is_holding(m) {
                 if items.iter().any(|(_, _, s)| s.is_some()) {
                     self.pick_up(m, cx, &items);
                 } else {
@@ -741,7 +742,7 @@ impl Transport {
         cx: &mut Bx,
         items: Vec<([i32; 3], usize, Option<ItemStack>)>,
     ) {
-        let mut carried = held(m).cloned();
+        let mut carried = held(m);
         for (h, s, slot) in items {
             let Some(stack) = carried.clone() else { break };
             match slot {
@@ -863,11 +864,11 @@ fn leaving_ok(m: &Mob, items: &[([i32; 3], usize, Option<ItemStack>)]) -> bool {
         || items
             .iter()
             .filter_map(|(_, _, s)| s.as_ref())
-            .any(|s| carried.is_some_and(|c| c.item == s.item))
+            .any(|s| carried.as_ref().is_some_and(|c| c.item == s.item))
 }
 fn reached_interaction(m: &Mob, w: &MobWorld, halves: &[[i32; 3]]) -> Interaction {
     let items = slots(w, halves);
-    if held(m).is_none() {
+    if !is_holding(m) {
         if items.iter().any(|(_, _, s)| s.is_some()) {
             Interaction::PickupItem
         } else {

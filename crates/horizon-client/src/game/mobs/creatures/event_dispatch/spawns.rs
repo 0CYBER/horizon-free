@@ -57,7 +57,7 @@ impl Game<'_> {
         }
     }
 
-    pub(super) fn throw_mob_stack(
+    pub(in crate::game) fn throw_mob_stack(
         &mut self,
         mob: u32,
         stack: ItemStack,

@@ -79,8 +79,7 @@ fn preserved_equipment_drops_from_every_slot() {
 }
 
 /// Statue conversion drops the carried stack itself: a count-1 tracked held
-/// stack keeps its provenance id on the ground, instead of the plain stack
-/// the generic port synthesizes for it.
+/// stack keeps its provenance id on the ground.
 #[test]
 #[ignore = "daily"]
 fn a_tracked_held_stack_keeps_its_identity_on_statue_conversion() {
@@ -114,9 +113,8 @@ fn a_tracked_held_stack_keeps_its_identity_on_statue_conversion() {
 }
 
 /// On the death path `finish_death` has already dropped and cleared a
-/// preserved main hand when this wrapper runs, but the transport copy
-/// remains. The first generic drop is then a later preserved slot and
-/// must keep its own stack, even when it carries the same item.
+/// preserved main hand when this runs. The first drop is then a later
+/// preserved slot, with its own stack, even when it carries the same item.
 #[test]
 #[ignore = "daily"]
 fn a_later_preserved_slot_is_not_overwritten_by_the_held_stack() {
@@ -135,8 +133,7 @@ fn a_later_preserved_slot_is_not_overwritten_by_the_held_stack() {
         head_stack.damage = 7;
         m.extra
             .set_slot_stack(horizon_items::equipment::HEAD, Some(head_stack));
-        // `finish_death` dropped the preserved main hand and cleared its
-        // slot; the transport copy it does not clear is still held here.
+        // `finish_death` dropped the preserved main hand and cleared its slot.
         m.extra.set_main_hand_stack(None);
         let mut chances = [horizon_client::mobs::drops::DEFAULT_DROP_CHANCE; 8];
         chances[MAINHAND] = 2.0;
@@ -150,7 +147,7 @@ fn a_later_preserved_slot_is_not_overwritten_by_the_held_stack() {
             "the head stack keeps its identity: {:?}",
             dropped[0].stack_id
         );
-        assert!(held(&m).is_none(), "the transport copy left the golem");
+        assert!(held(&m).is_none(), "the golem holds nothing");
     });
 }
 
@@ -170,7 +167,7 @@ fn unpreserved_equipment_stays_on_the_golem() {
             "nothing is preserved"
         );
         assert_eq!(
-            held(&m).map(|s| &*s.item),
+            held(&m).as_ref().map(|s| &*s.item),
             Some("minecraft:diamond"),
             "the held stack stays"
         );

@@ -11,7 +11,7 @@ use horizon_core::random::RandomSource;
 use std::collections::HashMap;
 
 // Copper golem state: `variant` the weathering (0 unaffected .. 3 oxidized),
-// `variant3` the `CopperGolemState`, `main_hand` with `ints[1]` the carried
+// `variant3` the `CopperGolemState`, the main hand the carried
 // stack, the saddle slot the antenna (`EQUIPMENT_SLOT_ANTENNA`), `vector[0]`
 // the next weathering tick (-1 unset, -2 waxed), `ints[0]` the idle animation
 // start tick, `opened_chest` the `openedChestPos`. AnimationState slots: idle

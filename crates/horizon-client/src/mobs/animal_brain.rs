@@ -643,7 +643,7 @@ pub fn is_tempted(m: &Mob) -> bool {
 }
 /// Whether a copper golem is actively holding or transporting items between chests.
 pub(super) fn copper_golem_transporting(m: &Mob) -> bool {
-    if super::transport_items::held(m).is_some() {
+    if super::transport_items::is_holding(m) {
         return true;
     }
     brain(m).is_some_and(|b| {

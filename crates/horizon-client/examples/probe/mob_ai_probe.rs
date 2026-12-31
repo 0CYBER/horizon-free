@@ -829,7 +829,9 @@ fn print(out: &mut String, t: i32, i: usize, m: &Mob, player_down: bool, now: i6
         let _ = write!(out, "\tvx {}", villager(m));
     }
     if m.species() == Species::CopperGolem {
-        let held = horizon_client::mobs::transport_items::held(m).map_or("-".into(), stack);
+        let held = horizon_client::mobs::transport_items::held(m)
+            .as_ref()
+            .map_or("-".into(), stack);
         let opened = m
             .extra
             .opened_chest
