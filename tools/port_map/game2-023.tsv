@@ -41,7 +41,7 @@ pathfinder/Node.asVec3	skip:debug	-	only the pathfinding debug renderer calls it
 pathfinder/Node.equals	port	crates/horizon-client/src/mobs/path.rs::Path::same_as	compares the node lists; Horizon nodes are PathNode values that also compare kind, vanilla compares position only
 Path.getEndNode	port	crates/horizon-client/src/mobs/path.rs::Path::end	-
 Path.truncateNodes	port	crates/horizon-client/src/mobs/nav.rs::trim_path	GroundPathNavigation.trimPath with avoidSun: the path stops before the first node the sky sees
-Path.getPreviousNode	inline	crates/horizon-client/src/mobs/villager_brain.rs::B::try_start	path.nodes[path.next - 1] is read directly for the door check (InteractWithDoor)
+Path.getPreviousNode	inline	crates/horizon-client/src/mobs/villager_brain/behaviors.rs::B::try_start	path.nodes[path.next - 1] is read directly for the door check (InteractWithDoor)
 Path.equals	skip:java	-	Java equals; Path derives PartialEq and navigation compares paths with same_as
 Path.copy	skip:java	-	Path derives Clone
 PathFinder.reconstructPath	inline	crates/horizon-client/src/mobs/path.rs::Finder::find	the came_from walk is the build closure inside find

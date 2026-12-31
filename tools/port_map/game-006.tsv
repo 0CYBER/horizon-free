@@ -37,9 +37,9 @@ LivingEntity.canBreatheUnderwater	port	crates/horizon-client/src/mobs/ai/breathi
 LivingEntity.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	the three tags (immune_to_infested, immune_to_oozing, ignores_poison_and_regen which is #minecraft:undead) then the class overrides below; asked by addEffect before anything is stored
 LivingEntity.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: player: arrow count (12) and stinger count (13) are never kept or sent, so arrows and bee stingers do not stay stuck in a body
 LivingEntity.hasLandedInLiquid	port	crates/horizon-world/src/living_fall.rs::ImpulseContext::landed_in_liquid	water or lava with getDeltaMovement().y below 9.9999997E-6, from the guest move loop; the grace time still defers it
-LivingEntity.getDimensions	port	crates/horizon-client/src/mobs/living.rs::dims	getDefaultDimensions(pose).scale(getScale()) for every living entity: the type's box (a class's baby, size or dig dims) with width, height and eye height all times minecraft:scale; a sleeper's 0.2 SLEEPING_DIMENSIONS comes before the scale
-LivingEntity.getScale	port	crates/horizon-client/src/mobs/living.rs::model_scale	the minecraft:scale a client has for any living entity, through sanitizeScale; the server's player reads its own in PlayerMotion::refresh_dimensions (PlayerMotion.scale keeps it for Guest::dimensions)
-LivingEntity.sanitizeScale	inline	crates/horizon-client/src/mobs/living.rs::model_scale	identity for every species Horizon runs as a Mob; Shulker caps the scale at 3 and HappyGhast at 1 (the EnderDragon, always 1, has no Mob)
+LivingEntity.getDimensions	port	crates/horizon-client/src/mobs/living/dimensions.rs::dims	getDefaultDimensions(pose).scale(getScale()) for every living entity: the type's box (a class's baby, size or dig dims) with width, height and eye height all times minecraft:scale; a sleeper's 0.2 SLEEPING_DIMENSIONS comes before the scale
+LivingEntity.getScale	port	crates/horizon-client/src/mobs/living/dimensions.rs::model_scale	the minecraft:scale a client has for any living entity, through sanitizeScale; the server's player reads its own in PlayerMotion::refresh_dimensions (PlayerMotion.scale keeps it for Guest::dimensions)
+LivingEntity.sanitizeScale	inline	crates/horizon-client/src/mobs/living/dimensions.rs::model_scale	identity for every species Horizon runs as a Mob; Shulker caps the scale at 3 and HappyGhast at 1 (the EnderDragon, always 1, has no Mob)
 LivingEntity.shouldDropLoot	inline	crates/horizon-client/src/mobs/drops.rs::die	mob_drops rule and not a baby (monsters excepted)
 LivingEntity.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai/breathing.rs::decrease_air_supply	the player and mobs read oxygen_bonus (Respiration), a mob from its live attribute map, which takes its gear's enchantment attribute effects; the draw happens only with a bonus above 0 (player: folded into MotionWorld::tick_environment_damage, motion/environment.rs)
 LivingEntity.setLastHurtByPlayer	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	ai.last_hurt_by_player = 100 on a player's hit; Game::last_hurt_by_player records which guest
@@ -79,11 +79,11 @@ LivingEntity.getActiveItem	inline	crates/horizon-client/src/game/items/held_item
 LivingEntity.getItemInHand	inline	crates/horizon-client/src/game/items/held_items.rs::Game::held	main hand; the off hand is the `offhand` field
 LivingEntity.setItemInHand	inline	crates/horizon-client/src/game/items/held_items.rs::Game::held_mut	acting hand cell
 LivingEntity.getArmorCoverPercentage	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::player_view	armor_cover is worn pieces over 4; a LAN guest's is 0
-LivingEntity.shouldTravelInFluid	inline	crates/horizon-client/src/mobs/living.rs::Mob::travel	in liquid, affected by fluids and not standing on a fluid it walks on (lava walkers)
-LivingEntity.isInShallowFluid	inline	crates/horizon-client/src/mobs/living.rs::Mob::travel_in_fluid	lava depth against fluid_jump_threshold
+LivingEntity.shouldTravelInFluid	inline	crates/horizon-client/src/mobs/living/travel.rs::Mob::travel	in liquid, affected by fluids and not standing on a fluid it walks on (lava walkers)
+LivingEntity.isInShallowFluid	inline	crates/horizon-client/src/mobs/living/travel.rs::Mob::travel_in_fluid	lava depth against fluid_jump_threshold
 LivingEntity.updateFallFlyingMovement	port	crates/horizon-client/src/motion.rs::fall_flying_movement	shared pure arithmetic for existing player travel and common Mob glide travel; dry-air Husk runtime proof
-LivingEntity.travelRidden	inline	crates/horizon-client/src/mobs/living.rs::Mob::travel	the rider's input is applied in equine.rs ridden_step, nautilus.rs ridden and happy_ghast.rs ridden
-LivingEntity.calculateEntityAnimation	port	crates/horizon-client/src/mobs/living.rs::Mob::update_walk_animation	a passenger's legs are held still at draw time (anim.rs)
+LivingEntity.travelRidden	inline	crates/horizon-client/src/mobs/living/travel.rs::Mob::travel	the rider's input is applied in equine.rs ridden_step, nautilus.rs ridden and happy_ghast.rs ridden
+LivingEntity.calculateEntityAnimation	port	crates/horizon-client/src/mobs/living/travel.rs::Mob::update_walk_animation	a passenger's legs are held still at draw time (anim.rs)
 LivingEntity.causeExtraKnockback	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::extra_knockback_direction	target pushed along the attacker's yaw; the attacker stops sprinting
 LivingEntity.wasRecentlyStabbed	inline	crates/horizon-client/src/game/items/spear.rs::Game::spear_tick	Game::stabbed with contact_cooldown_ticks
 LivingEntity.rememberStabbedEntity	inline	crates/horizon-client/src/game/items/spear.rs::Game::spear_tick	stabbed.insert(key, now)
@@ -133,15 +133,15 @@ Mob.canReplaceEqualItem	port	crates/horizon-client/src/mobs/equip.rs::can_replac
 Mob.checkSpawnObstruction	port	crates/horizon-client/src/mobs/spawn_selection.rs::spawn_obstruction	no liquid in the box and no blocking entity
 Mob.hasValidEquippableItemForSlot	skip:other		Horizon stores only items that fit a slot, so there is nothing to validate
 Mob.createEquipmentParams	inline	crates/horizon-client/src/game/mobs/mob_gear.rs::Game::equip_from_table	EntityLootParams with the mob as `this`
-Mob.getEquipmentForSlot	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::armor	the material table leather, copper, golden, chainmail, iron, diamond by piece
-Mob.enchantSpawnedEquipment	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::enchant_slot	chance times the local difficulty's special multiplier; enchant_by_cost picks from mob_spawn_equipment at cost 5 + 17 x special (moved from mob_gear.rs)
+Mob.getEquipmentForSlot	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::armor	the material table leather, copper, golden, chainmail, iron, diamond by piece
+Mob.enchantSpawnedEquipment	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::enchant_slot	chance times the local difficulty's special multiplier; enchant_by_cost picks from mob_spawn_equipment at cost 5 + 17 x special (moved from mob_gear.rs)
 Mob.usePlayerItem	port	crates/horizon-client/src/game/items/using_item.rs::Game::consume_held	gap: minor: no use_remainder (a bottle or bowl a food item leaves behind)
 Mob.setNoAi	skip:java		plain field Mob::no_ai, synced as a flag in game/lan.rs::mob_meta
 Mob.setLeftHanded	skip:java		plain field Extra::left_handed, synced in game/lan.rs::mob_meta
 Mob.setAggressive	skip:java		plain field Ai::aggressive, synced in game/lan.rs::mob_meta
 Mob.isNoAi	skip:java		plain field Mob::no_ai
 Mob.isLeftHanded	skip:java		plain field Extra::left_handed
-Mob.getAttackBoundingBox	inline	crates/horizon-client/src/mobs/goals.rs::Mob::within_melee_range	gap: minor: a mounted mob's box is not merged with its mount's
+Mob.getAttackBoundingBox	inline	crates/horizon-client/src/mobs/goals/targeting.rs::Mob::within_melee_range	gap: minor: a mounted mob's box is not merged with its mount's
 Mob.removeAfterChangingDimensions	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::send_through_portal	the mob moves through as NBT with its leash dropped, so nothing is left to clear
 Mob.onAttributeUpdated	missing		minor: follow_range set at runtime does not resize the pathfinder's visited-node cap (set once in Mob::new)
 Mob.registerDebugValues	skip:debug		debug overlay values
@@ -156,4 +156,4 @@ OminousItemSpawner.tickClient	inline	crates/horizon-client/src/game/mobs/ominous
 OminousItemSpawner.spawnItem	port	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::spawn_ominous_item	item entity or projectile, level event 3021 and entity_place game event
 OminousItemSpawner.spawnProjectile	inline	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::spawn_ominous_item	gap: minor: power and uncertainty come from projectile(); the spawner is not set as the projectile's owner
 PathfinderMob.checkSpawnRules	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	natural spawning needs a walk target value of 0 or more
-LivingEntity.isBaby	port	crates/horizon-client/src/mobs/living.rs::Mob::is_baby	false for every species the table cannot make a baby (the point of can_be_a_baby); getVoicePitch's 1.5 and getAgeScale's 0.5 hang off it
+LivingEntity.isBaby	port	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::is_baby	false for every species the table cannot make a baby (the point of can_be_a_baby); getVoicePitch's 1.5 and getAgeScale's 0.5 hang off it

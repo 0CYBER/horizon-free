@@ -33,7 +33,7 @@ ServerEntity.handleMinecartPosRot	skip:other		only for the experimental minecart
 ServerEntity.addPairing	inline	crates/horizon-client/src/lan/entity.rs::Entities::tick	a viewer that starts tracking an entity gets ServerEntity::pairing bundled, and the entity is remembered per viewer
 ServerEntityGetter.getNearestPlayer	inline	crates/horizon-client/src/game/network/lan_mobs.rs::player_for	each mob is given one player (the host or a guest) per tick, then Mob::can_target_player and friends apply the TargetingConditions
 ServerEntityGetter.getNearestEntity	inline	crates/horizon-client/src/mobs/world.rs::MobWorld::nearby	nearest-first scan used by NearestTarget; the goal applies its own conditions
-ServerEntityGetter.getNearbyPlayers	inline	crates/horizon-client/src/mobs/goals.rs::Mob::can_target_player	gap: minor: tests only the one player a mob sees, so a phantom or iron golem with several players around considers one of them
+ServerEntityGetter.getNearbyPlayers	inline	crates/horizon-client/src/mobs/goals/targeting.rs::Mob::can_target_player	gap: minor: tests only the one player a mob sees, so a phantom or iron golem with several players around considers one of them
 ServerEntityGetter.getNearbyEntities	inline	crates/horizon-client/src/mobs/world.rs::MobWorld::nearby	each caller (breed partner, raider shout, fox, evoker) scans this and filters itself
 ServerLevel.<init>	inline	crates/horizon-client/src/game/world/world_loading.rs::WorldRequest::prepare
 ServerLevel.getNextEntityId	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_assign_ids	one counter, Game::next_entity, bumped wherever an entity is created; ids for guests' tracking are given here

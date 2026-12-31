@@ -54,7 +54,7 @@ EnchantmentHelper.pickHighestLevel	port	crates/horizon-items/src/enchant.rs::Enc
 EnchantmentHelper.getHighestLevel	inline	crates/horizon-items/src/enchant.rs::Enchantments::pick_highest_level	selects the highest-level enchantment providing the component
 EnchantmentHelper.filterCompatibleEnchantments	inline	crates/horizon-items/src/enchant.rs::Enchantments::select	exclusivity filter folded into the selection loop
 EnchantmentHelper.isEnchantmentCompatible	port	crates/horizon-items/src/enchant.rs::Enchantments::compatible	pair check; the /enchant command loops over the existing ones
-EnchantmentHelper.enchantItemFromProvider	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::enchant_by_cost	mob_spawn_equipment provider only: cost 5 to 5+17x special, #on_mob_spawn_equipment pool selected and upgraded; gap: minor: other vanilla provider callers (pillager, vindicator, skeleton trap, enderman) are not read through a provider here
+EnchantmentHelper.enchantItemFromProvider	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::enchant_by_cost	mob_spawn_equipment provider only: cost 5 to 5+17x special, #on_mob_spawn_equipment pool selected and upgraded; gap: minor: other vanilla provider callers (pillager, vindicator, skeleton trap, enderman) are not read through a provider here
 Equippable.llamaSwag	skip:data		datagen factory for the carpet equippable data
 Equippable.saddle	skip:data		datagen factory for the saddle equippable data
 Equippable.harness	skip:data		datagen factory for the harness equippable data

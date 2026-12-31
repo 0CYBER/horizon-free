@@ -15,7 +15,7 @@ SnifferAi.Sniffing.stop	port	crates/horizon-client/src/mobs/animal_brain.rs::B::
 Squid.registerGoals	port	crates/horizon-client/src/mobs/aquatic.rs::register
 Squid.getMovementEmission	port	crates/horizon-client/src/mobs/ai/sounds.rs::movement_sounds	EVENTS: the flop of a beached squid sends the step game event and no sound
 Squid.rotateVector	inline	crates/horizon-client/src/mobs/aquatic.rs::spawn_ink	xRot then yRot of the body angles, inside spawn_ink
-Squid.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	S::Squid arm: ageable group with 0.05 baby chance
+Squid.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	S::Squid arm: ageable group with 0.05 baby chance
 Turtle.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	HAS_EGG and LAYING_EGG as entity metadata 18 and 19
 Turtle.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	home_pos and has_egg written here
 Turtle.checkTurtleSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Turtle arm: below sea+4, sand, bright
@@ -25,12 +25,12 @@ Turtle.playStepSound	port	crates/horizon-client/src/mobs/ai/step.rs::inherited_s
 Turtle.travelInWater	port	crates/horizon-client/src/mobs/turtle.rs::travel	ticked in #3512; `Turtle.travelInWater` is cited at crates/horizon-client/src/mobs/turtle.rs:152
 Turtle.TurtleLayEggGoal.isValidTarget	port	crates/horizon-client/src/mobs/turtle.rs::LayEgg::valid	air above and sand below
 Wolf.registerGoals	port	crates/horizon-client/src/mobs/tame.rs::register
-Wolf.getSoundSet	port	crates/horizon-client/src/mobs/finalize.rs::variant_sound
+Wolf.getSoundSet	port	crates/horizon-client/src/mobs/finalize/variants.rs::variant_sound
 Wolf.createAttributes	skip:data		attribute values come from data tables
 Wolf.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	flags, variant and anger metadata sent to clients
 Wolf.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	CollarColor written
 Wolf.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	CollarColor, sound_variant (generic read) and anger (persistent-anger read) read, Sitting restored independently; live command writes initialize the wolf's remaining anger at the current level clock
-Wolf.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the sound variant is stored and `variant_sound` reads it for the wolf's growl, pant and whine
+Wolf.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	the sound variant is stored and `variant_sound` reads it for the wolf's growl, pant and whine
 Wolf.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::ambient_sound	angry reads the persistent anger timer (`tame::angry`) and plays the variant's growl, else a calm wolf plays its variant's pant or whine
 Wolf.die	port	crates/horizon-client/src/mobs/tame.rs::die	`drops::die` asks it first: isWet/isShaking and both shake animations are cleared
 Wolf.getHeadRollAngle	port	crates/horizon-client/src/mobs/tame.rs::anim	

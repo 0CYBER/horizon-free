@@ -71,7 +71,7 @@ Entity.canTeleport	inline	crates/horizon-client/src/game/world/end.rs::Game::tic
 Entity.fillCrashReportCategory	skip:debug		crash report detail
 Entity.teleportPassengers	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::position_riders	riders and riders of riders are seated again each tick
 Entity.teleportRelative	port	crates/horizon-client/src/landing.rs::MotionWorld::teleport_relative	gap: minor: only the player is lifted out of a block that turns solid; mobs are lifted by trample_farmland, dropped items and boats are not
-Entity.fixupDimensions	inline	crates/horizon-client/src/mobs/living.rs::Mob::dims	dimensions are worked out on each call from size, age and pose, so there is nothing to refresh after a slime resize
+Entity.fixupDimensions	inline	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::dims	dimensions are worked out on each call from size, age and pose, so there is nothing to refresh after a slime resize
 Entity.createHoverEvent	inline	crates/horizon-client/src/game/network/lan_trading.rs::Game::merchant_display_name	gap: minor: only players and merchants get the show_entity hover in chat; other mobs' names have none
 Entity.getInterpolatedBoundingBox	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::Game::standing_entity_in_view	the box is moved to the interpolated position for culling
 Entity.getFirstPassenger	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::sync_riders	gap: minor: one rider id per mob vehicle (extra.rider), not a list
@@ -104,7 +104,7 @@ EntityAttachments.getAverage	inline	crates/horizon-client/src/mobs/riders.rs::pa
 EntityAttachments.getClamped	inline	crates/horizon-client/src/mobs/riders.rs::seat	the point turned by the vehicle's yaw and added to its position
 EntityAttachments.Builder.attach	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	attachment points are a match per species; only PASSENGER (and VEHICLE in vehicle_attachment) exist
 EntityAttachments.Builder.build	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	the fallback when a species has no point is the top of its box
-EntityDimensions.scale	port	crates/horizon-client/src/mobs/living.rs::Mob::dims	baby and size scaling multiply width, height and eye height; gap: minor: attachments are not scaled
+EntityDimensions.scale	port	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::dims	baby and size scaling multiply width, height and eye height; gap: minor: attachments are not scaled
 EntityDimensions.withEyeHeight	skip:data		eye heights come from entity-types.json (MobType.eye_height)
 EntityDimensions.withAttachments	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	attachments are a per species table, not part of a dimensions value
 EntityEquipment.isEmpty	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::is_empty

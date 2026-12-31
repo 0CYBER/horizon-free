@@ -119,7 +119,12 @@ def main():
     resources = lab.RESOURCES
     oracle = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaFinalizeSpawnOracle.java'
     sources = [oracle, Path(__file__), lab.ROOT / 'crates/horizon-client/examples/probe/finalize_spawn_fixture.rs',
-               lab.ROOT / 'crates/horizon-client/src/mobs/finalize.rs']
+               lab.ROOT / 'crates/horizon-client/src/mobs/finalize.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/finalize/attributes.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/finalize/equipment.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/finalize/lifecycle.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/finalize/species.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/finalize/variants.rs']
     tested = base.source_hashes([s for s in sources if s.exists()])
     inputs = build / 'inputs.txt'
     cases = corpus()

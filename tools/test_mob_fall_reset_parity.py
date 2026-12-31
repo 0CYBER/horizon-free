@@ -42,6 +42,11 @@ def main():
                lab.ROOT / 'crates/horizon-client/src/living_attributes.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/ai.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/living.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/living/dimensions.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/living/fall.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/living/fluids.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/living/motion.rs',
+               lab.ROOT / 'crates/horizon-client/src/mobs/living/travel.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs/world.rs',
                java_root / 'dev/horizonlab/parity/ParityData.java',
                java_root / 'dev/horizonlab/parity/VanillaBlockUpdateOracle.java']

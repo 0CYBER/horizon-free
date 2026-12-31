@@ -49,7 +49,7 @@ Axolotl.removeWhenFarAway	port	crates/horizon-client/src/mobs/aquatic.rs::named_
 Axolotl.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	variant and playing_dead; from_bucket is not synced
 Axolotl.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Variant and FromBucket are written
 Axolotl.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/villager_and_memories.rs::read_variant	Variant and FromBucket are read
-Axolotl.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	group variants and baby age
+Axolotl.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	group variants and baby age
 Axolotl.tickBabyAnimations	inline	crates/horizon-client/src/mobs/axolotl.rs::Animation::tick	the baby branch
 Axolotl.soloAnimation	inline	crates/horizon-client/src/mobs/axolotl.rs::Animation::tick	one state started, the rest stopped
 Axolotl.tickAdultAnimations	inline	crates/horizon-client/src/mobs/axolotl.rs::Animation::tick	the binary animators
@@ -64,7 +64,7 @@ Axolotl.loadFromBucketTag	port	crates/horizon-client/src/entity_nbt/bucket_and_c
 Axolotl.saveToBucketTag	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::bucket_components	the axolotl variant component plus default bucket NBT, Age, AgeLocked and HuntingCooldown
 Axolotl.applySupportingEffects	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::handle_mob_events	the AxolotlSupportPlayer event: regeneration and no mining fatigue, host player only
 Axolotl.usePlayerItem	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	a fed tropical fish bucket leaves a water bucket in its place (creative keeps the fish bucket and adds the bucket)
-Axolotl.Variant.getSpawnVariant	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the common pick for a spawn group; the 1-in-1200 blue draw is the breeding path's (crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed)
+Axolotl.Variant.getSpawnVariant	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	the common pick for a spawn group; the 1-in-1200 blue draw is the breeding path's (crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed)
 AxolotlAi.initPlayDeadActivity	port	crates/horizon-client/src/mobs/animal_brain.rs::axolotl_package
 AxolotlAi.initFightActivity	port	crates/horizon-client/src/mobs/animal_brain.rs::axolotl_package
 AxolotlAi.initCoreActivity	port	crates/horizon-client/src/mobs/animal_brain.rs::axolotl_package
@@ -83,7 +83,7 @@ Bee.doesHiveHaveSpace	inline	crates/horizon-client/src/mobs/bee.rs::hives_with_s
 Bee.getFlag	port	crates/horizon-client/src/mobs/bee.rs::flag
 Bee.createAttributes	skip:data		attributes come from entity-types.json
 Bee.createNavigation	port	crates/horizon-client/src/mobs/bee.rs::register	flying navigation; stable_destination is the isStableDestination override
-Bee.isFlapping	port	crates/horizon-client/src/mobs/living.rs::Mob::movement_emission	ticked in #3512; `Bee.isFlapping` is cited at crates/horizon-client/src/mobs/living.rs:800 (in a comment, so `where` names the enclosing fn)
+Bee.isFlapping	port	crates/horizon-client/src/mobs/living/motion.rs::Mob::movement_emission	ticked in #3512; `Bee.isFlapping` is cited at crates/horizon-client/src/mobs/living.rs:800 (in a comment, so `where` names the enclosing fn)
 Bee.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	ticked in #3512; `Bee.getLeashOffset` is cited at crates/horizon-client/src/mobs/leash.rs:463 (in a comment, so `where` names the enclosing fn)
 Bee.registerDebugValues	skip:debug
 Bee.BaseBeeGoal.canContinueToUse	port	crates/horizon-client/src/mobs/bee.rs::calm	not angry
@@ -100,7 +100,7 @@ Camel.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_loa
 Camel.createAttributes	skip:data		attributes come from entity-types.json
 Camel.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	dash and last pose change tick
 Camel.checkCamelSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules
-Camel.getDefaultDimensions	port	crates/horizon-client/src/mobs/living.rs::Mob::dims_in_pose	sitting pose reads camel::sitting_dims(is_baby); standing baby uses the species baby box and an adult the type box, matching Camel's four cases
+Camel.getDefaultDimensions	port	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::dims_in_pose	sitting pose reads camel::sitting_dims(is_baby); standing baby uses the species baby box and an adult the type box, matching Camel's four cases
 Camel.updateWalkAnimation	port	crates/horizon-client/src/mobs/camel.rs::walk_target	ticked in #3512; `Camel.updateWalkAnimation` is cited at crates/horizon-client/src/mobs/camel.rs:208
 Camel.travel	inline	crates/horizon-client/src/mobs/camel.rs::ai_step	refuse_to_move zeroes horizontal motion and input
 Camel.getRiddenSpeed	inline	crates/horizon-client/src/mobs/equine.rs::ridden_step	0.1 sprint bonus when the dash is ready
@@ -109,7 +109,7 @@ Camel.onPlayerJump	inline	crates/horizon-client/src/mobs/camel.rs::dash	the cool
 Camel.handleStartJump	port	crates/horizon-client/src/mobs/camel.rs::dash	dash sound and dashing flag; no entity_action game event
 Camel.mobInteract	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	inventory on sneak, feeding, riding
 Camel.onElasticLeashPull	port	crates/horizon-client/src/mobs/camel.rs::on_elastic_leash_pull
-Camel.canMate	port	crates/horizon-client/src/mobs/goals.rs::Breed::can_use	both sides need AbstractHorse.canParent (not ridden and at full health; a camel is always tame), and only camels pair
+Camel.canMate	port	crates/horizon-client/src/mobs/goals/animal.rs::Breed::can_use	both sides need AbstractHorse.canParent (not ridden and at full health; a camel is always tame), and only camels pair
 Camel.getBodyAnchorAnimationYOffset	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	gap: sitting or standing height only, no sit/stand transition interpolation
 Camel.getLeashOffset	port	crates/horizon-client/src/mobs/camel.rs::leash_offset	ticked in #3512; `Camel.getLeashOffset` is cited at crates/horizon-client/src/mobs/camel.rs:187
 Camel.isCamelSitting	port	crates/horizon-client/src/mobs/camel.rs::sitting
@@ -126,7 +126,7 @@ Chicken.onFlap	port	crates/horizon-client/src/mobs/farm.rs::chicken_process_flap
 Chicken.registerGoals	port	crates/horizon-client/src/mobs/farm.rs::register
 Chicken.getSoundSet	inline	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	Chicken branch takes ambient/hurt/death from finalize::variant_sound: baby_chicken.* for a baby, chicken_picky.* for an adult picky variant; the step sound takes variant_sound "step" in inherited_step_sound
 Chicken.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
-Chicken.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome and a random sound variant
+Chicken.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	variant by biome and a random sound variant
 Chicken.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: variant is synced, sound variant is not
 Chicken.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	EggLayTime on the Chicken branch, variant and sound_variant generic reads, IsChickenJockey via riders::read_nbt
 Chicken.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt
@@ -141,7 +141,7 @@ Cow.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mo
 Cow.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt
 Cow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	variant (saves_variant_name) and sound_variant generic reads in mob_from_nbt_at
 Cow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
-Cow.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome and a random sound variant
+Cow.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	variant by biome and a random sound variant
 CowVariants	skip:data		cow variants come from the registry data files
 MushroomCow.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	Mooshroom branch: mycelium below is 10, anything else scored by light, replacing Animal's grass rule
 MushroomCow.checkMushroomSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules
@@ -151,7 +151,7 @@ MushroomCow.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/inter
 MushroomCow.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Type and stew_effects, written only while it holds any
 MushroomCow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Mooshroom branch reads Type (brown, red when missing) and decodes stew_effects
 MushroomCow.getEffectsFromItemStack	port	crates/horizon-items/src/flowers.rs::stew_effect	the flower block's one entry, floor(seconds * 20)
-MushroomCow.get	port	crates/horizon-client/src/mobs/finalize.rs::species_variant_component	the variant component, red (0) or brown (1)
+MushroomCow.get	port	crates/horizon-client/src/mobs/finalize/variants.rs::species_variant_component	the variant component, red (0) or brown (1)
 MushroomCow.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	an egg's mooshroom/variant sets the colour
 MushroomCow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	see getOffspringVariant
 MushroomCow.getOffspringVariant	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::breed	ticked in arismoko/horizon#3512; `MushroomCow.getOffspringVariant` is cited at crates/horizon-client/src/game/mobs/creatures/mod.rs:2566 (in a comment, so `where` names the enclosing fn)

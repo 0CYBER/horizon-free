@@ -7,7 +7,7 @@ AbstractHorse.equipBodyArmor	inline	crates/horizon-client/src/game/mobs/mounts.r
 AbstractHorse.canDispenserEquipIntoSlot	port	crates/horizon-client/src/game/blocks/dispenser.rs::mob_can_dispenser_equip	body and saddle of a tamed mount
 AbstractHorse.modifyTemper	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::feed_mount	temper raised by the food, clamped to the maximum; a buck adds 5 in equine.rs RunAroundLikeCrazy::tick
 AbstractHorse.eating	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::feed_mount	gap: minor: the mouth stays open 3 ticks instead of 30; a foal uses the adult eat sound
-AbstractHorse.causeFallDamage	inline	crates/horizon-client/src/mobs/living.rs::Mob::cause_fall_damage_at	a landing of more than a block thuds (entity.horse.land, entity.baby_horse.land), then the horse takes its own fall damage and passes the fall to its riders when it was hurt; gap: minor: the mount's own damage uses its safe distance of 6
+AbstractHorse.causeFallDamage	inline	crates/horizon-client/src/mobs/living/fall.rs::Mob::cause_fall_damage_at	a landing of more than a block thuds (entity.horse.land, entity.baby_horse.land), then the horse takes its own fall damage and passes the fall to its riders when it was hurt; gap: minor: the mount's own damage uses its safe distance of 6
 AbstractHorse.createInventory	skip:java		resizes a SimpleContainer; Horizon sizes the chest items when the menu opens
 AbstractHorse.getEquipSound	port	crates/horizon-client/src/game/blocks/dispenser.rs::equip_sound	saddle slot plays entity.horse.saddle
 AbstractHorse.hurtServer	port	crates/horizon-client/src/mobs/equine.rs::after_hurt_server
@@ -30,42 +30,42 @@ AbstractHorse.setOffspringAttribute	port	crates/horizon-client/src/mobs/equine.r
 AbstractHorse.onPlayerJump	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::tick_mount_riding	gap: minor: the rear and the jump sound; donkeys and mules play the horse jump sound
 AbstractHorse.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 7 and 6: hearts and smoke around the mount
 AbstractHorse.positionRider	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	riders::positions_living_body also assigns the mount's body yaw to living riders including players
-AbstractHorse.generateMaxHealth	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse_health
-AbstractHorse.generateJumpStrength	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse_jump
-AbstractHorse.generateSpeed	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse_speed
+AbstractHorse.generateMaxHealth	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse_health
+AbstractHorse.generateJumpStrength	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse_jump
+AbstractHorse.generateSpeed	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse_speed
 AbstractHorse.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::mount_slots
 AbstractHorse.getControllingPassenger	port	crates/horizon-client/src/mobs/equine.rs::controlled	a horse is controlled only while saddled, a tamed skeleton horse included (SkeletonHorse does not override isSaddled)
 AbstractHorse.getDismountLocationInDirection	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::dismount_mount	gap: minor: no climb up to 0.75 above the mount and no pose boxes, only block checks beside the mount
 AbstractHorse.getDismountLocationForPassenger	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::dismount_mount	gap: minor: tries both sides by the mount's yaw then on top, not by the rider's main arm
 AbstractHorse.getPassengerAttachmentPoint	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	gap: player: the rider does not slide back and up when the horse rears; the seat is a fixed point per species
-Donkey.canMate	inline	crates/horizon-client/src/mobs/goals.rs::Breed::can_use	a mule never mates; horse, donkey and llama keep the tame, full health and not-ridden rules
+Donkey.canMate	inline	crates/horizon-client/src/mobs/goals/animal.rs::Breed::can_use	a mule never mates; horse, donkey and llama keep the tame, full health and not-ridden rules
 Donkey.getBreedOffspring	inline	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	donkey with horse gives a mule, donkey with donkey a donkey; attributes from both parents
-Horse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse	health, speed and jump strength
-Horse.setVariantAndMarkings	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	coat and markings drawn at spawn; breeding mixes them in creatures.rs Game::breed
+Horse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse	health, speed and jump strength
+Horse.setVariantAndMarkings	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	coat and markings drawn at spawn; breeding mixes them in creatures.rs Game::breed
 Horse.setVariant	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the `minecraft:horse/variant` name sets the coat colour (`setTypeVariant(id & 0xFF | getTypeVariant() & -256)`), the markings the spawn picked stay
-Horse.get	port	crates/horizon-client/src/mobs/finalize.rs::species_variant_component	horse/variant component
+Horse.get	port	crates/horizon-client/src/mobs/finalize/variants.rs::species_variant_component	horse/variant component
 Horse.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the `minecraft:horse/variant` name of an egg or item sets the coat colour and leaves the markings
 Horse.playGallopSound	port	crates/horizon-client/src/mobs/equine.rs::play_step
 Horse.mobInteract	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	gap: player: an untamed horse with a non-food item in hand is mounted instead of rearing angrily, and a golden dandelion on a foal does nothing
-Horse.canMate	inline	crates/horizon-client/src/mobs/goals.rs::Breed::can_use	horse or donkey partner, both tame, adult, not ridden and at full health
+Horse.canMate	inline	crates/horizon-client/src/mobs/goals/animal.rs::Breed::can_use	horse or donkey partner, both tame, adult, not ridden and at full health
 Horse.hurtArmor	port	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	a hit that lands on a body-armour mob reports the wear (MobEvent::ArmorHurt); game/mobs/creatures/mod.rs::Game::hurt_mob_armor takes max(1, damage / 4) off it, Unbreaking and the fire-resistant spare applied
-Horse.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	random coat and markings, the herd shares the coat
+Horse.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	random coat and markings, the herd shares the coat
 Llama.setStrength	inline	crates/horizon-client/src/mobs/llama.rs::from_nbt	strength kept in variant2 and clamped to 1 to 5 where it is set (from_nbt, offspring, apply_offspring)
-Llama.setRandomStrength	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	one in 25 llamas rolls up to 5, else up to 3
+Llama.setRandomStrength	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	one in 25 llamas rolls up to 5, else up to 3
 Llama.addAdditionalSaveData	port	crates/horizon-client/src/mobs/llama.rs::to_nbt	Variant and Strength
 Llama.readAdditionalSaveData	port	crates/horizon-client/src/mobs/llama.rs::from_nbt
 Llama.registerGoals	port	crates/horizon-client/src/mobs/llama.rs::register	goals and targets as vanilla, path length 40
 Llama.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	strength and variant entries
-Llama.get	port	crates/horizon-client/src/mobs/finalize.rs::species_variant_component	llama/variant component, a trader llama too
+Llama.get	port	crates/horizon-client/src/mobs/finalize/variants.rs::species_variant_component	llama/variant component, a trader llama too
 Llama.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the `minecraft:llama/variant` name sets the variant; a trader llama inherits the llama's arm
 Llama.playChestEquipsSound	inline	crates/horizon-client/src/game/mobs/llamas.rs::Game::interact_llama	entity.llama.chest when a chest is added
-Llama.canMate	inline	crates/horizon-client/src/mobs/goals.rs::Breed::can_use	any llama or trader llama, both tame, adult, not ridden and at full health
-Llama.causeFallDamage	inline	crates/horizon-client/src/mobs/living.rs::Mob::cause_fall_damage_at	no thud for a llama (equine::is_equine without llama::is_llama), the fall passed on like a horse's; gap: minor: the llama's own damage uses its safe distance of 6
+Llama.canMate	inline	crates/horizon-client/src/mobs/goals/animal.rs::Breed::can_use	any llama or trader llama, both tame, adult, not ridden and at full health
+Llama.causeFallDamage	inline	crates/horizon-client/src/mobs/living/fall.rs::Mob::cause_fall_damage_at	no thud for a llama (equine::is_equine without llama::is_llama), the fall passed on like a horse's; gap: minor: the llama's own damage uses its safe distance of 6
 Llama.leaveCaravan	inline	crates/horizon-client/src/mobs/caravan.rs::FollowCaravan::stop	clears the caravan head
 Llama.LlamaHurtByTargetGoal.canContinueToUse	port	crates/horizon-client/src/mobs/llama.rs::LlamaHurtBy::can_continue	stops after a spit
 Mule.playChestEquipsSound	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	gap: minor: a mule uses the donkey's chest sound (entity.donkey.chest) instead of entity.mule.chest
 SkeletonHorse.checkSkeletonHorseSpawnRules	inline	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	spawner reasons need light or a light ignoring reason, otherwise the animal rules
-SkeletonHorse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse	jump strength only
+SkeletonHorse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse	jump strength only
 SkeletonHorse.getSwimSound	port	crates/horizon-client/src/mobs/equine.rs::skeleton_horse_swim_sound	swim in the water; on the ground step_water unridden, and a ridden one counts on gallopSoundCounter: step_water five times, gallop_water every third, swim in between
 SkeletonHorse.playSwimSound	port	crates/horizon-client/src/mobs/equine.rs::swim_volume	0.3 on the ground, min(0.1, f * 25.0) in the water
 SkeletonHorse.playJumpSound	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::tick_mount_riding	the jump sound: skeleton_horse.jump_water in water, the horse jump otherwise
@@ -79,13 +79,13 @@ SkeletonTrapGoal.createHorse	inline	crates/horizon-client/src/game/entities/pass
 TraderLlama.makeNewLlama	inline	crates/horizon-client/src/mobs/equine.rs::apply_offspring	the baby is created by the generic breeding spawn; a trader-llama child gets persistent = true here, as TraderLlama.makeNewLlama sets PersistenceRequired (moved from llama.rs)
 TraderLlama.registerGoals	port	crates/horizon-client/src/mobs/llama.rs::register	adds panic 2.0, the defend trader target and the zombie and illager targets
 TraderLlama.canDespawn	port	crates/horizon-client/src/mobs/caravan.rs::trader_llama_tick	despawn delay counts down unless tamed, led by something else, ridden, age locked or persistent
-TraderLlama.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	an event spawn is an adult; a lone one gets no baby chance
-ZombieHorse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse	jump strength and speed
-ZombieHorse.generateZombieHorseJumpStrength	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse	0.5 plus three draws of 0.0667
-ZombieHorse.generateZombieHorseSpeed	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse	(9 plus three draws) over 42.16
+TraderLlama.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	an event spawn is an adult; a lone one gets no baby chance
+ZombieHorse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse	jump strength and speed
+ZombieHorse.generateZombieHorseJumpStrength	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse	0.5 plus three draws of 0.0667
+ZombieHorse.generateZombieHorseSpeed	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse	(9 plus three draws) over 42.16
 ZombieHorse.addBehaviourGoals	inline	crates/horizon-client/src/mobs/equine.rs::register	float and tempt with the zombie horse food, no mount panic
 ZombieHorse.mobInteract	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::interact_mount	gap: player: an untamed zombie horse with a non-food item in hand is mounted instead of rearing angrily
-Cat.getSoundSet	port	crates/horizon-client/src/mobs/finalize.rs::variant_sound
+Cat.getSoundSet	port	crates/horizon-client/src/mobs/finalize/variants.rs::variant_sound
 Cat.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: minor: variant, lying, relax and collar are sent, the sound variant entry is not
 Cat.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	variant, sound_variant and CollarColor
 Cat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Owner makes it tame, Sitting restored independently, CollarColor read; the variant comes from the generic saves_variant_name read
@@ -94,7 +94,7 @@ Cat.createAttributes	skip:data		attributes come from entity-types.json
 Cat.handleLieDown	inline	crates/horizon-client/src/mobs/tame.rs::cat_ai_step	gap: minor: purring and the amounts are ported; lying on top of a sleeping player (a 0.15 shift of the pose) is not tracked
 Cat.updateLieDownAmount	port	crates/horizon-client/src/mobs/tame.rs::cat_amounts
 Cat.updateRelaxStateOneAmount	port	crates/horizon-client/src/mobs/tame.rs::cat_amounts
-Cat.canMate	inline	crates/horizon-client/src/mobs/goals.rs::Breed::can_use	both tamed; the seeker's sitting pose does not matter, and only a wolf's partner is refused while it sits
+Cat.canMate	inline	crates/horizon-client/src/mobs/goals/animal.rs::Breed::can_use	both tamed; the seeker's sitting pose does not matter, and only a wolf's partner is refused while it sits
 Cat.removeWhenFarAway	port	crates/horizon-client/src/mobs/ai/despawn.rs::feline_removed_when_far	`!isTame() && tickCount > 2400`, read by check_despawn's removable flag
 Cat.reassessTameGoals	inline	crates/horizon-client/src/mobs/tame.rs::register_cat	the player avoidance goal is conditioned on being untamed instead of added and removed
 Cat.tryToTame	inline	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	one chance in three, then tame, sitting, event 7 or 6 and the advancement trigger
@@ -111,7 +111,7 @@ Ocelot.mobInteract	inline	crates/horizon-client/src/game/mobs/creatures/interact
 Ocelot.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 41 and 40: hearts and smoke; nothing sends them without the trust roll
 Ocelot.reassessTrustingGoals	port	crates/horizon-client/src/mobs/tame.rs::register_cat	gap: player: the player-avoidance and tempt goals are always registered; trust is not modelled, so a trusting ocelot keeps them
 Ocelot.checkSpawnObstruction	port	crates/horizon-client/src/mobs/spawn_selection.rs::spawn_obstruction	unobstructed, no liquid, at or above sea level on grass or leaves
-Ocelot.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	baby chance 1.0 for a group
+Ocelot.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	baby chance 1.0 for a group
 Ocelot.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	half of the eye height, the default width/2 forwards
 Ocelot.OcelotAvoidEntityGoal.canUse	port	crates/horizon-client/src/mobs/tame.rs::OcelotAvoid::can_use	gap: player: no isTrusting check (trust is not modelled), so a trusting ocelot still flees the player; 16 blocks, 0.8 and 1.33 match
 Ocelot.OcelotAvoidEntityGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame.rs::OcelotAvoid::can_continue	`!isTrusting() && super`, the same guard as its canUse
@@ -126,7 +126,7 @@ AbstractSchoolingFish.tick	inline	crates/horizon-client/src/mobs/aquatic.rs::sch
 AbstractSchoolingFish.inRangeOfLeader	port	crates/horizon-client/src/mobs/aquatic.rs::FollowFlockLeader::can_continue	within 11 blocks of the leader (121.0 squared)
 AbstractSchoolingFish.pathToLeader	port	crates/horizon-client/src/mobs/aquatic.rs::FollowFlockLeader::tick	nav_move_to_entity at the leader, every 10 reduced ticks
 AbstractSchoolingFish.addFollowers	inline	crates/horizon-client/src/mobs/aquatic.rs::FollowFlockLeader::can_use	the room limit and the recruits of the flock search; start_following applies each
-AbstractSchoolingFish.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the group shares a leader id and variant, and FollowFlockLeader (crates/horizon-client/src/mobs/aquatic.rs) paths a follower to the leader every 10 ticks
+AbstractSchoolingFish.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	the group shares a leader id and variant, and FollowFlockLeader (crates/horizon-client/src/mobs/aquatic.rs) paths a follower to the leader every 10 ticks
 Pufferfish.playerTouch	port	crates/horizon-client/src/game/mobs/creatures/pufferfish_player.rs::Game::touch_pufferfish	player-tick contact, accepted damage and poison with the actual fish source; client game-event delivery remains separate
 Pufferfish.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	getIntOr(PuffState, 0) at most 2; mob_to_nbt writes it, and a reload test covers it
 Pufferfish.registerGoals	port	crates/horizon-client/src/mobs/aquatic.rs::register	the puff goal at priority 1
@@ -135,8 +135,8 @@ Salmon.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs:
 Salmon.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/villager_and_memories.rs::read_variant	the type tag, medium by default
 Salmon.get	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::bucket_components	the size component goes onto the bucket; entity predicates read salmon/size through mobs/finalize.rs::species_variant_component
 Salmon.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	size from the bucket, the salmon/size component
-Salmon.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	weighted size: small 30, medium 50, large 15
-Salmon.getDefaultDimensions	port	crates/horizon-client/src/mobs/living.rs::Mob::dims_in_pose	the variant's bounding box scale (small 0.5, medium 1.0, large 1.5) over the whole box, through aquatic::salmon_scale (renamed from awake_dims_in)
+Salmon.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	weighted size: small 30, medium 50, large 15
+Salmon.getDefaultDimensions	port	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::dims_in_pose	the variant's bounding box scale (small 0.5, medium 1.0, large 1.5) over the whole box, through aquatic::salmon_scale (renamed from awake_dims_in)
 TropicalFish.packVariant	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	packed pattern, base colour and pattern colour; lan.rs::mob_meta packs it for sync
 TropicalFish.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	packed variant entry
 TropicalFish.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/villager_and_memories.rs::read_variant	an unknown pattern is a kob; full color bytes use DyeColor.byId zero fallback
@@ -145,7 +145,7 @@ TropicalFish.setBaseColor	inline	crates/horizon-client/src/entity_nbt/bucket_and
 TropicalFish.setPatternColor	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	only reached from the bucket's pattern colour component
 TropicalFish.get	port	crates/horizon-client/src/mobs/entity_components.rs::reported	the pattern and both colours, for entity predicates; a bucket takes them in entity_nbt.rs::bucket_components
 TropicalFish.applyImplicitComponents	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	pattern and both colours from the bucket
-TropicalFish.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	one in ten is a lone random fish, else a shared common variant
+TropicalFish.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	one in ten is a lone random fish, else a shared common variant
 TropicalFish.checkTropicalFishSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	water below and above, and any height biomes or the surface rule
 TropicalFish.Pattern.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::tropical_fish_lines	ticked in #3512; `TropicalFish.Pattern.addToTooltip` is cited at crates/horizon-client/src/item_tooltip.rs:362
 TraderLlama.TraderLlamaDefendWanderingTraderGoal.canUse	port	crates/horizon-client/src/mobs/caravan.rs::DefendTrader::can_use	spectator attackers are refused by TargetingConditions.DEFAULT

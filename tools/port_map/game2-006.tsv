@@ -122,7 +122,7 @@ Raids.canJoinRaid	inline	crates/horizon-client/src/game/mobs/raids/mod.rs::Game:
 Raids.getOrCreateRaid	port	crates/horizon-client/src/raid.rs::Raids::create_or_extend	the raid at the position is reused, otherwise a new one is made
 Raids.getRaidCentersInChunk	skip:debug		the raid centres per chunk feed the debug raid markers only
 PriorityProvider.Selector.codec	skip:java		record codec for a variant selector's condition and priority
-VariantUtils.getDefaultOrAny	port	crates/horizon-client/src/mobs/finalize.rs::variant_index	gap: minor: name to index with unknown names falling back to index 0; no registry holder lookup
+VariantUtils.getDefaultOrAny	port	crates/horizon-client/src/mobs/finalize/variants.rs::variant_index	gap: minor: name to index with unknown names falling back to index 0; no registry holder lookup
 VariantUtils.writeVariant	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	the variant key is written with the rest of the mob's save data
 VariantUtils.readVariant	port	crates/horizon-client/src/entity_nbt/villager_and_memories.rs::read_variant	reads the variant key from the save
 ContainerEntity.addChestVehicleSaveData	port	crates/horizon-gameplay/src/minecarts.rs::Minecart::to_nbt	writes the cart's items and any loot table

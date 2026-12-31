@@ -1,8 +1,8 @@
 ZombieVillager.defineSynchedData	skip:java		SynchedEntityData definitions; Horizon keeps the fields on Mob and sets them at spawn
 ZombieVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	zombie villager save arm; cure and gossip go through zombie_villager::write_nbt
 ZombieVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	VillagerData and its finalized redraw, Offers via read_villager, and Gossips plus ConversionTime/ConversionPlayer via zombie_villager::read_nbt
-ZombieVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	ZombieVillager arm: villager type, then profession, then zombie spawn
-ZombieVillager.initializeZombieVillagerData	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	profession drawn in the same arm, from a seeded fresh RNG rather than the mob random
+ZombieVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	ZombieVillager arm: villager type, then profession, then zombie spawn
+ZombieVillager.initializeZombieVillagerData	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	profession drawn in the same arm, from a seeded fresh RNG rather than the mob random
 ZombieVillager.handleEntityEvent	port	crates/horizon-client/src/mobs/zombie_villager.rs::start_converting	cure sound (event 16) is queued when the cure starts
 ZombieVillager.setVillagerData	inline	crates/horizon-client/src/game/mobs/zombie_villagers.rs::carry_over	gap: minor: the cure path copies type and profession there; no setter for the implicit component path
 ZombieVillager.get	port	crates/horizon-client/src/mobs/entity_components.rs::reported	villager/variant, for entity predicates
@@ -18,7 +18,7 @@ ZombifiedPiglin.checkSpawnObstruction	port	crates/horizon-client/src/mobs/spawn_
 CatSpawner.spawnInVillage	port	crates/horizon-gameplay/src/cat_spawner.rs::village_takes_cat	more than four claimed beds within 48 blocks and fewer than five cats; CatSpawner::tick calls it then spawn_cat(pos, false), and the client's Game::spawn_cat delegates to the gameplay spawn_cat
 CatSpawner.spawnCat	port	crates/horizon-client/src/game/mobs/cat_spawner.rs::Game::spawn_cat	black variant inside cats_spawn_as_black structures; persistence flag from the caller
 InventoryCarrier.pickUpItem	port	crates/horizon-gameplay/src/villagers.rs::villager_pickups	gap: minor: villager arm only; piglins, sulfur cubes, pandas and others have their own pickup fns
-AbstractVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	villager arm: type, then the baby group
+AbstractVillager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	villager arm: type, then the baby group
 AbstractVillager.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Offers; Villager inventory via villager::write_nbt, WanderingTrader inventory via extra.inventory, including empty
 AbstractVillager.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Offers, Xp and LastRestock via read_villager; Villager inventory via villager::read_nbt, WanderingTrader inventory via the eight-slot carrier read; aggregation gap retained
 AbstractVillager.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	mob.inventory.N is id 300 + N, below the eight slots villager::inventory_size gives it
@@ -46,7 +46,7 @@ Villager.eatUntilFull	port	crates/horizon-client/src/mobs/villager.rs::Ext::eat_
 Villager.shouldIncreaseLevel	inline	crates/horizon-client/src/merchant.rs::Session::notify_trade	level-up check: can level up and xp at the maximum
 Villager.increaseMerchantCareer	inline	crates/horizon-client/src/merchant.rs::Session::notify_trade	level plus the new level trade set
 Villager.handleEntityEvent	port	crates/horizon-client/src/game/mobs/villagers.rs::Game::entity_event_particles	villager event particles from the entity event table
-Villager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	villager arm: breeding resets the profession, then type and the baby group
+Villager.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	villager arm: breeding resets the profession, then type and the baby group
 Villager.thunderHit	port	crates/horizon-client/src/game/entities/lightning.rs::Game::thunder_hit	villager struck by lightning becomes a witch; gap: minor: releaseAllPois is not done on conversion
 Villager.wantsToPickUp	port	crates/horizon-gameplay/src/villagers.rs::villager_pickups	the want test (food, pick-up tag, requested items) inside the pickup loop
 Villager.countFoodPointsInInventory	port	crates/horizon-client/src/mobs/villager.rs::Ext::food_in_inventory

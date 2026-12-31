@@ -1,5 +1,5 @@
 Strider.checkStriderSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	strider arm: climbs lava upward, then needs air above
-Strider.checkFallDamage	port	crates/horizon-client/src/mobs/living.rs::Mob::check_fall_damage	in lava the fall distance is reset and the base's landing never runs: no damage and no dust
+Strider.checkFallDamage	port	crates/horizon-client/src/mobs/living/fall.rs::Mob::check_fall_damage	in lava the fall distance is reset and the base's landing never runs: no damage and no dust
 Strider.onSyncedDataUpdated	skip:other		client copy of the boost sync; Horizon keeps one boost state on the server side (equine.rs boost)
 Strider.defineSynchedData	skip:java		SynchedEntityData builder; the synced values are Mob fields (extra.flag, extra.counter2)
 Strider.canUseSlot	port	crates/horizon-client/src/game/blocks/dispenser.rs::mob_can_use_slot	saddle needs alive and adult
@@ -22,8 +22,8 @@ Vex.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.r
 Vex.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	vex::read_nbt in mob_from_nbt_at: bound_pos, life_ticks (absent = no limit) and owner kept as the UUID the save names
 Vex.getVexFlag	inline	crates/horizon-client/src/mobs/vex.rs::Charge::can_continue	the charging bit is the plain extra.flag; there is no flags byte
 Vex.setVexFlag	inline	crates/horizon-client/src/mobs/vex.rs::Charge::start	start sets extra.flag; stop and tick clear it
-Vex.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	Vex arm: populate (sword) then enchant
-Vex.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::populate	iron sword in hand with drop chance 0
+Vex.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	Vex arm: populate (sword) then enchant
+Vex.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::populate	iron sword in hand with drop chance 0
 Witch.registerGoals	port	crates/horizon-client/src/mobs/witch.rs::register	gap: minor: raiders that hurt a witch are still targeted back (vanilla ignores them)
 Witch.handleEntityEvent	port	crates/horizon-client/src/game/network/remote_mob_particles.rs::Game::witch_magic_particles	event 15: `nextInt(35) + 10` purple puffs half a block over the head, the count drawn again every pass as the Java loop condition does; `game/network/remote/mod.rs:3949` hands it every witch entity event (the rest of the handler is LivingEntity's)
 Witch.getDamageAfterMagicAbsorb	port	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	85% less from #witch_resistant_to, nothing from its own hit
@@ -31,14 +31,14 @@ Zoglin.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::r
 Zoglin.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: idle is a stroll only; no look-target sometimes and no do-nothing pauses
 Zoglin.initFightActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no zoglin brain)
 Zoglin.findNearestValidAttackTarget	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	target filter: not a creeper or a zoglin
-Zoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	Zoglin arm: 20 percent start as babies
+Zoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	Zoglin arm: 20 percent start as babies
 Zoglin.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
 Zoglin.doHurtTarget	port	crates/horizon-client/src/mobs/piglin/conversion.rs::hoglin_hurt_target	headbutt event, zoglin attack sound, hurt and throw
 Zoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: HurtByTarget sets the attacker as target with no 4-block check against a much nearer current target
 Zoglin.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: target has no 200-tick expiry; Horizon sets the target directly
 Zoglin.updateActivity	port	crates/horizon-client/src/mobs/piglin/sensors.rs::zoglin_step	on entering the fight activity it plays `entity.zoglin.angry`; `mobs/ai.rs:1718` runs it for every zoglin after the brain
 Zoglin.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin/sensors.rs::zoglin_step	gap: minor: the brain tick is not run; the zoglin goal set runs in the general AI loop
-Zoglin.setBaby	port	crates/horizon-client/src/mobs/finalize.rs::set_baby	Zoglin arm: non-ageable baby age and 0.5 attack damage
+Zoglin.setBaby	port	crates/horizon-client/src/mobs/finalize/lifecycle.rs::set_baby	Zoglin arm: non-ageable baby age and 0.5 attack damage
 Zoglin.handleEntityEvent	port	crates/horizon-client/src/mobs/piglin/anim.rs::client_event	event 4 starts the headbutt; the attack sound comes from hoglin_hurt_target
 Zoglin.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient
 Breeze.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
@@ -130,9 +130,9 @@ SulfurCube.SulfurCubeTemptGoal.stopNavigation	port	crates/horizon-client/src/mob
 SulfurCube.SulfurCubeTemptGoal.navigateTowards	port	crates/horizon-client/src/mobs/sulfur_cube.rs::SulfurTempt::tick	looks at the player and sets the cube's direction
 Hoglin.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
 Hoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin/conversion.rs::hoglin_repellent	gap: player: a hit ends the pacified state and the attacker is targeted, but a hit hoglin never retreats from piglins (no AVOID activity)
-Hoglin.ageBoundaryReached	port	crates/horizon-client/src/mobs/finalize.rs::age_boundary_reached	baby or adult attack damage; the xp of 3 or 5 is in drops.rs::xp_reward
+Hoglin.ageBoundaryReached	port	crates/horizon-client/src/mobs/finalize/lifecycle.rs::age_boundary_reached	baby or adult attack damage; the xp of 3 or 5 is in drops.rs::xp_reward
 Hoglin.checkHoglinSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	not spawned on a nether wart block
-Hoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	20 percent start as babies
+Hoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	20 percent start as babies
 Hoglin.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	takes #hoglin_food as an Animal, then stays
 Hoglin.finishConversion	port	crates/horizon-client/src/mobs/piglin/conversion.rs::tick_conversion	zombification turns it into a zoglin with nausea
 Hoglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	gap: minor: CannotBeHunted is not written

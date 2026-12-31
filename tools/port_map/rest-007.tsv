@@ -65,7 +65,7 @@ BlockPos.randomBetweenClosed	inline	crates/horizon-world/src/worldgen/projected.
 BlockPos.withinClippedManhattan	skip:other		no callers in the 26.3 sources
 BlockPos.manhattanOrdered	skip:other		only withinClippedManhattan calls it, and nothing calls that
 BlockPos.betweenClosedStream	port	crates/horizon-core/src/position/iter.rs::BlockPos::between_closed	an iterator instead of a stream
-BlockPos.neighborColumn	port	crates/horizon-client/src/mobs/goals.rs::BreathAir::find_air	gap: minor: searches only the mob's own column; vanilla also searches the four neighbouring columns
+BlockPos.neighborColumn	port	crates/horizon-client/src/mobs/goals/environment.rs::BreathAir::find_air	gap: minor: searches only the mob's own column; vanilla also searches the four neighbouring columns
 BlockPos.MutableBlockPos.set	skip:java		a reusable cursor; Horizon's BlockPos is a copied value
 BlockPos.MutableBlockPos.setWithOffset	skip:java		a reusable cursor; Horizon's BlockPos is a copied value
 BlockPos.MutableBlockPos.move	skip:java		a reusable cursor; Horizon's BlockPos is a copied value

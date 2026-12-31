@@ -42,7 +42,7 @@ Evoker.registerGoals	port	crates/horizon-client/src/mobs/illager.rs::register_ev
 Evoker.EvokerCastingSpellGoal.tick	port	crates/horizon-client/src/mobs/illager.rs::CastingSpell::tick	looks at the target, else the wololo sheep
 Pillager.applyRaidBuffs	port	crates/horizon-client/src/game/mobs/mob_gear.rs::Game::apply_raid_buffs
 Pillager.createAttributes	skip:data		attributes come from entity-types.json
-Pillager.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::mob	crossbow in the main hand via populate; the enchant roll is in Ctx::enchant
+Pillager.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::mob	crossbow in the main hand via populate; the enchant roll is in Ctx::enchant
 Pillager.getArmPose	port	crates/horizon-client/src/mobs/illager.rs::arm_pose
 Pillager.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	mob.inventory.N is id 300 + N, below the five slots villager::inventory_size gives it
 Pillager.pickUpItem	inline	crates/horizon-client/src/game/mobs/raids/mod.rs::Game::sync_raiders	an ominous banner beside a raider in a live raid with no leader becomes its head slot and the wave's leader (banner scan at 779-789, pickup at 894-906); gap: minor: a plain banner falls through to Mob.pickUpItem's gear swap, which Horizon does not do
@@ -50,7 +50,7 @@ Pillager.registerGoals	port	crates/horizon-client/src/mobs/illager.rs::register_
 Pillager.wantsItem	skip:other		dead code: only a white banner passes, and Pillager.pickUpItem sends every BannerItem to Raider.pickUpItem before consulting it; the ominous banner pickup is in game/mobs/raids/mod.rs
 PiglinBrute.createAttributes	skip:data		attributes come from entity-types.json
 PiglinBrute.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin/conversion.rs::brute_step	after the goals that pick the target: update_activity, then maybe_play_brute_sound; the goals set in register_brute stand in for vanilla's brain tick
-PiglinBrute.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::mob	golden axe in the main hand via populate; initMemories is missing
+PiglinBrute.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::mob	golden axe in the main hand via populate; initMemories is missing
 PiglinBrute.hurtServer	inline	crates/horizon-client/src/mobs/piglin/behavior.rs::piglin_hurt	PiglinBruteAi.wasHurtBy is PiglinAi.maybeRetaliate: a hit that passes it calls the adult piglins and brutes to the attacker; another brute's or a piglin's hit is ignored
 PiglinBrute.wantsToPickUp	port	crates/horizon-client/src/mobs/equip.rs::wants_to_pick_up
 PiglinBruteAi.createIdleLookBehaviors	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_brute	gap: minor: looks at players only (LookAtPlayer); no look at piglins, random look or do-nothing pause
@@ -59,7 +59,7 @@ PiglinBruteAi.findNearestValidAttackTarget	inline	crates/horizon-client/src/mobs
 PiglinBruteAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_brute	gap: minor: no door opening and no stop-anger-when-target-dead rule; panic-free float only
 PiglinBruteAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_brute	melee goal at priority 2; attacks as the MeleeAttack goal does
 PiglinBruteAi.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_brute	idle behaviour as goals: stroll, look at player, targets
-PiglinBruteAi.initMemories	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the brute's spawn stores its block position as the home memory (`extra.home` plus the brain mirror), which `mobs/piglin.rs::register_brute` now walks it back to; a hit no longer clears it
+PiglinBruteAi.initMemories	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	the brute's spawn stores its block position as the home memory (`extra.home` plus the brain mirror), which `mobs/piglin.rs::register_brute` now walks it back to; a hit no longer clears it
 PiglinBruteAi.isNearestValidAttackTarget	port	crates/horizon-client/src/mobs/piglin/combat.rs::brute_is_nearest_valid_attack_target	`ai_step` drops a brute target `findNearestValidAttackTarget` no longer picks (a nearer nemesis included); the target goals re-pick in its order
 PiglinBruteAi.maybePlayActivitySound	port	crates/horizon-client/src/mobs/piglin/sensors.rs::maybe_play_brute_sound	the level random is drawn every tick and the angry grunt plays under 0.0125 while the brute is fighting
 PiglinBruteAi.playActivitySound	port	crates/horizon-client/src/mobs/piglin/sensors.rs::play_brute_sound	entity.piglin_brute.angry when the fight activity starts
@@ -73,7 +73,7 @@ Parched.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_b
 Stray.checkStraySpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Stray | S::Frostbite arm (Monster.checkColdVariantSpawnRules): no sky test in #spawns_cold_variants_underground; otherwise powder snow skipped, sky must be visible
 Stray.getArrow	inline	crates/horizon-client/src/mobs/undead.rs::perform_ranged_attack	Stray arrows carry slowness for 600 ticks
 CaveSpider.getVehicleAttachmentPoint	port	crates/horizon-client/src/mobs/riders.rs::vehicle_attachment	0.21875 of the scale when the vehicle's box is no wider than the spider's; the wider case falls to the type default
-VillagerDataHolder.finalizeVillagerType	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::villager_type
+VillagerDataHolder.finalizeVillagerType	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::villager_type
 Abilities.apply	port	crates/horizon-client/src/game/network/remote/abilities.rs::Game::apply_remote_abilities	gap: minor: invulnerable, flying, may fly and flying speed only; instabuild, may build and walk speed are not applied
 Abilities.pack	skip:java		record copy for the abilities packet; the flags are read in remote.rs
 PlayerSkin.with	missing		minor: skin patches (body, cape, elytra and model overrides) are not applied on top of a profile skin
