@@ -238,6 +238,21 @@ pub(crate) fn farmland_trample(
     }
 }
 
+// A native replacement stays installed even if its owner is switched off.
+// Menu::recompute is replaceable but has no HookId to query at take time.
+static PATCHED_RECOMPUTE: OnceLock<()> = OnceLock::new();
+
+pub fn note_patched_recompute() {
+    let _ = PATCHED_RECOMPUTE.set(());
+}
+
+pub(crate) fn crafting_match_can_change() -> bool {
+    PATCHED_RECOMPUTE.get().is_some()
+        || crafting_recipe_choice_listens()
+        || mod_api::__private::listened(mod_api::HookId::IngredientTest)
+        || mod_api::__private::has_part_hook(mod_api::HookId::IsCombineRepairable)
+}
+
 pub(crate) fn has_mods() -> bool {
     HOOKS.get().is_some_and(|hooks| (hooks.has_mods)())
 }

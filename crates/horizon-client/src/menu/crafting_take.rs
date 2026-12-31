@@ -117,6 +117,16 @@ impl Menu {
 
     /// `ResultSlot.onTake` and the other `Slot.onTake` overrides.
     pub(super) fn on_take(&mut self, env: &Env, s: usize, taken: &mut ItemStack) {
+        self.on_take_inner(env, s, taken, false);
+    }
+
+    pub(super) fn on_take_inner(
+        &mut self,
+        env: &Env,
+        s: usize,
+        taken: &mut ItemStack,
+        repeated: bool,
+    ) {
         self.touch();
         if self.state.slots[s].role == Role::ModResult {
             if env.loop_context.side() != LoopSide::Server || taken.count == 0 {
@@ -303,11 +313,30 @@ impl Menu {
             self.state.item_crafted.push(made);
         }
         // ResultSlot.getRemainingItems asks again with no hint: the first match.
-        let remaining = match env
-            .recipes
-            .find_for(env.loop_context, crafter, &grid, n, &map_scale)
+        // Only a repeat in this click follows our own unhinted recompute on
+        // this exact grid. The first take can follow a recipe-book placement.
+        // Mods and map scaling can consult live state between the two calls.
+        let first = if repeated
+            && matches!(self.state.kind, Kind::Inventory | Kind::Crafting)
+            && self.state.recipe_hint.is_none()
+            && !env.recipes.has_mod_crafting()
+            && !crate::native_client_hooks::crafting_match_can_change()
+            && !grid
+                .iter()
+                .flatten()
+                .any(|s| s.data().is_some_and(|d| d.map_id.is_some()))
         {
-            Some((id, _))
+            self.state.recipe_used.as_deref()
+        } else {
+            None
+        };
+        let first = first.or_else(|| {
+            env.recipes
+                .find_for(env.loop_context, crafter, &grid, n, &map_scale)
+                .map(|(id, _)| id)
+        });
+        let remaining = match first {
+            Some(id)
                 if env.loop_context.side()
                     == horizon_world::native_load_context::LoopSide::Server
                     || !matches!(

@@ -25,7 +25,12 @@ pub(super) fn move_to(
 
 /// Stage pending handouts until accepted, except at the two vanilla tables
 /// that process the result in place before attempting the transfer.
-pub(super) fn quick_move(menu: &mut Menu, env: &Env, index: usize) -> Option<ItemStack> {
+pub(super) fn quick_move(
+    menu: &mut Menu,
+    env: &Env,
+    index: usize,
+    repeated: bool,
+) -> Option<ItemStack> {
     menu.touch();
     let stack = menu.slot(index)?.clone();
     if !matches!(menu.state.kind, Kind::Crafting | Kind::Cartography)
@@ -48,7 +53,11 @@ pub(super) fn quick_move(menu: &mut Menu, env: &Env, index: usize) -> Option<Ite
         });
         return moved;
     }
-    menu.quick_move_stack(env, index, stack)
+    if repeated {
+        quick_move_stack(menu, env, index, stack, true)
+    } else {
+        menu.quick_move_stack(env, index, stack)
+    }
 }
 
 pub(super) fn quick_move_stack(
@@ -56,6 +65,7 @@ pub(super) fn quick_move_stack(
     env: &Env,
     index: usize,
     mut stack: ItemStack,
+    repeated: bool,
 ) -> Option<ItemStack> {
     let mut clicked = stack.clone();
     let total = menu.state.slots.len();
@@ -602,7 +612,7 @@ pub(super) fn quick_move_stack(
     if after_take || matches!(menu.state.kind, Kind::Inventory | Kind::Crafting) {
         // A merchant, stonecutter or smithing result reports what its move left behind, a
         // crafting result the copy it takes (which Item.onCraftedBy may still change).
-        menu.take_after_quick_move(env, index, &mut clicked, &mut stack);
+        menu.take_after_quick_move(env, index, &mut clicked, &mut stack, repeated);
     }
     // What the result slot's move left over is dropped.
     if (index == 0 && matches!(menu.state.kind, Kind::Inventory | Kind::Crafting))

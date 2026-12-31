@@ -91,3 +91,105 @@ fn a_rebuilt_mod_grid_keeps_the_placed_recipe_behind_a_replacement() {
         assert!(menu.slot(1).is_none());
     });
 }
+
+fn stackable_logs(env: &Env) -> Items {
+    let mut items = env.items.clone();
+    for id in ["test:log", "test:planks"] {
+        std::sync::Arc::make_mut(&mut items.items).insert(
+            id.into(),
+            crate::items::ItemInfo {
+                max_stack: 64,
+                ..Default::default()
+            },
+        );
+    }
+    items
+}
+
+#[test]
+fn shift_crafting_equal_outputs_only_awards_the_placed_recipe_once() {
+    bare_env(|base| {
+        let mut recipes = overlapping();
+        let Recipe::Shapeless { result, .. } = &mut recipes.crafting[1].1 else {
+            unreachable!()
+        };
+        result.item = Some("test:planks".into());
+        let items = stackable_logs(base);
+        let env = Env {
+            items: &items,
+            recipes: &recipes,
+            ..*base
+        };
+        for kind in [Kind::Inventory, Kind::Crafting] {
+            let mut menu = Menu::new(kind);
+            menu.set_player_item(0, Some(ItemStack::new("test:log", 3)));
+            menu.place_recipe(&env, "minecraft:b", true, false, None);
+            menu.click(&env, 0, 0, Input::QuickMove).unwrap();
+            let awards: Vec<_> = menu.crafted.iter().map(|(id, _)| id.as_str()).collect();
+            assert_eq!(awards, ["minecraft:b", "minecraft:a", "minecraft:a"]);
+            assert_eq!(
+                menu.containers[PLAYER]
+                    .iter()
+                    .flatten()
+                    .map(|s| s.count)
+                    .sum::<u32>(),
+                16
+            );
+            assert!(menu.crafting_inputs().iter().all(Option::is_none));
+        }
+    });
+}
+
+/// The plain recipe owns the first award, but the earlier cloning recipe
+/// decides which inputs remain. Losing the source also stops the repeat.
+#[test]
+fn shift_crafting_keeps_the_source_of_the_first_match_despite_a_different_award() {
+    bare_env(|base| {
+        let mut recipes = Recipes::empty();
+        let source = Ingredient::of(vec!["minecraft:written_book".into()]);
+        let material = Ingredient::of(vec!["minecraft:writable_book".into()]);
+        let result = Template {
+            item: Some("minecraft:written_book".into()),
+            count: 1,
+            damage: 0,
+            extra: None,
+            components: None,
+        };
+        recipes.crafting.push((
+            "clone".into(),
+            Recipe::Special(crate::crafting::Special::BookCloning {
+                source: source.clone(),
+                material: material.clone(),
+                min: 0,
+                max: 1,
+                result: result.clone(),
+            }),
+        ));
+        recipes.crafting.push((
+            "plain".into(),
+            Recipe::Shapeless {
+                ingredients: vec![source, material],
+                result,
+            },
+        ));
+        let env = Env {
+            recipes: &recipes,
+            ..*base
+        };
+        let mut menu = Menu::new(Kind::Crafting);
+        let mut book = ItemStack::new("minecraft:written_book", 1);
+        book.data_mut().written = Some(Default::default());
+        menu.set_slot(&env, 1, Some(book.clone()));
+        menu.set_slot(&env, 2, stack("writable_book", 3));
+        menu.restore_recipe_used(Some("plain".into()));
+
+        menu.click(&env, 0, 0, Input::QuickMove).unwrap();
+        let awards: Vec<_> = menu.crafted.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            awards,
+            ["minecraft:plain", "minecraft:clone", "minecraft:clone"]
+        );
+        assert_eq!(menu.slot(1), Some(&book));
+        assert!(menu.slot(2).is_none());
+    });
+}

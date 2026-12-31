@@ -193,7 +193,7 @@ impl Menu {
                     if !self.slot(s).is_some_and(|now| same_item(now, c)) {
                         break;
                     }
-                    clicked = self.quick_move(env, s);
+                    clicked = quick_move::quick_move(self, env, s, true);
                 }
             } else {
                 if slot_index < 0 {

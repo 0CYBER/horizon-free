@@ -286,6 +286,7 @@ impl Menu {
         index: usize,
         clicked: &mut ItemStack,
         stack: &mut ItemStack,
+        repeated: bool,
     ) {
         let role = self.slots[index].role;
         let rest = matches!(
@@ -325,7 +326,7 @@ impl Menu {
             // ResultSlot.onQuickCraft counts the items that moved.
             self.add_remove_count(clicked.count);
         }
-        self.on_take(env, index, clicked);
+        self.on_take_inner(env, index, clicked, repeated);
         clicked.count += left;
     }
 

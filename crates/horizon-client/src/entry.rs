@@ -119,6 +119,9 @@ pub fn installed(patched: &[(&str, &[&str], bool)]) {
     }
     let targets: Vec<&str> = patched.iter().map(|(target, _, _)| *target).collect();
     mod_api::__private::note_patched(&targets);
+    if targets.iter().any(|target| target.ends_with("::recompute")) {
+        crate::native_client_hooks::note_patched_recompute();
+    }
 }
 
 fn installation_refusals(patched: &[(&str, &[&str], bool)]) -> Vec<String> {
