@@ -214,8 +214,10 @@ def historical_surface(tool: str | os.PathLike[str] | Sequence[str], sha: str, w
     with archive.open("wb") as output:
         subprocess.run(["git", "archive", sha, "Cargo.toml", "Cargo.lock", "crates", "docs", "tools/layering"],
                        cwd=ROOT, stdout=output, check=True)
-    subprocess.run(["tar", "-xf", str(archive)], cwd=source, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, check=True)
+    # No paths for tar here or in `unpack`: Git Bash's GNU tar takes the C: of a Windows path for a host name.
+    with archive.open("rb") as stream:
+        subprocess.run(["tar", "-xf", "-"], cwd=source, stdin=stream, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
     surface = work / "historical-surface.json"
     calls = work / "historical-calls.json"
     subprocess.run([*_tool_argv(tool), "surface", str(source), str(surface), "--calls", str(calls)], cwd=ROOT,
@@ -229,7 +231,7 @@ def unpack(sha: str, into: Path) -> None:
     policy = git("ls-tree", "--name-only", sha, "--", api_lifecycle.CATALOG).splitlines()
     with subprocess.Popen(["git", "archive", sha, "crates", "tools/layering", *policy],
                           cwd=ROOT, stdout=subprocess.PIPE) as archive:
-        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
+        subprocess.run(["tar", "-xf", "-"], cwd=into, stdin=archive.stdout, check=True)
     if archive.returncode != 0:
         raise subprocess.CalledProcessError(archive.returncode, "git archive")
 
