@@ -122,7 +122,13 @@ pub fn export(
             || parts.next().is_some()
             || !optional_kind(home, &saves)?.is_some_and(|kind| kind.is_dir())
             || !optional_kind(home, &dir)?.is_some_and(|kind| kind.is_dir())
-            || !optional_kind(home, &dir.join("level.dat"))?.is_some_and(|kind| kind.is_file())
+            || !["level.dat", "level.dat_old"]
+                .iter()
+                .map(|level| optional_kind(home, &dir.join(level)))
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .any(|kind| kind.is_file())
         {
             return Err(format!("{name} has no world {world}."));
         }

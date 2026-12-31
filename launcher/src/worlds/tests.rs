@@ -298,6 +298,45 @@ fn a_copy_gets_the_next_free_name_in_its_folder_and_level_dat() {
 }
 
 #[test]
+fn a_native_save_is_listed_and_copied_by_its_own_level_file() {
+    let home = scratch("native-level");
+    let dir = world(
+        &home,
+        "f",
+        vec![("LevelName", name("Mine")), ("GameType", Tag::Int(1))],
+    );
+    let native = dir.join(horizon_platform::world::world_storage::NATIVE_LEVEL);
+    fs::rename(dir.join("level.dat"), &native).unwrap();
+    // The guard the game leaves in its place names no world.
+    world(&home, "f", vec![("version", Tag::Int(0))]);
+    let all = list(&home);
+    assert_eq!((all[0].name.as_str(), all[0].mode), ("Mine", "Creative"));
+    let copied = copy(&all[0]).unwrap();
+    assert_eq!(copied.name, "Mine (1)");
+    // The guard is copied as it is.
+    assert_eq!(
+        fs::read(copied.path.join("level.dat")).unwrap(),
+        fs::read(dir.join("level.dat")).unwrap()
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_world_with_only_level_dat_old_is_listed() {
+    let home = scratch("only-old");
+    let dir = world(&home, "f", vec![("LevelName", name("Mine"))]);
+    fs::rename(dir.join("level.dat"), dir.join("level.dat_old")).unwrap();
+    let all = list(&home);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].name, "Mine");
+    assert!(backup(&home, &all[0]).unwrap().is_file());
+    // A folder with neither is no world.
+    fs::remove_file(dir.join("level.dat_old")).unwrap();
+    assert!(list(&home).is_empty());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
 fn the_mods_a_world_was_saved_with_are_read_and_matched() {
     let home = scratch("saved-mods");
     let record = |id: &str| Tag::compound([("ModId", name(id)), ("ModVersion", name("1.0.0"))]);

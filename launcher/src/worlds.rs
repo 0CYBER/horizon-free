@@ -610,64 +610,55 @@ pub(crate) fn played_at(millis: i64) -> Option<SystemTime> {
         .then(|| UNIX_EPOCH + Duration::from_millis(millis as u64))
 }
 
+/// The file a world's own fields are read from, and when it changed: the game's list takes
+/// `level.horizon.dat` first (a native save, whose `level.dat` is only a guard), then `level.dat`,
+/// then a lone `level.dat_old`.
+pub(crate) fn level_file(world: &Path) -> Option<(PathBuf, SystemTime)> {
+    use horizon_platform::world::world_storage::NATIVE_LEVEL;
+
+    [NATIVE_LEVEL, "level.dat", "level.dat_old"]
+        .into_iter()
+        .find_map(|name| {
+            let path = world.join(name);
+            let meta = fs::metadata(&path).ok().filter(|m| m.is_file())?;
+            Some((path, meta.modified().unwrap_or(UNIX_EPOCH)))
+        })
+}
+
 fn read(path: PathBuf) -> Option<World> {
-    // One walk of the world's own folder gives level.dat's change time, the
-    // icon's presence and the size — but eligibility comes first: only a
-    // folder with a level.dat pays for the recursive size, as before, so
-    // the walk sums files as it goes and holds only subdirectory paths
-    // (sized after level.dat resolves) instead of every entry. The named
-    // files are asked about by path, following links as `fs::metadata`
-    // and `is_file` did (an entry's own metadata describes a link
-    // itself); a folder that cannot be walked at all falls back to
-    // asking for level.dat by name, as before.
-    let (changed, has_icon, world_size) = match fs::read_dir(&path) {
-        Ok(entries) => {
-            let mut changed = None;
-            let mut has_icon = false;
-            let mut total = 0u64;
-            let mut dirs: Vec<PathBuf> = Vec::new();
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if name == "level.dat" {
-                    changed = fs::metadata(entry.path()).and_then(|m| m.modified()).ok();
-                } else if name == "icon.png" {
-                    has_icon = entry.path().is_file();
-                }
-                match entry.file_type() {
-                    Ok(t) if t.is_dir() => dirs.push(entry.path()),
-                    Ok(_) => total += entry.metadata().map_or(0, |m| m.len()),
-                    Err(_) => {}
-                }
-            }
-            // No exact level.dat that resolves: ask by name, which also
-            // finds a case variant on a case-insensitive volume.
-            if changed.is_none() {
-                changed = fs::metadata(path.join("level.dat"))
-                    .and_then(|m| m.modified())
-                    .ok();
-                changed?;
-            }
-            // Likewise for the icon, independently: a case variant beside
-            // an exact level.dat must not be missed.
-            if !has_icon {
-                has_icon = path.join("icon.png").is_file();
-            }
-            for dir in &dirs {
-                total += size(dir);
-            }
-            (changed?, has_icon, total)
+    // Eligibility comes first: only a folder with a level file pays for the
+    // walk that gives the size. That walk also finds the icon, and it holds
+    // only subdirectory paths (sized afterwards) instead of every entry. The
+    // named files are asked about by path, following links as `fs::metadata`
+    // and `is_file` do (an entry's own metadata describes a link itself).
+    let (level, changed) = level_file(&path)?;
+    let mut has_icon = false;
+    let mut world_size = 0u64;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(&path).into_iter().flatten().flatten() {
+        if entry.file_name() == "icon.png" {
+            has_icon = entry.path().is_file();
         }
-        Err(_) => {
-            let changed = fs::metadata(path.join("level.dat"))
-                .and_then(|m| m.modified())
-                .ok()?;
-            let has_icon = path.join("icon.png").is_file();
-            (changed, has_icon, size(&path))
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => dirs.push(entry.path()),
+            Ok(_) => world_size += entry.metadata().map_or(0, |m| m.len()),
+            Err(_) => {}
         }
-    };
-    let mut fields = scan_level(&path.join("level.dat"), true, &[]).unwrap_or_default();
-    if let Ok(backup) = scan_level(&path.join("level.dat_old"), false, &fields.mods) {
-        fields.merge_mods(backup);
+    }
+    // Asked by name, it is also found as a case variant on a
+    // case-insensitive volume, and in a folder that cannot be walked.
+    if !has_icon {
+        has_icon = path.join("icon.png").is_file();
+    }
+    for dir in &dirs {
+        world_size += size(dir);
+    }
+    let mut fields = scan_level(&level, true, &[]).unwrap_or_default();
+    let old = path.join("level.dat_old");
+    if level != old {
+        if let Ok(backup) = scan_level(&old, false, &fields.mods) {
+            fields.merge_mods(backup);
+        }
     }
     Some(from_fields(path, fields, changed, has_icon, world_size))
 }
@@ -849,7 +840,9 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Sets `Data.LevelName`; a level.dat that can't be read is left as it is.
 fn rename_level(world: &Path, name: &str) -> std::io::Result<()> {
-    let dat = world.join("level.dat");
+    let Some((dat, _)) = level_file(world) else {
+        return Ok(());
+    };
     let Some(mut root) = level_dat(&dat) else {
         return Ok(());
     };
