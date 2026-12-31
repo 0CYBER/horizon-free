@@ -40,14 +40,14 @@ Write a Rust mod that answers a hook, built and launched by the Horizon launcher
 Compile the same Rust source to `mod.wasm` and run it inside the game's sandbox.
 
 [**Follow the guided lessons**](tutorials/index.md)
-Fourteen step-by-step lessons that take you from setup to a published mod.
+Fifteen step-by-step lessons that take you from setup to a published mod.
 
 </div>
 
 ## How this book is organised
 
 - **Getting started** takes you from a fresh setup to a working mod.
-- **Tutorials** walks through fourteen guided lessons, from your first block to publishing.
+- **Tutorials** walks through fifteen guided lessons, from your first block to a whole mod.
 - **Concepts** explains how the system fits together: hooks and the `Host`, Parts, capabilities, attachments,
   transactions, and the native routes into engine code.
 - **How-to** guides solve one concrete task each, grouped by the part of the game you are changing.

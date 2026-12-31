@@ -1,6 +1,6 @@
 # Tutorials: a guided tour
 
-Fourteen short lessons take you from nothing to a published Horizon mod. Each lesson is one
+Fifteen short lessons take you from nothing to a published Horizon mod. Each lesson is one
 small task with commands and code you can type, and ends with the key ideas. The lessons build on each other;
 you can also start at any of them.
 
@@ -29,6 +29,7 @@ you can also start at any of them.
 | [12. Test your mod with FakeHost](12-testing.md) | Tests that run without the game |
 | [13. Check and publish your mod](13-publish.md) | A release in the mod registry |
 | [14. When a mod misbehaves](14-troubleshoot.md) | Reading the errors and fixing the usual ones |
+| [15. Put it together: a blood moon](15-blood-moon.md) | A whole mod for both sides, read piece by piece |
 
 ## How the lessons relate to the rest of this book
 

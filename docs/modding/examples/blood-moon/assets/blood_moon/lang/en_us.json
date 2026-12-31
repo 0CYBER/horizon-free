@@ -1,0 +1,9 @@
+{
+  "message.blood_moon.rises": "The blood moon is rising...",
+  "message.blood_moon.sets": "The blood moon sets.",
+  "message.blood_moon.no_sleep": "You can't sleep under a blood moon",
+  "commands.blood_moon.start": "Raising a blood moon over the overworld",
+  "commands.blood_moon.stop": "Ending the blood moon",
+  "commands.blood_moon.not_night": "A blood moon can only rise at night",
+  "commands.blood_moon.not_risen": "There is no blood moon to stop"
+}

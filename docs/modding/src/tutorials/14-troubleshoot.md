@@ -82,4 +82,5 @@ keeps the mod loading and shows the first warning under its row. See
 
 ## Next
 
+- [Lesson 15: Put it together: a blood moon](15-blood-moon.md) — a whole mod, piece by piece.
 - [The whole book](../introduction.md) — every page from here.

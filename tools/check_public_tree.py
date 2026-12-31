@@ -18,6 +18,7 @@ PRIVATE_ROOTS = {".local", "decompiled", "minecraft", "assets", "run", "logs"}
 PUBLIC_DIRECTORIES = {
     ".claude/skills/port-mod-to-horizon/assets",
     "crates/horizon-client/assets",
+    "docs/modding/examples/blood-moon/assets",
     "launcher/assets",
     "tools/fixtures/biome_datapacks/horizon_biome_test/data/minecraft",
     "tools/fixtures/datapacks/horizon_worldgen_test/data/minecraft",

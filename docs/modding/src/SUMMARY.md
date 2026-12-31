@@ -27,6 +27,7 @@
 - [Lesson 12: Test your mod with FakeHost](tutorials/12-testing.md)
 - [Lesson 13: Check and publish your mod](tutorials/13-publish.md)
 - [Lesson 14: When a mod misbehaves](tutorials/14-troubleshoot.md)
+- [Lesson 15: Put it together: a blood moon](tutorials/15-blood-moon.md)
 
 # Concepts
 

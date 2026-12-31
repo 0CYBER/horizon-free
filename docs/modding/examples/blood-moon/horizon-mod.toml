@@ -1,0 +1,11 @@
+id = "blood_moon"
+name = "Blood Moon"
+version = "0.1.0"
+description = "Some nights the moon rises red: more monsters spawn, move faster, hit harder and drop double experience, and nobody can sleep until dawn."
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "bb7ae8a563c241341eefd1f1f9a88633fe9bee4b13e4469e8961705e4eba12652b36ab568c03ce37c69a869f9e5fbebff6f45169a8e0685820ddffa64b81ab18"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
