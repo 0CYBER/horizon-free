@@ -563,16 +563,15 @@ struct Shape {
 }
 
 /// A box's faces in `ModelPart.Cube`'s order of corners, keyed by the per-face UV name for the
-/// files' frame (up is vanilla's -y, north -z). `uvWest` is the min-x face and `uvEast` the
-/// max-x one, as in `ModelPart.Cube` and EMF (whose west face takes the middle row's first
-/// strip, its east the third): packs name the sides by the model's own frame, and Fresh
-/// Animations draws 54 models' side art through these two keys.
+/// files' frame (up is vanilla's -y, north -z). EMFModelPartCustom.EMFCube assigns
+/// explicit `uvEast` to -X and `uvWest` to +X. Keep the corner order for `textureOffset`
+/// boxes, whose side strips still follow vanilla's box layout.
 const FACES: [(&str, &str, [usize; 4], [f32; 3]); 6] = [
     ("uvUp", "", [5, 4, 0, 1], [0.0, -1.0, 0.0]),
     ("uvDown", "", [2, 3, 7, 6], [0.0, 1.0, 0.0]),
-    ("uvWest", "uvLeft", [0, 4, 7, 3], [-1.0, 0.0, 0.0]),
+    ("uvEast", "uvRight", [0, 4, 7, 3], [-1.0, 0.0, 0.0]),
     ("uvNorth", "uvFront", [1, 0, 3, 2], [0.0, 0.0, -1.0]),
-    ("uvEast", "uvRight", [5, 1, 2, 6], [1.0, 0.0, 0.0]),
+    ("uvWest", "uvLeft", [5, 1, 2, 6], [1.0, 0.0, 0.0]),
     ("uvSouth", "uvBack", [4, 5, 6, 7], [0.0, 0.0, 1.0]),
 ];
 /// `ModelPart.Cube`'s corners: which of x, y, z take the box's max.
@@ -909,11 +908,12 @@ mod tests {
             assert_eq!(quads.len(), 1, "{key}");
             quads[0].clone()
         };
-        // `uvEast` is the max-x face and `uvWest` the min-x one, as `ModelPart.Cube` and
-        // EMF name them: Fresh Animations draws its side art by these names.
+        // A feather painted along the front edge of either side should meet the
+        // body at z = 0. EMF's custom-UV cube puts east on -X and west on +X.
         let east = face_of("uvEast", "");
-        assert_eq!(east.normal, [1.0, 0.0, 0.0]);
-        assert!(east.vertices.iter().all(|v| v[0] == 2.0));
+        assert_eq!(east.normal, [-1.0, 0.0, 0.0]);
+        assert!(east.vertices.iter().all(|v| v[0] == 0.0));
+        assert!(east.vertices.iter().any(|v| v[2] == 0.0 && v[3] == 0.125));
         assert_eq!(
             uvs(&east, 16.0, 16.0),
             [[2.0, 0.0], [0.0, 0.0], [0.0, 2.0], [2.0, 2.0]]
@@ -926,8 +926,9 @@ mod tests {
             [[2.0, 0.0], [0.0, 0.0], [0.0, 2.0], [2.0, 2.0]]
         );
         let west = face_of("uvWest", "");
-        assert_eq!(west.normal, [-1.0, 0.0, 0.0]);
-        assert!(west.vertices.iter().all(|v| v[0] == 0.0));
+        assert_eq!(west.normal, [1.0, 0.0, 0.0]);
+        assert!(west.vertices.iter().all(|v| v[0] == 2.0));
+        assert!(west.vertices.iter().any(|v| v[2] == 0.0 && v[3] == 0.0));
     }
 
     #[test]
