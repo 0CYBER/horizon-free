@@ -318,6 +318,10 @@ pub struct Particle {
     model: Option<std::sync::Arc<polytone_model::ParticleModel>>,
     /// How a Polytone custom particle's quad turns (`rotation_mode`).
     orientation: polytone_gpu::Orientation,
+    /// Per-axis Euler rotation `(x_rot, y_rot, z_rot)` in radians and its previous-tick
+    /// value for `Orientation::Euler`.
+    euler_rot: [f32; 3],
+    o_euler_rot: [f32; 3],
     /// World-space render offset (`offset: [x, y, z]`) applied when drawing and culling.
     render_offset: [f32; 3],
     /// Blended additively (a Polytone `additive_translucent` particle).

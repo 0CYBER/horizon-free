@@ -1108,6 +1108,27 @@ const INITIALIZED: [&str; 13] = [
     "dz",
 ];
 
+/// Evaluates object-form `rotation_mode` Euler expressions (`x_rot`, `y_rot`, `z_rot`, in
+/// radians); returns `None` for named rotation modes.
+fn eval_euler_rot(
+    mode: &horizon_polytone::particles::RotationMode,
+    ctx: &mut Ctx<'_, '_>,
+) -> Option<[f32; 3]> {
+    let horizon_polytone::particles::RotationMode::Euler { x, y, z } = mode else {
+        return None;
+    };
+    let axis = |prog: Option<&horizon_polytone::expr::Program>, ctx: &mut Ctx<'_, '_>| {
+        prog.and_then(|p| eval(p, ctx))
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+    };
+    let rx = axis(x.as_ref(), ctx);
+    let ry = axis(y.as_ref(), ctx);
+    let rz = axis(z.as_ref(), ctx);
+    Some([rx, ry, rz])
+}
+
 /// Whether no block's collision shape overlaps `bb` (where the query fails, nothing does).
 pub(super) fn unobstructed(level: &ParticleLevel<'_>, bb: horizon_core::geometry::Aabb) -> bool {
     let mut scene = crate::collisions::SceneCollisions {
@@ -1186,6 +1207,11 @@ impl super::ParticleController for Controller {
                     if let Some(v) = eval(prog, &mut ctx) {
                         ctx.customs.insert(name.to_lowercase(), v);
                     }
+                }
+                if let Some(rot) = eval_euler_rot(&def.rotation_mode, &mut ctx)
+                    && let Subject::Particle(p) = &mut ctx.subject
+                {
+                    p.euler_rot = rot;
                 }
                 emit(&def.emitters, &mut ctx, &mut update.spawned);
                 if !def.sound_emitters.is_empty() {
@@ -1344,7 +1370,7 @@ pub(super) fn make(
         particle.sprite = Sprite::Named(model.quads[0].sprite.clone());
         particle.model = Some(model);
     }
-    particle.orientation = super::polytone_gpu::Orientation::parse(&def.rotation_mode);
+    particle.orientation = super::polytone_gpu::Orientation::from_mode(&def.rotation_mode);
     particle.render_offset = def.offset;
     particle.additive = def.render_type == RenderType::AdditiveTranslucent;
     // `light_level`: the block light the particle gives itself (wiki "Custom Particle Types"),
@@ -1386,6 +1412,27 @@ pub(super) fn make(
             set_field(&mut particle, &mut custom, key, *v);
         }
         customs.extend(seed.customs.iter().map(|(k, v)| (k.clone(), *v)));
+    }
+    if matches!(
+        def.rotation_mode,
+        horizon_polytone::particles::RotationMode::Euler { .. }
+    ) && let Ok(frame) = registry.frame.read()
+    {
+        let mut ctx = Ctx {
+            subject: Subject::Particle(&mut particle),
+            random: &mut random,
+            custom: &mut custom,
+            customs: &mut customs,
+            frame: &frame,
+            registry,
+            level: None,
+            blocks: Vec::new(),
+        };
+        if let Some(rot) = eval_euler_rot(&def.rotation_mode, &mut ctx) {
+            drop(ctx);
+            particle.euler_rot = rot;
+            particle.o_euler_rot = rot;
+        }
     }
     particle.random = random;
     particle.polytone_type =

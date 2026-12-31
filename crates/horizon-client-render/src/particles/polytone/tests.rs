@@ -1561,3 +1561,93 @@ fn custom_particle_offset_shifts_rendered_quad_without_moving_physics() {
     assert!((avg(2) + 0.5).abs() < 1e-5, "z center: {}", avg(2));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn object_rotation_mode_evaluates_euler_xyz_with_subtick_interpolation() {
+    let blocks = blocks();
+    let root = pack(&[
+        (
+            "assets/test/polytone/custom_particles/spark.json",
+            serde_json::json!({
+                "has_physics": false,
+                "rotation_mode": {
+                    "x_rot": "PI / 2",
+                    "y_rot": "0.5",
+                    "z_rot": "o.roll()"
+                },
+                "initializer": {"lifetime": "10", "size": "1.0", "roll": "0.0"},
+                "ticker": {"roll": "o.roll() + 0.4"}
+            }),
+        ),
+        (
+            "assets/minecraft/polytone/entity_modifiers/player.json",
+            serde_json::json!({"emitters": [{"particle": "test:spark", "chance": "1"}]}),
+        ),
+    ]);
+    let scene = scene(blocks);
+    let level = ParticleLevel {
+        world: &scene.world,
+        facts: &scene.facts,
+        collision: &scene.collision,
+        player: None,
+        cached_chunk: std::cell::Cell::new(None),
+    };
+    let mut engine = engine(Registry::read(
+        &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
+        Default::default(),
+        blocks,
+    ));
+    engine.rects.resize(13, None);
+    engine.rects[10] = Some(crate::hud::Rect {
+        u0: 0.0,
+        v0: 0.0,
+        u1: 1.0,
+        v1: 1.0,
+        w: 16,
+        h: 16,
+    });
+
+    engine.polytone_entity(&level, "minecraft:player", [1.5, 65.0, 1.5]);
+    // First tick drains `pending` into `particles` with its spawn pose intact.
+    engine.tick(&level);
+    assert_eq!(engine.particles.len(), 1);
+    assert!((engine.particles[0].euler_rot[0] - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    assert!(engine.particles[0].euler_rot[2].abs() < 1e-5);
+    // Second tick runs the ticker once: o_euler_rot stays at [PI/2, 0.5, 0.0],
+    // while euler_rot advances to [PI/2, 0.5, 0.4].
+    engine.tick(&level);
+    let p = &engine.particles[0];
+    assert!((p.o_euler_rot[0] - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    assert!((p.o_euler_rot[1] - 0.5).abs() < 1e-5);
+    assert!(p.o_euler_rot[2].abs() < 1e-5);
+    assert!((p.euler_rot[2] - 0.4).abs() < 1e-5);
+
+    let mut verts = Vec::new();
+    engine.render(
+        DVec3::new(1.5, 65.0, 1.5),
+        glam::Quat::IDENTITY,
+        0.5,
+        &|_| 0xFF,
+        &mut verts,
+    );
+    assert_eq!(verts.len(), 4);
+    // At partial = 0.5 the interpolated angles are (PI/2, 0.5, 0.2), composed as Rx * Ry * Rz.
+    let expected_q = glam::Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)
+        * glam::Quat::from_rotation_y(0.5)
+        * glam::Quat::from_rotation_z(0.2);
+    let corners = [
+        glam::Vec3::new(1.0, -1.0, 0.0),
+        glam::Vec3::new(1.0, 1.0, 0.0),
+        glam::Vec3::new(-1.0, 1.0, 0.0),
+        glam::Vec3::new(-1.0, -1.0, 0.0),
+    ];
+    for (v, corner) in verts.iter().zip(corners) {
+        let got = glam::Vec3::from_array(v.pos);
+        let want = expected_q * corner;
+        assert!(
+            (got - want).length() < 1e-5,
+            "vertex mismatch: got {got:?}, want {want:?}"
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

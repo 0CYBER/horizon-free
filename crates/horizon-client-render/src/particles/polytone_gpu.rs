@@ -25,6 +25,8 @@ pub(super) enum Orientation {
     Movement,
     /// `none`: fixed in the world's axes (its +Z facing south).
     Fixed,
+    /// `{ x_rot, y_rot, z_rot }`: expression-driven Euler XYZ rotation in world axes.
+    Euler,
 }
 
 impl Orientation {
@@ -35,6 +37,13 @@ impl Orientation {
             "movement_aligned" => Self::Movement,
             "none" => Self::Fixed,
             _ => Self::Camera,
+        }
+    }
+
+    pub(super) fn from_mode(mode: &horizon_polytone::particles::RotationMode) -> Self {
+        match mode {
+            horizon_polytone::particles::RotationMode::Named(name) => Self::parse(name),
+            horizon_polytone::particles::RotationMode::Euler { .. } => Self::Euler,
         }
     }
 }
@@ -83,7 +92,7 @@ pub(super) fn orient(
             rolled(q)
         }
         Orientation::Flat => rolled(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-        Orientation::Fixed => rolled(Quat::IDENTITY),
+        Orientation::Fixed | Orientation::Euler => rolled(Quat::IDENTITY),
         Orientation::Movement => {
             let up = velocity.normalize_or_zero();
             let right = up.cross((-center).normalize_or_zero()).normalize_or_zero();
@@ -229,9 +238,13 @@ fn motion_with_drag(
 impl Store {
     pub(super) fn new(def: &Arc<CustomParticle>) -> Option<Self> {
         let gpu = def.gpu.clone()?;
+        let orientation = match &def.rotation_mode {
+            horizon_polytone::particles::RotationMode::Named(name) => Orientation::parse(name),
+            horizon_polytone::particles::RotationMode::Euler { .. } => Orientation::Camera,
+        };
         Some(Self {
             def: def.clone(),
-            orientation: Orientation::parse(&def.rotation_mode),
+            orientation,
             sprite: sprite_name(&gpu.texture),
             gpu,
             records: Vec::new(),

@@ -49,6 +49,8 @@ impl Particle {
             polytone_type: None,
             model: None,
             orientation: polytone_gpu::Orientation::Camera,
+            euler_rot: [0.0; 3],
+            o_euler_rot: [0.0; 3],
             render_offset: [0.0; 3],
             additive: false,
             group: None,
@@ -59,6 +61,7 @@ impl Particle {
     pub fn advance_age(&mut self) -> bool {
         self.previous = self.position;
         self.o_roll = self.roll;
+        self.o_euler_rot = self.euler_rot;
         let alive = self.age < self.lifetime;
         self.age = self.age.saturating_add(1);
         self.removed |= !alive;

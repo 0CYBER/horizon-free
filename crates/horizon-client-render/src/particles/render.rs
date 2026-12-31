@@ -808,7 +808,12 @@ impl BillboardBasis {
 
 #[inline]
 fn particle_rotation(p: &Particle, center: FVec3, partial: f32, base: Quat) -> Quat {
-    if p.orientation != polytone_gpu::Orientation::Camera {
+    if p.orientation == polytone_gpu::Orientation::Euler {
+        let x = p.o_euler_rot[0] + (p.euler_rot[0] - p.o_euler_rot[0]) * partial;
+        let y = p.o_euler_rot[1] + (p.euler_rot[1] - p.o_euler_rot[1]) * partial;
+        let z = p.o_euler_rot[2] + (p.euler_rot[2] - p.o_euler_rot[2]) * partial;
+        Quat::from_rotation_x(x) * Quat::from_rotation_y(y) * Quat::from_rotation_z(z)
+    } else if p.orientation != polytone_gpu::Orientation::Camera {
         // A custom particle's `movement_aligned` quad has its texture's top against
         // its motion (measured in Java: a light ray rising toward the noon sun hangs
         // below the leaves it starts at); a GPU particle's has it along its motion.
