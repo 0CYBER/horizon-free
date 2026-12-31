@@ -25,10 +25,10 @@ AbstractContainerScreen.isHovering	port	crates/horizon-client/src/game/interface
 AbstractContainerScreen.onMouseClickAction	inline	crates/horizon-client/src/game/interface/menu_clicks.rs::Game::menu_ops	a QuickMove or Swap click unselects the slot's bundle at menu_ops' head (BundleMouseActions.onSlotClicked); the click and drag actions themselves are Menu::click through menu_ops
 AbstractContainerScreen.keyPressed	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_hotkey	number keys, F and Q over a slot; keyPickItem bound to a keyboard key does not clone the hovered slot
 AbstractContainerScreen.checkHotbarKeyPressed	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_hotkey	hotbar and off hand swaps while the hand is empty
-AbstractContainerScreen.removed	port	crates/horizon-client/src/game.rs::Game::close_container	carried stack and crafting grid go back to the inventory or are thrown
+AbstractContainerScreen.removed	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::close_container	carried stack and crafting grid go back to the inventory or are thrown
 AbstractContainerScreen.tick	missing		no closeContainer for a dead player: death only swaps to the death screen, so a chest or furnace open at death stays counted as open (lid up)
 AbstractContainerScreen.quickCraftToSlots	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::inventory_release	start, one add per slot, end
-AbstractContainerScreen.onClose	port	crates/horizon-client/src/game.rs::Game::close_container	closes the container and clears the bundle selection
+AbstractContainerScreen.onClose	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::close_container	closes the container and clears the bundle selection
 AbstractFurnaceScreen.init	inline	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_inventory	furnace arm centres the title
 AbstractFurnaceScreen.getRecipeBookButtonPosition	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::book_button_pos
 AbstractFurnaceScreen.extractBackground	inline	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_inventory	furnace arm draws the flame and the arrow
@@ -120,7 +120,7 @@ CraftingScreen.extractBackground	inline	crates/horizon-client/src/game/interface
 CreativeModeInventoryScreen.tryRefreshInvalidatedTabs	port	crates/horizon-client/src/game/interface/creative_screen.rs::Game::refresh_creative_tabs	hasPermissions is canUseGameMasterBlocks && operator_items_tab; Creative::tabs_to_build decides and Creative::build rebuilds, keeping the selected tab's first row or giving way to the default tab
 CreativeModeInventoryScreen.tryRebuildTabContents	port	crates/horizon-client/src/creative.rs::Creative::rebuild	gap: minor: the tabs and search trees are rebuilt from the export when permissions change; feature flags and datapacks are not re-read
 CreativeModeInventoryScreen.refreshCurrentTabContents	inline	crates/horizon-client/src/creative.rs::Creative::items	the grid is worked out again when the tab, search or language changed
-CreativeModeInventoryScreen.containerTick	port	crates/horizon-client/src/game.rs::Game::tick	refresh_creative_tabs each tick, then a player without infinite materials gets the survival inventory
+CreativeModeInventoryScreen.containerTick	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	refresh_creative_tabs each tick, then a player without infinite materials gets the survival inventory
 CreativeModeInventoryScreen.init	port	crates/horizon-client/src/creative.rs::Creative::reopen	fresh search box and scrollbar when the screen opens
 CreativeModeInventoryScreen.selectTab	port	crates/horizon-client/src/creative.rs::Creative::select	the search box is focused only on the search tab, its query empties when the tab changes, the scrollbar goes to the top and the tab's page shows
 CreativeModeInventoryScreen.resize	skip:ui		re-init on window resize keeping search text and scroll row

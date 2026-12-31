@@ -82,11 +82,11 @@ ClientHandshakePacketListenerImpl.handleCompression	port	crates/horizon-client/s
 ClientHandshakePacketListenerImpl.handleCustomQuery	port	crates/horizon-client/src/net.rs::run	answers an unknown custom query with no data
 ClientHandshakePacketListenerImpl.fillListenerSpecificCrashDetails	skip:debug		crash report details only
 ClientLevel.handleBlockChangedAck	port	crates/horizon-client/src/game/network/remote/blocks.rs::Game::end_predictions_body	settles the predicted block actions up to the sequence
-ClientLevel.onBlockEntityAdded	port	crates/horizon-client/src/game.rs::Game::entity_geometry	off-screen block entities (beacon, end gateway, structure and test blocks) are drawn without a view test
+ClientLevel.onBlockEntityAdded	port	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	off-screen block entities (beacon, end gateway, structure and test blocks) are drawn without a view test
 ClientLevel.syncBlockState	port	crates/horizon-client/src/game/network/remote/blocks.rs::Game::end_predictions_body	gap: minor: writes the server's state but does not move the player out when the block would sit on them (absSnapTo)
 ClientLevel.setBlock	port	crates/horizon-client/src/game/network/remote/blocks.rs::Game::set_block_body	gap: minor: the prediction bookkeeping is in Game::server_block
 ClientLevel.<init>	port	crates/horizon-client/src/game/network/remote/level_state.rs::Game::enter_remote_dimension_body	gap: minor: the environment layers are applied in Game::render
-ClientLevel.addEnvironmentAttributeLayers	port	crates/horizon-client/src/game.rs::Game::render	sky colour and sky light move during a lightning flash
+ClientLevel.addEnvironmentAttributeLayers	port	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	sky colour and sky light move during a lightning flash
 ClientLevel.pollLightUpdates	skip:other		light is applied when it arrives or relit at once (light.rs relight); there is no queue to poll
 ClientLevel.getPrecipitationAt	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::precipitation	the column's biome decides; no column, no answer (the chunk lookup fails, as vanilla answers none for an unloaded column)
 ClientLevel.removeBlockBreakingProgress	port	crates/horizon-client/src/game/modding/client_cracks.rs::Game::expire_client_cracks	sweeps only when game time is a multiple of 20, retaining cracks at most 400 ticks old
@@ -109,7 +109,7 @@ ClientLevel.getRelativeTickSpeed	skip:other		no caller in the 26.3 client source
 ClientLevel.destroyBlockProgress	port	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::destroy_block_progress	stage 0..10 sets or replaces the breaker's crack with the game time, any other stage clears it
 ClientLevel.addAlwaysVisibleParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::add_with	always-show flag set
 ClientLevel.doAddParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::add_with	drops particles beyond 32 blocks and at minimal particle level
-ClientLevel.getSkyFlashTime	inline	crates/horizon-client/src/game.rs::Game::render	the flash check with the hideLightningFlashes option
+ClientLevel.getSkyFlashTime	inline	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	the flash check with the hideLightningFlashes option
 ClientLevel.calculateBlockTint	port	crates/horizon-client-render/src/mesher.rs::MeshTables::terrain_particle_tint	gap: minor: returns none for grass-block tints
 ClientLevel.playBreakingSound	port	crates/horizon-client/src/game/interface/level_particles.rs::Game::breaking_block_effects	the block's hit sound while digging
 ClientLevel.getClientLeafTintColor	port	crates/horizon-client/src/animate_tick.rs::AnimateContext::foliage	leaf tint for tinted leaves particles; the caller is TintedParticleLeavesBlock

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class BlockHighlightHookTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_cancel_filters_only_the_target_outline(self):
-        source = (ROOT / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+        source = (ROOT / "crates/horizon-client/src/game/loop_split/game_render_scene.rs").read_text(encoding="utf-8")
         call = source.index("self.native_block_highlight(")
         gate = source.index("let spectator_hit =")
         end = source.index(".map(|h| {", call)

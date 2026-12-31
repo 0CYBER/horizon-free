@@ -55,7 +55,7 @@ TripWireBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs:
 TripWireBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	TripWire arm: horizontal connections.
 TripWireBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	TripWire arm: updates the source hooks.
 TripWireBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	TripWire arm: source update with the wire powered.
-TripWireBlock.playerWillDestroy	port	crates/horizon-client/src/game.rs::Game::break_block_as_player	shears disarm the string first (flags 260), so the hooks stay quiet
+TripWireBlock.playerWillDestroy	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::break_block_as_player	shears disarm the string first (flags 260), so the hooks stay quiet
 TripWireBlock.entityInside	port	crates/horizon-world/src/level/hooks.rs::Sim::entity_inside	TripWire arm: tripwire_check_pressed counts the entities in the box (EntityQuery::Everything) and the game's count skips the ones that ignore block triggers (Entity::triggers_blocks: a bat, a marker armor stand), as checkPressed does; Marker, Interaction, Display and OminousItemSpawner, the other vanilla overrides, are not among Horizon's Entity implementations
 TripWireBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	TripWire arm: tripwire_tick re-checks while powered.
 TripWireBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
@@ -73,7 +73,7 @@ TurtleEggBlock.destroyEgg	port	crates/horizon-world/src/block_landing.rs::BlockL
 TurtleEggBlock.decreaseEggs	inline	crates/horizon-world/src/block_landing.rs::BlockLandingRegistry::fall_on	One egg fewer, or the block removed, inside the TurtleEgg rule.
 TurtleEggBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	TurtleEgg arm: crack level event on sand.
 TurtleEggBlock.shouldUpdateHatchLevel	inline	crates/horizon-world/src/level/timeline.rs::Sim::turtle_egg_tick	The hatch chance check opens turtle_egg_tick.
-TurtleEggBlock.playerDestroy	port	crates/horizon-client/src/game.rs::break_block_as_player	ticked in #3516; `TurtleEggBlock.playerDestroy` is cited at crates/horizon-client/src/game.rs:5143 (in a comment, so `where` names the enclosing fn)
+TurtleEggBlock.playerDestroy	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::break_block_as_player	ticked in #3516; `TurtleEggBlock.playerDestroy` is cited at crates/horizon-client/src/game.rs:5143 (in a comment, so `where` names the enclosing fn)
 TurtleEggBlock.canBeReplaced	port	crates/horizon-world/src/level/place.rs::Sim::can_be_replaced	TurtleEgg arm: adds an egg to a stack below 4.
 TurtleEggBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	TurtleEgg arm adds an egg to a stack.
 TurtleEggBlock.getShape	port	crates/horizon-world/src/interaction_shapes.rs::InteractionShapes::shape	shape per egg count from the table
@@ -129,7 +129,7 @@ BaseContainerBlockEntity.saveAdditional	port	crates/horizon-client-core/src/bloc
 BaseContainerBlockEntity.sendChestLockedNotifications	port	crates/horizon-client-render/src/containers.rs::locked_message	the container.isLocked action-bar text, naming the container by its display name; the menu path in game/network/lan_actions.rs refuses a container whose Lock the held item does not open, sends this and plays block.chest.locked
 BaseContainerBlockEntity.isEmpty	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::is_empty
 BaseContainerBlockEntity.removeItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::take_one	gap: minor: takes one item, not a chosen count.
-BaseContainerBlockEntity.createMenu	port	crates/horizon-client/src/game.rs::Game::open_block_effect_menu	canOpen half in refuse_locked_container (lock refusal with action bar and chest-locked sound), loot unpacked by unpack_opened_loot, then the container menu opens
+BaseContainerBlockEntity.createMenu	port	crates/horizon-client/src/game/loop_split/game_level_events.rs::Game::open_block_effect_menu	canOpen half in refuse_locked_container (lock refusal with action bar and chest-locked sound), loot unpacked by unpack_opened_loot, then the container menu opens
 BaseContainerBlockEntity.applyImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::place	container items, name and lock from item components
 BaseContainerBlockEntity.collectImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::collect	container items, name and lock to item components
 BaseContainerBlockEntity.getLootContext	inline	crates/horizon-client/src/game/world/container_loot.rs::Game::unpack_loot	builds ContainerLootContext{biome from the origin position, luck, this entity, place} and fill_with_random takes the pending seed, random sequence or level random; the place carries ORIGIN plus the block entity, block, light, fluid and level facts at the origin for both the player open and the null-player level unpack (GameLevel::unpack_place); minor: structures/smokey are not captured on the level-adapter path

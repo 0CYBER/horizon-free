@@ -71,7 +71,7 @@ Item.getBarColor	port	crates/horizon-client-render/src/hud_overlays.rs::damage_b
 Item.mineBlock	port	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::mine_block_with_held	ItemStack.mineBlock dispatch: tool component damage_per_block on a non-instant block, shears wear on any block but the fire tag, used stat award
 Item.isCorrectToolForDrops	port	crates/horizon-items/src/items/tool.rs::Items::correct_for_drops
 Item.getUseAnimation	port	crates/horizon-items/src/use_animation.rs::consumable_animation	consumable animation; the block and spear poses are handled by the item pose code
-Item.getPlayerPOVHitResult	port	crates/horizon-client/src/game.rs::Game::pick	the view ray from the eyes; the fluid variant is Game::pick_fluid
+Item.getPlayerPOVHitResult	port	crates/horizon-client/src/game/loop_split/game_raycast.rs::Game::pick	the view ray from the eyes; the fluid variant is Game::pick_fluid
 Item.Properties.food	skip:data		registration builder; Horizon reads item data from tables
 Item.Properties.usingConvertsTo	skip:data		registration builder
 Item.Properties.durability	skip:data		registration builder

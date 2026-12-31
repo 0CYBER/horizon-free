@@ -60,7 +60,7 @@ CauldronInteractions.fillPowderSnowInteraction	inline	crates/horizon-client/src/
 CauldronInteractions.shulkerBoxInteraction	inline	crates/horizon-client/src/cauldron.rs::interact	lowerFillLevel posts BLOCK_CHANGE only, no fluid event in vanilla
 CauldronInteractions.bannerInteraction	inline	crates/horizon-client/src/cauldron.rs::interact	lowerFillLevel posts BLOCK_CHANGE only, no fluid event in vanilla
 CauldronInteractions.dyedItemIteration	inline	crates/horizon-client/src/cauldron.rs::interact	lowerFillLevel posts BLOCK_CHANGE only, no fluid event in vanilla
-BlockTransformer.playerHasBlockingItemUseIntent	port	crates/horizon-client/src/game.rs::Game::block_transform	gap: minor: checks the off-hand shield for any hand; vanilla checks the main hand only
+BlockTransformer.playerHasBlockingItemUseIntent	port	crates/horizon-client/src/game/loop_split/game_block_tools.rs::Game::block_transform	gap: minor: checks the off-hand shield for any hand; vanilla checks the main hand only
 BlockTransformer.BlockTransformData.builder	skip:java		builder
 BlockTransformer.BlockTransformData.Builder.build	skip:java		builder
 DataComponentExactPredicate.someOf	skip:data		builds an exact predicate from a stack; used for datagen-made predicates

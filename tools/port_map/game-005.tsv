@@ -38,7 +38,7 @@ Entity.distanceToSqr	port	crates/horizon-client/src/mobs.rs::Mob::distance_sqr	p
 Entity.hurtOrSimulate	skip:other		dispatches to the server or client hurt; the owning side applies damage directly
 Entity.calculateViewQuaternion	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::apply_piercing_effect	its only use is the lunge enchantment's apply_impulse, which rotates the direction by pitch then yaw by hand
 Entity.getPosition	port	crates/horizon-core/src/geometry/mod.rs::Vec3::lerp	previous to current position at the frame fraction
-Entity.awardKillScore	inline	crates/horizon-client/src/game.rs::Game::tick	the player's death branch fires entity_killed_player with the killer's type
+Entity.awardKillScore	inline	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	the player's death branch fires entity_killed_player with the killer's type
 Entity.shouldRender	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::Game::entity_sight	range (callers pass default_range: 64x the mean box edge times the view scale) then the frustum/sight test
 Entity.saveAsPassenger	port	crates/horizon-client/src/game/world/persist.rs::Game::mob_tree_nbt	a mob with its riders nested under Passengers; players and unsaved types are skipped
 Entity.getEncodeId	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	the id written is the mob type's id

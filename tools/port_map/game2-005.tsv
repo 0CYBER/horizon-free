@@ -95,7 +95,7 @@ Player.canPlayerFitWithinBlocksAndEntitiesWhen	port	crates/horizon-client/src/po
 Player.increaseScore	skip:other		the score is experience.total in Horizon (death screen); there is no separate score counter
 Player.getWeaponItem	missing		the riptide spin attack keeps only `auto_spin_attack_ticks` and `auto_spin_attack_dmg`, not the stack it started with (`autoSpinAttackItemStack`), so there is no item to answer with mid-spin
 Player.destroyVanishingCursedItems	port	crates/horizon-client/src/game/items/item_entities.rs::Game::drop_inventory	inventory stacks with prevent_equipment_drop are removed before the death drops
-Player.hasCorrectToolForDrops	port	crates/horizon-client/src/game.rs::Game::tick_mining	the correct-tool test for harvest drops
+Player.hasCorrectToolForDrops	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick_mining	the correct-tool test for harvest drops
 Player.canDropItems	inline	crates/horizon-client/src/lan/menu.rs::click	THROW is not acted on while the client has dropped items too fast
 Player.readAdditionalSaveData	port	crates/horizon-client/src/save/level_player.rs::Level::read_player
 Player.addAdditionalSaveData	port	crates/horizon-client/src/save/level_player.rs::Level::player_tag
@@ -106,7 +106,7 @@ Player.deflectProjectile	port	crates/horizon-client/src/game/items/deflect.rs::G
 Player.baseDamageScaleFactor	inline	crates/horizon-client/src/game/items/mace.rs::Game::sweep_damage
 Player.isEffectiveAi	skip:other		client-side AI gate; Horizon has no effective-AI check in its loop
 Player.hasContainerOpen	missing		no test for an open container menu: screens are `self.screen`, and nothing distinguishes a container menu from the inventory menu
-Player.startSleepInBed	port	crates/horizon-client/src/game.rs::Game::try_sleep
+Player.startSleepInBed	port	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep
 Player.isSleepingLongEnough	port	crates/horizon-client/src/game/network/lan_actions/sleep.rs::sleep_counts	100 ticks in bed is what counts a sleeper as deep for SleepStatus.update
 Player.updateSwimming	port	crates/horizon-client/src/motion.rs::MotionWorld::swimming
 Player.getXpNeededForNextLevel	port	crates/horizon-client/src/entities.rs::Experience::needed

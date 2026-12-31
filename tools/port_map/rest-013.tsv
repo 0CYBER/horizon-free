@@ -76,7 +76,7 @@ MinecraftServer.shouldRun	skip:other		Horizon has no haveTime budget to defer ag
 MinecraftServer.pollTaskInternal	inline	crates/horizon-client/src/game/world/integrated.rs::Game::run_tasks	gap: minor: only the task queue; chunk-source tasks are not polled here
 MinecraftServer.loadStatusIcon	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: only server-icon.png; no world icon fallback
 MinecraftServer.processPacketsAndTick	port	crates/horizon-client/src/game/world/levels.rs::Game::tick_server	reads the network, then ticks the levels
-MinecraftServer.autoSave	inline	crates/horizon-client/src/game.rs::Game::tick	gap: minor: the save runs every 6000 ticks; /save-off is checked in the dedicated loop, where the check does nothing, so it does not stop the save
+MinecraftServer.autoSave	inline	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	gap: minor: the save runs every 6000 ticks; /save-off is checked in the dedicated loop, where the check does nothing, so it does not stop the save
 MinecraftServer.logTickMethodTime	skip:server		tick timing log for the profiler
 MinecraftServer.computeNextAutosaveInterval	port	crates/horizon-client/src/game/world/autosave.rs::Game::next_autosave_interval	Math.max(100, (int)(rate * 300.0F)) ticks counted down a tick at a time, at the tick rate or the measured rate while /tick sprint runs; twenty a second is still the six thousand a world autosaved on
 MinecraftServer.onTickRateChanged	port	crates/horizon-client/src/game/world/autosave.rs::Game::on_tick_rate_changed	/tick rate and the end of a /tick sprint recompute the wait and shorten the one already running when it asks for less; the server_tick_rate_changed hook fires first

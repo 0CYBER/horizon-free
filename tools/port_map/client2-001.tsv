@@ -65,7 +65,7 @@ GameRenderer.integrate3DHudDepth	inline	crates/horizon-client-render/src/post_ch
 GameRenderer.extractWindow	skip:other		render-state copy of the window size; Horizon reads the window directly
 GameRenderer.extractOptions	skip:other		render-state copy of options; Horizon reads settings directly
 GameRenderer.extractCamera	skip:other		render-state copy of camera and fog; Horizon computes them in camera.rs and fog.rs
-GameRenderer.resetData	inline	crates/horizon-client/src/game.rs::Game::finish_close_world	boss overlay reset on world close; camera and map-texture resets not verified here
+GameRenderer.resetData	inline	crates/horizon-client/src/game/loop_split/game_world_lifecycle.rs::Game::finish_close_world	boss overlay reset on world close; camera and map-texture resets not verified here
 GameRenderer.projectPointToScreen	skip:other		no callers in vanilla 26.3
 GameRenderer.useImprovedTransparency	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	the option builds the OIT pass
 GlobalSettingsUniform.update	skip:other		global uniform (window size, time, gamma, glint) written per pass; Horizon sets its own uniforms
@@ -79,7 +79,7 @@ LevelRenderer.<init>	port	crates/horizon-client-render/src/gfx.rs::Renderer::new
 LevelRenderer.submitFeatures	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	entities, block entities, crumbling, particles, outline and gizmos are submitted and drawn in the frame
 LevelRenderer.repositionCamera	port	crates/horizon-client-render/src/gfx/resident.rs::camera_column	camera section column that the section grid is centred on; gap: minor: world border invalidation is not part of it
 LevelRenderer.addMainPass	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	the Improved transparency targets are Oit::new's three stages (gfx/oit.rs: DepthBounds, Transmittance, Accumulate)
-LevelRenderer.executeAlwaysOnTop	port	crates/horizon-client/src/game.rs::Game::render	always-on-top debug lines and crosshair drawn over the world
+LevelRenderer.executeAlwaysOnTop	port	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	always-on-top debug lines and crosshair drawn over the world
 LevelRenderer.executeSolid	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::draw_sections_from	solid section draws in arena page order
 LevelRenderer.prepareTranslucents	port	crates/horizon-client-render/src/gfx/translucency.rs::Sorter::sort	translucent quads sorted from the camera each frame
 LevelRenderer.executeOit	port	crates/horizon-client-render/src/gfx/oit.rs::Oit::run_stages	translucent geometry is marked and resolved by the OIT pass
@@ -94,7 +94,7 @@ LevelRenderer.submitEntities	port	crates/horizon-client/src/game/interface/entit
 LevelRenderer.submitBlockEntities	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::block_entities	block entity list submitted for drawing
 LevelRenderer.submitBlockDestroyAnimation	port	crates/horizon-client-render/src/gfx/world_features.rs::Renderer::draw_features	crumbling overlay drawn on the block being broken; a translucent block's in draw_features_after_terrain, or in draw_oit_features with Improved Transparency and no hdr_gain
 LevelRenderer.submitTransientBlocks	port	crates/horizon-client/src/game/blocks/transient_blocks.rs::Game::transient_block_geometry	the packet is handled and the block is drawn
-LevelRenderer.submitHitOutline	port	crates/horizon-client/src/game.rs::Game::outline_boxes	outline of the block under the crosshair
+LevelRenderer.submitHitOutline	port	crates/horizon-client/src/game/loop_split/game_raycast.rs::Game::outline_boxes	outline of the block under the crosshair
 LevelRenderer.close	skip:other		GPU resource teardown
 LevelRenderer.invalidateCompiledGeometry	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::clear_sections	all section meshes dropped and rebuilt when settings are applied
 LevelRenderer.scheduleTranslucentSectionResort	port	crates/horizon-client-render/src/gfx/translucency.rs::SortState::update	resort scheduled when the camera point of view changes
@@ -107,7 +107,7 @@ LevelTargetBundle.replace	skip:other		render-target bundle for post chains; Hori
 LevelTargetBundle.get	skip:other		render-target bundle for post chains; Horizon has no frame graph
 Lightmap.render	port	crates/horizon-client-render/src/gfx.rs::Renderer::update_lightmap	lightmap pass from sky, block, darkness, gamma, night vision, flicker and boss darkening
 LightmapRenderStateExtractor.calculateDarknessScale	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::darkness_lighting	pulsing darkness scale from the darkness blend and the option
-LightmapRenderStateExtractor.extract	port	crates/horizon-client/src/game.rs::Game::render	lightmap inputs gathered into the frame; the end flash is added to sky_light_factor in end.rs::end_flash_sky
+LightmapRenderStateExtractor.extract	port	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	lightmap inputs gathered into the frame; the end flash is added to sky_light_factor in end.rs::end_flash_sky
 MapRenderer.extractRenderState	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::map_vertices	map texture and decorations gathered for drawing
 MapRenderer.extractDecorationRenderState	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::map_vertices	decoration sprite, position and rotation drawn per map
 MappableRingBuffer.currentBuffer	skip:other		GPU ring buffer bookkeeping

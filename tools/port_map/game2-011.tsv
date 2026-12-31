@@ -140,7 +140,7 @@ BeehiveBlock.spawnFluidParticle	inline	crates/horizon-client/src/animate_tick.rs
 BeehiveBlock.animateTick	port	crates/horizon-client/src/animate_tick.rs::block_animate_tick	full honey: the attempt loop draws its nextInt(1) bound again on the check that ends it
 BeehiveBlock.trySpawnDripParticles	port	crates/horizon-client/src/animate_tick.rs::beehive_drip	the 0.3 roll, the impermeable tag and the face the hive hangs over
 BeehiveBlock.createBlockStateDefinition	skip:data		state definition comes from the block data tables
-BeehiveBlock.playerWillDestroy	port	crates/horizon-client/src/game.rs::Game::break_block_as_player	a creative break drops the hive with its bees and honey level
+BeehiveBlock.playerWillDestroy	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::break_block_as_player	a creative break drops the hive with its bees and honey level
 BeehiveBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	rotation through the state transform table
 OverworldBiomeBuilder.getDebugStringForPeaksAndValleys	port	crates/horizon-world/src/worldgen/climate/debug.rs::peaks_and_valleys_name	F3's Biome builder PV name
 OverworldBiomeBuilder.getDebugStringForContinentalness	port	crates/horizon-world/src/worldgen/climate/debug.rs::continentalness_name	F3's Biome builder C name

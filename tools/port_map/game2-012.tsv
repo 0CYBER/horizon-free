@@ -30,7 +30,7 @@ Block.dropFromLootTable	inline	crates/horizon-client/src/game/blocks/spill.rs::G
 Block.popExperience	inline	crates/horizon-client/src/game/items/item_entities.rs::Game::spawn_orbs	ExperienceOrb.award split/merge spawning; the block_drops rule gate is upstream in block_drops_ready (game/blocks/spill.rs), which zeroes the experience before spawn_block_drops, so the old ore-XP gap is closed
 Block.fallOn	port	crates/horizon-world/src/block_landing.rs::BlockLandingRegistry::fall_on	Default and hay rules apply fall damage with the block's reduction.
 Block.getShapeForEachState	skip:java		Shape lookup cache over the state table; Horizon precomputes shapes per state.
-Block.tryDropExperience	inline	crates/horizon-client/src/game.rs::Game::break_block_as_player	Sampled block XP and pop folded into the break path; silk touch zeroes it as in vanilla (hard-coded check).
+Block.tryDropExperience	inline	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::break_block_as_player	Sampled block XP and pop folded into the break path; silk touch zeroes it as in vanilla (hard-coded check).
 Block.ShapePairKey.equals	skip:java		Hash key for the shape cache.
 Blocks.ocelotOrParrot	port	crates/horizon-client/src/mobs/spawn_rules.rs::is_valid_spawn	Leaves spawn rule for ocelots and parrots (VALID_SPAWN_LEAVES).
 Blocks.logProperties	skip:data		Block.Properties builder; the values come from extracted block data.

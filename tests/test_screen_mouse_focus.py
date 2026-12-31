@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ScreenMouseFocusTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_cancel_precedes_widget_focus(self):
-        game = (ROOT / "crates/horizon-client/src/game.rs").read_text()
+        game = (ROOT / "crates/horizon-client/src/game/loop_split/game_window_events.rs").read_text()
         start = game.index("// ScreenEvent.MouseButtonPressed.Pre")
         end = game.index("            match event {", start)
         focus = (next(ROOT.glob('crates/horizon-client/src/game/*/pad_menu/keys.rs'))).read_text()

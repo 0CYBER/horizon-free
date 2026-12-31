@@ -127,7 +127,7 @@ LocalPlayer.suffocatesAt	inline	crates/horizon-client/src/motion/closest_space/c
 LocalPlayer.setExperienceDisplayStartTickToTickCount	inline	crates/horizon-client/src/game/interface/locator_bar.rs::Game::track_experience_display
 LocalPlayer.handleEntityEvent	port	crates/horizon-client/src/game/network/remote/apply_packet/combat.rs::Game::apply_entity_event_packet	gap: minor: only the permission events 24 to 28 of the local player
 LocalPlayer.startUsingItem	port	crates/horizon-client/src/game/items/item_use.rs::Game::start_using_item	nothing when a use already runs or the hand is empty, else the use starts (duration, started state) for the current hand — LocalPlayer's guard and flags folded into the one player use path
-LocalPlayer.isSlowDueToUsingItem	port	crates/horizon-client/src/game.rs::Game::sync_player_body	the used item's UseEffects.canSprint reaches sprint's slow_item, which stops a sprint starting and ends one
+LocalPlayer.isSlowDueToUsingItem	port	crates/horizon-client/src/game/loop_split/game_raycast.rs::Game::sync_player_body	the used item's UseEffects.canSprint reaches sprint's slow_item, which stops a sprint starting and ends one
 LocalPlayer.onSyncedDataUpdated	inline	crates/horizon-client/src/game/interface/music.rs::Game::tick_sound_engine	starting to glide starts the elytra flying sound; the living flags are local state on this side
 LocalPlayer.jumpableVehicle	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::charge_mount_jump	gap: minor: saddle and jump-capable check only; no separate vehicle lookup
 LocalPlayer.openTextEdit	port	crates/horizon-client/src/game/interface/sign_edit.rs::Game::open_sign_editor
@@ -145,7 +145,7 @@ LocalPlayer.canStartSprinting	port	crates/horizon-client/src/sprint.rs::Conditio
 LocalPlayer.onGameModeChanged	missing		minor: switching to spectator keeps vertical momentum
 LocalPlayer.getRopeHoldPosition	port	crates/horizon-client/src/game/entities/leads.rs::Game::player_rope_hold	the first-person rope point from the look angles and the main arm
 LocalPlayer.raycastHitResult	port	crates/horizon-client/src/game/items/hand.rs::GameHands::hit	gap: minor: block fallback is Game::pick; no separate item attack-range pass
-LocalPlayer.filterHitResult	inline	crates/horizon-client/src/game.rs::Game::pick	gap: minor: reach is applied inside the clip; no miss direction is returned
+LocalPlayer.filterHitResult	inline	crates/horizon-client/src/game/loop_split/game_raycast.rs::Game::pick	gap: minor: reach is applied inside the clip; no miss direction is returned
 LocalPlayerResolver.fetchByName	inline	crates/horizon-client-render/src/skins.rs::Resolver::state	a name is fetched by getByName (resolve_profile) after StringUtil.isValidPlayerName; an invalid name caches as no profile
 LocalPlayerResolver.fetchById	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::remote_pushes_body	the uuid -> tab entry lookup is inline wherever a player's name, team or skin is needed
 Options.mouseWheelSensitivity	port	crates/horizon-client-render/src/options_ui_wheel.rs::kind	IntRange(-200, 100) through logMouse/unlogMouse: the slider runs over 10^(i/100), 0.01 to 10.0

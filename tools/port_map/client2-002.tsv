@@ -91,7 +91,7 @@ StagedVertexBuffer.GpuBufferPool.endFrame	skip:other		fence bookkeeping for GPU 
 StagedVertexBuffer.GpuBufferPool.close	skip:other		releases buffers; Rust drops them
 StagedVertexBuffer.GpuBufferPool.PendingRecycle.tryRecycle	skip:other		fence wait for GPU reuse; Horizon has no fence here
 SubmitNodeCollection.<init>	skip:other		builds the phase lists (improved transparency or not); Horizon has fixed passes in gfx.rs
-SubmitNodeCollection.submitShadow	port	crates/horizon-client/src/game.rs::Game::entity_geometry	entity shadow quads (misc/shadow) when the entity_shadows option is on
+SubmitNodeCollection.submitShadow	port	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	entity shadow quads (misc/shadow) when the entity_shadows option is on
 SubmitNodeCollection.nameTag	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_geometry	name tags
 SubmitNodeCollection.submitNameTagPart	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_quads	adds the text quads of one name tag part
 SubmitNodeCollection.canRenderAsSolid	inline	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_geometry	the choice between the opaque and see-through pass

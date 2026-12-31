@@ -190,7 +190,7 @@ FlowerBedBlock.performBonemeal	port	crates/horizon-world/src/level/bonemeal.rs::
 FlowerBedBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 FlowerBlock.makeEffectList	skip:data		the constructor sites' effects are the table in horizon-items/src/flowers.rs (floor(seconds * 20))
 FrogspawnBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Signals::frogspawn_may_place_on
-FrogspawnBlock.spawnTadpoles	port	crates/horizon-client/src/game.rs::Game::process_level_events	handles the hatch block event: 2 to 5 tadpoles
+FrogspawnBlock.spawnTadpoles	port	crates/horizon-client/src/game/loop_split/game_level_events.rs::Game::process_level_events	handles the hatch block event: 2 to 5 tadpoles
 FrogspawnBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block
 FrogspawnBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 FrostedIceBlock.fewerNeigboursThan	port	crates/horizon-world/src/level/hooks.rs::Sim::frosted_ice_fewer_neighbours_than

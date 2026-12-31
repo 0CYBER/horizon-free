@@ -19,7 +19,7 @@ ServerChunkCache.getChunkFuture	inline	crates/horizon-client-render/src/streamin
 ServerChunkCache.getChunkFutureMainThread	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	no futures or per-request tickets; streaming loads by distance
 ServerChunkCache.hasChunk	port	crates/horizon-client-render/src/world.rs::World::loaded
 ServerChunkCache.getChunkForLighting	inline	crates/horizon-client-render/src/streaming.rs::Streaming::light_region	the 3x3 region handed to the light workers
-ServerChunkCache.runDistanceManagerUpdates	inline	crates/horizon-client/src/game.rs::Game::update_chunk_tickets	ticket levels are recomputed once a tick from players and forced chunks
+ServerChunkCache.runDistanceManagerUpdates	inline	crates/horizon-client/src/game/loop_split/game_level_events.rs::Game::update_chunk_tickets	ticket levels are recomputed once a tick from players and forced chunks
 ServerChunkCache.isPositionTicking	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::is_ticking_chunk	block-ticking ticket level and a lit chunk with its neighbours loaded
 ServerChunkCache.close	inline	crates/horizon-client/src/game/world/autosave.rs::Game::save_game	save with wait; nothing else to close
 ServerChunkCache.broadcastChangedChunks	port	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_block_changes	block changes grouped by section as BlockUpdate or SectionBlocksUpdate, bulk columns sent whole, plus block entity data; light is in broadcast_light_changes
@@ -109,8 +109,8 @@ ServerPlayer.removePostEffect	port	crates/horizon-client/src/game/administration
 ServerPlayer.forceSetRotation	inline	crates/horizon-gameplay/src/commands/rotate.rs::rotate	/rotate turns a guest through a teleport packet with the new rotation
 ServerPlayer.triggerDimensionChangeTriggers	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_dimension	nether_travel fires on the way back to the Overworld from the position the Nether was entered at (adv.marks.nether), restored from entered_nether_pos after a reload
 ServerPlayer.broadcastToPlayer	port	crates/horizon-client/src/lan/entity/cells.rs::broadcast_to_player	a spectator viewer sees a player only while its camera is that player; anyone else never sees a spectator (player_shown)
-ServerPlayer.startSleeping	port	crates/horizon-client/src/game.rs::Game::try_sleep
-ServerPlayer.isReachableBedBlock	inline	crates/horizon-client/src/game.rs::Game::try_sleep	the reachable closure: 3 blocks sideways, 2 vertically
+ServerPlayer.startSleeping	port	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep
+ServerPlayer.isReachableBedBlock	inline	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep	the reachable closure: 3 blocks sideways, 2 vertically
 ServerPlayer.isInvulnerableTo	inline	crates/horizon-client/src/game/network/lan_mobs.rs::Game::lan_guest_views	gap: minor: only the not-loaded part (a guest that has not sent PlayerLoaded is ignored by mobs); no invulnerability while a dimension change is pending
 ServerPlayer.openNautilusInventory	inline	crates/horizon-client/src/game/interface/mount_menu.rs::Game::open_mount_menu	the nautilus opens the same mount screen (NautilusInventoryMenu's two slots) as the horse; game/network/lan_mount_menu.rs sends it to guests
 ServerPlayer.doCloseContainer	inline	crates/horizon-client/src/lan/containers.rs::Hub::container_closed	the carried stack and a crafting grid go back through Game::guest_carried_back and lan_crafting_closed
@@ -132,7 +132,7 @@ ServerPlayer.updateOptions	port	crates/horizon-client/src/lan/hub/inbox.rs::Hub:
 ServerPlayer.clientInformation	skip:java		getter
 ServerPlayer.sendServerStatus	port	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player	ServerData with the motd and icon at join
 ServerPlayer.updateInvisibilityStatus	inline	crates/horizon-client/src/lan/hub/player_sync.rs::guest_body	a spectator is always invisible, else the invisibility effect decides; guest_body feeds the shared flags sent by ServerEntity.sendDirtyEntityData (shared_flags)
-ServerPlayer.drop	port	crates/horizon-client/src/game.rs::Game::player_drop	item_dropped and drop statistics, thrower set
+ServerPlayer.drop	port	crates/horizon-client/src/game/loop_split/game_level_bridge.rs::Game::player_drop	item_dropped and drop statistics, thrower set
 ServerPlayer.calculateGameModeForNewPlayer	port	crates/horizon-client/src/game/network/lan/mod.rs::Game::lan_guest_joined	default or forced game mode for a new or force-gamemode guest
 ServerPlayer.storeGameTypes	port	crates/horizon-client/src/save/level_player.rs::Level::player_tag	both are saved: playerGameType, and previousPlayerGameType (absent when unset, as storeNullable is), read back into previous_game_mode
 ServerPlayer.shouldFilterMessageTo	skip:service		text filtering

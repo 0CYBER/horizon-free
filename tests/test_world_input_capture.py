@@ -41,7 +41,9 @@ def function(source, name):
 
 def gui_pointer_source():
     """Use the game's actual GUI sizing, projection and input adapters in the window fixtures."""
-    game = (ROOT / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+    game = (
+        ROOT / "crates/horizon-client/src/game/loop_split/game_gui_metrics.rs"
+    ).read_text(encoding="utf-8").replace("pub(super) ", "")
     game_hud = (ROOT / "crates/horizon-client/src/game/interface/hud.rs").read_text(
         encoding="utf-8"
     )
@@ -97,7 +99,7 @@ class WorldInputCaptureTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_capture_lifecycle(self):
         source = "".join((ROOT / "crates/horizon-client/src" / path).read_text(encoding="utf-8")
-                         for path in ("game.rs", "game/interface/pointer_capture.rs", "game/interface/hud.rs"))
+                         for path in ("game.rs", "game/loop_split/game_window_events.rs", "game/loop_split/game_window_input.rs", "game/interface/pointer_capture.rs", "game/interface/hud.rs"))
         pad_menu = (ROOT / "crates/horizon-client/src/game/interface/pad_menu.rs").read_text(encoding="utf-8")
         mouse = (ROOT / "crates/horizon-client-input/src/mouse.rs").read_text(encoding="utf-8")
         fixture = r'''

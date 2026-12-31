@@ -20,12 +20,12 @@ EntityRenderDispatcher.fillRendererDetails	skip:debug		crash report detail
 EntityRenderDispatcher.onResourceManagerReload	skip:data		renderer rebuild on resource reload; Horizon loads its assets from files
 EntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	the interpolated box at the frame's position (width by height at previous.lerp(position, alpha)), the getInterpolatedBoundingBox vanilla returns
 EntityRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::mob_geometry_inner	burning mobs, projectiles and dropped items drawn at full block light (game/mobs/creatures/mod.rs::Game::mob_geometry_inner, game/interface/item_draw.rs::Game::dropped_item_geometry); other entities use world light
-EntityRenderer.submit	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	leash ropes and name tags drawn in their own passes from there
+EntityRenderer.submit	inline	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	leash ropes and name tags drawn in their own passes from there
 EntityRenderer.shouldShowName	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	named mob under the crosshair
 EntityRenderer.submitNameDisplay	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_geometry
 EntityRenderer.createRenderState	skip:java		allocates the render-state object
-EntityRenderer.extractRenderState	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	positions, invisibility, leash state, outline colour and light read there
-EntityRenderer.finalizeRenderState	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	shadow pass after the entities
+EntityRenderer.extractRenderState	inline	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	positions, invisibility, leash state, outline colour and light read there
+EntityRenderer.finalizeRenderState	inline	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	shadow pass after the entities
 EntityRenderer.extractShadowPiece	port	crates/horizon-client/src/shadows.rs::shadow	block-top shadow pieces with fall-off
 EntityRenderer.getServerSideEntity	skip:other		no callers in vanilla (dead code)
 EntityRenderers.createEntityRenderers	skip:data		renderer registration table

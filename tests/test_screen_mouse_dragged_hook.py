@@ -15,7 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 class ScreenMouseDraggedHookTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_drag_lifecycle_delta_and_cancelled_cursor(self):
-        source = (ROOT / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+        source = "".join(
+            (ROOT / "crates/horizon-client/src/game/loop_split" / path).read_text(encoding="utf-8")
+            for path in ("game_window_events.rs", "game_window_input.rs")
+        )
         hooks = native_hook_sources()
         track = method(hooks, "track_drag_button")
         dispatch = method(hooks, "screen_mouse_dragged")
@@ -144,7 +147,10 @@ fn lifecycle_and_cancellation() {
 
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_hover_motion_cancel_held_buttons_and_observer(self):
-        source = (ROOT / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+        source = "".join(
+            (ROOT / "crates/horizon-client/src/game/loop_split" / path).read_text(encoding="utf-8")
+            for path in ("game_window_events.rs", "game_window_input.rs")
+        )
         hooks = native_hook_sources()
         track = method(hooks, "track_drag_button")
         drag = method(hooks, "screen_mouse_dragged")

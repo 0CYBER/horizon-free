@@ -51,7 +51,7 @@ DeltaTracker.Timer.unPause	port	crates/horizon-client/src/clock.rs::Timer::updat
 GameNarrator	home	crates/horizon-narrator/src/lib.rs,crates/horizon-client/src/game/interface/narrator.rs	the struct with its say_* methods in lib.rs; the game-side glue (start, option sync, Ctrl+B, the toast) in game/interface/narrator.rs
 HotbarManager.get	port	crates/horizon-client/src/hotbar.rs::load	file loaded when the creative hotbar opens (creative_hotbar.rs)
 KeyMapping.forAllKeyMappings	port	crates/horizon-client-input/src/keybinds.rs::KeyBinds::mappings_for	one key drives every mapping bound to it
-KeyMapping.setAll	port	crates/horizon-client/src/game.rs::handle_window_event_inner	WindowEvent::Focused(false) drops every held key and mouse button, so nothing sticks across alt-tab; ModifiersChanged reconciles the rest
+KeyMapping.setAll	port	crates/horizon-client/src/game/loop_split/game_window_events.rs::handle_window_event_inner	WindowEvent::Focused(false) drops every held key and mouse button, so nothing sticks across alt-tab; ModifiersChanged reconciles the rest
 KeyMapping.resetMapping	skip:other		no lookup table to rebuild; mappings_for reads the current keys
 KeyMapping.compareTo	skip:ui		controls list order is the MAPPINGS table order in keybinds.rs
 KeyMapping.createNameSupplier	skip:ui		key label supplier
@@ -66,7 +66,7 @@ KeyboardHandler.charTyped	port	crates/horizon-client/src/game/runtime/window_han
 KeyboardHandler.textInput	port	crates/horizon-client/src/game/runtime/window_handler.rs::Game::window_event	typed text routed to the open screen
 KeyboardHandler.textEditing	port	crates/horizon-client/src/game/interface/ime.rs::Game::ime_preedit	WindowEvent::Ime(Preedit) draws the composition in the focused field
 KeyboardHandler.submitPreeditEvent	inline	crates/horizon-client-render/src/preedit.rs::set_preedit	the preedit reaches the screen's field directly, and Commit types the text
-Minecraft.<init>	inline	crates/horizon-client/src/game.rs::run_with	the startedCleanly slice: unclean_start_recovery reads the last start's flag (fullscreen and MSAA dropped when false), this start is marked unfinished, and true is written after start_game as onGameLoadFinished does; the window, backend and tutorial setup spread over run_loading and start_game
+Minecraft.<init>	inline	crates/horizon-client/src/game/loop_split/game_init.rs::run_with	the startedCleanly slice: unclean_start_recovery reads the last start's flag (fullscreen and MSAA dropped when false), this start is marked unfinished, and true is written after start_game as onGameLoadFinished does; the window, backend and tutorial setup spread over run_loading and start_game
 Minecraft.onGameLoadFinished	inline	crates/horizon-client/src/game/runtime/loading_screen.rs::Loading::finish	the handoff's last two steps: startedCleanly set true and the options saved; the initial screens come from the menu handoff and there is no load-time telemetry
 Minecraft.createTitle	missing		minor: the window title is always Horizon (with_title in game.rs), no version or world type
 Minecraft.createUserApiService	skip:service
@@ -78,8 +78,8 @@ Minecraft.saveReport	port	crates/horizon-client-render/src/crash.rs::Report::sav
 Minecraft.saveReportAndShutdownSoundManager	port	crates/horizon-client-render/src/crash.rs::Report::save	gap: minor: sound shutdown is not part of Report::save
 Minecraft.selfTest	skip:debug		dev self-test, disabled in vanilla (the IS_RUNNING_IN_IDE && false check)
 Minecraft.exitWorldAndClose	port	crates/horizon-client/src/game/world/world_session.rs::Game::close_world
-Minecraft.close	port	crates/horizon-client/src/game.rs::Game::finish_close_world	shutdown of the session
-Minecraft.renderFrame	port	crates/horizon-client/src/game.rs::Game::render
+Minecraft.close	port	crates/horizon-client/src/game/loop_split/game_world_lifecycle.rs::Game::finish_close_world	shutdown of the session
+Minecraft.renderFrame	port	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render
 Minecraft.pauseIfInactive	port	crates/horizon-client/src/game/runtime/window_handler.rs::Game::window_event	gap: minor: pauses at the focus-lost event, not after 500 ms without focus
 Minecraft.constructProfiler	skip:debug		profiler plumbing
 Minecraft.finishProfilers	skip:debug		profiler plumbing

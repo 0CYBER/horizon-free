@@ -85,7 +85,7 @@ AttributeType.ofInterpolated	skip:data		attribute type definitions and codecs
 AttributeType.ofNotInterpolated	skip:data		attribute type definitions and codecs
 AttributeType.createModifierCodec	skip:data		attribute type definitions and codecs
 AttributeType.checkAllowedModifier	skip:data		attribute type definitions and codecs
-BedRule.Rule.test	inline	crates/horizon-client/src/game.rs::Game::try_sleep	WHEN_DARK is the hard-coded night or thunder check; ALWAYS and NEVER are in bed_sets_spawn and the dimension checks
+BedRule.Rule.test	inline	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep	WHEN_DARK is the hard-coded night or thunder check; ALWAYS and NEVER are in bed_sets_spawn and the dimension checks
 EnvironmentAttribute.valueCodec	skip:data		codec
 EnvironmentAttribute.Builder.build	skip:data		attribute definition builder
 EnvironmentAttributeMap.applyModifier	inline	crates/horizon-client-render/src/environment.rs::Environment::value	gap: minor: only multiply and override are applied for visual tracks; and, or and maximum tracks are read by their own users
@@ -95,10 +95,10 @@ EnvironmentAttributeMap.Builder.build	skip:java		builder
 EnvironmentAttributeMap.Entry.createCodec	skip:data		codec
 EnvironmentAttributeMap.Entry.createFullCodec	skip:data		codec
 EnvironmentAttributeProbe.reset	skip:other		Horizon keeps no probe state: render recomputes the biome weights each frame
-EnvironmentAttributeProbe.getValue	inline	crates/horizon-client/src/game.rs::Game::render	sky, fog and water fog are blended from Gaussian biome weights at the camera each frame, no last and new tick lerp
+EnvironmentAttributeProbe.getValue	inline	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	sky, fog and water fog are blended from Gaussian biome weights at the camera each frame, no last and new tick lerp
 EnvironmentAttributeProbe.ValueProbe.getValueFromLevel	inline	crates/horizon-client-render/src/environment.rs::Environment::sample	dimension and timeline value; biome blend is applied by the caller
 EnvironmentAttributeProbe.ValueProbe.tick	port	crates/horizon-client-render/src/biome.rs::gaussian_weights	the per-tick Gaussian sampling of noise biomes around the camera
-EnvironmentAttributeProbe.ValueProbe.get	inline	crates/horizon-client/src/game.rs::Game::render	per frame values from the camera position instead of lerping last and new tick values
+EnvironmentAttributeProbe.ValueProbe.get	inline	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	per frame values from the camera position instead of lerping last and new tick values
 EnvironmentAttributeReader.getValue	skip:java		overload that centres a BlockPos and passes no interpolator
 EnvironmentAttributeSystem.bakeLayerSampler	skip:java		folds leading constant layers into the base value; load_dimension builds its base values the same way
 EnvironmentAttributeSystem.addStaticLayers	inline	crates/horizon-client-render/src/environment.rs::Environment::load_dimension	dimension attributes become base values; biome attributes are read in Biomes::load
@@ -116,7 +116,7 @@ EnvironmentAttributeSystem.Builder.addTimelineLayer	inline	crates/horizon-client
 EnvironmentAttributeSystem.Builder.addTimelineLayerForAttribute	inline	crates/horizon-client-render/src/environment.rs::Environment::load_dimension	one Track per attribute with its easing
 EnvironmentAttributeSystem.ValueSampler.getDimensionValue	inline	crates/horizon-client-render/src/environment.rs::Environment::sample	no per-tick cache: recomputed per frame
 EnvironmentAttributeSystem.ValueSampler.getValue	inline	crates/horizon-client-render/src/environment.rs::Environment::sample
-EnvironmentAttributeSystem.ValueSampler.computeValuePositional	inline	crates/horizon-client/src/game.rs::Game::render	base, timeline track, then biome blend, then weather, in that order
+EnvironmentAttributeSystem.ValueSampler.computeValuePositional	inline	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	base, timeline track, then biome blend, then weather, in that order
 EnvironmentAttributeSystem.ValueSampler.computeValueNotPositional	inline	crates/horizon-client-render/src/environment.rs::Environment::sample	base then timeline track
 EnvironmentAttributes.register	skip:data		attribute registry
 WeatherAttributes.addBuiltinLayers	port	crates/horizon-world/src/environment_system.rs::Builder::weather_layers	rain and thunder layers over sky, fog, cloud, sky light, stars and sunrise; bees staying in the hive is bees_stay_in_hive in bee.rs

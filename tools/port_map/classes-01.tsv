@@ -204,7 +204,7 @@ ExperienceBottleItem.createDispenseConfig	port	crates/horizon-client/src/game/bl
 ExperienceBottleItem.use	inline	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	thrown bottle path
 FireChargeItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	fire charge becomes a small fireball
 FireChargeItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	dispensed fire charge flight
-FireChargeItem.useOn	inline	crates/horizon-client/src/game.rs::Game::use_tool	lights a campfire or candle, else sets fire above the clicked block, with the fire charge's own pitch and one charge used
+FireChargeItem.useOn	inline	crates/horizon-client/src/game/loop_split/game_block_tools.rs::Game::use_tool	lights a campfire or candle, else sets fire above the clicked block, with the fire charge's own pitch and one charge used
 GameMasterBlockItem.getPlacementState	port	crates/horizon-client/src/game/blocks/block_items.rs::Game::apply_item_block_state	default state for the placed block
 GlowInkSacItem.tryApplyToSign	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::use_sign_applicator	glow ink on a sign
 HangingSignItem.canPlace	inline	crates/horizon-world/src/level/place.rs::Sim::placement	a wall hanging sign also needs `wall_hanging_sign_can_place` (the same-axis wall sign or a sturdy face), and either kind must survive where it goes
