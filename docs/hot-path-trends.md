@@ -13,6 +13,7 @@ is divided by the workload's operations.
 
 | Workload | What runs | One operation |
 |---|---|---|
+| `server.tick.full` | a hosted server tick across the forced Overworld and Nether, including level swaps and LAN clock sync | a server tick |
 | `server.tick.empty` | the level's tick with nothing in it | a tick |
 | `server.tick.mobs_128`, `mobs_2048` | the level's tick over cows, sheep, pigs and chickens on a stone floor | a mob's tick |
 | `server.tick.hoppers_128`, `hoppers_2048` | the level's tick over rows of hoppers that hand items on | a hopper's tick |
@@ -24,7 +25,15 @@ is divided by the workload's operations.
 | `mod.hook.native_listener` | the same with one native mod listening | a call |
 | `mod.attachment.read`, `.write` | a typed attachment on 128 mobs, from inside the tick | a read or a write |
 
-The two sizes of the tick workloads show a cost that grows faster than the count: the cost per mob or hopper at
+`server.tick.full` runs in its own process with a non-listening LAN hub, no guests, 25 forced Overworld
+chunks and one forced Nether chunk. Streaming is paused, spawning and weather are off, and time advances.
+After 20 warm-up ticks it measures 200 calls to `tick_server(false)`, including the shared server work,
+both levels' block and entity passes, and the per-tick reads that verify the work. The checksum includes
+the host mode, dimensions, game times, hub clock and level pass count. Each tick must return to the
+Overworld, advance the parked Nether's game time and hub clock, and run two level passes. The other
+`server.tick.*` workloads still measure `tick_world(true)` on one level.
+
+The two sizes of the mob and hopper workloads show a cost that grows faster than the count: the cost per mob or hopper at
 2,048 against 128.
 
 Three metrics per workload:

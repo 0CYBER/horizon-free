@@ -63,8 +63,8 @@ class InputIntegrity(unittest.TestCase):
         ] * 2
         sequence = iter(samples)
         args = SimpleNamespace(game='client', resources='resources', valgrind='no-valgrind-here', work=None,
-                               wall_samples=3, count_samples=0, commit='c' * 40, run='1', host='host', only=None,
-                               out=None)
+                               wall_samples=3, count_samples=0, commit='c' * 40, run='1', host='host',
+                               only='server.tick.mobs_128', out=None)
         with tempfile.TemporaryDirectory(prefix='hot-provenance-') as folder:
             args.work = folder
             args.out = str(Path(folder) / 'result.json')
@@ -83,6 +83,42 @@ class InputIntegrity(unittest.TestCase):
 def _next_row(sequence):
     row = next(sequence)
     return {row['name']: row}
+
+
+class HostedTick(unittest.TestCase):
+    def measure(self, hosted, only=None):
+        def run_game(game, resources, work, mods, only):
+            if mods == 'hosted':
+                return next(samples)
+            if mods == 'native':
+                return {}
+            return {'server.tick.empty': {'operations': 200, 'checksum': 'e' * 16, 'wall_ns': 400}}
+
+        samples = iter(hosted)
+        with tempfile.TemporaryDirectory() as folder:
+            args = SimpleNamespace(game='client', resources='resources', valgrind='no-valgrind-here', work=folder,
+                                   wall_samples=len(hosted), count_samples=0, commit='c' * 40, run='1', host='host',
+                                   only=only, out=Path(folder) / 'result.json')
+            with mock.patch.object(hot_paths, 'install'), mock.patch.object(hot_paths, 'run_game', run_game), \
+                    mock.patch.object(hot_paths, 'first_line', return_value=None), \
+                    mock.patch.object(hot_paths, 'cpu_model', return_value='CPU'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                hot_paths.measure(args)
+            return hot_paths.clean(json.loads(args.out.read_text()))
+
+    def test_default_run_keeps_hosted_and_level_ticks_separate(self):
+        row = {'server.tick.full': {'operations': 200, 'checksum': 'a' * 16, 'wall_ns': 1000}}
+        result = self.measure([row, row])
+        self.assertEqual(result['metrics'], {'server.tick.full.wall_ns': [5.0, 5.0],
+                                             'server.tick.empty.wall_ns': [2.0, 2.0]})
+
+    def test_missing_short_or_inconsistent_hosted_samples_are_rejected(self):
+        def row(count, checksum):
+            return {'server.tick.full': {'operations': count, 'checksum': checksum * 16, 'wall_ns': 1000}}
+
+        for bad in [{}, row(0, 'a'), row(199, 'a'), row(200, 'b')]:
+            with self.subTest(sample=bad), self.assertRaisesRegex(ValueError, 'server.tick.full'):
+                self.measure([row(200, 'a'), bad], only='server.tick.full')
 
 
 class OtherWork(unittest.TestCase):
@@ -108,7 +144,7 @@ class OtherWork(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix='hot-other-work-') as folder:
             args = SimpleNamespace(game='client', resources='resources', valgrind='valgrind', work=folder,
-                                   wall_samples=3, count_samples=3, commit='c' * 40, run='1', host='host', only=None,
+                                   wall_samples=3, count_samples=3, commit='c' * 40, run='1', host='host', only=self.NAME,
                                    out=str(Path(folder) / 'result.json'))
             with mock.patch.object(hot_paths, 'install', side_effect=lambda game, work: game), \
                     mock.patch.object(hot_paths.shutil, 'which', return_value='/usr/bin/valgrind'), \
@@ -223,8 +259,8 @@ class Dump(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             args = SimpleNamespace(game='client', resources='resources', valgrind='valgrind', work=folder,
-                                   wall_samples=1, count_samples=len(samples), commit='c' * 40, run='1', host='host', only=None,
-                                   out=Path(folder) / 'result.json')
+                                   wall_samples=1, count_samples=len(samples), commit='c' * 40, run='1', host='host',
+                                   only=','.join(names), out=Path(folder) / 'result.json')
             with mock.patch.object(hot_paths, 'install'), mock.patch.object(hot_paths, 'run_game', run_game), \
                     mock.patch.object(hot_paths.shutil, 'which', return_value='valgrind'), \
                     mock.patch.object(hot_paths, 'first_line', return_value=None), \

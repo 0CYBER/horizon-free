@@ -1,6 +1,10 @@
 //! The server level's tick over mobs and over hoppers, at two sizes each: a cost that grows
 //! faster than the count shows as a higher cost per entity at the larger size.
-use super::{super::Game, Recorder, world::FLOOR};
+use super::{
+    super::{Dim, Game},
+    Recorder,
+    world::FLOOR,
+};
 use horizon_client::Result;
 use horizon_core::random::{LegacyRandom, RandomSource};
 
@@ -31,6 +35,93 @@ impl Game<'_> {
                 self.hot_level(3, radius)?;
                 self.hot_hoppers(count, radius)?;
                 self.hot_tick_region(recorder, name, ticks, ticks * count, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One operation includes the server prelude, both level passes and the return swap.
+    pub(super) fn hot_full_tick(&mut self, recorder: &mut Recorder) -> Result<()> {
+        const NAME: &str = "server.tick.full";
+        const TICKS: u64 = 200;
+        if !recorder.wants(NAME) {
+            return Ok(());
+        }
+        self.hot_player_guests(0)?;
+        self.hot_command("gamerule advance_time true")?;
+        self.world_root = std::env::current_dir()?.join("hosted");
+        std::fs::create_dir(&self.world_root)?;
+        self.enter_level(Dim::Nether)?;
+        // Both streamers stay paused. Hold one empty Nether chunk alongside the Overworld floor.
+        self.streaming.paused = true;
+        self.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        self.hot_command("forceload add 0 0")?;
+        self.enter_level(Dim::Overworld)?;
+        for _ in 0..WARMUP {
+            self.tick_server(false)?;
+        }
+        let dims = [Dim::Overworld, Dim::Nether];
+        let forced = [
+            self.streaming.forced.len(),
+            self.levels
+                .parked
+                .get(&Dim::Nether)
+                .map_or(0, |level| level.streaming.forced.len()),
+        ];
+        if self.levels_to_tick() != dims || forced != [25, 1] {
+            return Err("server.tick.full: expected two forced levels".into());
+        }
+        // Game time is shared and copied on entry. Count actual tick_world calls too:
+        // with no guests the game's own cooldown loses one tick per level pass.
+        self.shield_cooldown = u32::MAX;
+        let mut failed = Ok(());
+        let mut samples = Vec::with_capacity(TICKS as usize);
+        let (_, _, _, samples) = recorder.measure(NAME, TICKS, || {
+            for _ in 0..TICKS {
+                if let Err(error) = self.tick_server(false) {
+                    failed = Err(error);
+                    break;
+                }
+                let parked = self.levels.parked_world(Dim::Nether);
+                let clock = self
+                    .lan
+                    .as_ref()
+                    .filter(|host| host.hub.guests.is_empty())
+                    .and_then(|host| host.hub.clocks.get("minecraft:overworld"));
+                samples.push((
+                    self.dim.id(),
+                    self.world.game_time,
+                    parked.map(|world| world.game_time),
+                    clock.map(|state| state.0),
+                    u32::MAX - self.shield_cooldown,
+                ));
+            }
+            (
+                "lan-no-listener-no-guests",
+                dims.map(Dim::id),
+                forced,
+                samples,
+            )
+        })?;
+        failed?;
+        for (index, sample) in samples.iter().enumerate() {
+            let time = (WARMUP + index as u64 + 1) as i64;
+            if *sample
+                != (
+                    Dim::Overworld.id(),
+                    time,
+                    Some(time),
+                    Some(6000 + time),
+                    2 * (index as u32 + 1),
+                )
+            {
+                return Err(format!(
+                    "server.tick.full: unexpected work at tick {time}: {sample:?}"
+                )
+                .into());
             }
         }
         Ok(())

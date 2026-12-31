@@ -66,6 +66,7 @@ def scratch_env(root, **extra):
 
 # The native mod built into horizon-hot-paths-game: its package beside the executable, as the launcher leaves one.
 LISTENER = 'hot_paths_listener'
+FULL_TICK = 'server.tick.full'
 
 
 def install(game, folder):
@@ -204,6 +205,8 @@ def measure(args):
 
         def take(rows, mods, sample):
             """The workloads whose sample did the recorded work: only their numbers belong in the record."""
+            if mods == 'hosted' and (set(rows) != {FULL_TICK} or rows[FULL_TICK]['operations'] != 200):
+                raise ValueError(f'{FULL_TICK}: expected 200 hosted server ticks')
             same = set()
             for name, row in rows.items():
                 # Operations and checksum are one sample's identity: the first sample's pair is the record's.
@@ -214,19 +217,26 @@ def measure(args):
                 else:
                     same.add(name)
                     continue
+                if mods == 'hosted':
+                    raise ValueError(f'{name}: hosted sample {sample} did different work ({differs} differs)')
                 notes.append(f'{name}: sample {mods}/{sample} did different work ({differs} differs)')
             return same
 
-        for mods in ('none', 'native'):
+        # Keep the host and its parked level out of all the existing measurements.
+        modes = [] if args.only == FULL_TICK else ['none', 'native']
+        if not args.only or FULL_TICK.startswith(tuple(args.only.split(','))):
+            modes.append('hosted')
+        for mods in modes:
+            only = FULL_TICK if mods == 'hosted' else args.only
             for sample in range(args.wall_samples):
-                rows = run_game(game, resources, work / f'wall-{mods}-{sample}', mods, args.only)
+                rows = run_game(game, resources, work / f'wall-{mods}-{sample}', mods, only)
                 for name in sorted(take(rows, mods, sample)):
                     row = rows[name]
                     samples.setdefault((name, 'wall_ns'), []).append(row['wall_ns'] / row['operations'])
             if not valgrind:
                 continue
             for sample in range(args.count_samples):
-                counted, rows = callgrind(valgrind, game, resources, work / f'count-{mods}-{sample}', mods, args.only)
+                counted, rows = callgrind(valgrind, game, resources, work / f'count-{mods}-{sample}', mods, only)
                 same = take(rows, mods, f'callgrind-{sample}')
                 missing.update(same - counted.keys())
                 for name, (instructions, allocations) in counted.items():

@@ -99,7 +99,7 @@ impl Game<'_> {
     /// A fresh seeded floor with `count` guests standing on it in a spaced grid, each with
     /// its own motion body, some stacks and a long pearl cooldown. The hub never listens:
     /// no socket is bound and nothing is sent anywhere the guests' dead channels reject.
-    fn hot_player_guests(&mut self, count: u64) -> Result<()> {
+    pub(super) fn hot_player_guests(&mut self, count: u64) -> Result<()> {
         self.hot_level(11, 2)?;
         self.options.dedicated = Some(Vec::new());
         let settings = crate::game::lan::LanSettings {
