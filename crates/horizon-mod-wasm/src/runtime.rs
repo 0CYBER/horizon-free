@@ -268,16 +268,23 @@ struct EpochState {
     stopped: bool,
     engines: Vec<wasmtime::EngineWeak>,
     active_calls: usize,
+    /// Whether the ticker waits for [`EpochTicker::enter`] to wake it.
+    parked: bool,
     #[cfg(test)]
     ticks: u64,
 }
 
-/// Shared epoch ticker for all Wasm engines: parks idle on a condvar while no guest call is
-/// running, and ticks every 1 ms only while at least one [`EpochCallGuard`] is live.
+/// Shared epoch ticker for all Wasm engines: ticks every 1 ms, only while at least one
+/// [`EpochCallGuard`] is live, and parks on a condvar once none was for [`IDLE_TICKS`]. Calls come
+/// by the hundred per tick and frame and last microseconds: waking the ticker at the start and end
+/// of each cost more than many of the calls.
 struct EpochTicker {
     state: Mutex<EpochState>,
     wake: Condvar,
 }
+
+/// How many 1 ms rounds without a guest call the ticker stays up for before it parks.
+const IDLE_TICKS: u32 = 50;
 
 static EPOCH_TICKER: EpochTicker = EpochTicker::new();
 
@@ -290,6 +297,7 @@ impl EpochTicker {
                 stopped: false,
                 engines: Vec::new(),
                 active_calls: 0,
+                parked: false,
                 #[cfg(test)]
                 ticks: 0,
             }),
@@ -312,13 +320,23 @@ impl EpochTicker {
 
     fn run(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut idle = 0;
         loop {
-            while state.active_calls == 0 {
-                #[cfg(test)]
-                if state.stopped {
-                    return;
+            if state.active_calls > 0 {
+                idle = 0;
+            } else if idle < IDLE_TICKS {
+                idle += 1;
+            } else {
+                state.parked = true;
+                while state.active_calls == 0 {
+                    #[cfg(test)]
+                    if state.stopped {
+                        return;
+                    }
+                    state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner());
                 }
-                state = self.wake.wait(state).unwrap_or_else(|e| e.into_inner());
+                state.parked = false;
+                idle = 0;
             }
             let deadline = Instant::now() + Duration::from_millis(1);
             while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
@@ -329,14 +347,11 @@ impl EpochTicker {
                 if remaining.is_zero() {
                     break;
                 }
-                let (next, wait_result) = self
+                state = self
                     .wake
                     .wait_timeout(state, remaining)
-                    .unwrap_or_else(|e| e.into_inner());
-                state = next;
-                if state.active_calls == 0 || wait_result.timed_out() {
-                    break;
-                }
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
             #[cfg(test)]
             if state.stopped {
@@ -362,7 +377,7 @@ impl EpochTicker {
     fn enter(&self) -> EpochCallGuard<'_> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.active_calls += 1;
-        if state.active_calls == 1 {
+        if state.parked {
             self.wake.notify_one();
         }
         EpochCallGuard { ticker: self }
@@ -389,9 +404,6 @@ impl Drop for EpochCallGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.ticker.state.lock().unwrap_or_else(|e| e.into_inner());
         state.active_calls -= 1;
-        if state.active_calls == 0 {
-            self.ticker.wake.notify_one();
-        }
     }
 }
 
@@ -456,6 +468,25 @@ static OUTSIDE_GUEST: std::sync::LazyLock<mod_api::PayloadBusy> =
         thread: Arc::from("<unknown thread>"),
         held_millis: 0,
     });
+
+/// Waits a moment for another thread's call to leave a group; `since` is when the wait began.
+/// The server's tick and the frame share a mod's group and most calls last microseconds, so a
+/// sleep of a whole millisecond, once per contended call, stretched both many times over. Only a
+/// call that turns out long is slept on.
+fn await_turn(since: Instant) {
+    let waited = since.elapsed();
+    if waited < Duration::from_micros(20) {
+        for _ in 0..32 {
+            std::hint::spin_loop();
+        }
+    } else if waited < Duration::from_micros(200) {
+        std::thread::yield_now();
+    } else if waited < Duration::from_millis(5) {
+        std::thread::sleep(Duration::from_micros(100));
+    } else {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 struct Running {
     group: Mutex<Group<State>>,
@@ -1608,6 +1639,7 @@ impl WasmMod {
         if resumed.is_none() {
             // Start the busy timeout on contention, not on the uncontended hot path.
             let mut start: Option<Instant> = None;
+            let mut contended: Option<Instant> = None;
             loop {
                 // Publish the holder under the same mutex used by contention snapshots.
                 // This closes the gap between taking the group and naming its current call.
@@ -1665,7 +1697,7 @@ impl WasmMod {
                     break;
                 }
                 drop(holder);
-                std::thread::sleep(Duration::from_millis(1));
+                await_turn(*contended.get_or_insert_with(Instant::now));
             }
         }
         // Deferred releases run only on a top-level call: a resumed nested call is still
