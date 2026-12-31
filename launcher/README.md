@@ -442,6 +442,8 @@ and PowerShell don't wait for a windowed program: they show the prompt again bef
 and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code use
 `start /wait horizon-launcher …` or `Start-Process -Wait`, or read its output through a pipe.
 
+The following is a quick overview, not a complete command list. For every CLI command and option, see the [full CLI and MCP reference](../docs/launcher-commands.md).
+
     horizon-launcher versions [--installed]       releases on GitHub, or what is installed (* = selected)
     horizon-launcher install <tag|latest>
     horizon-launcher remove <tag>
