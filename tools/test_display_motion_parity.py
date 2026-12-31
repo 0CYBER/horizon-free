@@ -27,6 +27,7 @@ except ImportError:
 JAVA = 'mods/horizon/src/test/java/dev/horizonlab/parity'
 SOURCES = [
     'crates/horizon-client/src/entities.rs',
+    'crates/horizon-client/src/entities/armor_stand.rs',
     'crates/horizon-client/src/game/entities/display_motion_fixture.rs',
     'crates/horizon-client/src/game/entities/passengers.rs',
     'crates/horizon-client/src/game/entities/text_displays.rs',

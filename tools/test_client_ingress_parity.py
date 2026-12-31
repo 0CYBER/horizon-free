@@ -34,6 +34,7 @@ def main():
     classes, deps, oracle = harness.compile_oracle(build, ORACLE, jars, libraries, lock['minecraft']['java_major'])
     client = lab.ROOT / 'crates/horizon-client/src'
     sources = [Path(__file__).resolve(), oracle, client / 'net.rs', client / 'net/ingress.rs',
+               client / 'net/play_loop.rs',
                client / 'game/runtime/client_tick_steps.rs', client / 'game/network/remote_chunks.rs',
                client / 'game/network/remote_chunks/tests.rs',
                client / 'game/network/remote/raw_ingress.rs', client / 'game/network/remote/polling.rs']

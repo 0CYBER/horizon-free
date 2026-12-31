@@ -80,18 +80,18 @@ Filterable.from	inline	crates/horizon-protocol/src/item.rs::filterable	gap: mino
 Filterable.get	skip:service		returns the filtered copy, which only the external text filter makes; Horizon uses the raw text
 Filterable.map	skip:java		pure helper over the raw and filtered texts
 Filterable.resolve	skip:java		pure helper over the raw and filtered texts
-LegacyProtocolUtils.writeLegacyString	inline	crates/horizon-client/src/lan/conn.rs::serve_legacy	the length-prefixed UTF-16BE string of the reply
-LegacyProtocolUtils.readLegacyString	inline	crates/horizon-client/src/lan/conn.rs::serve_legacy	the in_string reader of the 1.6 payload
-LegacyQueryHandler.channelRead	port	crates/horizon-client/src/lan/conn.rs::serve_legacy	gap: minor: runs on the first byte peeked by serve(), not as a Netty handler; replies only while status is on
-LegacyQueryHandler.readCustomPayloadPacket	inline	crates/horizon-client/src/lan/conn.rs::serve_legacy	the MC|PingHost check and its length rules
-LegacyQueryHandler.createVersion0Response	inline	crates/horizon-client/src/lan/conn.rs::serve_legacy	the motd, count and max reply when only 0xFE arrived
-LegacyQueryHandler.createVersion1Response	inline	crates/horizon-client/src/lan/conn.rs::serve_legacy	the 0xFF-marked version reply with protocol 127
-LegacyQueryHandler.createLegacyDisconnectPacket	inline	crates/horizon-client/src/lan/conn.rs::serve_legacy	the 0xFF packet with the length-prefixed string
+LegacyProtocolUtils.writeLegacyString	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	the length-prefixed UTF-16BE string of the reply
+LegacyProtocolUtils.readLegacyString	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	the in_string reader of the 1.6 payload
+LegacyQueryHandler.channelRead	port	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	gap: minor: runs on the first byte peeked by serve(), not as a Netty handler; replies only while status is on
+LegacyQueryHandler.readCustomPayloadPacket	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	the MC|PingHost check and its length rules
+LegacyQueryHandler.createVersion0Response	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	the motd, count and max reply when only 0xFE arrived
+LegacyQueryHandler.createVersion1Response	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	the 0xFF-marked version reply with protocol 127
+LegacyQueryHandler.createLegacyDisconnectPacket	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_legacy	the 0xFF packet with the length-prefixed string
 LegacyTextFilter.createTextFilterFromConfig	skip:service		external chat filter (text-filtering-config); Horizon has no text filter
 LegacyTextFilter.processJoinOrLeave	skip:service		external chat filter service; Horizon has no text filter
 LegacyTextFilter.processRequest	skip:service		external chat filter service; Horizon has no text filter
 LegacyTextFilter.filterText	skip:service		external chat filter service; Horizon has no text filter
-MemoryServerHandshakePacketListenerImpl.handleIntention	inline	crates/horizon-client/src/lan/conn.rs::serve_connection	gap: minor: the in-memory connection accepts every intention; vanilla throws for anything but login
+MemoryServerHandshakePacketListenerImpl.handleIntention	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_connection	gap: minor: the in-memory connection accepts every intention; vanilla throws for anything but login
 PlayerChunkSender.sendChunk	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::update_chunks	gap: minor: the debug synchronizer and the chunk-sent event are not ported
 PlayerChunkSender.collectChunksToSend	port	crates/horizon-client/src/lan/hub/chunks.rs::Hub::next_batch	closest first within the batch quota; gap: minor: the in-memory player is cut to the quota too, vanilla sends it all pending chunks
 PlayerSafetyServiceTextFilter.createTextFilterFromConfig	skip:service		external chat filter service (Microsoft identity, text-filtering-config); Horizon has no text filter
@@ -103,18 +103,18 @@ ServerCommandSuggestionsProvider.trySchedule	inline	crates/horizon-client/src/ga
 ServerCommandSuggestionsProvider.request	port	crates/horizon-client/src/game/network/lan_actions/commands.rs::Game::guest_suggestions	the newest command text replaces the one not answered yet, as lastRequest does
 ServerCommonPacketListenerImpl.onDisconnect	inline	crates/horizon-client/src/game/world/integrated.rs::Integrated::halt	gap: minor: unsure: whether a dropped local connection halts the server is not checked
 ServerCommonPacketListenerImpl.onPacketError	missing		vanilla records the exception for the crash report (reportPacketHandlingException); nothing in the tree keeps one — a failing packet is not named anywhere, and every other ServerWatchdog gap here is now closed
-ServerCommonPacketListenerImpl.handleKeepAlive	inline	crates/horizon-client/src/lan/conn.rs::wait_alive	gap: minor: read_loop stores the id and write_loop sets the latency; a wrong id is not an instant disconnect
+ServerCommonPacketListenerImpl.handleKeepAlive	inline	crates/horizon-client/src/lan/conn/configure.rs::wait_alive	gap: minor: read_loop stores the id and write_loop sets the latency; a wrong id is not an instant disconnect
 ServerCommonPacketListenerImpl.handleCustomClickAction	skip:debug		vanilla only logs at debug (the NeoForge hook is mod API); Horizon drops the packet
-ServerCommonPacketListenerImpl.keepConnectionAlive	port	crates/horizon-client/src/lan/conn.rs::wait_alive	gap: minor: times out after 30 s without an answer; vanilla after 15 s
-ServerCommonPacketListenerImpl.checkIfClosed	inline	crates/horizon-client/src/lan/conn.rs::wait_alive	gap: minor: the 15 s close timeout is covered by the 30 s keep-alive timeout
-ServerCommonPacketListenerImpl.createCookie	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	builds the Parts (profile, client information, brand); latency and transferred are not kept
-ServerConfigurationPacketListenerImpl.returnToWorld	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	queues the join steps after configuration; play() takes over in Horizon
-ServerConfigurationPacketListenerImpl.addOptionalTasks	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	gap: player: no code of conduct task (enable-code-of-conduct); the resource pack offer is there, mod tasks are not
-ServerConfigurationPacketListenerImpl.handleResourcePackResponse	inline	crates/horizon-client/src/lan/conn.rs::offer_pack	the pack answer loop; a terminal answer ends the pack step
-ServerConfigurationPacketListenerImpl.handleSelectKnownPacks	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	reads the client's known packs and sends the registry data for them
-ServerConfigurationPacketListenerImpl.handleConfigurationFinished	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	the FinishConfiguration wait; the join checks run in serve_login
-ServerConfigurationPacketListenerImpl.startNextTask	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	the configuration steps run in order, with no task queue
-ServerConfigurationPacketListenerImpl.finishCurrentTask	inline	crates/horizon-client/src/lan/conn.rs::login_and_configure	the configuration steps run in order, with no task queue
+ServerCommonPacketListenerImpl.keepConnectionAlive	port	crates/horizon-client/src/lan/conn/configure.rs::wait_alive	gap: minor: times out after 30 s without an answer; vanilla after 15 s
+ServerCommonPacketListenerImpl.checkIfClosed	inline	crates/horizon-client/src/lan/conn/configure.rs::wait_alive	gap: minor: the 15 s close timeout is covered by the 30 s keep-alive timeout
+ServerCommonPacketListenerImpl.createCookie	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	builds the Parts (profile, client information, brand); latency and transferred are not kept
+ServerConfigurationPacketListenerImpl.returnToWorld	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	queues the join steps after configuration; play() takes over in Horizon
+ServerConfigurationPacketListenerImpl.addOptionalTasks	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	gap: player: no code of conduct task (enable-code-of-conduct); the resource pack offer is there, mod tasks are not
+ServerConfigurationPacketListenerImpl.handleResourcePackResponse	inline	crates/horizon-client/src/lan/conn/configure.rs::offer_pack	the pack answer loop; a terminal answer ends the pack step
+ServerConfigurationPacketListenerImpl.handleSelectKnownPacks	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	reads the client's known packs and sends the registry data for them
+ServerConfigurationPacketListenerImpl.handleConfigurationFinished	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	the FinishConfiguration wait; the join checks run in serve_login
+ServerConfigurationPacketListenerImpl.startNextTask	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	the configuration steps run in order, with no task queue
+ServerConfigurationPacketListenerImpl.finishCurrentTask	inline	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	the configuration steps run in order, with no task queue
 ServerConnectionListener.stop	port	crates/horizon-client/src/lan/mod.rs::Lan::stop	gap: minor: stops the listener and sets the shared stop flag; channels are not closed one by one
 ServerConnectionListener.stopTcpServerListener	port	crates/horizon-client/src/lan/mod.rs::Lan::stop_listening	closes the network listener; connections already in, the local one included, stay
 ServerConnectionListener.tick	inline	crates/horizon-client/src/lan/mod.rs::Lan::poll	gap: minor: reports Left events; no Internal server error disconnect when a packet fails

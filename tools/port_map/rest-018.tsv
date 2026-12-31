@@ -62,15 +62,15 @@ ServerGamePacketListenerImpl.handleDebugSubscriptionRequest	skip:debug		F3 debug
 ServerGamePacketListenerImpl.resetPlayerChatState	port	crates/horizon-client/src/lan/hub/chat.rs::Hub::chat_session_update	gap: minor: the chain swap is immediate and not queued behind pending chat; INITIALIZE_CHAT is broadcast
 ServerGamePacketListenerImpl.handleClientTickEnd	port	crates/horizon-client/src/lan/hub/inbox.rs::Hub::process_inbox	ClientTickEnd arm clears the per-tick movement flag; known movement is the known_moves copy taken at the start of the pass
 ServerGamePacketListenerImpl.handlePlayerKnownMovement	port	crates/horizon-client/src/lan/hub/inbox.rs::Hub::process_inbox	a move that goes far enough resets the action time
-ServerHandshakePacketListenerImpl.handleIntention	port	crates/horizon-client/src/lan/conn.rs::serve_connection	LOGIN, STATUS and TRANSFER branches; a protocol mismatch sends a disconnect
-ServerLoginPacketListenerImpl.tick	port	crates/horizon-client/src/lan/conn.rs::serve_connection	gap: minor: the 600-tick slow-login kick becomes a 30 s socket read timeout that closes without a message
+ServerHandshakePacketListenerImpl.handleIntention	port	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_connection	LOGIN, STATUS and TRANSFER branches; a protocol mismatch sends a disconnect
+ServerLoginPacketListenerImpl.tick	port	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_connection	gap: minor: the 600-tick slow-login kick becomes a 30 s socket read timeout that closes without a message
 ServerLoginPacketListenerImpl.isPlayerAlreadyInWorld	port	crates/horizon-client/src/lan/mod.rs::Shared::try_admit	the online check and the wait for a duplicate profile to leave
-ServerLoginPacketListenerImpl.handleHello	port	crates/horizon-client/src/lan/conn.rs::serve_login	name check, then authenticate online or derive the offline id
+ServerLoginPacketListenerImpl.handleHello	port	crates/horizon-client/src/lan/conn/login_flow.rs::serve_login	name check, then authenticate online or derive the offline id
 ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup	port	crates/horizon-client/src/lan/mod.rs::Shared::try_admit	gap: minor: canPlayerLogin and the duplicate wait are here; compression is sent in login_and_configure
-ServerLoginPacketListenerImpl.finishLoginAndWaitForClient	port	crates/horizon-client/src/lan/conn.rs::login_and_configure	sends LoginFinished
-ServerLoginPacketListenerImpl.handleLoginAcknowledgement	port	crates/horizon-client/src/lan/conn.rs::login_and_configure	reads the login acknowledgement, then the configuration phase
-ServerStatusPacketListenerImpl.handleStatusRequest	port	crates/horizon-client/src/lan/conn.rs::serve_status	a second request closes the connection
-ServerStatusPacketListenerImpl.handlePingRequest	port	crates/horizon-client/src/lan/conn.rs::serve_status	pong, then close
+ServerLoginPacketListenerImpl.finishLoginAndWaitForClient	port	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	sends LoginFinished
+ServerLoginPacketListenerImpl.handleLoginAcknowledgement	port	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	reads the login acknowledgement, then the configuration phase
+ServerStatusPacketListenerImpl.handleStatusRequest	port	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_status	a second request closes the connection
+ServerStatusPacketListenerImpl.handlePingRequest	port	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_status	pong, then close
 ServerTextFilter.getEndpoint	skip:service		text filter / notification service: the LAN host wires no such service
 ServerTextFilter.createFromConfig	skip:service		text filter / notification service: the LAN host wires no such service
 ServerTextFilter.requestMessageProcessing	skip:service		text filter / notification service: the LAN host wires no such service
@@ -88,9 +88,9 @@ PrepareSpawnTask.close	skip:other		no preparing state to cancel
 PrepareSpawnTask.Preparing.tick	missing		minor: no spawn-chunk load (radius 3) and no LOAD_PLAYER_CHUNKS progress before the join
 PrepareSpawnTask.Ready.keepAlive	skip:other		no waiting state to hold spawn chunks for
 PrepareSpawnTask.Ready.spawn	port	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player	the saved state is loaded in lan_guest_joined; placeNewPlayer is here
-ServerResourcePackConfigurationTask.start	port	crates/horizon-client/src/lan/conn.rs::offer_pack	sends ResourcePackPush; the answer is awaited
+ServerResourcePackConfigurationTask.start	port	crates/horizon-client/src/lan/conn/configure.rs::offer_pack	sends ResourcePackPush; the answer is awaited
 SynchronizeRegistriesTask.sendRegistries	port	crates/horizon-client/src/lan/data.rs::SyncData::registry_packets	registry data; the tags are sent by login_and_configure
-SynchronizeRegistriesTask.handleResponse	port	crates/horizon-client/src/lan/conn.rs::login_and_configure	known-pack answer: only the core pack is offered, so it is all or the core pack
+SynchronizeRegistriesTask.handleResponse	port	crates/horizon-client/src/lan/conn/login_flow.rs::login_and_configure	known-pack answer: only the core pack is offered, so it is all or the core pack
 NotificationManager.setServer	skip:service		external notification services for dedicated servers
 NotificationManager.onGameRuleChanged	skip:service		external notification services for dedicated servers
 ServerActivityMonitor.processWithRateLimit	port	crates/horizon-server/src/management.rs::activity_due	the thirty-second limit around the server-activity notification (the monitor's minimum time between notifications)

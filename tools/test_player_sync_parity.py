@@ -71,7 +71,8 @@ def main():
                  lab.ROOT / "crates/horizon-client/src/game/network/remote/mod.rs",
                  lab.ROOT / "crates/horizon-client/src/game/network/remote/entity_updates.rs",
                  lab.ROOT / "crates/horizon-client/src/game/network/remote/player_state.rs",
-                 lab.ROOT / "crates/horizon-client/src/net.rs"])
+                 lab.ROOT / "crates/horizon-client/src/net.rs",
+                 lab.ROOT / "crates/horizon-client/src/net/play_loop.rs"])
 
 
 if __name__ == "__main__":

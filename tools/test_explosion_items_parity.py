@@ -49,6 +49,7 @@ def main():
     args = parser.parse_args()
     source_paths = [lab.ROOT / path for path in (
         'crates/horizon-client/src/entities.rs',
+        'crates/horizon-client/src/entities/item_entity.rs',
         'crates/horizon-client/src/game/entities/explosion.rs',
         'crates/horizon-client/src/game.rs',
         'crates/horizon-client/src/game/modding/native_entity_refs.rs',

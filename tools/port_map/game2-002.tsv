@@ -1,6 +1,6 @@
 ItemFrame.defineSynchedData	skip:other		entity data defaults; ItemFrame starts with item None and rotation 0 in place_item_frame
 ItemFrame.setDirection	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	facing sets the pose in frame_geometry; the box comes from ItemFrame::bounds
-ItemFrame.recalculateBoundingBox	inline	crates/horizon-client/src/entities.rs::ItemFrame::bounds	boxes are computed on demand; the position sync codec is network-only
+ItemFrame.recalculateBoundingBox	inline	crates/horizon-client/src/entities/hanging.rs::ItemFrame::bounds	boxes are computed on demand; the position sync codec is network-only
 ItemFrame.shouldDamageDropItem	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	a blast breaks a frame in reach and drops its item (`explosion_breaks_frames`)
 ItemFrame.canHurtWhenFixed	port	crates/horizon-client/src/game/entities/frames.rs::attack_frame	a fixed frame refuses a non-creative hit (attack_ticks reset, no break) and lets a creative player break it
 ItemFrame.hurtClient	inline	crates/horizon-client/src/game/entities/frames.rs::Game::attack_frame	gap: minor: no separate client-side fixed-frame gate; the creative exception is missing
@@ -9,7 +9,7 @@ ItemFrame.getSlot	inline	crates/horizon-client/src/game/administration/commands/
 ItemFrame.onSyncedDataUpdated	skip:other		network data-sync hook; the item is read from the frame field on demand
 ItemFrame.setRotation	inline	crates/horizon-client/src/game/entities/frames.rs::Game::interact_frame	the rotate-by-one step; the neighbour update is in frame_output_changed
 ItemFrame.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::item_frame_from_nbt	Facing wraps a data value with absent defaulting to Direction.DOWN (0), Item, ItemRotation (byte, remainder 8), ItemDropChance, Fixed and Invisible read (moved from entity_nbt/hanging.rs)
-ItemFrame.getFrameItemStackWithData	port	crates/horizon-client/src/entities.rs::ItemFrame::item_stack_with_data	drop_frame_items spawns that stack, so a broken item frame or glow item frame keeps its custom name
+ItemFrame.getFrameItemStackWithData	port	crates/horizon-client/src/entities/hanging.rs::ItemFrame::item_stack_with_data	drop_frame_items spawns that stack, so a broken item frame or glow item frame keeps its custom name
 ItemFrame.getVisualRotationYInDegrees	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	the 45 degree step per rotation step is drawn in frame_geometry
 LeashFenceKnotEntity.recalculateBoundingBox	port	crates/horizon-client/src/mobs/leash.rs::knot_state	position and box from the block position
 LeashFenceKnotEntity.getOrCreateKnot	inline	crates/horizon-client/src/game/entities/leads.rs::Game::interact_knot	knots are not entities in game; the knot is used when a lead is tied
@@ -31,7 +31,7 @@ FallingBlockEntity.fillCrashReportCategory	skip:debug		crash report detail
 FallingBlockEntity.getTypeName	skip:data	-	the anvil death text is its damage type's message id (death.attack.anvil), which takes no block-name argument; game/entities/falling_damage.rs picks falling_anvil, falling_stalactite or falling_block
 FallingBlockEntity.teleport	inline	crates/horizon-client/src/game/blocks/falling_blocks.rs::Game::fall_step	the portal move itself is falling_through_portal; the End-crossing duplicate tick (forceTickAfterTeleportToDuplicate) keeps the source's final placement/drop branch in fall_step (moved from game.rs)
 ItemEntity.restoreFrom	skip:other		the ItemEntity value moves between levels with thrower kept; nothing to copy
-ItemEntity.setFluidMovement	inline	crates/horizon-client/src/entities.rs::ItemEntity::set_fluid_movement	water and lava drag and buoyancy
+ItemEntity.setFluidMovement	inline	crates/horizon-client/src/entities/item_entity.rs::ItemEntity::set_fluid_movement	water and lava drag and buoyancy
 ItemEntity.fireImmune	inline	crates/horizon-client/src/entities/item_environment.rs::ItemEntity::environment_tick	fire immunity via resists_fire in environment_tick
 ItemEntity.hurtClient	skip:other		client-side hurt prediction; items are not attackable, so there is no client-side hurt path
 ItemEntity.hurtServer	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	gap: minor: explosions destroy items at damage 5 without subtracting health; fire and lava hurt are in environment_tick

@@ -58,16 +58,16 @@ CompressionDecoder.decode	port	crates/horizon-protocol/src/frame.rs::body	thresh
 CompressionDecoder.setupInflaterInput	skip:java		ByteBuffer plumbing for the inflater
 CompressionDecoder.inflate	inline	crates/horizon-protocol/src/frame.rs::Inflater::inflate	zlib inflate with the declared-length check
 net/minecraft/network/Connection#channelActive	skip:other		Netty channel open; the blocking Connection is connected before use
-net/minecraft/network/Connection#exceptionCaught	port	crates/horizon-client/src/net.rs::connection_lost	Timed out for a read timeout (READ_TIMEOUT, ReadTimeoutHandler(30)), Internal Exception: ... for other failures
-net/minecraft/network/Connection#channelRead0	port	crates/horizon-client/src/net.rs::receive_play	play-phase dispatch; gap: minor: configuration packets dispatch in configure
+net/minecraft/network/Connection#exceptionCaught	port	crates/horizon-client/src/net/reason.rs::connection_lost	Timed out for a read timeout (READ_TIMEOUT, ReadTimeoutHandler(30)), Internal Exception: ... for other failures
+net/minecraft/network/Connection#channelRead0	port	crates/horizon-client/src/net/play_loop.rs::receive_play	play-phase dispatch; gap: minor: configuration packets dispatch in configure
 net/minecraft/network/Connection#validateListener	skip:other		the per-phase decode enums fix the listener's side and protocol
 net/minecraft/network/Connection#syncAfterConfigurationChange	skip:other		Netty future sync
-net/minecraft/network/Connection#setupInboundProtocol	inline	crates/horizon-client/src/net.rs::run	phase switch: the decode enum used for each phase
-net/minecraft/network/Connection#setupOutboundProtocol	inline	crates/horizon-client/src/net.rs::run	phase switch: the encode enum used for each phase
-net/minecraft/network/Connection#setListenerForServerboundHandshake	inline	crates/horizon-client/src/lan/conn.rs::serve_connection	the handshake intent picks the path
-net/minecraft/network/Connection#initiateServerboundPlayConnection	port	crates/horizon-client/src/net.rs::run	handshake intention and login hello; transfer intent via the TRANSFER flag
-net/minecraft/network/Connection#initiateServerboundConnection	port	crates/horizon-client/src/net.rs::run	handshake intention and login hello
-net/minecraft/network/Connection#runOnceConnected	inline	crates/horizon-client/src/net.rs::run	the action runs at once: the socket is connected before run sends
+net/minecraft/network/Connection#setupInboundProtocol	inline	crates/horizon-client/src/net/login_flow.rs::run	phase switch: the decode enum used for each phase
+net/minecraft/network/Connection#setupOutboundProtocol	inline	crates/horizon-client/src/net/login_flow.rs::run	phase switch: the encode enum used for each phase
+net/minecraft/network/Connection#setListenerForServerboundHandshake	inline	crates/horizon-client/src/lan/conn/handshake_flow.rs::serve_connection	the handshake intent picks the path
+net/minecraft/network/Connection#initiateServerboundPlayConnection	port	crates/horizon-client/src/net/login_flow.rs::run	handshake intention and login hello; transfer intent via the TRANSFER flag
+net/minecraft/network/Connection#initiateServerboundConnection	port	crates/horizon-client/src/net/login_flow.rs::run	handshake intention and login hello
+net/minecraft/network/Connection#runOnceConnected	inline	crates/horizon-client/src/net/login_flow.rs::run	the action runs at once: the socket is connected before run sends
 net/minecraft/network/Connection#sendPacket	port	crates/horizon-protocol/src/connection.rs::ConnWriter::send	compression framing, then the write
 net/minecraft/network/Connection#doSendPacket	port	crates/horizon-protocol/src/connection.rs::ConnWriter::send_contents	write, count and encrypt
 net/minecraft/network/Connection#flushChannel	inline	crates/horizon-protocol/src/connection.rs::ConnWriter::send_contents	every send writes at once (TCP_NODELAY); no flush step
@@ -75,8 +75,8 @@ net/minecraft/network/Connection#flush	inline	crates/horizon-protocol/src/connec
 net/minecraft/network/Connection#flushQueue	skip:other		pending actions exist only while disconnected; run is always connected
 net/minecraft/network/Connection#tick	skip:other		the receive thread blocks in recv instead of ticking
 net/minecraft/network/Connection#tickSecond	skip:debug		packet averages for the F3 screen; debug_keys samples raw counters per tick
-net/minecraft/network/Connection#getLoggableAddress	port	crates/horizon-client/src/lan/conn.rs::user_name	gap: minor: name with address or withheld; no local form
-net/minecraft/network/Connection#disconnect	port	crates/horizon-client/src/lan/conn.rs::PlayerSender::disconnect	gap: minor: server-side kick; the client's own close is Session::disconnect
+net/minecraft/network/Connection#getLoggableAddress	port	crates/horizon-client/src/lan/conn/handshake_flow.rs::user_name	gap: minor: name with address or withheld; no local form
+net/minecraft/network/Connection#disconnect	port	crates/horizon-client/src/lan/conn/sender.rs::PlayerSender::disconnect	gap: minor: server-side kick; the client's own close is Session::disconnect
 net/minecraft/network/Connection#isMemoryConnection	port	crates/horizon-protocol/src/connection.rs::Connection::is_memory	in-memory pipe
 net/minecraft/network/Connection#connectToServer	port	crates/horizon-protocol/src/connection.rs::Connection::connect_addresses	gap: minor: the SRV lookup is in connect_server
 net/minecraft/network/Connection#configurePacketHandler	skip:other		Netty handler workaround
@@ -143,9 +143,9 @@ HiddenByteBuf.unpack	skip:java		Netty in-memory channel wrapper
 HiddenByteBuf.retain	skip:java		Netty reference counting
 HiddenByteBuf.touch	skip:java		Netty leak detection
 MonitoredLocalFrameDecoder.channelRead	port	crates/horizon-protocol/src/connection.rs::ConnReader::recv	bytes_in counter for the bandwidth chart
-PacketBundlePacker.decode	inline	crates/horizon-client/src/net.rs::receive_play	receive_play opens a bundle on a delimiter and hands its packets on together at the closing one; 4096 sub-packets are the cap
+PacketBundlePacker.decode	inline	crates/horizon-client/src/net/play_loop.rs::receive_play	receive_play opens a bundle on a delimiter and hands its packets on together at the closing one; 4096 sub-packets are the cap
 PacketBundleUnpacker.encode	port	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	gap: minor: delimiters only around the projectile motion and power pair
-PacketDecoder.decode	inline	crates/horizon-client/src/net.rs::receive_play	rejects leftover bytes (larger than expected) via the play packet decoder generated by packet_enum!
+PacketDecoder.decode	inline	crates/horizon-client/src/net/play_loop.rs::receive_play	rejects leftover bytes (larger than expected) via the play packet decoder generated by packet_enum!
 PacketEncoder.encode	inline	crates/horizon-client/src/lan/entity/runs.rs::Chunks::encode	gap: minor: no error log and no skippable-packet path via the play packet encoder generated by packet_enum!
 PacketListener.fillCrashReport	skip:debug		crash report category
 PacketProcessor.scheduleIfPossible	port	crates/horizon-client/src/lan/io_pool.rs::Outbox::push	gap: minor: no shutdown rejection here; the hand-off is Hub::poll

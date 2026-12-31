@@ -28,14 +28,14 @@ ClientChunkCache.Storage.dumpChunks	skip:debug		writes a chunk list file for deb
 ClientCommonPacketListenerImpl.onPacketError	port	crates/horizon-client/src/game/network/remote/raw_ingress.rs::Game::packet_error	a packet its handler fails on disconnects with disconnect.packetError, a report and the bug report link; gap: minor: a packet that does not decode is still logged and skipped (Event::DecodeError)
 ClientCommonPacketListenerImpl.createDisconnectionInfo	port	crates/horizon-client/src/game/network/server_links.rs::Game::store_disconnection_report	net.rs connection_lost keeps the exception (Reason::exception); the Disconnected event writes the report and keeps the bug report link
 ClientCommonPacketListenerImpl.storeDisconnectionReport	port	crates/horizon-client/src/game/network/server_links.rs::Game::store_disconnection_report	debug/disconnect-<time>-client.txt in the game folder (crash.rs save_disconnect_report), the bug link as an extra comment
-ClientCommonPacketListenerImpl.shouldHandleMessage	inline	crates/horizon-client/src/net.rs::receive_play	minor: receive_play returns at Transfer, so nothing else is read after a transfer starts
-ClientCommonPacketListenerImpl.handleKeepAlive	port	crates/horizon-client/src/net.rs::receive_play	gap: minor: the keep-alive reply is sent at once; vanilla defers it while the game is frozen at poll events
+ClientCommonPacketListenerImpl.shouldHandleMessage	inline	crates/horizon-client/src/net/play_loop.rs::receive_play	minor: receive_play returns at Transfer, so nothing else is read after a transfer starts
+ClientCommonPacketListenerImpl.handleKeepAlive	port	crates/horizon-client/src/net/play_loop.rs::receive_play	gap: minor: the keep-alive reply is sent at once; vanilla defers it while the game is frozen at poll events
 ClientCommonPacketListenerImpl.handleCustomPayload	port	crates/horizon-client/src/net.rs::receive_brand	the brand, quiet, mod-network and LOD channels are read in receive_brand; mod-network, attachment-sync, menu-extra and recipe transfer/content payloads in Game::handle_packet
 ClientCommonPacketListenerImpl.handleResourcePackPush	port	crates/horizon-client/src/game/world/server_packs.rs::Game::handle_pack_push
 ClientCommonPacketListenerImpl.handleResourcePackPop	port	crates/horizon-client/src/game/world/server_packs.rs::Game::handle_pack_pop
 ClientCommonPacketListenerImpl.handlePostEffects	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body
 ClientCommonPacketListenerImpl.preparePackPrompt	port	crates/horizon-client/src/game/world/server_packs.rs::PackPrompt::texts	builds the server prompt line from the header and the server's prompt
-ClientCommonPacketListenerImpl.handleStoreCookie	port	crates/horizon-client/src/net.rs::receive_play	stores the cookie for a later transfer or cookie request
+ClientCommonPacketListenerImpl.handleStoreCookie	port	crates/horizon-client/src/net/play_loop.rs::receive_play	stores the cookie for a later transfer or cookie request
 ClientCommonPacketListenerImpl.handleCustomReportDetails	skip:debug		extra lines for crash reports only
 ClientCommonPacketListenerImpl.showDialog	port	crates/horizon-client/src/game/interface/dialogs.rs::Game::show_play_dialog	shows a direct or registry dialog
 ClientCommonPacketListenerImpl.clearDialog	port	crates/horizon-client/src/game/interface/dialogs.rs::Game::clear_dialog	closes the dialog screen
@@ -47,12 +47,12 @@ ClientCommonPacketListenerImpl.sendWhen	missing		minor: no deferred sends; packe
 ClientCommonPacketListenerImpl.addOrUpdatePackPrompt	port	crates/horizon-client/src/game/world/server_packs.rs::Game::handle_pack_push	one prompt holds every pack pushed before it is answered
 ClientCommonPacketListenerImpl.PackConfirmScreen.<init>	port	crates/horizon-client/src/game/world/server_packs.rs::Game::handle_pack_push	creates the prompt with its pending requests
 ClientCommonPacketListenerImpl.PackConfirmScreen.update	port	crates/horizon-client/src/game/world/server_packs.rs::Game::handle_pack_push	adds the new request to the open prompt
-ClientConfigurationPacketListenerImpl.handleRegistryData	port	crates/horizon-client/src/net.rs::configure	registry entries are collected in configuration
-ClientConfigurationPacketListenerImpl.handleUpdateTags	port	crates/horizon-client/src/net.rs::configure	UpdateTags fills the registry's tags before the play state, so a datapack's tags are the server's
-ClientConfigurationPacketListenerImpl.handleSelectKnownPacks	port	crates/horizon-client/src/net.rs::configure	select_known_packs answers with the server-offered core pack the client has, else none; fill_known_entries then reads that pack\'s omitted registry entries from the client\'s own data
+ClientConfigurationPacketListenerImpl.handleRegistryData	port	crates/horizon-client/src/net/configure.rs::configure	registry entries are collected in configuration
+ClientConfigurationPacketListenerImpl.handleUpdateTags	port	crates/horizon-client/src/net/configure.rs::configure	UpdateTags fills the registry's tags before the play state, so a datapack's tags are the server's
+ClientConfigurationPacketListenerImpl.handleSelectKnownPacks	port	crates/horizon-client/src/net/configure.rs::configure	select_known_packs answers with the server-offered core pack the client has, else none; fill_known_entries then reads that pack\'s omitted registry entries from the client\'s own data
 ClientConfigurationPacketListenerImpl.runWithResources	skip:data		resource loading for known packs; Horizon reads its data from tables
-ClientConfigurationPacketListenerImpl.handleCodeOfConduct	port	crates/horizon-client/src/net.rs::configure	the screen shows the text with the not-again box, Acknowledge and Disconnect before the connection continues (game/interface/code_of_conduct.rs)
-ClientConfigurationPacketListenerImpl.handleConfigurationFinished	port	crates/horizon-client/src/net.rs::configure	gap: minor: no registry filter for an integrated server (see filterRegistries)
+ClientConfigurationPacketListenerImpl.handleCodeOfConduct	port	crates/horizon-client/src/net/configure.rs::configure	the screen shows the text with the not-again box, Acknowledge and Disconnect before the connection continues (game/interface/code_of_conduct.rs)
+ClientConfigurationPacketListenerImpl.handleConfigurationFinished	port	crates/horizon-client/src/net/configure.rs::configure	gap: minor: no registry filter for an integrated server (see filterRegistries)
 ClientConfigurationPacketListenerImpl.filterRegistries	skip:data		Horizon's registries come from its own data; nothing to filter
 ClientDebugSubscriber.requestedSubscriptions	missing		minor: Horizon never requests debug subscriptions; vanilla asks for server tick time while the F3+2 chart is on
 ClientDebugSubscriber.tick	missing		minor: no subscriptions to purge
@@ -73,13 +73,13 @@ ClientDebugSubscriber.ValueMaps.dropChunkAndBlocks	missing		minor: drops server 
 ClientDebugSubscriber.ValueWrapper.hasExpired	skip:java		timestamp check on a debug value wrapper
 ClientExplosionTracker.track	port	crates/horizon-client-render/src/particles/explosions.rs::ParticleEngine::track_explosion	queues centre/radius/block count/particles for debris at tick when the block count and weighted particles are non-empty
 ClientExplosionTracker.addParticle	inline	crates/horizon-client-render/src/particles/explosions.rs::ParticleEngine::tick_explosions_with	weighted pick over tracked explosions, random direction and cbrt radius, air check, speed and the picked particle's scaling/speed; defaults are poof and smoke
-ClientHandshakePacketListenerImpl.switchState	inline	crates/horizon-client/src/net.rs::run	login steps run in packet order in run(); no state machine
-ClientHandshakePacketListenerImpl.handleHello	port	crates/horizon-client/src/net.rs::run	gap: minor: the session join and server check are in auth.rs (join_server); the encryption setup is in run
-ClientHandshakePacketListenerImpl.setEncryption	port	crates/horizon-client/src/net.rs::run	enables the connection cipher
-ClientHandshakePacketListenerImpl.handleLoginFinished	port	crates/horizon-client/src/net.rs::run	login finished; play starts after configuration
-ClientHandshakePacketListenerImpl.onDisconnect	port	crates/horizon-client/src/net.rs::run	a login disconnect returns the reason to the connect screen
-ClientHandshakePacketListenerImpl.handleCompression	port	crates/horizon-client/src/net.rs::run	sets the compression threshold
-ClientHandshakePacketListenerImpl.handleCustomQuery	port	crates/horizon-client/src/net.rs::run	answers an unknown custom query with no data
+ClientHandshakePacketListenerImpl.switchState	inline	crates/horizon-client/src/net/login_flow.rs::run	login steps run in packet order in run(); no state machine
+ClientHandshakePacketListenerImpl.handleHello	port	crates/horizon-client/src/net/login_flow.rs::run	gap: minor: the session join and server check are in auth.rs (join_server); the encryption setup is in run
+ClientHandshakePacketListenerImpl.setEncryption	port	crates/horizon-client/src/net/login_flow.rs::run	enables the connection cipher
+ClientHandshakePacketListenerImpl.handleLoginFinished	port	crates/horizon-client/src/net/login_flow.rs::run	login finished; play starts after configuration
+ClientHandshakePacketListenerImpl.onDisconnect	port	crates/horizon-client/src/net/login_flow.rs::run	a login disconnect returns the reason to the connect screen
+ClientHandshakePacketListenerImpl.handleCompression	port	crates/horizon-client/src/net/login_flow.rs::run	sets the compression threshold
+ClientHandshakePacketListenerImpl.handleCustomQuery	port	crates/horizon-client/src/net/login_flow.rs::run	answers an unknown custom query with no data
 ClientHandshakePacketListenerImpl.fillListenerSpecificCrashDetails	skip:debug		crash report details only
 ClientLevel.handleBlockChangedAck	port	crates/horizon-client/src/game/network/remote/blocks.rs::Game::end_predictions_body	settles the predicted block actions up to the sequence
 ClientLevel.onBlockEntityAdded	port	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	off-screen block entities (beacon, end gateway, structure and test blocks) are drawn without a view test

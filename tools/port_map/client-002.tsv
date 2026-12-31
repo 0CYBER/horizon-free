@@ -91,7 +91,7 @@ ClientPacketListener.handleSetChunkCacheRadius	port	crates/horizon-client/src/ga
 ClientPacketListener.handleSetSimulationDistance	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	SetSimulationDistance arm: ClientLevel.serverSimulationDistance
 ClientPacketListener.handleSetChunkCacheCenter	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	SetChunkCacheCenter arm
 ClientPacketListener.handleBlockChangedAck	port	crates/horizon-client/src/game/network/remote/blocks.rs::Game::end_predictions_body
-ClientPacketListener.handleBundlePacket	inline	crates/horizon-client/src/net.rs::receive_play	bundle delimiters are dropped; the packets inside arrive as a stream and are handled one by one, in order
+ClientPacketListener.handleBundlePacket	inline	crates/horizon-client/src/net/play_loop.rs::receive_play	bundle delimiters are dropped; the packets inside arrive as a stream and are handled one by one, in order
 ClientPacketListener.handleProjectilePowerPacket	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	ProjectilePower arm: a hurting projectile's acceleration power, by id
 ClientPacketListener.handleChunkBatchFinished	port	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	ChunkBatchFinished arm; gap: minor: answers with a fixed 64 chunks per tick, not a measured rate
 ClientPacketListener.handleTestInstanceBlockStatus	skip:debug		status for the test instance block editor (developer blocks); Horizon has no editor

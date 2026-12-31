@@ -136,10 +136,10 @@ EquipmentSlot.byName	skip:data		slot names are read as strings from data and NBT
 EquipmentSlotGroup.bySlot	inline	crates/horizon-client/src/game/network/lan_attributes.rs::slot_in_group	a slot is its own group, so the test is group == slot
 EquipmentTable.createForAllSlots	skip:data		drop chances come from the loot and entity data
 ExperienceOrb.<init>	port	crates/horizon-client/src/game/items/item_entities.rs::Game::add_orb	via add_orb_toward: random yaw/motion from the orb's own random, rough direction offset and unstuck when a direction is given; plain add_orb passes ZERO
-ExperienceOrb.unstuckIfPossible	port	crates/horizon-client/src/entities.rs::ExperienceOrb::unstuck	an orb spawned with its box inside blocks moves to the nearest free position (find_free_position over the border), run by the spawn path
+ExperienceOrb.unstuckIfPossible	port	crates/horizon-client/src/entities/experience_orb.rs::ExperienceOrb::unstuck	an orb spawned with its box inside blocks moves to the nearest free position (find_free_position over the border), run by the spawn path
 ExperienceOrb.awardWithDirection	port	crates/horizon-client/src/game/items/item_entities.rs::Game::spawn_orbs	spawn_orbs_toward carries the rough direction (thrown xp bottles at potions.rs:2529); plain spawn_orbs passes zero
-ExperienceOrb.setUnderwaterMovement	port	crates/horizon-client/src/entities.rs::ExperienceOrb::set_underwater_movement	widened float arithmetic; gap: minor: caller still tests the block at the orb's feet, not its eyes
-ExperienceOrb.hurtServer	port	crates/horizon-client/src/entities.rs::ExperienceOrb::hurt	ticked in #3514; `ExperienceOrb.hurtServer` is cited at crates/horizon-client/src/entities.rs:538
+ExperienceOrb.setUnderwaterMovement	port	crates/horizon-client/src/entities/experience_orb.rs::ExperienceOrb::set_underwater_movement	widened float arithmetic; gap: minor: caller still tests the block at the orb's feet, not its eyes
+ExperienceOrb.hurtServer	port	crates/horizon-client/src/entities/experience_orb.rs::ExperienceOrb::hurt	ticked in #3514; `ExperienceOrb.hurtServer` is cited at crates/horizon-client/src/entities.rs:538
 ExperienceOrb.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::orb_to_nbt	Health is written from the orb's own health field
 ExperienceOrb.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::orbs_from_nbt	Health is read back, five when the tag has none
 HumanoidArm.getOpposite	inline	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::hand_geometry	the main hand's side is main_hand_left; the off hand is the other side

@@ -55,6 +55,8 @@ def main():
     java = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity'
     sources = [Path(__file__), java / 'VanillaLavaCauldronItemOracle.java', java / 'ParityData.java',
                lab.ROOT / 'crates/horizon-client/src/entities.rs',
+               lab.ROOT / 'crates/horizon-client/src/entities/item_entity.rs',
+               lab.ROOT / 'crates/horizon-client/src/entities/lava_cauldron.rs',
                lab.ROOT / 'crates/horizon-client/examples/probe/main.rs',
                lab.ROOT / 'crates/horizon-client/examples/probe/lava_cauldron_item_fixture.rs',
                lab.ROOT / 'Cargo.lock']

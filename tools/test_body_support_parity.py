@@ -32,7 +32,8 @@ def main():
                lab.ROOT / 'tools/lab.py', lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-world/src/ground_support.rs']
     sources.extend(lab.ROOT / 'crates/horizon-client/src' / name for name in (
-        'entities.rs', 'entities/item_move.rs', 'game/entities/entity.rs',
+        'entities.rs', 'entities/armor_stand.rs', 'entities/experience_orb.rs',
+        'entities/item_entity.rs', 'entities/item_move.rs', 'game/entities/entity.rs',
         'game/blocks/piston_push.rs', 'game/modding/native_entity_motion.rs'))
     hashes = base.source_hashes(sources)
     dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
