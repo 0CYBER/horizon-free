@@ -232,7 +232,7 @@ pub(super) fn pipeline(
         if options.skip.is_empty() && !left.is_empty() {
             let mut stop = leave_out(left, tr("The game failed to start."), false, origin);
             if let (Failed::Worlds(stake), Some(home)) = (&mut stop, options.worlds) {
-                let worlds = crate::worlds::list(home);
+                let worlds = crate::worlds::for_update(home, &stake.mods)?;
                 let saved = crate::worlds::saved_with(&worlds, &stake.mods);
                 // Only for exactly what the player agrees to: a world can change in between.
                 if options.back_up.and(BackUp::shown(&saved)) == stake.agreed {

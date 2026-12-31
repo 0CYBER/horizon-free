@@ -427,6 +427,61 @@ fn mods_recorded_only_in_the_backup_level_file_are_listed() {
 }
 
 #[test]
+fn update_checks_include_the_mods_in_native_level_metadata() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    crate::native_mods::tests::save_world(home, "Mine", "ores");
+    let dir = home.join("saves/Mine");
+    let native = dir.join(horizon_platform::world::world_storage::NATIVE_LEVEL);
+    fs::rename(dir.join("level.dat"), &native).unwrap();
+    world(
+        home,
+        "Mine",
+        vec![
+            ("version", Tag::Int(0)),
+            (
+                "Version",
+                Tag::compound([("Series", name("horizon:native"))]),
+            ),
+        ],
+    );
+    let all = list_checked(home).unwrap();
+    assert_eq!(all[0].mods, ["ores"]);
+    fs::write(&native, b"damaged").unwrap();
+    assert!(list_checked(home)
+        .unwrap_err()
+        .contains("level.horizon.dat"));
+    // The guard is valid NBT but has no mod inventory of its own.
+    fs::remove_file(&native).unwrap();
+    assert!(for_update(home, &["ores".into()])
+        .unwrap_err()
+        .contains(&native.display().to_string()));
+    assert_eq!(list(home).len(), 1);
+    fs::rename(dir.join("level.dat"), dir.join("level.dat_old")).unwrap();
+    assert!(list_checked(home).is_err());
+    // An ordinary world with the same version number needs no native file.
+    fs::remove_file(dir.join("level.dat_old")).unwrap();
+    world(home, "Mine", vec![("version", Tag::Int(0))]);
+    assert_eq!(list_checked(home).unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_save_entry_is_not_an_empty_inventory() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let world = world(home, "Mine", vec![]);
+    let missing = home.join("missing");
+    let link = home.join("saves/Other");
+    std::os::unix::fs::symlink(&missing, &link).unwrap();
+    assert!(list_checked(home).unwrap_err().contains("Other"));
+    assert_eq!(list(home).len(), 1);
+    fs::remove_file(link).unwrap();
+    std::os::unix::fs::symlink(missing, world.join("level.dat_old")).unwrap();
+    assert!(list_checked(home).unwrap_err().contains("level.dat_old"));
+}
+
+#[test]
 fn a_gzip_level_with_a_corrupt_trailer_falls_back_to_stored_bytes() {
     let home = scratch("bad-gzip-trailer");
     let dir = world(&home, "World", vec![("LevelName", name("World"))]);

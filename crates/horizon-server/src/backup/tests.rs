@@ -53,6 +53,22 @@ fn exact_backup_name_wins_over_zip_extension_shorthand() {
 }
 
 #[test]
+fn a_directory_error_after_a_readable_file_stops_the_backup_walk() {
+    let dir = std::env::temp_dir().join(format!("horizon-backup-entry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("level.dat"), b"level").unwrap();
+    let entries = std::fs::read_dir(&dir)
+        .unwrap()
+        .chain([Err(io::Error::other("directory read failed"))]);
+    let mut files = Vec::new();
+    let error = list_entries(&dir, "world", &mut files, entries).unwrap_err();
+    assert!(error.contains(&dir.display().to_string()), "{error}");
+    assert!(error.contains("directory read failed"), "{error}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn files_compressed_at_once_are_the_worlds_files_in_order() {
     let dir = std::env::temp_dir().join(format!(
         "horizon-server-backup-parallel-{}",

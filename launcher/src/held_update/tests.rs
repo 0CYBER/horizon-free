@@ -424,6 +424,51 @@ fn world(home: &Path, folder: &str, name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn incomplete_world_metadata_keeps_the_working_build_selected() {
+    let Some(root) = own_home("incomplete_world_metadata_keeps_the_working_build_selected") else {
+        return;
+    };
+    let home = two_instances(&root);
+    publish(NOV_22);
+    let drops = |_: &Path, _: &str| {
+        let mut ores = fitting("ores");
+        ores.drops = true;
+        Ok(mods(vec![ores], vec![]))
+    };
+    // No saves at preview time. A damaged save appears before the switch.
+    let check = judge(&instances::find("modded").unwrap(), NOV_21, NOV_22, drops).unwrap();
+    assert!(check.worlds.is_empty());
+    let dir = world(&home, "mine", "Mine");
+    let dat = dir.join("level.dat");
+    let old = dir.join("level.dat_old");
+    fs::rename(&dat, &old).unwrap();
+    fs::write(&dat, b"damaged").unwrap();
+    let error = update_with("modded", &check, |_, mods, before| before(mods)).unwrap_err();
+    assert!(error.contains(&dat.display().to_string()), "{error}");
+    assert_eq!(plays("modded"), NOV_21);
+    assert!(!home.join("backups").exists());
+
+    // A readable main file does not rule out additional mods in the backup.
+    fs::remove_file(&dat).unwrap();
+    assert_eq!(
+        world_names(&at_stake(&home, &check.mods).unwrap()),
+        ["Mine"]
+    );
+    fs::rename(&old, &dat).unwrap();
+    fs::write(&old, b"damaged").unwrap();
+    let waiting = settle_with(drops);
+    assert!(
+        matches!(&waiting[0].state, State::Unknown(why) if why.contains(&old.display().to_string()))
+    );
+    assert_eq!(plays("modded"), NOV_21);
+    assert_eq!(world_names(&worlds::list(&home)), ["Mine"]);
+
+    // Without a content loss, the broken save does not hold up the update.
+    assert!(settle_with(|_, _| Ok(Mods::default())).is_empty());
+    assert_eq!(plays("modded"), NOV_22);
+}
+
 /// The worlds are listed again right before the backup: one made since the check is asked about
 /// first, one renamed since is still backed up, and one that can't be stops the update.
 #[test]
@@ -974,10 +1019,10 @@ fn an_update_asks_about_a_tried_mod_only_when_the_build_dropped_it() {
     fs::write(&saves, "").unwrap();
     assert!(switch(&dropped, &BackUp::Ask).is_err());
     assert_eq!(plays("modded"), NOV_21);
+    // The same unreadable saves need no check when the trial succeeded.
+    switch(&tried, &BackUp::Ask).unwrap();
     fs::remove_file(&saves).unwrap();
     fs::rename(&aside, &saves).unwrap();
-    // Nothing was left out.
-    switch(&tried, &BackUp::Ask).unwrap();
     let now = instances::find("modded").unwrap();
     assert_eq!(now.version.as_deref(), Some(built));
     assert!(!home.join("backups").exists());

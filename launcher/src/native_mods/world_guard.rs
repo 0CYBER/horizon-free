@@ -180,7 +180,7 @@ pub(super) fn guard_worlds(
     progress: &impl Fn(Step),
 ) -> Result<(), Failed> {
     let ids: Vec<String> = left.iter().map(|l| l.id.clone()).collect();
-    let all = crate::worlds::list(home);
+    let all = crate::worlds::for_update(home, &ids)?;
     let at_stake = crate::worlds::saved_with(&all, &ids);
     if at_stake.is_empty() {
         return Ok(());
