@@ -187,10 +187,12 @@ pub fn route(shared: &Arc<Shared>, request: &Request) -> Response {
         })
         .unwrap_or_default();
     let wanted = move |kind: &str| types.is_empty() || types.iter().any(|t| t == kind);
+    // A client that connects again repeats the address with its first `since`, and says in the header
+    // how far it came.
     let since = request
-        .param("since")
-        .or_else(|| request.header("last-event-id").map(str::to_owned))
-        .and_then(|s| s.parse().ok())
+        .header("last-event-id")
+        .and_then(|id| id.parse().ok())
+        .or_else(|| request.param("since")?.parse().ok())
         // The numbers start over with the supervisor: one above the newest is from before a restart, and
         // everything kept is new to that client.
         .map(|since: u64| {
@@ -538,6 +540,31 @@ mod tests {
         // The newest number is this supervisor's own: nothing is new.
         let reply = event_reply(route(&shared, &request("since=2", &[])));
         assert_eq!(reply["body"]["events"], json!([]));
+    }
+
+    /// An `EventSource` that connects again sends the same address, `since` included, and the last
+    /// number it got in the header.
+    #[test]
+    fn a_reconnection_goes_on_after_the_last_event_not_after_the_first_since() {
+        let shared = Shared::with_install(std::path::Path::new("unused"), None);
+        for name in ["Alex", "Kim0", "Lou0"] {
+            shared.emit("join", json!({ "name": name }));
+        }
+        let names = |id: &str| -> Vec<String> {
+            let request = Request {
+                method: "GET".into(),
+                path: "/api/v1/events".into(),
+                query: "since=0".into(),
+                headers: vec![("Last-Event-ID".into(), id.into())],
+                body: Vec::new(),
+            };
+            let reply = event_reply(route(&shared, &request));
+            let events = reply["body"]["events"].as_array().unwrap();
+            let name = |e: &Value| e["name"].as_str().unwrap().to_owned();
+            events.iter().map(name).collect()
+        };
+        assert_eq!(names("2"), ["Lou0"]);
+        assert_eq!(names(""), ["Alex", "Kim0", "Lou0"]);
     }
 
     #[test]
