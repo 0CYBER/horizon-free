@@ -21,9 +21,10 @@ impl Game<'_> {
             return;
         };
         // A LAN guest can also write the file the owner inherited from an earlier player.
-        let full = full || host.owner.as_ref().is_some_and(|owner| {
-            self.level.player_uuid == Some(uuid) && playerdata::uuid_ints(owner.uuid) != uuid
-        });
+        let full = full
+            || host.owner.as_ref().is_some_and(|owner| {
+                self.level.player_uuid == Some(uuid) && playerdata::uuid_ints(owner.uuid) != uuid
+            });
         let path = super::stats::player_json(&self.world_root, "advancements", uuid);
         let json = guest
             .advancements
