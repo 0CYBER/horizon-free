@@ -1,6 +1,6 @@
 //! `CampfireBlock.useItemOn`: an item in `#minecraft:douses_campfires` (the
 //! shovels) put on a lit campfire puts it out.
-use super::{Game, Hit, item_abilities::ability};
+use super::{Game, Hit, campfire::is_campfire, item_abilities::ability};
 use horizon_client::{Result, animate_tick::make_campfire_smoke, items::ItemStack};
 use horizon_core::position::BlockPos;
 use horizon_world::chunk::BlockState;
@@ -25,10 +25,7 @@ impl Game<'_> {
             .assets
             .registry
             .state(self.world.block(pos[0], pos[1], pos[2]))?;
-        let campfire = matches!(
-            &*state.name,
-            "minecraft:campfire" | "minecraft:soul_campfire"
-        );
+        let campfire = is_campfire(&state.name);
         let lit = state.properties.get("lit").map(String::as_str) == Some("true");
         let dry = state.properties.get("waterlogged").map(String::as_str) != Some("true");
         (campfire && lit && dry)
@@ -51,7 +48,7 @@ impl Game<'_> {
             .assets
             .registry
             .state(self.world.block(pos[0], pos[1], pos[2]))
-            .filter(|s| matches!(&*s.name, "minecraft:campfire" | "minecraft:soul_campfire"))
+            .filter(|s| is_campfire(&s.name))
             .filter(|s| s.properties.get("lit").map(String::as_str) == Some("true"))
             .cloned()
     }

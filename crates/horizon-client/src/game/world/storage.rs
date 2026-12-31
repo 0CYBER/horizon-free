@@ -98,16 +98,17 @@ impl Game<'_> {
             if !self.block_opens_menu_at(pos) {
                 return;
             }
-            if &*name == "minecraft:crafting_table" {
+            let menu = &*self.menu_block_at(pos).to_owned();
+            if menu == "minecraft:crafting_table" {
                 self.use_table_grid(pos);
-            } else if &*name == "minecraft:lectern" {
+            } else if super::books::is_lectern(&name) {
                 // The book screen sets its own screen and capture.
                 self.open_lectern(pos, false);
                 return;
-            } else if matches!(&*name, "minecraft:beacon" | "minecraft:enchanting_table") {
+            } else if matches!(menu, "minecraft:beacon" | "minecraft:enchanting_table") {
                 // Station menus whose block has a block entity, not a
                 // container, as `open_block_effect_menu` leaves them.
-                if !self.open_station(pos, &name, false) {
+                if !self.open_station(pos, menu, false) {
                     return;
                 }
                 self.world.block_entities.get_or_insert_with(key, || {
@@ -135,7 +136,7 @@ impl Game<'_> {
                     return;
                 }
                 self.container = Some(key);
-            } else if !self.open_station(pos, &name, false) {
+            } else if !self.open_station(pos, menu, false) {
                 return;
             }
             self.set_screen(super::Screen::Inventory);
@@ -603,8 +604,7 @@ impl Game<'_> {
         if self.eye_position().is_none() {
             return;
         }
-        let state = self.world.block(pos[0], pos[1], pos[2]);
-        let table = &*self.res.facts().get(state).name == "minecraft:crafting_table";
+        let table = self.menu_block_at(pos) == "minecraft:crafting_table";
         if !(table && self.within_block_interaction_range(pos, 4.0)) {
             self.close_container();
             self.set_screen(super::Screen::Playing);

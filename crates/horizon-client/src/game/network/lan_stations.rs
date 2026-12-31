@@ -1639,9 +1639,7 @@ impl Game<'_> {
         g: &horizon_client::lan::guest::Guest,
         gs: &GuestStation,
     ) -> bool {
-        let [x, y, z] = gs.pos;
-        let name = &self.res.facts().get(self.world.block(x, y, z)).name;
-        StationKind::from_block(name) == Some(gs.kind)
+        StationKind::from_block(self.menu_block_at(gs.pos)) == Some(gs.kind)
             && g.within_interaction_range(&self.loop_context, gs.pos, 4.0)
     }
 

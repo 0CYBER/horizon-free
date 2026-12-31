@@ -546,6 +546,23 @@ pub(super) fn station_open_stat(name: &str, is_anvil: bool) -> Option<&'static s
 }
 
 impl Game<'_> {
+    /// The vanilla block whose menu the block at `pos` opens: a content block's template,
+    /// as vanilla asks the block's class. A content block with a block entity, container or
+    /// menu of its own keeps its own id (`acts_as`), and so does one without the block entity
+    /// its template's menu belongs to.
+    pub(super) fn menu_block_at(&self, pos: [i32; 3]) -> &str {
+        use horizon_client::{block_entity_types::acts_as, containers::block_entity_type};
+        let registry = &self.pack.assets.registry;
+        let Some(state) = registry.state(self.world.block(pos[0], pos[1], pos[2])) else {
+            return "minecraft:air";
+        };
+        let name = state.name.as_str();
+        let block = acts_as(name, registry.template(name));
+        if block_entity_type(block).is_some() && block_entity_type(name).is_none() {
+            return name;
+        }
+        block
+    }
     /// `EnchantmentScreen.containerTick`'s `tickBook` for an open enchanting table.
     pub(super) fn tick_enchanting_book(&mut self) {
         if let Some(s) = self.station.as_mut().filter(|s| s.kind == Kind::Enchanting) {

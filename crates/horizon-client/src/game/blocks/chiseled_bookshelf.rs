@@ -5,7 +5,9 @@
 //! show through the block state's `slot_N_occupied`, which reaches a server's
 //! clients with the block update.
 use super::{Game, Hit, machines::dir_from_name};
-use horizon_client::{containers::BlockEntity, items::ItemStack, mobs::Who};
+use horizon_client::{
+    block_entity_types::factory_acts_as, containers::BlockEntity, items::ItemStack, mobs::Who,
+};
 use horizon_core::{
     geometry::{Direction, Vec3},
     position::BlockPos,
@@ -26,7 +28,9 @@ impl Game<'_> {
         use mod_api::InteractionResult as Answer;
         let pos = hit.pos;
         let registry = &self.pack.assets.registry.clone();
-        let info = registry.state(state).filter(|s| s.name == BLOCK)?;
+        let info = registry
+            .state(state)
+            .filter(|s| factory_acts_as(&s.name) == BLOCK)?;
         let item_phase = matches!(branch, horizon_world::level::UseBranch::ItemOn);
         if self.bookshelf_items(pos).is_none() {
             return Some(Answer::Pass);
@@ -116,13 +120,8 @@ impl Game<'_> {
 
     /// The bookshelf's six slots (made if the block has no block entity yet).
     fn bookshelf_items(&mut self, pos: [i32; 3]) -> Option<&mut [Option<ItemStack>; 6]> {
-        if &*self
-            .res
-            .facts()
-            .get(self.world.block(pos[0], pos[1], pos[2]))
-            .name
-            != BLOCK
-        {
+        let state = self.world.block(pos[0], pos[1], pos[2]);
+        if factory_acts_as(&self.res.facts().get(state).name) != BLOCK {
             return None;
         }
         let entity = self

@@ -1203,7 +1203,7 @@ impl Game<'_> {
     ) -> horizon_client::Result<BlockStateId> {
         if !game_master
             || !block_entity_item::carries_book(stack)
-            || &*self.res.facts().get(state).name != "minecraft:lectern"
+            || !is_lectern(&self.res.facts().get(state).name)
         {
             return Ok(state);
         }
@@ -1218,13 +1218,8 @@ impl Game<'_> {
     /// `LecternBlock.useItemOn`: a book goes onto an empty lectern.
     pub(super) fn use_lectern(&mut self, pos: [i32; 3], held: Option<&ItemStack>) -> bool {
         let key = (pos[0], pos[1], pos[2]);
-        if &*self
-            .res
-            .facts()
-            .get(self.world.block(pos[0], pos[1], pos[2]))
-            .name
-            != "minecraft:lectern"
-        {
+        let state = self.world.block(pos[0], pos[1], pos[2]);
+        if !is_lectern(&self.res.facts().get(state).name) {
             return false;
         }
         let has_book = matches!(self.world.block_entities.get(&key), Some(BlockEntity::Lectern(l)) if l.book.is_some());
@@ -2072,6 +2067,10 @@ impl Game<'_> {
         }
     }
 }
+/// A lectern, or a content block templated on it.
+pub(super) fn is_lectern(name: &str) -> bool {
+    horizon_client::block_entity_types::factory_acts_as(name) == "minecraft:lectern"
+}
 /// `LecternBlock.getAnalogOutputSignal` and
 /// `LecternBlockEntity.getRedstoneSignal`: the state's `has_book` gates the
 /// answer, and an entity with no book reads 14 (a page count of 0 is a page
@@ -2083,7 +2082,7 @@ pub(super) fn lectern_signal(
     pos: BlockPos,
 ) -> Option<i32> {
     let s = registry.state(state)?;
-    if s.name != "minecraft:lectern" {
+    if !is_lectern(&s.name) {
         return None;
     }
     if s.properties.get("has_book").is_none_or(|v| v != "true") {

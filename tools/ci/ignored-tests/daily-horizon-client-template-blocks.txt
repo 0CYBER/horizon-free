@@ -1,0 +1,4 @@
+# A content block with only a vanilla template behaves as that block (#32085).
+horizon-client game::template_blocks_tests::a_content_block_opens_its_templates_menu lib daily child-process
+horizon-client game::template_blocks_tests::a_content_block_takes_what_its_template_takes lib daily child-process
+horizon-client game::template_blocks_tests::a_content_rail_drives_carts_as_its_template lib daily child-process

@@ -264,7 +264,10 @@ impl Containers<'_> {
     fn view(&self, pos: Pos, blocked_chests: bool) -> Option<View> {
         let state = self.world.block(pos.0, pos.1, pos.2);
         let name = self.name(state);
-        if is_composter(name) {
+        if is_composter(horizon_client::block_entity_types::acts_as(
+            name,
+            self.registry.template(name),
+        )) {
             let level = self.prop(state, "level").and_then(|l| l.parse().ok())?;
             return Some(View {
                 parts: Parts::One((pos, usize::from(level != 7))),
@@ -827,7 +830,8 @@ pub(super) fn shelf_signal(
     direction: Direction,
 ) -> Option<i32> {
     let info = registry.state(state)?;
-    let chiseled = info.name == "minecraft:chiseled_bookshelf";
+    let chiseled = horizon_client::block_entity_types::factory_acts_as(&info.name)
+        == "minecraft:chiseled_bookshelf";
     if !chiseled && !info.name.ends_with("_shelf") {
         return None;
     }

@@ -404,7 +404,10 @@ impl Game<'_> {
         // Block.onExplosionHit: the drops copy from the block entity, which
         // then spills its contents as the block turns to air.
         let key = (pos[0], pos[1], pos[2]);
-        let is_hive = matches!(&*name, "minecraft:beehive" | "minecraft:bee_nest");
+        let is_hive = matches!(
+            horizon_client::block_entity_types::factory_acts_as(&name),
+            "minecraft:beehive" | "minecraft:bee_nest"
+        );
         // BeehiveBlock.getDrops: the bees of a hive blown up by TNT, a
         // creeper, a wither skull, a wither or a TNT minecart come out.
         if is_hive && self.combat.hive_emptying_blast {

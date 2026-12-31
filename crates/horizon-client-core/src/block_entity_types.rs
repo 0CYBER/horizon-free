@@ -19,6 +19,8 @@ struct BlockMembership {
 #[derive(Debug, PartialEq, Eq)]
 pub struct BlockEntityTypes {
     blocks: BTreeMap<String, BlockMembership>,
+    /// Content blocks with a container or menu of their own ([`acts_as`]).
+    own_containers: BTreeSet<String>,
     /// Names in protocol order: a reload may not change numeric wire IDs either.
     wire: Vec<Arc<str>>,
     keys: BTreeSet<Arc<str>>,
@@ -52,6 +54,7 @@ impl BlockEntityTypes {
             .collect();
         Self {
             blocks,
+            own_containers: BTreeSet::new(),
             wire,
             keys,
             numeric_ids,
@@ -78,6 +81,16 @@ impl BlockEntityTypes {
             factory_kind: Some(kind),
             valid,
         });
+    }
+
+    /// The content block `block` has a container or menu of its own, not its template's.
+    pub fn own_container(&mut self, block: String) {
+        self.own_containers.insert(block);
+    }
+
+    /// Whether `block` has a block entity, container or menu of its own.
+    fn keeps_own(&self, block: &str) -> bool {
+        self.own_containers.contains(block) || self.type_for(block).is_some()
     }
 
     /// Extend validity without changing the block's factory.
@@ -203,6 +216,21 @@ pub fn factory_block(block: &str) -> &str {
     current()
         .and_then(|types| types.template_for(block))
         .unwrap_or(block)
+}
+
+/// The vanilla block whose uses and signals `block` has: `template`, or its own name when it
+/// has a block entity, container or menu of its own.
+pub fn acts_as<'a>(block: &'a str, template: &'a str) -> &'a str {
+    if block != template && current().is_some_and(|types| types.keeps_own(block)) {
+        block
+    } else {
+        template
+    }
+}
+
+/// [`acts_as`] for a template with a block entity.
+pub fn factory_acts_as(block: &str) -> &str {
+    acts_as(block, factory_block(block))
 }
 
 pub fn current() -> Option<&'static BlockEntityTypes> {

@@ -1344,7 +1344,7 @@ pub(in crate::game) fn register_iterated_registries(
     Ok(())
 }
 
-fn register_block_entity_types(
+pub(in crate::game) fn register_block_entity_types(
     root: &std::path::Path,
     mods: &[horizon_client::mod_content::ContentMod],
 ) -> horizon_client::Result<()> {
@@ -1377,6 +1377,11 @@ fn register_block_entity_types(
         }
     }
     for block in mods.iter().flat_map(|m| &m.content.blocks) {
+        let own = block.menu.is_some()
+            || mod_api::__private::parts_installation::block_container(&block.id).is_some();
+        if own {
+            types.own_container(block.id.clone());
+        }
         // A copper chest template has no `block_entity_type` arm of its own
         // (its entity is the chest kind), so fall back to the stock item
         // container type: without a registered template the stock container
@@ -1389,9 +1394,14 @@ fn register_block_entity_types(
             })
         {
             types.template(block.id.clone(), block.template.clone(), kind.to_owned());
-            // A template whose vanilla block holds items holds them here too, so a
-            // content mod's chest opens as a chest.
+            // A template whose vanilla block holds items or bees holds them here too, so
+            // a content mod's chest opens as a chest and its campfire cooks.
             if horizon_client::containers::BlockEntity::has_builtin_item_container(&block.template)
+                || !own
+                    && matches!(
+                        kind,
+                        "minecraft:lectern" | "minecraft:campfire" | "minecraft:beehive"
+                    )
             {
                 types.add_valid(&block.id, kind)?;
             }

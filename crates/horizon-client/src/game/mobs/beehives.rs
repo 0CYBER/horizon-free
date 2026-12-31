@@ -357,8 +357,9 @@ impl Game<'_> {
             return Ok(false);
         }
         let state = self.world.block(pos[0], pos[1], pos[2]);
+        let name = &self.res.facts().get(state).name;
         if !matches!(
-            &*self.res.facts().get(state).name,
+            horizon_client::block_entity_types::factory_acts_as(name),
             "minecraft:beehive" | "minecraft:bee_nest"
         ) {
             return Ok(false);

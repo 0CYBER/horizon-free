@@ -1520,12 +1520,7 @@ impl Game<'_> {
     /// `CraftingMenu.stillValid`: the block is still a crafting table and the
     /// guest is within reach of it.
     pub(super) fn lan_table_valid(&self, g: &Guest, pos: [i32; 3]) -> bool {
-        let name = &self
-            .res
-            .facts()
-            .get(self.world.block(pos[0], pos[1], pos[2]))
-            .name;
-        &**name == "minecraft:crafting_table"
+        self.menu_block_at(pos) == "minecraft:crafting_table"
             && g.within_interaction_range(&self.loop_context, pos, 4.0)
     }
 

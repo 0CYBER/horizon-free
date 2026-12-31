@@ -455,8 +455,8 @@ impl Game<'_> {
         }
         let hive = |state: BlockStateId| {
             matches!(
-                facts.get(state).name.trim_start_matches("minecraft:"),
-                "beehive" | "bee_nest"
+                horizon_client::block_entity_types::factory_acts_as(&facts.get(state).name),
+                "minecraft:beehive" | "minecraft:bee_nest"
             )
         };
         let predicted = |state: BlockStateId| hand_operated(behaviours.data(state)) || hive(state);

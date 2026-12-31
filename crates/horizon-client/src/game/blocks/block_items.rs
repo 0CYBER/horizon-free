@@ -244,7 +244,12 @@ impl Game<'_> {
                 .assets
                 .registry
                 .state(state)
-                .filter(|s| matches!(s.name.as_str(), "minecraft:beehive" | "minecraft:bee_nest"))
+                .filter(|s| {
+                    matches!(
+                        horizon_client::block_entity_types::factory_acts_as(&s.name),
+                        "minecraft:beehive" | "minecraft:bee_nest"
+                    )
+                })
                 .and_then(|s| s.properties.get("honey_level"))
         {
             patch.insert(

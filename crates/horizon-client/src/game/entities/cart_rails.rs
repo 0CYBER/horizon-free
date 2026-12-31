@@ -23,7 +23,18 @@ impl Game<'_> {
         if !tagged || !self.res.behaviours().data(state).is(Class::BaseRail) {
             return None;
         }
-        let s = self.pack.assets.registry.state(state)?;
+        let registry = &self.pack.assets.registry;
+        // A content block is the powered or activator rail it is templated on. The class
+        // comes first: a cart asks for its rail many times a tick.
+        let name = if self.res.behaviours().data(state).is(Class::PoweredRail) {
+            match registry.template(&name) {
+                own if *own == *name => name,
+                template => template.into(),
+            }
+        } else {
+            name
+        };
+        let s = registry.state(state)?;
         let text = s.properties.get("shape").map_or("", String::as_str);
         let powered = s.properties.get("powered").is_some_and(|v| v == "true");
         let shape = self.cart_rail_direction(cart, state, BlockPos::new(x, y, z), text);
