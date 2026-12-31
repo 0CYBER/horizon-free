@@ -220,15 +220,15 @@ impl Game<'_> {
         if id == remote.entity_id {
             return self.player.as_ref().map(|_| Target::Player);
         }
+        // A removed mob is not found: `level_entity` checks the row it locates. It never
+        // finds a dragon part, so asking it first changes nothing and costs most ids one lookup.
+        if remote.tracked(id).is_some()
+            && let Some(target) = self.level_entity(id)
+        {
+            return Some(target);
+        }
         // The server tracks the dragon alone; its parts are the client's own copies of it.
-        if let Some(part) = self.level_dragon_part(entity.id()) {
-            return Some(part);
-        }
-        remote.tracked(id)?;
-        match self.level_entity(id)? {
-            Target::Mob(mob) if !self.mobs.iter().any(|m| m.id == mob && !m.removed) => None,
-            target => Some(target),
-        }
+        self.level_dragon_part(entity.id())
     }
     /// What a handle names for a read that works on both sides: the server's
     /// entity (`native_entity_target`) or, on a client, its own copy of it.
