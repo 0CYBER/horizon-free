@@ -129,7 +129,7 @@ test keeps the contract and the code together.
 - 0.1.1: `horizon-client` advertises `--developer-single-player` and the
   `developer_single_player` capability for unsigned developer launches; the shared preparer
   version moves with the game's Launch API.
-- 0.1.0 (not released yet, so still one version): `horizon-client`'s `--game-dir`, `--home`, `--player-dir`, `--fullscreen`,
+- 0.1.0: `horizon-client`'s `--game-dir`, `--home`, `--player-dir`, `--fullscreen`,
   `--session-stdin`, `--launch-api` (with `content`), exit code 2 for a refused command line; `horizon-prepare`'s `--launch-api`,
   `--output`, `--check`, `--complete`, `--progress json`, `--version-json`, `--client-jar`, `--libraries-dir`,
   `--assets-dir` and `--java-home`.
