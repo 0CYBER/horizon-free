@@ -7,7 +7,27 @@ use std::{
 
 type Entry = (ChunkKey, Weak<Chunk>);
 
-pub(crate) fn chunk(chunks: &[Entry], key: ChunkKey) -> Option<&Weak<Chunk>> {
+pub(crate) fn chunk_key(pos: [i32; 3]) -> ChunkKey {
+    (pos[0] >> 4, pos[2] >> 4)
+}
+
+#[derive(Default)]
+pub(crate) struct ChunkSlot {
+    key: Option<ChunkKey>,
+    value: Option<Arc<Chunk>>,
+}
+
+impl ChunkSlot {
+    pub(crate) fn get(&mut self, chunks: &[Entry], key: ChunkKey) -> Option<&Arc<Chunk>> {
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.value = chunk(chunks, key).and_then(Weak::upgrade);
+        }
+        self.value.as_ref()
+    }
+}
+
+fn chunk(chunks: &[Entry], key: ChunkKey) -> Option<&Weak<Chunk>> {
     chunks
         .binary_search_by_key(&key, |(key, _)| *key)
         .ok()

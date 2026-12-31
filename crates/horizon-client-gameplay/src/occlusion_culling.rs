@@ -24,9 +24,10 @@ use std::{
 
 pub(crate) mod snapshot;
 
+use snapshot::ChunkSlot;
+
 type ChunkKey = (i32, i32);
 type SectionKey = (i32, i32, i32);
-const MAX_SNAPSHOT_CHUNKS: i64 = 4_096;
 const MAX_OCCLUSION_RESULT_CACHE_ENTRIES: usize = 16_384;
 const RESULT_CACHE_IDLE_FRAMES: u64 = 2;
 const OCCLUSION_LOOKUP_BUDGET: usize = 8_192;
@@ -348,14 +349,6 @@ struct SnapshotKey {
     bottom_y: i32,
 }
 
-impl SnapshotKey {
-    fn same_layout(self, other: Self) -> bool {
-        self.chunks_revision == other.chunks_revision
-            && self.ghosts_revision == other.ghosts_revision
-            && self.bottom_y == other.bottom_y
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ChunkBounds {
     min_x: i32,
@@ -364,8 +357,7 @@ struct ChunkBounds {
     max_z: i32,
 }
 
-/// Sorted weak chunk references avoid holding gameplay chunks or forcing
-/// copy-on-write. A worker keeps only its current chunk strongly referenced.
+/// Each worker pins only the chunks in its local cache.
 #[derive(Clone)]
 struct OcclusionSnapshot {
     chunks: Vec<(ChunkKey, Weak<Chunk>)>,
@@ -373,29 +365,19 @@ struct OcclusionSnapshot {
     opaque_states: Arc<[bool]>,
 }
 
-impl OcclusionSnapshot {
-    fn refresh_chunks(&mut self, world: &World, bounds: ChunkBounds) {
-        snapshot::refresh(
-            &mut self.chunks,
-            &mut self.ghosts,
-            world,
-            bounds.min_x..=bounds.max_x,
-            bounds.min_z..=bounds.max_z,
-        );
-    }
+include!("occlusion_culling/snapshot_types.rs");
 
-    fn opaque<const GHOSTS: bool>(&self, pos: [i32; 3], last_chunk: &mut LastChunk) -> bool {
-        let key = (pos[0] >> 4, pos[2] >> 4);
-        let Some(chunk) = last_chunk.get(self, key) else {
-            return false;
-        };
-        snapshot::opaque::<GHOSTS>(pos, chunk, &self.ghosts, &self.opaque_states)
+impl SnapshotKey {
+    fn same_layout(self, other: Self) -> bool {
+        self.chunks_revision == other.chunks_revision
+            && self.ghosts_revision == other.ghosts_revision
+            && self.bottom_y == other.bottom_y
     }
 }
 
 #[derive(Default)]
 struct LastChunk {
-    slots: [(Option<ChunkKey>, Option<Arc<Chunk>>); 4],
+    slots: [ChunkSlot; 4],
 }
 
 impl LastChunk {
@@ -403,16 +385,12 @@ impl LastChunk {
         self.slots = Default::default();
     }
 
-    fn get(&mut self, snapshot: &OcclusionSnapshot, key: ChunkKey) -> Option<&Arc<Chunk>> {
+    fn slot(&mut self, position: [i32; 3]) -> &mut ChunkSlot {
+        let key = snapshot::chunk_key(position);
         // Any 2x2 neighborhood of adjacent chunks has distinct (x & 1, z & 1)
         // parities. Keep all four around so rays crossing a border do not churn
         // Weak::upgrade and Arc::drop on every voxel.
-        let slot = &mut self.slots[(((key.0 as usize) & 1) << 1) | ((key.1 as usize) & 1)];
-        if slot.0 != Some(key) {
-            slot.0 = Some(key);
-            slot.1 = snapshot::chunk(&snapshot.chunks, key).and_then(Weak::upgrade);
-        }
-        slot.1.as_ref()
+        &mut self.slots[(((key.0 as usize) & 1) << 1) | ((key.1 as usize) & 1)]
     }
 }
 
@@ -462,7 +440,7 @@ impl OpacityGrid {
         if cell.epoch == self.epoch && cell.position == position {
             return cell.opaque;
         }
-        let opaque = snapshot.opaque::<GHOSTS>(position, last_chunk);
+        let opaque = snapshot.opaque::<GHOSTS>(position, last_chunk.slot(position));
         *cell = OpacityCell {
             position,
             epoch: self.epoch,
@@ -1420,13 +1398,8 @@ impl AsyncOcclusionCuller {
             }
             None => {
                 self.snapshot_epoch = self.snapshot_epoch.wrapping_add(1);
-                let mut snapshot = OcclusionSnapshot {
-                    chunks: Vec::new(),
-                    ghosts: Arc::clone(&world.ghosts),
-                    opaque_states: snapshot::opaque_states(&mut self.opaque_states, facts),
-                };
-                snapshot.refresh_chunks(world, bounds);
-                let snapshot = Arc::new(snapshot);
+                let snapshot =
+                    OcclusionSnapshot::capture(world, bounds, &mut self.opaque_states, facts);
                 self.snapshot = Some((self.stamp, bounds, Arc::clone(&snapshot)));
                 snapshot
             }
@@ -2044,18 +2017,6 @@ mod tests {
         }
         assert_eq!(samples.len, TIMING_SAMPLE_CAPACITY);
         assert_eq!(samples.percentiles_ns(), (Some(142), Some(258)));
-    }
-
-    fn wall(hole: Option<[i32; 3]>) -> (Arc<OcclusionSnapshot>, Vec<Arc<Chunk>>) {
-        let (chunks, live) = snapshot::wall(hole);
-        (
-            Arc::new(OcclusionSnapshot {
-                chunks,
-                ghosts: Default::default(),
-                opaque_states: Arc::from([false, true]),
-            }),
-            live,
-        )
     }
 
     fn run_job(job: CullJob) -> CullResults {

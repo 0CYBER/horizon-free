@@ -21,15 +21,6 @@ use std::{
 
 type ChunkKey = (i32, i32);
 type SectionKey = (i32, i32, i32);
-const MAX_SNAPSHOT_CHUNKS: i64 = 4_096;
-const MAX_PARTICLE_ANSWERS: usize = 4_096;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct CullKey {
-    camera: [u64; 3],
-    min: [u64; 3],
-    max: [u64; 3],
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct SnapshotKey {
@@ -47,6 +38,7 @@ struct ChunkBounds {
     max_z: i32,
 }
 
+/// Each worker pins only the chunks in its local cache.
 #[derive(Clone)]
 struct OcclusionSnapshot {
     chunks: Vec<(ChunkKey, Weak<Chunk>)>,
@@ -54,40 +46,15 @@ struct OcclusionSnapshot {
     opaque_states: Arc<[bool]>,
 }
 
-impl OcclusionSnapshot {
-    fn refresh_chunks(&mut self, world: &World, bounds: ChunkBounds) {
-        snapshot::refresh(
-            &mut self.chunks,
-            &mut self.ghosts,
-            world,
-            bounds.min_x..=bounds.max_x,
-            bounds.min_z..=bounds.max_z,
-        );
-    }
+include!("occlusion_culling/snapshot_types.rs");
 
-    fn opaque<const GHOSTS: bool>(&self, pos: [i32; 3], last_chunk: &mut LastChunk) -> bool {
-        let key = (pos[0] >> 4, pos[2] >> 4);
-        let Some(chunk) = last_chunk.get(self, key) else {
-            return false;
-        };
-        snapshot::opaque::<GHOSTS>(pos, chunk, &self.ghosts, &self.opaque_states)
-    }
-}
+const MAX_PARTICLE_ANSWERS: usize = 4_096;
 
-#[derive(Default)]
-struct LastChunk {
-    key: Option<ChunkKey>,
-    value: Option<Arc<Chunk>>,
-}
-
-impl LastChunk {
-    fn get(&mut self, snapshot: &OcclusionSnapshot, key: ChunkKey) -> Option<&Arc<Chunk>> {
-        if self.key != Some(key) {
-            self.key = Some(key);
-            self.value = snapshot::chunk(&snapshot.chunks, key).and_then(Weak::upgrade);
-        }
-        self.value.as_ref()
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CullKey {
+    camera: [u64; 3],
+    min: [u64; 3],
+    max: [u64; 3],
 }
 
 struct OcclusionProof {
@@ -292,13 +259,8 @@ impl ParticleAsyncCuller {
                 Arc::clone(snapshot)
             }
             None => {
-                let mut snapshot = OcclusionSnapshot {
-                    chunks: Vec::new(),
-                    ghosts: Arc::clone(&world.ghosts),
-                    opaque_states: snapshot::opaque_states(&mut self.opaque_states, facts),
-                };
-                snapshot.refresh_chunks(world, bounds);
-                let snapshot = Arc::new(snapshot);
+                let snapshot =
+                    OcclusionSnapshot::capture(world, bounds, &mut self.opaque_states, facts);
                 self.snapshot = Some((self.stamp, bounds, Arc::clone(&snapshot)));
                 snapshot
             }
@@ -365,7 +327,7 @@ fn cull_job(job: CullJob) -> CullResults {
 fn cull_job_over<const GHOSTS: bool>(mut job: CullJob) -> CullResults {
     let camera = job.queries[0].camera.map(f64::from_bits);
     let culler = Culler::new(camera, 8_192);
-    let mut last_chunk = LastChunk::default();
+    let mut last_chunk = snapshot::ChunkSlot::default();
     let mut answers = Vec::with_capacity(job.queries.len());
     let mut covered = Vec::new();
     for &key in &job.queries {
@@ -622,18 +584,6 @@ fn particle_proof_is_current(scene: SectionScene<'_>, proof: &OcclusionProof) ->
 mod tests {
     use super::*;
     use horizon_client::chunk::ColumnLayout;
-
-    fn wall(hole: Option<[i32; 3]>) -> (Arc<OcclusionSnapshot>, Vec<Arc<Chunk>>) {
-        let (chunks, live) = snapshot::wall(hole);
-        (
-            Arc::new(OcclusionSnapshot {
-                chunks,
-                ghosts: Default::default(),
-                opaque_states: Arc::from([false, true]),
-            }),
-            live,
-        )
-    }
 
     fn wall_job(snapshot: Arc<OcclusionSnapshot>) -> CullJob {
         CullJob {
