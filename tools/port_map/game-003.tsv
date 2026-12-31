@@ -47,7 +47,7 @@ CompoundContainer.canPlaceItem	port	crates/horizon-client/src/game/blocks/machin
 Container.countItem	port	crates/horizon-client/src/mobs/villager.rs::Ext::count_item	villager inventory only, the one caller that needs it
 Container.hasAnyOf	inline	crates/horizon-client/src/mobs/villager.rs::Ext::take_half_stack	TradeWithVillager's hasAnyOf gate: no wanted item in the inventory, nothing is thrown
 Container.hasAnyMatching	inline	crates/horizon-client/src/mobs/villager_brain.rs::harvest_tick	Villager.hasFarmSeeds gate: a farmer sows only when a plantable seed is in the inventory; the hopper checks of chiseled bookshelf and jukebox canTakeItem are not ported as such
-Container.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_get	/item and execute if items read a container slot by number
+Container.getSlot	port	crates/horizon-client/src/game/administration/commands/items/slot_access.rs::Game::slot_get	/item and execute if items read a container slot by number
 Container.ContainerIterator.next	skip:java		iterator over slots
 ContainerHelper.removeItem	skip:java		NonNullList helper: split a stack in a slot Vec; block entities take from their own slot vector
 ContainerHelper.takeItem	skip:java		NonNullList helper: Option::take on the slot

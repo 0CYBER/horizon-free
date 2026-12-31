@@ -1,5 +1,5 @@
-ListOperation.Insert.apply	port	crates/horizon-client/src/game/administration/commands/items.rs::list_operation	gap: minor: an offset past the end is clamped and a result over 256 entries is cut; vanilla returns the original list
-ListOperation.ReplaceSection.apply	port	crates/horizon-client/src/game/administration/commands/items.rs::list_operation	gap: minor: an offset past the end is clamped and a result over 256 entries is cut; vanilla returns the original list
+ListOperation.Insert.apply	port	crates/horizon-client/src/game/administration/commands/items/modifiers.rs::list_operation	gap: minor: an offset past the end is clamped and a result over 256 entries is cut; vanilla returns the original list
+ListOperation.ReplaceSection.apply	port	crates/horizon-client/src/game/administration/commands/items/modifiers.rs::list_operation	gap: minor: an offset past the end is clamped and a result over 256 entries is cut; vanilla returns the original list
 ListOperation.StandAlone.codec	skip:java		codec
 SetNameFunction.getReferencedContextParams	skip:other		loot table validation only: the context params a function reads; no runtime effect
 SetNameFunction.createResolver	missing		minor: a set_name with an entity target keeps its raw text; vanilla resolves selectors and scores against the entity (loot.rs:1230 notes no table uses it)

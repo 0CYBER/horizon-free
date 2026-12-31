@@ -22,8 +22,8 @@ BlockTransformers.axe	skip:data		axe rules are built in code; Horizon loads bloc
 BlockTransformers.axeStrippables	skip:data		stripping table is data; Horizon loads it from block_transform.rs
 BlockTransformers.bootstrap	skip:data		registry bootstrap; transforms are read from data
 CustomData.equals	skip:java
-CustomData.set	inline	crates/horizon-client/src/game/administration/commands/items.rs::set_custom_data	gap: minor: nothing in commands/items.rs replaces the whole tag; the one custom_data edit, set_custom_data, is the update case and removes the component when the result is empty
-CustomData.update	inline	crates/horizon-client/src/game/administration/commands/items.rs::set_custom_data	SetCustomDataFunction.run: merges the tag into the stack's custom_data and removes the component when the result is empty, as vanilla does
+CustomData.set	inline	crates/horizon-client/src/game/administration/commands/items/modifiers.rs::set_custom_data	gap: minor: nothing in commands/items.rs replaces the whole tag; the one custom_data edit, set_custom_data, is the update case and removes the component when the result is empty
+CustomData.update	inline	crates/horizon-client/src/game/administration/commands/items/modifiers.rs::set_custom_data	SetCustomDataFunction.run: merges the tag into the stack's custom_data and removes the component when the result is empty, as vanilla does
 CustomModelData.getSafe	port	crates/horizon-assets/src/item_model.rs::custom_data_at	index bounds check for flags, floats, strings and colors
 DeathProtection.applyEffects	port	crates/horizon-client/src/game/items/totem.rs::Game::apply_totem	totem use: clears effects, then the totem's regeneration, absorption and fire resistance
 GrowableMutableContainer.replaceSlotItems	inline	crates/horizon-items/src/bundle.rs::Contents::try_insert	gap: minor: the loop that adds slots while items remain is not ported; bundles insert one stack at a time
@@ -33,8 +33,8 @@ ItemAttributeModifiers.withModifierAdded	missing		minor: the loot set_attributes
 ItemAttributeModifiers.Builder.add	skip:java
 ItemAttributeModifiers.Entry.matches	inline	crates/horizon-world/src/attributes/mod.rs::Instance::add_or_replace_permanent	modifier identity by id within one attribute
 OminousBottleAmplifier.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::ominous_bottle_line	the Bad Omen line of an ominous bottle, listed in the stack tooltip (stack_tooltip_lines)
-SimpleMutableContainer.modifySlots	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::cmd_item_modify	each slot is visited and set
-SimpleMutableContainer.replaceSlotItems	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::cmd_item	/item replace fills slots from the item list
+SimpleMutableContainer.modifySlots	port	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item_modify	each slot is visited and set
+SimpleMutableContainer.replaceSlotItems	port	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item	/item replace fills slots from the item list
 SulfurCubeContent.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::sulfur_cube_line	"Contains: <block>" on a sulfur cube bucket, in the stack tooltip (stack_tooltip_lines)
 SuspiciousStewEffects.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::stew_lines	the effects of a suspicious stew, in the stack tooltip (stack_tooltip_lines)
 TypedEntityData.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::spawn_egg_peaceful_line	in Peaceful, a spawn egg of a monster shows the red "Disabled in Peaceful" line
@@ -144,12 +144,12 @@ TrimPatterns.bootstrap	skip:data		registry bootstrap
 TrimPatterns.register	skip:data		trim patterns are read from data
 CompositeSlotSource.createCodec	skip:java
 CompositeSlotSource.group	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_candidates	inline groups preserve ordered repeated slots; gap: minor: registered holder/tag sources and contents component adapters remain unsupported
-CountingModifier.accept	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::cmd_item_modify	counts each slot set, limited to the max stack size
+CountingModifier.accept	port	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item_modify	counts each slot set, limited to the max stack size
 RangeSlotSource.provide	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	inline slot_range uses the addressed accessor; gap: minor: explicit context source overrides remain unsupported; inline codec admission checks the global slot_ranges names, not target size
 SlotCollection.concat	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_candidates	ordered inline term expansion
-SlotCollection.of	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_get
-SlotCollection.FlatMapped.modifySlots	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::cmd_item_modify	per-target slot loop
-SlotCollection.FlatMapped.replaceSlotItems	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::cmd_item	per-target slot loop
+SlotCollection.of	port	crates/horizon-client/src/game/administration/commands/items/slot_access.rs::Game::slot_get
+SlotCollection.FlatMapped.modifySlots	inline	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item_modify	per-target slot loop
+SlotCollection.FlatMapped.replaceSlotItems	inline	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item	per-target slot loop
 SlotSelector.FilteringSelector.trySelectSlot	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::select_slot	live item predicate filters and NON_EMPTY_SLOTS selection
 SlotSelector.TrackingSelector.filter	inline	crates/horizon-client/src/game/administration/commands/items.rs::Game::slot_candidates	carry predicates through nested slot transforms
 SlotSelector.TrackingSelector.trySelectSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::select_slot	one selected count shared across owners; limits checked before selection

@@ -7,7 +7,7 @@ Relative.direction	skip:java		EnumSet builder; bit constants
 Relative.isSet	skip:java		bit test; callers test the flag bits with &
 Relative.unpack	skip:java		the packet keeps the packed int and tests bits directly
 Relative.pack	skip:java		the packet keeps the packed int
-SlotAccess.forEquipmentSlot	inline	crates/horizon-client/src/game/administration/commands/items.rs::slot_set	gap: minor: no validator, so /item replace puts any item in a chest, legs or feet slot; vanilla refuses an item that does not belong there
+SlotAccess.forEquipmentSlot	inline	crates/horizon-client/src/game/administration/commands/items/slot_access.rs::slot_set	gap: minor: no validator, so /item replace puts any item in a chest, legs or feet slot; vanilla refuses an item that does not belong there
 SlotProvider.getSlotsFromRange	inline	crates/horizon-client/src/game/administration/commands/items.rs::slots_named	slot names and ranges resolve to slots there; missing slots are skipped
 SpawnPlacements.register	skip:data		placements and heightmaps are read from tables (MobData)
 SpawnPlacements.getPlacementType	port	crates/horizon-client/src/mobs/data.rs::placement	on ground when unregistered

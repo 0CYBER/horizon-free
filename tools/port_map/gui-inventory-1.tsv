@@ -118,32 +118,32 @@ CrafterScreen.extractRedstone	port	crates/horizon-client/src/screen_layout.rs::c
 CraftingScreen.getRecipeBookButtonPosition	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::book_button_pos
 CraftingScreen.extractBackground	inline	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_inventory	crafting table texture
 CreativeModeInventoryScreen.tryRefreshInvalidatedTabs	port	crates/horizon-client/src/game/interface/creative_screen.rs::Game::refresh_creative_tabs	hasPermissions is canUseGameMasterBlocks && operator_items_tab; Creative::tabs_to_build decides and Creative::build rebuilds, keeping the selected tab's first row or giving way to the default tab
-CreativeModeInventoryScreen.tryRebuildTabContents	port	crates/horizon-client/src/creative.rs::Creative::rebuild	gap: minor: the tabs and search trees are rebuilt from the export when permissions change; feature flags and datapacks are not re-read
-CreativeModeInventoryScreen.refreshCurrentTabContents	inline	crates/horizon-client/src/creative.rs::Creative::items	the grid is worked out again when the tab, search or language changed
+CreativeModeInventoryScreen.tryRebuildTabContents	port	crates/horizon-client/src/creative/catalog.rs::Creative::rebuild	gap: minor: the tabs and search trees are rebuilt from the export when permissions change; feature flags and datapacks are not re-read
+CreativeModeInventoryScreen.refreshCurrentTabContents	inline	crates/horizon-client/src/creative/search.rs::Creative::items	the grid is worked out again when the tab, search or language changed
 CreativeModeInventoryScreen.containerTick	port	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	refresh_creative_tabs each tick, then a player without infinite materials gets the survival inventory
-CreativeModeInventoryScreen.init	port	crates/horizon-client/src/creative.rs::Creative::reopen	fresh search box and scrollbar when the screen opens
-CreativeModeInventoryScreen.selectTab	port	crates/horizon-client/src/creative.rs::Creative::select	the search box is focused only on the search tab, its query empties when the tab changes, the scrollbar goes to the top and the tab's page shows
+CreativeModeInventoryScreen.init	port	crates/horizon-client/src/creative/ui.rs::Creative::reopen	fresh search box and scrollbar when the screen opens
+CreativeModeInventoryScreen.selectTab	port	crates/horizon-client/src/creative/ui.rs::Creative::select	the search box is focused only on the search tab, its query empties when the tab changes, the scrollbar goes to the top and the tab's page shows
 CreativeModeInventoryScreen.resize	skip:ui		re-init on window resize keeping search text and scroll row
 CreativeModeInventoryScreen.removed	skip:other		unregisters the slot listener; Horizon sends the creative slots to the server from its own tick
 CreativeModeInventoryScreen.charTyped	port	crates/horizon-client/src/game/interface/clipboard.rs::Game::creative_search_edit
-CreativeModeInventoryScreen.keyPressed	port	crates/horizon-client/src/creative.rs::Creative::search_tab	the chat key on a tab that is not the search selects the search tab, quick-craft clicks cleared as selectTab does, and drops the letter it carries (ignoreTextInput); the rest is AbstractContainerScreen.keyPressed
+CreativeModeInventoryScreen.keyPressed	port	crates/horizon-client/src/creative/ui.rs::Creative::search_tab	the chat key on a tab that is not the search selects the search tab, quick-craft clicks cleared as selectTab does, and drops the letter it carries (ignoreTextInput); the rest is AbstractContainerScreen.keyPressed
 CreativeModeInventoryScreen.preeditUpdated	inline	crates/horizon-client/src/game/interface/ime.rs::Game::ime_preedit	the search box is a focused field, so the composition shows under its caret
 CreativeModeInventoryScreen.isInputCaptured	inline	crates/horizon-client/src/game/interface/debug_keys.rs::Game::debug_key	typing gate for the search tab; vanilla only uses it to stop the friends hotkey
-CreativeModeInventoryScreen.updateVisibleTags	port	crates/horizon-client/src/creative.rs::Creative::search_tag_lines	the tags the text after # matches, each as a #namespace:path line
+CreativeModeInventoryScreen.updateVisibleTags	port	crates/horizon-client/src/creative/search.rs::Creative::search_tag_lines	the tags the text after # matches, each as a #namespace:path line
 CreativeModeInventoryScreen.extractLabels	inline	crates/horizon-client/src/game/interface/creative_screen.rs::Game::draw_creative	tab title at 8,6 except on the inventory tab
-CreativeModeInventoryScreen.mouseReleased	port	crates/horizon-client/src/creative.rs::Creative::release	ends the scrollbar drag; tabs are selected on press, not on release
-CreativeModeInventoryScreen.mouseScrolled	port	crates/horizon-client/src/creative.rs::Creative::wheel
+CreativeModeInventoryScreen.mouseReleased	port	crates/horizon-client/src/creative/ui.rs::Creative::release	ends the scrollbar drag; tabs are selected on press, not on release
+CreativeModeInventoryScreen.mouseScrolled	port	crates/horizon-client/src/creative/ui.rs::Creative::wheel
 CreativeModeInventoryScreen.hasClickedOutside	port	crates/horizon-client/src/game/interface/inventory_input.rs::Game::clicked_outside	creative window size; tab clicks are handled before it in click_creative
-CreativeModeInventoryScreen.mouseDragged	port	crates/horizon-client/src/creative.rs::Creative::drag_scrollbar
+CreativeModeInventoryScreen.mouseDragged	port	crates/horizon-client/src/creative/ui.rs::Creative::drag_scrollbar
 CreativeModeInventoryScreen.extractRenderState	port	crates/horizon-client/src/game/interface/creative_screen.rs::Game::draw_creative	trash tooltip text is fixed English; no pointing-hand or resize cursor over tabs and the scrollbar
 CreativeModeInventoryScreen.getTooltipFromContainerItem	port	crates/horizon-client/src/game/interface/creative_screen.rs::Game::creative_tooltip_tabs	the containing tabs' names in blue, then a # search's tags in dark purple; none for a category tab's own grid slot
-CreativeModeInventoryScreen.getTabY	port	crates/horizon-client/src/creative.rs::Creative::tab_position	click area uses the drawn tab position, 4 px off vanilla's -32 / image height
+CreativeModeInventoryScreen.getTabY	port	crates/horizon-client/src/creative/ui.rs::Creative::tab_position	click area uses the drawn tab position, 4 px off vanilla's -32 / image height
 CreativeModeInventoryScreen.checkTabClicked	inline	crates/horizon-client/src/game/interface/creative_screen.rs::Game::click_creative	loop over the tab rectangles
-CreativeModeInventoryScreen.checkTabHovering	port	crates/horizon-client/src/creative.rs::hovered_tab	the 3 pixel inset (21x27) of a tab's 26x32 slot; Game::draw_creative draws the display name
+CreativeModeInventoryScreen.checkTabHovering	port	crates/horizon-client/src/creative/ui.rs::hovered_tab	the 3 pixel inset (21x27) of a tab's 26x32 slot; Game::draw_creative draws the display name
 CreativeModeInventoryScreen.extractTabButton	inline	crates/horizon-client/src/game/interface/creative_screen.rs::Game::draw_creative	tab sprite and icon item
-CreativeModeInventoryScreen.CustomCreativeSlot.mayPickup	inline	crates/horizon-client/src/creative.rs::click_display	a display slot holding a creative_slot_lock stack takes no click; gap: minor: isItemEnabled's feature check is not repeated
-CreativeModeInventoryScreen.ItemPickerMenu.getRowIndexForScroll	port	crates/horizon-client/src/creative.rs::Creative::first_row
-CreativeModeInventoryScreen.ItemPickerMenu.scrollTo	inline	crates/horizon-client/src/creative.rs::Creative::first_row	display slots are read from the first visible row when drawn and clicked
+CreativeModeInventoryScreen.CustomCreativeSlot.mayPickup	inline	crates/horizon-client/src/creative/ui.rs::click_display	a display slot holding a creative_slot_lock stack takes no click; gap: minor: isItemEnabled's feature check is not repeated
+CreativeModeInventoryScreen.ItemPickerMenu.getRowIndexForScroll	port	crates/horizon-client/src/creative/ui.rs::Creative::first_row
+CreativeModeInventoryScreen.ItemPickerMenu.scrollTo	inline	crates/horizon-client/src/creative/ui.rs::Creative::first_row	display slots are read from the first visible row when drawn and clicked
 CyclingSlotBackground	home	crates/horizon-client/src/game/blocks/stations.rs	CyclingSlot: an empty slot's icons advance every 30 ticks with a 4-tick fade
 DispenserScreen.init	inline	crates/horizon-client/src/game/blocks/machines/screen.rs::Game::draw_machine_screen	title centred
 DispenserScreen.extractBackground	port	crates/horizon-client/src/game/blocks/machines/screen.rs::Game::draw_machine_screen

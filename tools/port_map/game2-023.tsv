@@ -102,7 +102,7 @@ EnchantWithLevelsFunction.Builder.build	skip:java	-	builder
 ExplorationMapFunction.claimStructureAt	missing	-	minor: no structure reference is added for the explored structure when the map is filled; Horizon keeps chunk references only (vanillagen.rs)
 ExplorationMapFunction.Builder.build	skip:java	-	builder
 ListOperation.codec	skip:data	-	codec
-ListOperation.Append.apply	inline	crates/horizon-client/src/game/administration/commands/items.rs::list_operation	gap: minor: an append over 256 entries is truncated to 256, vanilla logs an error and keeps the original list
+ListOperation.Append.apply	inline	crates/horizon-client/src/game/administration/commands/items/modifiers.rs::list_operation	gap: minor: an append over 256 entries is truncated to 256, vanilla logs an error and keeps the original list
 CommandStorage.get	port	crates/horizon-client/src/command_storage.rs::CommandStorage::get	-
 CommandStorage.getContainer	inline	crates/horizon-client/src/command_storage.rs::CommandStorage::get	namespace lookup; Horizon keeps every namespace in one map, so no container load
 CommandStorage.getOrCreateContainer	inline	crates/horizon-client/src/command_storage.rs::CommandStorage::set	the namespace entry is created on write

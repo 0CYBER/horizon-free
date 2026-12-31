@@ -11,18 +11,18 @@ QuickPlay.joinMultiplayerWorld	port	crates/horizon-client/src/game/interface/sta
 QuickPlay.joinRealmsWorld	skip:service		Realms
 QuickPlayLog.log	skip:other		writes the launcher's quick play session file; Horizon keeps none
 FullTextSearchTree.searchIdentifier	port	crates/horizon-client/src/recipe_book.rs::Book::collection_matches	recipe-book namespace:path search; the creative search is Creative::search_results
-IdSearchTree.search	port	crates/horizon-client/src/creative.rs::Creative::search_results	# tag branch; plain text goes to the name search
-IdSearchTree.searchIdentifier	port	crates/horizon-client/src/creative.rs::Creative::search_results	#namespace:path tag search
+IdSearchTree.search	port	crates/horizon-client/src/creative/search.rs::Creative::search_results	# tag branch; plain text goes to the name search
+IdSearchTree.searchIdentifier	port	crates/horizon-client/src/creative/search.rs::Creative::search_results	#namespace:path tag search
 IdentifierSearchTree.create	inline	crates/horizon-client/src/creative.rs::Creative::from_legacy	builds the search index with the item list
-IntersectionIterator.computeNext	inline	crates/horizon-client/src/creative.rs::Creative::search_results	namespace and path matches intersected by filter
-MergingUniqueIterator.computeNext	inline	crates/horizon-client/src/creative.rs::Creative::search_results	one match per item, found by any/filter
-SearchTree.plainText	inline	crates/horizon-client/src/creative.rs::Creative::search_results	name search over tooltip lines
+IntersectionIterator.computeNext	inline	crates/horizon-client/src/creative/search.rs::Creative::search_results	namespace and path matches intersected by filter
+MergingUniqueIterator.computeNext	inline	crates/horizon-client/src/creative/search.rs::Creative::search_results	one match per item, found by any/filter
+SearchTree.plainText	inline	crates/horizon-client/src/creative/search.rs::Creative::search_results	name search over tooltip lines
 SuffixArray.add	skip:java		suffix array index build; Horizon scans the item list
 SuffixArray.generate	skip:java		suffix array construction; Horizon scans the item list
 SuffixArray.print	skip:debug		suffix array debug dump
 SuffixArray.getString	skip:debug		suffix array debug text
 SuffixArray.compare	skip:java		binary-search helper of the suffix array
-SuffixArray.search	port	crates/horizon-client/src/creative.rs::Creative::search_results	substring match by linear scan, same matches in tab order
+SuffixArray.search	port	crates/horizon-client/src/creative/search.rs::Creative::search_results	substring match by linear scan, same matches in tab order
 IntegratedPlayerList.canPlayerLogin	inline	crates/horizon-client/src/lan/mod.rs::Shared::try_admit	the owner-name check (isSingleplayerOwner, case-insensitive) refuses the owner's name while a player of that name is online; a duplicate uuid waits for the old connection to leave (30 s, then slow_login)
 IntegratedServer.processPacketsAndTick	skip:debug		gizmo collector for debug draws
 IntegratedServer.fillServerSystemReport	skip:debug		system report for crash reports
