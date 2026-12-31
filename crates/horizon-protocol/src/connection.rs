@@ -164,6 +164,24 @@ pub struct Closer(Stream);
 impl Closer {
     pub fn close(&self) {
         self.0.shutdown();
+        // Winsock's shutdown leaves a send that is already waiting in place until its own write
+        // timeout: cancel the socket's pending calls too, so closing ends them as on Unix (#32061).
+        #[cfg(windows)]
+        if let Stream::Tcp(socket) = &self.0 {
+            cancel_pending_io(socket);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "CancelIoEx has no safe wrapper in std")]
+fn cancel_pending_io(socket: &TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    // SAFETY: the handle belongs to `socket`, which is borrowed for the whole call, and a null
+    // OVERLAPPED asks for every call pending on it. It fails when nothing is pending, which leaves
+    // nothing to do.
+    unsafe {
+        windows_sys::Win32::System::IO::CancelIoEx(socket.as_raw_socket() as _, std::ptr::null());
     }
 }
 

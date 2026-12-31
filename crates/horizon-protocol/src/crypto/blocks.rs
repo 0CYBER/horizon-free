@@ -41,7 +41,7 @@ impl Blocks {
     }
 }
 
-// The only unsafe code in this crate: the ARMv8 / x86 AES intrinsics are `#[target_feature]`
+// Unsafe code (the crate denies it elsewhere): the ARMv8 / x86 AES intrinsics are `#[target_feature]`
 // functions, which Rust lets safe code call only from a function with the same feature.
 #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
 #[allow(unsafe_code)]
