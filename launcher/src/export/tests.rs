@@ -291,6 +291,12 @@ fn a_26_3_world_goes_without_its_players_folder_and_the_singleplayer_uuid() {
     let home = scratch("26-3");
     put(&home.join("saves/New/level.dat"), &level_dat_26_3());
     put(&home.join("saves/New/level.dat_old"), &level_dat_26_3());
+    put(&home.join("saves/New/level.horizon.dat"), &level_dat_26_3());
+    // Not the world's own level file, whatever its name.
+    put(
+        &home.join("saves/New/datapacks/base/level.dat"),
+        &level_dat_26_3(),
+    );
     put(&home.join("saves/New/region/r.0.0.mca"), b"region");
     put(&home.join("saves/New/players/data/0001.dat"), b"me");
     put(&home.join("saves/New/players/stats/0001.json"), b"{}");
@@ -303,12 +309,22 @@ fn a_26_3_world_goes_without_its_players_folder_and_the_singleplayer_uuid() {
     assert_eq!(
         names(&out),
         [
+            "saves/New/datapacks/base/level.dat",
             "saves/New/level.dat",
             "saves/New/level.dat_old",
+            "saves/New/level.horizon.dat",
             "saves/New/region/r.0.0.mca",
         ]
     );
-    for level in ["saves/New/level.dat", "saves/New/level.dat_old"] {
+    assert_eq!(
+        read(&out, "saves/New/datapacks/base/level.dat"),
+        level_dat_26_3()
+    );
+    for level in [
+        "saves/New/level.dat",
+        "saves/New/level.dat_old",
+        "saves/New/level.horizon.dat",
+    ] {
         let mut raw = Vec::new();
         flate2::read::GzDecoder::new(&read(&out, level)[..])
             .read_to_end(&mut raw)
