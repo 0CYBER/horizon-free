@@ -1,5 +1,57 @@
 use super::*;
 
+#[test]
+fn loot_binds_world_pack_tags_to_unfiltered_biomes_and_structures() {
+    use horizon_world::loot::{LootData, PackOverlay};
+
+    let root = tempfile::tempdir().unwrap();
+    let write = |path: &str, body: &str| {
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+    };
+    write("items.json", "{}");
+    write(
+        "packs/lower/pack.mcmeta",
+        r#"{"pack":{"description":"lower"}}"#,
+    );
+    write(
+        "packs/upper/pack.mcmeta",
+        r#"{"pack":{"description":"upper"},"filter":{"block":[
+            {"namespace":"demo","path":"^worldgen/biome/nested/hidden[.]json$"},
+            {"namespace":"demo","path":"^worldgen/structure/nested/hidden[.]json$"}
+        ]}}"#,
+    );
+    for kind in ["worldgen/biome", "worldgen/structure"] {
+        write(&format!("data/minecraft/{kind}/existing.json"), "{}");
+        for name in ["visible", "hidden"] {
+            write(
+                &format!("packs/lower/data/demo/{kind}/nested/{name}.json"),
+                "{}",
+            );
+        }
+        write(
+            &format!("packs/lower/data/demo/tags/{kind}/places.json"),
+            r#"{"values":["demo:nested/visible",{"id":"demo:nested/hidden","required":false}]}"#,
+        );
+    }
+    let packs = discover_folder(&root.path().join("packs"));
+    let store = DataStore::load(&packs.iter().collect::<Vec<_>>());
+    let files: Vec<_> = store.files.into_iter().collect();
+    let defaults = horizon_world::item_defaults::read(root.path()).unwrap();
+    let loot = LootData::load(root.path(), &PackOverlay::new(&files), &defaults).unwrap();
+    for kind in ["worldgen/biome", "worldgen/structure"] {
+        assert!(
+            loot.in_tag(kind, "demo:places", "demo:nested/visible"),
+            "{kind}"
+        );
+        assert!(
+            !loot.in_tag(kind, "demo:places", "demo:nested/hidden"),
+            "{kind}"
+        );
+    }
+}
+
 /// A pack selected below the built-in one loses its shared paths to it:
 /// the built-in file follows the pack's, while a path only the pack has
 /// and the built-in files no pack shares stay out of the overlay (the

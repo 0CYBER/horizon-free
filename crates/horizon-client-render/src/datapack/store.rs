@@ -82,6 +82,14 @@ const CONTENT_KINDS: &[&str] = &[
     "world_clock",
 ];
 
+// Nested registries read by the content tables, including the holder IDs
+// needed to bind biome and structure tags in loot conditions.
+const WORLDGEN_KINDS: [&str; 3] = [
+    "worldgen/biome",
+    "worldgen/block_state_provider",
+    "worldgen/structure",
+];
+
 /// `<kind-dir>/<ns>:<path>` for a pack file the content tables read (entries in
 /// [`CONTENT_KINDS`], [`MOB_VARIANT_KINDS`], and `tags/<sub>/`, where the id
 /// keeps the sub path so a nested tag kind stays addressable).
@@ -90,10 +98,10 @@ fn content_id(file: &str) -> Option<String> {
     let (ns, rest) = rest.split_once('/')?;
     let (kind, rest) = rest.split_once('/')?;
     if kind == "worldgen" {
-        let path = rest
-            .strip_prefix("block_state_provider/")?
-            .strip_suffix(".json")?;
-        return Some(format!("worldgen/block_state_provider/{ns}:{path}"));
+        return WORLDGEN_KINDS.into_iter().find_map(|dir| {
+            let id = resource_id(file, dir, ".json")?;
+            Some(format!("{dir}/{id}"))
+        });
     }
     // A tag id is `{ns}:{path-under-tags}` (`tags/worldgen/biome/
     // test:sub/mytag`), the whole path after the namespace, so nested
@@ -109,10 +117,11 @@ fn content_id(file: &str) -> Option<String> {
 /// `<kind>/<ns>:<path>` is `data/<ns>/<kind>/<path>.json`, tags included
 /// (`tags/<ns>:<registry>/<path>`).
 pub fn hides_content(filter: &PackFilter, key: &str) -> bool {
-    if let Some(id) = key.strip_prefix("worldgen/block_state_provider/") {
-        return filter.hides_resource("worldgen/block_state_provider", id, ".json");
-    }
-    key.split_once('/')
+    // The last slash before the namespace separator ends the kind, even
+    // for a nested registry and a resource with slashes in its path.
+    key.split_once(':')
+        .and_then(|(head, _)| head.rfind('/'))
+        .map(|at| (&key[..at], &key[at + 1..]))
         .is_some_and(|(kind, id)| filter.hides_resource(kind, id, ".json"))
 }
 /// `ns:path` for a file `data/<ns>/<kind>/<path>.<ext>`.
@@ -245,12 +254,8 @@ impl DataStore {
                 .iter()
                 .copied()
                 .chain(MOB_VARIANT_KINDS)
-                .chain([
-                    "function",
-                    "slot_source",
-                    "tags",
-                    "worldgen/block_state_provider",
-                ])
+                .chain(["function", "slot_source", "tags"])
+                .chain(WORLDGEN_KINDS)
                 .collect();
             load_kinds.sort_unstable();
             for f in pack.list_kinds(&load_kinds) {
