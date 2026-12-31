@@ -529,6 +529,12 @@ def main():
     if 'anvil' in chosen:
         cases += blank_name_cases()
     if 'crafting' in chosen:
+        # ResultSlot.safeClone scales the cursor copy and leaves the recipe in place.
+        slots = ['-'] * MENUS['crafting']
+        slots[1:10] = [snbt('minecraft:paper', 1)] * 9
+        slots[5] = '{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}}'
+        cases.append({'menu': 'crafting', 'creative': True, 'slots': slots, 'maps': [[0, 0, False]],
+                      'carried': '-', 'data': [], 'ops': [[0, 2, 'CLONE']]})
         # Ctrl+Q refills the result after each take. The player's canDropItems
         # can refuse the first take, a later take, or the next slot's Q.
         slots = ['-'] * MENUS['crafting']

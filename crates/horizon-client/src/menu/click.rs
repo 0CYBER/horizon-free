@@ -220,8 +220,11 @@ impl Menu {
             if let Some(stack) = self.slot(slot_index as usize) {
                 let mut copy = stack.clone();
                 copy.count = Self::max_stack(env, stack);
-                // The cartography result's safeClone runs onCraftedBy.
-                if self.state.slots[slot_index as usize].role == Role::CartoResult {
+                // ResultSlot.safeClone and the cartography result process only the copy.
+                if matches!(
+                    self.state.slots[slot_index as usize].role,
+                    Role::CraftResult | Role::CartoResult
+                ) {
                     Self::map_crafted(env.maps, &mut copy);
                 }
                 self.state.carried = Some(copy);
