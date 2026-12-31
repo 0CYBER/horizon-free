@@ -51,4 +51,6 @@ if __name__ == '__main__':
                     'darkenedAlphaBlend, alphaTestCoverage, scaleAlphaToCoverage) on static 16x16 block and item sprites '
                     'with their .mcmeta texture settings',
                     sources=[oh.lab.ROOT / 'crates/horizon-client-render/src/mipmap.rs',
-                             oh.lab.ROOT / 'crates/horizon-client-render/src/sprites.rs'])
+                             oh.lab.ROOT / 'crates/horizon-client-render/src/sprites.rs',
+                             oh.lab.ROOT / 'crates/horizon-client-render/src/sprites/imaging.rs',
+                             oh.lab.ROOT / 'crates/horizon-client-render/src/sprites/loading.rs'])

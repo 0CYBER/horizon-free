@@ -28,7 +28,7 @@ AbstractHorse.executeRidersJump	port	crates/horizon-client/src/mobs/equine.rs::r
 AbstractHorse.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Tame, Temper, Owner, EatingHaystack and Bred are all read on the equine branch (the old EatingHaystack/Bred gap is closed)
 AbstractHorse.setOffspringAttribute	port	crates/horizon-client/src/mobs/equine.rs::offspring	the per-attribute draw: both parents clamped, margin 15% of the range, reflected at the bounds; OffspringAttributes::draw calls it for max health, jump strength and speed, and apply_offspring sets them on the baby (split from the old inherit)
 AbstractHorse.onPlayerJump	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::tick_mount_riding	gap: minor: the rear and the jump sound; donkeys and mules play the horse jump sound
-AbstractHorse.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 7 and 6: hearts and smoke around the mount
+AbstractHorse.handleEntityEvent	port	crates/horizon-client-render/src/particles/placement.rs::entity_event_burst	events 7 and 6: hearts and smoke around the mount
 AbstractHorse.positionRider	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	riders::positions_living_body also assigns the mount's body yaw to living riders including players
 AbstractHorse.generateMaxHealth	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse_health
 AbstractHorse.generateJumpStrength	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::horse_jump
@@ -108,7 +108,7 @@ Ocelot.customServerAiStep	port	crates/horizon-client/src/mobs/tame/feline.rs::ca
 Ocelot.removeWhenFarAway	port	crates/horizon-client/src/mobs/ai/despawn.rs::feline_removed_when_far	`!isTrusting() && tickCount > 2400`, the same rule as the cat's
 Ocelot.createAttributes	skip:data		attributes come from entity-types.json
 Ocelot.mobInteract	inline	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species
-Ocelot.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 41 and 40: hearts and smoke; nothing sends them without the trust roll
+Ocelot.handleEntityEvent	port	crates/horizon-client-render/src/particles/placement.rs::entity_event_burst	events 41 and 40: hearts and smoke; nothing sends them without the trust roll
 Ocelot.reassessTrustingGoals	port	crates/horizon-client/src/mobs/tame/feline.rs::register_cat	gap: player: the player-avoidance and tempt goals are always registered; trust is not modelled, so a trusting ocelot keeps them
 Ocelot.checkSpawnObstruction	port	crates/horizon-client/src/mobs/spawn_selection.rs::spawn_obstruction	unobstructed, no liquid, at or above sea level on grass or leaves
 Ocelot.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	baby chance 1.0 for a group

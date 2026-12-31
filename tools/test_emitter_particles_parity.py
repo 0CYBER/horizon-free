@@ -59,7 +59,11 @@ def main():
              'seeded particle random and follow movement, dimension changes, removal and lifetime.')
     harness.differential(
         'rust-emitter-particles-parity', 'VanillaEmitterParticlesOracle', 'emitter_particles_probe', make_cases, scope,
-        sources=[lab.ROOT / 'crates/horizon-client-render/src/particles.rs'])
+        sources=[lab.ROOT / 'crates/horizon-client-render/src/particles.rs',
+                 lab.ROOT / 'crates/horizon-client-render/src/particles/placement.rs',
+                 lab.ROOT / 'crates/horizon-client-render/src/particles/particle.rs',
+                 lab.ROOT / 'crates/horizon-client-render/src/particles/factory.rs',
+                 lab.ROOT / 'crates/horizon-client-render/src/particles/tick.rs'])
 
 
 if __name__ == '__main__':

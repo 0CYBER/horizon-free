@@ -74,6 +74,10 @@ def main():
         'tools/test_entity_particles_parity.py', 'tools/oracle_harness.py', 'tools/test_rust_parity.py', 'tools/lab.py',
         f'mods/horizon/src/test/java/dev/horizonlab/parity/{oracle}.java', 'Cargo.toml', 'Cargo.lock',
         'crates/horizon-client/Cargo.toml', 'crates/horizon-client-render/src/particles.rs',
+        'crates/horizon-client-render/src/particles/placement.rs',
+        'crates/horizon-client-render/src/particles/particle.rs',
+        'crates/horizon-client-render/src/particles/factory.rs',
+        'crates/horizon-client-render/src/particles/tick.rs',
         f'crates/horizon-client/examples/probe/{probe}.rs', 'crates/horizon-core/src/random.rs']]
     tested = base.source_hashes(sources)
     cases_path, units = make_cases(build)

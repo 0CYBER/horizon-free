@@ -87,7 +87,7 @@ KeyframeTrackSampler.bakeSegments	port	crates/horizon-world/src/environment_time
 KeyframeTrackSampler.addSegmentsFromKeyframes	inline	crates/horizon-world/src/environment_timeline.rs::Track::add_segments_from_keyframes	one segment per consecutive pair, each carrying the track's easing
 KeyframeTrackSampler.getSegmentAt	inline	crates/horizon-world/src/environment_timeline.rs::TrackSampler::sample	the first segment whose end tick is after the sampled tick, else the last; the ends clamp and the middle lerps
 KeyframeTrackSampler.loopTicks	inline	crates/horizon-world/src/environment_timeline.rs::TrackSampler::sample	the period wrap is rem_euclid against the track's period, Java's floor modulo
-LightCoordsUtil.addSmoothBlockEmission	port	crates/horizon-client-render/src/particles.rs::Particle::light_coords	the age-emission arms add the emitted block light capped at 240
+LightCoordsUtil.addSmoothBlockEmission	port	crates/horizon-client-render/src/particles/particle.rs::Particle::light_coords	the age-emission arms add the emitted block light capped at 240
 LinearCongruentialGenerator.next	inline	crates/horizon-core/src/biome.rs::BiomeZoom::quart_at_block	the g closure is the LCG step; the coordinate is added separately
 MemoryReserve.release	skip:other		frees a JVM heap reserve for OutOfMemoryError; Horizon is native code
 ModCheck.identify	skip:other		brand and jar-signature check for crash reports; Horizon has no such check
@@ -113,8 +113,8 @@ NativeModuleLister.queryVersionValue	skip:other		Windows module list for crash r
 NativeModuleLister.queryVersionString	skip:other		Windows module list for crash reports; Horizon has no such report
 NativeModuleLister.addCrashSection	skip:other		Windows module list for crash reports; Horizon has no such report
 NativeModuleLister.NativeModuleInfo.toString	skip:other		Windows module list for crash reports; Horizon has no such report
-ParticleUtils.spawnParticlesOnBlockFace	inline	crates/horizon-client-render/src/particles.rs::on_block_faces_between	the per-face count and emission fold into the six-face loop
-ParticleUtils.getRandomSpeedRanges	inline	crates/horizon-client-render/src/particles.rs::on_block_faces_between	the speed draw is written inline in the loop
+ParticleUtils.spawnParticlesOnBlockFace	inline	crates/horizon-client-render/src/particles/placement.rs::on_block_faces_between	the per-face count and emission fold into the six-face loop
+ParticleUtils.getRandomSpeedRanges	inline	crates/horizon-client-render/src/particles/placement.rs::on_block_faces_between	the speed draw is written inline in the loop
 ParticleUtils.spawnParticleBelow	inline	crates/horizon-client/src/animate_tick.rs::block_animate_tick	the leaves drip and falling-dust arms place a particle at y - 0.05 with zero velocity
 PlaceholderLookupProvider.hasRegisteredPlaceholders	skip:data		datagen placeholder lookup for data-driven registries
 PlaceholderLookupProvider.UniversalLookup.get	skip:data		datagen placeholder lookup for data-driven registries

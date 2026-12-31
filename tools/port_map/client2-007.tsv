@@ -1,113 +1,113 @@
-HugeExplosionParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::HugeExplosion: age, sprite from age, removed at lifetime
-HugeExplosionParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Explosion arm (SonicBoom shares it): quad size from xAux, full bright
-HugeExplosionSeedParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::ExplosionSeed: six EXPLOSION particles per tick, removed at lifetime
+HugeExplosionParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::HugeExplosion: age, sprite from age, removed at lifetime
+HugeExplosionParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Explosion arm (SonicBoom shares it): quad size from xAux, full bright
+HugeExplosionSeedParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::ExplosionSeed: six EXPLOSION particles per tick, removed at lifetime
 ItemPickupParticle.tick	port	crates/horizon-client/src/game/entities/pickups.rs::Game::tick_pickups	life to LIFE_TIME (3) then removed; follows the collector
 ItemPickupParticle.saveOldPosition	inline	crates/horizon-client/src/game/entities/pickups.rs::Game::tick_pickups	target_old = target, done inside tick_pickups
 ItemPickupParticleGroup.extractRenderState	port	crates/horizon-client/src/game/entities/pickups.rs::position	flight positions for the pickup pass in client_particle_geometry
 ItemPickupParticleGroup.State.submit	port	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::client_particle_geometry	pickup items, orbs, arrows and tridents use the same renderers as live entities at the pickup positions
-LargeSmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Smoke arm, LargeSmoke branch (scale 2.5)
-LavaParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::Lava: size * (1 - t^2)
-LavaParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Lava: smoke puffs while the random draw beats age/lifetime
-LavaParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Lava arm: gravity 0.75, friction 0.999, lifetime 16 / (rand*0.8+0.2)
-NoteParticle.<init>	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Note arm: colour from the pitch, friction 0.66, lifetime 6, size x1.5
-NoteParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::GrowIn over 32 ticks
-NoteParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Note arm
-NoxiousGasCloudParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	the `NoxiousGasCloud` arm: base tick, then every second tick a gas particle at a random spawn point that `canBeReachedByNoxiousGas` accepts
-NoxiousGasCloudParticle.pickRandomParticleSpawnPoint	port	crates/horizon-client-render/src/particles.rs::pick_random_particle_spawn_point	up to three blocks out in a random horizontal direction, a quarter of a block below the source block's centre, from the level's random
+LargeSmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Smoke arm, LargeSmoke branch (scale 2.5)
+LavaParticle.getQuadSize	port	crates/horizon-client-render/src/particles/particle.rs::Particle::quad_size	Size::Lava: size * (1 - t^2)
+LavaParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::Lava: smoke puffs while the random draw beats age/lifetime
+LavaParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Lava arm: gravity 0.75, friction 0.999, lifetime 16 / (rand*0.8+0.2)
+NoteParticle.<init>	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Note arm: colour from the pitch, friction 0.66, lifetime 6, size x1.5
+NoteParticle.getQuadSize	port	crates/horizon-client-render/src/particles/particle.rs::Particle::quad_size	Size::GrowIn over 32 ticks
+NoteParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Note arm
+NoxiousGasCloudParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	the `NoxiousGasCloud` arm: base tick, then every second tick a gas particle at a random spawn point that `canBeReachedByNoxiousGas` accepts
+NoxiousGasCloudParticle.pickRandomParticleSpawnPoint	port	crates/horizon-client-render/src/particles/particle.rs::pick_random_particle_spawn_point	up to three blocks out in a random horizontal direction, a quarter of a block below the source block's centre, from the level's random
 NoxiousGasCloudParticle.spawnNoxiousGasParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::spawn_noxious_gas_particle	the gas is added always visible (`ClientLevel.addAlwaysVisibleParticle`), so the particle level does not thin it
-NoxiousGasParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	the `NoxiousGas` arm: base tick and the sprite by age, then alpha falls from its value to 0 over the ticks past the fade start
-NoxiousGasParticle.Provider.createParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	the `NoxiousGas` arm: white, lifetime `6 / (0.5 to 1) * 3` ticks with the fade half way; the cloud arm lives 20 ticks and draws nothing
-Particle.<init>	port	crates/horizon-client-render/src/particles.rs::Particle::base_at	4-arg constructor (box and lifetime draw); the 7-arg one is Particle::base_moving
+NoxiousGasParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	the `NoxiousGas` arm: base tick and the sprite by age, then alpha falls from its value to 0 over the ticks past the fade start
+NoxiousGasParticle.Provider.createParticle	port	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	the `NoxiousGas` arm: white, lifetime `6 / (0.5 to 1) * 3` ticks with the fade half way; the cloud arm lives 20 ticks and draws nothing
+Particle.<init>	port	crates/horizon-client-render/src/particles/particle.rs::Particle::base_at	4-arg constructor (box and lifetime draw); the 7-arg one is Particle::base_moving
 Particle.toString	skip:debug
-Particle.setLocationFromBoundingbox	port	crates/horizon-client-render/src/particles.rs::Particle::set_location_from_bb
+Particle.setLocationFromBoundingbox	port	crates/horizon-client-render/src/particles/particle.rs::Particle::set_location_from_bb
 Particle.LifetimeAlpha.isOpaque	inline	crates/horizon-client-core/src/particle_type.rs::ParticleType::translucent_layer	the layer is a fixed per-type table; VaultConnection is the non-opaque case
 ParticleDescription.fromJson	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::load_sprites	reads the textures list from particles/*.json
-ParticleEngine.makeParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	every provider arm; a VibrationSignal option has to carry its destination, and ParticleEngine::vibration is the client's own spawner
+ParticleEngine.makeParticle	port	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	every provider arm; a VibrationSignal option has to carry its destination, and ParticleEngine::vibration is the client's own spawner
 ParticleEngine.createParticleGroup	skip:other		no render-type groups: ParticleEngine::render draws every particle in one pass, and the ITEM_PICKUP group is tick_pickups
 ParticleEngine.countParticles	skip:debug
 ParticleEngine.hasSpaceInParticleLimit	port	crates/horizon-client-render/src/particles/spawn.rs::ParticleEngine::create	the only capped type is `ParticleLimit.SPORE_BLOSSOM`: a spore blossom air particle past `SPORE_BLOSSOM_LIMIT` (1000) is dropped in `create`, counted by scanning the live and queued particles instead of vanilla's counted map
 ParticleEngine.clearParticles	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::clear	clears emitters, live and pending particles; no limit counts to clear
-ParticleGroup.tickParticles	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick	ticks live particles and drops the removed ones
+ParticleGroup.tickParticles	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick	ticks live particles and drops the removed ones
 ParticleGroup.tickParticle	skip:debug		crash-report wrapper around particle.tick
 ParticleResources.register	skip:data		provider table; Horizon matches particle types inside ParticleEngine::make
 ParticleResources.reload	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::reload	gap: minor: vanilla clears live particles on a resource reload; this keeps them
 ParticleResources.loadParticleDescription	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::load_sprites
 ParticleResources.MutableSpriteSet.get	skip:other		index form of SpriteSet.get: no vanilla caller; Horizon picks a random set sprite (sprite_from_set)
-PlayerCloudParticle.<init>	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Cloud arm: friction 0.96, lifetime from the random draw x2.5, GrowIn
-PlayerCloudParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::GrowIn
-PlayerCloudParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Cloud: sinks to the local player's feet within 2 blocks
-PlayerCloudParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Cloud arm
-PlayerCloudParticle.SneezeProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Sneeze arm: tint 0.22/1.0/0.53, alpha 0.4
-PortalParticle.move	port	crates/horizon-client-render/src/particles.rs::Particle::move_by	free_move path: moves the box without block collision
-PortalParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::Portal
-PortalParticle.getLightCoords	port	crates/horizon-client-render/src/particles.rs::Particle::light_coords	Light::AgeEmission4: block light plus age^4 emission
-PortalParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Portal: eases from the start point along the velocity
-PortalParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Portal arm
+PlayerCloudParticle.<init>	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Cloud arm: friction 0.96, lifetime from the random draw x2.5, GrowIn
+PlayerCloudParticle.getQuadSize	port	crates/horizon-client-render/src/particles/particle.rs::Particle::quad_size	Size::GrowIn
+PlayerCloudParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::Cloud: sinks to the local player's feet within 2 blocks
+PlayerCloudParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Cloud arm
+PlayerCloudParticle.SneezeProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Sneeze arm: tint 0.22/1.0/0.53, alpha 0.4
+PortalParticle.move	port	crates/horizon-client-render/src/particles/particle.rs::Particle::move_by	free_move path: moves the box without block collision
+PortalParticle.getQuadSize	port	crates/horizon-client-render/src/particles/particle.rs::Particle::quad_size	Size::Portal
+PortalParticle.getLightCoords	port	crates/horizon-client-render/src/particles/particle.rs::Particle::light_coords	Light::AgeEmission4: block light plus age^4 emission
+PortalParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::Portal: eases from the start point along the velocity
+PortalParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Portal arm
 QuadParticleGroup.extractRenderState	port	crates/horizon-client-render/src/particles/view_cull.rs::ParticleEngine::render_in_view	the frustum point test on each particle's position this tick, on the frustum pulled back 3 blocks
-ReversePortalParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::ReversePortal
-ReversePortalParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::ReversePortal
-ReversePortalParticle.ReversePortalProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	ReversePortal branch of the Portal arm
-RisingParticle.<init>	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	rising arm (Soul, SculkSoul, flames): velocity scaled by 0.01, position jitter 0.05
-SculkChargeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	SculkCharge arm: roll from the option, lifetime nextInt(12)+8
-SculkChargePopParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	SculkChargePop arm: lifetime nextInt(4)+6
-ShriekParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Shriek: waits delay ticks, then base tick
-ShriekParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Shriek arm: size 0.85, lifetime 30, delay from the option
-SimpleAnimatedParticle.setFadeColor	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	EndRod arm: fade colour 0xF2DEC9; applied by Behaviour::SimpleAnimated
-SimpleVerticalParticle.PauseMobGrowthProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	PauseMobGrowth arm
-SimpleVerticalParticle.ResetMobGrowthProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	ResetMobGrowth arm
-SingleQuadParticle.extract	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::render	roll lerp and camera-facing rotation per particle
-SingleQuadParticle.extractRotatedQuad	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::render	quad centre from the lerped position minus the camera
+ReversePortalParticle.getQuadSize	port	crates/horizon-client-render/src/particles/particle.rs::Particle::quad_size	Size::ReversePortal
+ReversePortalParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::ReversePortal
+ReversePortalParticle.ReversePortalProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	ReversePortal branch of the Portal arm
+RisingParticle.<init>	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	rising arm (Soul, SculkSoul, flames): velocity scaled by 0.01, position jitter 0.05
+SculkChargeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	SculkCharge arm: roll from the option, lifetime nextInt(12)+8
+SculkChargePopParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	SculkChargePop arm: lifetime nextInt(4)+6
+ShriekParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::Shriek: waits delay ticks, then base tick
+ShriekParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Shriek arm: size 0.85, lifetime 30, delay from the option
+SimpleAnimatedParticle.setFadeColor	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	EndRod arm: fade colour 0xF2DEC9; applied by Behaviour::SimpleAnimated
+SimpleVerticalParticle.PauseMobGrowthProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	PauseMobGrowth arm
+SimpleVerticalParticle.ResetMobGrowthProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	ResetMobGrowth arm
+SingleQuadParticle.extract	port	crates/horizon-client-render/src/particles/render.rs::ParticleEngine::render	roll lerp and camera-facing rotation per particle
+SingleQuadParticle.extractRotatedQuad	port	crates/horizon-client-render/src/particles/render.rs::ParticleEngine::render	quad centre from the lerped position minus the camera
 SingleQuadParticle.toString	skip:debug
 SingleQuadParticle.Layer.bySprite	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::reload	gap: minor: one translucent flag per sprite from the atlas; vanilla also splits block and item atlases (TRANSLUCENT_TERRAIN, TRANSLUCENT_ITEMS)
-SmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Smoke arm, Smoke branch (scale 1.0)
-SnowflakeParticle.<init>	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Poof/Snowflake/Spit arm, Snowflake branch: gravity 0.225, friction 1.0
-SnowflakeParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Snowflake: base tick, sprite from age, drag 0.95/0.9/0.95
-SnowflakeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Snowflake branch: colour 0.923/0.964/0.999
-SonicBoomParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Explosion|SonicBoom arm, SonicBoom branch: lifetime 16, size 1.5
-SpellParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	the `Spell` arm: alpha 0 while the particle is close to the scoping eye (`close_to_scoping_player`), else eased back to the original alpha at 0.05
+SmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Smoke arm, Smoke branch (scale 1.0)
+SnowflakeParticle.<init>	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Poof/Snowflake/Spit arm, Snowflake branch: gravity 0.225, friction 1.0
+SnowflakeParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::Snowflake: base tick, sprite from age, drag 0.95/0.9/0.95
+SnowflakeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Snowflake branch: colour 0.923/0.964/0.999
+SonicBoomParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Explosion|SonicBoom arm, SonicBoom branch: lifetime 16, size 1.5
+SpellParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	the `Spell` arm: alpha 0 while the particle is close to the scoping eye (`close_to_scoping_player`), else eased back to the original alpha at 0.05
 SpellParticle.isCloseToScopingPlayer	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::close_to_scoping_player	within three blocks of the local player's eye while it scopes in first person; the spell arms set alpha 0 there and ease back to the original alpha at 0.05
-SpellParticle.InstantProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Effect|InstantEffect arm: colour and power from the option
-SpellParticle.MobEffectProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	EntityEffect arm: colour and alpha from the option
-SpellParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	uncoloured spell arm (Infested, TrialOmen, RaidOmen)
-SpellParticle.WitchProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Witch arm: purple brightness from the engine random
-SpitParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Poof/Snowflake/Spit arm, Spit branch: gravity 0.5, Animated
-SplashParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Rain|Splash arm, Splash branch: gravity 0.04
-SquidInkParticle.GlowInkProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	GlowSquidInk arm: colour (0.2, 0.8, 0.6)
-SquidInkParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	SquidInk arm: black
-SulfurBubbleParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::SulfurBubble: still-water check, bounds, growth
-SulfurBubbleParticle.randomHorizontalWiggling	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	SulfurBubble arm, the wiggle closure applied to x and z
-SulfurBubbleParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	SulfurBubbles arm
-SuspendedParticle.<init>	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Underwater/CrimsonSpore/WarpedSpore/SporeBlossomAir arm: spawned 0.125 below the point
-SuspendedParticle.CrimsonSporeProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	CrimsonSpore arm: gaussian drift, colour 0.9/0.4/0.5
-SuspendedParticle.SporeBlossomAirProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	SporeBlossomAir arm: spawned 0.125 below the point; the 1000 `SPORE_BLOSSOM` cap is applied in `ParticleEngine::create`
-SuspendedParticle.UnderwaterProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Underwater arm: colour 0.4/0.4/0.7
-SuspendedParticle.WarpedSporeProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	WarpedSpore arm: colour 0.1/0.1/0.3, size 0.001
-SuspendedTownParticle.move	port	crates/horizon-client-render/src/particles.rs::Particle::move_by	free_move path: moves the box without block collision
-SuspendedTownParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::SuspendedTown: lifetime countdown, drift, 0.99 damping
-SuspendedTownParticle.ComposterFillProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Composter arm: white, lifetime 3 + nextInt(5)
-SuspendedTownParticle.DolphinSpeedProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Dolphin arm: blue, alpha from the engine random, half lifetime
-SuspendedTownParticle.EggCrackProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	EggCrack arm: white
-SuspendedTownParticle.HappyVillagerProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	HappyVillager arm: white
-SuspendedTownParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	plain arm (Mycelium): no colour change
-TerrainParticle.<init>	port	crates/horizon-client-render/src/particles.rs::Particle::terrain	crumb from a quarter of the block sprite, tinted, half size, mirrored UV
-TerrainParticle.createTerrainParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	gap: minor: the air, moving-piston and noTerrainParticles checks are not in this arm; the callers' gating was not checked
-TerrainParticle.CrumblingProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	BlockCrumble arm: zero speed, lifetime nextInt(10)+1
-TerrainParticle.DustPillarProvider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	DustPillar arm: gaussian speed, lifetime nextInt(20)+20
-TotemParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	TotemOfUndying arm
+SpellParticle.InstantProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Effect|InstantEffect arm: colour and power from the option
+SpellParticle.MobEffectProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	EntityEffect arm: colour and alpha from the option
+SpellParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	uncoloured spell arm (Infested, TrialOmen, RaidOmen)
+SpellParticle.WitchProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Witch arm: purple brightness from the engine random
+SpitParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Poof/Snowflake/Spit arm, Spit branch: gravity 0.5, Animated
+SplashParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Rain|Splash arm, Splash branch: gravity 0.04
+SquidInkParticle.GlowInkProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	GlowSquidInk arm: colour (0.2, 0.8, 0.6)
+SquidInkParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	SquidInk arm: black
+SulfurBubbleParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::SulfurBubble: still-water check, bounds, growth
+SulfurBubbleParticle.randomHorizontalWiggling	inline	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	SulfurBubble arm, the wiggle closure applied to x and z
+SulfurBubbleParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	SulfurBubbles arm
+SuspendedParticle.<init>	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Underwater/CrimsonSpore/WarpedSpore/SporeBlossomAir arm: spawned 0.125 below the point
+SuspendedParticle.CrimsonSporeProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	CrimsonSpore arm: gaussian drift, colour 0.9/0.4/0.5
+SuspendedParticle.SporeBlossomAirProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	SporeBlossomAir arm: spawned 0.125 below the point; the 1000 `SPORE_BLOSSOM` cap is applied in `ParticleEngine::create`
+SuspendedParticle.UnderwaterProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Underwater arm: colour 0.4/0.4/0.7
+SuspendedParticle.WarpedSporeProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	WarpedSpore arm: colour 0.1/0.1/0.3, size 0.001
+SuspendedTownParticle.move	port	crates/horizon-client-render/src/particles/particle.rs::Particle::move_by	free_move path: moves the box without block collision
+SuspendedTownParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::SuspendedTown: lifetime countdown, drift, 0.99 damping
+SuspendedTownParticle.ComposterFillProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Composter arm: white, lifetime 3 + nextInt(5)
+SuspendedTownParticle.DolphinSpeedProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Dolphin arm: blue, alpha from the engine random, half lifetime
+SuspendedTownParticle.EggCrackProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	EggCrack arm: white
+SuspendedTownParticle.HappyVillagerProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	HappyVillager arm: white
+SuspendedTownParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	plain arm (Mycelium): no colour change
+TerrainParticle.<init>	port	crates/horizon-client-render/src/particles/particle.rs::Particle::terrain	crumb from a quarter of the block sprite, tinted, half size, mirrored UV
+TerrainParticle.createTerrainParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	gap: minor: the air, moving-piston and noTerrainParticles checks are not in this arm; the callers' gating was not checked
+TerrainParticle.CrumblingProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	BlockCrumble arm: zero speed, lifetime nextInt(10)+1
+TerrainParticle.DustPillarProvider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	DustPillar arm: gaussian speed, lifetime nextInt(20)+20
+TotemParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	TotemOfUndying arm
 TrackingEmitter.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::emit	16 tries per tick; the countdown and removal are in ParticleEngine::tick
-TrailParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Trail: eases towards the target over its lifetime
-TrailParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Trail arm: target, colour jitter, duration
-TrialSpawnerDetectionParticle.<init>	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	TrialSpawnerDetection arm: gravity -0.1, Block15 light, GrowIn
-TrialSpawnerDetectionParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::GrowIn
-TrialSpawnerDetectionParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	TrialSpawnerDetection arm with scale 1.5
-VibrationSignalParticle.Provider.createParticle	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	aimed at the option's destination with the sprite set's random draw; ParticleEngine::vibration spawns the same particle from the client's own vibration system
-WakeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Fishing arm (WakeParticle)
-WaterCurrentDownParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::CurrentDown: steers by angle, ends off water or on ground
-WaterCurrentDownParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	CurrentDown arm
-WaterDropParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::WaterDrop: gravity, drag, ends on ground or in fluid
-WaterDropParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Rain arm
-WhiteAshParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	WhiteAsh branch of the Smoke arm; the provider's motion is drawn from the engine random
-WhiteSmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Smoke arm, WhiteSmoke branch (scale 1.0)
+TrailParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::Trail: eases towards the target over its lifetime
+TrailParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Trail arm: target, colour jitter, duration
+TrialSpawnerDetectionParticle.<init>	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	TrialSpawnerDetection arm: gravity -0.1, Block15 light, GrowIn
+TrialSpawnerDetectionParticle.getQuadSize	port	crates/horizon-client-render/src/particles/particle.rs::Particle::quad_size	Size::GrowIn
+TrialSpawnerDetectionParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	TrialSpawnerDetection arm with scale 1.5
+VibrationSignalParticle.Provider.createParticle	port	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	aimed at the option's destination with the sprite set's random draw; ParticleEngine::vibration spawns the same particle from the client's own vibration system
+WakeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Fishing arm (WakeParticle)
+WaterCurrentDownParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::CurrentDown: steers by angle, ends off water or on ground
+WaterCurrentDownParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	CurrentDown arm
+WaterDropParticle.tick	port	crates/horizon-client-render/src/particles/tick.rs::ParticleEngine::tick_particle	Behaviour::WaterDrop: gravity, drag, ends on ground or in fluid
+WaterDropParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Rain arm
+WhiteAshParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	WhiteAsh branch of the Smoke arm; the provider's motion is drawn from the engine random
+WhiteSmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles/factory.rs::ParticleEngine::make	Smoke arm, WhiteSmoke branch (scale 1.0)
 ClientPackSource.findExplodedAssetPacks	skip:other		IDE-only: looks for a resourcepacks folder next to the asset dir in development runs
 ClientPackSource.createVanillaPackSource	skip:data		pack source assembly; Horizon reads its assets from folders directly
 ClientPackSource.getPackTitle	skip:data		pack display names
