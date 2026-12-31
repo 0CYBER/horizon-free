@@ -634,6 +634,7 @@
   "{mod} needs {dep}, which is off or missing.": "{mod} needs {dep}, which is off or missing.",
   "The launcher didn't install all the mods {mod} needs. Check your mods folder.": "The launcher didn't install all the mods {mod} needs. Check your mods folder.",
   "Held at {version} by {mod}": "Held at {version} by {mod}",
+  "{addon} requires {dependency} {required}, but this install would use {actual}.": "{addon} requires {dependency} {required}, but this install would use {actual}.",
   "Help make Horizon faster and steadier?": "Help make Horizon faster and steadier?",
   "Hide": "Hide",
   "Hide data packs": "Hide data packs",

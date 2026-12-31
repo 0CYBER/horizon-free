@@ -478,6 +478,7 @@
   "{mod} needs {dep}, which is off or missing.": "{mod} 需要 {dep}，但该模组已禁用或文件缺失。",
   "The launcher didn't install all the mods {mod} needs. Check your mods folder.": "{mod} 所需的部分模组未通过启动器安装。请检查 mods 文件夹中是否已有这些模组。",
   "Held at {version} by {mod}": "因 {mod} 的要求，版本固定为 {version}",
+  "{addon} requires {dependency} {required}, but this install would use {actual}.": "{addon} 需要 {dependency} {required}，但此次安装将使用 {actual}。",
   "Help make Horizon faster and steadier?": "帮助 Horizon 变得更快更稳定？",
   "Hide": "隐藏",
   "Hide data packs": "隐藏数据包",
