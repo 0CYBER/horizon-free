@@ -122,7 +122,7 @@ BeeRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs:
 BreezeRenderer.extractRenderState	port	crates/horizon-client/src/mobs/breeze.rs::anim	idle, shoot, slide, inhale and long-jump states
 CamelRenderer.createCamelSaddleLayer	port	crates/horizon-client/src/mobs/render/layers.rs::layers	camel uses the equine saddle branch
 CamelRenderer.extractAdditionalState	port	crates/horizon-client/src/mobs/camel.rs::animation_states	sit, stand, idle and dash states; the dash cooldown is in dash()
-CatRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame.rs::cat_anim	sitting, lie-down (lieDownAmount, lieDownAmountTail), relaxed and crouch/sprint poses are read; the lying roll is tame::cat_rotations
+CatRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame/feline.rs::cat_anim	sitting, lie-down (lieDownAmount, lieDownAmountTail), relaxed and crouch/sprint poses are read; the lying roll is tame::cat_rotations
 ChickenRenderer.bakeModels	skip:data		models are loaded from Horizon's assets
 ChickenRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	adult, baby and cold model choice
 ChickenRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	texture by variant and age

@@ -32,15 +32,15 @@ Wolf.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs
 Wolf.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	CollarColor, sound_variant (generic read) and anger (persistent-anger read) read, Sitting restored independently; live command writes initialize the wolf's remaining anger at the current level clock
 Wolf.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	the sound variant is stored and `variant_sound` reads it for the wolf's growl, pant and whine
 Wolf.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::ambient_sound	angry reads the persistent anger timer (`tame::angry`) and plays the variant's growl, else a calm wolf plays its variant's pant or whine
-Wolf.die	port	crates/horizon-client/src/mobs/tame.rs::die	`drops::die` asks it first: isWet/isShaking and both shake animations are cleared
-Wolf.getHeadRollAngle	port	crates/horizon-client/src/mobs/tame.rs::anim	
+Wolf.die	port	crates/horizon-client/src/mobs/tame/wolf.rs::die	`drops::die` asks it first: isWet/isShaking and both shake animations are cleared
+Wolf.getHeadRollAngle	port	crates/horizon-client/src/mobs/tame/wolf.rs::anim	
 Wolf.applyTamingSideEffects	port	crates/horizon-client/src/mobs/tame.rs::set_tame	
 Wolf.hurtArmor	port	crates/horizon-client/src/mobs/wolf.rs::wears_body	when: a hit the armour did not take (doHurtEquipment on the body slot); game/mobs/creatures/mod.rs::Game::hurt_mob_armor takes max(1, damage / 4) off it, Unbreaking and the fire-resistant spare applied
 Wolf.tryToTame	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	one in three tames; particles 7 or 6, sit, stop nav, clear target
-Wolf.handleEntityEvent	inline	crates/horizon-client/src/mobs/tame.rs::ai_step	entity events 8 and 56 folded into the shake state in ai_step
+Wolf.handleEntityEvent	inline	crates/horizon-client/src/mobs/tame/wolf.rs::ai_step	entity events 8 and 56 folded into the shake state in ai_step
 Wolf.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	(0, 0.6 times the eye height as a float product, 0.4 times the width)
 Wolf.checkWolfSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Wolf arm: wolves_spawnable_on and bright
-Wolf.WolfAvoidEntityGoal.avoidLlama	port	crates/horizon-client/src/mobs/tame.rs::AvoidLlamas::can_use	strength check inside can_use
+Wolf.WolfAvoidEntityGoal.avoidLlama	port	crates/horizon-client/src/mobs/tame/goals.rs::AvoidLlamas::can_use	strength check inside can_use
 WolfVariants.bootstrap	skip:data		registry bootstrap; variants are the WOLF_VARIANTS table in tame.rs
 DragonFlightHistory.copyFrom	skip:java		ring-buffer copy; Horizon keeps the flight history as fields of Dragon
 EndCrystal.defineSynchedData	port	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_projectile_states	DATA_BEAM_TARGET (8) and DATA_SHOW_BOTTOM (9) are sent to a server's clients, with the beam's default listed so clearing it is sent; the client reads them (game/network/remote_projectiles.rs, the crystal's entity data)

@@ -91,31 +91,31 @@ Cat.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs:
 Cat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Owner makes it tame, Sitting restored independently, CollarColor read; the variant comes from the generic saves_variant_name read
 Cat.getAmbientSound	inline	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	gap: minor: purr when in love and the stray sound are used; a tame cat never plays the purreow variant
 Cat.createAttributes	skip:data		attributes come from entity-types.json
-Cat.handleLieDown	inline	crates/horizon-client/src/mobs/tame.rs::cat_ai_step	gap: minor: purring and the amounts are ported; lying on top of a sleeping player (a 0.15 shift of the pose) is not tracked
-Cat.updateLieDownAmount	port	crates/horizon-client/src/mobs/tame.rs::cat_amounts
-Cat.updateRelaxStateOneAmount	port	crates/horizon-client/src/mobs/tame.rs::cat_amounts
+Cat.handleLieDown	inline	crates/horizon-client/src/mobs/tame/feline.rs::cat_ai_step	gap: minor: purring and the amounts are ported; lying on top of a sleeping player (a 0.15 shift of the pose) is not tracked
+Cat.updateLieDownAmount	port	crates/horizon-client/src/mobs/tame/feline.rs::cat_amounts
+Cat.updateRelaxStateOneAmount	port	crates/horizon-client/src/mobs/tame/feline.rs::cat_amounts
 Cat.canMate	inline	crates/horizon-client/src/mobs/goals/animal.rs::Breed::can_use	both tamed; the seeker's sitting pose does not matter, and only a wolf's partner is refused while it sits
 Cat.removeWhenFarAway	port	crates/horizon-client/src/mobs/ai/despawn.rs::feline_removed_when_far	`!isTame() && tickCount > 2400`, read by check_despawn's removable flag
-Cat.reassessTameGoals	inline	crates/horizon-client/src/mobs/tame.rs::register_cat	the player avoidance goal is conditioned on being untamed instead of added and removed
+Cat.reassessTameGoals	inline	crates/horizon-client/src/mobs/tame/feline.rs::register_cat	the player avoidance goal is conditioned on being untamed instead of added and removed
 Cat.tryToTame	inline	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	one chance in three, then tame, sitting, event 7 or 6 and the advancement trigger
-Cat.CatAvoidEntityGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame.rs::CatAvoid::can_continue	the untamed check is repeated on continue
-Cat.CatRelaxOnOwnerGoal.spaceIsOccupied	port	crates/horizon-client/src/mobs/tame.rs::CatRelaxOnOwner::occupied	another lying or relaxing cat within 2 blocks of the spot
-Cat.CatRelaxOnOwnerGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame.rs::CatRelaxOnOwner::can_continue	tame, not sitting, owner still asleep and the spot free
-Cat.CatTemptGoal.canScare	port	crates/horizon-client/src/mobs/tame.rs::CatTempt::can_continue	the player that tempted it is never the one that scares it
+Cat.CatAvoidEntityGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame/feline.rs::CatAvoid::can_continue	the untamed check is repeated on continue
+Cat.CatRelaxOnOwnerGoal.spaceIsOccupied	port	crates/horizon-client/src/mobs/tame/feline.rs::CatRelaxOnOwner::occupied	another lying or relaxing cat within 2 blocks of the spot
+Cat.CatRelaxOnOwnerGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame/feline.rs::CatRelaxOnOwner::can_continue	tame, not sitting, owner still asleep and the spot free
+Cat.CatTemptGoal.canScare	port	crates/horizon-client/src/mobs/tame/feline.rs::CatTempt::can_continue	the player that tempted it is never the one that scares it
 CatVariants.bootstrap	skip:data		variant registry bootstrap; Horizon reads cat variants from data
-Ocelot.registerGoals	port	crates/horizon-client/src/mobs/tame.rs::register_ocelot
-Ocelot.customServerAiStep	port	crates/horizon-client/src/mobs/tame.rs::cat_anim	crouch and sprint pose from the move speed, shared with cats; nothing sets those speeds for an ocelot yet
+Ocelot.registerGoals	port	crates/horizon-client/src/mobs/tame/feline.rs::register_ocelot
+Ocelot.customServerAiStep	port	crates/horizon-client/src/mobs/tame/feline.rs::cat_anim	crouch and sprint pose from the move speed, shared with cats; nothing sets those speeds for an ocelot yet
 Ocelot.removeWhenFarAway	port	crates/horizon-client/src/mobs/ai/despawn.rs::feline_removed_when_far	`!isTrusting() && tickCount > 2400`, the same rule as the cat's
 Ocelot.createAttributes	skip:data		attributes come from entity-types.json
 Ocelot.mobInteract	inline	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species
 Ocelot.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 41 and 40: hearts and smoke; nothing sends them without the trust roll
-Ocelot.reassessTrustingGoals	port	crates/horizon-client/src/mobs/tame.rs::register_cat	gap: player: the player-avoidance and tempt goals are always registered; trust is not modelled, so a trusting ocelot keeps them
+Ocelot.reassessTrustingGoals	port	crates/horizon-client/src/mobs/tame/feline.rs::register_cat	gap: player: the player-avoidance and tempt goals are always registered; trust is not modelled, so a trusting ocelot keeps them
 Ocelot.checkSpawnObstruction	port	crates/horizon-client/src/mobs/spawn_selection.rs::spawn_obstruction	unobstructed, no liquid, at or above sea level on grass or leaves
 Ocelot.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	baby chance 1.0 for a group
 Ocelot.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	half of the eye height, the default width/2 forwards
-Ocelot.OcelotAvoidEntityGoal.canUse	port	crates/horizon-client/src/mobs/tame.rs::OcelotAvoid::can_use	gap: player: no isTrusting check (trust is not modelled), so a trusting ocelot still flees the player; 16 blocks, 0.8 and 1.33 match
-Ocelot.OcelotAvoidEntityGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame.rs::OcelotAvoid::can_continue	`!isTrusting() && super`, the same guard as its canUse
-Ocelot.OcelotTemptGoal.canScare	port	crates/horizon-client/src/mobs/tame.rs::OcelotTempt::scared_unless_trusting	the tempt goal's canScare with a trusting ocelot's scare turned off
+Ocelot.OcelotAvoidEntityGoal.canUse	port	crates/horizon-client/src/mobs/tame/feline.rs::OcelotAvoid::can_use	gap: player: no isTrusting check (trust is not modelled), so a trusting ocelot still flees the player; 16 blocks, 0.8 and 1.33 match
+Ocelot.OcelotAvoidEntityGoal.canContinueToUse	port	crates/horizon-client/src/mobs/tame/feline.rs::OcelotAvoid::can_continue	`!isTrusting() && super`, the same guard as its canUse
+Ocelot.OcelotTemptGoal.canScare	port	crates/horizon-client/src/mobs/tame/feline.rs::OcelotTempt::scared_unless_trusting	the tempt goal's canScare with a trusting ocelot's scare turned off
 AbstractFish.registerGoals	port	crates/horizon-client/src/mobs/aquatic.rs::register	panic, player avoidance and random swimming; gap: player: creative players do not scare fish (the avoid goal skips them, vanilla only skips spectators)
 AbstractFish.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_with_target_mob	a water bucket scoops the fish with its bucket data
 AbstractFish.FishSwimGoal.canUse	inline	crates/horizon-client/src/mobs/aquatic.rs::register	Stroll::swimming(1.0, 40) is the random swim goal; fish never follow a leader so it always applies
@@ -149,4 +149,4 @@ TropicalFish.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.
 TropicalFish.checkTropicalFishSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	water below and above, and any height biomes or the surface rule
 TropicalFish.Pattern.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::tropical_fish_lines	ticked in #3512; `TropicalFish.Pattern.addToTooltip` is cited at crates/horizon-client/src/item_tooltip.rs:362
 TraderLlama.TraderLlamaDefendWanderingTraderGoal.canUse	port	crates/horizon-client/src/mobs/caravan.rs::DefendTrader::can_use	spectator attackers are refused by TargetingConditions.DEFAULT
-OwnerHurtByTargetGoal.canUse	port	crates/horizon-client/src/mobs/tame.rs::wants_to_attack	dead attackers are refused by canBeSeenByAnyone
+OwnerHurtByTargetGoal.canUse	port	crates/horizon-client/src/mobs/tame/goals.rs::wants_to_attack	dead attackers are refused by canBeSeenByAnyone

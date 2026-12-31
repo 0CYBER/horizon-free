@@ -35,7 +35,11 @@ def main():
         'crates/horizon-client/src/game/network/remote/tick.rs',
         'crates/horizon-client/src/game/network/remote/movement_input_tests.rs',
         'crates/horizon-client/src/game/network/remote/player_state.rs',
-        'crates/horizon-client/src/game/blocks/piston_push.rs', 'crates/horizon-client/src/motion.rs',
+        'crates/horizon-client/src/game/blocks/piston_push.rs',
+        'crates/horizon-client/src/game/blocks/piston_push/piston.rs',
+        'crates/horizon-client/src/game/blocks/piston_push/shulker_lid.rs',
+        'crates/horizon-client/src/game/blocks/piston_push/body_move.rs',
+        'crates/horizon-client/src/motion.rs',
         'crates/horizon-world/src/entity_move.rs', 'crates/horizon-world/src/piston_movement.rs',
         'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaPlayerTickOracle.java',
         f'mods/horizon/src/test/java/dev/horizonlab/parity/{ORACLE}.java'))]

@@ -90,7 +90,7 @@ MobRenderer.checkMagicName	inline	crates/horizon-client/src/mobs/render/textures
 MushroomCowRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant and baby texture
 MushroomCowRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/textures.rs::body	the mushroom blocks are drawn by crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry
 NautilusRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/layers.rs::layers	saddle and armour layers
-OcelotRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame.rs::cat_anim	isCrouching and isSprinting are read (feline poses, shared with cats; tame::feline_server_ai_step sets them)
+OcelotRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame/feline.rs::cat_anim	isCrouching and isSprinting are read (feline poses, shared with cats; tame::feline_server_ai_step sets them)
 OminousItemSpawnerRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::ominous_item_spawner_geometry	item and age read there
 OminousItemSpawnerRenderer.submit	port	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::ominous_item_spawner_geometry	spinning item cluster, scaled in during the first 50 ticks
 PaintingRenderer.submit	port	crates/horizon-client/src/game/entities/paintings.rs::Game::painting_geometry

@@ -106,31 +106,31 @@ ShapedCraftingRecipeDisplay.isEnabled	skip:data		feature flags: Horizon's recipe
 ShapelessCraftingRecipeDisplay.isEnabled	skip:data		feature flags: Horizon's recipe set is the pinned pack's, with no flags to check
 SlotDisplays.bootstrap	skip:data		registry bootstrap
 ConditionalEffect.codec	skip:java
-ConditionalEffect.matches	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::post_attack	the requirements check is repeated per hook: post_attack, post_attack_bursts, thorns_damage, on_projectile_spawned
+ConditionalEffect.matches	inline	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::post_attack	the requirements check is repeated per hook: post_attack, post_attack_bursts, thorns_damage, on_projectile_spawned
 ItemEnchantments.addToTooltip	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::stack_tooltip_lines	enchantment lines; stored enchantments for books
 ItemEnchantments.equals	skip:java
 ItemEnchantments.getTagOrEmpty	skip:java
 TargetedConditionalEffect.equipmentDropsCodec	skip:java
 TargetedConditionalEffect.matches	port	crates/horizon-world/src/loot/eval.rs::Context::equipment_drops	equipment_drops (Looting) checks the requirements per enchanted slot
 AllOf.codec	skip:java
-AllOf.EntityEffects.apply	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::apply_piercing_effect	gap: minor: nested all_of is walked only for the post-piercing hook
-AllOf.LocationBasedEffects.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
-AllOf.LocationBasedEffects.onDeactivated	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
+AllOf.EntityEffects.apply	inline	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::apply_piercing_effect	gap: minor: nested all_of is walked only for the post-piercing hook
+AllOf.LocationBasedEffects.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
+AllOf.LocationBasedEffects.onDeactivated	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
 AllOf.ValueEffects.process	port	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	each value effect in turn
 ApplyEntityImpulse.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::look_impulse	impulse along the look direction, for the post-piercing hook and a new projectile
-ApplyExhaustion.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::apply_piercing_effect	food exhaustion on the post-piercing hook
-DamageEntity.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::thorns_damage	thorns damage, random between min and max
-ExplodeEffect.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::post_attack_bursts	wind burst at the player's feet
-ExplodeEffect.getDamageSource	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::post_attack_bursts	gap: minor: the burst builds no damage source; it knocks back and triggers blocks only
-PlaySoundEffect.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::apply_piercing_effect	sound by level, heard by all
+ApplyExhaustion.apply	port	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::apply_piercing_effect	food exhaustion on the post-piercing hook
+DamageEntity.apply	port	crates/horizon-client/src/game/items/enchant_effects/retaliation.rs::Game::thorns_damage	thorns damage, random between min and max
+ExplodeEffect.apply	port	crates/horizon-client/src/game/items/enchant_effects/retaliation.rs::Game::post_attack_bursts	wind burst at the player's feet
+ExplodeEffect.getDamageSource	inline	crates/horizon-client/src/game/items/enchant_effects/retaliation.rs::Game::post_attack_bursts	gap: minor: the burst builds no damage source; it knocks back and triggers blocks only
+PlaySoundEffect.apply	port	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::apply_piercing_effect	sound by level, heard by all
 RemoveBinomial.process	port	crates/horizon-world/src/loot/item_helpers.rs::apply_value_effect	the binomial drop count for unbreaking
 ReplaceBlock.apply	missing		minor: no enchantment in the pinned data uses replace_block
 RunFunction.apply	missing		minor: no enchantment in the pinned data uses run_function
 ScaleExponentially.process	inline	crates/horizon-world/src/loot/item_helpers.rs::apply_value_effect	exponential arm
 SetBlockProperties.apply	missing		minor: no enchantment in the pinned data uses set_block_properties
-SpawnParticlesEffect.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	gap: minor: soul speed's particles are hardcoded, not read from the effect data
-SpawnParticlesEffect.PositionSource.getCoordinate	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	gap: minor: the particle position is hardcoded
-SpawnParticlesEffect.VelocitySource.getVelocity	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	gap: minor: the particle velocity is hardcoded
+SpawnParticlesEffect.apply	port	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	gap: minor: soul speed's particles are hardcoded, not read from the effect data
+SpawnParticlesEffect.PositionSource.getCoordinate	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	gap: minor: the particle position is hardcoded
+SpawnParticlesEffect.VelocitySource.getVelocity	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	gap: minor: the particle velocity is hardcoded
 SummonEntityEffect.apply	port	crates/horizon-client/src/game/items/trident.rs::Game::channel_lightning	gap: minor: only the lightning bolt of channeling; other summon_entity types are not ported
 EnchantmentProviderTypes.bootstrap	skip:data		registry bootstrap
 EnchantmentsByCost.enchant	port	crates/horizon-world/src/loot/functions.rs::Context::select_enchantments	EnchantmentHelper.selectEnchantment with a cost budget

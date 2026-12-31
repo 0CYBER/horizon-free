@@ -10,8 +10,8 @@ WitherBossRenderer.extractRenderState	port	crates/horizon-client/src/mobs/wither
 WitherSkullRenderer.createSkullLayer	skip:data		the skull model is baked into entity-models.json
 WitherSkullRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	the skull model, with the invulnerable texture for a dangerous skull
 WitherSkullRenderer.extractRenderState	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	the wither_skull model turned to its flight, with the dangerous (blue) texture
-WolfRenderer.getModelTint	port	crates/horizon-client/src/mobs/tame.rs::tint	wet shade as a vertex colour
-WolfRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame.rs::anim	tail angle, head roll and shake body roll; texture, collar and armour are read at draw
+WolfRenderer.getModelTint	port	crates/horizon-client/src/mobs/tame/wolf.rs::tint	wet shade as a vertex colour
+WolfRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame/wolf.rs::anim	tail angle, head roll and shake body roll; texture, collar and armour are read at draw
 ZombieNautilusRenderer.bakeModels	skip:data		models are baked into entity-models.json
 ZombieNautilusRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	model chosen by variant
 ZombieNautilusRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	texture by variant

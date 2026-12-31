@@ -61,7 +61,7 @@ Parrot.calculateFlapping	port	crates/horizon-client/src/mobs/parrot.rs::calculat
 Parrot.checkParrotSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Parrot arm: parrots_spawnable_on below and bright enough
 Parrot.isFlapping	port	crates/horizon-client/src/mobs/parrot.rs::process_flapping	strict flyDist > nextFlap, used by air movement and live Game flap dispatch
 Parrot.onFlap	port	crates/horizon-client/src/mobs/parrot.rs::process_flapping	the wing-beat sound at 0.15 and nextFlap
-Parrot.hurtServer	port	crates/horizon-client/src/mobs/tame.rs::stand_when_hurt
+Parrot.hurtServer	port	crates/horizon-client/src/mobs/tame/wolf.rs::stand_when_hurt
 Parrot.getVoicePitch	port	crates/horizon-client/src/mobs.rs::voice_pitch	getPitch(random): 1.0 +- 0.2 with no baby bump, where LivingEntity raises a baby to 1.5
 Parrot.get	port	crates/horizon-client/src/mobs/finalize/variants.rs::species_variant_component	the parrot/variant, by Parrot.Variant id, for entity predicates
 Parrot.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	a spawn egg's `minecraft:parrot/variant` sets the variant by Parrot.Variant name
