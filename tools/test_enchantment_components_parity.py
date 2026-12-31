@@ -74,6 +74,11 @@ def main():
                lab.ROOT / 'crates/horizon-world/src/datafix/dynamic.rs',
                lab.ROOT / 'crates/horizon-client-core/src/lang.rs',
                lab.ROOT / 'crates/horizon-items/src/item_data.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/canonical.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/decode.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/encode.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/prototypes.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/stack.rs',
                lab.ROOT / 'crates/horizon-items/src/enchant.rs']
     tested = base.source_hashes(sources)
     inputs = build / 'inputs.txt'

@@ -42,9 +42,15 @@ def main():
                     lab.ROOT / "crates/horizon-client-render/src/brewing.rs",
                     lab.ROOT / "crates/horizon-client-render/src/providers.rs",
                     lab.ROOT / "crates/horizon-items/src/items.rs",
+                    lab.ROOT / "crates/horizon-items/src/items/loader.rs",
+                    lab.ROOT / "crates/horizon-items/src/items/tags.rs",
                     lab.ROOT / "crates/horizon-client/src/menu.rs",
                     lab.ROOT / "crates/horizon-client/src/game/blocks/machines/mod.rs",
-                    lab.ROOT / "crates/horizon-items/src/item_data.rs", lab.ROOT / "Cargo.lock"]
+                    lab.ROOT / "crates/horizon-items/src/item_data.rs",
+                    lab.ROOT / "crates/horizon-items/src/item_data/stack.rs",
+                    lab.ROOT / "crates/horizon-items/src/item_data/decode.rs",
+                    lab.ROOT / "crates/horizon-items/src/item_data/prototypes.rs",
+                    lab.ROOT / "Cargo.lock"]
     tested_sources = base.source_hashes(tested_paths)
     tested_fixtures = base.source_hashes([inputs])
     dependency_path = os.pathsep.join(map(str, libraries))

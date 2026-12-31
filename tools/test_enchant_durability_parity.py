@@ -165,8 +165,17 @@ def main():
                lab.ROOT / 'crates/horizon-client/examples/probe/enchant_durability_fixture.rs',
                lab.ROOT / 'crates/horizon-items/src/enchant.rs',
                lab.ROOT / 'crates/horizon-items/src/items.rs',
+               lab.ROOT / 'crates/horizon-items/src/items/loader.rs',
+               lab.ROOT / 'crates/horizon-items/src/items/loot.rs',
+               lab.ROOT / 'crates/horizon-items/src/items/loot_eval.rs',
+               lab.ROOT / 'crates/horizon-items/src/items/loot_modifiers.rs',
+               lab.ROOT / 'crates/horizon-items/src/items/tool.rs',
                lab.ROOT / 'crates/horizon-items/src/loot_functions.rs',
-               lab.ROOT / 'crates/horizon-items/src/item_data.rs']
+               lab.ROOT / 'crates/horizon-items/src/item_data.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/stack.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/encode.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/decode.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/prototypes.rs']
     tested = base.source_hashes(sources)
     classes = build / 'classes'
     classes.mkdir(exist_ok=True)

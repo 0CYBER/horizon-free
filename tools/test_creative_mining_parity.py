@@ -28,7 +28,9 @@ def main():
         'Item.canDestroyBlock with each vanilla item, empty stacks, Survival/Creative '
         'abilities, and explicit/implicit tool overrides. Block destruction and network '
         'prediction call this predicate; end-to-end packet handling is not covered here.',
-        sources=[lab.ROOT / 'crates/horizon-items/src/items.rs'])
+        sources=[lab.ROOT / 'crates/horizon-items/src/items.rs',
+                 lab.ROOT / 'crates/horizon-items/src/items/tool.rs',
+                 lab.ROOT / 'crates/horizon-items/src/items/loader.rs'])
 
 
 if __name__ == '__main__':

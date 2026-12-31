@@ -92,11 +92,11 @@ LootPoolEntryContainer.Builder.then	skip:java	-	builder, no vanilla caller
 entries/TagEntry.addExpandedEntries	port	crates/horizon-world/src/loot/eval.rs::Context::expand	one choice per tag member when expand is set
 entries/TagEntry.tagContents	skip:java	-	builder
 entries/TagEntry.expandTag	skip:java	-	builder
-EnchantRandomlyFunction.run	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	gap: minor: no ADDITIONAL_TRADE_COST component when includeAdditionalCostComponent is set
-EnchantRandomlyFunction.enchantItem	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	gap: minor: book conversion, level roll and enchant are inline; no ADDITIONAL_TRADE_COST component
+EnchantRandomlyFunction.run	inline	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	gap: minor: no ADDITIONAL_TRADE_COST component when includeAdditionalCostComponent is set
+EnchantRandomlyFunction.enchantItem	inline	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	gap: minor: book conversion, level roll and enchant are inline; no ADDITIONAL_TRADE_COST component
 EnchantRandomlyFunction.Builder.withEnchantment	skip:java	-	builder
 EnchantRandomlyFunction.Builder.build	skip:java	-	builder
-EnchantWithLevelsFunction.run	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	gap: minor: no ADDITIONAL_TRADE_COST component when the parameter is present
+EnchantWithLevelsFunction.run	inline	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	gap: minor: no ADDITIONAL_TRADE_COST component when the parameter is present
 EnchantWithLevelsFunction.Builder.withOptions	skip:java	-	builder
 EnchantWithLevelsFunction.Builder.build	skip:java	-	builder
 ExplorationMapFunction.claimStructureAt	missing	-	minor: no structure reference is added for the explored structure when the map is filled; Horizon keeps chunk references only (vanillagen.rs)

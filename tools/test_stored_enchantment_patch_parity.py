@@ -42,7 +42,13 @@ def main():
                              for label, item, arg, patch in cases()), encoding='utf-8')
     source = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaStoredEnchantmentPatchOracle.java'
     sources = [Path(__file__), source, source.parent / 'ParityData.java', inputs, lab.ROOT / 'Cargo.lock',
-               lab.ROOT / 'crates/horizon-items/src/item_data.rs', lab.ROOT / 'crates/horizon-items/src/item_nbt.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/canonical.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/decode.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/encode.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/prototypes.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_data/stack.rs',
+               lab.ROOT / 'crates/horizon-items/src/item_nbt.rs',
                lab.ROOT / 'crates/horizon-items/examples/stored_enchantment_patch_probe.rs']
     hashes = base.source_hashes(sources)
     report = build / 'report.json'

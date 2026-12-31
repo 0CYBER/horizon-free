@@ -94,12 +94,12 @@ UniformContainerBase.DummyBuilder.build	skip:java		builder
 UniformContainerBase.EntryBase.getWeight	inline	crates/horizon-world/src/loot/eval.rs::Context::add_random_item	weight with luck, in add_random_item
 ApplyBonusCount.addBonusBinomialDistributionCount	skip:java		builder
 ApplyBonusCount.addUniformBonusCount	skip:java		builder
-ApplyBonusCount.run	port	crates/horizon-items/src/items.rs::LootContext::modifiers	apply_bonus arm
-ApplyBonusCount.BinomialWithBonusCount.calculateNewCount	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	binomial_with_bonus_count formula
-ApplyBonusCount.OreDrops.calculateNewCount	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	ore_drops formula
-ApplyBonusCount.UniformBonusCount.calculateNewCount	inline	crates/horizon-items/src/items.rs::LootContext::modifiers	uniform_bonus_count formula
-ApplyExplosionDecay.run	port	crates/horizon-items/src/items.rs::LootContext::modifiers	explosion_decay arm
-CopyBlockState.run	port	crates/horizon-items/src/items.rs::LootContext::modifiers	copy_state arm; copies the listed properties
+ApplyBonusCount.run	port	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	apply_bonus arm
+ApplyBonusCount.BinomialWithBonusCount.calculateNewCount	inline	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	binomial_with_bonus_count formula
+ApplyBonusCount.OreDrops.calculateNewCount	inline	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	ore_drops formula
+ApplyBonusCount.UniformBonusCount.calculateNewCount	inline	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	uniform_bonus_count formula
+ApplyExplosionDecay.run	port	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	explosion_decay arm
+CopyBlockState.run	port	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	copy_state arm; copies the listed properties
 CopyBlockState.Builder	skip:java		builder (build, copy)
 CopyComponentsFunction.run	port	crates/horizon-client/src/game/blocks/spill.rs::Pending::record	gap: minor: copies only what spill.rs keeps for block entities (shulker, banner, names, heads, bees)
 CopyComponentsFunction.Builder	skip:java		builder (build, exclude, include)

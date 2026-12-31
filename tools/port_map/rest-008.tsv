@@ -94,7 +94,7 @@ DataComponentPatch.Builder.set	skip:java		builder
 DataComponentPatch.Builder.build	skip:java		builder
 DataComponentType.codecOrThrow	skip:java		codec
 DataComponentType.Builder.build	skip:data		component type registration
-PatchedDataComponentMap.fromPatch	port	crates/horizon-items/src/item_data.rs::decode_components	gap: minor: defaults come from the item table, not a prototype map
+PatchedDataComponentMap.fromPatch	port	crates/horizon-items/src/item_data/decode.rs::decode_components	gap: minor: defaults come from the item table, not a prototype map
 PatchedDataComponentMap.isPatchSanitized	skip:java		generic component map; Horizon sets typed StackData fields and ItemStack::tidy drops default-equal data
 PatchedDataComponentMap.set	skip:java		generic component map; Horizon sets typed StackData fields and ItemStack::tidy drops default-equal data
 PatchedDataComponentMap.remove	skip:java		generic component map; Horizon sets typed StackData fields and ItemStack::tidy drops default-equal data

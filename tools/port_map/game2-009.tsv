@@ -8,11 +8,11 @@ TridentItem.asProjectile	skip:other		ProjectileItem override that no code calls:
 WindChargeItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	gap: minor: aims with the level random as vanilla does, then shoots with the dispenser uncertainty (6.67); vanilla's shoot is a no-op for wind charges, so the spread is wider in Horizon
 WindChargeItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	position function, uncertainty 6.6666665, power 1.0 and event 1051 match
 alchemy/Potion.hasInstantEffects	inline	crates/horizon-client/src/game/items/potions.rs::Game::splash	the instant check is written inline for the splash level event and sound (2007/1054 vs 2002/1053)
-PotionContents.createItemStack	port	crates/horizon-items/src/item_data.rs::ItemStack::with_potion	item stack plus the potion in its data
+PotionContents.createItemStack	port	crates/horizon-items/src/item_data/stack.rs::ItemStack::with_potion	item stack plus the potion in its data
 PotionContents.is	inline	crates/horizon-client/src/cauldron.rs::interact	gap: minor: only the water check is here; other callers compare the potion id themselves (dispenser.rs, Enderman)
 PotionContents.isPotionWithoutCustomEffects	inline	crates/horizon-client-render/src/effects.rs::PlayerEffects::potion_effects	Horizon has no custom effects on a potion stack, so this is always the potion alone
 PotionContents.getAllEffects	port	crates/horizon-client-render/src/brewing.rs::contents_instances	the potion's effects and the stack's `custom_effects` with their ambient, show_particles and show_icon flags; drinking, splash and tipped arrows apply these instances (#20816)
-PotionContents.withPotion	port	crates/horizon-items/src/item_data.rs::ItemStack::with_potion	sets the potion and keeps the other data
+PotionContents.withPotion	port	crates/horizon-items/src/item_data/stack.rs::ItemStack::with_potion	sets the potion and keeps the other data
 PotionContents.withEffectAdded	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_breath	gap: minor: the dragon fireball cloud's instant damage (12) is hard-coded in the tick, not an added effect; the breath cloud's 6 is the same path
 PotionContents.getColorOptional	port	crates/horizon-world/src/potions.rs::potion_color	amplifier-weighted mix; base colour when there are no effects
 PotionContents.hasEffects	inline	crates/horizon-client/src/game/items/potions.rs::Game::splash	a lingering cloud is made only when the potion has effects
@@ -54,14 +54,14 @@ ChargedProjectiles.copyWithContents	skip:other		no callers in the vanilla source
 ChargedProjectiles.asMutable	skip:other		no callers in the vanilla source
 ChargedProjectiles.Mutable.addSlotWithItem	skip:other		no callers in the vanilla source
 ChargedProjectiles.Mutable.toImmutable	skip:other		no callers in the vanilla source
-Consumable.Builder.build	port	crates/horizon-items/src/items.rs::Items::load_with	reads consume_seconds (1.6 default), the animation, sound and particles from the item JSON; effects are added separately
+Consumable.Builder.build	port	crates/horizon-items/src/items/loader.rs::Items::load_with	reads consume_seconds (1.6 default), the animation, sound and particles from the item JSON; effects are added separately
 DyedItemColor.getOrDefault	port	crates/horizon-assets/src/item_model.rs::Resolve::tint	the dyed_color component with the default tint (leather) when unset
 FireworkExplosion.getColorName	port	crates/horizon-client/src/item_tooltip.rs::firework_lines	dye name from the firework colour; unknown colours read as custom colour
 FireworkExplosion.withFadeColors	port	crates/horizon-client/src/crafting.rs::Special::assemble	sets the fade colours of the star-fade recipe result
-ItemContainerContents.fromSlots	port	crates/horizon-items/src/item_data.rs::decode_components	reads the container slot list from its NBT; only non-empty slots are kept as pairs
+ItemContainerContents.fromSlots	port	crates/horizon-items/src/item_data/decode.rs::decode_components	reads the container slot list from its NBT; only non-empty slots are kept as pairs
 ItemContainerContents.fromItems	port	crates/horizon-client/src/block_entity_item.rs::collect	writes the non-empty slots of the container into the item's components
 ItemContainerContents.findLastNonEmptySlot	skip:java		trims trailing empty slots; Horizon keeps only the non-empty slot pairs
-ItemContainerContents.asSlots	port	crates/horizon-items/src/item_data.rs::components_tag	writes the non-empty slots as minecraft:container entries
+ItemContainerContents.asSlots	port	crates/horizon-items/src/item_data/encode.rs::components_tag	writes the non-empty slots as minecraft:container entries
 ItemContainerContents.createStackFromSlot	port	crates/horizon-client/src/block_entity_item.rs::place	reads a slot's stack into the placed container
 ItemContainerContents.copyInto	port	crates/horizon-client/src/block_entity_item.rs::place	copies the container items into the placed block entity
 ItemContainerContents.itemCopies	skip:other		no callers in the vanilla source
@@ -77,14 +77,14 @@ ResolvableProfile.Dynamic.hashCode	skip:java		hash of the key and skin patch; Ho
 ResolvableProfile.Static.name	skip:other		no callers in the vanilla source
 ResolvableProfile.Static.equals	skip:java		value equality
 ResolvableProfile.Static.hashCode	skip:java		hash for collections
-Tool.Rule.minesAndDrops	port	crates/horizon-items/src/items.rs::Items::load_with	rule read from the item JSON: speed and correct_for_drops set to true
+Tool.Rule.minesAndDrops	port	crates/horizon-items/src/items/loader.rs::Items::load_with	rule read from the item JSON: speed and correct_for_drops set to true
 TooltipDisplay.withHidden	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::apply_item_modifier	both `/item modify toggle_tooltips` and the loot table's `minecraft:toggle_tooltips` (`loot.rs::Context::run`) keep the component's hidden ids; the raid banner's hidden pattern is read in `item_tooltip` shows()
 WrittenBookContent.craftCopy	port	crates/horizon-client/src/crafting.rs::Special::assemble	book copy: generation plus one, pages kept
 WrittenBookContent.resolveForItem	port	crates/horizon-client/src/game/interface/books.rs::Game::resolve_held_book	the book in the acting hand resolves when `use_book` opens it, as `ServerPlayer.openItemGui` does before the book screen reads it
-WrittenBookContent.resolve	port	crates/horizon-items/src/item_data.rs::WrittenBook::resolve	every page's selectors and scores become their text (`extra` and `with` recurse), and the book is marked resolved
-WrittenBookContent.markResolved	port	crates/horizon-items/src/item_data.rs::WrittenBook::resolve	the `resolved` component field is kept and written by the codec; a resolved book is never resolved again
-WrittenBookContent.resolvePage	port	crates/horizon-items/src/item_data.rs::resolve_page_tag	one page's component with its selectors and scores replaced, recursing into `extra` and `with`
-WrittenBookContent.isPageTooLarge	port	crates/horizon-items/src/item_data.rs::WrittenBook::resolve	a page whose resolved text passes 32767 characters cancels the resolution and only marks the book resolved
+WrittenBookContent.resolve	port	crates/horizon-items/src/item_data/books_and_templates.rs::WrittenBook::resolve	every page's selectors and scores become their text (`extra` and `with` recurse), and the book is marked resolved
+WrittenBookContent.markResolved	port	crates/horizon-items/src/item_data/books_and_templates.rs::WrittenBook::resolve	the `resolved` component field is kept and written by the codec; a resolved book is never resolved again
+WrittenBookContent.resolvePage	port	crates/horizon-items/src/item_data/books_and_templates.rs::resolve_page_tag	one page's component with its selectors and scores replaced, recursing into `extra` and `with`
+WrittenBookContent.isPageTooLarge	port	crates/horizon-items/src/item_data/books_and_templates.rs::WrittenBook::resolve	a page whose resolved text passes 32767 characters cancels the resolution and only marks the book resolved
 WrittenBookContent.getPages	port	crates/horizon-client/src/game/interface/books.rs::view_pages	gap: minor: returns the stored pages; the filtered-text choice (filterEnabled) is not modelled
 WrittenBookContent.withReplacedPages	port	crates/horizon-world/src/loot/functions.rs::Context::run	`set_written_book_pages` applies its list operation (replace, append, insert or section) to the stack's `minecraft:written_book_content` pages and keeps the other fields; `set_written_book_pages_applies_the_page_operation` covers append
 BookCloningRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches	BookCloning arm: one written book within the allowed generations, plus material

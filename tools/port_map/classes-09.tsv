@@ -7,11 +7,11 @@ ToggleTooltips	home	crates/horizon-client/src/game/administration/commands/items
 ToggleTooltips.run	port	crates/horizon-world/src/loot/functions.rs::Context::run	the arm keeps a hide_tooltip an earlier function set, removes a shown component from hidden_components and adds a hidden one
 LootContextParamSets	skip:data		loot parameter set registry and validation; Horizon reads its loot tables
 AllOfCondition.allOf	skip:java		static builder
-AllOfCondition.combine	inline	crates/horizon-items/src/items.rs::LootContext::condition	all_of arm: every term must hold
-AnyOfCondition.combine	inline	crates/horizon-items/src/items.rs::LootContext::condition	any_of arm: one term must hold
+AllOfCondition.combine	inline	crates/horizon-items/src/items/loot_eval.rs::LootContext::condition	all_of arm: every term must hold
+AnyOfCondition.combine	inline	crates/horizon-items/src/items/loot_eval.rs::LootContext::condition	any_of arm: one term must hold
 AnyOfCondition.Builder	skip:java		builder (or)
 BonusLevelTableCondition.bonusLevelFlatChance	skip:java		static builder
-BonusLevelTableCondition.test	port	crates/horizon-items/src/items.rs::LootContext::condition	table_bonus arm: chance by enchantment level, capped at the last entry
+BonusLevelTableCondition.test	port	crates/horizon-items/src/items/loot_eval.rs::LootContext::condition	table_bonus arm: chance by enchantment level, capped at the last entry
 CompositeLootItemCondition	skip:java		codec only
 CompositeLootItemCondition.Builder	skip:java		builder (addTerm)
 ConditionUserBuilder	skip:java		builder interface for loot conditions
@@ -22,7 +22,7 @@ EntityHasScoreCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context
 EntityHasScoreCondition.validate	skip:data		datapack validation
 EnvironmentAttributeCheck.createCodec	skip:java		codec
 EnvironmentAttributeCheck.test	missing		no `environment_attribute_check` arm in `loot.rs::condition`; no vanilla data uses it
-ExplosionCondition.test	port	crates/horizon-items/src/items.rs::LootContext::condition	survives_explosion arm: 1 / radius under an explosion (block loot; only block tables use it); always holds in `crates/horizon-world/src/loot.rs::Context::condition`, whose rolls carry no radius
+ExplosionCondition.test	port	crates/horizon-items/src/items/loot_eval.rs::LootContext::condition	survives_explosion arm: 1 / radius under an explosion (block loot; only block tables use it); always holds in `crates/horizon-world/src/loot.rs::Context::condition`, whose rolls carry no radius
 FloatValueCheck.validate	skip:data		datapack validation
 IntValueCheck.validate	skip:data		datapack validation
 InvertedLootItemCondition.invert	skip:java		static builder
@@ -38,8 +38,8 @@ LootItemRandomChanceWithEnchantedBonusCondition.test	port	crates/horizon-world/s
 LootPredicates	skip:data		registry bootstrap; loot conditions are matched in loot.rs and items.rs
 MatchBlock.blockMatches	skip:java		static builder
 MatchBlock.getReferencedContextParams	skip:data		validation metadata for context params
-MatchBlock.test	port	crates/horizon-items/src/items.rs::LootContext::condition	match_block arm: block id, state and property ranges, and the block entity collected `components` via loot.rs::LootPlace.block_entity_components; gap: minor: the block-entity `nbt` and the `predicates` map are not read
-MatchTool.test	port	crates/horizon-items/src/items.rs::LootContext::condition	match_tool arm: item ids and tags, enchantment level ranges and the custom_data predicate; other ItemPredicate parts are not read
+MatchBlock.test	port	crates/horizon-items/src/items/loot_eval.rs::LootContext::condition	match_block arm: block id, state and property ranges, and the block entity collected `components` via loot.rs::LootPlace.block_entity_components; gap: minor: the block-entity `nbt` and the `predicates` map are not read
+MatchTool.test	port	crates/horizon-items/src/items/loot_eval.rs::LootContext::condition	match_tool arm: item ids and tags, enchantment level ranges and the custom_data predicate; other ItemPredicate parts are not read
 TimeCheck	port	crates/horizon-world/src/loot/level_checks.rs::time_check
 WeatherCheck.test	port	crates/horizon-world/src/loot/level_checks.rs::weather_check	both loot engines and the predicate view call it
 NbtProviders	skip:data		registry bootstrap

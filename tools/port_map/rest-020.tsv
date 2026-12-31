@@ -104,9 +104,9 @@ net/minecraft/tags/TagEntry#visitOptionalDependencies	inline	crates/horizon-worl
 net/minecraft/tags/TagEntry#verifyIfPresent	inline	crates/horizon-world/src/worldgen/tags.rs::TagDefinitions::build	a missing required entry leaves its tag in the missing list
 net/minecraft/tags/TagEntry#toString	port	crates/horizon-world/src/worldgen/tags.rs::TagEntry::display	the # prefix, the id and the ? for optional entries
 TagKey.hashedCodec	skip:java		codec for #tag names; TagEntry::from_json parses the same prefix
-TagLoader.load	port	crates/horizon-items/src/items.rs::load_tag_lists	gap: minor: the remove list of tag files is not read (TagFile has no remove field)
+TagLoader.load	port	crates/horizon-items/src/items/tags.rs::load_tag_lists	gap: minor: the remove list of tag files is not read (TagFile has no remove field)
 TagLoader.loadTagsForExistingRegistries	skip:data		registry-wide reload plumbing; Items::load_with loads each kind by itself
-TagLoader.loadTagsForRegistry	port	crates/horizon-items/src/items.rs::load_tags	one registry's tags from the data folder
+TagLoader.loadTagsForRegistry	port	crates/horizon-items/src/items/tags.rs::load_tags	one registry's tags from the data folder
 TagLoader.wrapTags	skip:java		wraps tag keys in a map; no separate step in Horizon
 TagLoader.loadPendingTags	skip:data		pending-tag reload plumbing (Registry.PendingTags); Horizon has no registry layer
 TagLoader.buildUpdatedLookups	skip:data		registry lookup layer for reloads; Horizon has none

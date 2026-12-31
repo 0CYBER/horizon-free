@@ -68,5 +68,8 @@ if __name__ == '__main__':
             lab.ROOT / 'crates/horizon-client/src/game/blocks/stations.rs',
             lab.ROOT / 'crates/horizon-client/src/item_tooltip.rs',
             lab.ROOT / 'crates/horizon-items/src/item_data.rs',
+            lab.ROOT / 'crates/horizon-items/src/item_data/books_and_templates.rs',
+            lab.ROOT / 'crates/horizon-items/src/item_data/decode.rs',
+            lab.ROOT / 'crates/horizon-items/src/item_data/stack.rs',
         ],
         expected_lines=20)

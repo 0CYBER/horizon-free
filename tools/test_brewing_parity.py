@@ -217,4 +217,10 @@ if __name__ == '__main__':
         'leaves out the cross-product and whole-registry slot candidates; --no-tick leaves out the tick cases.',
         sources=[lab.ROOT / 'crates/horizon-client-render/src/brewing.rs',
                  lab.ROOT / 'crates/horizon-items/src/item_data.rs',
-                 lab.ROOT / 'crates/horizon-items/src/items.rs'])
+                 lab.ROOT / 'crates/horizon-items/src/item_data/stack.rs',
+                 lab.ROOT / 'crates/horizon-items/src/item_data/decode.rs',
+                 lab.ROOT / 'crates/horizon-items/src/item_data/encode.rs',
+                 lab.ROOT / 'crates/horizon-items/src/item_data/prototypes.rs',
+                 lab.ROOT / 'crates/horizon-items/src/items.rs',
+                 lab.ROOT / 'crates/horizon-items/src/items/loader.rs',
+                 lab.ROOT / 'crates/horizon-items/src/items/tags.rs'])
