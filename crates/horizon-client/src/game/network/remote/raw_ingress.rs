@@ -236,10 +236,14 @@ impl Game<'_> {
                 forgotten_credits.push(item.into_event_credit());
                 continue;
             }
-            horizon_client::spans::time("pr_forget", || {
-                self.forget_remote_columns(&mut forgotten, true)
-            });
-            forgotten_credits.clear();
+            // A metadata burst has no columns to release. Keep the unload and
+            // the return of its credits together, before the next packet.
+            if !forgotten.is_empty() {
+                horizon_client::spans::time("pr_forget", || {
+                    self.forget_remote_columns(&mut forgotten, true)
+                });
+                forgotten_credits.clear();
+            }
             let budgeted = phase == Ingress::Frame && matches!(item, Received::Chunk(_, _));
             if budgeted
                 && !in_bundle
@@ -560,7 +564,7 @@ impl Game<'_> {
                 break;
             }
         }
-        if self.remote.is_some() {
+        if self.remote.is_some() && !forgotten.is_empty() {
             horizon_client::spans::time("pr_forget", || {
                 self.forget_remote_columns(&mut forgotten, true)
             });
