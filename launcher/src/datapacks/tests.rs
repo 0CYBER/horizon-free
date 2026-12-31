@@ -588,6 +588,21 @@ fn coverage_says_what_runs() {
         "Runs its 1 function, 1 item tag, 1 item modifier, 2 loot tables, 1 predicate, 1 \
          worldgen. Not read yet: 1 worldgen world preset."
     );
+    // A pack for 1.20 or older: its folders are plural already.
+    let old = Coverage {
+        read: Vec::new(),
+        unread: vec![
+            ("functions".into(), 3),
+            ("loot_tables".into(), 1),
+            ("blocks tag".into(), 1),
+            ("status".into(), 1),
+        ],
+    };
+    assert_eq!(
+        old.summary(),
+        "Nothing in it runs in Horizon yet. Not read yet: 3 functions, 1 loot table, 1 \
+         block tag, 1 status."
+    );
     let many = Coverage {
         read: Vec::new(),
         unread: (1..=8).map(|n| (format!("kind{n}"), n)).collect(),

@@ -143,11 +143,46 @@ fn ini_value(text: &str, key: &str) -> Option<String> {
         }
         if let Some((k, v)) = line.split_once('=') {
             if k.trim() == key {
-                return Some(v.trim().to_string());
+                return Some(ini_text(v.trim()));
             }
         }
     }
     None
+}
+
+/// A value as Prism Launcher and MultiMC write it: Prism's (Qt's `QSettings`) is in quotes when
+/// it holds a comma, a semicolon, an equals sign or a space at an end, and both escape with `\\`.
+fn ini_text(value: &str) -> String {
+    let quoted = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value);
+    let mut out: Vec<u16> = Vec::with_capacity(quoted.len());
+    let mut chars = quoted.chars().peekable();
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                // UTF-16 units: what Qt writes for a character outside the file's encoding.
+                Some('x') => {
+                    let mut unit = 0u32;
+                    while let Some(digit) = chars.peek().and_then(|c| c.to_digit(16)) {
+                        unit = (unit << 4 | digit) & 0xffff;
+                        chars.next();
+                    }
+                    out.push(unit as u16);
+                    continue;
+                }
+                Some(other) => other,
+                None => '\\',
+            },
+            c => c,
+        };
+        out.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+    }
+    String::from_utf16_lossy(&out)
 }
 
 /// One Prism or MultiMC instance folder.

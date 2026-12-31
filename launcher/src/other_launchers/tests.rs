@@ -14,6 +14,19 @@ fn write(path: &Path, text: &str) {
 }
 
 #[test]
+fn an_instance_name_is_read_as_its_launcher_wrote_it() {
+    let name = |line: &str| ini_value(&format!("[General]\nname={line}\n"), "name").unwrap();
+    assert_eq!(name("My Fabric"), "My Fabric");
+    assert_eq!(name(r#""Create, but cozy""#), "Create, but cozy");
+    assert_eq!(name(r#""a \"quoted\" name; 2""#), r#"a "quoted" name; 2"#);
+    assert_eq!(name(r"C:\\Games"), r"C:\Games");
+    assert_eq!(name(r"\x41f\x430\x43a \xd83d\xde00"), "Пак 😀");
+    // MultiMC escapes a hash; a lone quote is part of the name.
+    assert_eq!(name(r"Pack \#1"), "Pack #1");
+    assert_eq!(name(r#"12" screen"#), r#"12" screen"#);
+}
+
+#[test]
 fn prism_and_multimc_instances() {
     let root = scratch("prism");
     let fabric = root.join("instances/Fabric 1.21.1");
