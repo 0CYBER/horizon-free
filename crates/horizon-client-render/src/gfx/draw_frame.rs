@@ -2803,7 +2803,7 @@ impl Renderer {
         }
         // The hand draws right after the world, into its targets and over a reset depth, when
         // nothing runs between them (a scaled world's post pass, HDR's world copy, a native
-        // mod's `world_drawn`, a pack's outline chain). `HAND_DEPTH_CLEARS_IN_A_PASS` says how the
+        // mod's `world_drawn`, a pack's outline chain). `hand_depth_clears_in_a_pass` says how the
         // depth is reset.
         let hand_in_world = (frame.hand.len() / 4) > 0
             && !pack_draws_hand

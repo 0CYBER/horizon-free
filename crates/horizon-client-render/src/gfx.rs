@@ -507,15 +507,19 @@ fn tiled_solid_gpu(info: &wgpu::AdapterInfo) -> bool {
     info.backend == wgpu::Backend::Metal && info.name.starts_with("Apple")
 }
 
+/// Whether the adapter is one of Intel's integrated GPUs under Vulkan.
+fn intel_integrated_vulkan(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Vulkan
+        && info.vendor == 0x8086
+        && info.device_type == wgpu::DeviceType::IntegratedGpu
+}
+
 /// Whether solid terrain draws in two passes, opaque quads through a shader that never
 /// discards and then the cutout ones: on Apple's tiled GPUs, and on Intel's integrated GPUs
 /// under Vulkan. There the pixels, not the second pass's draws, are the dear part: on a UHD
 /// Graphics 620 a fixed scene took 15 to 25% less GPU time.
 fn splits_solid(info: &wgpu::AdapterInfo) -> bool {
-    let intel_integrated = info.backend == wgpu::Backend::Vulkan
-        && info.vendor == 0x8086
-        && info.device_type == wgpu::DeviceType::IntegratedGpu;
-    tiled_solid_gpu(info) || intel_integrated
+    tiled_solid_gpu(info) || intel_integrated_vulkan(info)
 }
 
 /// The vertices flat draws bind for a call's page key: a page of the section arena, or of
@@ -1367,7 +1371,7 @@ pub struct Renderer {
     dark_disc_after_solid: wgpu::RenderPipeline,
     /// Clears the world pass's depth to the far plane so the first-person hand draws in the
     /// same pass (`hand_in_world`), where a pass of its own would cost more
-    /// (`HAND_DEPTH_CLEARS_IN_A_PASS`).
+    /// (`hand_depth_clears_in_a_pass`).
     depth_reset: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     lines_secondary: wgpu::RenderPipeline,

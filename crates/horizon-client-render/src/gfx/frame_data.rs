@@ -330,6 +330,13 @@ pub(super) const HAND_DEPTH_CLEARS_IN_A_PASS: bool = cfg!(all(
     not(target_vendor = "apple"),
 ));
 
+/// `HAND_DEPTH_CLEARS_IN_A_PASS` for this adapter: the draw stays on Intel's integrated GPUs
+/// under Vulkan too. On a UHD Graphics 620 the extra pass made the whole frame about 0.2 ms
+/// slower.
+pub(super) fn hand_depth_clears_in_a_pass(info: &wgpu::AdapterInfo) -> bool {
+    HAND_DEPTH_CLEARS_IN_A_PASS && !intel_integrated_vulkan(info)
+}
+
 /// Bounds the pixels the built-in hand vertex shader can reach. With positive clip W, a
 /// triangle (including any part clipped at the sides) stays inside its projected vertices.
 /// `None` keeps the full-target reset for uncertain or unhelpful bounds.
