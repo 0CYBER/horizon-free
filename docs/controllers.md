@@ -91,9 +91,10 @@ The read is main-thread-only, which the game's poll already is.
   play leaves both sticks and held pad actions live. When a pad and mouse hold
   the same attack or use action, the first press starts it and the last release
   ends it. With Toggle Attack or Toggle Use, the pair toggles only once.
-- Walking and looking share the sticks with inventory pointing and scrolling.
-  An unchanged tilt never crosses that boundary. Each stick can resume on
-  release or on a change of direction of at least a quarter turn. With a
+- Walking and looking share the sticks with inventory pointing, scrolling and
+  navigation in the pause menu, settings and death screen. An unchanged tilt
+  stays blocked across those transitions. Each stick can resume on release
+  or on a change of direction of at least a quarter turn. With a
   very small deadzone, a fresh push after easing nearly to center also counts.
   Losing focus or finishing a radial selection still requires a release.
 - The pad last touched is the active one. Several pads are not merged.

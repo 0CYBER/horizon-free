@@ -169,6 +169,7 @@ struct StickSample {
 struct Context {
     screen: u64,
     inventory: bool,
+    resume_path: bool,
     focus_navigation: bool,
     focused: bool,
     osk: bool,
@@ -478,6 +479,11 @@ impl Game<'_> {
         Context {
             screen,
             inventory: matches!(self.screen, Screen::Inventory | Screen::Creative),
+            resume_path: matches!(
+                self.screen,
+                Screen::Playing | Screen::Paused | Screen::Options | Screen::Dead
+            ) && self.title.is_none()
+                && !self.screen_over_playing(),
             focus_navigation: self.pad_navigation_mode(),
             focused: self.focused,
             // A server close can leave the old screen's keyboard up until pad_menu_frame.
@@ -722,18 +728,20 @@ impl Game<'_> {
         if old.screen != new.screen {
             self.pad_remember_focus(old.screen);
         }
-        // A new direction can take over from walking or pointing, looking or scrolling.
-        // Focus changes and radial selection still require an observed release.
-        let inventory = old.inventory != new.inventory
+        // Carry the original tilt through pause, settings and death, just as
+        // through inventory. A small deadzone can miss neutral on every page.
+        let resume =
+            old.resume_path && new.resume_path && old.screen != new.screen && !old.osk && !new.osk;
+        let handoff = (old.inventory != new.inventory || resume)
             && old.focused == new.focused
             && old.enabled
             && new.enabled
             && !self.pad_radial_captures();
-        self.pad_block_sticks(inventory);
+        self.pad_block_sticks(handoff);
         self.pad_cancel_actions(event_loop);
     }
 
-    fn pad_block_sticks(&mut self, inventory: bool) {
+    fn pad_block_sticks(&mut self, handoff: bool) {
         for (i, (axes, deadzone)) in [
             (self.pad.state.left, self.settings.controller.move_deadzone),
             (self.pad.state.right, self.settings.controller.look_deadzone),
@@ -742,7 +750,7 @@ impl Game<'_> {
         .enumerate()
         {
             let held = self.pad_stick_held(i, axes, deadzone);
-            self.pad.blocked_sticks[i].block(axes, held, inventory);
+            self.pad.blocked_sticks[i].block(axes, held, handoff);
         }
         self.pad.state.left = [0.0; 2];
         self.pad.state.right = [0.0; 2];
@@ -793,7 +801,7 @@ impl Game<'_> {
                 self.pad_yield_input(event_loop);
             } else if std::mem::take(&mut self.pad.in_use) {
                 // Yield the pointer and its actions, not the physical direction
-                // remembered at the inventory boundary.
+                // remembered across screens.
                 self.pad_cancel_actions(event_loop);
             }
         }

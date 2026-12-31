@@ -7,10 +7,10 @@ pub(super) enum StickBlock {
 }
 
 impl StickBlock {
-    pub(super) fn block(&mut self, axes: [f32; 2], held: bool, inventory: bool) {
+    pub(super) fn block(&mut self, axes: [f32; 2], held: bool, handoff: bool) {
         // The filtered axes of an already blocked stick are zero. Carry the original
         // direction through a quick open and close, and never weaken a focus block.
-        if inventory {
+        if handoff {
             if held && matches!(self, Self::Free) {
                 *self = Self::Screen(axes);
             }
