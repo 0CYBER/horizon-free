@@ -49,7 +49,10 @@ def main():
                lab.ROOT / 'crates/horizon-client/src/game/network/lan/mod.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan/lifecycle.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan/sync_tests.rs',
-               lab.ROOT / 'crates/horizon-client/src/game/world/server_travel.rs']
+               lab.ROOT / 'crates/horizon-client/src/game/world/server_travel.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/world/server_travel/arrival.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/world/server_travel/portals.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/world/server_travel/trips.rs']
     hashes = base.source_hashes(sources)
     lab.write_json(build / 'input.json', dict(sources_sha256=hashes))
 

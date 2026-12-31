@@ -1,11 +1,11 @@
-SpreadPlayersCommand.Position.dist	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
-SpreadPlayersCommand.Position.normalize	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
-SpreadPlayersCommand.Position.getLength	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
-SpreadPlayersCommand.Position.moveAway	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
-SpreadPlayersCommand.Position.clamp	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
-SpreadPlayersCommand.Position.randomize	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
-SpreadPlayersCommand.Position.getSpawnY	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::spread_spawn_y	the first solid block under two air blocks, searched down from max_y; max_y + 1 when there is none
-SpreadPlayersCommand.Position.isSafe	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::spread_safe	spawn y minus one under max_y, not a liquid and in the entities_can_teleport_to tag
+SpreadPlayersCommand.Position.dist	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	helper folded into the spread loop
+SpreadPlayersCommand.Position.normalize	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	helper folded into the spread loop
+SpreadPlayersCommand.Position.getLength	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	helper folded into the spread loop
+SpreadPlayersCommand.Position.moveAway	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	helper folded into the spread loop
+SpreadPlayersCommand.Position.clamp	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	helper folded into the spread loop
+SpreadPlayersCommand.Position.randomize	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	helper folded into the spread loop
+SpreadPlayersCommand.Position.getSpawnY	port	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::spread_spawn_y	the first solid block under two air blocks, searched down from max_y; max_y + 1 when there is none
+SpreadPlayersCommand.Position.isSafe	port	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::spread_safe	spawn y minus one under max_y, not a liquid and in the entities_can_teleport_to tag
 StopCommand.register	port	crates/horizon-client/src/game/interface/dedicated/console.rs::Game::console_command	gap: minor: /stop only from the dedicated console; no in-game /stop node
 StopSoundCommand.register	port	crates/horizon-command/src/tree_world.rs::sounds	/stopsound command tree
 StopSoundCommand.stopSound	inline	crates/horizon-gameplay/src/commands/sound.rs::stopsound	the StopSound packet is built once and sent to each target's connection there; the local player's own sounds stop through Audio::stop_sounds
@@ -101,7 +101,7 @@ DataCommands.removeData	port	crates/horizon-gameplay/src/commands/data.rs::data_
 DataCommands.getData	port	crates/horizon-client/src/data_cmd.rs::get_value	count of list, compound, string or numeric
 DataCommands.getNumeric	port	crates/horizon-client/src/data_cmd.rs::scaled_value	floor of numeric times scale
 DataCommands.mergeData	port	crates/horizon-gameplay/src/commands/data.rs::data_in	data.merge arm
-net/minecraft/server/commands/data/EntityDataAccessor#setData	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::apply_entity_nbt	refuses players
+net/minecraft/server/commands/data/EntityDataAccessor#setData	port	crates/horizon-client/src/game/administration/commands/data/entity_write.rs::Game::apply_entity_nbt	refuses players
 net/minecraft/server/commands/data/EntityDataAccessor#getModifiedSuccess	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::modified_text	entity message
 net/minecraft/server/commands/data/EntityDataAccessor#getPrintSuccess	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::query_text	entity query message
 StorageDataAccessor.getModifiedSuccess	port	crates/horizon-client/src/game/administration/commands/data.rs::Game::modified_text	storage message

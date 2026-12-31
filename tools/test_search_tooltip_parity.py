@@ -85,6 +85,8 @@ if __name__ == '__main__':
         'flattened, hidden lore omitted',
         sources=[
             lab.ROOT / 'crates/horizon-client/src/item_tooltip.rs',
+            lab.ROOT / 'crates/horizon-client/src/item_tooltip/attributes.rs',
+            lab.ROOT / 'crates/horizon-client/src/item_tooltip/components.rs',
             lab.ROOT / 'crates/horizon-client-input/src/clipboard.rs',
             lab.ROOT / 'crates/horizon-items/src/item_data.rs',
             lab.ROOT / 'crates/horizon-items/src/item_data/books_and_templates.rs',

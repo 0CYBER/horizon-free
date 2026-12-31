@@ -58,7 +58,7 @@ Brain.tickEachRunningBehavior	inline	crates/horizon-client/src/mobs/villager_bra
 Brain.activityRequirementsAreMet	port	crates/horizon-client/src/mobs/villager_brain.rs::requirements_met	hard-coded memory conditions per activity
 Brain.isEmptyCollection	port	crates/horizon-client/src/mobs/villager_brain/memory.rs::set_list	only list memories can be empty
 Brain.isBrainDead	skip:other		mobs without a brain are told apart by species (monster_brain::has_brain) or an empty brain Option
-Attribute.Sentiment.getStyle	port	crates/horizon-client/src/item_tooltip.rs::attribute_color	burning time and fall damage are negative, gravity, scale and waypoint ranges neutral, the rest positive
+Attribute.Sentiment.getStyle	port	crates/horizon-client/src/item_tooltip/attributes.rs::attribute_color	burning time and fall damage are negative, gravity, scale and waypoint ranges neutral, the rest positive
 AttributeInstance.getModifiers	port	crates/horizon-world/src/attributes/mod.rs::modifiers	player and LAN attribute maps; a mob's own attributes (mobs/finalize.rs) keep a plain list
 AttributeInstance.addOrUpdateTransientModifier	port	crates/horizon-world/src/attributes/mod.rs::add_or_update_transient
 AttributeInstance.addOrReplacePermanentModifier	port	crates/horizon-world/src/attributes/mod.rs::add_or_replace_permanent	mobs: mobs/finalize.rs add_modifier

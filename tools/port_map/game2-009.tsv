@@ -22,7 +22,7 @@ AttackRange.defaultFor	inline	crates/horizon-client/src/game/items/hand.rs::atta
 AttackRange.getClosesetHit	port	crates/horizon-client/src/game/items/hand.rs::GameHands::hit	gap: minor: uses the crosshair's entity or block, not the closest hit along the attack range
 AttackRange.effectiveMaxRange	inline	crates/horizon-client/src/game/items/hand.rs::attack_range_contains	creative or survival reach; the mob factor is not used
 BlockItemStateProperties.with	port	crates/horizon-client/src/game/blocks/block_items.rs::Game::picked_stack	gap: minor: writes only honey_level for beehives and bee nests (BeehiveBlock.getCloneItemStack)
-BlockItemStateProperties.get	port	crates/horizon-client/src/item_tooltip.rs::honey_line	reads honey_level only
+BlockItemStateProperties.get	port	crates/horizon-client/src/item_tooltip/components.rs::honey_line	reads honey_level only
 BlockItemStateProperties.apply	port	crates/horizon-client/src/game/blocks/block_items.rs::Game::apply_item_block_state	sets the item's block state properties on the placed block
 BlockItemStateProperties.updateState	inline	crates/horizon-client/src/game/blocks/block_items.rs::Game::apply_item_block_state	the per-property set, only for properties the block has
 BlocksAttacks.onBlocked	port	crates/horizon-client/src/game/items/shield.rs::Game::after_block	gap: minor: block sound plays on this client only

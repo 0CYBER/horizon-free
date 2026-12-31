@@ -46,7 +46,7 @@ BundleItem.getWeightSafe	port	crates/horizon-items/src/bundle.rs::Contents::weig
 BundleItem.getBarWidth	port	crates/horizon-items/src/bundle.rs::Contents::bar
 BundleItem.getBarColor	port	crates/horizon-items/src/bundle.rs::Contents::bar
 BundleItem.removeOneItemFromBundle	port	crates/horizon-items/src/bundle.rs::Contents::remove_one
-BundleItem.getTooltipImage	port	crates/horizon-client/src/item_tooltip.rs::bundle_tooltip	the contents grid, hidden when `minecraft:tooltip_display` hides `minecraft:bundle_contents` (or the whole tooltip); the geometry is `bundle.rs::tooltip_layout`
+BundleItem.getTooltipImage	port	crates/horizon-client/src/item_tooltip/components.rs::bundle_tooltip	the contents grid, hidden when `minecraft:tooltip_display` hides `minecraft:bundle_contents` (or the whole tooltip); the geometry is `bundle.rs::tooltip_layout`
 BundleItem.onDestroyed	port	crates/horizon-client/src/entities/item_entity.rs::ItemEntity::hurt	the damage that empties an item's health makes the bundle's contents item entities where it lay (`bundle::destroyed`)
 BundleItem.playRemoveOneSound	inline	crates/horizon-client/src/game/blocks/block_breaking.rs::Game::drop_bundle_content	BUNDLE_REMOVE_ONE at 0.8, pitch 0.8+rand*0.4, before the drop; menu removals queue the same sound in menu/bundle.rs and lan/menu.rs
 BundleItem.playInsertSound	port	crates/horizon-client/src/menu/bundle.rs::Menu::carried_bundle_click	queues the insert or insert-fail sound

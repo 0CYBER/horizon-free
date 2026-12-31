@@ -28,16 +28,16 @@ CustomModelData.getSafe	port	crates/horizon-assets/src/item_model.rs::custom_dat
 DeathProtection.applyEffects	port	crates/horizon-client/src/game/items/totem.rs::Game::apply_totem	totem use: clears effects, then the totem's regeneration, absorption and fire resistance
 GrowableMutableContainer.replaceSlotItems	inline	crates/horizon-items/src/bundle.rs::Contents::try_insert	gap: minor: the loop that adds slots while items remain is not ported; bundles insert one stack at a time
 ItemAttributeModifiers.compute	inline	crates/horizon-world/src/attributes/mod.rs::Instance::value	item modifiers are added to the attribute instance and summed by operation; slot filtering is in the equipment code
-ItemAttributeModifiers.forEach	inline	crates/horizon-client/src/item_tooltip.rs::attribute_lines	tooltip lines per slot group
+ItemAttributeModifiers.forEach	inline	crates/horizon-client/src/item_tooltip/attributes.rs::attribute_lines	tooltip lines per slot group
 ItemAttributeModifiers.withModifierAdded	missing		minor: the loot set_attributes function (SetAttributesFunction) is not ported; no loot path adds a modifier to a stack
 ItemAttributeModifiers.Builder.add	skip:java
 ItemAttributeModifiers.Entry.matches	inline	crates/horizon-world/src/attributes/mod.rs::Instance::add_or_replace_permanent	modifier identity by id within one attribute
-OminousBottleAmplifier.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::ominous_bottle_line	the Bad Omen line of an ominous bottle, listed in the stack tooltip (stack_tooltip_lines)
+OminousBottleAmplifier.addToTooltip	port	crates/horizon-client/src/item_tooltip/components.rs::ominous_bottle_line	the Bad Omen line of an ominous bottle, listed in the stack tooltip (stack_tooltip_lines)
 SimpleMutableContainer.modifySlots	port	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item_modify	each slot is visited and set
 SimpleMutableContainer.replaceSlotItems	port	crates/horizon-client/src/game/administration/commands/items/execute.rs::Game::cmd_item	/item replace fills slots from the item list
-SulfurCubeContent.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::sulfur_cube_line	"Contains: <block>" on a sulfur cube bucket, in the stack tooltip (stack_tooltip_lines)
-SuspiciousStewEffects.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::stew_lines	the effects of a suspicious stew, in the stack tooltip (stack_tooltip_lines)
-TypedEntityData.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::spawn_egg_peaceful_line	in Peaceful, a spawn egg of a monster shows the red "Disabled in Peaceful" line
+SulfurCubeContent.addToTooltip	port	crates/horizon-client/src/item_tooltip/components.rs::sulfur_cube_line	"Contains: <block>" on a sulfur cube bucket, in the stack tooltip (stack_tooltip_lines)
+SuspiciousStewEffects.addToTooltip	port	crates/horizon-client/src/item_tooltip/components.rs::stew_lines	the effects of a suspicious stew, in the stack tooltip (stack_tooltip_lines)
+TypedEntityData.addToTooltip	port	crates/horizon-client/src/item_tooltip/components.rs::spawn_egg_peaceful_line	in Peaceful, a spawn egg of a monster shows the red "Disabled in Peaceful" line
 TypedEntityData.equals	skip:java
 TypedEntityData.stripId	skip:other		the stored entity data keeps its id; block_entity_item.rs reads it from the tag
 WritableBookContent.getPages	missing		minor: the filtered page text (chat filter) is not ported; pages always show raw text

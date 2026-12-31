@@ -53,16 +53,16 @@ AdvancementCommands.Action.<init>	inline	crates/horizon-client/src/game/administ
 AdvancementCommands.Action.perform	port	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_advancement	loops the targets, counts changes, quiet when no single advancement
 ArgProvider.buildList	skip:java		list builder; tree_data.rs providers builds the entity, block and storage branches directly
 AttributeCommand.register	port	crates/horizon-command/src/tree_world.rs::attribute	attribute syntax tree
-AttributeCommand.getAttributeInstance	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	instance lookup and no-attribute error inside cmd_attribute
-AttributeCommand.getLivingEntity	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	non-living target error inside cmd_attribute
-AttributeCommand.getEntityWithAttribute	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	has-attribute check inside cmd_attribute
-AttributeCommand.getAttributeValue	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	get arm, value times scale
-AttributeCommand.getAttributeBase	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	base get arm, base times scale
-AttributeCommand.getAttributeModifier	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	modifier value get arm
-AttributeCommand.setAttributeBase	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	base set arm
-AttributeCommand.resetAttributeBase	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	base reset arm
-AttributeCommand.addModifier	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	modifier add arm, already-present error
-AttributeCommand.removeModifier	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	modifier remove arm
+AttributeCommand.getAttributeInstance	inline	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	instance lookup and no-attribute error inside cmd_attribute
+AttributeCommand.getLivingEntity	inline	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	non-living target error inside cmd_attribute
+AttributeCommand.getEntityWithAttribute	inline	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	has-attribute check inside cmd_attribute
+AttributeCommand.getAttributeValue	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	get arm, value times scale
+AttributeCommand.getAttributeBase	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	base get arm, base times scale
+AttributeCommand.getAttributeModifier	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	modifier value get arm
+AttributeCommand.setAttributeBase	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	base set arm
+AttributeCommand.resetAttributeBase	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	base reset arm
+AttributeCommand.addModifier	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	modifier add arm, already-present error
+AttributeCommand.removeModifier	port	crates/horizon-client/src/game/administration/commands/world_cmds/attribute.rs::Game::cmd_attribute	modifier remove arm
 BanIpCommands.register	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::execute_command	"ban-ip" and "pardon-ip" are dispatched to cmd_ip_bans on a dedicated server (dedicated_lists is vanilla's DEDICATED selection); lan/command_order.rs lists them
 BanIpCommands.banIpOrName	port	crates/horizon-client/src/game/administration/commands/profiles.rs::Game::cmd_ip_bans	an address, or a name resolved through the guests' own addresses, goes in the ip ban list with its source and reason; a target that is neither gets commands.banip.invalid
 BanListCommands.register	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::execute_command	"banlist", "banlist.ips" and "banlist.players" are dispatched to cmd_banlist on a dedicated server

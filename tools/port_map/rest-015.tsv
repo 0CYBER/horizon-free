@@ -109,8 +109,8 @@ ReloadCommand.reloadPacks	port	crates/horizon-client/src/game/administration/fun
 ReturnCommand.ReturnFailCustomExecutor.run	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_return	return fail branch: finish_return with no value
 ReturnCommand.ReturnFromCommandCustomModifier.apply	port	crates/horizon-client/src/game/administration/commands/execute.rs::Game::run_return_run	return run: the command's result becomes the frame's return
 ReturnCommand.ReturnValueCustomExecutor.run	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::cmd_return	return value branch: finish_return with the value
-RideCommand.mount	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_ride	mount branch with already-riding, player and loop checks
-RideCommand.dismount	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_ride	dismount branch
+RideCommand.mount	port	crates/horizon-client/src/game/administration/commands/world_cmds/ride.rs::Game::cmd_ride	mount branch with already-riding, player and loop checks
+RideCommand.dismount	port	crates/horizon-client/src/game/administration/commands/world_cmds/ride.rs::Game::cmd_ride	dismount branch
 RotateCommand.register	port	crates/horizon-command/src/tree_world.rs::rotate_swing	rotate literal with entity, facing and rotation syntax
 SaveAllCommand.register	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_metadata	gap: minor: the full save exists here (level, advancements, scoreboard, world state) but no /save-all literal reaches it
 SayCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	say literal; message delivery is Game::cmd_say
@@ -150,8 +150,8 @@ SpawnArmorTrimsCommand.register	port	crates/horizon-command/src/vanilla.rs::regi
 SpawnArmorTrimsCommand.spawnArmorTrim	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spawn_armor_trims	one pattern: its material plane of stands around the executing player; an unregistered pattern fails with Invalid pattern before anything spawns
 SpawnArmorTrimsCommand.spawnArmorTrims	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spawn_armor_trims	grid sorted by vanilla's pattern/material orders (unknown entries first), first item's stands named in the material's colour; gap: pattern/material lists and descriptions are read from the resources' data folders, not the server registries, so a world datapack's own trim entries are not spawned
 SpawnArmorTrimsCommand.findEquippableItemsWithAssets	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spawn_armor_trims	items with a humanoid-armor equippable slot and an equipment asset, in item registry order
-SpreadPlayersCommand.spreadPlayers	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	spreads targets around the centre with spread distance, max range and max height
-SpreadPlayersCommand.getNumberOfTeams	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	team count via team_of in respectTeams mode
-SpreadPlayersCommand.spreadPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	collision loop with the 10000-iteration cap, clamp and safe-spot check
-SpreadPlayersCommand.setPlayerPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	teleports each target and computes the average distance
-SpreadPlayersCommand.createInitialPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	random start points in the box
+SpreadPlayersCommand.spreadPlayers	port	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	spreads targets around the centre with spread distance, max range and max height
+SpreadPlayersCommand.getNumberOfTeams	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	team count via team_of in respectTeams mode
+SpreadPlayersCommand.spreadPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	collision loop with the 10000-iteration cap, clamp and safe-spot check
+SpreadPlayersCommand.setPlayerPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	teleports each target and computes the average distance
+SpreadPlayersCommand.createInitialPositions	inline	crates/horizon-client/src/game/administration/commands/world_cmds/spreadplayers.rs::Game::cmd_spreadplayers	random start points in the box
