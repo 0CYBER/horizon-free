@@ -461,19 +461,20 @@ downloaded on the owner's behalf. `horizon-server` looks for prepared resources 
    installer's `game-files` (below), or a checkout.
 
 If none is found, `init` says where it looked. Today the owner runs `horizon-prepare --prepare --server-jar
-PATH` from the release folder (it needs a JDK and the client files, as for playing), or copies a folder
-prepared on their own computer to the server (`scp -r`). Planned wrappers:
+PATH` from the release folder (it needs a JDK and the client files, as for playing), or copies the resulting folder
+to the server (`scp -r`) and runs `horizon-server import-resources DIR` there. `import-resources` first checks
+the folder: `horizon-resources.json` is there and names Minecraft 26.4.1, the required derived files are present,
+`facts.json` and `block-tags.json` match the hashes present in the manifest, and the font and texture folders
+aren't empty; otherwise it lists what is wrong and changes nothing. It copies next to the destination and renames
+the copy in, so a failure partway keeps the old copy. The destination is the first place the server reads:
+`[engine] resources` when set, else `resources/` in the server folder when it exists or the server wasn't installed
+by `install.sh` or `install.ps1`, else the installer's `game-files/horizon-client/26.4.1` (where the release's
+`.local/horizon-client` points). It ends by saying to start or restart the server.
+
+Planned wrapper:
 
 - **On this machine:** `horizon-server prepare --server-jar PATH` runs `horizon-prepare` on the owner's own
   server jar plus their launcher install.
-- **Prepared elsewhere:** `horizon-server import-resources DIR` copies a folder prepared on the owner's own
-  computer, for example by the launcher, to a headless machine. It first checks the folder: `horizon-resources.json`
-  is there and names Minecraft 26.4.1, the derived files match their checksums, and the font and texture folders
-  aren't empty; otherwise it lists what is wrong and changes nothing. It copies next to the destination and
-  renames the copy in, so a failure partway keeps the old copy. The destination is the first place the server
-  reads: `[engine] resources` when set, else `resources/` in the server folder when it exists or the server
-  wasn't installed by `install.sh`, else the installer's `game-files/horizon-client/26.4.1` (where the release's
-  `.local/horizon-client` points). It ends by saying to start or restart the server.
 
 A server-only `prepare` (from `server.jar` alone, without the client jar or a JDK) is the follow-up that
 removes the last Java step. It needs a list of which prepared files the server really reads, and that list
