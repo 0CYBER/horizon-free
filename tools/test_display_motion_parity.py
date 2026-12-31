@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare where a display sits on what it rides, and how it eases to the moves it is sent, with vanilla.
+"""Compare where a display sits on what it rides, how it eases to its moves, and what each frame shows of it, with vanilla.
 
 Servers put names, models and seats together out of displays that ride interactions, armor stands, dropped
 items and other entities, and move them with a teleport_duration. The Java oracle creates each vehicle, seats
@@ -7,6 +7,11 @@ an item display on it (Entity.positionRider) and, for the moves, hands the clien
 position, a rotation or both before the commonTick and rideTick of each tick. Horizon runs its remote client in
 an isolated headless process with a memory connection: the same entities, metadata, attributes, passengers and
 moves come in as packets. Positions and angles are compared bit for bit.
+
+For the frames, a block or item display is sent metadata at some ticks, and a frame is drawn before and after each
+one: what a display shows changes at its next tick, and nothing shows before the first. The oracle submits the
+display's state through DisplayRenderer.submit; Horizon draws it with the geometry of its own frames. What is drawn
+and the box of its cube are compared.
 """
 import argparse
 import json
@@ -72,21 +77,48 @@ def cases():
     moves = [dict(rides=rides, duration=duration, ticks=16, moves=packets)
              for duration in (0, 1, 2, 3, 7, 80)
              for rides, sequences in ((True, turns), (False, turns + both)) for packets in sequences]
-    for kind, rows in (('seat', seats), ('move', moves)):
+    # [tick, metadata]: what a display is sent before that tick. Both blocks (and both items) are full cubes.
+    small, wide = [.02, .02, .02], [3., 1., .5]
+    sequences = [
+        [],
+        [[0, dict(show=0, scale=small)]],
+        [[0, dict(show=0)], [1, dict(scale=small, translation=[0., 2., 0.])]],
+        [[0, dict(show=0, scale=small)], [2, dict(show=1, scale=wide)]],
+        [[0, dict(show=0, scale=small)], [2, dict(show=1)]],
+        # Sent once the display has ticked: there is nothing to interpolate from yet.
+        [[2, dict(show=0, scale=small, duration=4)]],
+        [[2, dict(duration=4)], [3, dict(show=0, scale=small)]],
+        [[0, dict(show=0, scale=small)], [1, dict(scale=wide, delay=0, duration=3)], [3, dict(show=1)]],
+        [[0, dict(show=0, scale=small, delay=0, duration=2)], [2, dict(show=1, scale=wide, delay=1)]],
+    ]
+    frames = [dict(kind=kind, ticks=7, sent=sent) for kind in ('block', 'item') for sent in sequences]
+    for kind, rows in (('seat', seats), ('move', moves), ('frame', frames)):
         for i, row in enumerate(rows):
             row['name'] = f'{kind}-{i}'
-    return dict(seats=seats, moves=moves)
+    return dict(seats=seats, moves=moves, frames=frames)
+
+
+def same_frame(n, r):
+    """Vanilla multiplies the cube by the pose in another order than Horizon: its box may be a rounding away."""
+    if n is None or r is None:
+        return n is r
+    return n['show'] == r['show'] and all(abs(a - b) < 1e-5 for a, b in zip(n['box'], r['box'], strict=True))
 
 
 def compare_outputs(inputs, native, rust):
-    """The seats and moves that differ: the input, vanilla's side and Horizon's, at the first tick that does."""
-    out = dict(seats=[], moves=[])
+    """The seats, moves and frames that differ: the input, vanilla's side and Horizon's, at the first that does."""
+    out = dict(seats=[], moves=[], frames=[])
     for part, differ in out.items():
         names = [row['name'] for row in inputs[part]]
         assert names == [row['name'] for row in native[part]] == [row['name'] for row in rust[part]], part
         for case, n, r in zip(inputs[part], native[part], rust[part]):
             if part == 'seats' and n != r:
                 differ.append((case, n['position'], r['position']))
+            elif part == 'frames':
+                assert len(n['frames']) == len(r['frames']) == 2 * case['ticks'], case
+                wrong = [(frame, *pair) for frame, pair in enumerate(zip(n['frames'], r['frames']))
+                         if not same_frame(*pair)]
+                differ += [(case, *wrong[0])] if wrong else []
             elif n != r:
                 assert len(n['ticks']) == len(r['ticks']) == case['ticks'], case
                 differ.append((case, *next((tick, *pair) for tick, pair in enumerate(zip(n['ticks'], r['ticks']))
@@ -153,7 +185,8 @@ def main():
         raise AssertionError(f'{wrong} differ from vanilla (input, tick, vanilla, Horizon):\n{first}')
     assert hashes == {name: lab.digest(lab.ROOT / name, 'sha256') for name in SOURCES}, 'sources changed during validation'
     lab.write_json(report, dict(minecraft=lock['minecraft']['version'], seats=len(inputs['seats']),
-                                moves=len(inputs['moves']), output_sha256=lab.digest(work / 'rust.json', 'sha256'),
+                                moves=len(inputs['moves']), frames=len(inputs['frames']),
+                                output_sha256=lab.digest(work / 'rust.json', 'sha256'),
                                 source_hashes=hashes, scope=__doc__))
     print(f'display motion: {count} match vanilla')
 

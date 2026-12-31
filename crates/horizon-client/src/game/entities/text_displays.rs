@@ -21,12 +21,23 @@ pub(super) enum Shows {
     Item,
 }
 
+/// The block or item a display was last sent.
+#[derive(Default)]
+struct Sent {
+    /// `BlockDisplay.DATA_BLOCK_STATE_ID`.
+    block: Option<BlockStateId>,
+    /// `ItemDisplay.DATA_ITEM_STACK_ID` and `DATA_ITEM_DISPLAY_ID`.
+    item: Option<ItemStack>,
+    item_display: u8,
+}
+
 pub(super) struct RemoteTextDisplay {
     pub data: TextDisplayData,
     shows: Shows,
-    /// `BlockDisplay.DATA_BLOCK_STATE_ID`.
+    sent: Sent,
+    /// What a frame draws: `Display.updateRenderSubState` takes it from `sent` in the tick that
+    /// takes the transformation in (`shown`).
     block: Option<BlockStateId>,
-    /// `ItemDisplay.DATA_ITEM_STACK` and `DATA_ITEM_DISPLAY_ID`.
     item: Option<ItemStack>,
     item_display: u8,
     from: TextDisplayData,
@@ -44,6 +55,8 @@ pub(super) struct RemoteTextDisplay {
     dirty: bool,
     start_dirty: bool,
     duration_dirty: bool,
+    /// Whether `Display.renderState` is set: `DisplayRenderer.submit` draws nothing before the
+    /// first tick that took metadata in.
     initialized: bool,
     /// `Display.lastProgress`: the progress the last frame drew, where a new
     /// interpolation starts from.
@@ -89,6 +102,7 @@ impl RemoteTextDisplay {
         Self {
             data: Default::default(),
             shows,
+            sent: Default::default(),
             block: None,
             item: None,
             item_display: 0,
@@ -104,7 +118,7 @@ impl RemoteTextDisplay {
             age: 0,
             start: 0,
             duration: 0,
-            dirty: true,
+            dirty: false,
             start_dirty: false,
             duration_dirty: false,
             initialized: false,
@@ -158,6 +172,10 @@ impl RemoteTextDisplay {
     pub(super) fn tick_rotation(&self) -> [f32; 2] {
         self.rotation
     }
+    /// The block or the item a frame draws.
+    pub(super) fn drawn_content(&self) -> (Option<BlockStateId>, Option<&ItemStack>) {
+        (self.block, self.item.as_ref())
+    }
     fn progress(&self, partial: f32) -> f32 {
         if self.duration <= 0 {
             1.0
@@ -182,16 +200,16 @@ impl RemoteTextDisplay {
         for (id, _, value) in values {
             match (self.shows, id, value) {
                 (Shows::Block, 23, Value::Id(state)) => {
-                    self.block = Some(BlockStateId(u32::try_from(*state).unwrap_or(0)));
+                    self.sent.block = Some(BlockStateId(u32::try_from(*state).unwrap_or(0)));
                 }
-                (Shows::Item, 24, Value::Byte(context)) => self.item_display = *context as u8,
+                (Shows::Item, 24, Value::Byte(context)) => self.sent.item_display = *context as u8,
                 _ => {}
             }
         }
         if let Some(item) = item
             && self.shows == Shows::Item
         {
-            self.item = item;
+            self.sent.item = item;
         }
     }
     pub fn metadata(&mut self, values: &[(u8, i32, Value)]) {
@@ -240,6 +258,9 @@ impl RemoteTextDisplay {
                 self.data.clone()
             };
             self.shown = self.data.clone();
+            self.block = self.sent.block;
+            self.item.clone_from(&self.sent.item);
+            self.item_display = self.sent.item_display;
             self.initialized = true;
         }
         self.dirty = false;
@@ -390,7 +411,9 @@ impl Game<'_> {
             };
             let _span = horizon_client::spans::guard(span);
             self.mark_entity(out.len(), kind);
-            for (id, display) in in_spawn_order(&mut displays, |d| d.shows == shows) {
+            for (id, display) in
+                in_spawn_order(&mut displays, |d| d.shows == shows && d.initialized)
+            {
                 display.last_progress = display.progress(partial as f32);
                 let d = display.shown.blend(&display.from, display.last_progress);
                 let position = display.previous.lerp(display.position, partial);
@@ -863,6 +886,7 @@ mod tests {
     #[test]
     fn metadata_and_position_interpolation_keep_their_separate_clocks() {
         let mut d = RemoteTextDisplay::new(Shows::Text, [0.0; 3], 0.0);
+        d.metadata(&[(11, 0, Value::Floats(vec![0.0; 3]))]);
         d.tick();
         d.metadata(&[
             (8, 1, Value::Int(0)),
@@ -1138,7 +1162,9 @@ mod tests {
             ] {
                 let state = game.pack.assets.registry.default_state(name).unwrap();
                 let mut d = RemoteTextDisplay::new(Shows::Block, [0.0, 64.0, -2.0], 0.0);
-                d.block = Some(state);
+                let block = [(23, 14, Value::Id(state.0 as i32))];
+                d.metadata(&block);
+                d.show(&block, None);
                 d.tick();
                 game.text_displays.insert(id, d);
             }
@@ -1157,6 +1183,7 @@ mod tests {
             let mut display = RemoteTextDisplay::new(Shows::Text, [0.0, 0.0, -5.0], 0.0);
             display.data.text =
                 std::sync::Arc::new(horizon_client::text::Text::literal("Shop\n§k0123456789"));
+            display.dirty = true;
             display.tick();
             game.text_displays.insert(1, display);
             let mut draw = |seed| {

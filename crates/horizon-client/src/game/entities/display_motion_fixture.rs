@@ -1,5 +1,5 @@
-//! Where a client seats a display on what it rides, and how the display eases to the moves it is
-//! sent: `tools/test_display_motion_parity.py` compares both with vanilla.
+//! Where a client seats a display on what it rides, how the display eases to the moves it is sent
+//! and what each frame shows of it: `tools/test_display_motion_parity.py` compares them with vanilla.
 use super::Game;
 use horizon_client::{Result, motion::PlayerMotion};
 use horizon_core::geometry::Vec3;
@@ -16,6 +16,7 @@ use std::path::Path;
 struct Inputs {
     seats: Vec<Seat>,
     moves: Vec<Moves>,
+    frames: Vec<Frames>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +41,26 @@ struct Moves {
     ticks: u32,
     /// The tick, the way in 1/4096 of a block, the packed yaw and pitch.
     moves: Vec<(u32, Option<[i16; 3]>, Option<(i8, i8)>)>,
+}
+
+#[derive(Deserialize)]
+struct Frames {
+    name: String,
+    /// `block` or `item`.
+    kind: String,
+    ticks: u32,
+    /// The metadata sent before a tick.
+    sent: Vec<(u32, Metadata)>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    /// Stone or a gold block.
+    show: Option<u8>,
+    translation: Option<[f32; 3]>,
+    scale: Option<[f32; 3]>,
+    delay: Option<i32>,
+    duration: Option<i32>,
 }
 
 const VEHICLE: i32 = 2;
@@ -149,6 +170,67 @@ impl Game<'_> {
         Ok(ticks)
     }
 
+    fn fixture_metadata(&mut self, block: bool, sent: &Metadata) -> Result<()> {
+        let mut values = Vec::new();
+        for (index, value) in [(8, sent.delay), (9, sent.duration)] {
+            values.extend(value.map(|v| (index, serializer::INT, Value::Int(v))));
+        }
+        for (index, value) in [(11, sent.translation), (12, sent.scale)] {
+            values.extend(value.map(|v| (index, serializer::VECTOR3, Value::Floats(v.to_vec()))));
+        }
+        if let Some(show) = sent.show {
+            let name = ["minecraft:stone", "minecraft:gold_block"][usize::from(show)];
+            values.push(if block {
+                let state = self.pack.assets.registry.default_state(name);
+                let state = state.ok_or_else(|| format!("no block {name}"))?;
+                (23, serializer::BLOCK_STATE, Value::Id(state.0 as i32))
+            } else {
+                let stack = horizon_client::items::ItemStack::new(name, 1);
+                let stack = self.to_network(&Some(stack));
+                (23, serializer::ITEM_STACK, Value::Item(stack))
+            });
+        }
+        self.handle_packet(C::SetEntityData(play::SetEntityData {
+            id: DISPLAY,
+            values,
+        }))
+    }
+
+    /// What a frame halfway to the next tick draws of the display: its model's box around the
+    /// display's position.
+    fn fixture_frame(&mut self) -> serde_json::Value {
+        let camera = self.text_displays[&DISPLAY].position();
+        let mut out = Vec::new();
+        self.block_item_display_geometry(camera, 0.5, &mut out);
+        if out.is_empty() {
+            return serde_json::Value::Null;
+        }
+        let points = || out.iter().map(|v| glam::Vec3::from_array(v.pos));
+        let lo = points().fold(glam::Vec3::INFINITY, glam::Vec3::min);
+        let hi = points().fold(glam::Vec3::NEG_INFINITY, glam::Vec3::max);
+        let show = match self.text_displays[&DISPLAY].drawn_content() {
+            (Some(state), _) => format!("block {}", self.res.facts().get(state).name),
+            (_, stack) => format!("item {}", stack.map_or("", |s| &*s.item)),
+        };
+        json!({ "show": show, "box": [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z] })
+    }
+
+    fn fixture_frames(&mut self, case: &Frames) -> Result<Vec<serde_json::Value>> {
+        let ids = vec![DISPLAY, VEHICLE];
+        self.handle_packet(C::RemoveEntities(play::RemoveEntities { ids }))?;
+        self.fixture_entity(DISPLAY, &format!("minecraft:{}_display", case.kind))?;
+        let mut frames = Vec::new();
+        for tick in 0..case.ticks {
+            for (_, sent) in case.sent.iter().filter(|s| s.0 == tick) {
+                self.fixture_metadata(case.kind == "block", sent)?;
+            }
+            frames.push(self.fixture_frame());
+            self.tick_remote_entities(true);
+            frames.push(self.fixture_frame());
+        }
+        Ok(frames)
+    }
+
     pub(super) fn run_display_motion_fixture(&mut self, directory: &Path) -> Result<()> {
         let inputs: Inputs =
             serde_json::from_str(&std::fs::read_to_string(directory.join("inputs.json"))?)?;
@@ -168,9 +250,13 @@ impl Game<'_> {
         for case in &inputs.moves {
             moves.push(json!({ "name": case.name, "ticks": self.fixture_moves(case)? }));
         }
+        let mut frames = Vec::new();
+        for case in &inputs.frames {
+            frames.push(json!({ "name": case.name, "frames": self.fixture_frames(case)? }));
+        }
         peer.shutdown();
         self.remote = None;
-        let output = json!({ "seats": seats, "moves": moves });
+        let output = json!({ "seats": seats, "moves": moves, "frames": frames });
         std::fs::write(directory.join("rust.json"), serde_json::to_vec(&output)?)?;
         Ok(())
     }

@@ -4,7 +4,11 @@ import com.google.gson.*;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.Minecraft;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.multiplayer.*;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.DisplayRenderer;
+import net.minecraft.client.renderer.entity.state.DisplayEntityRenderState;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.PacketProcessor;
 import net.minecraft.network.protocol.game.*;
@@ -13,13 +17,18 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.*;
+import org.joml.Vector3f;
 
 /**
  * Where vanilla seats a display on each vehicle (Entity.positionRider), and how a display eases to the moves it
  * is sent: the client's own handleMoveEntity, then commonTick, then rideTick if it rides, as ClientLevel calls
- * them. Only the level, empty, and the packet thread are stand-ins.
+ * them. Then what each frame shows of a display that is sent metadata: DisplayRenderer.submit decides whether and
+ * under which pose. Only the level, empty, the packet thread and the model, a cube, are stand-ins.
  */
 public final class VanillaDisplayMotionOracle {
     static class Empty extends VanillaBoatRiderOracle.Lvl {
@@ -109,6 +118,94 @@ public final class VanillaDisplayMotionOracle {
         return row;
     }
 
+    static final class Shown extends DisplayEntityRenderState {
+        String show;
+        @Override public boolean hasSubState() { return show != null; }
+    }
+
+    /** DisplayRenderer up to submitInner, where the model would go: the box of its cube under that pose. */
+    static class Cube extends DisplayRenderer<Display, Object, Shown> {
+        JsonElement drawn;
+        Cube() { super(null); }
+        @Override public Shown createRenderState() { return new Shown(); }
+        @Override protected void submitInner(Shown state, PoseStack pose, SubmitNodeCollector out, int light, float progress) {
+            // A block's model spans its block; an item's is centred.
+            float from = state.show.startsWith("item") ? -0.5F : 0.0F;
+            Vector3f lo = new Vector3f(Float.POSITIVE_INFINITY), hi = new Vector3f(Float.NEGATIVE_INFINITY);
+            for (int i = 0; i < 8; i++) {
+                Vector3f at = pose.last().pose().transformPosition(from + (i & 1), from + (i >> 1 & 1), from + (i >> 2), new Vector3f());
+                lo.min(at);
+                hi.max(at);
+            }
+            JsonArray box = new JsonArray();
+            for (float v : new float[]{lo.x, lo.y, lo.z, hi.x, hi.y, hi.z}) box.add(v);
+            JsonObject row = new JsonObject();
+            row.addProperty("show", state.show);
+            row.add("box", box);
+            drawn = row;
+        }
+    }
+
+    static JsonElement frame(Cube renderer, Display display) {
+        Shown state = new Shown();
+        // DisplayRenderer.extractRenderState and its subclasses', without the camera and the model.
+        state.renderState = display.renderState();
+        state.interpolationProgress = display.calculateInterpolationProgress(0.5F);
+        if (display instanceof Display.BlockDisplay block && block.blockRenderState() != null
+                && !block.blockRenderState().blockState().isAir())
+            state.show = "block " + BuiltInRegistries.BLOCK.getKey(block.blockRenderState().blockState().getBlock());
+        if (display instanceof Display.ItemDisplay item && item.itemRenderState() != null
+                && !item.itemRenderState().itemStack().isEmpty())
+            state.show = "item " + BuiltInRegistries.ITEM.getKey(item.itemRenderState().itemStack().getItem());
+        renderer.drawn = JsonNull.INSTANCE;
+        renderer.submit(state, new PoseStack(), null, null);
+        return renderer.drawn;
+    }
+
+    static JsonObject frames(Empty level, JsonObject c) throws Exception {
+        boolean block = c.get("kind").getAsString().equals("block");
+        var display = (Display) create(level, block ? "minecraft:block_display" : "minecraft:item_display");
+        Cube renderer = VanillaBoatRiderOracle.make(Cube.class);
+        JsonArray frames = new JsonArray();
+        for (int tick = 0; tick < c.get("ticks").getAsInt(); tick++) {
+            for (var sent : c.getAsJsonArray("sent"))
+                if (sent.getAsJsonArray().get(0).getAsInt() == tick)
+                    display.getEntityData().assignValues(metadata(sent.getAsJsonArray().get(1).getAsJsonObject(), block));
+            frames.add(frame(renderer, display));
+            display.commonTick();
+            display.tick();
+            frames.add(frame(renderer, display));
+        }
+        JsonObject row = new JsonObject();
+        row.add("name", c.get("name"));
+        row.add("frames", frames);
+        return row;
+    }
+
+    @SuppressWarnings("unchecked")
+    static <T> void value(List<SynchedEntityData.DataValue<?>> out, Class<?> owner, String accessor, T value) throws Exception {
+        out.add(SynchedEntityData.DataValue.create(
+            (EntityDataAccessor<T>) VanillaBoatRiderOracle.field(owner, accessor).get(null), value));
+    }
+
+    static List<SynchedEntityData.DataValue<?>> metadata(JsonObject sent, boolean block) throws Exception {
+        var out = new ArrayList<SynchedEntityData.DataValue<?>>();
+        if (sent.has("delay")) value(out, Display.class, "DATA_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS_ID", sent.get("delay").getAsInt());
+        if (sent.has("duration")) value(out, Display.class, "DATA_TRANSFORMATION_INTERPOLATION_DURATION_ID", sent.get("duration").getAsInt());
+        for (String part : new String[]{"translation", "scale"}) {
+            if (!sent.has(part)) continue;
+            JsonArray v = sent.getAsJsonArray(part);
+            value(out, Display.class, "DATA_" + part.toUpperCase(Locale.ROOT) + "_ID",
+                (org.joml.Vector3fc) new Vector3f(v.get(0).getAsFloat(), v.get(1).getAsFloat(), v.get(2).getAsFloat()));
+        }
+        if (sent.has("show")) {
+            boolean first = sent.get("show").getAsInt() == 0;
+            if (block) value(out, Display.BlockDisplay.class, "DATA_BLOCK_STATE_ID", (first ? Blocks.STONE : Blocks.GOLD_BLOCK).defaultBlockState());
+            else value(out, Display.ItemDisplay.class, "DATA_ITEM_STACK_ID", new ItemStack(first ? Items.STONE : Items.GOLD_BLOCK));
+        }
+        return out;
+    }
+
     public static void main(String[] args) throws Exception {
         ParityData.init();
         VanillaVehicleContainerOracle.reflect();
@@ -116,11 +213,13 @@ public final class VanillaDisplayMotionOracle {
         VanillaBoatRiderOracle.field(Level.class, "registryAccess").set(level, ParityData.access);
         JsonObject inputs = JsonParser.parseString(Files.readString(Path.of(args[0]))).getAsJsonObject();
         JsonObject out = new JsonObject();
-        JsonArray seats = new JsonArray(), moves = new JsonArray();
+        JsonArray seats = new JsonArray(), moves = new JsonArray(), frames = new JsonArray();
         for (var c : inputs.getAsJsonArray("seats")) seats.add(seat(level, c.getAsJsonObject()));
         for (var c : inputs.getAsJsonArray("moves")) moves.add(move(level, c.getAsJsonObject()));
+        for (var c : inputs.getAsJsonArray("frames")) frames.add(frames(level, c.getAsJsonObject()));
         out.add("seats", seats);
         out.add("moves", moves);
+        out.add("frames", frames);
         Files.writeString(Path.of(args[1]), out.toString());
     }
 }

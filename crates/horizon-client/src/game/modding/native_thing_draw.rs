@@ -644,6 +644,12 @@ mod tests {
                         let stack = ItemStack::new("minecraft:diamond", 1);
                         Value::Item(game.to_network(&Some(stack)))
                     }),
+                    // A display is drawn once it was sent what it shows.
+                    "minecraft:block_display" => (23, 14, Value::Id(1)),
+                    "minecraft:item_display" => (23, 7, {
+                        let stack = ItemStack::new("minecraft:diamond", 1);
+                        Value::Item(game.to_network(&Some(stack)))
+                    }),
                     "minecraft:text_display" => (
                         23,
                         5,
