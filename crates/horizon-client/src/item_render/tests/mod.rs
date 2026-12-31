@@ -252,6 +252,40 @@ fn archive_item_definitions_masks_and_glint_need_no_extracted_files() {
     fs::remove_dir(&folder).unwrap();
 }
 
+/// SpriteResourceLoader leaves out an image whose size is no multiple of the frame size its
+/// `.mcmeta` names, and the missing sprite stands in: a 32 by 32 texture with 64 by 32 frames
+/// (minecolonies' cartographer hut block) gives no mask.
+#[test]
+fn a_frame_wider_than_its_image_leaves_the_sprite_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("assets/example/textures/block");
+    fs::create_dir_all(&dir).unwrap();
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 32, 32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[255; 32 * 32 * 4])
+            .unwrap();
+    }
+    fs::write(dir.join("hut.png"), png).unwrap();
+    fs::write(
+        dir.join("hut.png.mcmeta"),
+        br#"{"animation":{"frametime":1,"width":64,"height":32}}"#,
+    )
+    .unwrap();
+    let sprites = FileSprites {
+        root: horizon_assets::resource_source::ResourceSource::directory(root.path().to_owned()),
+        permutations: Vec::new(),
+        cache: Mutex::default(),
+        translucent: RwLock::default(),
+    };
+    assert!(sprites.mask("example:block/hut").is_none());
+}
+
 #[test]
 fn custom_model_flags_select_their_model_after_stack_nbt_decoding() {
     let mut actual = Vec::new();

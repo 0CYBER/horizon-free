@@ -105,7 +105,9 @@ impl FileSprites {
             }
             None => (iw, ih),
         };
-        if w == 0 || h == 0 {
+        // SpriteResourceLoader leaves out an image whose size is no multiple of its frame size
+        // (the missing sprite stands in), as the atlas does (sprites/loading.rs).
+        if w == 0 || h == 0 || !iw.is_multiple_of(w) || !ih.is_multiple_of(h) {
             return None;
         }
         let columns = iw / w;
