@@ -20,6 +20,7 @@ is divided by the workload's operations.
 | `command.selector_type_128` | `execute as @e[type=...] run data get entity @s Health`, parsed and run, 128 mobs | a command |
 | `command.selector_nearest_128` | `execute at @e[type=...,sort=nearest,limit=4,distance=..48] if block ...` | a command |
 | `chunk.save` | a chunk's snapshot with its block entities, its NBT, the bytes, zlib | a chunk |
+| `packet.encode` | clientbound entity movement and head rotation through `Clientbound::encode` | a packet body |
 | `chunk.load` | inflate, read the NBT, decode the chunk | a chunk |
 | `mod.hook.no_listener` | the entity tick hook fired with no mod installed | a call |
 | `mod.hook.native_listener` | the same with one native mod listening | a call |
@@ -35,6 +36,12 @@ Overworld, advance the parked Nether's game time and hub clock, and run two leve
 
 The two sizes of the mob and hopper workloads show a cost that grows faster than the count: the cost per mob or hopper at
 2,048 against 128.
+
+`packet.encode` repeats four updates 4,096 times (position, position with rotation, rotation,
+head rotation) with one- and two-byte entity IDs. It measures encoding the ID and payload into
+a fresh buffer per packet and retaining the bodies in a preallocated list. The recorder hashes
+all 16,384 bodies and the workload checks each against fixed wire bytes outside the measured
+region. Framing, compression, transport and handling are excluded.
 
 Three metrics per workload:
 
@@ -55,7 +62,7 @@ A series also starts again, with no step flagged, when the CPU model, the Rust v
 changes: counts taken on either side of such a change are not compared. Whether instruction counts are the same on
 two CPU models is not verified; the runs that measured the noise were on one.
 
-Not measured yet: chunk meshing, the render frame, packet encoding and handling, a wasm listener and the wasm
+Not measured yet: chunk meshing, the render frame, packet handling, a wasm listener and the wasm
 boundary, a point or replaced function call, registry and tag lookups. Allocated bytes are not recorded, only the
 number of allocator calls.
 
