@@ -84,6 +84,8 @@ pub(crate) use prebuilt::RULES;
 pub use prebuilt::{compiling as compiling_mod, Refusal};
 pub use registry_inventory::Inventory as RegistryInventory;
 pub(crate) use runner::check_cancelled;
+#[cfg(all(test, unix))]
+use runner::run_checked_inner;
 pub use runner::{
     append_log, arm_cancel, begin_log, cache_error, cancel, clear_log, compile_failed_mod,
     deliver_once, failure, log_path, refused_mod, CANCELLED,
@@ -93,7 +95,7 @@ use runner::{
     run_checked_streaming, run_verbose, timed, write_verbose_block, Ran, CANCEL,
 };
 #[cfg(test)]
-use runner::{diagnostic, holding_cargo_home, run_checked_inner};
+use runner::{diagnostic, holding_cargo_home};
 pub(crate) use source_fetch::unpack_archive;
 pub use source_fetch::Operation;
 use source_fetch::{

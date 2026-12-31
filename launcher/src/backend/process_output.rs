@@ -396,17 +396,12 @@ impl Drop for FinishOnDrop {
 
 #[cfg(unix)]
 type FileId = (u64, u64);
-#[cfg(not(unix))]
-type FileId = ();
 
 #[cfg(unix)]
 fn file_id(meta: &std::fs::Metadata) -> FileId {
     use std::os::unix::fs::MetadataExt;
     (meta.dev(), meta.ino())
 }
-
-#[cfg(not(unix))]
-fn file_id(_meta: &std::fs::Metadata) -> FileId {}
 
 fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
@@ -425,14 +420,15 @@ fn open_regular_nofollow(path: &Path) -> io::Result<std::fs::File> {
 
 struct OpenCapture {
     file: std::fs::File,
+    #[cfg(unix)]
     id: FileId,
     offset: u64,
 }
 
 /// Best-effort live tail reader for a holder-captured `stdout.log` or `stderr.log` file.
 ///
-/// Follows rotation (`stdout.log` -> `stdout.log.1`) and truncation, handles delayed file
-/// creation (the file only appears once `Capture::install` runs inside the game), and performs
+/// Follows rotation on Unix (`stdout.log` -> `stdout.log.1`) and truncation everywhere.
+/// Handles delayed file creation (the file appears when `Capture::install` runs) and performs
 /// one final drain pass after `stop.finish()` before returning EOF. Unexpected open, seek and
 /// read errors are returned: they leave the log incomplete but never fail the child.
 struct CaptureTail {
@@ -461,9 +457,9 @@ impl Read for CaptureTail {
             let Some(cur) = self.open.as_mut() else {
                 match open_regular_nofollow(&self.path) {
                     Ok(file) => {
-                        let meta = file.metadata()?;
                         self.open = Some(OpenCapture {
-                            id: file_id(&meta),
+                            #[cfg(unix)]
+                            id: file_id(&file.metadata()?),
                             file,
                             offset: 0,
                         });
@@ -485,6 +481,7 @@ impl Read for CaptureTail {
             match cur.file.read(buf) {
                 Ok(0) => {
                     match std::fs::symlink_metadata(&self.path) {
+                        #[cfg(unix)]
                         Ok(meta) if meta.is_file() && file_id(&meta) != cur.id => {
                             // Rotated: drain any remaining bytes on the old inode before switching.
                             match cur.file.read(buf) {
