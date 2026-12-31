@@ -14,7 +14,7 @@ use syn::Item;
 pub struct ModuleFile {
     pub module: String,
     pub path: PathBuf,
-    /// The conditions of the `mod` declarations that lead to it, outermost first.
+    /// The conditions of the `mod` declarations and `include!` calls that lead to it, outermost first.
     pub cfg: Vec<String>,
 }
 
@@ -118,7 +118,10 @@ fn children(
                 module.to_owned(),
                 include_directory.join(relative.value()),
                 dir.to_owned(),
-                cfg.to_vec(),
+                cfg.iter()
+                    .cloned()
+                    .chain(conditions(&included.attrs))
+                    .collect(),
             ));
         }
         let Item::Mod(declared) = item else { continue };

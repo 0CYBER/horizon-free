@@ -77,6 +77,8 @@ pub(crate) fn signature_exclusion(
                     Some("conditional function")
                 } else if path.is_ident("test") {
                     Some("test function")
+                } else if path.is_ident("target_feature") {
+                    Some("target_feature")
                 } else if path.is_ident("track_caller") {
                     Some("track_caller")
                 } else if path.is_ident("inline")

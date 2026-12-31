@@ -196,6 +196,58 @@ impl ItemStack { fn count(&self) -> u8 { self.cache.count } }"#,
 }
 
 #[test]
+fn reachable_layout_inherits_its_include_condition() {
+    let fixture = shapes_fixture("struct Game { stack: horizon_items::ItemStack }");
+    fixture.put(
+        "crates/horizon-items/src/item_stack.rs",
+        r#"#[cfg(unix)] include!("stack.rs");"#,
+    );
+    fixture.put("crates/horizon-items/src/stack.rs", "struct ItemStack;");
+    let entries = widen_with(&fixture.0, &[]).unwrap().entries;
+    let conditions: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.path == "horizon_items::item_stack::ItemStack")
+        .map(|entry| entry.cfg.as_str())
+        .collect();
+    assert_eq!(conditions, ["unix"]);
+}
+
+#[test]
+fn explicit_item_widens_each_alternative_declaration() {
+    let fixture = shapes_fixture("");
+    fixture.put(
+        "crates/horizon-items/src/item_stack.rs",
+        r#"#[cfg(unix)] include!("unix.rs");
+#[cfg(windows)] include!("windows.rs");"#,
+    );
+    for name in ["unix", "windows"] {
+        fixture.put(
+            &format!("crates/horizon-items/src/{name}.rs"),
+            "struct ItemStack;",
+        );
+    }
+    widen_with(
+        &fixture.0,
+        &[(
+            "internals.txt",
+            "horizon_items::item_stack::ItemStack\n".into(),
+        )],
+    )
+    .unwrap();
+    for name in ["unix", "windows"] {
+        assert_eq!(
+            fs::read_to_string(
+                fixture
+                    .0
+                    .join(format!("crates/horizon-items/src/{name}.rs"))
+            )
+            .unwrap(),
+            "pub struct ItemStack;"
+        );
+    }
+}
+
+#[test]
 fn explicitly_listed_lower_layouts_are_widened() {
     let fixture = shapes_fixture("struct Game {}\n");
     fixture.put(

@@ -349,6 +349,18 @@ fn every_file_the_copy_reads_is_checked_not_only_the_span() {
 }
 
 #[test]
+fn target_feature_functions_have_no_replacement_slot() {
+    let root = fixture();
+    fs::write(
+        root.path().join("crates/horizon-client/src/game.rs"),
+        r#"#[target_feature(enable = "avx2")] fn vectorized() {}"#,
+    )
+    .unwrap();
+    let staged = crate::replace::stage(root.path()).unwrap();
+    assert!(!staged.slots.contains("horizon_client::game::vectorized"));
+}
+
+#[test]
 fn conditional_lint_allowances_preserve_replacement_slots() {
     let root = fixture();
     fs::write(

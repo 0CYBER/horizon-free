@@ -111,7 +111,7 @@ impl Pass {
                 return Err("module not found".into());
             }
             let Some(member) = segments.next() else {
-                let selected = items().find(|(_, item)| match item {
+                let selected = items().filter(|(_, item)| match item {
                     Item::Fn(value) => value.sig.ident == *ident && !test_only(&value.attrs),
                     Item::Struct(value) => value.ident == *ident && !test_only(&value.attrs),
                     Item::Enum(value) => value.ident == *ident && !test_only(&value.attrs),
@@ -122,35 +122,39 @@ impl Pass {
                     Item::Trait(value) => value.ident == *ident && !test_only(&value.attrs),
                     _ => false,
                 });
-                let Some((part, selected)) = selected else {
-                    let extends = items().any(|(_, item)| {
-                        matches!(item, Item::Impl(block) if block.trait_.is_none()
-                            && matches!(&*block.self_ty, syn::Type::Path(ty)
-                                if ty.path.segments.last().is_some_and(|ty| ty.ident == *ident)))
-                    });
-                    let Some((home, _)) = module.rsplit_once("::").filter(|_| extends) else {
-                        return Err("item not found".into());
-                    };
-                    if self.reaching {
-                        return Err("item not found".into());
-                    }
-                    if inline {
-                        return Err("its methods are in an inline module, not a file".into());
-                    }
-                    if guarded {
-                        return Err("its file, or one above it, starts with a `#![cfg]`".into());
-                    }
-                    self.extensions.push(Extension {
-                        path: path.to_owned(),
-                        home: home.to_owned(),
-                        home_cfg,
-                        ident: ident.to_string(),
-                        parts,
-                    });
+                let mut found = false;
+                for (part, item) in selected {
+                    self.cfg.clone_from(&part.cfg);
+                    self.item(part.file, &module, item, false);
+                    found = true;
+                }
+                if found {
                     return Ok(());
+                }
+                let extends = items().any(|(_, item)| {
+                    matches!(item, Item::Impl(block) if block.trait_.is_none()
+                        && matches!(&*block.self_ty, syn::Type::Path(ty)
+                            if ty.path.segments.last().is_some_and(|ty| ty.ident == *ident)))
+                });
+                let Some((home, _)) = module.rsplit_once("::").filter(|_| extends) else {
+                    return Err("item not found".into());
                 };
-                self.cfg.clone_from(&part.cfg);
-                self.item(part.file, &module, selected, false);
+                if self.reaching {
+                    return Err("item not found".into());
+                }
+                if inline {
+                    return Err("its methods are in an inline module, not a file".into());
+                }
+                if guarded {
+                    return Err("its file, or one above it, starts with a `#![cfg]`".into());
+                }
+                self.extensions.push(Extension {
+                    path: path.to_owned(),
+                    home: home.to_owned(),
+                    home_cfg,
+                    ident: ident.to_string(),
+                    parts,
+                });
                 return Ok(());
             };
             if segments.next().is_none() {
