@@ -112,6 +112,44 @@ class ClaimTests(unittest.TestCase):
                 do("/claim", api)
             self.assertEqual(api.calls, [], name)
 
+    def test_design_claim_needs_a_live_independent_approval_even_with_a_label(self):
+        import design_gate as gate
+        issue = dict(thread(), number=5, user={"id": 8, "login": "filer"}, title="mod API: read tiles",
+                     body="\n".join(f"### {q}\nSample" for q in gate.QUESTIONS), labels=[{"name": "design-approved"}])
+        api = Fake({5: issue})
+        api.repo = "example/repo"
+        reviewer = IDS["kacpherek"]
+        decision = gate.issue_decision(issue, [], {reviewer})
+        reply = {"body": f"/design approve {decision.token}", "user": {"id": reviewer, "type": "User"},
+                 "created_at": "t0", "updated_at": "t0"}
+        with mock.patch.object(gate, "Github") as github:
+            github.return_value.reviewers = {reviewer}
+            github.return_value.comments.return_value = []
+            with self.assertRaisesRegex(cc.Refused, "Design approval"):
+                do("/claim", api)
+            github.return_value.comments.return_value = [reply]
+            with self.assertRaisesRegex(cc.Refused, "Design approval"):
+                do("/claim", api, login="kacpherek")
+            self.assertEqual(api.calls, [])
+            do("/claim", api)
+            self.assertEqual(api.calls, [("assign", 5, "newcomer")])
+
+    def test_corrected_issue_can_be_claimed_unless_a_reviewer_held_it(self):
+        import design_gate as gate
+        issue = dict(thread(), number=5, user={"id": 8, "login": "filer"}, title="bug: read tiles",
+                     labels=[{"name": "needs-design"}])
+        api = Fake({5: issue})
+        api.repo = "example/repo"
+        with mock.patch.object(gate, "Github") as github:
+            github.return_value.reviewers = {101}
+            github.return_value.comments.return_value = [
+                {"body": "/design hold", "user": {"id": 101, "type": "User"}, "created_at": "t0", "updated_at": "t0"}]
+            with self.assertRaisesRegex(cc.Refused, "Design approval"):
+                do("/claim", api)
+            github.return_value.comments.return_value = []
+            do("/claim", api)
+            self.assertEqual(api.calls, [("assign", 5, "newcomer")])
+
     def test_already_yours(self):
         with self.assertRaisesRegex(cc.Refused, "already hold"):
             do("/claim", Fake({5: thread(holders=("NewComer",))}))

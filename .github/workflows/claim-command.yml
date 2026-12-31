@@ -47,6 +47,8 @@ jobs:
             .github/trusted-reviewers.txt
             tools/ci/nightly_set.py
             tools/ci/claim_command.py
+            tools/ci/design_gate.py
+            tools/ci/pr_labels.py
           sparse-checkout-cone-mode: false
       - name: Run the command
         env:

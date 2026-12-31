@@ -103,6 +103,10 @@ semantic conflict.
 **Who merges.** The Horizon Team (`@horizon-rust/horizon-team`). A [merge reviewer](#merge-reviewers) merges by comment, inside the folders and until
 the day the council gave them. Risky pull requests require the additional proof described below.
 
+**Design review.** For new platform capabilities, mod APIs and built-in gameplay, follow the
+[mod-first approval process](design/mod-first.md). The required `verify` check reads current approvals on
+the PR and again in the merge queue. A scope change needs another independent decision.
+
 **An ordinary pull request merges on CI.** A Team member:
 
 1. reads the whole diff (for a fork, before adding `run-parity`: that runs the fork's code on a maintainer's machine);
@@ -929,8 +933,8 @@ skipped until a build with the updated roles can verify the list.
 ### Trusted reviewers
 
 Council members (`.github/council.txt`) and trusted reviewers (`.github/trusted-reviewers.txt`) can use
-`/nightly`, triage by comment and release another contributor's claim. Both groups are exempt from the
-open-claim limit. The first hour of an issue still belongs to its author.
+`/nightly`, triage by comment, release another contributor's claim and make independent
+[design decisions](design/mod-first.md#approval). Both groups are exempt from the open-claim limit. The first hour of an issue still belongs to its author.
 
 ```text
 /close                    closes an issue as completed; a pull request is closed without merging
@@ -948,7 +952,8 @@ open-claim limit. The first hour of an issue still belongs to its author.
   own workflow (`.github/workflows/claim-command.yml`, `tools/ci/claim_command.py`), open to everyone for their own
   claim.
 - **Refused.** Any label with `release` in its name (`release-now`, `release-blocker`, `skip-release`) and
-  `full-parity`, `run-parity`, and removing `needs-proof` (adding it is fine); merged pull requests and
+  `full-parity`, `run-parity`, `architecture-review`, the three [design decision labels](design/mod-first.md#approval), and removing
+  `needs-proof` (adding it is fine); merged pull requests and
   locked threads. Reviewers outside the council cannot triage council members' issues or pull requests and
   are limited to 60 actions per 24 hours (counted from the workflow's own comments).
 - **Safety.** Same as `/nightly`: main's copy of the workflow runs, no pull request's code is checked out or run,
@@ -995,8 +1000,8 @@ After approving the current head commit, put `/merge` on the first line of a com
   This also covers edits that apply to a new path because main moved a file after the pull request branched.
   `/merge` refuses if GitHub's test merge is missing or its parents differ from current main and the head being
   reviewed. The reviewer's own approving review is on the head commit. Nobody's
-  change request is open, `verify` and every other check of the head passed, and it carries neither `needs-proof`
-  nor `release-now` (those stay the Team's, as in a Team member's probation). At most 60 merges per reviewer in 24
+  change request is open, `verify` and every other check of the head passed, and it carries none of `needs-design`,
+  `belongs-in-mod`, `needs-proof` or `release-now` (those stay the Team's, as in a Team member's probation). At most 60 merges per reviewer in 24
   hours, a soft cap counted from the workflow's own answers.
 - **What happens.** The workflow answers with one comment, `🤖 Merge: added to the merge queue at <commit>, on behalf
   of @login`, or with the reason it refused. After reading the quota, the workflow checks that main still matches
@@ -1009,8 +1014,8 @@ After approving the current head commit, put `/merge` on the first line of a com
   If posting the reply fails after retries, the command reports the failure. GitHub's dequeue API targets the
   pull request, so automatic cleanup could remove a maintainer's replacement entry. The required `verify`
   check fails a group containing a delegated entry without its matching receipt. The grant must still be live
-  and cover the paths under the policy at the group's base and the commit's parent. A `needs-proof` or
-  `release-now` label on a delegated entry at verification time fails the group's `verify`. This includes labels
+  and cover the paths under the policy at the group's base and the commit's parent. A `needs-design`, `belongs-in-mod`,
+  `needs-proof` or `release-now` label on a delegated entry at verification time fails the group's `verify`. This includes labels
   added after enqueue. A maintainer's
   own queue entries keep their usual checks. The rules of
   [Merging](#merging) still bind the reviewer: read the whole diff, wait for `parity` on gameplay code, and a "don't

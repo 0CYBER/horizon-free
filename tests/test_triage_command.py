@@ -190,6 +190,12 @@ class ActionTests(unittest.TestCase):
 
 
 class RefusalTests(unittest.TestCase):
+    def test_design_decisions_and_review_requests_stay_with_the_design_workflow(self):
+        for name in ("design-approved", "needs-design", "belongs-in-mod", "Architecture-Review"):
+            for verb in ("label", "unlabel"):
+                with self.assertRaisesRegex(tc.Refused, "design workflow"):
+                    do(f"/{verb} {name}")
+
     def test_release_and_parity_labels(self):
         for name in ("release-now", "Release-Blocker", "skip-release", "full-parity", "prerelease"):
             for verb in ("/label", "/unlabel"):

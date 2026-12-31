@@ -94,6 +94,8 @@ def parse(body: str) -> Command | None:
 
 def label_refusal(name: str, verb: str = "label") -> str | None:
     low = name.lower()
+    if low in ("design-approved", "needs-design", "belongs-in-mod", "architecture-review"):
+        return "The design workflow manages decisions and the Greptile review budget."
     if "release" in low or low == "full-parity":
         return f"`{safe(name)}` is a release or parity label: only the council touches those."
     # run-parity runs a fork's code on the Mac mini once a maintainer has read it; needs-proof holds a risky pull

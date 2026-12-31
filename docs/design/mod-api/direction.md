@@ -44,6 +44,10 @@ change note then says what breaks and how a mod moves.
 
 ## What new API looks like
 
+[Get design approval](../mod-first.md) before implementation. First try an existing native or Wasm hook,
+a shared Rust library or a mod-defined capability. Keep domain behavior with the mod. Propose only the
+primitive that still needs Horizon and measure any claimed performance constraint.
+
 These keep the next published mistakes away. The surface gate (`tools/ci/surface_report.py`) reminds you of them for what
 a pull request adds. It goes by names, so it can miss one; an exception needs a reason under `[allowed_new]` in
 `tools/ci/surface.toml`.

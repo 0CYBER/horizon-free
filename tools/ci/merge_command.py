@@ -18,7 +18,7 @@ most MAX_DAYS away); the pull request is open, to main, not a draft, not the rev
 theirs, co-written ones included; every file in its contributed and applied diffs is in the reviewer's folders
 and none is one CODEOWNERS guards; the reviewer's own approving review is on the head commit; nobody's change
 request is open; `verify` and every other check of the head passed; it carries
-neither `needs-proof` nor `release-now`; the reviewer merged fewer than MAX_PER_DAY in 24 hours. The queue then
+none of the design, proof or release holds; the reviewer merged fewer than MAX_PER_DAY in 24 hours. The queue then
 runs `verify` on it like on any other. The script uses the comment and GitHub's metadata and file lists.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ MAX_DAYS = 31
 MAX_PER_DAY = 60  # a soft cap on what one account can send out: two runs at once can both pass it
 PREFIX = "🤖 Merge: "
 # The Team's probation rule (GOVERNANCE.md): proof-waiting pull requests, and ones that release at once, are the Team's.
-HELD = ("needs-proof", "release-now")
+HELD = ("needs-proof", "release-now", "needs-design", "belongs-in-mod")
 MAX_COMMITS = 100  # one page of a pull request's commits
 MAX_AUTHORS = 10  # of one commit
 MAX_FILES = 300  # GitHub compares no more
@@ -227,6 +227,7 @@ class QueueEntry:
     squash: str
     bot_id: int | None
     enqueued_at: str
+    unknown_enqueuer: bool = False
 
 
 def pull_refusal(pr: Pull, actor: ns.Actor) -> str | None:
@@ -348,6 +349,11 @@ class Api:
     def __init__(self, repo: str, merge_token: str = "", app_bot_id: int | None = None):
         self.repo, self.merge_token, self.app_bot_id = repo, merge_token, app_bot_id
 
+    def check_design(self, n: int, head: str, growth: bool) -> None:
+        # Only the queue uses this. CI supplies the base policy and rosters from Git.
+        from design_gate import Github
+        Github(self.repo).check(n, head, growth)
+
     def pull(self, n: int) -> Pull | None:
         owner, name = self.repo.split("/", 1)
         r = subprocess.run(["gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f",
@@ -404,10 +410,13 @@ class Api:
 
     def queue_entries(self) -> tuple[str, list[QueueEntry]]:
         data = self.repository(QUEUE)
-        entries = [QueueEntry(e["id"], e["pullRequest"]["number"], e["pullRequest"]["headRefOid"],
-                              (e["baseCommit"] or {}).get("oid"), e["headCommit"]["oid"],
-                              e["enqueuer"].get("databaseId"), e["enqueuedAt"])
-                   for e in data["mergeQueue"]["entries"]["nodes"] if e["headCommit"]]
+        entries = []
+        for e in data["mergeQueue"]["entries"]["nodes"]:
+            if not e["headCommit"]:
+                continue
+            entries.append(QueueEntry(e["id"], e["pullRequest"]["number"], e["pullRequest"]["headRefOid"],
+                                      (e["baseCommit"] or {}).get("oid"), e["headCommit"]["oid"],
+                                      (e["enqueuer"] or {}).get("databaseId"), e["enqueuedAt"], e["enqueuer"] is None))
         return data["ref"]["target"]["oid"], entries
 
     def delegation_answers(self, entries: list[QueueEntry]) -> dict[int, list[str]]:
@@ -579,15 +588,16 @@ def receipt_reviewers(api, entries: list[QueueEntry]) -> dict[int, int]:
     raise Refused(f"#{missing.number} has no `/merge` receipt for this queue entry and head.")
 
 
-def verify_group(api, base: str, head: str, app_bot_id: int | None) -> None:
+def verify_group(api, base: str, head: str, app_bot_id: int | None, growth: dict[str, bool]) -> None:
     """Verify each unmerged squash commit using GitHub's queue entry for that exact commit and parent."""
-    if app_bot_id is None:
-        return
     if not OID.fullmatch(base) or not OID.fullmatch(head):
         raise Refused("The merge group must name its base and head commit IDs.")
     chain = git("rev-list", "--first-parent", "--reverse", "--parents", f"{base}..{head}").decode().splitlines()
     if not chain:
         raise Refused("The merge group has no squash commits.")
+    if (not isinstance(growth, dict) or set(growth) != {line.split()[0] for line in chain}
+            or not all(isinstance(value, bool) for value in growth.values())):
+        raise Refused("Missing or invalid SDK comparison for this merge group.")
     main, entries = api.queue_entries()
     by_squash = {entry.squash: entry for entry in entries}
     delegated = []
@@ -605,8 +615,12 @@ def verify_group(api, base: str, head: str, app_bot_id: int | None) -> None:
                 raise Refused(f"GitHub has no queue entry for squash commit {commit[:12]}.")
         elif entry.base != parent:
             raise Refused(f"GitHub's queue entry for #{entry.number} has a different squash parent.")
-        elif entry.bot_id == app_bot_id:
-            delegated.append(entry)
+        elif entry.unknown_enqueuer and app_bot_id is not None:
+            raise Refused(f"GitHub did not identify who queued #{entry.number}. Cannot check delegation.")
+        else:
+            api.check_design(entry.number, entry.head, growth[commit])
+            if app_bot_id is not None and entry.bot_id == app_bot_id:
+                delegated.append(entry)
         parent = commit
     if not delegated:
         return
@@ -637,12 +651,13 @@ def verify_merge_group() -> int:
         bot_id = os.environ.get("MERGE_APP_BOT_ID", "")
         if bot_id and not ns.USER_ID.fullmatch(bot_id):
             raise Refused("MERGE_APP_BOT_ID must be a numeric GitHub account ID.")
-        verify_group(Api(os.environ["REPO"]), os.environ["BASE_SHA"], os.environ["HEAD_SHA"],
-                     int(bot_id) if bot_id else None)
+        app_id = int(bot_id) if bot_id else None
+        growth = json.loads(os.environ.get("QUEUE_GROWTH") or "{}")
+        verify_group(Api(os.environ["REPO"]), os.environ["BASE_SHA"], os.environ["HEAD_SHA"], app_id, growth)
     except (Refused, RuntimeError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as e:
-        print(f"Merge queue delegation check failed: {e}", file=sys.stderr)
+        print(f"Merge queue design and delegation check failed: {e}", file=sys.stderr)
         return 1
-    print("Merge queue delegation check passed.")
+    print("Merge queue design and delegation check passed.")
     return 0
 
 

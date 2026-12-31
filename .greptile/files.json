@@ -63,6 +63,14 @@
       "scope": [
         "crates/horizon-shaders/**"
       ]
+    },
+    {
+      "path": "docs/design/mod-first.md",
+      "description": "Architecture review criteria, proposal questions and examples"
+    },
+    {
+      "path": "docs/design/mod-api/direction.md",
+      "description": "SDK guarantees and existing extension points"
     }
   ]
 }

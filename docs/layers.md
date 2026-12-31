@@ -191,6 +191,9 @@ tool, is one: it fetches and checks Horizon's signed mod SDK, so it reads `horiz
 
 ## Where a new feature goes
 
+Apply [mod-first design review](design/mod-first.md) before adding a non-vanilla feature or platform
+capability. A library can serve many mods without becoming a permanent SDK contract.
+
 The rule, in order (duckybertduck's):
 
 1. Vanilla has it: **engine**. Hooks in the engine are fine: the platform needs them.

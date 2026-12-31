@@ -1,0 +1,64 @@
+name: mod-first design
+# Only main's code, never a fork checkout. No merge or model credentials.
+on:
+  issues:
+    types: [opened, reopened, edited]
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  design:
+    if: >-
+      (github.event.label == null || github.event.label.name == 'feature' || github.event.label.name == 'extra') &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.comment.user.type == 'User' &&
+        (startsWith(github.event.comment.body, '/design ') || startsWith(github.event.changes.body.from, '/design ') ||
+         startsWith(github.event.comment.body, '🤖 Agent: /design check'))))
+    concurrency:
+      group: design-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      review: ${{ steps.note.outputs.review }}
+    steps:
+      - &policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/council.txt
+            /.github/trusted-reviewers.txt
+            /tools/ci/design_gate.py
+            /tools/ci/design_note.py
+            /tools/ci/pr_labels.py
+            /tools/ci/nightly_set.py
+          sparse-checkout-cone-mode: false
+      - name: Refresh the design decision
+        id: note
+        env: &review-env
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GREPTILE_ARCHITECTURE: ${{ vars.GREPTILE_ARCHITECTURE }}
+        run: python3 tools/ci/design_note.py
+  # Serialize only eligible review requests. Never make the approval check wait on Greptile.
+  review:
+    needs: design
+    if: needs.design.outputs.review == 'true'
+    concurrency:
+      group: greptile-architecture
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *policy
+      - name: Request a review within the OSS allowance
+        env: *review-env
+        run: python3 tools/ci/design_note.py --review

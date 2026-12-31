@@ -2,6 +2,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import chdir, redirect_stdout
@@ -12,6 +13,7 @@ from unittest import mock
 
 from tools.ci import merge_command as mc
 from tools.ci import nightly_set as ns
+from tools.ci import surface_report
 from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -391,9 +393,40 @@ class MergeGroupTests(unittest.TestCase):
         entry = mc.QueueEntry(ENTRY, 5, HEAD, parent or self.base, squash, APP_BOT_ID, ENQUEUED)
         return replace(entry, **changes)
 
-    def check(self, *entries):
+    def check(self, *entries, growth=None):
         self.api.queue_entries.return_value = (self.base, list(entries))
-        mc.verify_group(self.api, self.base, entries[-1].squash, APP_BOT_ID)
+        if growth is None:
+            growth = {entry.squash: False for entry in entries}
+        mc.verify_group(self.api, self.base, entries[-1].squash, APP_BOT_ID, growth)
+
+    def test_generated_additions_are_checked_only_on_the_responsible_squash(self):
+        self.write("tools/layering/fixture", "data")
+        self.write("crates/items", '["type:AnimationError"]')
+        self.base = self.commit()
+        self.write("crates/items", '["type:AnimationError","variant:AnimationError::New"]')
+        first = self.entry(self.commit(), number=4, head="b" * 40, bot_id=None)
+        self.write(self.INSIDE, "unrelated edit")
+        last = self.entry(self.commit(), parent=first.squash, bot_id=None)
+        tool = [sys.executable, "-c", """
+import json, sys
+from pathlib import Path
+_, _, tree, surface, _, calls = sys.argv
+keys = json.loads((Path(tree) / "crates/items").read_text())
+Path(surface).write_text(json.dumps([{"id": key} for key in keys]))
+Path(calls).write_text('{"calls":[]}')
+"""]
+        with mock.patch.object(surface_report, "ROOT", Path.cwd()):
+            growth = surface_report.queued_growth(tool, self.base, last.squash)
+        self.assertEqual(growth, {first.squash: True, last.squash: False})
+        self.check(first, last, growth=growth)
+        self.assertEqual(self.api.check_design.call_args_list, [mock.call(4, "b" * 40, True), mock.call(5, HEAD, False)])
+
+    def test_missing_stale_or_malformed_sdk_result_blocks_the_queue(self):
+        self.write(self.INSIDE, "updated")
+        entry = self.entry(self.commit(), bot_id=None)
+        for growth in [{}, {self.base: False}, {entry.squash: "false"}]:
+            with self.assertRaisesRegex(mc.Refused, "SDK comparison"):
+                self.check(entry, growth=growth)
 
     def test_matching_app_bot_id_checks_the_receipt_and_in_scope_squash(self):
         self.write(self.INSIDE, "updated\n")
@@ -420,20 +453,36 @@ class MergeGroupTests(unittest.TestCase):
                 with self.assertRaisesRegex(mc.Refused, f"#5: This pull request is labelled `{label}`"):
                     self.check(entry)
 
-    def test_an_unconfigured_app_leaves_other_bot_enqueues_alone(self):
+    def test_without_a_merge_app_the_queue_still_checks_design_but_skips_delegation(self):
         self.write(self.OUTSIDE, "ordinary bot edit\n")
         entry = self.entry(self.commit(), bot_id=APP_BOT_ID + 1)
         self.api.queue_entries.return_value = (self.base, [entry])
-        env = {"REPO": "horizon-rust/horizon", "BASE_SHA": self.base, "HEAD_SHA": entry.squash}
+        env = {"REPO": "horizon-rust/horizon", "BASE_SHA": self.base, "HEAD_SHA": entry.squash,
+               "QUEUE_GROWTH": json.dumps({entry.squash: False})}
         with patched_environment(env, clear=True), mock.patch.object(mc, "Api", return_value=self.api), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(mc.verify_merge_group(), 0)
-        self.api.queue_entries.assert_not_called()
+        self.api.check_design.assert_called_once_with(5, HEAD, False)
+        self.api.delegation_answers.assert_not_called()
+
+    def test_design_hold_on_a_maintainer_entry_blocks_the_group(self):
+        self.write(self.INSIDE, "new gameplay policy")
+        self.api.check_design.side_effect = mc.Refused("design approval revoked")
+        with self.assertRaisesRegex(mc.Refused, "design approval revoked"):
+            self.check(self.entry(self.commit(), bot_id=None))
 
     def test_another_bot_id_skips_delegation_with_the_app_configured(self):
         self.write(self.OUTSIDE, "ordinary bot edit\n")
         self.check(self.entry(self.commit(), bot_id=APP_BOT_ID + 1))
         self.api.delegation_answers.assert_not_called()
+
+    def test_unknown_enqueuer_only_blocks_its_own_group_with_delegation_enabled(self):
+        self.write(self.INSIDE, "ordinary maintainer edit\n")
+        entry = self.entry(self.commit(), bot_id=None)
+        unknown = self.entry("d" * 40, bot_id=None, number=6, unknown_enqueuer=True)
+        self.check(unknown, entry, growth={entry.squash: False})
+        with self.assertRaisesRegex(mc.Refused, "Cannot check delegation"):
+            self.check(replace(entry, unknown_enqueuer=True))
 
     def test_rename_requires_both_paths_to_be_in_scope(self):
         self.OUTSIDE.parent.mkdir()
@@ -454,7 +503,7 @@ class MergeGroupTests(unittest.TestCase):
         head = self.commit()
         self.api.queue_entries.return_value = (self.base, [self.entry(head)])
         env = {"REPO": "horizon-rust/horizon", "BASE_SHA": self.base, "HEAD_SHA": head,
-               "MERGE_APP_BOT_ID": str(APP_BOT_ID)}
+               "MERGE_APP_BOT_ID": str(APP_BOT_ID), "QUEUE_GROWTH": json.dumps({head: False})}
         with patched_environment(env), mock.patch.object(mc, "Api", return_value=self.api), \
                 mock.patch.object(mc.sys, "stderr", new_callable=io.StringIO) as err:
             self.assertEqual(mc.verify_merge_group(), 1)
@@ -529,6 +578,15 @@ def answer(**changes):
 
 class AnswerTests(unittest.TestCase):
     """What GitHub answers, read into the pull request the rules judge."""
+
+    def test_missing_enqueuer_still_identifies_the_pr_but_cannot_verify_delegation(self):
+        node = {"id": ENTRY, "pullRequest": {"number": 5, "headRefOid": HEAD}, "headCommit": {"oid": MERGE},
+                "baseCommit": {"oid": BASE}, "enqueuedAt": ENQUEUED, "enqueuer": None}
+        data = {"ref": {"target": {"oid": BASE}}, "mergeQueue": {"entries": {"nodes": [node]}}}
+        with mock.patch.object(mc.Api, "repository", return_value=data):
+            _, entries = mc.Api("example/repo").queue_entries()
+            self.assertEqual([(e.number, e.head) for e in entries], [(5, HEAD)])
+            self.assertTrue(entries[0].unknown_enqueuer)
 
     def test_enqueue_reply_must_identify_the_configured_app_bot(self):
         api = mc.Api("horizon-rust/horizon", "app-token", APP_BOT_ID)

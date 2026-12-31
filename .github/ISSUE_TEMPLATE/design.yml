@@ -1,0 +1,59 @@
+name: Mod API or built-in feature design
+description: Agree on the smallest change Horizon needs before claiming or writing code.
+title: "Design: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a new mod API, use the title prefix `mod API:`. Keep this proposal short.
+        [Read the mod-first examples](https://github.com/horizon-rust/horizon/blob/main/docs/design/mod-first.md).
+        Wait for independent design approval before claiming. Ordinary bug reports can use a blank issue.
+  - type: textarea
+    id: limitation
+    attributes:
+      label: Limitation
+      description: What can a player or mod author currently not do? Give one example.
+    validations:
+      required: true
+  - type: textarea
+    id: existing-api
+    attributes:
+      label: Existing API
+      description: Which existing hooks, calls or extension points come closest? Where do they fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: mod-or-library
+    attributes:
+      label: Mod or library
+      description: What could live in a native mod or shared Rust library? Why does anything need to ship in Horizon?
+    validations:
+      required: true
+  - type: textarea
+    id: primitive
+    attributes:
+      label: Smallest primitive
+      description: Which precise interface or engine change do you need? What stays outside it?
+    validations:
+      required: true
+  - type: textarea
+    id: uses
+    attributes:
+      label: Other uses
+      description: Describe independent uses or explain why this one justifies a new contract.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility
+      description: What must we maintain for native and Wasm mods, saves and users of older builds?
+    validations:
+      required: true
+  - type: textarea
+    id: performance
+    attributes:
+      label: Performance
+      description: If speed justifies platform code, give measurements against a mod or batched approach. Otherwise say it does not.
+    validations:
+      required: true

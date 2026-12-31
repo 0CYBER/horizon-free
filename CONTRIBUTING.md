@@ -13,9 +13,10 @@ Its API reference comes from this repository's `docs/api/`.
 
 - **Bugs** belong in [GitHub issues](https://github.com/horizon-rust/horizon/issues). Include the steps to
   reproduce, what you expected, what happened, your Horizon version and your operating system.
-- **Missing mod API hooks or calls** go in a GitHub issue titled `mod API: ...`. Name the call or hook and
-  explain what your mod does with it. See the [Modding Roadmap](docs/design/mod-api/roadmap.md) and
-  [where the mod API is going](docs/design/mod-api/direction.md) first.
+- **Mod-first design.** Keep specialized algorithms in shared Rust libraries and finished features in mods.
+  For new mod APIs, platform capabilities or built-in gameplay, [propose the smallest missing primitive](docs/design/mod-first.md)
+  before claiming or coding, even for a small PR. Check the [Modding Roadmap](docs/design/mod-api/roadmap.md)
+  and [API direction](docs/design/mod-api/direction.md) first.
 - **Other ideas** go in #suggestions on [Discord](https://discord.gg/playhorizon) or in an issue labelled
   `suggestion`.
 
@@ -150,10 +151,13 @@ and #translations on Horizon's Discord. Never mark machine-written text as revie
 
 ## Claim before you start
 
+For [design work](docs/design/mod-first.md), wait for independent approval of the issue before `/claim`.
+For ordinary work a short issue is enough.
+
 Work is tracked in GitHub issues, and an issue that is assigned is taken (so is one with the `in progress` label:
 claimed on Discord with Kira's `/claim`): pick another, or ask its holder in the thread. Before you start, comment
-**`/claim`** on the issue; you are assigned at once, no role needed. No issue for your work yet? Open one (a line is
-enough), then claim it. `/unclaim` gives it back. Issues labelled `tracker`, `proposal` or `not claimable` aren't
+**`/claim`** on the issue; you are assigned at once, no role needed. No issue for your work yet? Open one,
+then claim it. `/unclaim` gives it back. Issues labelled `tracker`, `proposal` or `not claimable` aren't
 claimed whole: claim one of the issues a tracker lists, or open one for the part you take. For the first hour after
 an issue is filed only its author can claim it, so whoever found a problem gets to fix it (issues filed by bots have no such hour).
 
@@ -178,7 +182,8 @@ it (edited on every push, never repeated): talk to its author in the thread befo
   Cleanups that change no behaviour go in one pull request per area, with one issue for all of them; skip those that
   only change how the code is spelled.
 - **Adding to the mod API?** Read [what new API looks like](docs/design/mod-api/direction.md#what-new-api-looks-like)
-  first: once a Nightly has it, it stays.
+  first. Once a Nightly has it, it stays. Link the approved issue with `Design: #123` on its own line.
+  A reviewer checks the actual PR scope against that proposal before merge.
 - **Fill in the template**: what and why, the vanilla reference, the pr_ready block, screenshots for anything you
   can see.
 - **Prove an in-game change before you open the pull request.** If players would see or feel the change in the
@@ -220,8 +225,8 @@ is verified fixed on the current head, another `@horizon-rust/horizon-team` revi
 PRs do not collide.
 A bot, CodeRabbit, also comments when a pull request opens. Treat it like any reviewer: fix what's right, say why
 when it isn't, and resolve the thread. It can't block a merge; `@coderabbitai review` asks it to look again.
-A second bot, Greptile, reviews only when asked: comment `@greptileai` on a pull request with risky changes. Its
-reviews come from a small monthly allowance, and its findings are advice too.
+Use the [Greptile architecture review](docs/design/mod-first.md#optional-second-opinion) selectively.
+Reviews draw on a small allowance and give advice only.
 Stay with your pull request after opening it: watch it until CI passes and CodeRabbit's first round of comments
 is fixed or answered, so reviewers find it green and ready.
 

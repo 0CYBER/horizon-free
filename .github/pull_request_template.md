@@ -27,6 +27,11 @@
        look are off by default;
      - no new built-in server address outside the Horizon layer. -->
 
+<!-- New mod APIs, platform capabilities, built-in features and non-vanilla gameplay need independent
+     design approval even for a small diff (docs/design/mod-first.md). Put Design: #123 on its own line
+     outside this comment. Name the smallest missing primitive, what stays in a mod or library and any
+     changes since approval. Keep the issue link for closing it too. -->
+
 ## Build time
 
 <!-- Only for a pull request that moves gameplay code out of horizon-client (#18047). Name the placement: below

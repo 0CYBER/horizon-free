@@ -1,0 +1,106 @@
+# Mod-first design review
+
+Start with the mod you would write today. If that works, ship it. If several mods would use the same
+algorithm, share a Rust library. If they need to talk to each other, try a
+[mod-defined capability](../modding/src/concepts/capabilities/own-capability.md). If a mod still
+cannot do the job, propose the smallest reusable change that would let it.
+
+Keep vanilla behavior, world authority, validation, efficient data access and rendering primitives in
+Horizon. Keep domain rules, algorithms and presentation with the mods that choose them. An official
+mod can ship with the game. Existing published contracts keep their [SDK guarantees](mod-api/direction.md#what-is-published-stays).
+
+| Goal | Possible Horizon responsibility | Mod or shared library |
+| --- | --- | --- |
+| Connect rotating machines | Query neighbors in bulk and exchange capabilities | Gears, RPM, stress and network simulation |
+| Recognize a multiblock | Read block states and tags consistently | Match patterns and find hollow shells |
+| Browse recipes | Query recipes, draw slots and validate transfers on the server | Search, layout, paging and shortcuts |
+| Show a minimap or PvP HUD | Cached terrain, textures, confirmed hits and HUD placement | Map presentation, combo and click counters |
+| Run a distant farm | Load chunks and enforce global spawn limits | Decide where and when to simulate a player |
+| Move a structure | Snapshot blocks and apply moves safely | Compute mass and inertia |
+
+## Before implementation
+
+Use the [design form](https://github.com/horizon-rust/horizon/issues/new?template=design.yml) for new public mod
+API, hooks, host or wire contracts, platform crates, non-vanilla gameplay systems and built-in features that
+could be mods. This applies at any size, even if the addition fixes a port. Ordinary fixes, vanilla parity,
+internal optimizations, code moves, tests and docs that introduce none of these follow the normal process.
+
+For an existing issue, use the same seven `###` headings. A short answer to each is enough.
+
+1. **Limitation** — give an example a mod author or player can reproduce.
+2. **Existing API** — identify the nearest alternatives and the gap.
+3. **Mod or library** — explain what a native mod, shared library or custom capability can own.
+4. **Smallest primitive** — spell out the proposed interface and what stays outside Horizon.
+5. **Other uses** — give independent examples if available. A concrete gap can justify a first user.
+6. **Compatibility** — identify the obligations for existing mods, wire formats, settings and saves.
+7. **Performance** — when performance is the reason, compare representative workloads with a mod or batched
+   implementation. Include native and Wasm costs where relevant. Otherwise say performance is not the reason.
+
+## Approval
+
+1. Open a `Design:` or `mod API:` issue. Keep it open until the PR merges. The bot shows the missing answers
+   or a command with the current revision. A council member or an active listed trusted reviewer reads the
+   proposal and posts the exact `/design approve <revision>` command alone in a new comment. The reviewer
+   must be independent of the issue author and the person taking the work. Wait for approval before `/claim`.
+2. Include `Design: #123` on its own line in the PR description. Keep `Fixes #123` too when closing the issue.
+   Large changes can use the same issue for [the spec](../../CONTRIBUTING.md#large-pull-requests).
+3. A reviewer compares the actual diff to the approved scope and uses the **PR's** approval command on the PR.
+   The same independent reviewer can do both checks. A push requires a new scope check. A changed proposal
+   needs approval on the issue again. After an issue decision, comment `/design check` on the PR to refresh
+   its note. After approval, re-run failed jobs on the current head. No empty commit is necessary.
+4. For a missed case or a change of plan, reviewers use `/design hold`. Use `/design mod` to redirect a feature.
+   To reconsider a smaller proposal, update it and have a reviewer post `/design hold` to get the new
+   approval command. Use a fresh comment for every decision. Leave earlier commands intact.
+   An edited decision command puts the design on hold until a reviewer posts a fresh decision.
+   Agents must leave these decisions to people.
+
+### Reading the labels
+
+| Label | Next step |
+| --- | --- |
+| `needs-design` | Read the bot note. Fill in missing answers, link the proposal or get an independent decision. |
+| `design-approved` | The current issue or PR revision has a design decision. Continue normal review and CI. |
+| `belongs-in-mod` | Move the feature to a mod or library. A reviewer can reopen a narrower proposal with `/design hold`. |
+| `architecture-review` | Greptile was requested separately. Its advice cannot grant or block approval. |
+
+**Already open PRs** stay open. The rollout leaves existing claims and checks alone. The next edit,
+push or `/design check` refreshes the note. The merge queue checks the current design even if the PR
+passed CI before rollout. For an affected PR, reuse its existing issue, add the seven answers and get
+both decisions before queueing. If a queue check failed, queue the PR again after approval.
+
+**Reviewers** should check whether an existing hook or a shared library already suffices and compare the
+diff with the approved primitive. Use `/design hold` for a missed case, including a gameplay rule inside
+an existing function. After a proposal edit, ask the contributor to refresh the PR with `/design check`.
+
+The bot maintains one note and one decision label.
+Approval comes from the current revision and the reviewer's numeric GitHub ID. A label, a PR checkbox,
+a bot review or a copied command from another revision cannot grant approval. A paused trusted-reviewer
+list leaves only council members eligible. Normal code review, proof requirements and CODEOWNERS still apply.
+
+## What automation catches
+
+The required `verify` check compares exported SDK IDs and host calls. In the merge queue it compares each
+squash with its parent, so only the PR that adds a contract needs approval for it. The bot and queue also inspect
+new declarations, wire handlers, platform entries in the layer map, built-in modules and game PRs marked
+`feature` or `extra`. They read GitHub data using the base branch's policy. The queue checks each PR head
+against live decisions again, including ordinary team merges. If an SDK addition surfaces only in CI, add
+the design link to get the review note. A reviewer still needs to read the diff for gameplay policy hidden
+inside an existing function.
+
+### Optional second opinion
+
+[Greptile](https://www.greptile.com/docs/code-review/greptile-config-reference) reviews PRs to main
+with the `architecture-review` label. Its instructions ask for one concrete recommendation and a smaller
+alternative where possible. Auto-approval and the status check are off. Its availability never decides a merge.
+
+Set the repository variable `GREPTILE_ARCHITECTURE` to `budgeted` for Plus reviews on ready PRs with
+approved proposals. The workflow requests at most 620 labelled reviews in 31 days. It reserves the last
+40 for capabilities and wire contracts. Below 120 requests in the past week, it also reviews other
+approved designs alongside mod API declarations and engine extension points. To narrow the scope, use
+`mod-api` or `capabilities`. Clear the variable to stop automatic labelling.
+
+The workflow counts open and closed PRs with the label by last update, so later activity can keep a
+review in the count longer. Leave the label on across pushes. The budget estimates requests, not actual
+billing. At three credits each, 620 reviews leave 140 of Horizon's 2,000 monthly OSS credits for manual
+reviews and repeats when a labelled PR reopens or becomes ready again. Keep paid overflow disabled in
+Greptile. A maintainer can add the label directly for a difficult case.

@@ -299,6 +299,10 @@ def run(api, cmd: Command, actor: ns.Actor, number: int, reviewers: ns.Reviewers
         if (kind := next((u for u in UNCLAIMABLE if u in labels), None)):
             raise Refused(f"this issue is labelled `{kind}`, so it isn't claimed as a whole: claim one of the issues "
                           "it lists, or open one for the part you take.")
+        import design_gate
+        if design_gate.proposal(issue) or issue.get("comments") or labels & design_gate.LABELS.keys():
+            if why := design_gate.claim_refusal(api.repo, issue, actor.id):
+                raise Refused(why)
         if KIRA_LABEL in labels:
             raise Refused(f"someone claimed this issue on Discord (Kira's `{KIRA_LABEL}` label): pick another, or ask "
                           "in the thread.")
