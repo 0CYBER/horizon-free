@@ -59,14 +59,20 @@ fn load(members: &[(&str, &[u8])]) -> Result<Vec<WasmMod>, Refusal> {
 /// [`load`] of one mod whose `uses.json` lists the calls `uses`.
 fn load_using(module: &[u8], uses: &[&str]) -> Result<WasmMod, Refusal> {
     let uses = uses.iter().collect();
+    let engine = engine().unwrap();
+    let members = [Member {
+        name: "test",
+        module,
+    }];
+    let layouts = crate::link::Layout::read_together(&engine, &members, None)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .map_err(Refusal::from_link)?;
     WasmMod::instantiate_using(
-        &engine().unwrap(),
+        &engine,
         DEFAULT_GROUP_MEMORY_MIB,
-        &[Member {
-            name: "test",
-            module,
-        }],
-        None,
+        &members,
+        layouts,
         Some(&uses),
     )
     .map(|mut mods| mods.remove(0))

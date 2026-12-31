@@ -392,6 +392,84 @@ fn group_linker_uses_cache_and_programmatic_linking_leaves_it_empty() {
     })
 }
 
+/// A group's modules load together: cached ones never wait for a compile, and compiles take turns.
+#[test]
+fn a_compile_waits_for_the_one_running_and_a_cached_module_does_not() {
+    let (_dir, cache, engine, bytes) = fixture();
+    assert_compiled(&cache, &engine, &bytes);
+    let running = cache.one_compile();
+    std::thread::scope(|scope| {
+        let (done, finished) = std::sync::mpsc::channel();
+        let (cache, engine) = (&cache, &engine);
+        // The same new module twice: the second finds what the first compiled.
+        for done in [done.clone(), done] {
+            scope.spawn(move || {
+                let (_, source) = cache.load_or_compile(engine, &wasm(7)).unwrap();
+                done.send(source).unwrap();
+            });
+        }
+        assert_cached(cache, engine, &bytes);
+        assert!(
+            finished
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err()
+        );
+        assert_eq!(cache.compiles.load(Ordering::Relaxed), 1);
+        drop(running);
+        // Either thread may report first.
+        let sources = [finished.recv().unwrap(), finished.recv().unwrap()];
+        assert!(sources.contains(&Source::Compiled), "{sources:?}");
+        assert!(sources.contains(&Source::Cached), "{sources:?}");
+        assert_eq!(cache.compiles.load(Ordering::Relaxed), 2);
+    });
+}
+
+#[test]
+fn a_group_loaded_together_keeps_its_order_and_names_the_first_bad_member() {
+    crate::test_stack::on_guest_stack(|| {
+        use crate::link::{Group, Member};
+        let (_dir, cache, _, _) = fixture();
+        let engine = crate::runtime::test_engine();
+        let member = |answer: usize| {
+            wat::parse_str(format!(
+                r#"(module
+        (@custom "dylink.0" "\01\04\00\00\00\00")
+        (func (export "answer{answer}") (result i32) i32.const {answer}))"#
+            ))
+            .unwrap()
+        };
+        let names: Vec<String> = (0..12).map(|i| format!("member{i}")).collect();
+        let modules: Vec<Vec<u8>> = (0..12).map(member).collect();
+        let mut members: Vec<Member<'_>> = names
+            .iter()
+            .zip(&modules)
+            .map(|(name, module)| Member { name, module })
+            .collect();
+        let link = |members: &[Member<'_>]| {
+            Group::link_cached_with(
+                Store::new(&engine, ()),
+                members,
+                Some(&cache),
+                |_| {},
+                |_, _, _| None,
+            )
+        };
+        let mut group = link(&members).unwrap();
+        assert_eq!(cache.compiles.load(Ordering::Relaxed), 12);
+        for (i, name) in names.iter().enumerate() {
+            let mut result = [wasmtime::Val::I32(-1)];
+            group
+                .call(name, &format!("answer{i}"), &[], &mut result)
+                .unwrap();
+            assert_eq!(result[0].unwrap_i32(), i as i32);
+        }
+        members[4].module = b"bad";
+        members[9].module = b"bad";
+        let why = link(&members).err().unwrap().to_string();
+        assert!(why.contains("member4"), "{why}");
+    })
+}
+
 #[test]
 fn failed_replacement_keeps_compiled_module_and_cleans_temp_files() {
     let (_dir, cache, engine, bytes) = fixture();

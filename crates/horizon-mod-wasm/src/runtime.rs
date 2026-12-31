@@ -15,7 +15,7 @@ mod threads_tests;
 use crate::{
     Refusal,
     boundary::{Cx, Frame, serve},
-    link::{Group, Member},
+    link::{Group, Layout, Member},
 };
 use mod_api::{
     HookId,
@@ -1331,16 +1331,20 @@ impl WasmMod {
         members: &[Member<'_>],
         cache: Option<&crate::module_cache::ModuleCache>,
     ) -> Result<Vec<Self>, Refusal> {
-        Self::instantiate_using(engine, memory_mib, members, cache, None)
+        let layouts = Layout::read_together(engine, members, cache)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .map_err(Refusal::from_link)?;
+        Self::instantiate_using(engine, memory_mib, members, layouts, None)
     }
 
-    /// Links `members` into one group. `uses` names every call their sources use
+    /// Links `members`, read as `layouts`, into one group. `uses` names every call their sources use
     /// ([`crate::calls::check`]); without it any changed call refuses them.
     pub(crate) fn instantiate_using(
         engine: &Engine,
         memory_mib: u32,
         members: &[Member<'_>],
-        cache: Option<&crate::module_cache::ModuleCache>,
+        layouts: Vec<Layout>,
         uses: Option<&horizon_mod_package::manifest::UsedCalls>,
     ) -> Result<Vec<Self>, Refusal> {
         horizon_guest_stack::check_current().map_err(|error| Refusal::Runtime(error.into()))?;
@@ -1451,7 +1455,7 @@ impl WasmMod {
                 }
             }
         };
-        let mut group = Group::link_cached_with(store, members, cache, compiled, resolve)
+        let mut group = Group::link_read_with(store, members, layouts, compiled, resolve)
             .map_err(|error| denied.take().unwrap_or_else(|| Refusal::from_link(error)))?;
         let _epoch_guard = epoch_guard;
         group.store.data_mut().memory = Some(group.memory);

@@ -7,9 +7,10 @@ use std::time::Instant;
 pub(crate) enum Phase {
     /// Finding, reading and checking the installed packages.
     Packages,
-    /// Each member's module: its layout read, then the cache's lookup and map, or a compile.
+    /// Every group's modules, read together: each one's layout, then the cache's lookup and map, or
+    /// a compile.
     Modules,
-    /// Linking a group, its modules and instances included.
+    /// Linking a group, its instances included.
     Group,
     /// Instantiating a group's members and running their constructors.
     Instantiate,
@@ -48,7 +49,7 @@ pub(crate) fn report(modules: usize) {
     }
     let ms = |phase: Phase| NANOS[phase as usize].load(Ordering::Relaxed) as f64 / 1e6;
     let (modules_ms, instantiate_ms) = (ms(Phase::Modules), ms(Phase::Instantiate));
-    let link_ms = (ms(Phase::Group) - modules_ms - instantiate_ms).max(0.0);
+    let link_ms = (ms(Phase::Group) - instantiate_ms).max(0.0);
     log::info!(
         "Horizon: wasm mods loaded ({modules}): packages {:.0} ms, modules {modules_ms:.0} ms, \
          linking {link_ms:.0} ms, instantiation {instantiate_ms:.0} ms, subscriptions {:.0} ms, \
