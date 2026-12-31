@@ -6,14 +6,15 @@ accounts, settings, mods, modpacks and hosted servers, from a terminal or over M
 
 ## Overview
 
-Every page of the launcher has a command, and every command but three has an MCP tool with the same arguments; a tool
-runs the command with `--json`. Tools that change the player's things for good need `confirm: true`; with No AI on,
-the MCP server is off.
+The generated reference lists every leaf command. Ten of its 101 commands are player-only or control commands with
+`MCP: none`; the others are exposed either as generated tools or session tools. Generated tools run the command with
+`--json`; session tools keep a game, server or sign-in alive between calls. Tools that change the player's things for
+good need `confirm: true`; with No AI on, the MCP server is off.
 
 | | Count |
 | --- | --- |
-| Commands | 46: versions, installs, play, the server, notes, links, accounts, settings, logs, updates, data collection, modpacks, mods, hosted servers, MCP, benchmark |
-| MCP tools | 44, plus the game's tools as `game_<tool>` ([agent-control.md](agent-control.md)) |
+| Commands | 101 leaf commands in [launcher-commands.md](../launcher-commands.md) |
+| MCP tools | 95 Launcher tools: 87 generated command tools and 8 session tools, plus the game's tools as `game_<tool>` ([agent-control.md](agent-control.md)) |
 | Modpack formats it imports | 3: a Modrinth `.mrpack`, a CurseForge zip, an instance folder |
 
 ## Guide
