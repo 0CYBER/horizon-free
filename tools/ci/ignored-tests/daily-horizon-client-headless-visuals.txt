@@ -1,0 +1,2 @@
+# The headless ambient particle test boots a client Game with prepared resources.
+horizon-client game::render_tick::tests::only_an_unobserved_headless_client_skips_ambient_particles lib daily resources
