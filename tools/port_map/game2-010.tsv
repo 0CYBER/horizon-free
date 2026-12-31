@@ -1,18 +1,18 @@
 Enchantment.getSlotItems	inline	crates/horizon-world/src/loot.rs::LootData::enchantment_level	slot filter and item lookup folded into the best-level loop
 Enchantment.matchingSlot	inline	crates/horizon-world/src/loot.rs::LootData::enchantment_level	slot_in_group test; location and attribute code test slots inline
 Enchantment.isImmuneToDamage	port	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::wears_burn_from_stepping_immunity	gap: minor: ignores the effect's requirements and damage source; frost_walker is the only damage_immunity enchantment
-Enchantment.modifyDamageProtection	port	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	armor protection is summed per damage type in apply_effect_status (potions.rs); a mob's runs per hit in Mob::enchantment_protection (mobs/invulnerable.rs) through modify_entity_value_with
+Enchantment.modifyDamageProtection	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::modify_value_with	armor protection is summed per damage type in apply_effect_status (potions.rs); a mob's runs per hit in Mob::enchantment_protection (mobs/invulnerable.rs) through modify_entity_value_with
 Enchantment.doPostPiercingAttack	port	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::post_piercing_attack	gap: minor: the effect's own requirements are not read; Lunge's checks are hard-coded
 Enchantment.tick	port	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	gap: minor: only Soul Speed's tick effects; it is the only tick effect in the data
 Enchantment.onProjectileSpawned	port	crates/horizon-client/src/game/items/projectile_spawned.rs::Game::on_projectile_spawned	each effect's requirements with the level random just before it applies. gap: minor: ignite, apply_impulse, play_sound and all_of apply; block, damage, explode, particle, summon, run_function and change_item_damage effects are skipped (the mod host refuses such a stack)
 Enchantment.onHitBlock	port	crates/horizon-client/src/game/items/trident.rs::Game::channel_rod_hit	Channeling's lightning rod hit; the only hit_block effect in the data
-Enchantment.modifyItemFilteredCount	port	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	one enchantment's effects for one component, item context
-Enchantment.modifyEntityFilteredValue	port	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	one enchantment's effects for one component, entity context
-Enchantment.modifyDamageFilteredValue	port	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	one enchantment's effects for one component, damage context
+Enchantment.modifyItemFilteredCount	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::modify_value_with	one enchantment's effects for one component, item context
+Enchantment.modifyEntityFilteredValue	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::modify_value_with	one enchantment's effects for one component, entity context
+Enchantment.modifyDamageFilteredValue	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::modify_value_with	one enchantment's effects for one component, damage context
 Enchantment.locationContext	skip:java		LootParams builder; Horizon passes plain values to location_requirements
 Enchantment.entityContext	skip:java		LootParams builder; Horizon passes an EffectContext struct
 Enchantment.blockHitContext	skip:java		LootParams builder; Horizon passes an EffectContext struct
-Enchantment.applyEffects	inline	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	condition check and apply loop folded into modify_value_with
+Enchantment.applyEffects	inline	crates/horizon-items/src/enchant/effects.rs::Enchantments::modify_value_with	condition check and apply loop folded into modify_value_with
 Enchantment.stopLocationBasedEffects	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	gap: minor: only Soul Speed; the boots-changed branch removes its modifiers
 Enchantment.FloatAction.asGeneric	skip:java		lambda adapter for float effects
 Enchantment.Builder	skip:data		datagen builder; Horizon reads enchantment JSON
@@ -21,7 +21,7 @@ LevelBasedValue.Fraction.calculate	port	crates/horizon-world/src/loot/item_helpe
 LevelBasedValue.Linear.calculate	port	crates/horizon-world/src/loot/item_helpers.rs::level_value	minecraft:linear
 LevelBasedValue.Lookup.calculate	port	crates/horizon-world/src/loot/item_helpers.rs::level_value	minecraft:lookup with fallback
 ChangeItemDamage.apply	inline	crates/horizon-client/src/game/items/enchant_effects/retaliation.rs::Game::thorns_effect	level_value amount hurtAndBreaks the worn piece via wear_player_piece; the held-item path is apply_piercing_effect (damage_held), a mob's piece victim_effect (wear_mob_piece), Soul Speed boots wear_boots
-EnchantmentAttributeEffect.getModifier	port	crates/horizon-items/src/enchant.rs::Enchantments::attributes	slot suffix on the id is added in apply_enchantment_attributes
+EnchantmentAttributeEffect.getModifier	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::attributes	slot suffix on the id is added in apply_enchantment_attributes
 EnchantmentAttributeEffect.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	modifiers switch on there (Soul Speed only)
 EnchantmentAttributeEffect.onDeactivated	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	modifiers switch off there (Soul Speed only)
 EnchantmentAttributeEffect.makeAttributeMap	skip:java		multimap builder for one modifier
@@ -48,12 +48,12 @@ EnchantmentHelper.getFishingTimeReduction	port	crates/horizon-client/src/game/it
 EnchantmentHelper.getTridentReturnToOwnerAcceleration	port	crates/horizon-gameplay/src/trident.rs::loyalty_from_item	trident_return_acceleration modified from 0, truncated to int and at least 0; the 0..=127 clamp is folded in here (vanilla applies it in getLoyaltyFromItem)
 EnchantmentHelper.modifyCrossbowChargingTime	port	crates/horizon-client/src/game/items/crossbow.rs::Game::charge_ticks	crossbow_charge_time from 1.25 seconds, with the holder random
 EnchantmentHelper.getTridentSpinAttackStrength	inline	crates/horizon-client/src/game/items/trident.rs::Game::release_trident	Riptide's strength 1.5 + 0.75 per level above the first, folded into the release
-EnchantmentHelper.hasTag	port	crates/horizon-items/src/enchant.rs::Enchantments::in_tag	per enchantment id; callers loop over the stack
-EnchantmentHelper.has	port	crates/horizon-items/src/enchant.rs::Enchantments::has_component	any enchantment on the stack with the component
-EnchantmentHelper.pickHighestLevel	port	crates/horizon-items/src/enchant.rs::Enchantments::pick_highest_level	level-indexed sound selection from the stack enchantment component
-EnchantmentHelper.getHighestLevel	inline	crates/horizon-items/src/enchant.rs::Enchantments::pick_highest_level	selects the highest-level enchantment providing the component
-EnchantmentHelper.filterCompatibleEnchantments	inline	crates/horizon-items/src/enchant.rs::Enchantments::select	exclusivity filter folded into the selection loop
-EnchantmentHelper.isEnchantmentCompatible	port	crates/horizon-items/src/enchant.rs::Enchantments::compatible	pair check; the /enchant command loops over the existing ones
+EnchantmentHelper.hasTag	port	crates/horizon-items/src/enchant/selection.rs::Enchantments::in_tag	per enchantment id; callers loop over the stack
+EnchantmentHelper.has	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::has_component	any enchantment on the stack with the component
+EnchantmentHelper.pickHighestLevel	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::pick_highest_level	level-indexed sound selection from the stack enchantment component
+EnchantmentHelper.getHighestLevel	inline	crates/horizon-items/src/enchant/effects.rs::Enchantments::pick_highest_level	selects the highest-level enchantment providing the component
+EnchantmentHelper.filterCompatibleEnchantments	inline	crates/horizon-items/src/enchant/selection.rs::Enchantments::select	exclusivity filter folded into the selection loop
+EnchantmentHelper.isEnchantmentCompatible	port	crates/horizon-items/src/enchant/selection.rs::Enchantments::compatible	pair check; the /enchant command loops over the existing ones
 EnchantmentHelper.enchantItemFromProvider	inline	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::enchant_by_cost	mob_spawn_equipment provider only: cost 5 to 5+17x special, #on_mob_spawn_equipment pool selected and upgraded; gap: minor: other vanilla provider callers (pillager, vindicator, skeleton trap, enderman) are not read through a provider here
 Equippable.llamaSwag	skip:data		datagen factory for the carpet equippable data
 Equippable.saddle	skip:data		datagen factory for the saddle equippable data

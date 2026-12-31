@@ -158,6 +158,9 @@ if __name__ == '__main__':
         'colours and fade lists to 32 entries, trail, twinkle, defaults, tooltip_display, both components on one stack '
         'and firework components on non-rocket/non-star items',
         sources=[lab.ROOT / 'crates/horizon-items/src/enchant.rs',
+                 lab.ROOT / 'crates/horizon-items/src/enchant/effects.rs',
+                 lab.ROOT / 'crates/horizon-items/src/enchant/loader.rs',
+                 lab.ROOT / 'crates/horizon-items/src/enchant/selection.rs',
                  lab.ROOT / 'crates/horizon-client/src/item_tooltip.rs', lab.ROOT / 'crates/horizon-items/src/item_data.rs',
                  lab.ROOT / 'crates/horizon-items/src/item_data/books_and_templates.rs',
                  lab.ROOT / 'crates/horizon-items/src/item_data/decode.rs',

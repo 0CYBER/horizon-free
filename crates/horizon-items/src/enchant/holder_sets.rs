@@ -146,9 +146,13 @@ mod tests {
             json!(["test:tool", "minecraft:stick"])
         );
         assert_eq!(definition["exclusive_set"], json!(["test:b", "test:c"]));
-        let entry =
-            super::super::parse_entry("test:a", &definition, &HashMap::new(), &HashMap::new())
-                .unwrap();
+        let entry = crate::enchant::loader::parse_entry(
+            "test:a",
+            &definition,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .unwrap();
         let items = crate::items::Items::for_tests(HashMap::new());
         assert!(super::super::Enchantments::item_in(
             &items,

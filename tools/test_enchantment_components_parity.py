@@ -79,7 +79,10 @@ def main():
                lab.ROOT / 'crates/horizon-items/src/item_data/encode.rs',
                lab.ROOT / 'crates/horizon-items/src/item_data/prototypes.rs',
                lab.ROOT / 'crates/horizon-items/src/item_data/stack.rs',
-               lab.ROOT / 'crates/horizon-items/src/enchant.rs']
+               lab.ROOT / 'crates/horizon-items/src/enchant.rs',
+               lab.ROOT / 'crates/horizon-items/src/enchant/effects.rs',
+               lab.ROOT / 'crates/horizon-items/src/enchant/loader.rs',
+               lab.ROOT / 'crates/horizon-items/src/enchant/selection.rs']
     tested = base.source_hashes(sources)
     inputs = build / 'inputs.txt'
     fixtures = list(corpus())

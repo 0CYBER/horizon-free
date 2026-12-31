@@ -116,7 +116,7 @@ AllOf.codec	skip:java
 AllOf.EntityEffects.apply	inline	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::apply_piercing_effect	gap: minor: nested all_of is walked only for the post-piercing hook
 AllOf.LocationBasedEffects.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
 AllOf.LocationBasedEffects.onDeactivated	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
-AllOf.ValueEffects.process	port	crates/horizon-items/src/enchant.rs::Enchantments::modify_value_with	each value effect in turn
+AllOf.ValueEffects.process	port	crates/horizon-items/src/enchant/effects.rs::Enchantments::modify_value_with	each value effect in turn
 ApplyEntityImpulse.apply	port	crates/horizon-client/src/game/items/enchant_effects.rs::look_impulse	impulse along the look direction, for the post-piercing hook and a new projectile
 ApplyExhaustion.apply	port	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::apply_piercing_effect	food exhaustion on the post-piercing hook
 DamageEntity.apply	port	crates/horizon-client/src/game/items/enchant_effects/retaliation.rs::Game::thorns_damage	thorns damage, random between min and max
