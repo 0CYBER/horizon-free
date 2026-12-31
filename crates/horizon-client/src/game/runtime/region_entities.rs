@@ -2269,7 +2269,7 @@ impl Game<'_> {
                 "regions: player on connection {conn} goes through a portal to {}",
                 trip.target.id()
             );
-            self.regions.tasks.hand_off(
+            let sent = self.regions.tasks.hand_off(
                 super::region_tasks::HandOff {
                     kit,
                     from: dim,
@@ -2284,6 +2284,7 @@ impl Game<'_> {
                 },
                 self.regions.abandoned.as_deref(),
             );
+            self.handed_over(conn, sent);
         }
     }
 

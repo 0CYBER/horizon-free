@@ -289,7 +289,7 @@ pub struct Guest {
     pub center_sent: Option<(i32, i32)>,
     /// Why the connection closed (the console's "lost connection").
     pub left_reason: String,
-    pub(super) logout_guard: Option<Arc<()>>,
+    pub(super) logout_guard: Option<Arc<super::Logout>>,
     /// A validated movement report the mods have not ruled on yet (`player_move`).
     pub pending_move: Option<super::hub::PendingMove>,
     /// Server translations the client has not echoed on the ordered play stream.
@@ -931,7 +931,7 @@ impl Guest {
     }
 
     /// Keep the pending logout registered while this guest is temporarily back in the hub.
-    pub fn take_logout_guard(&mut self) -> Option<Arc<()>> {
+    pub fn take_logout_guard(&mut self) -> Option<Arc<super::Logout>> {
         self.logout_guard.take()
     }
 

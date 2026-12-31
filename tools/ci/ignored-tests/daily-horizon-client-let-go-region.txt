@@ -5,3 +5,5 @@ horizon-client game::region_teleport_tests::a_region_that_was_let_go_no_longer_w
 horizon-client game::region_teleport_tests::tasks_of_an_entity_outlast_the_hang_of_its_region lib daily resources
 horizon-client game::regions::tests::a_region_that_wakes_before_its_queues_are_moved_on_takes_in_nobody lib daily resources
 horizon-client game::regions::tests::tasks_after_the_one_a_region_hung_in_are_run_by_the_game_that_takes_its_place lib daily resources
+horizon-client game::regions::tests::a_region_that_is_let_go_loses_the_players_it_holds_and_no_others lib daily resources
+horizon-client game::regions::tests::a_player_taken_in_by_a_region_that_was_let_go_is_disconnected lib daily resources

@@ -38,7 +38,7 @@ impl Game<'_> {
             };
             self.bind_lan_residents();
             self.regions.conns_dirty = true;
-            self.regions.tasks.hand_off(
+            let sent = self.regions.tasks.hand_off(
                 crate::game::region_tasks::HandOff {
                     kit,
                     from: dim,
@@ -53,6 +53,7 @@ impl Game<'_> {
                 },
                 self.regions.abandoned.as_deref(),
             );
+            self.handed_over(conn, sent);
             return;
         }
         let (uuid, entity_id) = (host.hub.guests[i].uuid, host.hub.guests[i].entity_id);

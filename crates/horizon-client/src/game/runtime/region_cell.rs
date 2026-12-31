@@ -526,6 +526,7 @@ impl RegionCell {
                 && host.hub.abandoned.is_none()
             {
                 host.hub.abandoned = Some(Arc::clone(&self.abandoned));
+                host.hub.hold_guests();
             }
             #[cfg(test)]
             // A one-shot fault is taken when the tick starts: one set while a tick runs hits the next, not none.

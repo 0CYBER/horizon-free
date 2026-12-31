@@ -719,6 +719,7 @@ fn for_each_far_player_id_visits_the_players_of_other_hubs() {
             chat_visibility: 0,
             scoreboard: None,
             place: None,
+            held_by: None,
         });
     }
 

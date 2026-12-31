@@ -257,6 +257,62 @@ fn two_logins_as_one_profile_never_both_hold_a_place() {
     assert_eq!(shared.online(), 1);
 }
 
+/// A login waits until its player's last session is saved, and nobody else's does. A region the watchdog let
+/// go saves nothing more; who was banned meanwhile is refused, and a stop lets nobody in.
+#[test]
+fn a_login_waits_until_the_last_session_is_saved() {
+    let banned = Arc::new(AtomicBool::new(false));
+    let ban = banned.clone();
+    let refusal = translatable("multiplayer.disconnect.banned", &[]);
+    let reason = refusal.clone();
+    let config = NetConfig {
+        announce: false,
+        listen: false,
+        gate: Some(Arc::new(move |_, uuid, _| {
+            (uuid == 5 && ban.load(Ordering::Relaxed)).then(|| reason.clone())
+        })),
+        ..NetConfig::loopback(0, "Leaving".into(), 8)
+    };
+    let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+    let login = |uuid| {
+        let (shared, (done, admitted)) = (lan.shared.clone(), std::sync::mpsc::channel());
+        std::thread::spawn(move || done.send(shared.try_admit(MEMORY_ADDRESS, uuid, "P")));
+        admitted
+    };
+    let (soon, late) = (Duration::from_millis(250), Duration::from_secs(5));
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let saving = lan.shared.hold_logout(1, None);
+    let _hung = lan.shared.hold_logout(2, Some(abandoned.clone()));
+    let _stopped = lan.shared.hold_logout(3, None);
+    let kicked = lan.shared.hold_logout(5, None);
+    let (first, second, third, fifth) = (login(1), login(2), login(3), login(5));
+    let again = login(1);
+    assert_eq!(login(4).recv_timeout(late), Ok(None), "another player");
+    assert!(first.recv_timeout(soon).is_err() && second.recv_timeout(soon).is_err());
+    assert!(again.recv_timeout(soon).is_err());
+    drop(saving);
+    // One of the two gets the place once they are saved; the other waits for it to be free again.
+    let mut both = vec![first, again];
+    let won = (0..50).find_map(|_| {
+        let won = both.iter().position(|l| l.recv_timeout(soon) == Ok(None));
+        won.map(|k| both.remove(k))
+    });
+    assert!(won.is_some(), "saved");
+    assert!(both[0].recv_timeout(soon).is_err(), "not refused");
+    lan.shared.release(1);
+    assert_eq!(both[0].recv_timeout(late), Ok(None), "the place is free");
+    abandoned.store(true, Ordering::Release);
+    assert_eq!(second.recv_timeout(late), Ok(None), "its region was let go");
+    banned.store(true, Ordering::Relaxed);
+    drop(kicked);
+    assert_eq!(fifth.recv_timeout(late), Ok(Some(refusal)), "banned");
+    assert_eq!(lan.shared.online(), 3, "1, 2 and 4 hold a place");
+    lan.shared.refuse_logins();
+    let stopped = Some(translatable("multiplayer.disconnect.server_shutdown", &[]));
+    assert_eq!(third.recv_timeout(late), Ok(stopped));
+    assert!(lan.events.stats().queued_items == 0, "nobody was kicked");
+}
+
 /// Logins as one profile at the same moment, with no old session to wait for: one place each.
 /// Checking for the profile and taking its place under two locks let several in at once.
 #[test]

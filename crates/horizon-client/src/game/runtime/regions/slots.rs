@@ -317,7 +317,6 @@ pub(in crate::game) struct AwayStatus {
 
 pub(in crate::game) struct AwayPlayer {
     pub conn: u32,
-    pub id: u32,
     pub uuid: u128,
     pub sender: horizon_client::lan::PlayerSender,
 }
@@ -335,6 +334,7 @@ impl Slot {
         game.player_autosaves.abandoned = Some(Arc::clone(&cell.abandoned));
         if let Some(host) = game.lan.as_mut() {
             host.hub.abandoned = Some(Arc::clone(&cell.abandoned));
+            host.hub.hold_guests();
         }
         // A capture can read this slot before the first worker tick.
         let mut report = Report::default();

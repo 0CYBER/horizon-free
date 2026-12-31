@@ -3644,3 +3644,6 @@ horizon_client::game::state_digest::tape_write_report  kind=fn  cfg=feature = "s
 horizon_client::game::state_digest::tick0_unserved  kind=fn  cfg=feature = "state-digest"  #32291
 horizon_client::game::state_digest::uuid_string  kind=fn  cfg=feature = "state-digest"  #32291
 horizon_client::game::state_digest::vec3  kind=fn  cfg=feature = "state-digest"  #32291
+# Unsaved logouts and the region that holds a player are kept in the shared state now, not per hub or report.
+horizon_client::game::regions::slots::AwayPlayer::id  kind=field  #32537
+horizon_client_lib::lan::hub::Hub::pending_logouts  kind=field  #32537

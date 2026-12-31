@@ -2274,6 +2274,19 @@ fn a_player_a_region_holds_counts_as_online_until_they_leave() {
     assert_eq!(hub.online_or_away_count(), 0);
 }
 
+/// A player who leaves before they are placed keeps no roster entry: their next login would wait for it.
+#[test]
+fn a_player_who_leaves_before_they_are_placed_can_log_in_again() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| g.placed = false);
+    hub.publish_guest(&hub.guests[0]);
+    let (conn, uuid) = (hub.guests[0].conn, hub.guests[0].uuid);
+    assert!(hub.lan.shared.roster_has(conn));
+    drop(hub.remove_guest(0, "gone"));
+    let address = "127.0.0.1:1".parse().unwrap();
+    assert_eq!(hub.lan.shared.try_admit(address, uuid, "P"), None);
+}
+
 #[test]
 fn fake_is_not_advertised_in_player_latency_updates() {
     let (mut hub, rx) = hub_with_a_guest();

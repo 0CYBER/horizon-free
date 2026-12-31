@@ -334,6 +334,7 @@ impl Hub {
             guest.advancement_save = Default::default();
         }
         self.guests.extend(guests);
+        self.hold_guests();
         self.native_menu_events.append(&mut peer.native_menu_events);
         self.native_tracking.append(&mut peer.native_tracking);
         self.attachment_snapshots
@@ -363,6 +364,7 @@ impl Hub {
             }
         }
         self.guests.extend(guests);
+        self.hold_guests();
         self.native_menu_events
             .append(&mut region.native_menu_events);
         self.native_tracking.append(&mut region.native_tracking);

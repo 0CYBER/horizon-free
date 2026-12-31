@@ -385,9 +385,10 @@ fn a_region_that_was_let_go_brings_no_player_back() {
     let viewer = join(&mut near, 1, false);
     let _other = join(&mut far, 2, false);
     settle(&mut near);
-    let gone = far.guest(2).unwrap();
-    let gone = (2, 2, gone.entity_id, gone.name.clone(), gone.sender.clone());
-    near.drop_away_players(vec![gone], &literal("let go"));
+    let region = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    far.abandoned = Some(region.clone());
+    far.hold_guests();
+    assert_eq!(near.drop_away_players(&region, &literal("let go")), [2]);
     far.end_tick();
     settle(&mut near);
     assert_eq!(list(&viewer), set([1]));
@@ -403,9 +404,10 @@ fn the_watchdogs_leave_line_goes_to_those_who_see_the_player_now() {
         [&mut near, &mut third].into_iter().for_each(settle);
         rxs.iter().for_each(|rx| drop(delivered(rx)));
         vanish(&mut far, 2, hidden);
-        let gone = far.guest(2).unwrap();
-        let gone = (2, 2, gone.entity_id, gone.name.clone(), gone.sender.clone());
-        near.drop_away_players(vec![gone], &literal("let go"));
+        let region = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        far.abandoned = Some(region.clone());
+        far.hold_guests();
+        assert_eq!(near.drop_away_players(&region, &literal("let go")), [2]);
         for rx in &rxs {
             let line = |p: &Vec<u8>| matches!(decoded(p), Some(C::SystemChat(_)));
             assert_eq!(delivered(rx).iter().any(line), !hidden);

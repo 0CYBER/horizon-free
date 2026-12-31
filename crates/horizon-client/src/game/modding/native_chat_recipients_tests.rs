@@ -893,6 +893,7 @@ fn a_hidden_roster_whisper_sends_no_incoming_line() {
                 chat_visibility: 0,
                 scoreboard: None,
                 place: None,
+                held_by: None,
             };
             game.lan.as_ref().unwrap().hub.lan.shared.roster_set(entry);
             whisper(game, 12, "msg remote13 hello");

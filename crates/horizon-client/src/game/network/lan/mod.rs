@@ -215,6 +215,7 @@ impl LanHost {
             guest.trace_handoff("split");
         }
         r.hub.guests.extend(guests);
+        r.hub.hold_guests();
         for conn in conns {
             if let Some(p) = self.play.remove(conn) {
                 r.play.insert(*conn, p);
@@ -253,6 +254,7 @@ impl LanHost {
         }
         let mut guest = self.hub.hand_guests(&[conn]).pop()?;
         self.hub.keep_scoreboard_away(&guest);
+        self.hub.hold_on_the_way(conn);
         let (theirs, others) = std::mem::take(&mut self.events)
             .into_iter()
             .partition(|event| event.follows(&guest));
@@ -294,6 +296,7 @@ impl LanHost {
         }
         kit.guest.trace_handoff("transfer");
         self.hub.guests.push(kit.guest);
+        self.hub.hold_guests();
         self.hub.restore_guest_order();
     }
 

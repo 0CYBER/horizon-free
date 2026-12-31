@@ -680,6 +680,13 @@ impl Game<'_> {
         why: &str,
     ) {
         let mut slot = set.games.remove(k);
+        // The regions it split off before it failed are whole: they stay, with their players.
+        for b in std::mem::take(&mut slot.born) {
+            let mut born = Slot::new(b.game, b.id);
+            born.conns = b.conns;
+            born.fresh = true;
+            set.games.push(born);
+        }
         slot.cell
             .abandoned
             .store(true, std::sync::atomic::Ordering::Release);
@@ -693,67 +700,48 @@ impl Game<'_> {
                 "regions: region {uid}'s last writes are not on the disk yet: they are still queued"
             );
         }
-        // The regions it split off before it failed are whole: they stay.
-        for b in std::mem::take(&mut slot.born) {
-            let mut born = Slot::new(b.game, b.id);
-            born.conns = b.conns;
-            born.fresh = true;
-            set.games.push(born);
-        }
         let reason = horizon_protocol::text::translatable("multiplayer.disconnect.generic", &[]);
-        let mut kicked = 0;
-        match game.or_else(|| slot.game.take()) {
-            Some(mut w) => {
-                // Its maps are the server's to save (the shared table holds what its players made):
-                // bring its ids home before it is forgotten, as a normal landing does
-                // (`take_region_back`), or the next map made reuses one of theirs.
-                self.take_maps_back(&mut w);
-                // What can still be saved of it is: its waiting pearls go back to the game that
-                // owns their chunk, before the game is forgotten below.
-                self.take_waiting_pearls_back(&mut w);
-                // Rescue held/waiting crossing parcels back to the server game so entities handed
-                // over by another region (never written to disk yet) aren't dropped with the dead
-                // game.
-                let dim = w.dim;
-                for mut parcel in w.regions.crossing.drain_parcels() {
-                    if parcel.dim.is_none() {
-                        parcel.dim = Some(dim);
-                    }
-                    self.regions.crossing.waiting.push(parcel);
+        let mut gone = Vec::new();
+        if let Some(mut w) = game.or_else(|| slot.game.take()) {
+            // Its maps are the server's to save (the shared table holds what its players made):
+            // bring its ids home before it is forgotten, as a normal landing does
+            // (`take_region_back`), or the next map made reuses one of theirs.
+            self.take_maps_back(&mut w);
+            // What can still be saved of it is: its waiting pearls go back to the game that
+            // owns their chunk, before the game is forgotten below.
+            self.take_waiting_pearls_back(&mut w);
+            // Rescue held/waiting crossing parcels back to the server game so entities handed
+            // over by another region (never written to disk yet) aren't dropped with the dead
+            // game.
+            let dim = w.dim;
+            for mut parcel in w.regions.crossing.drain_parcels() {
+                if parcel.dim.is_none() {
+                    parcel.dim = Some(dim);
                 }
-                for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
-                    self.give_arrivals(parcel);
-                }
-                if let Some(shell) = w.lan.as_mut() {
-                    kicked = shell.hub.drop_all_unsaved(&reason);
-                }
-                w.release_region_layout();
-                // It may hold anything half done: it is not dropped (a drop may write), only forgotten.
-                std::mem::forget(w);
+                self.regions.crossing.waiting.push(parcel);
             }
-            None => {
-                if let Some(host) = self.lan.as_mut() {
-                    let gone: Vec<(u32, u128, i32, String, horizon_client::lan::PlayerSender)> =
-                        slot.players
-                            .iter()
-                            .map(|p| {
-                                let name = slot
-                                    .status
-                                    .iter()
-                                    .find(|s| s.uuid == p.uuid)
-                                    .map(|s| s.name.clone())
-                                    .unwrap_or_default();
-                                (p.conn, p.uuid, p.id as i32, name, p.sender.clone())
-                            })
-                            .collect();
-                    kicked = gone.len();
-                    host.hub.drop_away_players(gone, &reason);
-                }
+            for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
+                self.give_arrivals(parcel);
             }
+            if let Some(shell) = w.lan.as_mut() {
+                gone.extend(shell.hub.guests.iter().map(|g| g.conn));
+                shell.hub.drop_all_unsaved(&reason);
+            }
+            w.release_region_layout();
+            // It may hold anything half done: it is not dropped (a drop may write), only forgotten.
+            std::mem::forget(w);
         }
-        // Their connections' events are the server's again: it holds no player for them, so they go nowhere.
-        let conns = std::mem::take(&mut slot.conns);
+        // Whoever its hub could not drop: all of them when its thread still holds it.
         if let Some(host) = self.lan.as_mut() {
+            gone.extend((host.hub).drop_away_players(&slot.cell.abandoned, &reason));
+        }
+        let kicked = gone.len();
+        // Their connections' events are the server's again: it holds no player for them, so they go nowhere.
+        // Who left it for another game since its last report is that game's.
+        let mut conns = std::mem::take(&mut slot.conns);
+        conns.extend(gone);
+        if let Some(host) = self.lan.as_mut() {
+            conns.retain(|&c| !host.hub.lan.shared.roster_has(c));
             host.hub.release_away_conns(&conns);
         }
         for &c in &conns {

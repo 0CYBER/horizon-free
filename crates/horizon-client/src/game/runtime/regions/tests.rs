@@ -462,6 +462,107 @@ fn a_map_made_in_a_hung_region_survives_the_watchdog() {
     a_map_survives_the_watchdog_letting_go(true);
 }
 
+/// A region that is let go loses the players it holds then, whatever its last report said: who came in since
+/// can log in again, and who went on to another region plays on there.
+#[test]
+#[ignore = "daily"]
+fn a_region_that_is_let_go_loses_the_players_it_holds_and_no_others() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let dim = game.dim;
+            let shared = {
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.publish_roster();
+                hub.away.extend([12, 13]);
+                Arc::clone(&hub.lan.shared)
+            };
+            let mut slots = Vec::new();
+            for uid in [9, 10] {
+                let mut w = spare_game(game);
+                w.lan = Some(game.lan.as_ref().unwrap().region_shell());
+                slots.push(Slot::new(w, uid));
+            }
+            let mut second = slots.pop().unwrap();
+            let mut first = slots.pop().unwrap();
+            for conn in [12, 13] {
+                let kit = game.take_player_kit(conn, dim).unwrap();
+                let w = first.game.as_mut().unwrap();
+                w.give_player_kit(kit, dim);
+            }
+            // Its last report: before 12 came and before 13 went on.
+            let of = |g: &horizon_client::lan::guest::Guest| AwayPlayer {
+                conn: g.conn,
+                uuid: g.uuid,
+                sender: g.sender.clone(),
+            };
+            let mut w = first.game.take().unwrap();
+            first.players = vec![of(w.lan.as_ref().unwrap().hub.guest(13).unwrap())];
+            first.conns = vec![13];
+            let kit = w.take_player_kit(13, dim).unwrap();
+            (second.game.as_mut().unwrap()).give_player_kit(kit, dim);
+            std::mem::forget(w);
+            let mut set = ResidentSet {
+                games: vec![first, second],
+                lent: Arc::default(),
+                shared: Arc::new(SetShared::default()),
+            };
+
+            game.let_region_go(&mut set, 0, None, "its tick hangs (test)");
+            let held = |game: &Game<'_>, conn| {
+                let away = game.lan.as_ref().unwrap().hub.away.contains(&conn);
+                (shared.roster_has(conn), away)
+            };
+            assert_eq!(held(game, 12), (false, false), "in the region");
+            assert_eq!(held(game, 13), (true, true), "in the other region");
+            let local = "127.0.0.1:1".parse().unwrap();
+            assert_eq!(shared.try_admit(local, 12, "guest12"), None);
+
+            // A tick that failed so badly that its host is gone.
+            let mut w = set.games[0].game.take().unwrap();
+            std::mem::forget(w.lan.take());
+            game.let_region_go(&mut set, 0, Some(w), "its tick failed (test)");
+            assert!(!shared.roster_has(13), "the other region's player");
+        });
+    });
+}
+
+/// A region that is let go while it takes in a player who waited in its queue does not keep them: they are
+/// disconnected and can log in again.
+#[test]
+#[ignore = "daily"]
+fn a_player_taken_in_by_a_region_that_was_let_go_is_disconnected() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let shared = {
+                let hub = &game.lan.as_ref().unwrap().hub;
+                hub.publish_roster();
+                Arc::clone(&hub.lan.shared)
+            };
+            let mut hung = spare_game(game);
+            hung.lan = Some(game.lan.as_ref().unwrap().region_shell());
+            let mut slot = Slot::new(hung, 9);
+            let mut hung = slot.game.take().unwrap();
+            let kit = game.take_player_kit(12, game.dim).unwrap();
+            let arrival = crate::game::region_tasks::Arrival {
+                dim: game.dim,
+                position: [4.5, 64.0, 4.5],
+                rotation: None,
+                keep_motion: false,
+            };
+            let mut set = ResidentSet {
+                games: vec![slot],
+                lent: Arc::default(),
+                shared: Arc::new(SetShared::default()),
+            };
+            game.let_region_go(&mut set, 0, None, "its tick hangs (test)");
+            assert!(shared.roster_has(12), "on the way, in no region");
+            hung.adopt_player(kit, arrival);
+            assert!(!shared.roster_has(12), "the region that woke up");
+            std::mem::forget(hung);
+        });
+    });
+}
+
 /// A spent region's waiting pearl goes back to the server's game (its chunk's owner here)
 /// instead of riding its shell into the spares: the server holds it waiting, ticketed.
 #[test]

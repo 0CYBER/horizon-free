@@ -398,13 +398,15 @@ impl Tasks {
         kit: super::lan::PlayerKit,
         arrival: Arrival,
         abandoned: Option<&AtomicBool>,
-    ) {
+    ) -> bool {
         let mut transfers = lock(&self.transfers);
-        if !let_go(abandoned) {
-            (transfers.entry(self.goes_to(region)))
-                .or_default()
-                .push_back(PlayerTransfer { kit, arrival });
+        if let_go(abandoned) {
+            return false;
         }
+        (transfers.entry(self.goes_to(region)))
+            .or_default()
+            .push_back(PlayerTransfer { kit, arrival });
+        true
     }
 
     /// Takes every player transfer queued for `region`, oldest first.
@@ -669,11 +671,13 @@ impl Tasks {
     }
 
     /// A player a region's task handed off.
-    pub(super) fn hand_off(&self, hand_off: HandOff, abandoned: Option<&AtomicBool>) {
+    pub(super) fn hand_off(&self, hand_off: HandOff, abandoned: Option<&AtomicBool>) -> bool {
         let mut handoffs = lock(&self.handoffs);
-        if !let_go(abandoned) {
-            handoffs.push(hand_off);
+        if let_go(abandoned) {
+            return false;
         }
+        handoffs.push(hand_off);
+        true
     }
 
     /// A gateway jump handed off with its player.
@@ -1042,9 +1046,9 @@ impl Game<'_> {
         }
         // The owner may be gone by now: `transfer_player` asks for the one in its place.
         let abandoned = self.regions.abandoned.as_deref();
-        match owner {
+        let sent = match owner {
             Some(o) if o.id != link.id => {
-                (self.regions.tasks).transfer_player(o.id, kit, arrival, abandoned);
+                (self.regions.tasks).transfer_player(o.id, kit, arrival, abandoned)
             }
             _ => self.regions.tasks.hand_off(
                 HandOff {
@@ -1056,6 +1060,17 @@ impl Game<'_> {
                 },
                 abandoned,
             ),
+        };
+        self.handed_over(conn, sent);
+    }
+
+    /// After a hand-over of the player on `conn`: one that was not `sent`, because the watchdog let this region go
+    /// meanwhile, leaves them with no game, so they are disconnected.
+    pub(super) fn handed_over(&self, conn: u32, sent: bool) {
+        if let Some(host) = self.lan.as_ref().filter(|_| !sent) {
+            let reason =
+                horizon_protocol::text::translatable("multiplayer.disconnect.generic", &[]);
+            host.hub.drop_on_the_way(conn, &reason);
         }
     }
 
@@ -1069,6 +1084,12 @@ impl Game<'_> {
             return;
         }
         self.give_player_kit(kit, dim);
+        // Let go since the queue was asked: whoever took this game's players out may have looked before this one
+        // was marked as its own.
+        if self.region_abandoned() {
+            self.handed_over(conn, false);
+            return;
+        }
         if on_server {
             if let Some(host) = self.lan.as_mut() {
                 host.hub.release_away_conns(&[conn]);

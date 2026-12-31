@@ -366,11 +366,17 @@ fn the_lists_logins_respawns_difficulty_and_spectators_cross_regions_and_levels_
 
         // Bravo logs in again from another place: their region kicks the old login, and the new one plays.
         let bravo_again = join_bot(&mut game, port, "Bravo");
-        until(&mut game, "the second Bravo in a region", 240, |g| {
+        // Alone in the Overworld by now: whether they get a region depends on whether the old one's had ended.
+        until(&mut game, "the second Bravo playing", 240, |g| {
             left_with(bravo, "multiplayer.disconnect.duplicate_login")
-                && find(g, "Bravo").is_some_and(|h| h.region.is_some())
+                && find(g, "Bravo").is_some_and(|h| h.moves)
                 && bravo_again.position().is_some()
         });
+        assert_eq!(
+            find(&mut game, "Bravo").unwrap().position[0],
+            4800.5,
+            "where the first login left them"
+        );
 
         // Echo leaves the End and logs in again: they go straight to Charlie's region there.
         echo.hang_up();
@@ -439,6 +445,46 @@ fn the_lists_logins_respawns_difficulty_and_spectators_cross_regions_and_levels_
                 b.seen.lock().unwrap().left
             );
         }
+    });
+}
+
+/// A player who logs in again while their region still takes their leave is read once the region has saved them.
+#[test]
+#[ignore = "daily"]
+fn a_login_is_read_after_the_players_region_has_saved_them() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        let mut resources = None;
+        let (mut game, port) = serve_by_regions(&mut resources, "region-quick-return", 2);
+        let bots = spread(&mut game, port, &["Alpha", "Bravo"]);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        game.regions.tasks.entity(
+            offline_uuid("Bravo"),
+            move |_| {
+                held.send(()).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(60));
+            },
+            None,
+            None,
+        );
+        until(&mut game, "Bravo's region held up", 60, |_| {
+            is_held.try_recv().is_ok()
+        });
+        bot(&bots, "Bravo").hang_up();
+        let since = Instant::now();
+        let mut go = Some(go);
+        let joining = std::thread::spawn(move || Bot::connect(port, "Bravo"));
+        until(&mut game, "Bravo's second login", 120, |_| {
+            if since.elapsed() > Duration::from_secs(3) {
+                go.take();
+            }
+            go.is_none() && joining.is_finished()
+        });
+        let _again = joining.join().unwrap().unwrap();
+        until(&mut game, "Bravo back in play", 120, |g| {
+            find(g, "Bravo").is_some_and(|h| h.moves)
+        });
+        assert_eq!(find(&mut game, "Bravo").unwrap().position[0], 4800.5);
     });
 }
 

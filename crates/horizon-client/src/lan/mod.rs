@@ -518,6 +518,12 @@ impl SecureChat {
     }
 }
 
+/// A player who left and is not saved yet ([`Shared::hold_logout`]).
+pub struct Logout {
+    uuid: u128,
+    abandoned: Option<Arc<AtomicBool>>,
+}
+
 /// State shared with the connection threads.
 pub struct Shared {
     payload_local: Arc<crate::raw_payloads::Local>,
@@ -543,6 +549,8 @@ pub struct Shared {
     /// Every placed player's tab list entry and way to reach them, whichever hub holds them (the server's or a
     /// resident region's), so a join, a leave or a change reaches the lists of the players in other hubs too.
     roster: Mutex<Vec<RosterEntry>>,
+    /// The players who left and are not saved yet, whichever hub held them ([`Self::hold_logout`]).
+    logouts: Mutex<Vec<std::sync::Weak<Logout>>>,
     /// Changes when a player enters or leaves the roster, or an entry in it changes ([`Self::roster_update`]).
     roster_revision: AtomicU64,
     restart: Mutex<restart::Restart>,
@@ -710,9 +718,8 @@ impl Shared {
         {
             return Some(translatable("multiplayer.disconnect.name_taken", &[]));
         }
-        if let Some(gate) = &self.config.gate
-            && let Some(reason) = gate(address, uuid, name)
-        {
+        let refused = || (self.config.gate.as_ref()).and_then(|gate| gate(address, uuid, name));
+        if let Some(reason) = refused() {
             return Some(reason);
         }
         let bypass = self.config.bypasses_limit.as_ref().is_some_and(|b| b(uuid));
@@ -725,27 +732,46 @@ impl Shared {
         // Kicking the latter could disconnect the login that just won, once it reached play.
         let mut deadline: Option<std::time::Instant> = None;
         let mut kicked = false;
+        // Whether a player holds the place at the first look. Who only waits for a save never kicks: whoever takes
+        // the place meanwhile is another login waiting for the same save.
+        let mut kicks = false;
         loop {
-            {
+            // A hand-over to the next server that began meanwhile: none may come in behind it.
+            if self.shutting_down.load(Ordering::Relaxed) {
+                return Some(translatable("multiplayer.disconnect.server_shutdown", &[]));
+            }
+            let holds_place = {
                 let mut online = self.online.lock().unwrap();
                 if online.len() >= self.max_players() && !bypass {
                     return Some(translatable("multiplayer.disconnect.server_full", &[]));
                 }
-                if !online.iter().any(|(u, _, _)| *u == uuid) {
+                let holds_place = online.iter().any(|(u, _, _)| *u == uuid);
+                // The region that holds the last session saves it on its own thread: the player file is read only
+                // after that.
+                if !holds_place && !self.still_leaving(uuid) {
                     if counted.is_some_and(|counted| !self.leave_waiting(counted)) {
                         return Some(translatable("multiplayer.disconnect.server_full", &[]));
                     }
                     online.push((uuid, name.to_owned(), true));
-                    return None;
+                    drop(online);
+                    // Their last session may have ended in a ban.
+                    let reason = deadline.and_then(|_| refused());
+                    if reason.is_some() {
+                        self.release(uuid);
+                    }
+                    return reason;
                 }
                 if deadline.is_none() {
-                    if !self.playing.lock().unwrap().contains(&uuid) {
+                    if holds_place && !self.playing.lock().unwrap().contains(&uuid) {
                         return Some(translatable("multiplayer.disconnect.duplicate_login", &[]));
                     }
-                    deadline = Some(std::time::Instant::now() + Duration::from_secs(30));
+                    kicks = holds_place;
                 }
-            }
-            if !kicked {
+                // Less than a proxy in front waits for an answer, so the player is told why.
+                deadline.get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(20));
+                holds_place
+            };
+            if holds_place && kicks && !kicked {
                 // Only a kick the hub received counts: a dropped one is retried until the
                 // deadline, never assumed sent.
                 kicked = self
@@ -797,6 +823,35 @@ impl Shared {
     /// away from now on.
     pub fn set_accepts_transfers(&self, accept: bool) {
         self.accepts_transfers.store(accept, Ordering::Relaxed);
+    }
+    /// The player `uuid` left: a new login of theirs waits until the guard is dropped. One of a region that was let
+    /// go (`abandoned`) no longer counts: nothing more of theirs is written.
+    pub(crate) fn hold_logout(
+        &self,
+        uuid: u128,
+        abandoned: Option<Arc<AtomicBool>>,
+    ) -> Arc<Logout> {
+        let guard = Arc::new(Logout { uuid, abandoned });
+        let mut logouts = self.logouts.lock().unwrap();
+        logouts.retain(|guard| guard.strong_count() != 0);
+        logouts.push(Arc::downgrade(&guard));
+        guard
+    }
+    pub(crate) fn logout_pending(&self, uuid: u128) -> bool {
+        (self.logouts.lock().unwrap().iter())
+            .filter_map(std::sync::Weak::upgrade)
+            .any(|guard| {
+                guard.uuid == uuid
+                    && !(guard.abandoned.as_ref()).is_some_and(|a| a.load(Ordering::Acquire))
+            })
+    }
+    /// Some hub still has the player `uuid`, or has not saved them since they left. The guard is taken before the
+    /// roster entry goes (`Hub::remove_guest`), so the roster is asked first.
+    fn still_leaving(&self, uuid: u128) -> bool {
+        let held = |e: &RosterEntry| {
+            e.uuid == uuid && !(e.held_by.as_ref()).is_some_and(|by| by.load(Ordering::Acquire))
+        };
+        self.roster.lock().unwrap().iter().any(held) || self.logout_pending(uuid)
     }
     pub fn release(&self, uuid: u128) {
         self.online.lock().unwrap().retain(|(u, _, _)| *u != uuid);
@@ -1092,6 +1147,9 @@ pub struct RosterEntry {
     /// Another region reads it without asking: a command that names the player as a destination (`/tp`) finds
     /// them in a function or an `execute` chain too, at most one tick behind.
     pub place: Option<RosterPlace>,
+    /// The watchdog's mark of the region that holds the player ([`Hub::abandoned`]); None while the server's
+    /// game holds them or they are on their way to another one.
+    pub held_by: Option<Arc<AtomicBool>>,
 }
 
 impl RosterEntry {
@@ -1278,7 +1336,9 @@ impl Shared {
             Some(e) => {
                 let kept = e.scoreboard.take();
                 let place = e.place.take();
+                let held_by = e.held_by.take();
                 *e = entry;
+                e.held_by = held_by;
                 e.scoreboard = kept;
                 if e.place.is_none() {
                     e.place = place;
@@ -1321,6 +1381,13 @@ impl Shared {
                 )
             })
             .collect()
+    }
+    /// The players `theirs` names are held by the game with the mark `by` from now on ([`RosterEntry::held_by`]).
+    pub(crate) fn roster_hold(&self, theirs: impl Fn(u32) -> bool, by: Option<&Arc<AtomicBool>>) {
+        let mut roster = self.roster.lock().unwrap();
+        for e in roster.iter_mut().filter(|e| theirs(e.conn)) {
+            e.held_by = by.cloned();
+        }
     }
     pub fn roster_has(&self, conn: u32) -> bool {
         self.roster.lock().unwrap().iter().any(|e| e.conn == conn)
@@ -1574,6 +1641,7 @@ impl Lan {
             accepts_transfers: AtomicBool::new(config.accepts_transfers),
             online: Mutex::new(Vec::new()),
             roster: Mutex::new(Vec::new()),
+            logouts: Mutex::default(),
             roster_revision: AtomicU64::new(0),
             restart: Mutex::default(),
             names: Mutex::new(SharedNames::default()),

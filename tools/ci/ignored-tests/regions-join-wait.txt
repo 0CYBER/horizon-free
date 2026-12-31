@@ -1,3 +1,4 @@
 horizon-client game::region_teleport_tests::region_players_tests::a_join_waiting_on_a_regions_ground_gets_into_play lib daily resources
 horizon-client game::region_teleport_tests::region_players_tests::a_new_player_joins_a_frozen_world_that_was_in_regions lib daily resources
+horizon-client game::region_teleport_tests::region_players_tests::a_login_is_read_after_the_players_region_has_saved_them lib daily resources
 horizon-client game::region_landing_tests::a_held_command_runs_with_no_more_than_the_players_level_now lib daily resources

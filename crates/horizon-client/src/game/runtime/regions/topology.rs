@@ -303,7 +303,6 @@ impl Game<'_> {
                 .filter(|g| g.placed && g.participates_online())
                 .map(|g| AwayPlayer {
                     conn: g.conn,
-                    id: g.entity_id as u32,
                     uuid: g.uuid,
                     sender: g.sender.clone(),
                 })
@@ -436,6 +435,8 @@ impl Game<'_> {
                 .take_portal_tickets(|c| layout.of_chunk(c).is_some()),
         );
         let mut shell = dest.lan.take().unwrap_or_else(|| host.region_shell());
+        // Until the server's thread has it, it goes when this one goes.
+        shell.hub.abandoned.clone_from(&host.hub.abandoned);
         host.lend_region(&mut shell, &conns, &mob_ids, dim, guests);
         if let Some(tracker) = tracker {
             shell.hub.set_tracker(tracker);
