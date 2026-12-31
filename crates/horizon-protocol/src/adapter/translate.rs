@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     Result, State,
-    buf::{Codec, Opt, Reader, Vec3d, Writer},
+    buf::{Codec, Ident, Opt, Reader, Vec3d, Writer},
     chunk::{Paletted, Section, Strategy},
     ids as packet_ids,
     packets::{configuration, play},
@@ -534,6 +534,12 @@ pub fn serverbound<'a>(
         }
     }
     match (state, id) {
+        // ClientHandshakePacketListenerImpl.handleLoginFinished added the mod list in 26.4.
+        (State::Configuration, packet_ids::configuration::serverbound::CUSTOM_PAYLOAD)
+            if Ident::read(&mut Reader::new(payload))? == crate::mod_list::VANILLA_CHANNEL =>
+        {
+            Ok(None)
+        }
         // 26.4.1 names the rule by registry id; every older release by identifier.
         (State::Play, sb::SET_GAME_RULE) => translated(v26_4::game_rule_down(payload)?),
         (State::Play, sb::CONTAINER_BUTTON_CLICK)

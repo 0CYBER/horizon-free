@@ -341,6 +341,35 @@ mod tests {
     }
 
     #[test]
+    fn configuration_sends_the_vanilla_mod_list_only_since_26_4() {
+        use crate::packets::configuration::{CustomPayload, Serverbound};
+
+        let message = |channel: &str, data: &[u8]| {
+            Serverbound::CustomPayload(CustomPayload {
+                channel: channel.into(),
+                data: data.to_vec(),
+            })
+            .encode()
+        };
+        let brand = message("minecraft:brand", b"\x07vanilla");
+        let mods = message("minecraft:mod_list", &[0]);
+        for (version, sends_list) in [
+            (ServerVersion::V26_4, true),
+            (ServerVersion::V26_3, false),
+            (ServerVersion::V1_21_11, false),
+        ] {
+            let session = Session::new(version);
+            session.set_writing(State::Configuration);
+            assert_eq!(session.serverbound(&brand).unwrap().as_ref(), Some(&brand));
+            assert_eq!(
+                session.serverbound(&mods).unwrap().as_ref(),
+                sends_list.then_some(&mods),
+                "{version:?}"
+            );
+        }
+    }
+
+    #[test]
     fn synthesized_chat_index_starts_at_zero_again_after_a_reconfiguration() {
         use crate::buf::Codec;
         use crate::packets::play;
