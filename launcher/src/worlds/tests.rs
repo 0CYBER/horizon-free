@@ -431,7 +431,7 @@ fn update_checks_include_the_mods_in_native_level_metadata() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     crate::native_mods::tests::save_world(home, "Mine", "ores");
-    let dir = home.join("saves/Mine");
+    let dir = home.join("saves").join("Mine");
     let native = dir.join(horizon_platform::world::world_storage::NATIVE_LEVEL);
     fs::rename(dir.join("level.dat"), &native).unwrap();
     world(

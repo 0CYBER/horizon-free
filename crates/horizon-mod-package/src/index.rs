@@ -831,14 +831,12 @@ impl Index {
         fits: &dyn Fn(&Project, &Version) -> bool,
     ) -> Option<MissingDependency> {
         use DependencyFailure as Failure;
-        let pins: HashMap<_, _> = pack.requires.iter().map(|r| (r.id.as_str(), r)).collect();
+        let mut mods = HashMap::new();
+        let mut requirements = Vec::<&Requirement>::new();
         for pin in &pack.requires {
             let Some(p) = self.project(&pin.id) else {
                 return Some(self.unlisted(pin));
             };
-            if !matches!(p.kind, Kind::Mod | Kind::NativeMod) {
-                return Some(pin.missing(Some(p), Failure::NotMod));
-            }
             let Some(v) = p
                 .versions
                 .iter()
@@ -849,19 +847,29 @@ impl Index {
             if !fits(p, v) {
                 return Some(pin.missing(Some(p), self.refusal(p, v)));
             }
-            for r in v.requirements() {
-                let Some(selected) = pins.get(r.id.as_str()) else {
-                    return Some(match self.project(&r.id) {
-                        Some(dep) => r.missing(Some(dep), Failure::NotInPack),
-                        None => self.unlisted(r),
-                    });
-                };
-                if !r.accepts(&selected.version, &selected.sha256) {
-                    return Some(r.missing(
-                        self.project(&r.id),
-                        Failure::Conflict(selected.version.clone()),
-                    ));
+            // The launcher stages these files directly into the pack profile.
+            // Data packs need a world, and nested packs need their own profile.
+            match p.kind {
+                Kind::Mod | Kind::NativeMod => {
+                    mods.insert(pin.id.as_str(), (p, v));
+                    requirements.extend(v.requirements());
                 }
+                Kind::Shader | Kind::ShaderPack | Kind::ResourcePack => {}
+                Kind::DataPack | Kind::Modpack | Kind::Other(_) => {
+                    return Some(pin.missing(Some(p), Failure::NotMod));
+                }
+            }
+        }
+        // Only a pinned mod can provide a required library.
+        for r in requirements {
+            let Some(&(dep, selected)) = mods.get(r.id.as_str()) else {
+                return Some(match self.project(&r.id) {
+                    Some(dep) => r.missing(Some(dep), Failure::NotInPack),
+                    None => self.unlisted(r),
+                });
+            };
+            if !r.accepts(&selected.version, &selected.file.sha256) {
+                return Some(r.missing(Some(dep), Failure::Conflict(selected.version.clone())));
             }
         }
         None

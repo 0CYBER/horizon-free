@@ -1168,9 +1168,10 @@ fn github_installs_a_registry_mod_using_an_existing_local_library() {
     overlay.key = None;
     let v = &mut overlay.versions[0];
     v.dependencies = index::inspect(&overlay.kind, &path).unwrap().dependencies;
+    let slashed = path.display().to_string().replace('\\', "/");
     v.file = index::File {
         name: "overlay.hmod".into(),
-        url: format!("file://{}", path.display()),
+        url: format!("file:///{}", slashed.trim_start_matches('/')),
         size: bytes.len() as u64,
         sha256: sha256(&bytes),
         signature: None,

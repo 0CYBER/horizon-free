@@ -509,7 +509,21 @@ fn fits(index: &Index, p: &index::Project, v: &index::Version) -> bool {
         && !needs_other_shader_api(p, v)
 }
 
+// Selection can reject a pack before staging reports the pinned shader's own error.
+fn pinned_shader_error(index: &Index, dep: &index::MissingDependency) -> Option<String> {
+    let index::DependencyFailure::Incompatible(version) = &dep.reason else {
+        return None;
+    };
+    let p = index.project(&dep.id)?;
+    let v = p.versions.iter().find(|v| v.version == *version)?;
+    needs_other_shader_api(p, v).then(|| format!("{} {}.", p.name, other_shader_api(&v.api)))
+}
+
 fn missing_dependency_message(index: &Index, dep: &index::MissingDependency) -> String {
+    pinned_shader_error(index, dep).unwrap_or_else(|| requirement_message(index, dep))
+}
+
+fn requirement_message(index: &Index, dep: &index::MissingDependency) -> String {
     use index::DependencyFailure as Failure;
     let name = dep.name.as_deref().unwrap_or(&dep.id);
     let needed = match dep.version.as_str() {
@@ -2389,9 +2403,8 @@ fn newest<'a>(index: &Index, p: &'a index::Project) -> Result<&'a index::Version
         match (taken_down, other_api, earlier, incompatible, missing_dep) {
             (_, Some(api), _, _, _) => format!("{} {}.", p.name, other_shader_api(api)),
             (_, None, _, Some(why), _) => format!("{}: {}", p.name, why),
-            (_, None, _, None, Some(dep)) => {
-                format!("{}: {}", p.name, missing_dependency_message(index, &dep))
-            }
+            (_, None, _, None, Some(dep)) => pinned_shader_error(index, &dep)
+                .unwrap_or_else(|| format!("{}: {}", p.name, requirement_message(index, &dep))),
             (_, None, Some(why), None, None) => format!("{}: {why}.", p.name),
             (Some(r), None, None, None, None) => format!("{} was taken down: {}", p.name, r.reason),
             (None, None, None, None, None) => trf(

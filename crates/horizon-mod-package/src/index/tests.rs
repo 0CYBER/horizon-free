@@ -122,6 +122,24 @@ fn companion_packages_group_under_their_primary() {
 }
 
 #[test]
+fn a_pack_can_pin_a_compatible_shader_but_not_a_world() {
+    let index = sample();
+    let pack = index.project("cozy").unwrap();
+    let mut version = pack.versions[0].clone();
+    for (id, allowed) in [("glow", true), ("skyblock_start", false)] {
+        let pinned = &index.project(id).unwrap().versions[0];
+        version.requires.push(Requirement {
+            id: id.into(),
+            version: pinned.version.clone(),
+            sha256: pinned.file.sha256.clone(),
+        });
+        let missing = index.missing_dependency(pack, &version, &version.game);
+        assert_eq!(missing.is_none(), allowed, "{id}: {missing:?}");
+        version.requires.pop();
+    }
+}
+
+#[test]
 fn an_unknown_capability_blocks_its_version_and_the_pack_that_pins_it() {
     // LF whatever the checkout made of it (Git for Windows' core.autocrlf), for the edit below.
     let text = std::fs::read_to_string(fixtures().join("index-v1.json"))
