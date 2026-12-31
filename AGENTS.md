@@ -72,7 +72,7 @@ python3 tools/lang_coverage.py --summary --show-keys
 - Hosted try run: `gh workflow run checks --ref <branch>` (`-f windows=true` for Win x64: [docs/ci-runners.md](docs/ci-runners.md#try-runs)).
 - Harnesses/game require prepared `.local/` data ([docs/parity-workflow.md](docs/parity-workflow.md)); probes build to `.local/parity-target/` (`lab.cargo_target()`, never `target/`).
 - Harness = `tools/test_<name>_parity.py` + `mods/horizon/src/test/java/dev/horizonlab/parity/Vanilla*Oracle.java` + `crates/<crate>/examples/<name>_{probe,fixture}.rs` (or game binary fixture env var).
-- Native mods: `horizon-launcher settings native-profile dev` (~6× faster mod rebuilds; use `performance` for play/releases: [docs/native-mods.md](docs/native-mods.md)).
+- Native mods: `horizon-launcher native-build --profile optimized` ([docs/native-mods.md](docs/native-mods.md)).
 - Linux deps: `libasound2-dev libudev-dev`; `--no-default-features` drops audio, controllers, `discord`, `friends`, `heartbeat` (server build).
 - Drive the game ([docs/horizon-ctl-commands.md](docs/horizon-ctl-commands.md)): `target/fast/horizon-ctl --socket $PWD/ctl.sock launch --world W --creative --offscreen --wait --resources $PWD/.local/horizon-client/26.4.1`, then `horizon-ctl --socket … state|keys|turn|command|screenshot|quit`.
 
