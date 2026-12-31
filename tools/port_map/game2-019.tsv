@@ -2,7 +2,7 @@ state/predicate/BlockPredicate.test	inline	crates/horizon-client/src/game/world/
 Property.value	skip:java	-	wraps a value in a Property.Value record; Horizon keeps property names and value strings instead (state lookups are StateProperties::value)
 Property.toString	skip:debug	-	debug string for error text only
 Property.hashCode	skip:java	-	cached Java hash of class and name
-Property.parseValue	inline	crates/horizon-client/src/game/world/persist.rs::Game::state_from_nbt	gap: minor: whole-state lookup from Name and Properties; an invalid property falls back to the default state instead of keeping the valid ones
+Property.parseValue	inline	crates/horizon-client/src/game/world/persist/vehicles_and_lookup.rs::Game::state_from_nbt	gap: minor: whole-state lookup from Name and Properties; an invalid property falls back to the default state instead of keeping the valid ones
 RotationSegment.convertToDirection	inline	crates/horizon-world/src/level/place.rs::Sim::placement_class	ceiling hanging sign placement maps the above sign's segment 0/4/8/12 to a direction inline
 SideChainPart.whenDisconnectedFromTheRight	port	crates/horizon-world/src/level/shelf.rs::Part::disconnected_from_the_right	same table
 SideChainPart.whenDisconnectedFromTheLeft	port	crates/horizon-world/src/level/shelf.rs::Part::disconnected_from_the_left	same table
@@ -33,7 +33,7 @@ ChunkAccess.replaceMissingSections	skip:java	-	sections are allocated up front, 
 ChunkAccess.getBlockEntitiesPos	inline	crates/horizon-client/src/save/block_entities.rs::chunks_with_block_entities	gap: minor: block entity positions are read from the chunk's list when saving; no separate position set
 ChunkAccess.getOrCreateHeightmapUnprimed	port	crates/horizon-world/src/worldgen/terrain.rs::TerrainChunk::ensure_heightmap	-
 ChunkAccess.getHeight	port	crates/horizon-world/src/heightmap.rs::Heightmap::highest_taken	-
-ChunkAccess.addReferenceForStructure	inline	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::references	references are derived from the starts on each call; nothing is stored per chunk
+ChunkAccess.addReferenceForStructure	inline	crates/horizon-world/src/worldgen/generator_structures/locate.rs::StructureState::references	references are derived from the starts on each call; nothing is stored per chunk
 ChunkAccess.isYSpaceEmpty	skip:java	-	only a shortcut for PathNavigationRegion's all-air check; the block reads themselves are unchanged
 ChunkAccess.setBlockEntityNbt	port	crates/horizon-world/src/worldgen/generator_decoration.rs::World::set_block_entity	gap: minor: replaces any entry at the position; vanilla keeps a live block entity and stores NBT only as pending
 ChunkAccess.findBlockLightSources	port	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk	light emitters are seeded from the palette in one pass over the region
@@ -46,7 +46,7 @@ ChunkGenerator.createBiomes	skip:java	-	async wrapper around doCreateBiomes (Com
 ChunkGenerator.doCreateBiomes	port	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::biome_chunk	biomes come from the cached per-chunk biome build
 ChunkGenerator.getStructureGeneratingAt	port	crates/horizon-client/src/vanillagen.rs::VanillaTerrain::locate	nearest start search for /locate, via the generator worker
 ChunkGenerator.applyBiomeDecoration	port	crates/horizon-world/src/worldgen/generator_decoration.rs::Decoration::decorate	biome feature placement; structure starts are placed in structure/start.rs
-ChunkGenerator.tryGenerateStructure	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	-
+ChunkGenerator.tryGenerateStructure	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	-
 ChunkGenerator.fetchReferences	missing	-	minor: unsure: new starts begin at 0 references (start.rs); a previous start's reference count is not read
 ChunkGeneratorStructureState.createForFlat	inline	crates/horizon-world/src/worldgen/generator/flat.rs::OverworldGenerator::flat	flat_pipeline narrows structure_overrides with restrict_to and sets ring_seed 0 for the stronghold rings, at the flat level's minimum Y
 ChunkGeneratorStructureState.createForNormal	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::new	-

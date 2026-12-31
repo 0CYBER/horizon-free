@@ -49,7 +49,7 @@ StrongholdPieces.StrongholdPiece.randomSmallDoor	port	crates/horizon-world/src/w
 StrongholdPieces.StrongholdPiece.generateSmallDoorChildForward	port	crates/horizon-world/src/worldgen/structure/stronghold.rs::Builder::forward
 StrongholdPieces.StrongholdPiece.generateSmallDoorChildLeft	port	crates/horizon-world/src/worldgen/structure/stronghold.rs::Builder::side	right=false
 StrongholdPieces.StrongholdPiece.generateSmallDoorChildRight	port	crates/horizon-world/src/worldgen/structure/stronghold.rs::Builder::side	right=true
-StrongholdStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Stronghold arm: chunk origin, pieces from generate
+StrongholdStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Stronghold arm: chunk origin, pieces from generate
 SwampHutPiece.addAdditionalSaveData	port	crates/horizon-world/src/worldgen/structure/simple.rs::SwampHutPiece::save	Witch and Cat written from one flag
 SwampHutPiece.spawnCat	inline	crates/horizon-world/src/worldgen/structure/simple.rs::SwampHutPiece::post_process	cat spawned with the witch under one flag
 WoodlandMansionPieces.MansionGrid.<init>	port	crates/horizon-world/src/worldgen/structure/mansion.rs::MansionGrid::new
@@ -70,7 +70,7 @@ WoodlandMansionPieces.SimpleGrid.setif	port	crates/horizon-world/src/worldgen/st
 WoodlandMansionPieces.WoodlandMansionPiece.makeSettings	inline	crates/horizon-world/src/worldgen/structure/mansion.rs::pieces	ignore list and rotation set in pieces
 WoodlandMansionPieces.WoodlandMansionPiece.addAdditionalSaveData	port	crates/horizon-world/src/worldgen/structure/simple.rs::TemplatePiece::saved	Rot and Mi
 WoodlandMansionPieces.WoodlandMansionPiece.handleDataMarker	port	crates/horizon-world/src/worldgen/structure/mansion.rs::post_process	chests and mob markers
-WoodlandMansionStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Mansion arm: corner heights, y >= 60 check
+WoodlandMansionStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Mansion arm: corner heights, y >= 60 check
 WoodlandMansionStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/mansion.rs::pieces
 StructurePlaceSettings.copy	skip:java		copy of a settings record; Rust clones the struct
 StructurePlaceSettings.getRandom	port	crates/horizon-world/src/worldgen/structure/processor.rs::PlaceSettings::with_random	shared random, else position-seeded one

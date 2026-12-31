@@ -117,7 +117,7 @@ PistonMovingBlockEntity.getYOff	port	crates/horizon-world/src/piston_shape.rs::M
 PistonMovingBlockEntity.getZOff	port	crates/horizon-world/src/piston_shape.rs::MovingPistonState::interpolated_offset	the z part of the offset
 PistonMovingBlockEntity.moveEntityByPiston	port	crates/horizon-client/src/game/blocks/piston_push.rs::Game::move_pushed	moves a body along the push with the piston no-clip rule
 PistonMovingBlockEntity.moveStuckEntities	port	crates/horizon-client/src/game/blocks/piston_push.rs::Game::push_for_piston	the honey branch selects sticky passengers after the collided ones
-PistonMovingBlockEntity.loadAdditional	port	crates/horizon-client/src/game/world/persist.rs::Game::moving_piston_from_nbt	a `minecraft:piston` entity whose block is still a moving piston: blockState, facing, progress, extending and source
+PistonMovingBlockEntity.loadAdditional	port	crates/horizon-client/src/game/world/persist/chunk_data.rs::Game::moving_piston_from_nbt	a `minecraft:piston` entity whose block is still a moving piston: blockState, facing, progress, extending and source
 PistonMovingBlockEntity.saveAdditional	port	crates/horizon-client/src/game/world/piston_nbt.rs::Game::moving_piston_to_nbt	the moving piston of each moving_piston block as a `minecraft:piston` entity in attach_save_data
 PistonMovingBlockEntity.setLevel	skip:data		on load an unknown moved block becomes air; Horizon resolves moved states from the block registry
 PistonStructureResolver.isSticky	port	crates/horizon-world/src/level/pistons.rs::Sim::is_sticky_piston
@@ -147,5 +147,5 @@ StateHolder.getValue	port	crates/horizon-world/src/worldgen/structure/legacy.rs:
 StateHolder.setValueInternal	port	crates/horizon-world/src/registry.rs::BlockRegistry::resolve	properties set by name are resolved to a state id; a value not allowed fails
 StateHolder.initializeNeighbors	skip:java		neighbour table built once in Java; Horizon resolves states by key (registry.rs state_key)
 StateHolder.getValues	skip:java		stream over the state's property values; Horizon iterates the name-keyed map
-StateHolder.codec	port	crates/horizon-client/src/game/world/persist.rs::Game::state_from_nbt	gap: minor: decodes Name and Properties; the write side is in the NBT writers
+StateHolder.codec	port	crates/horizon-client/src/game/world/persist/vehicles_and_lookup.rs::Game::state_from_nbt	gap: minor: decodes Name and Properties; the write side is in the NBT writers
 TheEndGatewayBlockEntity.portalTick	port	crates/horizon-client/src/game/blocks/block_entity_anims.rs::Game::tick_end_gateway	the server ticker: the age, the cooldown and the 2400-tick block event; a moved age marks the chunk (`setChanged`)

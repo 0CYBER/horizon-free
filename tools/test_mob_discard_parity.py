@@ -27,7 +27,10 @@ def main():
                lab.ROOT / 'crates/horizon-client/src/game/administration/commands/selector.rs',
                lab.ROOT / 'crates/horizon-client/src/game/entities/entity.rs',
                lab.ROOT / 'crates/horizon-client/src/game/modding/native_mobs.rs',
-               lab.ROOT / 'crates/horizon-client/src/game/world/persist.rs']
+               lab.ROOT / 'crates/horizon-client/src/game/world/persist.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/world/persist/entity_encoders.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/world/persist/entity_save.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/world/persist/vehicles_and_lookup.rs']
     def hashes():
         return {str(p.relative_to(lab.ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
     tested = hashes()

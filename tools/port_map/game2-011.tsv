@@ -41,7 +41,7 @@ BiomeGenerationSettings.PlainBuilder.addFeatureStepsUpTo	skip:java		builder for 
 BiomeGenerationSettings.PlainBuilder.build	skip:java		builder for the biome bootstrap
 BiomeManager.getFiddledDistance	inline	crates/horizon-core/src/biome.rs::BiomeZoom::quart_at_block	the eight corner distances with fiddled offsets; the nearest one is picked there
 BiomeManager.getFiddle	port	crates/horizon-core/src/biome.rs::fiddle	uniform offset of plus or minus 0.45
-BiomeResolver.getBiomesWithin	inline	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	the monument's surrounding check walks the same quart box of radius 29 around the sea level
+BiomeResolver.getBiomesWithin	inline	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	the monument's surrounding check walks the same quart box of radius 29 around the sea level
 Climate.parameters	skip:data		builds parameter points from float literals in the biome bootstrap; Horizon reads quantized points from data
 Climate.Parameter.span	port	crates/horizon-world/src/worldgen/climate/index.rs::Parameter::span	union of two parameter ranges
 Climate.Parameter.toString	skip:debug		debug text only

@@ -18,15 +18,15 @@ PersistentEntitySectionManager.canPositionTick	port	crates/horizon-client/src/ti
 PersistentEntitySectionManager.dumpSections	skip:debug		section dump for debugging
 PersistentEntitySectionManager.ensureChunkQueuedForLoad	skip:other		async load queue; Horizon's streaming hands the saved entity tags over with the chunk
 PersistentEntitySectionManager.gatherStats	skip:debug		statistics string
-PersistentEntitySectionManager.getAllChunksToSave	inline	crates/horizon-client/src/game/world/persist.rs::Game::save_entities	the resident chunk keys that save_entities writes
-PersistentEntitySectionManager.processChunkUnload	port	crates/horizon-client/src/game/world/persist.rs::Game::unload_entities	saves and removes the entities of an unloaded chunk
-PersistentEntitySectionManager.processUnloads	inline	crates/horizon-client/src/game/world/persist.rs::Game::unload_entities	the batch of unloaded chunks handed over by the tick
+PersistentEntitySectionManager.getAllChunksToSave	inline	crates/horizon-client/src/game/world/persist/entity_save.rs::Game::save_entities	the resident chunk keys that save_entities writes
+PersistentEntitySectionManager.processChunkUnload	port	crates/horizon-client/src/game/world/persist/entity_save.rs::Game::unload_entities	saves and removes the entities of an unloaded chunk
+PersistentEntitySectionManager.processUnloads	inline	crates/horizon-client/src/game/world/persist/entity_save.rs::Game::unload_entities	the batch of unloaded chunks handed over by the tick
 PersistentEntitySectionManager.requestChunkLoad	port	crates/horizon-client/src/save/save_dir_read.rs::SaveDir::load_entities	reads the saved entity record of the chunk; the chunk load itself is streaming
-PersistentEntitySectionManager.saveAll	port	crates/horizon-client/src/game/world/persist.rs::Game::save_entities	the waiting form (quit path) writes every resident chunk and flushes
-PersistentEntitySectionManager.storeChunkSections	port	crates/horizon-client/src/game/world/persist.rs::Game::entity_chunks	the saved entity tags of a chunk; with remove the entities leave the world
+PersistentEntitySectionManager.saveAll	port	crates/horizon-client/src/game/world/persist/entity_save.rs::Game::save_entities	the waiting form (quit path) writes every resident chunk and flushes
+PersistentEntitySectionManager.storeChunkSections	port	crates/horizon-client/src/game/world/persist/entity_save.rs::Game::entity_chunks	the saved entity tags of a chunk; with remove the entities leave the world
 PersistentEntitySectionManager.updateChunkStatus	skip:other		visibility per chunk status; Horizon derives entity ticking from ticket levels (ticket_levels.rs) instead of storing it
 PersistentEntitySectionManager.Callback.onMove	skip:java		section membership change; Horizon has no sections
-PersistentEntitySectionManager.Callback.onRemove	port	crates/horizon-client/src/game/world/persist.rs::Game::prune_entity_memory	gap: minor: removal is batched; dead ids are dropped from persist memory on save, not per removal
+PersistentEntitySectionManager.Callback.onRemove	port	crates/horizon-client/src/game/world/persist/entity_save.rs::Game::prune_entity_memory	gap: minor: removal is batched; dead ids are dropped from persist memory on save, not per removal
 PersistentEntitySectionManager.Callback.updateStatus	skip:other		visibility changes are chunk ticket levels in Horizon (ticket_levels.rs)
 TransientEntitySectionManager	skip:java		sections for entities that are not saved; Horizon keeps them in its per-kind lists (game.rs)
 TransientEntitySectionManager.Callback	skip:java		section callbacks of the transient manager; no sections in Horizon

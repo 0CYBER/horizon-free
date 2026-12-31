@@ -5,9 +5,9 @@ WorldPreset	skip:data		data-pack preset record; bundled world_presets carry the 
 WorldPresets.fromSettings	skip:data		names a preset from its dimensions; Horizon loads presets by name
 WorldPresets.getNormalOverworld	port	crates/horizon-world/src/worldgen/generator.rs::OverworldGenerator::new	builds the normal preset's overworld directly; no LevelStem object
 WorldPresets.Bootstrap	skip:data		datagen bootstrap that registers the presets
-SinglePieceStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	DesertPyramid/JungleTemple arm: valid biome, sea-level check, stub on the surface
-SinglePieceStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	same arm builds the piece at the chunk corner
-structure/StructureCheck.canCreateStructure	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	no start when the arm returns None
+SinglePieceStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	DesertPyramid/JungleTemple arm: valid biome, sea-level check, stub on the surface
+SinglePieceStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	same arm builds the piece at the chunk corner
+structure/StructureCheck.canCreateStructure	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	no start when the arm returns None
 structure/StructureCheck.checkStart	inline	crates/horizon-client/src/vanillagen.rs::VanillaTerrain::locate_for_map	gap: the references maps add live in a sidecar file (data/horizon_structure_references_<dim>.json), not in the start's chunk; the ones a chunk saved are read from it
 structure/StructureCheck.checkStructureInfo	inline	crates/horizon-client/src/vanillagen.rs::VanillaTerrain::locate_for_map	gap: the references live in a sidecar file (data/horizon_structure_references_<dim>.json), not in the start's chunk
 structure/StructureCheck.incrementReference	inline	crates/horizon-client/src/vanillagen.rs::VanillaTerrain::locate_for_map	gap: the references maps add live in a sidecar file (data/horizon_structure_references_<dim>.json), not in the start's chunk; the ones a chunk saved are read from it
@@ -16,22 +16,22 @@ structure/StructureCheck.onStructureLoad	inline	crates/horizon-client/src/vanill
 structure/StructureCheck.storeFullResults	skip:other		cache write for the storage check
 structure/StructureCheck.tryLoadFromStorage	skip:other		chunk NBT scan for the storage cache; Horizon places saved starts with use_saved_start
 PiecesContainer.isInsidePiece	inline	crates/horizon-world/src/worldgen/generator_decoration.rs::World::add_entity	start-piece box test that feeds the mob finalize hook
-PiecesContainer.load	port	crates/horizon-world/src/worldgen/generator_structures.rs::saved_piece_id	the four ids an old save wrote for a jigsaw piece (`nvi`, `pcp`, `bastionremnant`, `runtime`) are read as `minecraft:jigsaw` (`RENAMES`), the piece itself decoding through `PoolPiece::from_saved`; a piece of another type keeps the start on the generator's rebuild (gap: minor)
+PiecesContainer.load	port	crates/horizon-world/src/worldgen/generator_structures/saved.rs::saved_piece_id	the four ids an old save wrote for a jigsaw piece (`nvi`, `pcp`, `bastionremnant`, `runtime`) are read as `minecraft:jigsaw` (`RENAMES`), the piece itself decoding through `PoolPiece::from_saved`; a piece of another type keeps the start on the generator's rebuild (gap: minor)
 PiecesContainer.save	port	crates/horizon-world/src/worldgen/structure/start.rs::StructureStart::save	writes the Children list of the start
 StructurePieceSerializationContext	skip:java		record bundling server services for piece NBT; Horizon passes its resources explicitly
 StructurePiecesBuilder.moveBelowSeaLevel	inline	crates/horizon-world/src/worldgen/structure/mineshaft.rs::generate	sea-level drop of the pieces; stronghold::generate has the same step
 StructurePiecesBuilder.offsetPiecesVertically	inline	crates/horizon-world/src/worldgen/structure/mineshaft.rs::generate	moves every piece by the same dy
-AbstractSpreadingStructurePlacement.applyAdditionalChunkRestrictions	inline	crates/horizon-world/src/worldgen/structure/start.rs::StructureRegistry::structure_chunk	frequency reduction step of the chunk test
-AbstractSpreadingStructurePlacement.applyInteractionsWithOtherStructures	inline	crates/horizon-world/src/worldgen/structure/start.rs::StructureRegistry::structure_chunk	exclusion zone and avoid checks
-AbstractSpreadingStructurePlacement.isStructureChunk	port	crates/horizon-world/src/worldgen/structure/start.rs::StructureRegistry::is_structure_chunk
-AbstractSpreadingStructurePlacement.legacyArbitrarySaltProbabilityReducer	port	crates/horizon-world/src/worldgen/structure/start.rs::reduce	Legacy2 arm
-AbstractSpreadingStructurePlacement.legacyPillagerOutpostReducer	port	crates/horizon-world/src/worldgen/structure/start.rs::reduce	Legacy1 arm
-AbstractSpreadingStructurePlacement.legacyProbabilityReducerWithDouble	port	crates/horizon-world/src/worldgen/structure/start.rs::reduce	Legacy3 arm
-AbstractSpreadingStructurePlacement.probabilityReducer	port	crates/horizon-world/src/worldgen/structure/start.rs::reduce	Default arm
-ConcentricRingsStructurePlacement.isPlacementChunk	port	crates/horizon-world/src/worldgen/structure/start.rs::StructureRegistry::structure_chunk	ConcentricRings arm: chunk must be in the set's ring positions
-DimensionOriginStructurePlacement.isStructureChunk	port	crates/horizon-world/src/worldgen/structure/start.rs::StructureRegistry::structure_chunk	DimensionOrigin arm: the generator's origin chunk alone, and no frequency reduction or exclusion zone, since the type is no AbstractSpreadingStructurePlacement
+AbstractSpreadingStructurePlacement.applyAdditionalChunkRestrictions	inline	crates/horizon-world/src/worldgen/structure/start/registry.rs::StructureRegistry::structure_chunk	frequency reduction step of the chunk test
+AbstractSpreadingStructurePlacement.applyInteractionsWithOtherStructures	inline	crates/horizon-world/src/worldgen/structure/start/registry.rs::StructureRegistry::structure_chunk	exclusion zone and avoid checks
+AbstractSpreadingStructurePlacement.isStructureChunk	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::StructureRegistry::is_structure_chunk
+AbstractSpreadingStructurePlacement.legacyArbitrarySaltProbabilityReducer	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::reduce	Legacy2 arm
+AbstractSpreadingStructurePlacement.legacyPillagerOutpostReducer	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::reduce	Legacy1 arm
+AbstractSpreadingStructurePlacement.legacyProbabilityReducerWithDouble	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::reduce	Legacy3 arm
+AbstractSpreadingStructurePlacement.probabilityReducer	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::reduce	Default arm
+ConcentricRingsStructurePlacement.isPlacementChunk	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::StructureRegistry::structure_chunk	ConcentricRings arm: chunk must be in the set's ring positions
+DimensionOriginStructurePlacement.isStructureChunk	port	crates/horizon-world/src/worldgen/structure/start/registry.rs::StructureRegistry::structure_chunk	DimensionOrigin arm: the generator's origin chunk alone, and no frequency reduction or exclusion zone, since the type is no AbstractSpreadingStructurePlacement
 DimensionOriginStructurePlacement	home	crates/horizon-world/src/worldgen/structure/start.rs	the dimension_origin placement type; the origin is ChunkGenerator.getOrigin: chunk 0 0, or for a noise generator the chunk of the NoiseSpawnFinder column (generator.rs::Pipeline::spawn_column)
-RandomSpreadType.evaluate	inline	crates/horizon-world/src/worldgen/structure/start.rs::StructureRegistry::potential_chunk	spread closure: linear, or triangular as the mean of two draws
+RandomSpreadType.evaluate	inline	crates/horizon-world/src/worldgen/structure/start/registry.rs::StructureRegistry::potential_chunk	spread closure: linear, or triangular as the mean of two draws
 StructurePlacements	skip:data		registers placement codecs; Horizon decodes placement type names in start.rs
 FeaturePoolElement.getBoundingBox	port	crates/horizon-world/src/worldgen/structure/jigsaw.rs::PoolElement::bounding_box	Feature arm, zero size
 FeaturePoolElement.getShuffledJigsawBlocks	port	crates/horizon-world/src/worldgen/structure/jigsaw.rs::PoolElement::shuffled_jigsaws	Feature arm: one rollable empty jigsaw
@@ -51,17 +51,17 @@ StructurePoolElement.single	port	crates/horizon-world/src/worldgen/structure/jig
 StructureTemplatePool.<init>	port	crates/horizon-world/src/worldgen/structure/jigsaw.rs::Pools::get	builds each Pool from its raw templates
 StructureTemplatePool.getMaxSize	port	crates/horizon-world/src/worldgen/structure/jigsaw.rs::Pool::max_size
 StructureTemplatePool.getRandomTemplate	port	crates/horizon-world/src/worldgen/structure/jigsaw.rs::Pool::random_template
-PoolAliasBinding.direct	port	crates/horizon-world/src/worldgen/structure/start.rs::resolve_aliases	minecraft:direct arm
-PoolAliasBinding.random	port	crates/horizon-world/src/worldgen/structure/start.rs::resolve_aliases	minecraft:random arm: weighted pick
+PoolAliasBinding.direct	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::resolve_aliases	minecraft:direct arm
+PoolAliasBinding.random	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::resolve_aliases	minecraft:random arm: weighted pick
 PoolAliasBindings	skip:data		datagen bootstrap that registers alias targets as pools
 RandomGroupPoolAlias.allTargets	skip:data		lists alias targets for bootstrap registration
-RandomGroupPoolAlias.forEachResolved	port	crates/horizon-world/src/worldgen/structure/start.rs::resolve_aliases	minecraft:random_group arm
-BuriedTreasureStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	BuriedTreasure arm
-EndCityStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	EndCity arm: biome column and height checks
-EndCityStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	EndCity arm calls end_city::pieces
-IglooStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Igloo arm
-IglooStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Igloo arm
-JigsawStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Jigsaw arm: start height, checks, assembly
+RandomGroupPoolAlias.forEachResolved	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::resolve_aliases	minecraft:random_group arm
+BuriedTreasureStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	BuriedTreasure arm
+EndCityStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	EndCity arm: biome column and height checks
+EndCityStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	EndCity arm calls end_city::pieces
+IglooStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Igloo arm
+IglooStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Igloo arm
+JigsawStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Jigsaw arm: start height, checks, assembly
 JigsawStructure.verifyRange	skip:java		codec validation of the size limit
 NetherFortressPieces.findAndCreateBridgePieceFactory	port	crates/horizon-world/src/worldgen/structure/fortress.rs::Builder::create	Kind dispatch to the bridge piece
 NetherFortressPieces.PieceWeight.doPlace	inline	crates/horizon-world/src/worldgen/structure/fortress.rs::Builder::generate_piece	placement check: max is 0 or count below max
@@ -92,11 +92,11 @@ OceanMonumentPieces.RoomDefinition.countOpenings	inline	crates/horizon-world/src
 OceanMonumentPieces.RoomDefinition.findSource	port	crates/horizon-world/src/worldgen/structure/monument.rs::Graph::find_source
 OceanMonumentPieces.RoomDefinition.setConnection	port	crates/horizon-world/src/worldgen/structure/monument.rs::Graph::connect
 OceanMonumentPieces.RoomDefinition.updateOpenings	port	crates/horizon-world/src/worldgen/structure/monument.rs::Graph::update_openings
-OceanRuinStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	OceanRuin arm
-OceanRuinStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	OceanRuin arm
-ShipwreckStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Shipwreck arm: world surface when beached
-ShipwreckStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	Shipwreck arm, including the too-big height
-SwampHutStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start.rs::try_generate	SwampHut arm
+OceanRuinStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	OceanRuin arm
+OceanRuinStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	OceanRuin arm
+ShipwreckStructure.findGenerationPoint	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Shipwreck arm: world surface when beached
+ShipwreckStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	Shipwreck arm, including the too-big height
+SwampHutStructure.generatePieces	port	crates/horizon-world/src/worldgen/structure/start/generate.rs::try_generate	SwampHut arm
 AllOfRuleTest.test	port	crates/horizon-world/src/worldgen/rule_test.rs::RuleTest::test	All arm
 AnyOfRuleTest.test	port	crates/horizon-world/src/worldgen/rule_test.rs::RuleTest::test	Any arm
 AxisAlignedLinearPosTest.test	port	crates/horizon-world/src/worldgen/structure/processor.rs::PosRule::test	Linear arm with an axis

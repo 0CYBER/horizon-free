@@ -215,7 +215,7 @@ ChunkStatusTasks.full	skip:other		turns the proto into the finished chunk; the g
 ChunkStatusTasks.generateBiomes	port	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::biome_chunk
 ChunkStatusTasks.generateFeatures	port	crates/horizon-world/src/worldgen/generator_decoration.rs::Decoration::decorate
 ChunkStatusTasks.generateSpawn	port	crates/horizon-world/src/worldgen/spawn_finder.rs::find_spawn_position
-ChunkStatusTasks.generateStructureReferences	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::references
+ChunkStatusTasks.generateStructureReferences	port	crates/horizon-world/src/worldgen/generator_structures/locate.rs::StructureState::references
 ChunkStatusTasks.generateStructureStarts	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::starts_at
 ChunkStatusTasks.initializeLight	port	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk
 ChunkStatusTasks.isLighted	skip:other		status check; streaming tracks which chunks are lit

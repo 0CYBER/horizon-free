@@ -40,7 +40,7 @@ Entity.calculateViewQuaternion	inline	crates/horizon-client/src/game/items/encha
 Entity.getPosition	port	crates/horizon-core/src/geometry/mod.rs::Vec3::lerp	previous to current position at the frame fraction
 Entity.awardKillScore	inline	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	the player's death branch fires entity_killed_player with the killer's type
 Entity.shouldRender	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::Game::entity_sight	range (callers pass default_range: 64x the mean box edge times the view scale) then the frustum/sight test
-Entity.saveAsPassenger	port	crates/horizon-client/src/game/world/persist.rs::Game::mob_tree_nbt	a mob with its riders nested under Passengers; players and unsaved types are skipped
+Entity.saveAsPassenger	port	crates/horizon-client/src/game/world/persist/vehicles_and_lookup.rs::Game::mob_tree_nbt	a mob with its riders nested under Passengers; players and unsaved types are skipped
 Entity.getEncodeId	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	the id written is the mob type's id
 Entity.dropAllLeashConnections	port	crates/horizon-client/src/game/entities/leads.rs::Game::drop_all_leash_connections	FireworkRocketItem.use while gliding; dispenser shears still drop through Game::shear_off_leashes
 Entity.canCollideWith	inline	crates/horizon-client/src/game/mobs/ghasts.rs::Game::player_entity_collisions	gap: player: the entities a player cannot walk through are boats and happy ghasts only; a live shulker (canBeCollidedWith) is not solid, so the player walks through it
@@ -92,7 +92,7 @@ Entity.getRandomZ	skip:other		a random point in the box; each effect draws its o
 Entity.getRopeHoldPosition	inline	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	a mob holder's end is its interpolated position plus 0.7 of its eye height; a player's comes from player_rope_hold
 Entity.setYRot	skip:other		plain setter; yaw is a struct field
 Entity.getClientPosition	port	crates/horizon-world/src/stepped_interpolation.rs::SteppedInterpolation::heading	the interpolation target while it runs, else the entity's position
-Entity.shouldBeSaved	inline	crates/horizon-client/src/game/world/persist.rs::Game::put_mob_passengers	riders are saved inside their vehicle's tag, not on their own
+Entity.shouldBeSaved	inline	crates/horizon-client/src/game/world/persist/entity_load.rs::Game::put_mob_passengers	riders are saved inside their vehicle's tag, not on their own
 Entity.lerpPositionAndRotationStep	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	boats, minecarts, projectiles and orbs of a server step toward the packet's target by 1/steps each tick
 Entity.applyImplicitComponents	port	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::armor_stand_spawn	ticked in arismoko/horizon#3514; `Entity.applyImplicitComponents` is cited at crates/horizon-client/src/game/entities/armor_stands.rs:390 (in a comment, so `where` names the enclosing fn)
 Entity.applyImplicitComponent	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the stack's components (name, bucket data, variant, trim...) applied to the entity it spawns
@@ -115,7 +115,7 @@ EntityFluidInteraction.getCurrentAccumulatorFor	inline	crates/horizon-world/src/
 EntityFluidInteraction.CurrentAccumulator.accumulate	port	crates/horizon-world/src/entity_fluid.rs::CurrentAccumulator::accumulate
 EntityFluidInteraction.Tracker.reset	inline	crates/horizon-world/src/entity_fluid.rs::EntityFluidInteraction::update	the retain_mut at the start: idle trackers are dropped, the others get height 0 and eyes outside
 EntityReference.of	skip:java		references are plain UUID arrays (extra.owner), looked up when used
-EntityReference.getEntity	port	crates/horizon-client/src/game/world/persist.rs::Game::mob_by_uuid	gap: minor: mobs only; the player is matched by its own UUID where it is needed
+EntityReference.getEntity	port	crates/horizon-client/src/game/world/persist/vehicles_and_lookup.rs::Game::mob_by_uuid	gap: minor: mobs only; the player is matched by its own UUID where it is needed
 EntityReference.resolve	skip:java		class cast check
 EntityReference.store	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Owner is written as an int array UUID
 EntityReference.readWithOldOwnerConversion	port	crates/horizon-client/src/save/nbt_helpers.rs::owner_uuid_from_tag	an owner saved as a player name converts as vanilla resolves it (dedicated user cache, else profile service when online, else offline; single player checks this session's joiners, then the loaded usercache.json, then offline)
@@ -125,8 +125,8 @@ EntityType.appendCustomEntityStackConfig	port	crates/horizon-client/src/game/mob
 EntityType.updateCustomEntityTag	port	crates/horizon-client/src/game/mobs/creatures/spawn_eggs.rs::Game::apply_spawn_egg_entity_data	the egg's minecraft:entity_data is merged over the mob's own compound and loaded back (TypedEntityData.loadInto), for a player's egg and a dispenser's
 EntityType.getDescription	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::target_name	entity.<namespace>.<name> translated
 EntityType.toShortString	skip:debug		only a game test message uses it
-EntityType.loadPassengersRecursive	port	crates/horizon-client/src/game/world/persist.rs::Game::load_mob	riders under Passengers are loaded after the vehicle; gap: minor: only mobs Horizon simulates, the rest stay in the tag
-EntityType.loadEntitiesRecursive	inline	crates/horizon-client/src/game/world/persist.rs::Game::load_mob	chunk entity lists, spawner and structure entities load each tag through load_mob
+EntityType.loadPassengersRecursive	port	crates/horizon-client/src/game/world/persist/entity_load.rs::Game::load_mob	riders under Passengers are loaded after the vehicle; gap: minor: only mobs Horizon simulates, the rest stay in the tag
+EntityType.loadEntitiesRecursive	inline	crates/horizon-client/src/game/world/persist/entity_load.rs::Game::load_mob	chunk entity lists, spawner and structure entities load each tag through load_mob
 EntityType.loadStaticEntity	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	a bad tag gives None instead of an exception
 EntityType.Builder.passengerAttachments	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	per species heights for the vehicles that carry riders; others use the box top
 EntityType.Builder.attach	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	only the PASSENGER point is a table; NAME_TAG and the rest use their defaults
