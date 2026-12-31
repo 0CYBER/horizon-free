@@ -1176,9 +1176,11 @@ impl Launcher {
                 ),
             }
         };
+        let held = row.entry.as_ref().and_then(|e| self.mods.held_label(e));
+        let version = held.unwrap_or(row.version);
         let update = row.entry.as_ref().filter(|_| !row.missing).and_then(|e| {
             let key = (e.source, e.project.clone());
-            let offer = self.mods.updates.get(&key)?.clone();
+            let offer = self.mods.update_offer(&key)?;
             let (source, id): (SourceId, String) = key;
             let chip = div()
                 .id(SharedString::from(format!("mod-update-{id}")))
@@ -1234,7 +1236,7 @@ impl Launcher {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(row.name.clone()),
                             )
-                            .child(shell::text(night::CAPTION, c(n.muted)).child(row.version)),
+                            .child(shell::text(night::CAPTION, c(n.muted)).child(version)),
                     )
                     .child(
                         shell::text(

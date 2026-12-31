@@ -35,6 +35,7 @@ fn offer(number: &str, back: bool) -> installed::Offer {
     installed::Offer {
         number: number.into(),
         back,
+        held_by: None,
     }
 }
 
@@ -61,7 +62,7 @@ fn a_mod_only_goes_back_to_the_version_the_player_agreed_to() {
 }
 
 #[test]
-fn update_all_leaves_out_a_step_back() {
+fn update_all_leaves_out_a_step_back_and_a_held_version() {
     let offered = named_version("1.0.0");
     for (installed, label, all) in [
         ("2.0.0", "Install 1.0.0 for this Horizon version", false),
@@ -73,6 +74,54 @@ fn update_all_leaves_out_a_step_back() {
         let updates = HashMap::from([((SourceId::Horizon, "app".to_owned()), offer)]);
         assert_eq!(goes_forward(&updates, &entry), all, "{installed}");
     }
+    let entry = java_entry("sodium");
+    let updates = HashMap::from([((entry.source, entry.project.clone()), held_offer())]);
+    assert!(!goes_forward(&updates, &entry));
+}
+
+fn java_entry(id: &str) -> installed::Entry {
+    let mut entry = horizon_entry(id, "1");
+    entry.source = SourceId::Modrinth;
+    entry.file = format!("mods/{id}.jar");
+    entry.title = id.into();
+    entry
+}
+
+fn held_offer() -> installed::Offer {
+    installed::Offer {
+        held_by: Some("Iris".into()),
+        ..offer("1", false)
+    }
+}
+
+#[gpui::test]
+fn removing_a_holder_clears_the_cached_note_before_the_next_check(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let mut mods = Mods::new(cx);
+        mods.java = Some(Target {
+            minecraft: "1.21.1".into(),
+            loader: Some("fabric".into()),
+        });
+        let sodium = java_entry("sodium");
+        let mut iris = java_entry("Iris");
+        iris.pinned_deps.insert("sodium".into(), "1".into());
+        mods.installed = vec![sodium.clone(), iris];
+        mods.updates
+            .insert((sodium.source, sodium.project.clone()), held_offer());
+        let check = mods.update_check;
+        mods.apply_installed(Ok(installed::Installed {
+            entries: mods.installed.clone(),
+        }));
+        assert!(mods.held_label(&sodium).is_some());
+        assert!(!mods.update_pending);
+
+        mods.apply_installed(Ok(installed::Installed {
+            entries: vec![sodium.clone()],
+        }));
+        assert!(mods.held_label(&sodium).is_none());
+        assert!(mods.update_pending);
+        assert_ne!(mods.update_check, check);
+    });
 }
 
 fn horizon_entry(id: &str, version: &str) -> installed::Entry {

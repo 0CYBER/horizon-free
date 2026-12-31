@@ -171,8 +171,10 @@ pub(super) struct Mods {
     /// The last auto-update or takedown report: while it is the message, it stays on the page
     /// to be read rather than passing as a toast.
     report: Option<String>,
-    pub(super) updates: HashMap<(SourceId, String), installed::Offer>,
+    updates: HashMap<(SourceId, String), installed::Offer>,
     update_check: u64,
+    /// Clear stale offers now, then start one check on the next tick.
+    update_pending: bool,
     /// Generation of the latest background installed-list reload: results
     /// of older reloads are dropped.
     reload_gen: u64,
@@ -221,6 +223,16 @@ pub(super) struct Mods {
 }
 
 impl Mods {
+    pub(super) fn held_label(&self, entry: &installed::Entry) -> Option<String> {
+        self.updates
+            .get(&(entry.source, entry.project.clone()))?
+            .held_label()
+    }
+
+    pub(super) fn update_offer(&self, key: &(SourceId, String)) -> Option<&installed::Offer> {
+        self.updates.get(key).filter(|o| o.held_by.is_none())
+    }
+
     pub(super) fn reset_lists(&self) {
         self.results_list.reset();
         self.installed_list.reset();
@@ -284,14 +296,38 @@ impl Mods {
     /// everyone else goes through `Launcher::reload_installed_async`.
     pub(super) fn reload_installed(&mut self) {
         let home = self.home();
-        match installed::Installed::load(&home) {
-            Ok(list) => self.installed = list.entries,
-            Err(e) => {
-                self.installed.clear();
-                self.message = Some(Err(e));
-            }
-        }
+        // A background reload started before this one must not restore a removed holder.
+        self.reload_gen += 1;
+        self.apply_installed(installed::Installed::load(&home));
         self.chosen = horizon::chosen(&home);
+    }
+
+    fn apply_installed(&mut self, list: Result<installed::Installed, String>) {
+        let entries = match list {
+            Ok(list) => list.entries,
+            Err(e) => {
+                self.message = Some(Err(e));
+                Vec::new()
+            }
+        };
+        // Changing one Java mod can change the pins on otherwise unchanged rows.
+        let is_mod = |e: &&installed::Entry| e.kind == PackKind::Mod;
+        if self.java.is_some()
+            && self
+                .installed
+                .iter()
+                .filter(is_mod)
+                .ne(entries.iter().filter(is_mod))
+        {
+            self.request_update_check();
+        }
+        self.installed = entries;
+    }
+
+    fn request_update_check(&mut self) {
+        self.updates.clear();
+        self.update_check += 1;
+        self.update_pending = true;
     }
 
     pub(super) fn home(&self) -> PathBuf {
@@ -380,6 +416,7 @@ impl Mods {
             dep_statuses: Default::default(),
             updates: HashMap::new(),
             update_check: 0,
+            update_pending: false,
             reload_gen: 0,
             reload_pending: false,
             confirm_remove: None,

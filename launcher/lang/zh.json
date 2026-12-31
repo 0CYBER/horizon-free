@@ -474,6 +474,7 @@
   "HIDE": "隐藏",
   "Hard": "困难",
   "Head": "头部",
+  "Held at {version} by {mod}": "因 {mod} 的要求，版本固定为 {version}",
   "Help make Horizon faster and steadier?": "帮助 Horizon 变得更快更稳定？",
   "Hide": "隐藏",
   "Hide data packs": "隐藏数据包",

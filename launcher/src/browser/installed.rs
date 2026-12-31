@@ -752,6 +752,8 @@ pub struct Offer {
     /// An older version, for a build the game refuses: the player goes back to it by that name.
     /// Update all and `mods update` leave it alone.
     pub back: bool,
+    /// An installed pin blocks the update. Show a note instead of an action.
+    pub held_by: Option<String>,
 }
 
 impl Offer {
@@ -761,7 +763,17 @@ impl Offer {
         Offer {
             number: version.number.clone(),
             back,
+            held_by: None,
         }
+    }
+
+    pub fn held_label(&self) -> Option<String> {
+        self.held_by.as_ref().map(|by| {
+            crate::i18n::trf(
+                "Held at {version} by {mod}",
+                &[("version", &self.number), ("mod", by)],
+            )
+        })
     }
 
     /// Its button.

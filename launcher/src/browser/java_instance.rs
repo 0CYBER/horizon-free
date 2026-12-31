@@ -428,19 +428,65 @@ pub fn update_for(
     home: &Path,
     entry: &Entry,
 ) -> Result<Option<Version>, String> {
+    Ok(check_update(source, target, home, entry)?.version)
+}
+
+/// What the installed row can offer, including why it cannot offer a newer release.
+pub fn offer_for(
+    source: &dyn Source,
+    target: &Target,
+    home: &Path,
+    entry: &Entry,
+) -> Result<Option<installed::Offer>, String> {
+    let check = check_update(source, target, home, entry)?;
+    Ok(match check.version {
+        Some(v) => Some(installed::Offer::new(entry, &v)),
+        None => check.held_by.map(|by| installed::Offer {
+            number: entry.number.clone(),
+            back: false,
+            held_by: Some(by),
+        }),
+    })
+}
+
+#[derive(Default)]
+struct UpdateCheck {
+    version: Option<Version>,
+    held_by: Option<String>,
+}
+
+fn check_update(
+    source: &dyn Source,
+    target: &Target,
+    home: &Path,
+    entry: &Entry,
+) -> Result<UpdateCheck, String> {
     let project = source.project(&entry.project)?;
     let versions = source.versions(&project)?;
-    if let Some((pinned, _)) = held(home, &entry.project)?.get(&entry.project) {
-        return Ok(versions
-            .iter()
-            .find(|v| &v.id == pinned && v.id != entry.version)
-            .and_then(|v| target.pick(project.kind, std::slice::from_ref(v)))
-            .cloned());
+    let mut candidates = versions.as_slice();
+    if let Some((pinned, by)) = held(home, &entry.project)?.remove(&entry.project) {
+        let Some(index) = versions.iter().position(|v| v.id == pinned) else {
+            return Ok(UpdateCheck::default());
+        };
+        if pinned == entry.version {
+            // Pick without the pin first: Quilt prefers its own release to newer Fabric files.
+            let newer = target
+                .pick(project.kind, &versions)
+                .is_some_and(|best| versions[..index].iter().any(|v| v.id == best.id));
+            return Ok(UpdateCheck {
+                version: None,
+                held_by: newer.then_some(by),
+            });
+        }
+        candidates = std::slice::from_ref(&versions[index]);
     }
-    Ok(target
-        .pick(project.kind, &versions)
-        .filter(|v| v.id != entry.version)
-        .cloned())
+    Ok(UpdateCheck {
+        version: target
+            .pick(project.kind, candidates)
+            .filter(|v| v.id != entry.version)
+            .cloned(),
+        held_by: None,
+    })
 }
 
 /// Removes what the browser installed in the instance for `name` (a project id or slug).

@@ -22,7 +22,7 @@ pub(super) fn goes_forward(
 ) -> bool {
     updates
         .get(&(entry.source, entry.project.clone()))
-        .is_some_and(|offer| !offer.back)
+        .is_some_and(|offer| !offer.back && offer.held_by.is_none())
 }
 
 pub(super) fn confirm_pack(
@@ -94,7 +94,6 @@ impl Launcher {
     /// Looks for newer versions of what the browser installed.
     pub(super) fn mods_check_updates(&mut self) {
         let entries = self.mods.installed.clone();
-        self.mods.update_check += 1;
         let check = self.mods.update_check;
         if entries.is_empty() {
             return;
@@ -118,11 +117,11 @@ impl Launcher {
                     continue;
                 };
                 let newer = match &java {
-                    Some(target) => java_instance::update_for(&*source, target, &home, &e),
-                    None => installed::update_for(&*source, &home, &e),
+                    Some(target) => java_instance::offer_for(&*source, target, &home, &e),
+                    None => installed::update_for(&*source, &home, &e)
+                        .map(|v| v.map(|v| installed::Offer::new(&e, &v))),
                 };
-                if let Ok(Some(v)) = newer {
-                    let offer = installed::Offer::new(&e, &v);
+                if let Ok(Some(offer)) = newer {
                     found.insert(
                         (e.source, e.project),
                         UpdateOffer {
@@ -381,7 +380,7 @@ impl Launcher {
         // An older version than the installed one is only installed once the player says so.
         let update = known.is_none();
         let key = (source, id.clone());
-        let offered = self.mods.updates.get(&key).filter(|_| update);
+        let offered = self.mods.update_offer(&key).filter(|_| update);
         let back = offered.filter(|offer| offer.back).and_then(|offer| {
             let mut entries = self.mods.installed.iter();
             let entry = entries.find(|e| e.source == source && e.project == id)?;

@@ -500,7 +500,7 @@ impl Launcher {
                 .justify_end()
                 .gap(px(8.))
                 .max_w(gpui::relative(0.6));
-            if let Some(offer) = self.mods.updates.get(&key) {
+            if let Some(offer) = self.mods.update_offer(&key) {
                 let mut update = button(
                     SharedString::from(format!("mods-update-{}", e.project)),
                     offer.label(),
@@ -687,7 +687,7 @@ impl Launcher {
                     e.verdict
                         .iter()
                         .map(|v| tr(v).to_string())
-                        .chain([e.number.clone()])
+                        .chain([self.mods.held_label(e).unwrap_or_else(|| e.number.clone())])
                         .chain((!origin.is_empty()).then(|| origin.join(", ")))
                         .chain([e.file.clone()])
                         .collect::<Vec<_>>()
