@@ -86,8 +86,8 @@ pub(super) struct LanHost {
     pub play: horizon_client::fast_hash::FxHashMap<u32, super::lan_actions::GuestPlay>,
     /// Each guest's menu owners, outside `play` (`as_guest` lifts that).
     pub menus: horizon_client::fast_hash::FxHashMap<u32, super::lan_menus::GuestMenus>,
-    /// Blocks broken this tick (their sound is a level event for the guests).
-    pub broken: Vec<[f64; 3]>,
+    /// Blocks broken this tick and their break sounds (a level event for the guests).
+    pub broken: Vec<([f64; 3], std::sync::Arc<str>)>,
     /// Hurt time, death and swing time (while swinging) of the mobs guests
     /// see; the players' hurt time by entity id.
     pub(in crate::game) mob_state: HashMap<super::Dim, HashMap<u32, (i32, bool, Option<i32>)>>,

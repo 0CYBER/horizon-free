@@ -113,12 +113,16 @@ impl Game<'_> {
         let blocks: Vec<_> = host
             .broken
             .iter()
-            .copied()
+            .cloned()
             .chain(
                 self.lan_events
                     .iter()
                     .filter(|event| event.kind == 2001)
-                    .map(|event| event.pos.map(f64::from)),
+                    .map(|event| {
+                        let state = horizon_world::registry::BlockStateId(event.data as u32);
+                        let sounds = &self.res.facts().get(state).sounds;
+                        (event.pos.map(f64::from), sounds.break_sound.clone())
+                    }),
             )
             .collect();
         sounds.retain(|sound| !captured_block_break(sound, &blocks));
@@ -132,7 +136,7 @@ impl Game<'_> {
         };
         let sounds = self.audio.capture.take().unwrap_or_default();
         self.audio.capture = Some(Vec::new());
-        let blocks: Vec<[f64; 3]> = std::mem::take(&mut host.broken);
+        let blocks = std::mem::take(&mut host.broken);
         for sound in sounds {
             // Block breaks are heard through the level event.
             if captured_block_break(&sound, &blocks) {

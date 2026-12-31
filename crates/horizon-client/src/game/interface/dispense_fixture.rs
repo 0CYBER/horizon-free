@@ -125,6 +125,13 @@ fn floor_pos(p: [f64; 3]) -> String {
     )
 }
 
+/// A sound's exact place, category and volume.
+fn heard(name: &str, at: [f64; 3], source: usize, volume: f32) -> String {
+    let [x, y, z] = at.map(num);
+    let source = horizon_client::settings::SOUND_SOURCES[source];
+    format!("H {name} {x} {y} {z} {source} {}", num(f64::from(volume)))
+}
+
 /// The targets a case put in front of the dispenser.
 enum Target {
     Mob(u32),
@@ -565,12 +572,20 @@ impl Game<'_> {
             .collect();
         out.extend(log);
         out.extend(event_sounds);
+        let detail = case["heard"] == true;
         for sound in self.audio.capture.take().unwrap_or_default() {
             out.push(format!("S {} {}", floor_pos(sound.position), sound.event));
+            if detail {
+                let at = sound.position;
+                out.push(heard(&sound.event, at, sound.source, sound.volume));
+            }
         }
         // The sounds bound to an entity (a sheared mob's) are the server's too.
         for s in std::mem::take(&mut self.bound_sounds) {
             out.push(format!("S {} {}", floor_pos(s.at), s.name));
+            if detail {
+                out.push(heard(&s.name, s.at, s.source.index(), s.volume));
+            }
         }
         out.extend(used);
         out.push(format!("rng {}", self.world.random.next_long()));

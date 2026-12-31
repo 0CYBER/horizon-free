@@ -68,10 +68,17 @@ impl Game<'_> {
             return Ok(false);
         };
         let target_pos = Self::pos_of(target);
+        let heard = self.audio.capture.as_ref().map_or(0, Vec::len);
         let emptied = self.with_level(|b, level, ticks| {
             b.bucket_empty(level, ticks, target_pos, None, content, sound, false, false)
         });
         self.process_level_events()?;
+        // A bucket's `item.*` sound is not a player's.
+        for entry in self.audio.capture.iter_mut().flatten().skip(heard) {
+            if let Some(source) = Self::bucket_sound_source(&entry.event, sound, mob.is_some()) {
+                entry.source = source.index();
+            }
+        }
         if emptied.is_none() {
             return Ok(false);
         }

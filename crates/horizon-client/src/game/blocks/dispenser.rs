@@ -1333,7 +1333,8 @@ impl Game<'_> {
             false,
         );
         // `ArmorStandItem.playSound` after the spawn.
-        self.audio.play(
+        self.audio.play_on(
+            horizon_client::sound_engine::BLOCKS,
             "minecraft:entity.armor_stand.place",
             Some([foot.x, foot.y, foot.z]),
             0.75,
@@ -1366,9 +1367,10 @@ impl Game<'_> {
                 };
                 let r = &mut self.world.random;
                 let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
-                self.audio.play(
+                self.audio.play_on(
+                    horizon_client::sound_engine::BLOCKS,
                     sound,
-                    Some([f64::from(front.0), f64::from(front.1), f64::from(front.2)]),
+                    Some(Self::center(front)),
                     1.0,
                     pitch,
                 );
@@ -1505,13 +1507,10 @@ impl Game<'_> {
                     )
                     .unwrap_or("minecraft:item.bucket.fill"),
                 };
-                self.audio.play(
+                self.audio.play_on(
+                    horizon_client::sound_engine::BLOCKS,
                     sound,
-                    Some([
-                        f64::from(target.x),
-                        f64::from(target.y),
-                        f64::from(target.z),
-                    ]),
+                    Some(Self::center((target.x, target.y, target.z))),
                     1.0,
                     1.0,
                 );
@@ -1536,13 +1535,10 @@ impl Game<'_> {
     /// `FlintAndSteelItem.playSound`: pitch from one level-random float.
     fn flint_sound(&mut self, target: Pos) {
         let pitch = self.world.random.next_float() * 0.4 + 0.8;
-        self.audio.play(
+        self.audio.play_on(
+            horizon_client::sound_engine::BLOCKS,
             "minecraft:item.flintandsteel.use",
-            Some([
-                f64::from(target.0),
-                f64::from(target.1),
-                f64::from(target.2),
-            ]),
+            Some(Self::center(target)),
             1.0,
             pitch,
         );
@@ -1702,7 +1698,8 @@ impl Game<'_> {
         // new PrimedTnt(level, x + 0.5, y, z + 0.5, null), its sound and ENTITY_PLACE.
         let rot = self.world.random.next_double() * f64::from(std::f32::consts::TAU);
         self.add_primed_tnt(target, rot, 80, None, None);
-        self.audio.play(
+        self.audio.play_on(
+            horizon_client::sound_engine::BLOCKS,
             "minecraft:entity.tnt.primed",
             Some([
                 f64::from(target.x) + 0.5,
@@ -1905,7 +1902,8 @@ impl Game<'_> {
     fn bottle_fill_sound(&mut self, pos: Pos, facing: Direction) {
         let s = step(facing);
         let c = Self::center(pos);
-        self.audio.play(
+        self.audio.play_on(
+            horizon_client::sound_engine::BLOCKS,
             "minecraft:item.bottle.fill",
             Some([
                 c[0] + 0.5 * f64::from(s[0]),
@@ -2480,21 +2478,28 @@ impl Game<'_> {
         for (_, j) in leashed {
             drop(self, j);
         }
-        let (at, who) = match t {
+        // The snip plays on the entity's own `getSoundSource()`.
+        let (at, who, source) = match t {
             Target::Mob(i) => {
                 let m = &self.mobs[i];
-                (m.position, Who::Mob(m.id))
+                (m.position, Who::Mob(m.id), m.sound_source())
             }
             _ => (
                 self.player.as_ref().map_or(Vec3::ZERO, |p| p.position),
                 Who::Player,
+                SoundSource::Players,
             ),
         };
         let ctx = self.who_context(Some(who), None);
         self.post_game_event("minecraft:shear", [at.x, at.y, at.z], ctx);
         let block = [at.x.floor() + 0.5, at.y.floor() + 0.5, at.z.floor() + 0.5];
-        self.audio
-            .play("minecraft:item.shears.snip", Some(block), 1.0, 1.0);
+        self.audio.play_on(
+            source.index(),
+            "minecraft:item.shears.snip",
+            Some(block),
+            1.0,
+            1.0,
+        );
         true
     }
     /// `BrushArmadilloDispenseBehavior.execute`: brush the first willing armadillo.

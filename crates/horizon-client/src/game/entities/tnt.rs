@@ -121,7 +121,9 @@ impl Game<'_> {
             // PrimedTnt.getRandomShortFuse
             r.next_int_bound(20).unwrap_or(0) + 10
         } else {
-            self.audio.play(
+            // TntBlock.prime: BLOCKS, not the primed TNT's own NEUTRAL.
+            self.audio.play_on(
+                horizon_client::sound_engine::BLOCKS,
                 "minecraft:entity.tnt.primed",
                 Some([
                     f64::from(pos.x) + 0.5,

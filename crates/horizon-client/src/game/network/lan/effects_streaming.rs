@@ -270,8 +270,13 @@ impl Game<'_> {
         } in std::mem::take(&mut self.lan_events)
         {
             if kind == 2001 {
+                let sounds = &self
+                    .res
+                    .facts()
+                    .get(horizon_world::registry::BlockStateId(data as u32))
+                    .sounds;
                 host.broken
-                    .push([f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])]);
+                    .push((pos.map(f64::from), sounds.break_sound.clone()));
             }
             let except = source.and_then(|player| {
                 host.hub

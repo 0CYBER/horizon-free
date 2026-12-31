@@ -139,6 +139,11 @@ public final class VanillaBlockUpdateOracle {
             super(null, null, null, null, null, null, List.of(), false);
         }
         java.util.LinkedHashSet<String> blockEvents;
+        /** Where set, each sound's exact place, category and volume too. */
+        List<String> heard;
+        void hear(double x, double y, double z, net.minecraft.core.Holder<SoundEvent> sound, SoundSource source, float volume) {
+            if (heard != null) heard.add(String.format(Locale.ROOT, "H %s %.6f %.6f %.6f %s %.6f", sound.value().location(), x, y, z, source.getName(), volume));
+        }
         void emit(String line) {
             log.append(line).append('\n');
         }
@@ -302,9 +307,11 @@ public final class VanillaBlockUpdateOracle {
         @Override public void levelEvent(Entity source, int type, BlockPos p, int data) { emit("L " + type + " " + pos(p) + " " + data); }
         @Override public void playSeededSound(Entity except, double x, double y, double z, net.minecraft.core.Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed) {
             emit("S " + pos(BlockPos.containing(x, y, z)) + " " + sound.value().location());
+            hear(x, y, z, sound, source, volume);
         }
         @Override public void playSeededSound(Entity except, Entity src, net.minecraft.core.Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed) {
             emit("S " + (entities != null ? pos(BlockPos.containing(src.position())) : "entity") + " " + sound.value().location());
+            hear(src.getX(), src.getY(), src.getZ(), sound, source, volume);
         }
         @Override public void gameEvent(net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> e, Vec3 p, net.minecraft.world.level.gameevent.GameEvent.Context c) {
             emit("G " + pos(BlockPos.containing(p)) + " " + e.getRegisteredName());

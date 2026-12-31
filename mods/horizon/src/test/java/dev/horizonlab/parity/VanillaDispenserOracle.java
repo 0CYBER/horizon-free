@@ -446,6 +446,7 @@ public final class VanillaDispenserOracle {
             if (cell.getValue().getBlock() instanceof net.minecraft.world.level.block.SpawnerBlock) w.getBlockEntity(cell.getKey());
         }
         w.log = new StringBuilder();
+        if (f.has("heard")) w.heard = new ArrayList<>();
         w.blockEvents.clear();
         Map<BlockPos, BlockState> before = new HashMap<>(w.cells);
         List<Entity> targets = List.copyOf(w.entities);
@@ -565,6 +566,7 @@ public final class VanillaDispenserOracle {
                 if (sound != null) result.add("S " + p[2] + " " + sound);
             }
         }
+        if (w.heard != null) result.addAll(w.heard);
         result.addAll(w.blockEvents);
         result.addAll(used);
         result.add("rng " + w.rng.nextLong());

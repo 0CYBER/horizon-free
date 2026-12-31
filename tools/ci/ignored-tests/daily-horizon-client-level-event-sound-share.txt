@@ -1,2 +1,4 @@
 # A hosting game's level-event sounds reach the guests only as the level event (#20866), using prepared vanilla resources.
 horizon-client game::level_event_sound_share_tests::level_event_sounds_reach_guests_only_as_the_level_event lib daily resources
+horizon-client game::level_event_sound_share_tests::tnt_lit_by_redstone_sounds_at_its_feet_on_blocks lib daily resources
+horizon-client game::level_sounds::tests::a_dispenser_scooping_powder_snow_is_heard_beside_the_block_break lib daily resources

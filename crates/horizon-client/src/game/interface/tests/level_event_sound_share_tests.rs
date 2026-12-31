@@ -3,6 +3,7 @@
 //! runs that handler too, so what it plays must not also reach the guests as a
 //! sound packet (#20866).
 use crate::game::*;
+use horizon_client::chunk::Chunk;
 
 fn with_host(test: impl FnOnce(&mut Game<'_>)) {
     let mut resources = None;
@@ -95,5 +96,32 @@ fn level_event_sounds_reach_guests_only_as_the_level_event() {
         let captured = g.audio.capture.as_ref().unwrap();
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].event, "minecraft:block.note_block.harp");
+    });
+}
+
+/// `TntBlock.prime(level, pos)`, as a redstone signal calls it: the sound plays at the
+/// `PrimedTnt`'s feet, on BLOCKS.
+#[test]
+#[ignore = "daily"]
+fn tnt_lit_by_redstone_sounds_at_its_feet_on_blocks() {
+    with_host(|g| {
+        g.world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let registry = &g.pack.assets.registry;
+        let tnt = registry.default_state("minecraft:tnt").unwrap();
+        let power = registry.default_state("minecraft:redstone_block").unwrap();
+        g.level_set([2, 64, 2], tnt).unwrap();
+        g.audio.capture = Some(Vec::new());
+        g.level_set([3, 64, 2], power).unwrap();
+        g.process_level_events().unwrap();
+        let primed: Vec<_> = g
+            .audio
+            .capture
+            .iter()
+            .flatten()
+            .filter(|s| s.event == "minecraft:entity.tnt.primed")
+            .map(|s| (s.position, s.source))
+            .collect();
+        let blocks = mod_api::SoundSource::Blocks.index();
+        assert_eq!(primed, [([2.5, 64.0, 2.5], blocks)]);
     });
 }

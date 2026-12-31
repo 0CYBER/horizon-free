@@ -463,6 +463,42 @@ mod tests {
         });
     }
 
+    /// `FillBucketDispenseBehavior.execute` on powder snow: `pickupBlock` sends level
+    /// event 2001 and the behavior then plays the fill sound at the same place.
+    #[test]
+    #[ignore = "daily"]
+    fn a_dispenser_scooping_powder_snow_is_heard_beside_the_block_break() {
+        use horizon_client::{chunk::Chunk, items::ItemStack};
+        use horizon_core::geometry::Direction;
+        with_game(|game| {
+            host(game);
+            let (a, rx) = guest(21, 21, [1.0, 64.0, 2.0]);
+            game.lan.as_mut().unwrap().hub.guests.push(a);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = &game.pack.assets.registry;
+            let snow = registry.default_state("minecraft:powder_snow").unwrap();
+            game.level_set([3, 64, 2], snow).unwrap();
+            packets(&rx);
+
+            let bucket = ItemStack::new("minecraft:bucket", 1);
+            game.dispense_item((2, 64, 2), Direction::East, bucket)
+                .unwrap();
+            game.lan_prepare_captured_sounds(&[]);
+            game.lan_broadcast_effects();
+            // The centre of the scooped block, in the packet's eighths of a block.
+            let sources: Vec<_> = packets(&rx)
+                .into_iter()
+                .filter_map(|p| match p {
+                    Clientbound::Sound(p) if [p.x, p.y, p.z] == [28, 516, 20] => Some(p.source),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sources, [SoundSource::Blocks as i32]);
+        });
+    }
+
     /// `PlayLevelSoundEvent`: the tick's sounds are asked at a position, a
     /// sound bound to an entity at that entity; the players get the mod's
     /// sound, and none for a cancelled one.

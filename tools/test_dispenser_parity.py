@@ -8,7 +8,8 @@ the behaviours care about, and some cases put a target entity in front. Vanilla
 oracle (`VanillaDispenserOracle`); Horizon runs its game glue as a component probe on a server thread
 (`HORIZON_DISPENSE_FIXTURE`). Both print block changes, container contents,
 spawned entities (type, position, motion), the targets afterwards, level events,
-sounds, game events and the level random. Motion drawn from an entity's own
+sounds (where exactly, in which category and how loud), game events and the
+level random. Motion drawn from an entity's own
 unseeded random (vanilla marks it "~") is compared within its spread.
 """
 import json
@@ -585,6 +586,12 @@ def voice(line):
     return ' '.join(parts)
 
 
+def heard(native, rust):
+    """Horizon's lines without the exact places (H) of the sounds its level events play here, which vanilla's client plays."""
+    names = {line.split(' ')[1] for line in native if line.startswith('H ')}
+    return [line for line in rust if not line.startswith('H ') or line.split(' ')[1] in names]
+
+
 def run(command, **kwargs):
     runner = run_game if Path(command[0]).stem == 'horizon-client' else subprocess.run
     done = runner(command, capture_output=True, text=True, **kwargs)
@@ -653,7 +660,7 @@ def main():
     resources = lab.LOCAL / 'horizon-client' / lock['minecraft']['version']
     work = lab.LOCAL / 'dispenser-parity'
     work.mkdir(parents=True, exist_ok=True)
-    all_cases = list(cases(facts, args.count, args.seed, args.only))
+    all_cases = [{**case, 'heard': True} for case in cases(facts, args.count, args.seed, args.only)]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in all_cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)
@@ -701,8 +708,9 @@ def main():
             # EntityType.spawn plays the new mob's ambient sound: which one (a
             # wolf pants or barks, in its sound variant) comes from the mob's
             # own unseeded random, so only that a voice plays, and where, is compared.
-            a = [voice(line) for line in a if not line.startswith('rng ')]
-            b = [voice(line) for line in b if not line.startswith('rng ')]
+            a = [voice(line) for line in a if not line.startswith(('rng ', 'H minecraft:entity.', 'H ~'))]
+            b = [voice(line) for line in b if not line.startswith(('rng ', 'H minecraft:entity.', 'H ~'))]
+        b = heard(a, b)
         if dispenser_events(a) != dispenser_events(b) or not same(a, b):
             if 'blocking_wear' in case:
                 groups.setdefault('blocking wear', []).append((case, a, b))

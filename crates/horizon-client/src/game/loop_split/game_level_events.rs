@@ -662,6 +662,23 @@ impl Game<'_> {
                     event: "minecraft:prime_fuse",
                     ..
                 } if self.tnt_refused == Some(pos) => self.tnt_refused = None,
+                // TntBlock.prime: at the PrimedTnt's feet, on BLOCKS.
+                LevelEvent::Sound {
+                    pos,
+                    ref sound,
+                    volume,
+                    pitch,
+                } if &**sound == "minecraft:entity.tnt.primed" => self.audio.play_on(
+                    horizon_client::sound_engine::BLOCKS,
+                    sound,
+                    Some([
+                        f64::from(pos.x) + 0.5,
+                        f64::from(pos.y),
+                        f64::from(pos.z) + 0.5,
+                    ]),
+                    volume,
+                    pitch,
+                ),
                 LevelEvent::Sound {
                     pos,
                     sound,

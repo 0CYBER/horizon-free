@@ -18,8 +18,13 @@ fn a_block_break_suppresses_its_positional_duplicate_but_not_an_entity_sound() {
         entity: None,
         except_entity: None,
     };
-    let broken = [[1.0, 64.0, -3.0]];
+    let broken = [([1.0, 64.0, -3.0], "minecraft:block.stone.break".into())];
     assert!(super::captured_block_break(&sound, &broken));
+    let fill = horizon_client::audio::CapturedSound {
+        event: "minecraft:item.bucket.fill_powder_snow".into(),
+        ..sound.clone()
+    };
+    assert!(!super::captured_block_break(&fill, &broken));
     sound.entity = Some(37);
     assert!(!super::captured_block_break(&sound, &broken));
     sound.entity = None;
