@@ -282,7 +282,7 @@ impl PetTeleport {
     /// `TamableAnimal.canTeleportTo`: walkable, not on leaves unless flying, no collision.
     fn can_teleport_to(&self, w: &MobWorld, p: [i32; 3]) -> bool {
         let below = w.facts.get(w.world.block(p[0], p[1] - 1, p[2]));
-        if !below.full_collision || (!self.flies && below.name.ends_with("_leaves")) {
+        if !below.full_collision || (!self.flies && below.has_class("LeavesBlock")) {
             return false;
         }
         let here = w.facts.get(w.world.block(p[0], p[1], p[2]));
@@ -321,6 +321,10 @@ fn owner_away(m: &Mob, w: &MobWorld) -> bool {
 include!("tame/goals.rs");
 include!("tame/wolf.rs");
 include!("tame/feline.rs");
+
+#[cfg(test)]
+#[path = "tame/leaves_tests.rs"]
+mod leaves_tests;
 
 #[cfg(test)]
 #[path = "tame/tests.rs"]

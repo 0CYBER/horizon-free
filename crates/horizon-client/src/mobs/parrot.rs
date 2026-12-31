@@ -291,8 +291,9 @@ fn tree_pos(m: &Mob, w: &MobWorld) -> Option<[f64; 3]> {
                 if p == at {
                     continue;
                 }
-                let below = w.block_name(bx, by - 1, bz);
-                let tree = below.ends_with("_leaves") || w.has_tag("minecraft:logs", below);
+                let below = w.facts.get(w.world.block(bx, by - 1, bz));
+                let tree =
+                    below.has_class("LeavesBlock") || w.has_tag("minecraft:logs", &below.name);
                 if tree && air(p) && air([bx, by + 1, bz]) {
                     return Some([f64::from(bx) + 0.5, f64::from(by), f64::from(bz) + 0.5]);
                 }
@@ -315,6 +316,24 @@ mod tests {
         k.species = Species::Parrot;
         k.flags.omnidirectional = true;
         Mob::new(1, Arc::new(k), Vec3::ZERO, 0.0)
+    }
+
+    /// `ParrotWanderGoal.getTreePos` looks for a `LeavesBlock`, whatever its id says.
+    #[test]
+    fn a_parrot_finds_leaves_by_their_class_not_their_id() {
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        fx.set(1, 64, 1, "minecraft:lectern");
+        let mut m = parrot();
+        m.position = Vec3::new(0.5, 66.0, 0.5);
+        for (name, classes, tree) in [
+            ("demo:canopy", &["LeavesBlock"][..], Some([1.5, 65.0, 1.5])),
+            ("demo:pressed_leaves", &[], None),
+        ] {
+            let facts = fx.facts_as("minecraft:lectern", name, classes);
+            let mut w = fx.mob_world(&[], 0, 0);
+            w.facts = &facts;
+            assert_eq!(tree_pos(&m, &w), tree, "{name}");
+        }
     }
 
     /// `Parrot()`: `FlyingMoveControl(this, 10, false)`, the path maluses,
