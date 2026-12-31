@@ -1261,6 +1261,11 @@ impl Game<'_> {
             })
             .collect()
     }
+    /// Whether no vanilla renderer draws the block entity of a block in `state`, so its mod
+    /// may (`mod_block_entity_geometry`).
+    pub(super) fn leaves_block_entity_to_mods(&self, state: u32) -> bool {
+        !self.res.block_entity_render().renders(state)
+    }
     /// The mod block entities' view distances: the parts are asked once for each mod block
     /// (`native_block_entity_view_distance`) the first time they're needed, and kept.
     fn view_distances(&self) -> &ViewDistances {

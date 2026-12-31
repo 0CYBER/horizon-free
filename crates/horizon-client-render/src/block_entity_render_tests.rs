@@ -126,6 +126,7 @@ fn chest_renderer_with(kinds: Vec<Kind>) -> BlockEntityRenderer {
 fn chest_renderer() -> BlockEntityRenderer {
     chest_renderer_with(vec![Kind::Chest {
         block: "chest".into(),
+        content: None,
         texture: "entity/chest/normal",
         part: ChestPart::Single,
         y_rot: 90.0,

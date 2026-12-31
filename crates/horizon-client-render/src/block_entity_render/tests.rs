@@ -116,6 +116,7 @@ fn entity_block_particles_and_breaking_use_exported_models() -> Result<()> {
             for y_rot in [0.0, 90.0, 180.0, 270.0] {
                 let kind = Kind::Chest {
                     block: "chest".into(),
+                    content: None,
                     texture: "entity/chest/normal",
                     part,
                     y_rot,
@@ -187,6 +188,42 @@ fn entity_block_particles_and_breaking_use_exported_models() -> Result<()> {
     Ok(())
 }
 
+/// A content chest looks like its template, and a vanilla one keeps the bare name its
+/// models and Christmas textures are picked by (#32085).
+#[test]
+fn a_content_chest_looks_like_its_template_and_joins_its_own_kind() {
+    use serde_json::json;
+    let names = ["minecraft:trapped_chest", "m:crate", "m:box"];
+    let states: Vec<_> = names
+        .iter()
+        .flat_map(|name| {
+            ["left", "right"].map(|half| {
+                let properties = json!({"facing": "north", "type": half});
+                json!([name, false, false, "x", {"id": name, "properties": properties}])
+            })
+        })
+        .collect();
+    let facts = json!({
+        "defaults": {"minecraft:trapped_chest": 0, "m:crate": 2, "m:box": 4},
+        "templates": {"m:crate": names[0], "m:box": names[0]},
+        "states": states,
+    });
+    let registry = BlockRegistry::from_facts_json(facts.to_string().as_bytes()).unwrap();
+    let renderer = BlockEntityRenderer::new(HashMap::new(), &registry);
+    for left in [0, 2, 4] {
+        let kind = renderer.kind(left);
+        let Kind::Chest { block, texture, .. } = kind else {
+            panic!("state {left} is no chest");
+        };
+        assert_eq!(block, "trapped_chest", "state {left}");
+        assert_eq!(*texture, "entity/chest/trapped_left", "state {left}");
+        // Only the right half of the same block joins it.
+        for right in [1, 3, 5] {
+            let (_, other) = renderer.chest_openness([0; 3], kind, &|_| right, &|_| 0.0);
+            assert_eq!(other.is_some(), right == left + 1, "{left} and {right}");
+        }
+    }
+}
 #[test]
 fn classifies_vanilla_block_names() {
     let props = |pairs: &'static [(&'static str, &'static str)]| {
@@ -1222,6 +1259,7 @@ fn a_chest_jem_reshapes_the_closed_chest_and_paints_its_texture() {
     let draw = |renderer: &BlockEntityRenderer, block: &str, texture: &'static str| {
         let kind = Kind::Chest {
             block: block.into(),
+            content: None,
             texture,
             part: ChestPart::Single,
             y_rot: 0.0,
@@ -1359,6 +1397,7 @@ fn a_chest_cem_texture_glows_with_its_overlay() {
     };
     let kind = Kind::Chest {
         block: "chest".into(),
+        content: None,
         texture: "entity/chest/normal",
         part: ChestPart::Single,
         y_rot: 0.0,
@@ -1449,6 +1488,7 @@ fn render_state_draws_standalone_special_blocks_without_block_entities() {
             Kind::None,
             Kind::Chest {
                 block: "chest".into(),
+                content: None,
                 texture: "entity/chest/normal_left",
                 part: ChestPart::Left,
                 y_rot: 0.0,

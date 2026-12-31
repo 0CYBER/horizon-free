@@ -65,7 +65,9 @@ pub use beams::{
 use beams::{end_portal_transform, portal_cube};
 use cache::*;
 pub use classify::DYES;
-use classify::{book_pose, classify, frac, sign};
+#[cfg(test)]
+use classify::classify;
+use classify::{book_pose, classify_block, frac, sign};
 use model::{
     FULL_BRIGHT, around, clockwise, collect_flag_quads, direction_rotation, emit_flag_layer,
     extended_christmas, is_baked_lights, opposite, pack_color, part_transform, step, y_rot,
@@ -471,8 +473,11 @@ struct Kinds {
 enum Kind {
     None,
     Chest {
-        /// The block (`neighbourState.is(state.getBlock())`).
+        /// The vanilla block it looks like, without its namespace.
         block: String,
+        /// The content block it is, if it is one: only halves of the same block join
+        /// (`neighbourState.is(state.getBlock())`).
+        content: Option<String>,
         texture: &'static str,
         part: ChestPart,
         y_rot: f32,

@@ -96,6 +96,21 @@ pub(super) fn sign(hanging: bool, wall: bool, prop: &dyn Fn(&str) -> Option<Stri
         angle,
     }
 }
+/// What the block `name` draws: what its vanilla `template` does (itself for a vanilla block),
+/// or nothing here when it has a block entity of its own, which its mod draws.
+pub(super) fn classify_block(
+    name: &str,
+    template: &str,
+    prop: &dyn Fn(&str) -> Option<String>,
+) -> Kind {
+    let mut kind = classify(crate::block_entity_types::acts_as(name, template), prop);
+    if let Kind::Chest { content, .. } = &mut kind
+        && name != template
+    {
+        *content = Some(name.to_owned());
+    }
+    kind
+}
 pub(super) fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Kind {
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
     let facing = || intern(&prop("facing").unwrap_or_default());
@@ -114,6 +129,7 @@ pub(super) fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Kin
         };
         Kind::Chest {
             block: name.to_owned(),
+            content: None,
             texture: match part {
                 ChestPart::Single => texture,
                 ChestPart::Left => left,

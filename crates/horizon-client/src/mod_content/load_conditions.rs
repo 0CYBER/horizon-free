@@ -608,6 +608,17 @@ pub fn build_with_conditions(
             let vanilla = base.join(format!("assets/minecraft/blockstates/{template}.json"));
             overlay.write(&own, &fs::read(&vanilla)?)?;
         }
+        // So does its item without its own definition: a chest's block model is empty, and
+        // only the definition draws it. A template without an item has none to copy.
+        for block in m.content.blocks.iter().filter(|block| block.item) {
+            let (ns, path) = block.id.split_once(':').unwrap_or((&m.id, &block.id));
+            let own = format!("assets/{ns}/items/{path}.json");
+            let template = block.template.trim_start_matches("minecraft:");
+            let vanilla = base.join(format!("assets/minecraft/items/{template}.json"));
+            if !m.content.files.contains(&own) && vanilla.is_file() {
+                overlay.write(&own, &fs::read(&vanilla)?)?;
+            }
+        }
     }
     // Vanilla's namespace isn't a content mod's, even when a mod ships files
     // under it (`data/minecraft/tags/...`): every loader reads it already, and

@@ -137,6 +137,7 @@ impl BlockEntityRenderer {
     ) -> (f32, Option<[i32; 3]>) {
         let Kind::Chest {
             block,
+            content,
             part,
             y_rot,
             double_with,
@@ -156,10 +157,12 @@ impl BlockEntityRenderer {
         match self.kind(block_at(other)) {
             Kind::Chest {
                 block: other_block,
+                content: other_content,
                 part: other_part,
                 y_rot: other_y_rot,
                 ..
             } if other_block == block
+                && other_content == content
                 && *other_part != ChestPart::Single
                 && other_part != part
                 && other_y_rot == y_rot =>

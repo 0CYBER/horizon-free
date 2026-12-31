@@ -476,7 +476,7 @@ impl Game<'_> {
                 .has_mods()
                 .then(|| {
                     r.visible_block_entities(self.settings.chunk_fade)
-                        .filter(|(_, state)| !self.res.block_entity_render().renders(*state))
+                        .filter(|(_, state)| self.leaves_block_entity_to_mods(*state))
                 })
                 .into_iter()
                 .flatten();

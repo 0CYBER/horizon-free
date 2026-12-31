@@ -631,7 +631,9 @@ fn draw_block_draws_special_renderer_blocks_with_default_data() {
 
 /// A mod block entity whose block no part draws for is skipped before its bounds and
 /// submit calls (and not collected at all), while the block a part draws for collects
-/// and draws as before, kept geometry included.
+/// and draws as before, kept geometry included. On a chest template the mod draws a chest
+/// with its own block entity type or container, and the vanilla renderer one with only
+/// the template.
 #[test]
 #[ignore = "daily"]
 fn unhandled_mod_block_entities_are_skipped_and_handled_ones_still_draw() {
@@ -644,6 +646,9 @@ fn unhandled_mod_block_entities_are_skipped_and_handled_ones_still_draw() {
     use std::sync::{Arc, Mutex};
 
     const BLOCK: &str = "draw_skip_machine:casing";
+    const LOOT_CHEST: &str = "draw_skip_machine:loot_chest";
+    const SLOT_CHEST: &str = "draw_skip_machine:slot_chest";
+    const PLAIN_CHEST: &str = "draw_skip_machine:plain_chest";
     const KIND: &str = "draw_skip_machine:rotor";
     static SUBMITS: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
     static BOUNDS: Mutex<Vec<[i32; 3]>> = Mutex::new(Vec::new());
@@ -681,13 +686,29 @@ fn unhandled_mod_block_entities_are_skipped_and_handled_ones_still_draw() {
     #[mod_api::__subscriptions]
     impl Hooks for Machine {
         fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-            let kind = r.block_entity_type("rotor").blocks(&[BLOCK]).build();
+            let kind = r
+                .block_entity_type("rotor")
+                .blocks(&[BLOCK, LOOT_CHEST])
+                .build();
             r.block_entity_part(&kind, Rotor).unwrap();
+            // A container and a part by block, with no type declared.
+            let slots = r.block_key(SLOT_CHEST);
+            let container = mod_api::ModContainer {
+                slots: 9,
+                ..Default::default()
+            };
+            r.block_container(&slots, container);
+            r.block_entity_part_on_block(slots, Rotor);
         }
         fn blocks(&self, _: &RegistrationContext, event: &mut BlocksEvent<'_>) {
             event
                 .blocks
                 .push(mod_api::Block::new(BLOCK, "minecraft:stone"));
+            for chest in [LOOT_CHEST, SLOT_CHEST, PLAIN_CHEST] {
+                event
+                    .blocks
+                    .push(mod_api::Block::new(chest, "minecraft:chest"));
+            }
         }
     }
 
@@ -751,6 +772,28 @@ fn unhandled_mod_block_entities_are_skipped_and_handled_ones_still_draw() {
         assert_eq!(out.len(), 4);
         assert_eq!(SUBMITS.lock().unwrap().len(), 1);
         assert_eq!(BOUNDS.lock().unwrap().len(), 1);
+
+        // The chests, chosen as `entity_geometry` chooses among the visible blocks.
+        let own = || ModBlockEntity::new(KIND.into(), Default::default());
+        let chests = [
+            (LOOT_CHEST, 4, BlockEntity::Mod(Box::new(own()))),
+            (SLOT_CHEST, 6, BlockEntity::Mod(Box::new(own()))),
+            (PLAIN_CHEST, 8, BlockEntity::for_block(PLAIN_CHEST).unwrap()),
+        ]
+        .map(|(block, x, entity)| {
+            let state = game.pack.assets.registry.default_state(block).unwrap();
+            game.world.set(x, 64, 0, state).unwrap();
+            game.world.block_entities.insert((x, 64, 0), entity);
+            ([x, 64, 0], state.0)
+        });
+        SUBMITS.lock().unwrap().clear();
+        let left = chests
+            .iter()
+            .filter(|(_, state)| game.leaves_block_entity_to_mods(*state));
+        game.mod_block_entity_geometry(left, camera, 0.0, &mut Vec::new());
+        assert_eq!(*SUBMITS.lock().unwrap(), [[4, 64, 0], [6, 64, 0]]);
+        let vanilla = chests.map(|(_, state)| game.res.block_entity_render().renders(state));
+        assert_eq!(vanilla, [false, false, true]);
     });
 }
 

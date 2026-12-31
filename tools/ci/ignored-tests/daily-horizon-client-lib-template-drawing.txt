@@ -1,0 +1,2 @@
+# A content block with only a vanilla template is drawn as that block (#32085).
+horizon-client-lib mod_content::tests::shapes_tests::a_block_with_only_a_template_is_drawn_as_its_template lib daily child-process

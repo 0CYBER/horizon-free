@@ -55,7 +55,7 @@ impl BlockEntityRenderer {
             .map(|id| {
                 registry.state(BlockStateId(id)).map_or(Kind::None, |s| {
                     let prop = |k: &str| s.properties.get(k).cloned();
-                    match classify(&s.name, &prop) {
+                    match classify_block(&s.name, registry.template(&s.name), &prop) {
                         Kind::EndGateway { .. } => Kind::EndGateway { state: id },
                         kind => kind,
                     }
