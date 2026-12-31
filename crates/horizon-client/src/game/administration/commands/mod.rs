@@ -288,16 +288,15 @@ impl Game<'_> {
         self.with_command_frame(|game| {
             let d = game.ui.dispatcher.0.clone();
             let parse = d.parse(command, &game.ui.registries);
-            let (ctx, id) = match parse.executable() {
-                Ok(executable) => executable,
+            let id = match parse.executable() {
+                Ok((_, id)) => id,
                 Err(error) => {
                     game.syntax_failure(&error, command);
                     return false;
                 }
             };
-            let ctx = ctx.clone();
             game.exec.native_command_input = (id == "native_mod_command").then_some(parse.input);
-            let result = game.run_parsed_chain(&parse.context, &ctx);
+            let result = game.run_parsed_chain(&parse.context, parse.context.last_child());
             let ok = result.is_ok();
             if let Err(e) = result {
                 if e.input.is_some() {
