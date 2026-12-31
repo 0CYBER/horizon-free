@@ -1,2 +1,3 @@
 # The native loading-overlay preview exercises game rendering and a real pack reload.
 horizon-client game::window_handler::tests::native_loading_overlay_preview_styles_frames_and_restores_options lib daily resources
+horizon-client game::remote::tick::tests::a_slow_shader_cannot_cover_a_ready_world_after_the_hold_expires lib daily resources

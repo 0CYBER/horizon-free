@@ -63,6 +63,9 @@ pub(super) fn refused(path: &Path, stamp: Option<u64>) -> bool {
 pub(super) struct NativeShaders {
     /// The resolved pack path, of either kind (`game/interface/shader_packs.rs`); empty: none.
     pub picked: String,
+    /// The level or resource reload stopped waiting for this build. Keep polling it
+    /// without covering the world again. A new build gets its own overlay.
+    pub overlay_timed_out: bool,
     /// Last server-tag-driven classic pack rebuild, shared across replacement PackIds.
     pub classic_retagged_at: Option<Instant>,
     /// The pack's files when it was last read (`fingerprint`).
@@ -496,6 +499,7 @@ impl Game<'_> {
         if self.renderer.is_none() {
             return false;
         }
+        self.native_shaders.overlay_timed_out = false;
         let manifest_refused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let context = NativePackJobContext {
             path: path.to_path_buf(),
@@ -855,18 +859,21 @@ fn not_drawn(m: &Manifest) -> Option<&'static str> {
 /// A hash of the names, sizes and modification times of the pack's files and of its saved
 /// option values (`None` when the pack is unreadable).
 pub(super) fn fingerprint(path: &Path) -> Option<u64> {
-    fn walk(path: &Path, hasher: &mut std::hash::DefaultHasher) -> Option<()> {
+    fn walk(path: &Path, hasher: &mut std::hash::DefaultHasher, native: bool) -> Option<()> {
         let meta = std::fs::metadata(path).ok()?;
         path.hash(hasher);
         if meta.is_dir() {
             let mut entries: Vec<_> = std::fs::read_dir(path)
                 .ok()?
                 .flatten()
+                // Match the native package reader: editor swap files and .git are
+                // not inputs, even when they change faster than the pack builds.
+                .filter(|e| !native || !e.file_name().as_encoded_bytes().starts_with(b"."))
                 .map(|e| e.path())
                 .collect();
             entries.sort();
             for entry in entries {
-                walk(&entry, hasher)?;
+                walk(&entry, hasher, native)?;
             }
         } else {
             meta.len().hash(hasher);
@@ -875,12 +882,13 @@ pub(super) fn fingerprint(path: &Path) -> Option<u64> {
         Some(())
     }
     let mut hasher = std::hash::DefaultHasher::new();
-    walk(path, &mut hasher)?;
+    let native = horizon_shader_api::package::is_pack(path);
+    walk(path, &mut hasher, native)?;
     // The player's option values, when there are any.
     if let Ok(manifest) = Pack::cached_manifest(path) {
         let values_pack = horizon_client::shader_pack_list::native_values_pack(path, &manifest.id);
         let values = horizon_client::shader_pack_list::values_path(&values_pack);
-        let _ = walk(&values, &mut hasher);
+        let _ = walk(&values, &mut hasher, false);
     }
     Some(hasher.finish())
 }
@@ -940,6 +948,31 @@ mod tests {
              [[post]]\nfile = \"post.wgsl\"\n{extra}"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn editor_files_do_not_retry_a_refused_native_pack() {
+        use super::{NativeShaders, ScanAction, fingerprint, remember};
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path();
+        std::fs::write(pack.join(horizon_shader_api::MANIFEST),
+            "schema=1\nid='probe'\nname='Probe'\nversion='1'\napi='0.2'\n[[post]]\nfile='post.wgsl'\n").unwrap();
+        let stage = pack.join("post.wgsl");
+        std::fs::write(&stage, "broken").unwrap();
+        let mut state = NativeShaders::default();
+        let now = std::time::Instant::now();
+        let stamp = fingerprint(pack);
+        remember(pack, stamp, false);
+        std::fs::write(pack.join(".post.wgsl.swp"), "editing").unwrap();
+        assert_eq!(
+            state.reconcile_stamp(pack, fingerprint(pack), now),
+            ScanAction::CachedRefusal
+        );
+        std::fs::write(&stage, "changed").unwrap();
+        assert!(matches!(
+            state.reconcile_stamp(pack, fingerprint(pack), now),
+            ScanAction::Build { .. }
+        ));
     }
 
     #[test]

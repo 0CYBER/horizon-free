@@ -631,10 +631,7 @@ impl Game<'_> {
             && self.player.is_some()
             && self.pack_reload.is_none()
             && self.shader_reload_overlay.is_none()
-            && self
-                .renderer
-                .as_ref()
-                .is_some_and(|r| r.shader_pack_loading())
+            && self.shader_overlay_needed()
         {
             // Building `pack_inputs` above can kick off a shader-pack compile mid-frame.
             // Show the covered opaque fallback immediately so no unshaded frame flashes,

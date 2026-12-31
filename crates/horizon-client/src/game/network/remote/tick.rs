@@ -26,6 +26,10 @@ impl Game<'_> {
     /// ready the loading screen closes and the server hears `PlayerLoaded`
     /// (`notifyPlayerLoaded`).
     pub(super) fn tick_client_load_body(&mut self) {
+        self.tick_client_load_at(client_millis());
+    }
+
+    fn tick_client_load_at(&mut self, now: u64) {
         let Some(player) = self.player.as_ref() else {
             return;
         };
@@ -70,15 +74,11 @@ impl Game<'_> {
             spectator: player.spectator,
             alive: player.health.health() > 0.0,
         };
-        let now = client_millis();
         // LevelLoadingScreen.tick.
         self.tick_load_progress();
         // While the shader pack builds, the world would show without it through its overlay,
         // which takes a moment to cover the frame.
-        let pack_building = self
-            .renderer
-            .as_ref()
-            .is_some_and(|r| r.shader_pack_loading())
+        let pack_building = self.shader_overlay_needed()
             || self
                 .shader_reload_overlay
                 .as_ref()
@@ -89,6 +89,14 @@ impl Game<'_> {
         r.level_load.hold_screen(pack_building);
         if !r.level_load.poll_client_load(now, section_ready, check) {
             return;
+        }
+        // A ready level can close while held only after its shader wait timed out.
+        // Leave the worker running, but retire its overlay along with the level screen.
+        if pack_building && !self.shader_toggle_pending {
+            self.native_shaders.overlay_timed_out = true;
+            if self.shader_reload_overlay.take().is_some() {
+                self.reload_overlay_v2_policy = None;
+            }
         }
         if !r.loaded_sent {
             r.loaded_sent = true;
@@ -717,6 +725,47 @@ mod tests {
     use horizon_protocol::secure_chat::ProfileKey;
     use mod_api::{ClientHost, ClientPacketSendEvent, Flow, Hooks, ModEntry};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_slow_shader_cannot_cover_a_ready_world_after_the_hold_expires() {
+        use crate::game::Screen;
+        use crate::game::native_entity_refs::tests::run_fresh_cases;
+        use crate::game::native_hooks::particle_count_tests::frame_scene;
+        use horizon_client::level_loading::{Reason, SCREEN_HOLD_TIMEOUT_MS};
+
+        let name = "game::remote::tick::tests::a_slow_shader_cannot_cover_a_ready_world_after_the_hold_expires";
+        if run_fresh_cases(name, "HORIZON_SLOW_SHADER_CHILD", &["load"]) {
+            return;
+        }
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            let _event_loop = frame_scene(game);
+            game.screen = Screen::Playing;
+            let load = &mut game.remote.as_mut().unwrap().level_load;
+            load.start_client_load(0, Reason::Other);
+            load.loading_packets_received();
+            load.player_section_ready();
+            // The build stays pending until polled, even on a fast driver.
+            game.settings.horizon.shader_pack = "horizon:clear_view".into();
+            game.tick_shader_pack_loading();
+            game.tick_client_load_at(1);
+            let overlay =
+                |g: &mut crate::game::Game<'_>| g.prepare_reload_overlay([320, 240]).0.is_some();
+            assert!(overlay(game));
+            game.tick_client_load_at(SCREEN_HOLD_TIMEOUT_MS + 1000);
+            assert!(!game.remote_loading());
+            assert!(
+                !overlay(game),
+                "the level has stopped waiting for this build"
+            );
+            game.screen = Screen::Paused;
+            assert!(!overlay(game));
+            game.screen = Screen::Playing;
+            assert!(!overlay(game), "resume must not restart the overlay");
+            assert!(game.renderer.as_ref().unwrap().shader_pack_loading());
+        });
+    }
 
     struct PacketLog(Arc<Mutex<Vec<String>>>);
 

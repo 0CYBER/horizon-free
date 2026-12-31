@@ -512,6 +512,9 @@ impl Game<'_> {
             if still_loading && !left_world && !timed_out {
                 return;
             }
+            if timed_out && still_loading && !left_world {
+                self.native_shaders.overlay_timed_out = true;
+            }
             reload.waiting_for_shaders = None;
             reload.overlay.finish(now);
             return;

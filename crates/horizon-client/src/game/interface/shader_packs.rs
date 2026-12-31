@@ -794,6 +794,15 @@ impl Game<'_> {
         let _ = self.tick_shader_pack();
     }
 
+    /// Both the normal overlay and the mid-frame fallback honor a load timeout.
+    pub(super) fn shader_overlay_needed(&self) -> bool {
+        !self.native_shaders.overlay_timed_out
+            && self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.shader_pack_loading())
+    }
+
     /// The picked pack's name and path, and the path again where it may run, else nothing. A pick
     /// that changed drops the pack that ran, and with it its video memory.
     pub(in crate::game) fn follow_pick(&mut self) -> (String, std::path::PathBuf, String) {
@@ -878,12 +887,7 @@ impl Game<'_> {
         let out_of_room = self.renderer.as_ref();
         let out_of_room = out_of_room.filter(|r| r.shader_pack_out_of_room());
         if let Some(dimension) = out_of_room.and_then(|r| r.shader_pack_dimension()) {
-            self.shader_pack_off(
-                &selected,
-                dimension,
-                "video memory is full",
-                format!("Shader pack {selected} was turned off: video memory is full"),
-            );
+            self.shader_pack_off(&selected, dimension, "video memory is full");
         }
         if picked.is_empty() {
             if horizon_client::sprites::labpbr_maps()
@@ -1064,6 +1068,7 @@ impl Game<'_> {
                         log::info!("shader pack {name}: folder `{folder}`, building its pipelines");
                         // The driver compiles the programs on a thread of their own; the game
                         // draws without a pack meanwhile, and the next frames pick it up.
+                        self.native_shaders.overlay_timed_out = false;
                         renderer.load_shader_pack(dimension, post, table, name.to_owned(), started);
                         if !renderer.classic_shader_pack_loading() {
                             // Thread exhaustion is transient: allow the same pack to be picked again.
@@ -1077,13 +1082,20 @@ impl Game<'_> {
                         log::warn!("shader pack {name}: {e}");
                         // Without a pack this can't fail.
                         let _ = renderer.set_shader_pack(dimension, None, &[]);
+                        return Ok(Some(e));
                     }
                 }
-                Ok(())
+                Ok(None)
             });
-            // A pack that can't run is turned off like one that panics.
-            if let Err(error) = loaded.flatten() {
-                self.shader_pack_failed(name, dimension, &error, no_room);
+            match loaded.flatten() {
+                // Keep the pick if its file is missing or unreadable. The refusal
+                // cache prevents the same error repeating on a renderer rebuild.
+                Ok(Some(error)) => self.system_message(
+                    Text::option_name_value(Text::literal(name), Text::literal(error.to_string()))
+                        .with_color(0xFF5555),
+                ),
+                Ok(None) => {}
+                Err(error) => self.shader_pack_failed(name, dimension, &error, no_room),
             }
         }
         self.sync_block_layers();
@@ -1384,13 +1396,12 @@ impl Game<'_> {
         if !no_room {
             remember(&path, fingerprint(&path), false);
         }
-        let said = format!("Shader pack {name} could not be loaded and was turned off");
-        self.shader_pack_off(name, dimension, error, said);
+        self.shader_pack_off(name, dimension, error);
     }
 
     /// Turns off the pack `name`, loading or running: nothing runs in its place, what it held in
-    /// video memory is freed, it is no longer the picked pack, and the chat says `said`.
-    fn shader_pack_off(&mut self, name: &str, dimension: i32, error: &str, said: String) {
+    /// video memory is freed, it is no longer the picked pack, and the chat says why.
+    fn shader_pack_off(&mut self, name: &str, dimension: i32, error: &str) {
         log::error!("shader pack {name}: turned off: {error}");
         self.pack_ids = None;
         if let Some(renderer) = &mut self.renderer {
@@ -1402,7 +1413,11 @@ impl Game<'_> {
             self.settings.horizon.shader_pack.clear();
             self.settings.save(&Self::options_path());
         }
-        self.system_message(Text::colored(said, 0xFF5555));
+        let message = Text::option_name_value(
+            Text::tr("horizon.shaders.toggled_off", &[&name]),
+            Text::literal(error),
+        );
+        self.system_message(message.with_color(0xFF5555));
     }
 
     /// Whether the game's vignette draws: the option, unless the loaded pack turns it off.

@@ -611,18 +611,16 @@ impl Game<'_> {
                 (!canceled).then_some((frame, style, logo))
             }
         } else if self.title.is_some() || self.screen != Screen::Playing || self.player.is_none() {
-            // The title and disconnect screens never run the shader build, so drop any
-            // shader overlay rather than letting it stick.
-            self.shader_reload_overlay = None;
+            // A menu hides the overlay, but the same build keeps running. Resume its
+            // progress rather than starting the enter animation over on every Escape.
+            if self.title.is_some() || self.player.is_none() || !self.shader_overlay_needed() {
+                self.shader_reload_overlay = None;
+            }
             self.reload_overlay_v2_policy = None;
             self.shader_toggle_pending = false;
             None
         } else {
-            let shaders_loading = self.shader_toggle_pending
-                || self
-                    .renderer
-                    .as_ref()
-                    .is_some_and(|r| r.shader_pack_loading());
+            let shaders_loading = self.shader_toggle_pending || self.shader_overlay_needed();
             if shaders_loading
                 && self
                     .shader_reload_overlay
