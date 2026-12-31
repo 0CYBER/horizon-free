@@ -1,6 +1,7 @@
 //! Java discovery and execution for the vanilla exporters. They call Mojang's own code, so they
 //! stay Java; everything around them is here.
 
+use std::cmp::Reverse;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
@@ -192,6 +193,22 @@ fn jdk_parents() -> Vec<PathBuf> {
     parents
 }
 
+/// `home` as text and numbers in turn, so that `jdk-21.0.10` sorts after `jdk-21.0.9`.
+pub fn by_number(home: &Path) -> Vec<(String, u64)> {
+    let mut parts = vec![(String::new(), 0u64)];
+    let mut in_number = false;
+    for c in home.to_string_lossy().chars() {
+        let last = parts.last_mut().expect("starts with one part");
+        match c.to_digit(10) {
+            Some(digit) => last.1 = last.1.saturating_mul(10).saturating_add(digit.into()),
+            None if in_number => parts.push((c.to_string(), 0)),
+            None => last.0.push(c),
+        }
+        in_number = c.is_ascii_digit();
+    }
+    parts
+}
+
 /// The JDKs (folders with `bin/javac`) one level below `parents`; a macOS bundle's home is
 /// its `Contents/Home`. Those named for `major` come first, then the others newest name first.
 fn installed_jdks(parents: &[PathBuf], major: i64, tool: &str) -> Vec<PathBuf> {
@@ -217,7 +234,7 @@ fn installed_jdks(parents: &[PathBuf], major: i64, tool: &str) -> Vec<PathBuf> {
                 .any(|n| n == major.to_string())
         })
     };
-    homes.sort_by(|a, b| named(b).cmp(&named(a)).then_with(|| b.cmp(a)));
+    homes.sort_by_cached_key(|home| Reverse((named(home), by_number(home), home.clone())));
     homes.dedup();
     homes
 }
@@ -657,6 +674,19 @@ mod tests {
             without_verbatim(PathBuf::from("/usr/lib/jvm/bin/javac")),
             PathBuf::from("/usr/lib/jvm/bin/javac")
         );
+    }
+
+    #[test]
+    fn a_later_patch_sorts_after_an_earlier_one() {
+        let sorted = [
+            "/jvm/java-8-openjdk",
+            "/jvm/jdk-9",
+            "/jvm/jdk-21",
+            "/jvm/jdk-21.0.9",
+            "/jvm/jdk-21.0.10+7",
+            "/jvm/jdk-25",
+        ];
+        assert!(sorted.is_sorted_by_key(|home| by_number(Path::new(home))));
     }
 
     #[test]

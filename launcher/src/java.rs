@@ -184,7 +184,10 @@ fn parent_homes(parents: &[PathBuf]) -> Vec<PathBuf> {
             }
         })
         .collect();
-    homes.sort_by(|a, b| b.cmp(a));
+    homes.sort_by_cached_key(|home| {
+        let version = horizon_platform::prepare::java::by_number(home);
+        std::cmp::Reverse((version, home.clone()))
+    });
     homes.dedup();
     homes
 }

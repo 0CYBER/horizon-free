@@ -96,12 +96,13 @@ fn mojangs_runtimes_are_found_in_their_layout() {
 fn installer_folder_homes_come_newest_name_first() {
     let dir = scratch("parents-order");
     let parent = dir.join("Java");
-    for name in ["jdk-21.0.3", "jdk-21.0.9", "jdk-17.0.12"] {
+    for name in ["jdk-21.0.3", "jdk-21.0.10", "jdk-21.0.9", "jdk-17.0.12"] {
         fs::create_dir_all(parent.join(name)).unwrap();
     }
     assert_eq!(
         parent_homes(std::slice::from_ref(&parent)),
         [
+            parent.join("jdk-21.0.10"),
             parent.join("jdk-21.0.9"),
             parent.join("jdk-21.0.3"),
             parent.join("jdk-17.0.12"),
