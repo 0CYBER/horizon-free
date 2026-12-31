@@ -1,6 +1,41 @@
 use super::*;
 use std::fs::File;
 
+#[cfg(not(target_os = "android"))]
+#[test]
+fn cancel_while_waiting_for_another_import() {
+    // Preflight resets the flag checked by the incomplete-files test.
+    let _guard = super::super::MOJANG_OFFERED_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let version = tempfile::tempdir().unwrap();
+    let local = version.path().join(".local");
+    std::fs::create_dir(&local).unwrap();
+    File::create(version.path().join(super::super::COMPLETE)).unwrap();
+    let first = File::create(local.join(horizon_platform::prepare::LOCK)).unwrap();
+    first.lock().unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let job = Preparation::start(
+        version.path().to_str().unwrap().into(),
+        version.path().to_owned(),
+        MinecraftFrom::Install,
+        tx,
+    );
+    let timeout = Duration::from_secs(10);
+    assert!(matches!(
+        rx.recv_timeout(timeout),
+        Ok(Msg::Line(Job::Prepare, _))
+    ));
+    job.cancel();
+    let exit = rx.recv_timeout(timeout);
+    drop(first);
+    let Ok(Msg::Exit(Job::Prepare, Err(error))) = exit else {
+        panic!("Cancel did not end the wait while the first import held the lock");
+    };
+    assert_eq!(String::from(error), cancelled());
+}
+
 fn actor(dir: &Path, role: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args([

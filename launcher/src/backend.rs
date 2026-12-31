@@ -3054,6 +3054,9 @@ pub fn set_prepare_step(step: PrepareStep) {
 /// library and the download from Mojang didn't happen: the window then offers that download.
 static MOJANG_OFFERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(test)]
+static MOJANG_OFFERED_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 /// Whether the last failed preparation offers Download from Mojang ([`MOJANG_OFFERED`]).
 pub fn prepare_offers_mojang() -> bool {
     MOJANG_OFFERED.load(std::sync::atomic::Ordering::Relaxed)
@@ -3079,7 +3082,11 @@ fn preparer(
     MOJANG_OFFERED.store(false, std::sync::atomic::Ordering::Relaxed);
     let version = game_version(tag);
     let dir = version_dir(tag);
-    let reused = prepare::artifacts::reuse_imported(&dir, &|line| log(line.to_string()))?;
+    let reused = prepare::artifacts::reuse_imported_with(
+        &dir,
+        &|line| log(line.to_string()),
+        Some(&|| stop.pause()),
+    )?;
     let chosen = minecraft.to_path_buf();
     // Resolved even when the game files are reused: the assets still come from the install.
     let pins = read_json(&dir.join("research-lock.json"))
@@ -11139,6 +11146,9 @@ pub fn {f}("
     /// failed: one sentence naming the library, and the window offers the download again.
     #[test]
     fn incomplete_minecraft_files_name_the_library_and_offer_the_download() {
+        let _guard = MOJANG_OFFERED_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let download = "\n  • Downloading 26.3 from Mojang needs your Microsoft account";
         let chosen = Path::new("chosen");
         let checked = vec![(chosen.to_path_buf(), "no Minecraft 26.3 client jar".into())];

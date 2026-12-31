@@ -170,6 +170,14 @@ impl Stop<'_> {
         self.downloads().load(Ordering::Acquire)
     }
 
+    pub(super) fn pause(&self) -> Result<(), String> {
+        std::thread::sleep(POLL);
+        if self.requested() {
+            return Err(cancelled());
+        }
+        Ok(())
+    }
+
     fn interrupt_code(&self) -> Option<i32> {
         match self {
             Self::Window(_) | Self::Pending(_) => None,

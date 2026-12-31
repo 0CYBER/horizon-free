@@ -796,7 +796,7 @@ fn normalize_prism_manifest(lock: &Lock, files: &GameFiles, mut manifest: Value)
 
 /// The pinned version JSON from the launcher's install. The launcher's copy wins over the
 /// cached one so the manifest matches the asset index installed alongside it.
-fn read_manifest(lock: &Lock, files: &GameFiles) -> Result<(Value, Vec<u8>), String> {
+pub(crate) fn read_manifest(lock: &Lock, files: &GameFiles) -> Result<(Value, Vec<u8>), String> {
     let version = &lock.version;
     let destination = lock.directory.join("manifest.json");
     let source = &files.manifest;
@@ -1449,7 +1449,16 @@ pub struct Artifacts {
 
 /// Reuses checked imports from this root or another installed version beside it.
 pub fn reuse_imported(root: &Path, log: Log) -> Result<bool, String> {
-    let _local_lock = crate::hold_lock(&root.join(".local"), log)?;
+    reuse_imported_with(root, log, None)
+}
+
+/// As [`reuse_imported`], letting the launcher cancel between lock attempts.
+pub fn reuse_imported_with(
+    root: &Path,
+    log: Log,
+    pause: Option<&dyn Fn() -> Result<(), String>>,
+) -> Result<bool, String> {
+    let _local_lock = crate::hold_lock_with(&root.join(".local"), log, pause)?;
     Ok(reuse_verified(root, log)?.is_some())
 }
 
