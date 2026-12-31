@@ -2,6 +2,7 @@
 """The prebuilt game (arismoko/horizon#589): horizon-client as a Rust dylib plus every crate's metadata, so the launcher builds
 native trait mods against it with rustc alone, in seconds, without the game's source or a game build.
 
+    python3 tools/prebuilt_game.py check-staged          # type-check the staged Linux client without linking
     python3 tools/prebuilt_game.py build OUT [--server]   # build and collect the folder, write horizon-prebuilt.json
     python3 tools/prebuilt_game.py smoke OUT              # build the starter mod and the game executable against OUT only
     python3 tools/prebuilt_game.py start OUT              # start smoke's executable, as installed, as far as no game data allows
@@ -38,6 +39,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE = "release"
+# Staging makes internals public, so an item its source expects to be dead code no longer is.
+SDK_LINTS = "-D warnings -A unfulfilled-lint-expectations"
 # What rustc writes for a dylib or proc macro on each OS, plus metadata and the MinGW import libraries.
 SUFFIXES = (".rmeta", ".so", ".dll", ".dll.a", ".dylib")
 IDENTITY = "horizon-prebuilt.json"
@@ -582,6 +585,21 @@ def one_unit(manifest: str) -> list[str]:
             for word in ("--config", f"profile.{PROFILE}.package.{name}.codegen-units=1")]
 
 
+def check_staged() -> None:
+    """Check the same staged client libraries as build(), keeping the generated tree warm."""
+    target = prebuilt_target()
+    run(["cargo", "build", "--locked", "-p", "horizon-stage", "--bin", "horizon-stage"], cwd=ROOT,
+        env={**os.environ, "CARGO_TARGET_DIR": str(target.parent)})
+    staged = stage(target, target.parent / "debug/horizon-stage", dylib_crate_types)
+    env = {key: value for key, value in os.environ.items() if key != "CARGO_ENCODED_RUSTFLAGS"}
+    # Match the release cfgs and keep target flags off build scripts and proc macros.
+    run(["cargo", "check", "--locked", "-p", GAME, "-p", OFFICIAL, "--lib", "--target", rustc_host(),
+         *cargo_features(False, sys.platform)], cwd=staged,
+        env={**env, "HORIZON_GAME_BUILD_ID": head(), "CARGO_TARGET_DIR": str(target),
+             "CARGO_PROFILE_DEV_DEBUG_ASSERTIONS": "false", "CARGO_PROFILE_DEV_OVERFLOW_CHECKS": "false",
+             "RUSTFLAGS": f"-Zthreads=8 {SDK_LINTS}"})
+
+
 def build(out: Path, server: bool) -> None:
     layout = package_format(ROOT)
     # Resolved here: the staging and build steps run from the staged copy.
@@ -620,12 +638,10 @@ def build(out: Path, server: bool) -> None:
         # objects. horizon-official, an rlib root, would make the crates only it uses bitcode only, which rustc
         # refuses with prefer-dynamic on Windows and the executable's plain link can't use anywhere.
         environment["CARGO_PROFILE_RELEASE_LTO"] = "false"
-    # Staging makes internals public, so an item its source expects to be dead code no longer is.
-    lints = "-D warnings -A unfulfilled-lint-expectations"
     messages = run(
         command,
         cwd=staged,
-        env={**environment, "HORIZON_GAME_BUILD_ID": head(), "RUSTFLAGS": f"{flags} {lints}", "CARGO_TARGET_DIR": str(target_dir)},
+        env={**environment, "HORIZON_GAME_BUILD_ID": head(), "RUSTFLAGS": f"{flags} {SDK_LINTS}", "CARGO_TARGET_DIR": str(target_dir)},
     )
     artifacts = list(map(json.loads, messages.splitlines()))
     compiled_once(artifacts, target_dir / host)
@@ -1370,6 +1386,7 @@ def exports(out: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check-staged")
     build_parser = commands.add_parser("build")
     build_parser.add_argument("out", type=Path)
     build_parser.add_argument("--server", action="store_true", help="the dedicated server's features")
@@ -1408,7 +1425,9 @@ def main() -> None:
     if args.command == "validate-release":
         validate_release(args.dist.resolve(), args.commit)
         return
-    if args.command == "build":
+    if args.command == "check-staged":
+        check_staged()
+    elif args.command == "build":
         build(args.out.resolve(), args.server)
     elif args.command == "exports":
         exports(args.out.resolve())

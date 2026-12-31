@@ -51,7 +51,8 @@ if [ "${HOSTED:-false}" = true ] && [ $# -gt 0 ] && ! provisioned "$@"; then
   # rustup's failure ends the script here (set -e); the trap keeps its status.
   trap 'finish_apt || true' EXIT
 fi
-rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+# SDK checks use the same release as the prebuilt game. Other verify jobs use stable.
+rustup toolchain install "${VERIFY_TOOLCHAIN:-stable}" --profile minimal --component rustfmt --component clippy
 trap - EXIT
 finish_apt
 # sccache for Blacksmith verify parts (HOSTED=true here; the release and game

@@ -93,6 +93,7 @@ jobs:
     outputs:
       rust: ${{ steps.answers.outputs.rust }}
       launcher: ${{ steps.answers.outputs.launcher }}
+      sdk: ${{ steps.answers.outputs.sdk }}
       mod_api: ${{ steps.answers.outputs.mod_api }}
       extension_pair: ${{ steps.answers.outputs.extension_pair }}
       windows_wasm_cache: ${{ steps.answers.outputs.windows_wasm_cache }}
@@ -137,7 +138,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 tools/ci/rust_changes.py "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
-      - name: Does this change the launcher or a crate it builds?
+      - name: Does this change the launcher or the staged SDK?
         if: github.event_name != 'workflow_dispatch'
         id: launcher
         env:
@@ -146,7 +147,7 @@ jobs:
         run: |
           if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] ||
             ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-            echo "No earlier commit to compare with: the launcher is checked"
+            echo "No earlier commit to compare with: the launcher and staged SDK are checked"
           else
             python3 tools/ci/rust_changes.py --launcher "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
@@ -157,6 +158,7 @@ jobs:
         env:
           RUST: ${{ steps.rust.outputs.required }}
           LAUNCHER: ${{ steps.launcher.outputs.required }}
+          SDK: ${{ steps.launcher.outputs.sdk }}
           MOD_API: ${{ steps.rust.outputs.mod_api }}
           EXTENSION_PAIR: ${{ steps.rust.outputs.extension_pair }}
           WINDOWS_WASM_CACHE: ${{ steps.rust.outputs.windows_wasm_cache }}
@@ -164,7 +166,7 @@ jobs:
           WGPU_HAL: ${{ steps.rust.outputs.wgpu_hal }}
           MACOS_LINT: ${{ steps.rust.outputs.macos_lint }}
         run: |
-          for answer in "rust=$RUST" "launcher=$LAUNCHER" "mod_api=$MOD_API" \
+          for answer in "rust=$RUST" "launcher=$LAUNCHER" "sdk=$SDK" "mod_api=$MOD_API" \
             "extension_pair=$EXTENSION_PAIR" "windows_wasm_cache=$WINDOWS_WASM_CACHE" "android=$ANDROID" \
             "wgpu_hal=$WGPU_HAL" "macos_lint=$MACOS_LINT"; do
             name=${answer%%=*} value=${answer#*=}
@@ -446,6 +448,49 @@ jobs:
         run: tools/ci/build_folder.sh ~/horizon-target
       - name: Lint the server build
         run: cargo +stable clippy -p horizon-client --lib --bins --locked --no-default-features -- -D warnings
+      - name: Load probe
+        if: always()
+        continue-on-error: true
+        run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
+  # Staging widens visibility and rewrites functions. Keep its edited tree and Cargo outputs
+  # together so unchanged generated files retain their timestamps across builds.
+  verify-sdk:
+    name: verify (staged native mod SDK)
+    needs: verify-scope
+    if: needs.verify-scope.outputs.sdk != 'false'
+    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-16vcpu-ubuntu-2404' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust and Linux client dependencies
+        env:
+          HOSTED: ${{ startsWith(runner.name, 'blacksmith-') }}
+          HORIZON_NO_SCCACHE: "1"
+          VERIFY_TOOLCHAIN: ${{ steps.rust.outputs.version }}
+        run: >-
+          tools/ci/install_rust.sh libasound2-dev libudev-dev cmake
+          libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
+      - name: Mount the build folder
+        if: startsWith(runner.name, 'blacksmith-')
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        with:
+          key: ${{ github.repository }}-verify-sdk-own
+          path: ~/horizon-target
+          commit: ${{ env.SAVE_BUILD_DISK }}
+      - name: Build in it, rebuilding only what changed
+        if: startsWith(runner.name, 'blacksmith-')
+        env:
+          BUILD_INCREMENTAL: "0"
+        run: tools/ci/build_folder.sh ~/horizon-target
+      - name: Check the staged client libraries
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.version }}
+        run: python3 tools/prebuilt_game.py check-staged
       - name: Load probe
         if: always()
         continue-on-error: true
@@ -978,7 +1023,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/android-arm64.yml
   verify:
-    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-queue-test, verify-mod-api, verify-extension-pair, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
+    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-sdk, verify-launcher, verify-test, verify-queue-test, verify-mod-api, verify-extension-pair, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
     if: always()
     # PRs read the base policy and GitHub metadata. The queue also needs Git history.
     runs-on: ${{ github.event_name == 'pull_request' && vars.VERIFY_BLACKSMITH != 'true' && 'ubuntu-slim' || 'blacksmith-2vcpu-ubuntu-2404' }}
@@ -996,6 +1041,8 @@ jobs:
           LINT: ${{ needs.verify-lint.result }}
           NATIVE: ${{ needs.native-clippy.result }}
           SERVER: ${{ needs.verify-server.result }}
+          SDK: ${{ needs.verify-sdk.result }}
+          SDK_ANSWER: ${{ needs.verify-scope.outputs.sdk }}
           LAUNCHER: ${{ needs.verify-launcher.result }}
           TEST: ${{ github.event_name == 'merge_group' && needs.verify-queue-test.result || needs.verify-test.result }}
           INACTIVE_TEST: ${{ github.event_name == 'merge_group' && needs.verify-test.result || needs.verify-queue-test.result }}
@@ -1020,7 +1067,7 @@ jobs:
         # by QUEUE_LINT=off. The Windows cache and Android parts have their own event checks. If verify-scope failed or the
         # run was cancelled first, the gate fails.
         run: |
-          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, native and wasm mods: $EXTENSION_PAIR, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64, Android ARM64 check: $ANDROID"
+          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, staged SDK: $SDK, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, native and wasm mods: $EXTENSION_PAIR, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64, Android ARM64 check: $ANDROID"
           [ "$SCOPE" = success ] || exit 1
           [ "$TREE" = success ] || [ "$TREE" = skipped ] || exit 1
           left_out() { [ "$EVENT" = merge_group ] || [ "$1" = false ]; }
@@ -1028,6 +1075,7 @@ jobs:
           [ "$LINT" = success ] || { [ "$LINT" = skipped ] && { [ "$RUST_ANSWER" = false ] || lint_off; }; } || exit 1
           [ "$NATIVE" = success ] || { [ "$NATIVE" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
           [ "$SERVER" = success ] || { [ "$SERVER" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
+          [ "$SDK" = success ] || { [ "$SDK" = skipped ] && [ "$SDK_ANSWER" = false ]; } || exit 1
           [ "$LAUNCHER" = success ] || { [ "$LAUNCHER" = skipped ] && [ "$LAUNCHER_ANSWER" = false ]; } || exit 1
           [ "$INACTIVE_TEST" = skipped ] || exit 1
           [ "$TEST" = success ] || { [ "$EVENT" != merge_group ] && [ "$TEST" = skipped ] && [ "$RUST_ANSWER" = false ]; } || exit 1

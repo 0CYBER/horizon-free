@@ -12,7 +12,7 @@ from tools import release_train
 from tools.ci.rust_changes import (
     EMBEDDED, MACOS_MODULES, PLATFORM_CODE, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions,
     needs_android, needs_extension_pair, needs_launcher, needs_macos_lint, needs_mod_api, needs_rust,
-    needs_rust_alone, needs_server_build, needs_tooling, needs_wgpu_hal, needs_windows_wasm_cache, selections,
+    needs_rust_alone, needs_sdk, needs_server_build, needs_tooling, needs_wgpu_hal, needs_windows_wasm_cache, selections,
 )
 
 
@@ -91,6 +91,22 @@ class RustChangesTests(unittest.TestCase):
         self.assertTrue(needs_launcher(["tools/ci/install_rust.sh"]))
         self.assertTrue(needs_rust(["tools/ci/install_rust.sh"]))
         self.assertEqual(selections([("M", "tools/ci/install_rust.sh")])["rust_required"], True)
+
+    def test_staged_sdk_follows_game_sources_generator_inputs_and_toolchain(self):
+        for path in ("crates/horizon-client-render/src/gfx/pack_post/terrain.rs", "crates/horizon-core/Cargo.toml",
+                     "crates/horizon-mod-api-gen/internals.txt", "crates/horizon-mod-vocab/changes/hook.toml",
+                     "tools/prebuilt_game.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
+            self.assertTrue(needs_sdk([path]), path)
+        self.assertFalse(needs_sdk(["docs/ci-runners.md", "crates/horizon-core/README.md", "launcher/src/lib.rs",
+                                    "launcher/Cargo.toml", "tools/lab.py", "tests/test_prebuilt_game.py"]))
+
+    def test_sdk_follows_patched_dependencies_and_compile_time_inputs(self):
+        for path in ("third_party/naga/src/lib.rs", "crates/horizon-client-render/src/entity.wgsl",
+                     "crates/horizon-mod-package/src/sdk/package-format", "docs/anticheat.md",
+                     "crates/horizon-mod-api-gen/coverage-notes.md"):
+            self.assertTrue(needs_sdk([path]), path)
+        self.assertFalse(needs_sdk(["third_party/naga/README.md", "docs/media/village.webp",
+                                    "crates/horizon-protocol/tools/audit_retained_std.py"]))
 
     def test_the_server_build_clippy_follows_the_client_crates_and_manifests(self):
         for path in ["crates/horizon-world/src/lib.rs", "crates/horizon-perf/src/lib.rs", "tools/parity.py",
