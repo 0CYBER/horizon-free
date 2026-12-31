@@ -301,7 +301,8 @@ pub fn guest_view(mut v: PlayerView, uuid: u128, moved: [f64; 3], hidden: bool) 
 pub fn collect_guest_conns_for_views(hub: &Hub) -> Vec<(u32, u128, [f64; 3], bool)> {
     hub.guests
         .iter()
-        .filter(|g| hub.here(g) && g.loaded && !g.dead && !g.is_fake())
+        // `ServerPlayer.showEndCredits` takes the player out of the level.
+        .filter(|g| hub.here(g) && g.loaded && !g.dead && !g.won_game && !g.is_fake())
         .map(|g| {
             let moved = [0, 1, 2].map(|k| g.position[k] - g.previous_position[k]);
             let hidden = hub.hidden.contains_key(&g.uuid);

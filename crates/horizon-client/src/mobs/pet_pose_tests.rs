@@ -79,14 +79,14 @@ fn ordering_a_pet_to_sit_in_water_leaves_the_pose_alone() {
                 goal.can_continue(&mut m, &mut cx),
                 "{id}: the retained goal stopped continuing after reload"
             );
-            // Standing up clears both the order and the pose, and an ownerless
-            // tame pet does not sit without the order.
+            // Standing up clears both the order and the pose, but a tame pet
+            // whose owner is not here sits down again without the order.
             restore_sitting(&mut m, false);
             assert!(!m.extra.sitting, "{id}: standing up kept the order");
             assert!(!m.extra.sitting_pose, "{id}: standing up kept the pose");
             assert!(
-                !goal.can_use(&mut m, &mut cx),
-                "{id}: an ownerless standing pet sits"
+                goal.can_use(&mut m, &mut cx),
+                "{id}: a pet without its owner stays up"
             );
         }
     });

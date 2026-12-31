@@ -84,7 +84,7 @@ pub(super) fn is_partial_save(error: &(dyn std::error::Error + 'static)) -> bool
         || error.is::<AttachmentSaveError>()
 }
 
-use super::{FallingBlock, Game};
+use super::{Dim, FallingBlock, Game};
 use horizon_client::{
     Result,
     chunk::Chunk,
@@ -844,6 +844,24 @@ include!("persist/vehicles_and_lookup.rs");
 impl horizon_client::mobs::WhoLookup for Game<'_> {
     fn who_by_uuid(&self, uuid: [i32; 4]) -> Option<Who> {
         Game::who_by_uuid(self, uuid)
+    }
+    fn player_in_level(&self, uuid: [i32; 4]) -> bool {
+        let Some(host) = &self.lan else {
+            return false;
+        };
+        let hub = &host.hub;
+        let uuid = horizon_client::lan::playerdata::ints_uuid(uuid);
+        hub.guests
+            .find_by_uuid(uuid, |g| {
+                hub.here(g) && !g.dead && !g.won_game && !g.is_fake()
+            })
+            .is_some()
+            || hub.far_player(uuid).is_some_and(|far| {
+                // No place yet: between two hubs, so still taken as here.
+                far.place.is_none_or(|at| {
+                    Dim::from_id(&at.dimension) == self.dim && at.health > 0.0 && !at.won_game
+                })
+            })
     }
 }
 

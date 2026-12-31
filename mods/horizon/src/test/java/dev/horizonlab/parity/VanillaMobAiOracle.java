@@ -150,6 +150,8 @@ public final class VanillaMobAiOracle {
     static final List<Entity> ENTS = new ArrayList<>();
     static final Map<Entity, Integer> LABELS = new java.util.IdentityHashMap<>();
     static final UUID PLAYER_UUID = new UUID(0x1234L, 0x5678L);
+    /** A player who is not on the server. */
+    static final UUID ABSENT_UUID = new UUID(0x1234L, 0x9999L);
 
     static final class MobSpec {
         String type;
@@ -196,6 +198,8 @@ public final class VanillaMobAiOracle {
         boolean spawning;
         /** The player hits a mob for 1 at the start of a tick: {tick, mob index}. */
         List<int[]> hurts = new ArrayList<>();
+        /** A pet's owner leaves the server or is back, before a tick: {tick, mob index, 1 when here}. */
+        List<int[]> owners = new ArrayList<>();
         /** The player feeds an animal, or uses another item on it, at the start of a tick
          *  (Animal.mobInteract with the item in its main hand): {tick, mob index, item id}. */
         List<Object[]> feeds = new ArrayList<>();
@@ -236,6 +240,7 @@ public final class VanillaMobAiOracle {
                     s.watches.add(box);
                 }
                 case "heart" -> s.hearts.add(f);
+                case "owner" -> s.owners.add(new int[] {Integer.parseInt(f[1]), Integer.parseInt(f[2]), f[3].equals("here") ? 1 : 0});
                 case "hurt" -> s.hurts.add(new int[] {Integer.parseInt(f[1]), Integer.parseInt(f[2])});
                 case "feed", "interact" -> s.feeds.add(new Object[] {Integer.parseInt(f[1]), Integer.parseInt(f[2]), f[3]});
                 case "player" -> {
@@ -701,6 +706,12 @@ public final class VanillaMobAiOracle {
                             pet.setTame(true, true);
                             pet.setOwnerReference(net.minecraft.world.entity.EntityReference.of(PLAYER_UUID));
                         }
+                        // Tamed by someone who is not on the server (the scenarios' player stays on it between them).
+                        case "ownergone" -> {
+                            net.minecraft.world.entity.TamableAnimal pet = (net.minecraft.world.entity.TamableAnimal) mob;
+                            pet.setTame(true, true);
+                            pet.setOwnerReference(net.minecraft.world.entity.EntityReference.of(ABSENT_UUID));
+                        }
                         case "strength" -> method(net.minecraft.world.entity.animal.equine.Llama.class, "setStrength", int.class)
                             .invoke(mob, Integer.parseInt(v));
                         case "dead" -> mob.setHealth(0.0F);
@@ -883,6 +894,9 @@ public final class VanillaMobAiOracle {
                         seedGates(brains.get(i), seeds.get(i));
                     }
                 }
+                for (int[] owner : s.owners) if (owner[0] == t)
+                    ((net.minecraft.world.entity.TamableAnimal) ENTS.get(owner[1])).setOwnerReference(
+                        net.minecraft.world.entity.EntityReference.of(owner[2] == 1 ? PLAYER_UUID : ABSENT_UUID));
                 for (int[] hurt : s.hurts) {
                     if (hurt[0] == t && hurt[1] < ENTS.size() && ENTS.get(hurt[1]) instanceof LivingEntity hurtMob && !hurtMob.isRemoved())
                         hurtMob.hurtServer(level, level.damageSources().playerAttack(player), 1.0F);
@@ -1238,6 +1252,11 @@ public final class VanillaMobAiOracle {
                 // NeutralMob anger left (the angry texture), -1 when calm.
                 long end = wolf.getPersistentAngerEndTime();
                 sb.append("	wolf ").append(end > 0 ? end - wolf.level().getGameTime() : -1);
+            }
+            // The sitting pose, and the order the save keeps as `Sitting`.
+            if (m instanceof net.minecraft.world.entity.TamableAnimal pet && (m instanceof net.minecraft.world.entity.animal.wolf.Wolf
+                    || m instanceof net.minecraft.world.entity.animal.feline.Cat || m instanceof net.minecraft.world.entity.animal.parrot.Parrot)) {
+                sb.append("\tsit ").append(pet.isInSittingPose() ? 1 : 0).append(' ').append(pet.isOrderedToSit() ? 1 : 0);
             }
             var mainHand = m.getMainHandItem();
             var offHand = m.getOffhandItem();

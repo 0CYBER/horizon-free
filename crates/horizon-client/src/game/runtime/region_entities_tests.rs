@@ -205,8 +205,18 @@ fn cross(from: &mut Game<'_>, to: &mut Game<'_>, dx: f64, ids: &[u32]) {
 #[test]
 #[ignore = "daily"]
 fn standing_pets_follow_a_remote_owner_only_to_safe_ground() {
+    use horizon_client::mobs::WhoLookup;
     crate::game::region_teleport_tests::on_server_stack(|| {
         region_of_two_far_players(|a, spare, _shared, spares| {
+            // An owner watching the End credits is out of every level.
+            for credits in [true, false] {
+                let hub = &mut a.lan.as_mut().unwrap().hub;
+                hub.update_guest(13, |g| (g.won_game, g.loaded) = (credits, true))
+                    .unwrap();
+                assert_eq!(a.player_in_level([0, 0, 0, 13]), !credits);
+                let seen = a.lan_guest_views().iter().any(|(conn, _)| *conn == 13);
+                assert_eq!(seen, !credits, "credits: {credits}");
+            }
             spares.give(spare);
             let mut b = a.region_topology().born.into_iter().next().unwrap().game;
             b.lan.as_ref().unwrap().hub.publish_roster();
@@ -228,6 +238,10 @@ fn standing_pets_follow_a_remote_owner_only_to_safe_ground() {
             a.hand_off_strays(None);
             b.run_region_tasks();
             assert_eq!(mob_ids(a), [101, 611, 612, 613]);
+            // The owner is in this level all the same, so the pets do not sit
+            // down as they do for one who is offline.
+            assert!(a.player_in_level([0, 0, 0, 13]));
+            assert!(!a.player_in_level([0, 0, 0, 99]));
 
             let stone = b
                 .pack

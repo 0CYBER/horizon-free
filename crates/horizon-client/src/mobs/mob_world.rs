@@ -527,6 +527,11 @@ pub trait ForeignSeen {
 }
 pub trait WhoLookup {
     fn who_by_uuid(&self, uuid: [i32; 4]) -> Option<Who>;
+    /// Whether the living player `uuid` is in this level without a view in the
+    /// mob tick: still loading in, or held by another region.
+    fn player_in_level(&self, _uuid: [i32; 4]) -> bool {
+        false
+    }
 }
 /// `Entity.getTeam` of the player and of the mobs on a team. `mobs` holds the
 /// guests too, by entity id (`MobWorld::team_of`).

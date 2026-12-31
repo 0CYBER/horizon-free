@@ -303,6 +303,19 @@ impl PetTeleport {
 fn owner_distance_sqr(m: &Mob, w: &MobWorld) -> Option<f64> {
     owner(m, w).map(|(at, _, _)| m.distance_sqr(at))
 }
+/// `getOwner() == null || owner.level() != level()`: no saved owner, or one
+/// who is offline, in another level or dead (`tickDeath` removes the body).
+/// An owner the tick has no view of can still be here, loading in or held by
+/// another region.
+fn owner_away(m: &Mob, w: &MobWorld) -> bool {
+    match owner_view(m, w) {
+        Some(p) => !p.alive,
+        None => !m.extra.owner.is_some_and(|owner| {
+            w.who_lookup
+                .is_some_and(|lookup| lookup.player_in_level(owner))
+        }),
+    }
+}
 
 include!("tame/goals.rs");
 include!("tame/wolf.rs");
@@ -327,6 +340,10 @@ mod tamable_panic_tests;
 #[cfg(test)]
 #[path = "tame/non_tame_tests.rs"]
 mod non_tame_tests;
+
+#[cfg(test)]
+#[path = "pet_owner_away_tests.rs"]
+mod pet_owner_away_tests;
 
 #[cfg(test)]
 #[path = "pet_pose_tests.rs"]

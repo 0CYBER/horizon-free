@@ -137,11 +137,15 @@ impl Goal for SitWhenOrdered {
         JUMP | MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if !m.extra.tame {
+        if !m.extra.tame && !m.extra.sitting {
             return false;
         }
         if m.fluids.in_water || !m.on_ground {
             return false;
+        }
+        // A pet left behind waits where it is, ordered to sit or not.
+        if owner_away(m, cx.w) {
+            return true;
         }
         match owner_distance_sqr(m, cx.w) {
             None => m.extra.sitting,
