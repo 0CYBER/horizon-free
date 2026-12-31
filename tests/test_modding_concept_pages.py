@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -375,6 +376,26 @@ class ConceptPages(unittest.TestCase):
             path.write_text(f'<a href="{href}">x</a>')
             with self.assertRaisesRegex(AssertionError, error):
                 pages.check_html(output, self.src / "concepts/..")
+
+
+class BookIncludes(unittest.TestCase):
+    """The checked-in book: what a page or a hook note quotes is there and may be quoted."""
+
+    def test_every_page_quotes_what_the_book_accepts(self):
+        for page in sorted(pages.SRC.rglob("*.md")):
+            quotes = "\n".join(m[0] for m in pages.FILE_DIRECTIVE.finditer(page.read_text(encoding="utf-8")))
+            with self.subTest(page=page.name):
+                pages.validate(quotes, page.relative_to(pages.SRC).as_posix(), pages.SRC, {})
+
+    def test_every_hook_note_quotes_code_that_exists(self):
+        # Notes render as one chapter, reference/hook-notes.md, so their paths start there.
+        chapter = pages.SRC / "reference"
+        for hook in sorted((pages.ROOT / "crates/horizon-mod-vocab/src/hooks").glob("*.rs")):
+            for match in pages.FILE_DIRECTIVE.finditer(hook.read_text(encoding="utf-8")):
+                name, _, anchor = match[2].partition(":")
+                with self.subTest(hook=hook.name):
+                    anchors = re.findall(r"ANCHOR: (\S+)", (chapter / name).read_text(encoding="utf-8"))
+                    self.assertIn(anchor, anchors)
 
 
 if __name__ == "__main__":
