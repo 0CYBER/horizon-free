@@ -1,5 +1,5 @@
 horizon-client game::mounts::tests::a_guarded_baby_llama_ages_through_animal_and_is_not_made_mad lib daily resources
-horizon-client game::llamas::tests::feeding_a_baby_llama_draws_three_doubles_from_its_own_random lib daily resources
+horizon-client game::llamas::tests::feeding_a_baby_llama_draws_from_its_own_random lib daily resources
 horizon-client game::mounts::tests::a_zombie_horse_arms_a_foal_is_chested_and_a_skeleton_horse_is_mounted lib daily resources
 horizon-client game::mounts::tests::a_whole_tamed_horse_offered_wheat_neither_loves_nor_mounts lib daily resources
 horizon-client game::mounts::tests::wheat_offered_to_a_ridden_horse_still_puts_it_in_love lib daily resources

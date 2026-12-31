@@ -7,11 +7,15 @@ use horizon_client::mobs::{equine, llama};
 use horizon_core::random::RandomSource;
 
 impl Game<'_> {
-    fn llama_sound(&mut self, index: usize, sound: &str, volume: f32) {
-        let at = self.mobs[index].center();
-        let pitch = (self.world.random.next_float() - self.world.random.next_float()) * 0.2 + 1.0;
-        self.audio
-            .play(&format!("minecraft:{sound}"), Some(at), volume, pitch);
+    /// A sound at the llama's feet, unless it is silent, its pitch from two
+    /// floats of the llama's own random.
+    fn llama_sound(&mut self, index: usize, sound: &str) {
+        let m = &mut self.mobs[index];
+        let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
+        if !m.silent {
+            let feet = [m.position.x, m.position.y, m.position.z];
+            self.audio.play(sound, Some(feet), 1.0, pitch);
+        }
     }
     /// `Llama.handleEating`: wheat and hay bales heal, age up a baby, raise
     /// the temper and, from a hay bale, put a tame adult in love.
@@ -99,7 +103,10 @@ impl Game<'_> {
             Some(index)
         };
         if let Some(index) = sound_index {
-            self.llama_sound(index, "entity.llama.eat", 1.0);
+            // A silent llama's mouthful draws no pitch, a chest's does.
+            if !self.mobs[index].silent {
+                self.llama_sound(index, "minecraft:entity.llama.eat");
+            }
         }
         self.consume_held();
         true
@@ -160,7 +167,7 @@ impl Game<'_> {
             }
             if !self.mobs[index].extra.chested && item == "minecraft:chest" {
                 self.mobs[index].extra.chested = true;
-                self.llama_sound(index, "entity.llama.chest", 1.0);
+                self.llama_sound(index, "minecraft:entity.llama.chest");
                 self.consume_held();
                 return true;
             }
@@ -240,10 +247,11 @@ mod tests {
     /// `Llama.handleEating`: feeding a baby draws the happy particle's
     /// position from the llama's own random (`getRandomX`, `getRandomY`,
     /// `getRandomZ` — three doubles), as `feed_mount` discards for a horse,
-    /// even though no particle is shown from the shared copy.
+    /// even though no particle is shown from the shared copy, then the eating
+    /// sound's pitch (two floats).
     #[test]
     #[ignore = "daily"]
-    fn feeding_a_baby_llama_draws_three_doubles_from_its_own_random() {
+    fn feeding_a_baby_llama_draws_from_its_own_random() {
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         let id = game
@@ -260,6 +268,9 @@ mod tests {
         assert!(game.feed_llama(index, "minecraft:wheat"));
         for _ in 0..3 {
             expected.next_double();
+        }
+        for _ in 0..2 {
+            expected.next_float();
         }
         assert_eq!(game.mobs[index].random.next_long(), expected.next_long());
     }
