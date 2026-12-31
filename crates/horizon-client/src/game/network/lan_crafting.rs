@@ -341,9 +341,10 @@ impl Game<'_> {
             let inputs = menu.crafting_inputs();
             self.native_prepare_item_craft_result(player, name, pos, inputs, &mut result);
         }
-        let changed = menu.slot(menu.mod_crafting().map_or(0, |c| c.result)) != result.as_ref();
+        let slot = menu.mod_crafting().map_or(0, |c| c.result);
+        let before = menu.slot(slot).cloned();
         menu.set_prepared_craft(result);
-        changed
+        menu.slot(slot) != before.as_ref()
     }
 
     fn prepare_guest_craft(

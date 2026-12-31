@@ -17,7 +17,8 @@ except ImportError:
 PIG = '@e[type=minecraft:pig,x={x}.5,y=-60,z={z}.5,distance=..1.5,limit=1]'
 AXOLOTL = '@e[type=minecraft:axolotl,x=8.5,y=-60,z=5.5,distance=..1.5,limit=1]'
 
-# Dispensers first, so the summons after them give their scheduled ticks time to fire.
+# DispenserBlock schedules a tick four ticks later. Console commands can share a tick.
+EGG_PIG = PIG.format(x=4, z=5)
 SETUP = [
     'setblock 4 -60 4 minecraft:dispenser[facing=south]',
     'item replace block 4 -60 4 container.0 with minecraft:pig_spawn_egg[custom_name={text:"Disp",color:"blue"},'
@@ -35,8 +36,8 @@ SETUP = [
     'summon minecraft:pig 18.5 -60 4.5 {NoAI:1b,CustomName:{translate:"entity.minecraft.pig",italic:true}}',
 ]
 PROBES = [
-    ('egg pig CustomName', f'data get entity {PIG.format(x=4, z=5)} CustomName'),
-    ('egg pig data', f'data get entity {PIG.format(x=4, z=5)} data'),
+    ('egg pig CustomName', f'data get entity {EGG_PIG} CustomName'),
+    ('egg pig data', f'data get entity {EGG_PIG} data'),
     ('bucket axolotl CustomName', f'data get entity {AXOLOTL} CustomName'),
     ('bucket axolotl data', f'data get entity {AXOLOTL} data'),
     ('plain CustomName', f'data get entity {PIG.format(x=12, z=4)} CustomName'),
@@ -46,7 +47,7 @@ PROBES = [
 
 
 def main():
-    return harness.main('mob-name', SETUP, PROBES, __doc__)
+    return harness.main('mob-name', SETUP, PROBES, __doc__, wait_for_entities=(EGG_PIG, AXOLOTL))
 
 
 if __name__ == '__main__':

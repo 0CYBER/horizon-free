@@ -111,7 +111,7 @@ pub struct State {
     /// `ResultContainer.recipeUsed`: the recipe the last `recompute` made
     /// the result with, which the take awards (`awardUsedRecipes`).
     pub(super) recipe_used: Option<String>,
-    /// Present only when a server listener changed the result for this grid.
+    /// A listener or map processing changed the result for this grid.
     pub(super) prepared_craft: Option<Box<crafting_take::PreparedCraft>>,
     pub(super) container_limits: Vec<Option<u32>>,
     pub carried: Option<ItemStack>,

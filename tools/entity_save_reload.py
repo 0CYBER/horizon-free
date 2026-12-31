@@ -98,7 +98,7 @@ def start(command, directory, name, boot_timeout):
     return server
 
 
-def run_server(name, command, directory, setup, probes, boot_timeout=600):
+def run_server(name, command, directory, setup, probes, boot_timeout=600, *, wait_for_entities=()):
     """Returns {(phase, label): text} and the setup commands' replies."""
     write_server_dir(directory)
     results, replies = {}, []
@@ -109,6 +109,8 @@ def run_server(name, command, directory, setup, probes, boot_timeout=600):
         console.wait_loaded('execute if loaded 8 -60 8')
         for line in setup:
             replies.append((line, console.run(line)))
+        for selector in wait_for_entities:
+            console.wait_loaded(f'data get entity {selector} UUID', timeout=30)
         for label, probe in probes:
             results[('live', label)] = ' '.join(console.run(probe))
         console.run('save-all flush')
@@ -144,7 +146,7 @@ def horizon_binary(args, build):
     return Path(metadata['target_directory']) / 'fast' / ('horizon-client.exe' if os.name == 'nt' else 'horizon-client')
 
 
-def main(name, setup, probes, description):
+def main(name, setup, probes, description, *, wait_for_entities=()):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--binary', help='a built horizon-client (default: cargo build --profile fast)')
     parser.add_argument('--keep', action='store_true', help='keep the run directory')
@@ -157,7 +159,8 @@ def main(name, setup, probes, description):
     horizon = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
     runs = {}
     for who, command in (('vanilla', vanilla), ('horizon', horizon)):
-        runs[who] = run_server(f'{who}', command, build / who, setup, probes)
+        runs[who] = run_server(who, command, build / who, setup, probes,
+                               wait_for_entities=wait_for_entities)
         for line, reply in runs[who][1]:
             if any(FAILED.search(l) for l in reply):
                 print(f'{who} setup failed: {line}: {reply}')
