@@ -159,12 +159,17 @@ impl Renderer {
             translucent_particle_quads,
             base_quads - translucent_item_quads - translucent_particle_quads,
         );
-        quads(
-            pass,
-            &f.entity[s],
-            translucent_item_quads,
-            base_quads - translucent_item_quads,
-        );
+        if let Some(models) = self.core_models.as_ref().filter(|m| m.has_translucent()) {
+            models.draw_translucent(pass, Some(stage), &f.entity[s], &self.entity_group);
+            pass.set_bind_group(0, &self.entity_group, &[]);
+        } else {
+            quads(
+                pass,
+                &f.entity[s],
+                translucent_item_quads,
+                base_quads - translucent_item_quads,
+            );
+        }
         // Translucent, emissive, eyes and breeze wind models:
         // the same fragment, their light and shading are in
         // the vertices.

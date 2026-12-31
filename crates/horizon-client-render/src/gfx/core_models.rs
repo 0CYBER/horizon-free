@@ -1,6 +1,7 @@
 //! Pack core stages for the native GUI item and ordinary world model paths.
 use std::{collections::HashMap, ops::Range};
 
+use super::oit::Stage;
 use crate::block_entity_render::{END_GATEWAY_LAYER, END_PORTAL_LAYER};
 use crate::core_shader::{CoreProgram, FragmentGlue, Glue, other_binding, translate_core_mapped};
 use crate::hud::{HudAtlas, Rect, TextureFlags};
@@ -88,7 +89,7 @@ const ENTITY: Glue = Glue {
     vertex_id: "int(gl_VertexIndex)",
 };
 
-/// `ItemFeatureRenderer` in the level (`RenderPipelines.ITEM_CUTOUT`): the quad's posed
+/// `ItemFeatureRenderer` in the level (`RenderPipelines.item`): the quad's posed
 /// position, normal and tint before the cardinal shade, with UVs in the atlas the shader
 /// samples. `WorldSink` keeps the shade it baked into the colour in `glint_uv.x`.
 const ITEM_WORLD: Glue = Glue {
@@ -103,9 +104,16 @@ const ITEM_WORLD: Glue = Glue {
 
 const WORLD_COLOR: FragmentGlue = FragmentGlue {
     bottom_up: false,
-    prelude: "layout(std140,set=0,binding=10) uniform HorizonModelFrame { vec4 hz_frame; };",
-    // An `Rgba16Float` frame holds at most 65504; neither branch writes a negative colour.
-    color: "hz_frame.x != 0.0 ? vec4(min(pow(max(hz_color.rgb, vec3(0.0)), vec3(2.2)), vec3(65504.0)), hz_color.a) : vec4(max(hz_color.rgb, vec3(0.0)), hz_color.a)",
+    prelude: concat!(
+        "layout(std140,set=0,binding=10) uniform HorizonModelFrame { vec4 hz_frame; };
+// An `Rgba16Float` frame holds at most 65504; neither branch writes a negative colour.
+vec4 hz_world_color(vec4 color) {
+    vec3 rgb = max(color.rgb, vec3(0.0));
+    return vec4(hz_frame.x != 0.0 ? min(pow(rgb, vec3(2.2)), vec3(65504.0)) : rgb, color.a);
+}",
+        include_str!("core_text/oit.glsl")
+    ),
+    color: "hz_world_stage(hz_color)",
 };
 
 /// `AbstractEndPortalRenderer.submitCube` (`RenderPipelines.endPortal`): the
@@ -132,6 +140,9 @@ pub struct ModelShaders {
     pub(crate) item: Option<CoreProgram>,
     item_picture: Option<CoreProgram>,
     world_item: Option<CoreProgram>,
+    /// `world_item` in the stages of the improved transparency, as `core/text` runs in them
+    /// (`hud::pack_text::load_oit`).
+    oit_item: Option<[CoreProgram; 3]>,
     entity: Option<CoreProgram>,
     entity_cull: Option<CoreProgram>,
     /// `core/rendertype_end_portal` for End portals, then End gateways.
@@ -167,17 +178,30 @@ impl ModelShaders {
                 Some(&ITEM_PICTURE_COLOR),
             )
         });
-        Self {
-            item,
-            item_picture,
-            world_item: load(
+        let world_item = |stage: &[&str]| {
+            load(
                 root,
                 defaults,
                 "item",
-                &["ALPHA_CUTOUT 0.1"],
+                &[&["ALPHA_CUTOUT 0.1"], stage].concat(),
                 &ITEM_WORLD,
                 Some(&WORLD_COLOR),
-            ),
+            )
+        };
+        let [bounds, transmittance, accumulate] = super::core_text::STAGE_DEFINES;
+        let plain_item = world_item(&[]);
+        let oit_item = plain_item.as_ref().and_then(|_| {
+            Some([
+                world_item(&[bounds])?,
+                world_item(&[transmittance])?,
+                world_item(&[accumulate])?,
+            ])
+        });
+        Self {
+            item,
+            item_picture,
+            world_item: plain_item,
+            oit_item,
             entity: load(
                 root,
                 defaults,
@@ -411,6 +435,20 @@ fn overlay(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     t.create_view(&Default::default())
 }
 
+/// What a core model pipeline draws into, and how.
+#[derive(Clone, Copy, PartialEq)]
+enum Pass<'a> {
+    /// The GUI, or the level's ordinary entities and cutout items.
+    Ordinary,
+    /// A GUI item's own picture.
+    Picture,
+    /// The level's translucent items, as `Renderer::translucent_item_pipeline` draws them.
+    Translucent,
+    /// The same in a stage of the improved transparency, with the stage's group layout, as
+    /// `oit_features::Features::entity`.
+    Oit(Stage, &'a wgpu::BindGroupLayout),
+}
+
 pub(crate) struct Resources {
     layout: wgpu::BindGroupLayout,
     pub(crate) uniform: wgpu::Buffer,
@@ -558,7 +596,8 @@ impl Resources {
         cull: bool,
         coverage: bool,
     ) -> Option<super::hud_coverage::Pipeline> {
-        self.pipeline_for(device, program, format, buffer, cull, coverage, false)
+        let pass = Pass::Ordinary;
+        self.pipeline_for(device, program, format, buffer, cull, coverage, pass)
     }
 
     fn pipeline_for(
@@ -569,9 +608,14 @@ impl Resources {
         buffer: wgpu::VertexBufferLayout<'_>,
         cull: bool,
         coverage: bool,
-        picture: bool,
+        target: Pass<'_>,
     ) -> Option<super::hud_coverage::Pipeline> {
         let label = Some("Resource pack core model program");
+        let picture = target == Pass::Picture;
+        let oit = match target {
+            Pass::Oit(stage, layout) => Some((stage, layout)),
+            _ => None,
+        };
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = |source: &naga::Module| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -590,9 +634,18 @@ impl Resources {
         let fragment = module(fragment_module);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label,
-            bind_group_layouts: &[Some(&self.layout)],
+            bind_group_layouts: &[Some(&self.layout), None, oit.map(|(_, layout)| layout)]
+                [..if oit.is_some() { 3 } else { 1 }],
             ..Default::default()
         });
+        let targets = match oit {
+            Some((stage, _)) => super::oit::stage_targets(stage),
+            None => vec![Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        };
         let desc = wgpu::RenderPipelineDescriptor {
             label,
             layout: Some(&layout),
@@ -613,11 +666,14 @@ impl Resources {
             },
             depth_stencil: (self.world || picture).then_some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
+                depth_write_enabled: Some(oit.is_none()),
                 depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: Default::default(),
                 bias: wgpu::DepthBiasState {
-                    constant: if picture { 0 } else { 128 },
+                    constant: match target {
+                        Pass::Picture | Pass::Translucent => 0,
+                        Pass::Ordinary | Pass::Oit(..) => 128,
+                    },
                     ..Default::default()
                 },
             }),
@@ -626,11 +682,7 @@ impl Resources {
                 module: &fragment,
                 entry_point: Some("main"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
             }),
             multiview_mask: None,
             cache: None,
@@ -812,15 +864,25 @@ enum Run {
     Portal(usize),
 }
 
+/// The pack's `core/item` on the translucent sheet, drawn with `World::items`' bindings: the
+/// classic pipeline, and the improved transparency's three where the device has it.
+struct TranslucentItems {
+    classic: super::hud_coverage::Pipeline,
+    oit: Option<[super::hud_coverage::Pipeline; 3]>,
+}
+
 pub(super) struct World {
     variants: [Option<Variant>; 2],
     materials: HashMap<[u32; 2], Material>,
     /// `core/item` over the whole atlas, which `WorldSink`'s UVs index, without and with
     /// back-face culling.
     items: [Option<(Variant, wgpu::BindGroup)>; 2],
+    translucent_items: [Option<TranslucentItems>; 2],
     /// `core/rendertype_end_portal` for End portals, then End gateways.
     portals: [Option<(Variant, wgpu::BindGroup)>; 2],
     runs: Vec<(Range<u32>, Run)>,
+    /// The translucent items' quads in draw order, and the cull variant of those the pack draws.
+    translucent_runs: Vec<(Range<u32>, Option<usize>)>,
     /// The atlas the materials come from.
     source: wgpu::Texture,
 }
@@ -904,6 +966,34 @@ impl World {
         {
             return None;
         }
+        let stages = super::oit::supported(device).then(|| super::oit::stage_layouts(device));
+        let translucent_items = std::array::from_fn(|i| {
+            let (variant, _) = items[i].as_ref()?;
+            let pipeline = |program, pass| {
+                let buffer = wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<super::Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &super::ENTITY_ATTRIBUTES,
+                };
+                let resources = &variant.resources;
+                resources.pipeline_for(device, program, format, buffer, i != 0, false, pass)
+            };
+            let oit = stages.as_ref().zip(shaders.oit_item.as_ref());
+            Some(TranslucentItems {
+                classic: pipeline(shaders.world_item.as_ref()?, Pass::Translucent)?,
+                oit: oit.and_then(|(layouts, programs)| {
+                    let stage = |stage: Stage| {
+                        let i = stage as usize;
+                        pipeline(&programs[i], Pass::Oit(stage, &layouts[i]))
+                    };
+                    Some([
+                        stage(Stage::DepthBounds)?,
+                        stage(Stage::Transmittance)?,
+                        stage(Stage::Accumulate)?,
+                    ])
+                }),
+            })
+        });
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Core entity textures"),
@@ -947,8 +1037,10 @@ impl World {
             variants,
             materials,
             items,
+            translucent_items,
             portals,
             runs: Vec::new(),
+            translucent_runs: Vec::new(),
             source: source.clone(),
         })
     }
@@ -1016,6 +1108,50 @@ impl World {
             {
                 copy_sprite(encoder, &self.source, *rect, image, [0, 0]);
             }
+        }
+    }
+
+    /// After [`Self::prepare`]: which of the translucent items the pack draws. `vertices` are
+    /// theirs, from quad `first` of the entity buffer on; none in a frame it doesn't draw in.
+    pub(super) fn prepare_translucent(&mut self, first: u32, vertices: &[super::Vertex]) {
+        self.translucent_runs.clear();
+        for (quad, q) in vertices.as_chunks::<4>().0.iter().zip(first..) {
+            let v = &quad[0];
+            let pack = v.glint_uv[1] == super::CORE_ITEM_QUAD
+                && v.layer == super::TRANSLUCENT_ITEM_OVERLAY;
+            let cull = usize::from(v.normal[3] != 0);
+            let run = (pack && self.translucent_items[cull].is_some()).then_some(cull);
+            push_run(&mut self.translucent_runs, q..q + 1, run);
+        }
+    }
+
+    /// Whether [`Self::draw_translucent`] has this frame's translucent items.
+    pub(super) fn has_translucent(&self) -> bool {
+        !self.translucent_runs.is_empty()
+    }
+
+    /// The translucent items, in the improved transparency's `stage` or the classic pass, the
+    /// pack's quads and the `native` ones in the order they lie in the entity buffer.
+    pub(super) fn draw_translucent(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stage: Option<Stage>,
+        native: &wgpu::RenderPipeline,
+        group: &wgpu::BindGroup,
+    ) {
+        for (run, cull) in &self.translucent_runs {
+            let pack = cull.and_then(|i| {
+                let translucent = self.translucent_items[i].as_ref()?;
+                let pipeline = match stage {
+                    Some(stage) => &translucent.oit.as_ref()?[stage as usize],
+                    None => &translucent.classic,
+                };
+                Some((pipeline.get(false), &self.items[i].as_ref()?.1))
+            });
+            let (pipeline, group) = pack.unwrap_or((native, group));
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw_indexed(0..run.len() as u32 * 6, (run.start * 4) as i32, 0..1);
         }
     }
 
@@ -1222,7 +1358,7 @@ impl Gui {
                     vertex,
                     true,
                     false,
-                    true,
+                    Pass::Picture,
                 )
             });
         let sheet = |layout| Sheet::new(device, queue, &resources, source, atlas, layout, lightmap);

@@ -49,6 +49,8 @@ fn software_frame(
         .max(atlas_size[1]);
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_limits,
+        required_features: oit::features(&adapter)
+            | (adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
         ..Default::default()
     }))
     .map_err(|error| format!("software Vulkan device request failed: {error}"))?;
@@ -665,6 +667,206 @@ void main() {
         };
         let at = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
         assert_eq!(out[at..at + 4], [200, 150, layers, 255]);
+    }
+}
+
+/// `RenderPipelines.item` with `ItemRenderPipelineVariant.TRANSLUCENT`: the pack's shader draws
+/// the translucent sheet's quads too, blended, in their place between the native ones, and in
+/// every stage of the improved transparency.
+#[test]
+fn core_item_draws_translucent_quads() {
+    use super::core_text::tests::{begin, read_half_floats, stage_group, target};
+    use horizon_assets::resource_source::{Resource, ResourceSource};
+    use wgpu::TextureFormat::{Depth32Float, Rgba8Unorm, Rgba16Float};
+    let vertex = "in vec3 Position;\nvoid main() { gl_Position = vec4(Position, 1.0); }\n";
+    let fragment = "out vec4 fragColor;\nvoid main() { fragColor = vec4(0.0, 1.0, 0.0, 0.5); }\n";
+    let pack = ResourceSource::indexed(
+        [("item.vsh", vertex), ("item.fsh", fragment)]
+            .map(|(name, source)| {
+                (
+                    format!("assets/minecraft/shaders/core/{name}"),
+                    Resource::bytes(source.as_bytes().to_vec()),
+                )
+            })
+            .into_iter()
+            .collect(),
+    );
+    let mut atlas = crate::hud::HudAtlas::boot();
+    atlas.model_shaders =
+        core_models::ModelShaders::load(&pack, &ResourceSource::indexed(Default::default()));
+    let _gpu = test_gpu::lock();
+    let frame = match software_frame([1, 1], &[255; 4], Mat4::IDENTITY, 0.0, [SIZE, SIZE], 0.0) {
+        Ok(frame) => frame,
+        Err(error) => return test_gpu::skip_or_fail(error),
+    };
+    let (device, queue) = (&frame.device, &frame.queue);
+    let quad = |[left, right]: [f32; 2], depth: f32, glint_uv: [f32; 2]| {
+        [[left, -1.0], [right, -1.0], [right, 1.0], [left, 1.0]].map(|[x, y]| Vertex {
+            pos: [x, y, depth],
+            layer: TRANSLUCENT_ITEM_OVERLAY,
+            color: u32::MAX,
+            normal: [0, 0, 127, 0],
+            glint_uv,
+            ..Vertex::zeroed()
+        })
+    };
+    // Far to near, as the batch sorts them: the pack's over the left half, a native one over the
+    // right half, the pack's again over the left half and over all.
+    let tagged = [1.0, CORE_ITEM_QUAD];
+    let vertices = [
+        quad([-1.0, 0.0], 0.2, tagged),
+        quad([0.0, 1.0], 0.3, [0.0; 2]),
+        quad([-1.0, 0.0], 0.4, tagged),
+        quad([-1.0, 1.0], 0.5, tagged),
+    ]
+    .concat();
+    let init = |contents: &[u8], usage| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents,
+            usage,
+        })
+    };
+    let buffer = init(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
+    let indices: Vec<u32> = (0..4)
+        .flat_map(|i| [0, 1, 2, 0, 2, 3].map(|corner| 4 * i + corner))
+        .collect();
+    let indices = init(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
+    // Stands for the native pipeline: opaque blue.
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(
+            "@vertex fn vertex(@location(0) at: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return vec4(at, 1.0);
+}
+@fragment fn fragment() -> @location(0) vec4<f32> { return vec4(0.0, 0.0, 1.0, 1.0); }"
+                .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        bind_group_layouts: &[Some(&frame.bindings)],
+        ..Default::default()
+    });
+    let native = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vertex"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &ENTITY_ATTRIBUTES,
+            })],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fragment"),
+            compilation_options: Default::default(),
+            targets: &[Some(Rgba8Unorm.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let mut models = core_models::World::new(
+        device,
+        queue,
+        Rgba8Unorm,
+        &frame.atlas_texture,
+        &atlas,
+        (&frame.lightmap, &frame.sampler),
+    )
+    .expect("the pack's item pipelines");
+    let uniforms = core_models::Uniforms::new(
+        [0; 48],
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        [0.0; 4],
+        [1000.0; 6],
+        [glam::Vec3::Y; 2],
+        false,
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    models.prepare(queue, &mut encoder, &uniforms, None, 0, &[]);
+    models.prepare_translucent(0, &vertices);
+    let color = frame.color.create_view(&Default::default());
+    let depth = frame.depth.create_view(&Default::default());
+    {
+        let mut pass = begin(&mut encoder, &[&color], &depth, 0.0, false);
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        models.draw_translucent(&mut pass, None, &native, &frame.group);
+    }
+    let pixels = readback(&frame, encoder).unwrap();
+    let row = (SIZE / 2 * SIZE) as usize;
+    let [left, right] = [SIZE / 4, SIZE * 3 / 4].map(|x| &pixels[(row + x as usize) * 4..][..3]);
+    for (got, want) in [(left, [0, 223, 0]), (right, [0, 128, 128])] {
+        assert!(
+            got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1),
+            "{got:?} instead of {want:?}"
+        );
+    }
+
+    if !test_gpu::require_support(oit::supported(device), "32-bit float blending") {
+        return;
+    }
+    // The last two overlap on the left: the far one shows through the near one's half, so the
+    // sum is ordinary blending's. Without the transmittance stage both would show whole.
+    models.prepare_translucent(2, &vertices[8..]);
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let [bounds, first, second] = [oit::BOUNDS_FORMAT, Rgba16Float, Rgba16Float]
+        .map(|format| target(device, SIZE, format, usage).create_view(&Default::default()));
+    let sum = target(
+        device,
+        SIZE,
+        Rgba16Float,
+        usage | wgpu::TextureUsages::COPY_SRC,
+    );
+    let sum_view = sum.create_view(&Default::default());
+    let projection = Mat4::perspective_rh(1.0, 1.0, 100.0, 0.05);
+    let terms = init(
+        bytemuck::cast_slice(&[projection.z_axis.z, projection.w_axis.z, 0.0, 0.0]),
+        wgpu::BufferUsages::UNIFORM,
+    );
+    let layouts = oit::stage_layouts(device);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    use oit::Stage;
+    for (stage, targets, inputs) in [
+        (Stage::DepthBounds, vec![&bounds], vec![]),
+        (Stage::Transmittance, vec![&first, &second], vec![&bounds]),
+        (
+            Stage::Accumulate,
+            vec![&sum_view],
+            vec![&bounds, &first, &second],
+        ),
+    ] {
+        let group = stage_group(device, &layouts[stage as usize], &terms, &inputs);
+        let bounds_stage = stage == Stage::DepthBounds;
+        let mut pass = begin(&mut encoder, &targets, &depth, 0.0, bounds_stage);
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.set_bind_group(2, &group, &[]);
+        models.draw_translucent(&mut pass, Some(stage), &native, &frame.group);
+    }
+    let pixels = read_half_floats(device, queue, encoder, &sum);
+    for (x, want) in [(SIZE / 4, 0.75), (SIZE * 3 / 4, 0.5)] {
+        let got = &pixels[(row + x as usize) * 4..][..4];
+        assert!(
+            got.iter()
+                .zip([0.0, want, 0.0, want])
+                .all(|(g, w)| (g - w).abs() < 0.005),
+            "{got:?} accumulated instead of {want}"
+        );
     }
 }
 

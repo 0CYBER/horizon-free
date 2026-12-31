@@ -567,7 +567,7 @@ void main() {
     });
 }
 
-fn target(
+pub(in crate::gfx) fn target(
     device: &wgpu::Device,
     side: u32,
     format: wgpu::TextureFormat,
@@ -592,7 +592,7 @@ fn target(
 
 /// A pass over cleared targets: `bounds` for the stage that keeps the greatest depths, `far` for
 /// what the world drew before.
-fn begin<'a>(
+pub(in crate::gfx) fn begin<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     targets: &[&wgpu::TextureView],
     depth: &wgpu::TextureView,
@@ -632,7 +632,7 @@ fn begin<'a>(
 }
 
 /// A stage's group 2: the projection's terms and the targets of the stages before it.
-fn stage_group(
+pub(in crate::gfx) fn stage_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     terms: &wgpu::Buffer,
@@ -659,7 +659,7 @@ fn stage_group(
 }
 
 /// Submits `encoder` and reads an `Rgba16Float` texture back, four channels a pixel.
-fn read_half_floats(
+pub(in crate::gfx) fn read_half_floats(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     mut encoder: wgpu::CommandEncoder,

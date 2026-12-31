@@ -128,11 +128,19 @@ impl Renderer {
             );
             pass.set_bind_group(0, &self.entity_group, &[]);
             pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
-            pass.draw_indexed(
-                0..translucent_item_quads * 6,
-                ((base_quads - translucent_item_quads) * 4) as i32,
-                0..1,
-            );
+            let models = self.core_models.as_ref();
+            if let Some(models) =
+                models.filter(|m| translucent_stage.is_none() && m.has_translucent())
+            {
+                let native = &self.translucent_item_pipeline;
+                models.draw_translucent(pass, None, native, &self.entity_group);
+            } else {
+                pass.draw_indexed(
+                    0..translucent_item_quads * 6,
+                    ((base_quads - translucent_item_quads) * 4) as i32,
+                    0..1,
+                );
+            }
             pass.set_bind_group(0, &self.group, &[]);
             if translucent_stage.is_some() {
                 pack_frame(pass);

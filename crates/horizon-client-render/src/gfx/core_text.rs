@@ -16,7 +16,7 @@ pub(crate) const WORLD_COLOR: crate::core_shader::FragmentGlue = crate::core_sha
     bottom_up: false,
     prelude: concat!(
         "layout(std140,set=0,binding=10) uniform HorizonTextFrame { vec4 hz_reserved[3]; vec4 hz_text; };
-vec4 hz_text_color(vec4 color) {
+vec4 hz_world_color(vec4 color) {
     vec3 rgb = max(color.rgb, vec3(0.0));
     if (hz_text.x != 0.0) {
         rgb = pow(rgb, vec3(2.2));
@@ -39,7 +39,7 @@ vec4 hz_text_color(vec4 color) {
 }",
         include_str!("core_text/oit.glsl")
     ),
-    color: "hz_text_stage(hz_color)",
+    color: "hz_world_stage(hz_color)",
 };
 
 /// What `oit.glsl` reads for each `Stage`.
@@ -658,4 +658,4 @@ impl CoreText {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -134,17 +134,16 @@ impl ItemSink for WorldSink<'_> {
             l == crate::block_entity_render::diffuse_lights(false)
                 || l == crate::block_entity_render::diffuse_lights(true)
         };
-        let plain = glint.is_none()
-            && overlay == 0
-            && self.tier == 0
-            && self.lights.is_some_and(level_lights);
+        let plain = glint.is_none() && self.tier == 0 && self.lights.is_some_and(level_lights);
         let n = q.normal.normalize_or_zero() * 127.0;
         let n = [n.x, n.y, n.z].map(|c| c.round() as i8);
         let mut normal = if q.cull_back { CULL_BACK } else { [0; 4] };
         let mut color = color;
         let mut layer = overlay | oit | u32::from(self.tier) << 16;
         let mut tag = None;
-        if let Some([u0, v0]) = q.entity_sprite.filter(|_| self.core.entity && plain) {
+        if let Some([u0, v0]) =
+            (q.entity_sprite).filter(|_| self.core.entity && plain && overlay == 0)
+        {
             // As entity.wgsl draws an entity model's quad: unshaded colour, shaded by the
             // normal (w 127, or SHADED_CULL_W when it culls), with its image's origin and a
             // negative v. `entityTranslucent`'s OIT mark would keep it from the pack's pass.

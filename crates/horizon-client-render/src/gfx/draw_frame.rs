@@ -1993,6 +1993,16 @@ impl Renderer {
                 &self.entity_batch.combined[..((entity_quads * 4 - posed) as usize)],
             );
         }
+        if let Some(models) = self.core_models.as_mut() {
+            let first = base_quads - translucent_item_quads;
+            let vertices = if pack_entities || pack_skin || frame.title {
+                &[]
+            } else {
+                &self.entity_batch.combined
+                    [(first * 4 - posed) as usize..(base_quads * 4 - posed) as usize]
+            };
+            models.prepare_translucent(first, vertices);
+        }
         if !self.block_instances.is_empty() && self.block_draws.get().is_none() {
             let _ = self.ensure_block_draws();
         }

@@ -1,7 +1,8 @@
 
-// Ends a resource pack's `core/text` in every world variant. With improved transparency the
-// pack's ordinary colour goes through the stages of `oit.wgsl`, as the native text's does: the
-// targets and the maths are that file's, in the language the pack's shader is translated from.
+// Ends a resource pack's `core/text`, `core/item` and `core/entity` in the world, whose frame
+// colour is the caller's `hz_world_color`. With improved transparency the pack's ordinary colour
+// goes through the stages of `oit.wgsl`, as the native quads' does: the targets and the maths are
+// that file's, in the language the pack's shader is translated from.
 #if defined(HZ_OIT_TRANSMITTANCE) || defined(HZ_OIT_ACCUMULATE)
 layout(std140, set = 2, binding = 0) uniform HorizonOit { vec4 hz_oit; };
 layout(set = 2, binding = 1) uniform texture2D hz_oit_bounds;
@@ -54,7 +55,7 @@ void hz_oit_wavelets(float bins, out vec4 first, out vec4 second) {
 #endif
 
 #if defined(HZ_OIT_BOUNDS)
-vec4 hz_text_stage(vec4 color) {
+vec4 hz_world_stage(vec4 color) {
     if (color.a < 0.01) {
         discard;
     }
@@ -64,7 +65,7 @@ vec4 hz_text_stage(vec4 color) {
 #elif defined(HZ_OIT_TRANSMITTANCE)
 layout(location = 1) out vec4 hz_out_second;
 
-vec4 hz_text_stage(vec4 color) {
+vec4 hz_world_stage(vec4 color) {
     vec4 first;
     vec4 second;
     hz_oit_wavelets(hz_oit_bins(), first, second);
@@ -105,12 +106,12 @@ float hz_oit_seen(float alpha) {
     return clamp(exp(-absorbance), 0.0001, 1.0);
 }
 
-vec4 hz_text_stage(vec4 color) {
-    color = hz_text_color(color);
+vec4 hz_world_stage(vec4 color) {
+    color = hz_world_color(color);
     return vec4(color.rgb * color.a, color.a) * hz_oit_seen(color.a);
 }
 #else
-vec4 hz_text_stage(vec4 color) {
-    return hz_text_color(color);
+vec4 hz_world_stage(vec4 color) {
+    return hz_world_color(color);
 }
 #endif
