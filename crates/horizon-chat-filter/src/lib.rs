@@ -126,7 +126,8 @@ impl Filter {
             by_first: Default::default(),
             allowed: Vec::new(),
         };
-        for line in list.lines() {
+        // Notepad can start a file with a byte order mark, which would become part of the first line.
+        for line in list.strip_prefix('\u{feff}').unwrap_or(list).lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;

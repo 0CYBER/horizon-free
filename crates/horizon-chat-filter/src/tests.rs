@@ -456,3 +456,35 @@ fn overlapping_allowed_prefixes_cost_one_scan() {
     assert!(!f.matches(&text));
     assert!(f.matches(&format!("{text}zz")));
 }
+
+#[test]
+fn every_styled_letter_is_read_as_its_plain_one() {
+    let f = Filter::new("hello\nbrick\nzero");
+    for text in [
+        // Italic, script, fraktur and double-struck text: Unicode keeps some of their letters
+        // among the letterlike symbols.
+        "ℎ𝑒𝑙𝑙𝑜",
+        "𝒽ℯ𝓁𝓁ℴ",
+        "ℌ𝔢𝔩𝔩𝔬",
+        "ℍ𝔼𝕃𝕃𝕆",
+        "ℬℛℐ𝒞𝒦",
+        "𝔅ℜℑℭ𝔎",
+        "ℤ𝔼ℝ𝕆",
+        // The Turkish dotted capital, and the Kelvin sign.
+        "BRİCK",
+        "BRIC\u{212a}",
+    ] {
+        assert!(f.matches(text), "{text}");
+    }
+    assert!(!f.matches("ℎ𝑒𝑙𝑝"));
+}
+
+#[test]
+fn a_words_file_may_start_with_a_byte_order_mark() {
+    let f = Filter::new("\u{feff}# my words\nhello\n");
+    assert_eq!(f.len(), 1);
+    assert!(f.matches("hello") && !f.matches("mywords"));
+    // The first word keeps its mark: `=` blocks the whole word only.
+    let f = Filter::new("\u{feff}=ass\n");
+    assert!(f.matches("ass") && !f.matches("a class"));
+}
