@@ -564,6 +564,52 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
+  verify-launcher-windows:
+    name: verify (launcher Windows x64)
+    needs: verify-scope
+    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.launcher != 'false'
+    runs-on: blacksmith-16vcpu-windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: stable
+      - name: Test every launcher target in a scratch home
+        working-directory: launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(python3 - <<'PY'
+          import os
+          import tempfile
+          base = os.path.realpath(tempfile.gettempdir())
+          if os.name == "nt" and (not base.isascii() or " " in base):
+              public = os.environ.get("ProgramData", "")
+              base = public if os.path.isabs(public) and public.isascii() and " " not in public else r"C:\ProgramData"
+          print(tempfile.mkdtemp(prefix="horizon-launcher-tests-", dir=base).replace("\\", "/"))
+          PY
+          )
+          trap 'rm -rf "$scratch"' EXIT
+          export HORIZON_LAUNCHER_HOME="$scratch/launcher"
+          export HORIZON_HOME="$scratch/game"
+          export HORIZON_LAUNCHER_LOCATION_FILE="$scratch/location.json"
+          export XDG_DATA_HOME="$scratch/data"
+          export XDG_CONFIG_HOME="$scratch/config"
+          export HORIZON_LAUNCHER_TRASH="$scratch/trash"
+          export HORIZON_LAUNCHER_CLIPBOARD="$scratch/clipboard"
+          export HORIZON_LAUNCHER_DESKTOP="$scratch/desktop"
+          export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
+          # Four at a time, as tools/pr_ready.py: the download tests time their retries, and a dozen at once made them late.
+          cargo test --locked -- --test-threads=4
   verify-test:
     name: verify (Rust tests)
     env:
@@ -1023,7 +1069,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/android-arm64.yml
   verify:
-    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-sdk, verify-launcher, verify-test, verify-queue-test, verify-mod-api, verify-extension-pair, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
+    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-sdk, verify-launcher, verify-test, verify-queue-test, verify-mod-api, verify-extension-pair, verify-launcher-windows, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
     if: always()
     # PRs read the base policy and GitHub metadata. The queue also needs Git history.
     runs-on: ${{ github.event_name == 'pull_request' && vars.VERIFY_BLACKSMITH != 'true' && 'ubuntu-slim' || 'blacksmith-2vcpu-ubuntu-2404' }}
@@ -1044,6 +1090,7 @@ jobs:
           SDK: ${{ needs.verify-sdk.result }}
           SDK_ANSWER: ${{ needs.verify-scope.outputs.sdk }}
           LAUNCHER: ${{ needs.verify-launcher.result }}
+          WINDOWS_LAUNCHER: ${{ needs.verify-launcher-windows.result }}
           TEST: ${{ github.event_name == 'merge_group' && needs.verify-queue-test.result || needs.verify-test.result }}
           INACTIVE_TEST: ${{ github.event_name == 'merge_group' && needs.verify-test.result || needs.verify-queue-test.result }}
           WGPU_HAL: ${{ needs.verify-test.outputs.wgpu_hal }}
@@ -1063,11 +1110,11 @@ jobs:
           ANDROID_ANSWER: ${{ needs.verify-scope.outputs.android }}
         # A skipped part passes only where its own `if` left it out: verify-scope's answer for it exactly `false`
         # (compared with case, as `if` doesn't), or, for the parts the merge queue leaves out (native clippy,
-        # server build, native and wasm mods, and Linux ARM64), the merge queue. The lint part is left out there only
+        # server build, Windows launcher, native and wasm mods, and Linux ARM64), the merge queue. The lint part is left out there only
         # by QUEUE_LINT=off. The Windows cache and Android parts have their own event checks. If verify-scope failed or the
         # run was cancelled first, the gate fails.
         run: |
-          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, staged SDK: $SDK, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, native and wasm mods: $EXTENSION_PAIR, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64, Android ARM64 check: $ANDROID"
+          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, staged SDK: $SDK, launcher: $LAUNCHER, Windows launcher: $WINDOWS_LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, native and wasm mods: $EXTENSION_PAIR, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64, Android ARM64 check: $ANDROID"
           [ "$SCOPE" = success ] || exit 1
           [ "$TREE" = success ] || [ "$TREE" = skipped ] || exit 1
           left_out() { [ "$EVENT" = merge_group ] || [ "$1" = false ]; }
@@ -1077,6 +1124,7 @@ jobs:
           [ "$SERVER" = success ] || { [ "$SERVER" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
           [ "$SDK" = success ] || { [ "$SDK" = skipped ] && [ "$SDK_ANSWER" = false ]; } || exit 1
           [ "$LAUNCHER" = success ] || { [ "$LAUNCHER" = skipped ] && [ "$LAUNCHER_ANSWER" = false ]; } || exit 1
+          [ "$WINDOWS_LAUNCHER" = success ] || { [ "$WINDOWS_LAUNCHER" = skipped ] && left_out "$LAUNCHER_ANSWER"; } || exit 1
           [ "$INACTIVE_TEST" = skipped ] || exit 1
           [ "$TEST" = success ] || { [ "$EVENT" != merge_group ] && [ "$TEST" = skipped ] && [ "$RUST_ANSWER" = false ]; } || exit 1
           # A skipped verify-test has no step outputs. Only a selected pull request needs this one.

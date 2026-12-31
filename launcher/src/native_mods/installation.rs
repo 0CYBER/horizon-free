@@ -195,6 +195,21 @@ fn while_held(
     }
 }
 
+/// A scanner can hold a newly installed or copied fixture just as it can a real build.
+#[cfg(test)]
+pub(crate) fn move_fresh_folder(from: &Path, to: &Path) {
+    while_held(
+        HELD_FOR,
+        held,
+        || fs::rename(from, to),
+        |pause| {
+            std::thread::sleep(pause);
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -351,9 +351,9 @@ BUILDS = re.compile(r"\bcargo (\+\S+ )?(build|test|check|clippy|rustc|run|doc)\b
                     r"ignored_tests\.py|run_test_binaries\.py")
 
 
-# Jobs that keep no build folder, so there are no artifacts whose dates could mislead Cargo: the ARM64 cross-check builds
-# from scratch in under a minute, and the Windows legs restore a Rust cache, which leaves workspace crates out.
-NO_BUILD_FOLDER = {"verify-linux-arm64", "verify-windows-wasm-cache"}
+# Jobs that keep no build folder, so there are no artifacts whose dates could mislead Cargo: the ARM64 cross-check
+# and Windows launcher build from scratch. The Windows Wasm legs cache only dependencies.
+NO_BUILD_FOLDER = {"verify-linux-arm64", "verify-launcher-windows", "verify-windows-wasm-cache"}
 
 
 class BlacksmithBuildFolderTests(unittest.TestCase):

@@ -1413,7 +1413,7 @@ fn separate_build_is_staged_without_publishing_until_preparation_succeeds() {
     let moved = migrate(&f.source, &retry, &f.bootstrap, |_| {}).unwrap();
     f.migrated(&moved);
     let offline = moved.build.with_file_name("disconnected");
-    fs::rename(&moved.build, &offline).unwrap();
+    crate::native_mods::tests::move_fresh_folder(&moved.build, &offline);
     assert!(resolve_at(&f.bootstrap).unwrap_err().contains("missing"));
     fs::rename(offline, &moved.build).unwrap();
     assert_eq!(resolve_at(&f.bootstrap).unwrap(), Some(moved));

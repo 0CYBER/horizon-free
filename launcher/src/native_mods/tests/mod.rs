@@ -1,3 +1,4 @@
+pub(crate) use super::installation::move_fresh_folder;
 use super::pipeline::pipeline;
 use super::*;
 use crate::instances;
@@ -537,7 +538,7 @@ fn a_sweep_keeps_an_old_version_a_killed_install_moved_aside() {
         .join(format!(".{tag}.partial-killed"));
     fs::create_dir_all(&killed).unwrap();
     fs::write(killed.join(".lock"), b"").unwrap();
-    fs::rename(&target, killed.join("replaced")).unwrap();
+    move_fresh_folder(&target, &killed.join("replaced"));
     install_release(tag, "second").unwrap();
     let kept = killed.join("replaced/horizon-ctl");
     assert_eq!(fs::read_to_string(kept).unwrap(), "first");

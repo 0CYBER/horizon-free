@@ -50,7 +50,7 @@ fn a_picker_retry_preserves_unrelated_folders_and_copied_ownership_records() {
     let dir = root.join("v1");
     let other = root.join("v2");
     move_download(root, "v1", "original").unwrap();
-    fs::rename(&dir, &other).unwrap();
+    crate::native_mods::tests::move_fresh_folder(&dir, &other);
     // The same directory now has a different version name.
     assert!(move_download(root, "v2", "replacement").is_err());
     assert_eq!(fs::read(other.join(CLIENT)).unwrap(), b"original");
