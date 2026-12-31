@@ -188,6 +188,8 @@ pub use chunk_encode::{
 };
 #[cfg(test)]
 use chunk_encode::{fresh_encode_is_canonical, nibbles, saved_block_entity, tick_list};
+#[cfg(all(test, unix))]
+use dat_io::unused_corrupt_name;
 pub use dat_io::{
     AdvancementSave, Replaced, read_dat, read_player_dat, read_saved_dat, replace_file_fenced,
     set_aside_player_json, set_aside_unreadable, try_read_dat, try_read_dat_with_bytes,
@@ -202,9 +204,7 @@ pub(crate) use dat_io::{
     load_player_file, load_player_with_source, read_storage_dat, write_storage_dat,
 };
 #[cfg(test)]
-use dat_io::{
-    own_staging, read_dat_bytes, turn_at, unused_corrupt_name, upgrade_tag, write_dats_durable_with,
-};
+use dat_io::{own_staging, read_dat_bytes, turn_at, upgrade_tag, write_dats_durable_with};
 pub use level::{write_world_gen_settings, write_world_seed};
 pub use level_player::{BODY_SLOT, SADDLE_SLOT, equipment_slot, saved_slot};
 use level_storage::{

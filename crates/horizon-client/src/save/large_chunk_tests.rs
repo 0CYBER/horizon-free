@@ -89,7 +89,9 @@ fn a_chunk_past_32_mib_loads_saves_and_loads_again() {
 }
 
 /// Makes an empty chunk where none loads.
+#[cfg(unix)]
 struct Empty;
+#[cfg(unix)]
 impl ChunkGenerator for Empty {
     type Worker = ();
     fn worker(&self) {}
