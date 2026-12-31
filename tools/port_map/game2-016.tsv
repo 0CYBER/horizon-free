@@ -68,7 +68,7 @@ TripWireHookBlock.notifyNeighbors	port	crates/horizon-world/src/level/rails.rs::
 TripWireHookBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	strong power from per-state data (powered and facing)
 TripWireHookBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 TripWireHookBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
-TurtleEggBlock.stepOn	port	crates/horizon-client/src/motion.rs::MotionWorld::effects_from_blocks	ticked in #3516; `TurtleEggBlock.stepOn` is cited at crates/horizon-client/src/motion.rs:1434 (in a comment, so `where` names the enclosing fn)
+TurtleEggBlock.stepOn	port	crates/horizon-client/src/motion/inside_effects.rs::MotionWorld::effects_from_blocks	ticked in #3516; `TurtleEggBlock.stepOn` is cited at crates/horizon-client/src/motion.rs:1434 (in a comment, so `where` names the enclosing fn)
 TurtleEggBlock.destroyEgg	port	crates/horizon-world/src/block_landing.rs::BlockLandingRegistry::destroy_egg	the fall roll (1 in 3) and the step roll (1 in 100 through step_on, called from the player's step)
 TurtleEggBlock.decreaseEggs	inline	crates/horizon-world/src/block_landing.rs::BlockLandingRegistry::fall_on	One egg fewer, or the block removed, inside the TurtleEgg rule.
 TurtleEggBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	TurtleEgg arm: crack level event on sand.

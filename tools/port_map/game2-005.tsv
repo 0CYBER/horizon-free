@@ -108,11 +108,11 @@ Player.isEffectiveAi	skip:other		client-side AI gate; Horizon has no effective-A
 Player.hasContainerOpen	missing		no test for an open container menu: screens are `self.screen`, and nothing distinguishes a container menu from the inventory menu
 Player.startSleepInBed	port	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep
 Player.isSleepingLongEnough	port	crates/horizon-client/src/game/network/lan_actions/sleep.rs::sleep_counts	100 ticks in bed is what counts a sleeper as deep for SleepStatus.update
-Player.updateSwimming	port	crates/horizon-client/src/motion.rs::MotionWorld::swimming
+Player.updateSwimming	port	crates/horizon-client/src/motion/environment.rs::MotionWorld::swimming
 Player.getXpNeededForNextLevel	port	crates/horizon-client/src/entities/experience_orb.rs::Experience::needed
 Player.hasEnoughFoodToDoExhaustiveManoeuvres	inline	crates/horizon-client/src/sprint.rs::Conditions::possible	the food-or-mayfly test is the sprint gate's `enough_food || may_fly`: `enough_food` is `FoodData::has_enough_food` (food level above 6) filled in `motion.rs`, and `player_food::enough_food_for_manoeuvres` is the same test as a probed free function
 Player.mayUseItemAt	port	crates/horizon-client/src/game/interface/game_mode.rs::Game::may_use_item_at	may_build, or the stack's can_place_on matches the block opposite the face; use_hand inlines the same test as may_use_on and can_place_on_in_adventure
-Player.isSwimming	port	crates/horizon-client/src/motion.rs::MotionWorld::swimming
+Player.isSwimming	port	crates/horizon-client/src/motion/environment.rs::MotionWorld::swimming
 Player.decorateDisplayNameComponent	port	crates/horizon-client/src/game/administration/commands/mod.rs::player_display_name	click suggests /tell, hover shows the player entity, plus the insertion
 Player.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	id 499 is the cursor (Slot::Cursor) and 500-503 the inventory menu's 2x2 (Slot::Crafting), also under the horse names
 Player.extractParrotVariant	port	crates/horizon-client/src/game/mobs/shoulders.rs::shoulder_variants	the saved Variant of the shoulder parrot, clamped by Parrot.Variant.byId

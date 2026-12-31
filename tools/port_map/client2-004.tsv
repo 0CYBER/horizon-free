@@ -13,7 +13,7 @@ ItemFeatureRenderer.buildGroup	port	crates/horizon-client/src/item_render.rs::It
 ItemFeatureRenderer.prepareSubmit	port	crates/horizon-client/src/item_render.rs::ItemRenderState::submit	layer loop, quads or special model
 ItemFeatureRenderer.prepareOutlineSubmit	port	crates/horizon-client/src/game/entities/glowing.rs::Game::mark_outline	gap: minor: outline colour is only applied to dropped items (item_draw.rs dropped_item_geometry); held-item outlines not checked
 ItemFeatureRenderer.computeFoilDecalPose	missing		minor: unsure: the 0.5 GUI and 0.75 first-person foil decal scale is not found; glint scale is per context in item_render.rs Glint
-ItemFeatureRenderer.getLayerColorSafe	port	crates/horizon-client/src/item_render.rs::submit_quads	tint index past the tints draws white, both overloads
+ItemFeatureRenderer.getLayerColorSafe	port	crates/horizon-client/src/item_render/submit.rs::submit_quads	tint index past the tints draws white, both overloads
 LeashFeatureRenderer.buildGroup	port	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	loop over leash submits
 LeashFeatureRenderer.prepare	port	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	gap: player: rope never sags when slack (vanilla droops the rope); no slack state in the leash render
 LeashFeatureRenderer.addVertexPair	inline	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	vertex pair with block and sky light lerp folded into leash_geometry
@@ -65,8 +65,8 @@ ConditionalItemModel.Unbaked.swapContext	skip:data		registry remap of a property
 CuboidItemModelWrapper.update	port	crates/horizon-assets/src/item_model.rs::Resolve::node	model layer: foil, tints, transform and quads
 CuboidItemModelWrapper.validateAtlasUsage	skip:other		load-time check that a model uses only the item and block atlases; throws on bad data, nothing at play time
 CuboidItemModelWrapper.hasSpecialAnimatedTexture	inline	crates/horizon-assets/src/item_model.rs::Resolve::node	clock and compass tag give special foil, folded into the model arm
-ItemModelResolver.updateForLiving	port	crates/horizon-client/src/item_render.rs::ItemRenderer::resolve	gap: minor: the seed is passed in by the caller; the entity id plus display ordinal seed is not checked here
-ItemModelResolver.updateForNonLiving	port	crates/horizon-client/src/item_render.rs::ItemRenderer::resolve	gap: minor: the seed is passed in by the caller; the entity id seed is not checked here
+ItemModelResolver.updateForLiving	port	crates/horizon-client/src/item_render/resolve.rs::ItemRenderer::resolve	gap: minor: the seed is passed in by the caller; the entity id plus display ordinal seed is not checked here
+ItemModelResolver.updateForNonLiving	port	crates/horizon-client/src/item_render/resolve.rs::ItemRenderer::resolve	gap: minor: the seed is passed in by the caller; the entity id seed is not checked here
 ItemStackRenderState.ensureCapacity	skip:java		layer array capacity; Horizon builds layer lists per frame
 ItemStackRenderState.newLayer	skip:java		layer array allocation
 ItemStackRenderState.clear	skip:java		resets the per-frame layer list
@@ -78,7 +78,7 @@ ItemStackRenderState.LayerRenderState.submit	port	crates/horizon-client/src/item
 MissingItemModel.update	port	crates/horizon-assets/src/item_model.rs::Resolve::missing	missing-model layer
 MissingItemModel.withTransform	port	crates/horizon-assets/src/item_model.rs::Resolve::missing	missing-model layer under the given transform
 ModelRenderProperties.fromResolvedModel	port	crates/horizon-assets/src/item_bake.rs::bake_item_model	particle sprite and GUI light taken at bake
-ModelRenderProperties.applyToLayer	port	crates/horizon-client/src/item_render.rs::ItemRenderer::resolve	uses block light, particle and display transform on the layer
+ModelRenderProperties.applyToLayer	port	crates/horizon-client/src/item_render/resolve.rs::ItemRenderer::resolve	uses block light, particle and display transform on the layer
 RangeSelectItemModel.update	port	crates/horizon-assets/src/item_model.rs::Resolve::node	range dispatch arm picks the entry
 RangeSelectItemModel.Unbaked.bake	port	crates/horizon-assets/src/item_model.rs::ItemModelNode::decode	entries built at load time
 SelectItemModel.update	port	crates/horizon-assets/src/item_model.rs::Resolve::node	select arm picks the case

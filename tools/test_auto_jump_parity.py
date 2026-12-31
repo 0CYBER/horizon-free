@@ -126,7 +126,12 @@ def main():
                parity / (oracle + '.java'), parity / 'VanillaSceneCollisionOracle.java',
                parity / 'VanillaRegistryCollisionScanOracle.java', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/examples/probe/auto_jump_probe.rs',
-               lab.ROOT / 'crates/horizon-client/src/auto_jump.rs', lab.ROOT / 'crates/horizon-client/src/motion.rs']
+               lab.ROOT / 'crates/horizon-client/src/auto_jump.rs', lab.ROOT / 'crates/horizon-client/src/motion.rs',
+               lab.ROOT / 'crates/horizon-client/src/auto_jump.rs', lab.ROOT / 'crates/horizon-client/src/motion/resources.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/displacement.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/player.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/travel.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/world_traits.rs']
     tested = base.source_hashes(sources)
     fixtures = list(cases(random.Random(0x4155544f)))
     inputs = build / 'cases.jsonl'

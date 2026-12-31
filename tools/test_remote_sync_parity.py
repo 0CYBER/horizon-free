@@ -30,6 +30,7 @@ def main():
     sources = [Path(__file__).resolve(), lab.ROOT / 'tools/oracle_harness.py',
                lab.ROOT / f'mods/horizon/src/test/java/dev/horizonlab/parity/{ORACLE}.java']
     sources.extend(lab.ROOT / 'crates/horizon-client/src' / name for name in (
+        'menu.rs', 'menu/crafting_take.rs', 'motion.rs', 'motion/displacement.rs', 'motion/inside_effects.rs', 'motion/inside_walk.rs', 'motion/player.rs', 'motion/resources.rs', 'motion/stationary.rs', 'motion/travel.rs', 'motion/world_traits.rs', 'game/blocks/stations.rs',
         'menu.rs', 'menu/crafting_take.rs', 'motion.rs', 'game/blocks/stations.rs',
         'game/blocks/stations/draw.rs', 'game/blocks/stations/interaction.rs',
         'game/blocks/stations/stack_tooltip.rs', 'game/network/remote_stations.rs', 'game/interface/play_keys.rs',

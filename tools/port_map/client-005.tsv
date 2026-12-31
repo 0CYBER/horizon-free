@@ -97,7 +97,7 @@ AvatarRenderState.fallFlyingScale	port	crates/horizon-client/src/mobs/render/tra
 EnderDragonRenderState.getHeadPartYOffset	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry	sitting, landing and the part 6 cases
 EntityRenderState.fillCrashReportCategory	skip:debug		crash report detail only
 HumanoidRenderState.ticksUsingItem	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	use time for the hand that is using an item
-ItemClusterRenderState.extractItemGroupRenderState	port	crates/horizon-client/src/item_render.rs::rendered_amount	rendered count of the stack; the seed is taken in cluster_poses
+ItemClusterRenderState.extractItemGroupRenderState	port	crates/horizon-client/src/item_render/world_sink.rs::rendered_amount	rendered count of the stack; the seed is taken in cluster_poses
 SheepRenderState.getWoolColor	inline	crates/horizon-client/src/mobs/render/layers.rs::layers	the wool colour the layers draw: a jeb_ custom name lerps the 16 dye colours over 25 ticks (jeb_wool_rgb), any other sheep uses pack_dyes::sheep_wool(color)
 BabyModelTransform.apply	skip:data		baby meshes are baked into entity-models.json
 HumanoidModel.createMesh	skip:data		humanoid mesh is baked into entity-models.json

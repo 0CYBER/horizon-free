@@ -55,7 +55,17 @@ horizon_client_lib::item_render::ItemRenderState
 horizon_client_lib::lan::hub::Hub
 horizon_client_lib::menu::Env
 horizon_client_lib::menu::Menu
+horizon_client_lib::motion::MotionResources
 horizon_client_lib::motion::MotionWorld
+horizon_client_lib::motion::PlayerMotion
+horizon_client_lib::motion::SpawnProtection
+horizon_client_lib::motion::displacement::MotionWorld
+horizon_client_lib::motion::inside_effects::MotionWorld
+horizon_client_lib::motion::player::PlayerMotion
+horizon_client_lib::motion::resources::MotionResources
+horizon_client_lib::motion::resources::SpawnProtection
+horizon_client_lib::motion::stationary::MotionWorld
+horizon_client_lib::motion::travel::MotionWorld
 horizon_client_lib::net::Event
 horizon_client_lib::player_sync::PositionSender
 horizon_client_lib::sprint::Keys

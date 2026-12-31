@@ -45,32 +45,32 @@ PlaySoundConsumeEffect.apply	port	crates/horizon-world/src/consume_effect.rs::Co
 RemoveStatusEffectsConsumeEffect.apply	port	crates/horizon-world/src/consume_effect.rs::ConsumeEffect::apply	the remove_status arm
 AbstractCookingRecipe.cookingStreamCodec	skip:java
 AbstractCookingRecipe.display	port	crates/horizon-client/src/recipe_book.rs::Book::build	furnace display (Display::Furnace) for each cooking recipe
-BannerDuplicateRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble	copies the patterns of the banner onto a blank one
+BannerDuplicateRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble	copies the patterns of the banner onto a blank one
 BannerDuplicateRecipe.getRemainingItems	port	crates/horizon-client/src/crafting/remainders.rs::Recipes::remainders	after an item's own crafting remainder, a BannerDuplicate keeps a patterned banner as one copy
-BannerDuplicateRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
+BannerDuplicateRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
 BlastingRecipe.recipeBookCategory	skip:data		book category comes from the recipe JSON (Recipes::load keeps recipes.meta)
 BrewingInput.getItem	skip:java
 BrewingRecipe.matches	port	crates/horizon-client-render/src/brewing.rs::Brewing::find	input and reagent both tested
 CraftingRecipe.recipeBookCategory	skip:java
-DecoratedPotRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-DecoratedPotRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches	four sherds or bricks in the four pattern cells
-DyeRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-DyeRecipe.display	port	crates/horizon-client/src/crafting.rs::Special::book_displays
-DyeRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
-FireworkRocketRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-FireworkRocketRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
-FireworkStarFadeRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-FireworkStarFadeRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
-FireworkStarRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-FireworkStarRecipe.findShape	inline	crates/horizon-client/src/crafting.rs::Special::assemble	the shape is looked up from the shapes table while assembling
-FireworkStarRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
-ImbueRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble	tipped arrows
+DecoratedPotRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+DecoratedPotRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches	four sherds or bricks in the four pattern cells
+DyeRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+DyeRecipe.display	port	crates/horizon-client/src/crafting/special.rs::Special::book_displays
+DyeRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
+FireworkRocketRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+FireworkRocketRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
+FireworkStarFadeRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+FireworkStarFadeRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
+FireworkStarRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+FireworkStarRecipe.findShape	inline	crates/horizon-client/src/crafting/special.rs::Special::assemble	the shape is looked up from the shapes table while assembling
+FireworkStarRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
+ImbueRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble	tipped arrows
 ImbueRecipe.createPlacementInfo	port	crates/horizon-client/src/crafting.rs::Recipes::placement
-ImbueRecipe.display	port	crates/horizon-client/src/crafting.rs::Special::book_displays
-ImbueRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
-MapExtendingRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-MapExtendingRecipe.findFilledMap	inline	crates/horizon-client/src/crafting.rs::Special::matches	the filled map must have scale under 4
-MapExtendingRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
+ImbueRecipe.display	port	crates/horizon-client/src/crafting/special.rs::Special::book_displays
+ImbueRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
+MapExtendingRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+MapExtendingRecipe.findFilledMap	inline	crates/horizon-client/src/crafting/special.rs::Special::matches	the filled map must have scale under 4
+MapExtendingRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
 RecipeCache.compute	skip:java
 RecipeCache.insert	skip:java
 RecipeCache.moveEntryToFront	skip:java
@@ -87,8 +87,8 @@ SelectableRecipe.SingleInputSet.selectByInput	port	crates/horizon-client/src/sta
 ShapedRecipe.display	port	crates/horizon-client/src/recipe_book.rs::Book::build	shaped grid display
 ShapelessRecipe.display	port	crates/horizon-client/src/recipe_book.rs::Book::build	shapeless display
 ShapelessRecipe.matches	port	crates/horizon-client/src/crafting.rs::Recipes::recipe_matches
-ShieldDecorationRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble
-ShieldDecorationRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches
+ShieldDecorationRecipe.assemble	port	crates/horizon-client/src/crafting/special.rs::Special::assemble
+ShieldDecorationRecipe.matches	port	crates/horizon-client/src/crafting/special.rs::Special::matches
 SingleItemRecipe.placementInfo	port	crates/horizon-client/src/crafting.rs::Recipes::placement
 SingleItemRecipe.simpleMapCodec	skip:java
 SingleItemRecipe.simpleStreamCodec	skip:java

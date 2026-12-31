@@ -144,4 +144,6 @@ if __name__ == '__main__':
         '--no-change leaves out the change family.',
         sources=[lab.ROOT / 'crates/horizon-client-render/src/chunk/block_entity.rs',
                  lab.ROOT / 'crates/horizon-client/src/furnace.rs',
-                 lab.ROOT / 'crates/horizon-client/src/crafting.rs'])
+                 lab.ROOT / 'crates/horizon-client/src/crafting.rs',
+                 lab.ROOT / 'crates/horizon-client/src/crafting/sources.rs',
+                 lab.ROOT / 'crates/horizon-client/src/crafting/special.rs'])

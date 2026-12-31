@@ -38,6 +38,14 @@ def main(argv=None):
     oracle = lab.ROOT / f'mods/horizon/src/test/java/dev/horizonlab/parity/{ORACLE}.java'
     sources = [Path(__file__), oracle,
                lab.ROOT / 'crates/horizon-client/src/motion.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/inside_walk.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/resources.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/displacement.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/inside_effects.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/player.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/stationary.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/travel.rs',
+               lab.ROOT / 'crates/horizon-client/src/motion/world_traits.rs',
                lab.ROOT / 'crates/horizon-client/src/motion/tests.rs',
                lab.ROOT / 'tools/test_rust_parity.py',
                lab.ROOT / 'tools/lab.py']

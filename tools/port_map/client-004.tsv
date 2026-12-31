@@ -71,7 +71,7 @@ IllusionerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/illusi
 IronGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/golem.rs::client_tick	the offered poppy is drawn by game/mobs/mob_blocks.rs::Game::golem_flower_geometry, the damage cracks by render::layers (golem::crackiness)
 IronGolemRenderer.setupRotations	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	the 6.5-degree triangle wave over a 13-block walk phase
 ItemEntityRenderer.extractRenderState	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::item_entity_geometry	bob offset, spin and spread; the light is Entity.getLightProbePosition's eye (0.2125 up, on the frame's position) over getBlockLightLevel's isOnFire rule (`entities.rs::ItemEntity::light_probe`, `render_light`)
-ItemEntityRenderer.renderMultipleFromCount	port	crates/horizon-client/src/item_render.rs::cluster_poses	copies of a stack laid out by depth
+ItemEntityRenderer.renderMultipleFromCount	port	crates/horizon-client/src/item_render/world_sink.rs::cluster_poses	copies of a stack laid out by depth
 ItemFrameRenderer.submit	port	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	frame model, item or map
 ItemFrameRenderer.getRenderOffset	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	offset in front of the wall
 ItemFrameRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	direction, item, rotation, glow and map read there

@@ -44,7 +44,10 @@ def main():
                  lab.ROOT / "crates/horizon-client-render/src/mesher/info.rs",
                  lab.ROOT / "crates/horizon-client-render/src/mesher/tables.rs",
                  lab.ROOT / "crates/horizon-client-render/src/mesher/tints.rs",
-                 lab.ROOT / "crates/horizon-client/src/item_render.rs"])
+                 lab.ROOT / "crates/horizon-client/src/item_render.rs",
+                 lab.ROOT / "crates/horizon-client/src/item_render/resolve.rs",
+                 lab.ROOT / "crates/horizon-client/src/item_render/submit.rs",
+                 lab.ROOT / "crates/horizon-client/src/item_render/world_sink.rs"])
 
 
 if __name__ == "__main__":

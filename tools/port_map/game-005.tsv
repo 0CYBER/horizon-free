@@ -23,8 +23,8 @@ Entity.collideWithShapes	port	crates/horizon-core/src/geometry/movement.rs::reso
 Entity.debugBlockIntersection	skip:debug		debug subscription for the entity block intersection overlay
 Entity.gameEvent	port	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::post_entity_event	gap: minor: only players and mobs (Who) can be the source
 Entity.playSound	port	crates/horizon-client/src/mobs.rs::voice	mobs: the silent gate of Entity.playSound, the getSoundVolume volume and the getVoicePitch pitch at the feet; the player and the other entities have their own sound paths
-Entity.playMuffledStepSound	port	crates/horizon-client/src/motion.rs::MotionWorld::walking_step_sound	gap: minor: players only; mobs play the floor block's own step and never the muffled floor sound under snow, carpet or other combination blocks
-Entity.shouldPlayAmethystStepSound	port	crates/horizon-client/src/motion.rs::MotionWorld::walking_step_sound	gap: minor: only the player chimes on crystal blocks; mobs walking on amethyst stay silent
+Entity.playMuffledStepSound	port	crates/horizon-client/src/motion/world_traits.rs::MotionWorld::walking_step_sound	gap: minor: players only; mobs play the floor block's own step and never the muffled floor sound under snow, carpet or other combination blocks
+Entity.shouldPlayAmethystStepSound	port	crates/horizon-client/src/motion/world_traits.rs::MotionWorld::walking_step_sound	gap: minor: only the player chimes on crystal blocks; mobs walking on amethyst stay silent
 Entity.isInClouds	missing		minor: a happy ghast above the cloud layer should heal a point a second like in rain; only rain and snow count
 Entity.updateSwimming	port	crates/horizon-world/src/swimming.rs::update	the player goes through update_player; mobs never swim in the player sense
 Entity.doWaterSplashEffect	port	crates/horizon-world/src/water_splash.rs::water_splash	sound, bubbles, splashes and the splash event; arrows, mobs and the player each supply a world
@@ -77,10 +77,10 @@ Entity.getInterpolatedBoundingBox	port	crates/horizon-client/src/game/interface/
 Entity.getFirstPassenger	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::sync_riders	gap: minor: one rider id per mob vehicle (extra.rider), not a list
 Entity.hasPassenger	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::sync_riders	gap: minor: one rider id per mob vehicle (extra.rider); the player's vehicle is Game.riding
 Entity.hasIndirectPassenger	skip:other		vehicle chains are seated by position_riders in three passes; no separate lookup is kept
-Entity.isLocalInstanceAuthoritative	port	crates/horizon-client/src/motion.rs::MotionWorld::locally_authoritative	the player's server copy is not authoritative; mobs are always local
-Entity.isLocalClientAuthoritative	inline	crates/horizon-client/src/motion.rs::MotionWorld::locally_authoritative	a ridden vehicle's passenger check is not modelled; the player's own copy decides
+Entity.isLocalInstanceAuthoritative	port	crates/horizon-client/src/motion/world_traits.rs::MotionWorld::locally_authoritative	the player's server copy is not authoritative; mobs are always local
+Entity.isLocalClientAuthoritative	inline	crates/horizon-client/src/motion/world_traits.rs::MotionWorld::locally_authoritative	a ridden vehicle's passenger check is not modelled; the player's own copy decides
 Entity.isClientAuthoritative	skip:other		the host trusts its own player and LAN guests send their moves; there is no per-vehicle authority switch
-Entity.canSimulateMovement	port	crates/horizon-client/src/motion.rs::MotionWorld::can_simulate	gap: minor: always true; the move simulation type of vehicles and remote entities is not consulted
+Entity.canSimulateMovement	port	crates/horizon-client/src/motion/world_traits.rs::MotionWorld::can_simulate	gap: minor: always true; the move simulation type of vehicles and remote entities is not consulted
 Entity.getCollisionHorizontalEscapeVector	inline	crates/horizon-client/src/game/mobs/mounts.rs::escape_vector	gap: minor: only boats use the formula (boat_dismount_location); horses and striders use their own dismount paths
 Entity.getControlledVehicle	skip:other		the player's vehicle is Game.riding and a mob's is extra.mount; the controlling passenger is the first rider
 Entity.createCommandSourceStackForNameResolution	inline	crates/horizon-client/src/game/interface/scoreboard/mod.rs::Game::resolve_component	gap: minor: selector and score parts resolve from the player's view, not from the entity's own position and no-permission source

@@ -80,9 +80,9 @@ ItemTransforms.Deserializer.deserialize	port	crates/horizon-assets/src/model.rs:
 ItemTransforms.Deserializer.getTransform	port	crates/horizon-assets/src/item_bake.rs::BakedItemModel::transform	transform for one display context
 BakedQuad.position	skip:java		record accessor; ModelQuad.positions field
 BakedQuad.packedUV	skip:java		record accessor; ModelQuad.uv field
-BakedQuad.MaterialInfo.of	port	crates/horizon-client/src/item_render.rs::FileSprites::translucent	gap: minor: picks solid or translucent only; no per-material render type or glint sheet
+BakedQuad.MaterialInfo.of	port	crates/horizon-client/src/item_render/file_sprites.rs::FileSprites::translucent	gap: minor: picks solid or translucent only; no per-material render type or glint sheet
 BakedQuad.MaterialInfo.flags	skip:java		translucent and animated bit flags used to skip work; Horizon ticks animated textures by its setting
-ItemQuads.split	port	crates/horizon-client/src/item_render.rs::submit_quads	quads with translucent sprites go to the translucent pass
+ItemQuads.split	port	crates/horizon-client/src/item_render/submit.rs::submit_quads	quads with translucent sprites go to the translucent pass
 QuadCollection.computeMaterialFlags	skip:java		flag bits of the quad list; see BakedQuad.MaterialInfo.flags
 QuadCollection.getQuads	port	crates/horizon-client-render/src/mesher.rs::Mesher::mesh	quads filtered by cull direction
 QuadCollection.materialFlags	skip:java		cached flag bits
