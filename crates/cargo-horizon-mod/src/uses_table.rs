@@ -70,10 +70,15 @@ pub(crate) fn scan_with_game(
         Ok(input) => input,
         Err(scanned) => return Ok(scanned),
     };
-    // No manifest form names a hook version today (the schema refuses `hook_version`).
+    // A hook can change its contract without changing its Rust signature. Record the
+    // originating SDK's version for each used hook without asking authors to list them.
     let manifest = ManifestFacts {
         names: input.manifest_names,
-        hook_versions: Default::default(),
+        hook_versions: surface
+            .hooks
+            .iter()
+            .filter_map(|h| Some((h.id.strip_prefix("hook:")?.to_owned(), h.contract.version)))
+            .collect(),
     };
     let mut uses = match uses_contained(
         entry,

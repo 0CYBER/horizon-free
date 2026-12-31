@@ -1,7 +1,7 @@
 //! Registry versions can target the same Minecraft release and different Horizon wire
 //! layouts. Use the instance's signed SDK descriptions. Never execute a guest to check it.
 use super::{incompatible_wasm, index, installed, tr, trf};
-use crate::native_mods::sdk_cache::LocalFit;
+use crate::native_mods::sdk_cache::{History, LocalFit};
 use horizon_platform::mod_package::{manifest, mod_surface::boundary::Boundary, Package};
 use horizon_release_sign::dist::{File, Releases};
 use std::cell::{OnceCell, RefCell};
@@ -18,6 +18,7 @@ pub(crate) struct Target {
     game: OnceCell<Option<Game>>,
     /// The same game, for the fit of native mods.
     native: OnceCell<Option<LocalFit>>,
+    native_history: History,
 }
 
 impl Target {
@@ -28,16 +29,29 @@ impl Target {
         }
     }
 
+    pub(crate) fn with_native_history(mut self, history: History) -> Self {
+        self.native_history = history;
+        self
+    }
+
     /// The build native mods are compared with. Workers only: naming it can read its release.
     pub(super) fn native(&self) -> Option<&LocalFit> {
         self.native
-            .get_or_init(|| LocalFit::for_version(self.tag.clone()?))
+            .get_or_init(|| {
+                Some(
+                    LocalFit::for_version(self.tag.clone()?)?
+                        .with_history(self.native_history.clone()),
+                )
+            })
             .as_ref()
     }
 
     #[cfg(test)]
     pub(super) fn plays_native(&self, build: LocalFit) {
-        assert!(self.native.set(Some(build)).is_ok());
+        assert!(self
+            .native
+            .set(Some(build.with_history(self.native_history.clone())))
+            .is_ok());
     }
 
     /// The picker needs positive evidence; "not known to be refused" isn't a fit.
@@ -57,7 +71,7 @@ impl Target {
         if game.is_none() {
             return Err(not_comparable().into());
         }
-        if inspect_on(Some(self), package, path)?.is_some() {
+        if inspect_on(Some(self), package, path, false)?.is_some() {
             return Ok(false);
         }
         if unverified_on(Some(self), package, path)? {
@@ -279,11 +293,16 @@ pub(super) fn listed(v: &index::Version) -> Option<String> {
 }
 
 /// A proven mismatch can skip a version. A read or verification error must abort instead.
-pub(super) fn inspect(package: &Package, path: &Path) -> Result<Option<String>, String> {
+pub(super) fn inspect(
+    package: &Package,
+    path: &Path,
+    require_match: bool,
+) -> Result<Option<String>, String> {
     inspect_on(
         crate::game_shader_api::wasm_target().as_deref(),
         package,
         path,
+        require_match,
     )
 }
 
@@ -292,6 +311,7 @@ fn inspect_on(
     target: Option<&Target>,
     package: &Package,
     path: &Path,
+    require_match: bool,
 ) -> Result<Option<String>, String> {
     let Some(wasm) = index::Wasm::inspect(package, path)? else {
         return Ok(None);
@@ -300,6 +320,14 @@ fn inspect_on(
         return Ok(Some(incompatible_wasm(&why)));
     }
     let game = target.and_then(|target| target.game());
+    // A missing description ordinarily leaves the decision to the game. Do not expand
+    // cross-release support on that basis, even for an old index with no Wasm metadata.
+    if require_match
+        && !matches!((&wasm.sdk, game), (Some(sdk), Some(g)) if
+        manifest::revision(sdk) && g.pins.contains_key(sdk))
+    {
+        return Ok(Some(not_comparable().to_owned()));
+    }
     // A game that says nothing of it judges the mod by all it imports.
     let by_use = match game {
         Some(game) if !wasm.unused_denied_calls.is_empty() => game.loads_by_use(true)?,
@@ -342,7 +370,7 @@ fn refused_on(target: &Target, home: &Path, files: &[String]) -> Refused {
         let Ok(package) = Package::read(&path) else {
             continue;
         };
-        match inspect_on(Some(target), &package, &path) {
+        match inspect_on(Some(target), &package, &path, false) {
             Ok(Some(why)) => {
                 found.files.insert(file.clone(), why);
             }
@@ -389,7 +417,7 @@ pub(super) mod tests {
     use crate::browser::horizon::{
         install_from, install_planned, install_version, installable, project_of,
         tests::{sample, wasm_importing},
-        update_from, Files,
+        update_from, Files, Pick,
     };
     use horizon_platform::mod_package::mod_surface::boundary::Loads;
     use horizon_release_sign::dist::Tag;
@@ -447,9 +475,26 @@ pub(super) mod tests {
     }
 
     pub(in super::super) fn on_build(dir: &Path, build: &str, run: impl FnOnce()) {
+        on_build_for_game(dir, build, super::super::GAME, run);
+    }
+
+    pub(in super::super) fn on_build_for_game(
+        dir: &Path,
+        build: &str,
+        minecraft: &str,
+        run: impl FnOnce(),
+    ) {
         crate::game_shader_api::tests::with_game(&[], || {
             let target = crate::game_shader_api::wasm_target().unwrap();
             assert!(target.game.set(Some(game(dir, build))).is_ok());
+            target.plays_native(LocalFit::published_for_game(
+                &dir.join("target-sdk").join(minecraft).join(build),
+                build,
+                "same",
+                None,
+                true,
+                minecraft,
+            ));
             run()
         });
     }
@@ -518,6 +563,61 @@ built_with = "test"
             .into();
         index.projects = vec![p];
         index
+    }
+
+    #[test]
+    fn an_old_wasm_release_needs_a_verified_wire_match_even_without_index_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = registry(dir.path());
+        for v in &mut index.projects[0].versions {
+            v.game = "26.1".into();
+        }
+        let p = &index.projects[0];
+        let newest = &p.versions[0];
+        assert!(newest.wasm.is_none());
+        assert_eq!(
+            super::super::fit::known(
+                p,
+                newest,
+                OLD,
+                None,
+                Some(&newest.api),
+                Some(super::super::GAME),
+            ),
+            super::super::fit::Verdict::Untested
+        );
+        let item = project_of(&index, p).unwrap();
+        assert!(item.support().installable());
+        let home = dir.path().join("profile");
+        fs::create_dir_all(&home).unwrap();
+        let install = |version| {
+            install_planned(
+                &index,
+                &Files::LOCAL,
+                p,
+                &home,
+                Pick {
+                    exact: Some(version),
+                    back: None,
+                },
+                || Ok(()),
+                &|_, _| {},
+            )
+        };
+        crate::game_shader_api::tests::with_game(&[], || {
+            assert!(install(&p.versions[1]).is_err());
+            assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
+        });
+        on_build(dir.path(), OLD, || {
+            assert!(install_from(&index, &Files::LOCAL, &item, &home, &|_, _| {}).is_err());
+            assert!(install(newest).is_err());
+            assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
+            assert_eq!(install(&p.versions[1]).unwrap()[0].version, "1.0.0");
+            assert_eq!(
+                index::sha256_file(&home.join("horizon-mods/coords_hud.hmod")).unwrap(),
+                p.versions[1].file.sha256
+            );
+        });
     }
 
     #[test]
@@ -1000,12 +1100,19 @@ built_with = "test"
             let package = Package::read(&path).unwrap();
             version.wasm = index::Wasm::inspect(&package, &path).unwrap();
             on_build(dir.path(), build, || {
-                assert_eq!(inspect(&package, &path).unwrap().is_none(), fits, "{build}");
+                assert_eq!(
+                    inspect(&package, &path, false).unwrap().is_none(),
+                    fits,
+                    "{build}"
+                );
                 assert_eq!(listed(&version).is_none(), fits, "{build}");
             });
             // Neither offers it before the game's rule is known.
             assert!(listed(&version).is_some(), "{build}");
-            assert!(inspect(&package, &path).unwrap().is_some(), "{build}");
+            assert!(
+                inspect(&package, &path, false).unwrap().is_some(),
+                "{build}"
+            );
         }
         // The game's description is published but not on this machine yet.
         let uncached = game(dir.path(), NEW);

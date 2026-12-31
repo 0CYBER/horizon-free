@@ -25,10 +25,12 @@ use crate::rust_toolchain;
 use horizon_platform::mod_package::mod_surface;
 use horizon_platform::mod_package::sdk::{self, Asset, Index, Kind, Side, INDEX};
 use horizon_release_sign::{PublicKey, SIGNATURE, SIGNATURE_V2, SUMS};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Replaces the base SDK releases are read from: a URL, or a folder holding `sdk-<build id>/`
 /// folders (and game releases' folders, for their build ids).
@@ -587,6 +589,121 @@ pub(super) fn index(base: &Base, commit: &str) -> Result<Sdk, Refusal> {
 }
 
 fn index_in(root: &Path, base: &Base, commit: &str) -> Result<Sdk, Refusal> {
+    index_in_for(root, base, commit, IndexUse::Build)
+}
+
+/// Limit distinct historical SDK requests to an online source, including misses.
+const MAX_HISTORY: usize = 8;
+
+#[derive(Default)]
+struct HistoryReads {
+    checked: BTreeMap<String, Option<mod_surface::Surface>>,
+    uncached: usize,
+}
+
+/// Shared by all native comparisons within one operation. A fresh operation can retry evidence
+/// that was unavailable, or recheck it against a newly published SDK and current trust records.
+#[derive(Clone, Default)]
+pub(crate) struct History {
+    reads: Rc<RefCell<HistoryReads>>,
+    #[cfg(test)]
+    test_cache: Option<PathBuf>,
+}
+
+impl History {
+    #[cfg(test)]
+    pub(crate) fn test_at(cache: PathBuf) -> Self {
+        Self {
+            test_cache: Some(cache),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_source_requests(&self) -> usize {
+        self.reads.borrow().uncached
+    }
+
+    fn cache_root(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(dir) = &self.test_cache {
+            return dir.clone();
+        }
+        root()
+    }
+
+    pub(super) fn read(
+        &self,
+        base: &Base,
+        commit: &str,
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<Option<mod_surface::Surface>, Refusal> {
+        stop().map_err(|_| Refusal::Cancelled)?;
+        let mut reads = self.reads.borrow_mut();
+        if let Some(surface) = reads.checked.get(commit) {
+            return Ok(surface.clone());
+        }
+        let online = matches!(&base.from, Source::Listed(_) | Source::Url(_));
+        let mut charged = false;
+        let mut deferred = false;
+        let mut allow_request = || {
+            if online && !charged {
+                if reads.uncached >= MAX_HISTORY {
+                    deferred = true;
+                    return false;
+                }
+                reads.uncached += 1;
+                charged = true;
+            }
+            true
+        };
+        // Historical API evidence needs the verified index and surface, without a compiler.
+        let source = index_in_for_with_request(
+            &self.cache_root(),
+            base,
+            commit,
+            IndexUse::Surface,
+            &mut allow_request,
+        );
+        let original = match source {
+            Ok(source) if source.vouched => {
+                surface_with_request(&source, base, &mut allow_request).map(Some)
+            }
+            Ok(_) => Ok(None),
+            Err(why) => Err(why),
+        };
+        stop().map_err(|_| Refusal::Cancelled)?;
+        let original = match original {
+            Ok(surface) => surface,
+            Err(Refusal::Cancelled) => return Err(Refusal::Cancelled),
+            Err(_) => None,
+        };
+        if !deferred {
+            reads.checked.insert(commit.to_owned(), original.clone());
+        }
+        Ok(original)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum IndexUse {
+    Build,
+    Surface,
+}
+
+fn index_in_for(root: &Path, base: &Base, commit: &str, purpose: IndexUse) -> Result<Sdk, Refusal> {
+    index_in_for_with_request(root, base, commit, purpose, || true)
+}
+
+/// Read and authenticate the kept index first. Only a missing or superseded index requests I/O
+/// from the release source.
+fn index_in_for_with_request(
+    root: &Path,
+    base: &Base,
+    commit: &str,
+    purpose: IndexUse,
+    allow_request: impl FnOnce() -> bool,
+) -> Result<Sdk, Refusal> {
     let build = shown(commit, None);
     if !super::is_revision(commit) {
         return Err(Refusal::Refused {
@@ -599,7 +716,7 @@ fn index_in(root: &Path, base: &Base, commit: &str) -> Result<Sdk, Refusal> {
         .map_err(|error| Refusal::Cache(super::cache_error(error)))?;
     if let Ok(bytes) = fs::read(dir.join(INDEX)) {
         // Written only once verified: read as the same checks would, without the signature.
-        if let Ok(mut sdk) = checked(&bytes, commit, dir.clone()) {
+        if let Ok(mut sdk) = checked(&bytes, commit, dir.clone(), purpose) {
             sdk.vouched = vouched(base, &base.kept_keys, commit, &dir, &bytes);
             // The current list pins a different index than the one kept (a
             // republished SDK for this commit): fetch the pinned one fresh
@@ -607,15 +724,19 @@ fn index_in(root: &Path, base: &Base, commit: &str) -> Result<Sdk, Refusal> {
             // SHA a build key would then reuse. Offline (the fetch fails) the
             // kept index stands, as it did: the slice paths still refuse
             // anything today's pin does not agree with.
-            if !sdk.vouched && base.pin(&tag(commit), INDEX).is_some() {
-                if let Ok(fresh) = fetched(base, commit, dir.clone()) {
+            if !sdk.vouched && base.pin(&tag(commit), INDEX).is_some() && allow_request() {
+                if let Ok(fresh) = fetched(base, commit, dir.clone(), purpose) {
                     return Ok(fresh);
                 }
             }
             return Ok(sdk);
         }
     }
-    fetched(base, commit, dir)
+    if allow_request() {
+        fetched(base, commit, dir, purpose)
+    } else {
+        Err(Refusal::NoSdk { build })
+    }
 }
 
 /// Whether today's list or roles vouch for the index `bytes` kept in `dir`: the list's pin when
@@ -659,7 +780,7 @@ fn downloadable(sdk: &Sdk, base: &Base) -> Result<(), Refusal> {
 /// Build `commit`'s index fetched afresh and kept in `dir`: at the list's pin when the list names
 /// its SDK, else signed for exactly `sdk-<build id>` by the current release keys (neither a game
 /// release's sums nor another build's SDK pass for it), with that proof kept beside it.
-fn fetched(base: &Base, commit: &str, dir: PathBuf) -> Result<Sdk, Refusal> {
+fn fetched(base: &Base, commit: &str, dir: PathBuf, purpose: IndexUse) -> Result<Sdk, Refusal> {
     let build = shown(commit, None);
     let tag = tag(commit);
     let unread = |unread| unread_as(unread, &build);
@@ -704,7 +825,7 @@ fn fetched(base: &Base, commit: &str, dir: PathBuf) -> Result<Sdk, Refusal> {
             build: build.clone(),
         })?;
     let bytes = files[0].as_deref().unwrap_or_default();
-    let mut sdk = checked(bytes, commit, dir.clone())?;
+    let mut sdk = checked(bytes, commit, dir.clone(), purpose)?;
     for (name, proof) in names.iter().zip(&files).skip(1) {
         write_whole(&dir.join(name), proof.as_deref().unwrap_or_default())?;
     }
@@ -779,7 +900,9 @@ fn newer(sdk: &Sdk, refusal: sdk::Refusal) -> Refusal {
 /// `sdk`, before anything is downloaded on its word: a kept index today's list and roles no longer
 /// vouch for is fetched again, and must be the same.
 fn vouch(sdk: &Sdk, base: &Base) -> Result<(), Refusal> {
-    if sdk.vouched || fetched(base, sdk.commit(), sdk.dir.clone())?.sha256 == sdk.sha256 {
+    if sdk.vouched
+        || fetched(base, sdk.commit(), sdk.dir.clone(), IndexUse::Surface)?.sha256 == sdk.sha256
+    {
         return Ok(());
     }
     Err(Refusal::Refused {
@@ -788,8 +911,8 @@ fn vouch(sdk: &Sdk, base: &Base) -> Result<(), Refusal> {
     })
 }
 
-/// `bytes` read as build `commit`'s index, its toolchain this launcher's.
-fn checked(bytes: &[u8], commit: &str, dir: PathBuf) -> Result<Sdk, Refusal> {
+/// `bytes` read as build `commit`'s index, requiring this launcher's toolchain for builds.
+fn checked(bytes: &[u8], commit: &str, dir: PathBuf, purpose: IndexUse) -> Result<Sdk, Refusal> {
     let build = shown(commit, None);
     let index = Index::read(bytes, commit).map_err(|refusal| match refusal {
         sdk::Refusal::Schema(schema) => Refusal::UpdateLauncher {
@@ -816,21 +939,23 @@ fn checked(bytes: &[u8], commit: &str, dir: PathBuf) -> Result<Sdk, Refusal> {
             why: other.to_string(),
         },
     })?;
-    let build = shown(commit, index.build.nightly.as_deref());
-    let rust = &index.toolchain.rust;
-    match compare_versions(rust, rust_toolchain::VERSION) {
-        Some(std::cmp::Ordering::Equal) => {}
-        Some(std::cmp::Ordering::Greater) | None => {
-            return Err(Refusal::UpdateLauncher {
-                build,
-                what: trf("Rust {rust}", &[("rust", rust)]),
-            });
-        }
-        Some(std::cmp::Ordering::Less) => {
-            return Err(Refusal::OlderRust {
-                build,
-                rust: rust.clone(),
-            });
+    if matches!(purpose, IndexUse::Build) {
+        let build = shown(commit, index.build.nightly.as_deref());
+        let rust = &index.toolchain.rust;
+        match compare_versions(rust, rust_toolchain::VERSION) {
+            Some(std::cmp::Ordering::Equal) => {}
+            Some(std::cmp::Ordering::Greater) | None => {
+                return Err(Refusal::UpdateLauncher {
+                    build,
+                    what: trf("Rust {rust}", &[("rust", rust)]),
+                });
+            }
+            Some(std::cmp::Ordering::Less) => {
+                return Err(Refusal::OlderRust {
+                    build,
+                    rust: rust.clone(),
+                });
+            }
         }
     }
     Ok(Sdk {
@@ -852,6 +977,15 @@ fn compare_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
 /// The surface of `sdk`'s build: the kept copy while the index still lists exactly it, else
 /// fetched from `base` and checked against the index, then kept. Small (under 1.5 MB) and kept, so a fit is told offline once a build was seen.
 pub(super) fn surface(sdk: &Sdk, base: &Base) -> Result<mod_surface::Surface, Refusal> {
+    surface_with_request(sdk, base, || true)
+}
+
+/// Read and verify the kept surface before asking the release source for another copy.
+fn surface_with_request(
+    sdk: &Sdk,
+    base: &Base,
+    allow_request: impl FnOnce() -> bool,
+) -> Result<mod_surface::Surface, Refusal> {
     const NAME: &str = "surface.json";
     let build = sdk.shown();
     let refused = |why: String| Refusal::Refused {
@@ -866,6 +1000,9 @@ pub(super) fn surface(sdk: &Sdk, base: &Base) -> Result<mod_surface::Surface, Re
         Ok(bytes) if sdk.index.verify(NAME, bytes.as_slice()).is_ok() => bytes,
         _ => {
             downloadable(sdk, base)?;
+            if !allow_request() {
+                return Err(Refusal::NoSdk { build });
+            }
             let bytes = base
                 .small_set(
                     &tag(sdk.commit()),

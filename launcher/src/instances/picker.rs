@@ -8,6 +8,7 @@ use crate::backend::{
 };
 use crate::browser::horizon::wanted::{Stamp, Wanted};
 use crate::i18n::{tr, trf};
+use crate::native_mods::sdk_cache::History;
 use crate::{browser, native_mods, native_status, version_groups};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -61,11 +62,13 @@ impl Choice {
         Ok(())
     }
 
-    fn fits(&self, wanted: &Wanted, stop: &Stop) -> Result<bool, String> {
+    fn fits(&self, wanted: &Wanted, history: &History, stop: &Stop) -> Result<bool, String> {
         if self.installed {
             self.files(false)?;
         }
-        wanted.fits(&self.tag, self.minecraft.as_deref(), &|| stop.check())
+        wanted.fits(&self.tag, self.minecraft.as_deref(), history, &|| {
+            stop.check()
+        })
     }
 }
 
@@ -81,9 +84,10 @@ pub fn suggest(
     if wanted.empty() || stop.check().is_err() {
         return None;
     }
+    let history = History::default();
     let choice = selection::matching(choices, current, |candidate| {
         stop.check()?;
-        candidate.fits(&wanted, stop)
+        candidate.fits(&wanted, &history, stop)
     })?;
     if stop.check().is_err() || !wanted.unchanged(home).ok()? {
         return None;
@@ -208,7 +212,7 @@ impl Request {
             return Err(changed());
         }
         stop.check()?;
-        if !self.choice.fits(&wanted, stop)? {
+        if !self.choice.fits(&wanted, &History::default(), stop)? {
             return Err(mismatch(tag));
         }
         let selected_build = native_mods::checked_about(tag)?;
@@ -257,8 +261,12 @@ impl Request {
             if now.files != wanted.files {
                 return Err(changed());
             }
-            if !now.fits(tag, self.choice.minecraft.as_deref(), &|| stop.check())?
-                || (build && !now.built(actual, tag)?)
+            if !now.fits(
+                tag,
+                self.choice.minecraft.as_deref(),
+                &History::default(),
+                &|| stop.check(),
+            )? || (build && !now.built(actual, tag)?)
             {
                 return Err(mismatch(tag));
             }

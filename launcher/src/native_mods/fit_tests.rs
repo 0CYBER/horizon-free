@@ -951,20 +951,35 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
 #[test]
 fn only_api_source_with_matching_uses_can_cross_the_game_upgrade() {
     let dir = project_dir("fit-previous", Some(&[("fn:give", "h1")]), None);
-    let verdict = |game: &str| {
+    let verdict = |game: &str, api: &str, hash: &str| {
         let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
         let project = api::Project::read(&bundle).unwrap();
         judge_with_game_loader(
             &project,
             OTHER_BUILD,
             game,
-            &mut || Ok(Rc::new(surface(&[("fn:give", "h1")]))),
+            api,
+            &mut || Ok(Rc::new(surface(&[("fn:give", hash)]))),
+            &mut |_| panic!("a mod using no hooks needs no other SDK"),
             &mut || panic!("cross-game fit must never use game-code fingerprints"),
         )
         .unwrap()
     };
-    assert!(matches!(verdict("26.4.1"), Verdict::Fits { .. }));
-    assert!(matches!(verdict("26.5"), Verdict::Exact { .. }));
+    for game in ["26.4.1", "26.5", "28.2.1"] {
+        assert!(matches!(verdict(game, "0.2", "h1"), Verdict::Fits { .. }));
+    }
+    assert!(matches!(
+        verdict("26.2", "0.2", "h1"),
+        Verdict::Exact { .. }
+    ));
+    assert!(matches!(
+        verdict("26.5", "0.3", "h1"),
+        Verdict::Exact { .. }
+    ));
+    assert!(matches!(
+        verdict("26.5", "0.2", "h2"),
+        Verdict::DoesNotFit { .. }
+    ));
     let path = dir.join("horizon-mod.toml");
     let base = std::fs::read_to_string(&path).unwrap();
     for row in [
@@ -972,8 +987,68 @@ fn only_api_source_with_matching_uses_can_cross_the_game_upgrade() {
         "[[internals]]\nkind='fn'\npath='game::helper'\nhash='int_h1'\n",
     ] {
         std::fs::write(&path, format!("{base}\n{row}")).unwrap();
-        assert!(matches!(verdict("26.4.1"), Verdict::Exact { .. }));
+        assert!(matches!(
+            verdict("26.4.1", "0.2", "h1"),
+            Verdict::Exact { .. }
+        ));
+        assert!(matches!(
+            verdict("27.1", "0.2", "h1"),
+            Verdict::Exact { .. }
+        ));
     }
+    std::fs::write(&path, base).unwrap();
+    std::fs::remove_file(dir.join(uses::USES_FILE)).unwrap();
+    assert!(matches!(
+        verdict("27.1", "0.2", "h1"),
+        Verdict::NoList { .. }
+    ));
+    assert!(matches!(
+        verdict("26.4.1", "0.2", "h1"),
+        Verdict::Untested { .. }
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cross_game_hook_history_can_be_missing_but_cancellation_propagates() {
+    let dir = project_dir(
+        "fit-hook-history",
+        Some(&[("hook:player_logged_in", "h1")]),
+        None,
+    );
+    let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+    let project = api::Project::read(&bundle).unwrap();
+    let target: mod_surface::Surface = serde_json::from_value(serde_json::json!({
+        "schema": mod_surface::SCHEMA, "hash": "s",
+        "hooks": [{
+            "id": "hook:player_logged_in", "hash": "h1", "version": 2,
+            "side": "server", "contract": "listen", "arguments": [],
+        }],
+    }))
+    .unwrap();
+    let verdict = |history: Result<Option<mod_surface::Surface>, sdk_cache::Refusal>| {
+        judge_with_game_loader(
+            &project,
+            OTHER_BUILD,
+            "26.5",
+            &bundle.manifest.api,
+            &mut || Ok(Rc::new(target.clone())),
+            &mut |made_for| {
+                assert_eq!(made_for, bundle.native().horizon);
+                history.clone()
+            },
+            &mut || panic!("cross-game fit must never use game-code fingerprints"),
+        )
+    };
+    assert!(matches!(verdict(Ok(None)), Ok(Verdict::NoList { .. })));
+    assert!(matches!(
+        verdict(Ok(Some(target.clone()))),
+        Ok(Verdict::Fits { .. })
+    ));
+    assert_eq!(
+        verdict(Err(sdk_cache::Refusal::Cancelled)),
+        Err(sdk_cache::Refusal::Cancelled)
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

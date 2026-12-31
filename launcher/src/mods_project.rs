@@ -16,7 +16,7 @@ use gpui::img;
 use horizon_launcher::browser::{
     self,
     details::{self, Dependency, DependencyKind, Details, Environment, Filters, Image, Sort, Tags},
-    images, java, Kind as PackKind, Project, SourceId, Support, Version,
+    horizon, images, java, Kind as PackKind, Project, SourceId, Support, Version,
 };
 use horizon_theme::glass::{fill, ink};
 use std::collections::{HashMap, HashSet};
@@ -107,6 +107,8 @@ const TABS: [(Tab, &str); 3] = [
 /// The open project page.
 pub(super) struct Opened {
     pub(super) project: Project,
+    /// The open page's own check, separate from search results.
+    pub(super) about: Option<Option<horizon::fit::About>>,
     /// The project is as its source has it. Not yet for one opened from the installed list,
     /// which keeps no versions or loaders: how well it runs is not judged until then.
     looked_up: bool,
@@ -188,6 +190,7 @@ impl Browse {
 /// What the background sends this module.
 pub(super) enum Loaded {
     Project(u64, Box<Project>),
+    OpenedAbout(u64, Option<Box<horizon::fit::About>>),
     Details((SourceId, String), Result<Arc<Details>, String>),
     Versions(u64, Result<Vec<ProjectVersion>, String>),
     PackReview(u64, Result<browser::installed::PackReview, String>),
@@ -340,7 +343,7 @@ impl Launcher {
         let loaded = match loaded {
             Loaded::Project(request, project) => {
                 if self.mods.browse.load_project(request, (*project).clone()) {
-                    self.check_opened(&project);
+                    self.mods_opened_about(request, &project);
                     self.mods_check(vec![*project]);
                 }
                 return;
@@ -355,6 +358,14 @@ impl Launcher {
         }
         match loaded {
             Loaded::Project(..) => {}
+            Loaded::OpenedAbout(request, about) => {
+                if let Some(o) = b.open.as_mut().filter(|o| o.request == request) {
+                    o.about = Some(about.map(|mut about| {
+                        about.refresh_language();
+                        *about
+                    }));
+                }
+            }
             Loaded::Details(key, d) => {
                 b.details_cache.insert(key.clone(), d.clone());
                 if let Some(o) = open(b, &key) {
@@ -456,7 +467,36 @@ impl Launcher {
                 let _ = tx.send(Event::Loaded(loaded));
             });
         });
+        if looked_up {
+            self.mods_opened_about(request, &project);
+        }
         self.mods.browse.open = Some(Opened::new(project, request, looked_up));
+    }
+
+    /// Only an open project can offer a release beyond the ordinary target rules.
+    fn mods_opened_about(&self, request: u64, project: &Project) {
+        if project.source != SourceId::Horizon || project.kind != PackKind::Mod {
+            return;
+        }
+        let (tx, id) = (self.mods.tx.clone(), project.id.clone());
+        let instance = self.selected_instance().cloned();
+        std::thread::spawn(move || {
+            let instance = instance.unwrap_or_else(horizon_launcher::instances::selected);
+            let _game = horizon_launcher::game_shader_api::for_home(&instance.home);
+            let browser = horizon::fit::Browser::new(Some(&instance)).ok();
+            let first = browser.as_ref().and_then(|b| b.about_opened(&id, false));
+            let checking = first.as_ref().is_some_and(|a| a.checking);
+            let send = |about: Option<horizon::fit::About>| {
+                tx.send(Event::Loaded(Loaded::OpenedAbout(
+                    request,
+                    about.map(Box::new),
+                )))
+            };
+            if let (Ok(()), Some(browser)) = (send(first), browser.filter(|_| checking)) {
+                browser.prepare();
+                let _ = send(browser.about_opened(&id, true));
+            }
+        });
     }
 
     /// The image of `url` at `size`: ready on disk, loading in the background, or unavailable
@@ -1365,6 +1405,7 @@ impl Launcher {
                 Some(Ok(d)) => self.mods_gallery(&d.gallery, shot, cx),
             },
             Tab::Versions => {
+                let about = self.mods.about(&p);
                 match &versions {
                     None => centered(tr("Loading…"), &t),
                     Some(Err(e)) => notice(e.clone(), &t),
@@ -1391,7 +1432,7 @@ impl Launcher {
                             if let Some(f) = file {
                                 detail.push(format!("{} · {:.1} MB", f.name, f.size as f64 / 1e6));
                             }
-                            let report = self.mods.about(&p).and_then(|a| a.report(v));
+                            let report = about.and_then(|a| a.report(v));
                             let row = if let Some(report) = report.filter(|_| v.blocked.is_none()) {
                                 detail.insert(0, report.target.clone());
                                 let title = format!("{} {}", p.title, v.number);
@@ -1438,11 +1479,45 @@ impl Launcher {
                             if p.source != SourceId::Horizon {
                                 return row;
                             }
+                            let install_earlier = about
+                                .and_then(|about| about.earlier_offer(v))
+                                .filter(|_| v.blocked.is_none() && self.mods.java.is_none())
+                                .map(|offer| {
+                                    let install = button(
+                                        format!("mods-install-earlier-{i}"),
+                                        tr("Install"),
+                                        Kind::Secondary,
+                                        &t,
+                                    );
+                                    if busy.is_some() {
+                                        return disabled(install);
+                                    }
+                                    let project = Box::new(p.clone());
+                                    let offer = Box::new(offer.clone());
+                                    install.on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            this.mods_install(
+                                                crate::mods_page::InstallRequest::Earlier(
+                                                    project.clone(),
+                                                    offer.clone(),
+                                                ),
+                                            );
+                                            cx.notify();
+                                        },
+                                    ))
+                                });
                             div()
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
-                                .child(row)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(div().flex_1().child(row))
+                                        .children(install_earlier),
+                                )
                                 .children(v.blocked.as_ref().map(|why| {
                                     text(theme::UI).text_color(t.danger).child(why.clone())
                                 }))
@@ -1652,6 +1727,7 @@ impl Opened {
     fn new(project: Project, request: u64, looked_up: bool) -> Self {
         Self {
             project,
+            about: None,
             looked_up,
             request,
             tab: Tab::Description,

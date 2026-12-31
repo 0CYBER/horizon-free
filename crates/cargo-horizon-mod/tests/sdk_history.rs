@@ -8,6 +8,7 @@ use std::{fs, path::Path, process::Command};
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const COMPATIBLE: &str = "dddddddddddddddddddddddddddddddddddddddd";
 
 fn release(root: &Path, key: &SigningKey, build: &str, previous: Option<&str>, steps: &[&str]) {
     let folder = root.join(format!("sdk-{build}"));
@@ -21,7 +22,7 @@ fn release(root: &Path, key: &SigningKey, build: &str, previous: Option<&str>, s
             HookEngine::default(),
             Counterparts::default(),
             HookContract {
-                version: if build == A { 1 } else { 2 },
+                version: if build == B { 2 } else { 1 },
                 side: Side::Server,
                 contract: HookKind::Listen,
                 scope: None,
@@ -60,7 +61,12 @@ fn release(root: &Path, key: &SigningKey, build: &str, previous: Option<&str>, s
     fs::write(&slice, b"compiled").unwrap();
     let info = sdk::Build {
         commit: build.into(),
-        game: sdk::GAME.into(),
+        game: if build == COMPATIBLE {
+            "28.1"
+        } else {
+            sdk::GAME
+        }
+        .into(),
         date: "2026-12-01".into(),
         nightly: None,
     };
@@ -86,6 +92,102 @@ fn release(root: &Path, key: &SigningKey, build: &str, previous: Option<&str>, s
     )
     .unwrap();
     fs::remove_file(slice).unwrap();
+}
+
+#[test]
+#[ignore = "daily"]
+fn compatible_only_preserves_pins_when_cargo_names_a_different_sdk_source() {
+    let project = tempfile::tempdir().unwrap();
+    for native in [true, false] {
+        let root = project.path().join(if native { "native" } else { "wasm" });
+        fs::create_dir_all(&root).unwrap();
+        let mut manifest =
+            "id='example'\nname='Example'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n"
+                .to_owned();
+        let mut cargo = "[package]\nname='example'\nversion='0.1.0'\n\
+            [dependencies]\nhorizon-mod-api={path='../other-sdk/crates/horizon-mod-api'}\n"
+            .to_owned();
+        if native {
+            manifest.push_str(&format!(
+                "[native]\ngame='{}'\nhorizon='{A}'\nmixins='{A}'\n",
+                sdk::GAME
+            ));
+        } else {
+            cargo.push_str(&format!("[package.metadata.horizon]\nsdk='{A}'\n"));
+        }
+        fs::write(root.join(MANIFEST), &manifest).unwrap();
+        fs::write(root.join("Cargo.toml"), &cargo).unwrap();
+        let refused = Command::new(env!("CARGO_BIN_EXE_cargo-horizon-mod"))
+            .args(["update", "--compatible-only", "--horizon", COMPATIBLE])
+            .current_dir(&root)
+            .env("HORIZON_HOME", project.path().join("home"))
+            .env("HORIZON_SDK_BASE", project.path().join("absent-mirror"))
+            .output()
+            .unwrap();
+        assert!(!refused.status.success(), "{refused:?}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            stderr.contains("E_SDK_SOURCE") && stderr.contains("SDK pins unchanged"),
+            "{refused:?}"
+        );
+        assert_eq!(fs::read_to_string(root.join(MANIFEST)).unwrap(), manifest);
+        assert_eq!(fs::read_to_string(root.join("Cargo.toml")).unwrap(), cargo);
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn compatible_only_moves_source_pins_across_releases_and_stops_at_a_changed_hook() {
+    let project = tempfile::tempdir().unwrap();
+    let mirror = project.path().join("mirror");
+    let key = SigningKey::generate().unwrap().0;
+    release(&mirror, &key, A, None, &[]);
+    release(&mirror, &key, B, Some(A), &["changed hook"]);
+    release(&mirror, &key, COMPATIBLE, Some(A), &[]);
+    let run = |cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cargo-horizon-mod"))
+            .args(args)
+            .current_dir(cwd)
+            .env("HORIZON_SDK_BASE", &mirror)
+            .env("HORIZON_HOME", project.path().join("home"))
+            .env(SDK_KEY_VAR, key.public_base64())
+            .output()
+            .unwrap()
+    };
+    for template in ["native", "wasm"] {
+        let made = run(
+            project.path(),
+            &["new", template, "--template", template, "--horizon", A],
+        );
+        assert!(made.status.success(), "{made:?}");
+        let root = project.path().join(template);
+        let pin = root.join(if template == "native" {
+            MANIFEST
+        } else {
+            "Cargo.toml"
+        });
+        let src = root.join("src/lib.rs");
+        let source = "fn example_event() {}\n";
+        fs::write(&src, source).unwrap();
+        let original = fs::read(&pin).unwrap();
+        let update = |to| run(&root, &["update", "--compatible-only", "--horizon", to]);
+
+        let broken = update(B);
+        assert!(!broken.status.success(), "{broken:?}");
+        assert!(
+            String::from_utf8_lossy(&broken.stdout).contains("example_event"),
+            "{broken:?}"
+        );
+        assert_eq!(fs::read(&pin).unwrap(), original);
+        let ok = update(COMPATIBLE);
+        assert!(ok.status.success(), "{ok:?}");
+        let moved = fs::read_to_string(&pin).unwrap();
+        assert!(moved.contains(COMPATIBLE), "{moved}");
+        if template == "native" {
+            assert!(moved.contains("28.1"), "{moved}");
+        }
+        assert_eq!(fs::read_to_string(&src).unwrap(), source);
+    }
 }
 
 #[test]

@@ -107,6 +107,25 @@ pub(super) fn judge_all(
     can_recover: bool,
     stop: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<(String, fit::Verdict)>, sdk_cache::Refusal> {
+    judge_all_with_history(
+        projects,
+        sdk,
+        base,
+        can_recover,
+        &sdk_cache::History::default(),
+        stop,
+    )
+}
+
+/// Reuses historical lookups if another pass checks the same native update.
+pub(super) fn judge_all_with_history(
+    projects: &[api::Project<'_>],
+    sdk: &sdk_cache::Sdk,
+    base: &sdk_cache::Base,
+    can_recover: bool,
+    history: &sdk_cache::History,
+    stop: &dyn Fn() -> Result<(), String>,
+) -> Result<Vec<(String, fit::Verdict)>, sdk_cache::Refusal> {
     let mut surface: Option<std::rc::Rc<mod_surface::Surface>> = None;
     let mut game_fingerprints: Option<std::rc::Rc<std::collections::BTreeMap<String, String>>> =
         None;
@@ -117,12 +136,14 @@ pub(super) fn judge_all(
             project,
             sdk.commit(),
             &sdk.index.build.game,
+            &sdk.index.content_api,
             &mut || {
                 if surface.is_none() {
                     surface = Some(std::rc::Rc::new(sdk_cache::surface(sdk, base)?));
                 }
                 Ok(surface.clone().expect("read above"))
             },
+            &mut |pin| history.read(base, pin, stop),
             &mut || {
                 if game_fingerprints.is_none() {
                     game_fingerprints = Some(std::rc::Rc::new(sdk_cache::game_fingerprints(

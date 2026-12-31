@@ -8,6 +8,7 @@ use crate::sdk_fetch::{
 use crate::uses_table::{self, Scanned, surface_of};
 use horizon_mod_package::{
     Manifest, Package,
+    index::native,
     manifest::{self, MANIFEST, MAX_USES, WasmImports},
     sdk::ChangeNote,
 };
@@ -452,7 +453,7 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
         Some(path) => package_subject(path)?,
         None => folder_subject(entry, project)?,
     };
-    let (name, table, wasm) = match subject {
+    let (name, mut table, wasm) = match subject {
         Subject::Table { name, table, wasm } => (name, table, wasm),
         Subject::NotApplicable(text) => return Ok(Answer::NotApplicable(text)),
     };
@@ -489,12 +490,25 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
             println!("{}  fits", target.name);
             continue;
         }
+        let surface = surface_of(&target)?;
+        if table.needs_hook_history(surface) {
+            let origin = fetch_build(project, &table.made_for)?;
+            table.restore_hook_versions(surface_of(&origin)?);
+            if table.needs_hook_history(surface) {
+                println!(
+                    "{}  unknown: cannot verify the original hook contracts",
+                    target.name
+                );
+                unknown = true;
+                continue;
+            }
+        }
         let game = uses_table::game_fingerprints_for(
             project,
             &target.build,
             table.entries.iter().map(|e| e.id.as_str()),
         )?;
-        match fits_with_game(&table.entries, surface_of(&target)?, &game) {
+        match fits_with_game(&table.entries, surface, &game) {
             Fit::Fits => println!("{}  fits", target.name),
             Fit::DoesNotFit(misfits) => {
                 all = false;
@@ -514,7 +528,7 @@ fn fits_lines(entry: ChildEntry, args: &[String]) -> Result<Answer, String> {
     Ok(if !all {
         Answer::DoesNotFit
     } else if unknown {
-        Answer::NotApplicable("Could not verify every Wasm build.".into())
+        Answer::NotApplicable("Could not verify every build.".into())
     } else {
         Answer::Fits
     })
@@ -585,8 +599,25 @@ pub(crate) fn update_report(
     entry: ChildEntry,
     root: &Path,
     to: Option<&str>,
-) -> Result<Option<String>, String> {
+    strict: bool,
+) -> Result<Option<horizon_mod_package::sdk::Index>, String> {
     let parsed = Manifest::read_file(&root.join(MANIFEST))?;
+    if strict {
+        let cargo = std::fs::read_to_string(root.join("Cargo.toml"))
+            .map_err(|e| format!("Cargo.toml: {e}"))?
+            .parse::<toml::Table>()
+            .map_err(|e| format!("Cargo.toml: {e}"))?;
+        if !native::portable_source(&parsed, &cargo) {
+            return Err(format!(
+                "{} is not an API-only project. Review the port manually. SDK pins unchanged.",
+                parsed.name
+            ));
+        }
+        for (key, value) in native::all_dependencies(&cargo) {
+            native::check_sdk_dependency(key, value)
+                .map_err(|reason| format!("{reason}. SDK pins unchanged."))?;
+        }
+    }
     let name = parsed.name.clone();
     let exact_line = || {
         println!("{name} is made for exactly one build; its declarations are checked as it moves.")
@@ -619,24 +650,40 @@ pub(crate) fn update_report(
         Scanned::Unread(why) => return Err(why),
     };
     let mut new = fetch_build(root, to.unwrap_or("nightly"))?;
+    if strict {
+        let from = &old.index.build.game;
+        let to = &new.index.build.game;
+        if old.index.content_api != new.index.content_api
+            || (from != to && !horizon_mod_package::index::earlier_release(from, to))
+            || uses.items.is_empty()
+            || uses
+                .entries()
+                .any(|e| mod_surface::uses::is_game_code_id(&e.id))
+        {
+            return Err(
+                "Cannot verify an API-only upgrade to that build. SDK pins unchanged.".into(),
+            );
+        }
+    }
     let notes = history(root, &old.build, &mut new);
     let new_surface = surface_of(&new)?;
     let game =
         uses_table::game_fingerprints_for(root, &new.build, uses.entries().map(|e| e.id.as_str()))?;
-    print!(
-        "{}",
-        report(
-            &name,
-            &old,
-            &new,
-            &uses,
-            old_surface,
-            new_surface,
-            &notes,
-            &game
-        )
+    let (text, compatible) = report(
+        &name,
+        &old,
+        &new,
+        &uses,
+        old_surface,
+        new_surface,
+        &notes,
+        &game,
     );
-    Ok(Some(new.build))
+    print!("{text}");
+    if strict && !compatible {
+        return Err("This update changes APIs the mod uses. SDK pins unchanged.".into());
+    }
+    Ok(Some(new.index))
 }
 
 /// Each changed id's distinct migration steps, in publication and inventory order.
@@ -667,7 +714,7 @@ fn report(
     new_surface: &Surface,
     notes: &History,
     game: &std::collections::BTreeMap<String, String>,
-) -> String {
+) -> (String, bool) {
     let total = uses.items.len();
     let misfits = match fits_with_game(uses.entries(), new_surface, game) {
         Fit::Fits => vec![],
@@ -718,7 +765,7 @@ fn report(
             }
         }
     }
-    text
+    (text, misfits.is_empty())
 }
 
 /// `check [--uses]` in a mod folder: `cargo check` for the host and for wasm32, the package

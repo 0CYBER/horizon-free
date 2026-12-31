@@ -180,15 +180,23 @@ pub fn update_check(home: &Path, on: &str, to: &str) -> Result<UpdateCheck, Fail
     let revision = build_revision(to, None)?;
     let sdk_base = sdk_cache::reader();
     let sdk = sdk_cache::index(&sdk_base, &revision).map_err(|r| r.to_string())?;
-    let mut verdicts =
-        judge_all(&projects, &sdk, &sdk_base, true, &|| Ok(())).map_err(|r| r.to_string())?;
+    let history = sdk_cache::History::default();
+    let mut verdicts = super::world_guard::judge_all_with_history(
+        &projects,
+        &sdk,
+        &sdk_base,
+        true,
+        &history,
+        &|| Ok(()),
+    )
+    .map_err(|r| r.to_string())?;
     let shown = sdk.shown();
     let patches = found.iter().any(|bundle| {
         let n = bundle.native();
         n.horizon != revision
             && (!n.mixin.is_empty() || !n.module.is_empty() || !n.bridge.is_empty())
     });
-    let checked = crate::browser::horizon::next_build::check(home, to);
+    let checked = crate::browser::horizon::next_build::check(home, to, history);
     let (mods, mut notes) = checked_plan(checked, patches, &shown)?;
     // Registry failures can fall back to a direct build. An incomplete save scan cannot.
     let plan = mods

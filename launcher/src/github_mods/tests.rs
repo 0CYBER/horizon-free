@@ -1138,7 +1138,7 @@ fn github_installs_a_registry_mod_using_an_existing_local_library() {
     };
 
     // zoom (GitHub) -> overlay (registry) -> coords_hud (already enabled).
-    // The registry has no coords_hud release for this game.
+    // The registry's only coords_hud release targets a future game.
     let fixtures =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/horizon-mod-package/tests/index");
     let home = root.join("game");
@@ -1154,7 +1154,7 @@ fn github_installs_a_registry_mod_using_an_existing_local_library() {
         index::Index::parse(&fs::read_to_string(fixtures.join("index-v1.json")).unwrap()).unwrap();
     let mut overlay = registry.project("coords_hud").unwrap().clone();
     registry.projects.truncate(1);
-    registry.projects[0].versions[0].game = "26.1".into();
+    registry.projects[0].versions[0].game = "99.1".into();
     let bytes = Package::write_files(
         "id='overlay'\nname='Overlay'\nversion='0.1.0'\napi='0.2'\nside='client'\n\
          capabilities=['registries']\n[dependencies]\ncoords_hud='^0.1'\n",

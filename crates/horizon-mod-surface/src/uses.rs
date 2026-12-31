@@ -162,7 +162,7 @@ pub struct Entry {
     /// `&mut dyn ServerHost`), sorted. The target must still lead from each to the owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reached_from: Vec<String>,
-    /// For a hook whose version the manifest names: that version.
+    /// The hook contract in the source SDK. Older writers can omit this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
 }
@@ -3029,6 +3029,36 @@ fn owner_and_name(call: &str) -> (String, String) {
 }
 
 impl UsesTable {
+    /// Before writers recorded hook versions, a signature could match even though the
+    /// hook's contract changed. Only a used, revised hook needs the original SDK.
+    pub fn needs_hook_history(&self, target: &Surface) -> bool {
+        let missing: BTreeSet<_> = self
+            .entries
+            .iter()
+            .filter(|e| e.version.is_none() && e.id.starts_with("hook:") && !e.id.contains('.'))
+            .map(|e| e.id.as_str())
+            .collect();
+        !missing.is_empty()
+            && target
+                .hooks
+                .iter()
+                .any(|h| h.contract.version > 1 && missing.contains(h.id.as_str()))
+    }
+
+    /// Recover evidence from a verified copy of the SDK identified by `made_for`.
+    /// Never infer a version from the destination or overwrite an explicit pin.
+    pub fn restore_hook_versions(&mut self, original: &Surface) {
+        let hooks: BTreeMap<_, _> = original.hooks.iter().map(|h| (h.id.as_str(), h)).collect();
+        for entry in &mut self.entries {
+            if entry.version.is_none()
+                && let Some(hook) = hooks.get(entry.id.as_str())
+                && entry.hash == hook.hash
+            {
+                entry.version = Some(hook.contract.version);
+            }
+        }
+    }
+
     /// Reads a table: refuses an oversized document, an unknown schema, malformed JSON and
     /// repeated ids, and unknown fields: the table is this crate's own format, and a field a newer
     /// writer adds is a check this reader would silently skip. Entries come back sorted by id.

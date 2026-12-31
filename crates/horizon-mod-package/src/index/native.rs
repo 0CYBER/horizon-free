@@ -160,6 +160,12 @@ pub fn has_internals_dependency(cargo: &toml::Table) -> bool {
     dependency_tables(cargo).any(|(_, deps)| has_dependency(deps, INTERNALS_PACKAGE))
 }
 
+/// First gate for an automatic port. The API dependency must be explicit and changes to
+/// engine code are never inferred safe from a matching list of public symbols.
+pub fn portable_source(manifest: &crate::Manifest, cargo: &toml::Table) -> bool {
+    has_mod_api_dependency(cargo) && changes_game(manifest, Some(cargo)).is_none()
+}
+
 /// The game-code dependency that ties a native mod to its pinned build, when declared.
 pub fn changes_game(
     manifest: &crate::Manifest,

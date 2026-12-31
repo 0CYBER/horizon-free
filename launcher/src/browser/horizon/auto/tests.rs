@@ -164,6 +164,51 @@ fn updates_forward_on_the_same_game_only() {
 }
 
 #[test]
+fn wider_release_support_only_offers_the_replacement_for_explicit_install() {
+    let dir = scratch("auto-game-policy");
+    let home = dir.join("home");
+    let old = ruby(&dir, "1.0.0", &["lamp"], &[]);
+    let new = ruby(&dir, "1.1.0", &["lamp", "ore"], &[]);
+    let current_game = ruby(&dir, "1.2.0", &["lamp", "ore"], &[]);
+    let first = index_of(&[("1.0.0", "26.2", &old)]);
+    let install_explicit = |index: &index::Index| {
+        let p = index.project("ruby").unwrap();
+        super::super::install_planned(
+            index,
+            &Files::LOCAL,
+            p,
+            &home,
+            super::super::Pick {
+                exact: Some(&p.versions[0]),
+                back: None,
+            },
+            || Ok(()),
+            &|_, _| {},
+        )
+        .unwrap();
+    };
+    install_explicit(&first);
+
+    let same_origin = index_of(&[("1.1.0", "26.2", &new), ("1.0.0", "26.2", &old)]);
+    let different_origin = index_of(&[("1.2.0", GAME, &current_game), ("1.0.0", "26.2", &old)]);
+    for index in [&same_origin, &different_origin] {
+        let report = run_with(index, &Files::LOCAL, &home, &PLAY, &|_, _| {});
+        assert!(report.updated.is_empty(), "{report:?}");
+        assert_eq!(
+            installed_ruby(&home),
+            ("1.0.0".into(), fs::read(&old).unwrap())
+        );
+    }
+
+    install_explicit(&same_origin);
+    assert_eq!(
+        installed_ruby(&home),
+        ("1.1.0".into(), fs::read(&new).unwrap())
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_new_version_that_drops_content_is_named() {
     let dir = scratch("auto-dropped");
     let old = ruby(&dir, "1.0.0", &["lamp", "ore"], &["gem"]);

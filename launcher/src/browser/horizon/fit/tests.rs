@@ -21,7 +21,7 @@ fn browser(index: Index, build: LocalFit) -> Browser {
     }
 }
 
-fn uses(id: &str, hash: &str) -> Option<String> {
+pub(in super::super) fn uses(id: &str, hash: &str) -> Option<String> {
     let entries = serde_json::json!([{"id":id, "hash":hash}]);
     let table = serde_json::json!({"schema":uses::USES_SCHEMA, "made_for":PIN, "entries":entries});
     Some(table.to_string())
@@ -52,6 +52,17 @@ fn package(dir: &Path, version: &str, table: Option<String>, mixin: &str) -> Ind
 }
 
 fn package_of(id: &str, dir: &Path, version: &str, table: Option<String>, mixin: &str) -> Index {
+    package_for_game(id, dir, version, table, mixin, GAME)
+}
+
+pub(in super::super) fn package_for_game(
+    id: &str,
+    dir: &Path,
+    version: &str,
+    table: Option<String>,
+    mixin: &str,
+    game: &str,
+) -> Index {
     let mut index = sample();
     let p = &mut index.projects[0];
     p.kind = index::Kind::NativeMod;
@@ -63,7 +74,7 @@ fn package_of(id: &str, dir: &Path, version: &str, table: Option<String>, mixin:
     for (name, text) in [
         ("Cargo.toml", format!("[package]\nname='{id}'\nversion='{version}'\n[dependencies]\nhorizon-mod-api={{ path = '.horizon/sdk/api/crates/horizon-mod-api' }}\n")),
         ("src/lib.rs", "compile_error!(\"the browser must not compile me\");".into()),
-        ("horizon-mod.toml", format!("id='{id}'\nname='HUD'\nversion='{version}'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{GAME}'\nhorizon='{PIN}'\nmixins='{MIXINS}'\n{mixin}")),
+        ("horizon-mod.toml", format!("id='{id}'\nname='HUD'\nversion='{version}'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{game}'\nhorizon='{PIN}'\nmixins='{MIXINS}'\n{mixin}")),
         ("src/m.rs", String::new()),
     ].into_iter().chain(table.map(|text| (uses::USES_FILE, text))) {
         zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
@@ -72,7 +83,7 @@ fn package_of(id: &str, dir: &Path, version: &str, table: Option<String>, mixin:
     zip.finish().unwrap();
     v.api = format!("native-1/{PIN}/{MIXINS}");
     v.version = version.into();
-    v.game = GAME.into();
+    v.game = game.into();
     v.side = None;
     v.capabilities = Default::default();
     v.requires.clear();
@@ -91,6 +102,114 @@ fn package_of(id: &str, dir: &Path, version: &str, table: Option<String>, mixin:
     )
     .unwrap();
     index
+}
+
+#[test]
+fn discovery_leaves_earlier_releases_for_the_open_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut index = package_for_game(ID, root, "0.9.4", uses("fn:give", "same"), "", "26.1");
+    let other = package_for_game(
+        "some_other_mod",
+        root,
+        "0.9.5",
+        uses("fn:give", "same"),
+        "",
+        "26.2",
+    );
+    index.projects.extend(other.projects);
+    let page = browser(index, LocalFit::for_registry_test(root, PLAYED, "same"));
+    for (id, number, game) in [(ID, "0.9.4", "26.1"), ("some_other_mod", "0.9.5", "26.2")] {
+        assert!(page.offer(id).is_none());
+        assert!(page.about(id, true).is_none());
+        // Opening offers the exact release before checking its file, even while it is absent.
+        fs::remove_file(root.join(format!("{number}.hmod"))).unwrap();
+        let opened = page.about_opened(id, true).unwrap();
+        assert_eq!(opened.verdict, Verdict::Untested);
+        assert_eq!(
+            opened.offer.unwrap().earlier_release(),
+            Some((number, game))
+        );
+    }
+}
+
+#[test]
+fn an_open_project_can_offer_each_earlier_release_alongside_its_current_offer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut index = api_only(root, "1.0.0", "same");
+    for (number, game) in [("0.9.6", "26.2"), ("0.9.5", "26.1")] {
+        let earlier = package_for_game(ID, root, number, uses("fn:give", "same"), "", game);
+        index.projects[0]
+            .versions
+            .extend(earlier.projects.into_iter().next().unwrap().versions);
+        // These rows are metadata only. The downloads are deferred to the player's choice.
+        fs::remove_file(root.join(format!("{number}.hmod"))).unwrap();
+    }
+    let page = browser(index, LocalFit::for_registry_test(root, PLAYED, "same"));
+    let discovery = page.about(ID, true).unwrap();
+    let opened = page.about_opened(ID, true).unwrap();
+    assert_eq!(opened.offer, discovery.offer);
+    assert_eq!(opened.offer.as_ref().unwrap().0.version, "1.0.0");
+    let index = &page.loaded.index;
+    let p = &index.projects[0];
+    for earlier in &p.versions[1..] {
+        let mut row = version_of(index, p, earlier);
+        assert!(discovery.earlier_offer(&row).is_none());
+        let offer = opened.earlier_offer(&row).unwrap();
+        assert_eq!(
+            offer.earlier_release(),
+            Some((earlier.version.as_str(), earlier.game.as_str()))
+        );
+        assert_eq!(offer.0.sha256, earlier.file.sha256);
+        row.files[0].sha256 = Some("f".repeat(64));
+        assert!(opened.earlier_offer(&row).is_none());
+    }
+}
+
+#[test]
+fn an_earlier_native_release_is_checked_before_explicit_install_and_reenable() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("profile");
+    fs::create_dir_all(&home).unwrap();
+    let index = package_for_game(ID, root, "0.9.6", uses("fn:give", "original"), "", "26.1");
+    let p = &index.projects[0];
+    let install = || {
+        install_planned(
+            &index,
+            &Files::LOCAL,
+            p,
+            &home,
+            Pick {
+                exact: Some(&p.versions[0]),
+                back: None,
+            },
+            || Ok(()),
+            &|_, _| {},
+        )
+    };
+    on_build(root, "different", || {
+        assert!(install().is_err());
+        assert!(installed::Installed::load(&home)
+            .unwrap()
+            .entries
+            .is_empty());
+    });
+    on_build(root, "original", || {
+        assert!(
+            install_version(&index, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).is_err()
+        );
+        install().unwrap();
+    });
+    let path = home
+        .join(crate::native_mods::INSTALLED)
+        .join(format!("{ID}.hmod"));
+    let original = fs::read(&path).unwrap();
+    on_build(root, "different-again", || {
+        assert!(install().is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+    });
 }
 
 #[test]
@@ -251,6 +370,19 @@ fn an_exact_pin_needs_no_download_but_an_unverified_source_or_damaged_surface_ca
     let about = page.about(ID, false).unwrap();
     assert!(!about.checking);
     assert!(about.offer.unwrap().native());
+
+    let legacy = package_for_game(ID, root, "1.6.0", None, "", "26.3");
+    let p = &legacy.projects[0];
+    let v = &p.versions[0];
+    let offline = LocalFit::published(root, PIN, "different", None, false);
+    assert_eq!(known(p, v, PIN, None, None, None), Verdict::Fits);
+    assert_eq!(
+        fits(p, v, &offline, || panic!(
+            "an exact legacy pin needs no download"
+        ))
+        .unwrap(),
+        Some(Verdict::Fits)
+    );
 }
 
 #[test]
@@ -441,10 +573,49 @@ fn install_rechecks_the_pin_after_download_before_publishing() {
 }
 
 #[test]
+fn a_carried_wasm_release_needs_its_file_before_we_can_say_it_fits() {
+    let mut index = sample();
+    let p = &mut index.projects[0];
+    let v = &mut p.versions[0];
+    v.game = "26.1".into();
+    v.wasm = Some(index::Wasm {
+        sdk: Some(PLAYED.into()),
+        ..Default::default()
+    });
+    let verdict = known(
+        p,
+        &p.versions[0],
+        PLAYED,
+        None,
+        Some(manifest::API),
+        Some(GAME),
+    );
+    assert_eq!(verdict, Verdict::Untested);
+    assert!(verdict.installs());
+}
+
+#[test]
 fn a_content_mod_needs_the_selected_builds_api_not_a_package_or_a_registry_build_listing() {
     let dir = tempfile::tempdir().unwrap();
     let mut index = sample();
-    index.projects[0].versions[0].file.url = "file:///not-downloaded.hmod".into();
+    let p = &mut index.projects[0];
+    p.versions[0].file.url = "file:///not-downloaded.hmod".into();
+    for (number, wasm) in [
+        ("0.0.2", None),
+        (
+            "0.0.1",
+            Some(index::Wasm {
+                sdk: Some(PLAYED.into()),
+                ..Default::default()
+            }),
+        ),
+    ] {
+        let mut earlier = p.versions[0].clone();
+        earlier.version = number.into();
+        earlier.game = "26.2".into();
+        earlier.wasm = wasm;
+        p.versions.push(earlier);
+    }
     let mut page = browser(
         index,
         LocalFit::for_registry_test(dir.path(), PLAYED, "same"),
@@ -456,9 +627,37 @@ fn a_content_mod_needs_the_selected_builds_api_not_a_package_or_a_registry_build
         .lines
         .iter()
         .any(|line| line == "Built for content API 0.2"));
+    let p = &page.loaded.index.projects[0];
+    let opened = page.about_opened(ID, true).unwrap();
+    for earlier in &p.versions[1..] {
+        let row = version_of(&page.loaded.index, p, earlier);
+        let offer = opened.earlier_offer(&row).expect("earlier release");
+        assert_eq!(
+            Offer::for_earlier(p, earlier, page.build.as_ref().unwrap()).as_ref(),
+            Some(offer)
+        );
+    }
     page.build.as_mut().unwrap().content_api = Some("0.1".into());
     assert_eq!(page.about(ID, true).unwrap().verdict, Verdict::Incompatible);
     assert!(page.offer(ID).is_none());
+    let opened = page.about_opened(ID, true).unwrap();
+    assert!(opened.offer.is_none());
+    for earlier in &p.versions[1..] {
+        let row = version_of(&page.loaded.index, p, earlier);
+        assert_eq!(opened.report(&row).unwrap().verdict, Verdict::Incompatible);
+        assert!(opened.earlier_offer(&row).is_none());
+        // The same check at publication refuses a formerly matching offer, even
+        // when the selected commit and the archive's index entry are unchanged.
+        assert!(Offer::for_earlier(p, earlier, page.build.as_ref().unwrap()).is_none());
+    }
+    page.build.as_mut().unwrap().content_api = None;
+    let opened = page.about_opened(ID, true).unwrap();
+    for earlier in &p.versions[1..] {
+        let row = version_of(&page.loaded.index, p, earlier);
+        assert_eq!(opened.report(&row).unwrap().verdict, Verdict::Unchecked);
+        assert!(opened.earlier_offer(&row).is_none());
+        assert!(Offer::for_earlier(p, earlier, page.build.as_ref().unwrap()).is_none());
+    }
     page.build = None;
     assert_eq!(page.about(ID, true).unwrap().verdict, Verdict::Unchecked);
 }
@@ -739,6 +938,96 @@ fn installing_and_updating_take_the_newest_release_that_fits_the_game() {
         assert_eq!(install().unwrap()[0].version, "6.2.0");
     });
     on_build(dir.path(), "neither", || assert!(offer().is_err()));
+}
+
+#[test]
+fn an_earlier_native_release_does_not_reuse_an_earlier_operation_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let here = dir.path();
+    let mut index = package_for_game(
+        ID,
+        here,
+        "8.1.0",
+        uses("hook:player_logged_in", "test-hook"),
+        "",
+        "26.1",
+    );
+    let fallback = api_only(here, "8.0.0", "here").projects.remove(0);
+    index.projects[0].versions.extend(fallback.versions);
+    let home = here.join("profile");
+    fs::create_dir_all(&home).unwrap();
+    let item = project_of(&index, &index.projects[0]).unwrap();
+
+    on_build(here, "here", || {
+        let installed = install_from(&index, &Files::LOCAL, &item, &home, &|_, _| {}).unwrap();
+        assert_eq!(installed[0].version, "8.0.0");
+        let entry = &installed[0];
+        assert!(update_from(&index, &Files::LOCAL, &home, entry)
+            .unwrap()
+            .is_none());
+
+        // A previously cached answer cannot authorize the exact choice when its historical
+        // evidence is unavailable to this operation.
+        let target = crate::game_shader_api::wasm_target().unwrap();
+        let build = target.native().unwrap();
+        let p = &index.projects[0];
+        let v = &p.versions[0];
+        let sdk = build.sdk_id();
+        let key = Key::new(p, v, &build.commit, sdk.as_deref());
+        assert_eq!(check(&key, || Some(Verdict::Fits)), Some(Verdict::Fits));
+        assert_eq!(
+            known(p, v, &build.commit, sdk.as_deref(), None, Some(GAME)),
+            Verdict::Unchecked
+        );
+        assert_eq!(
+            fits(p, v, build, || Ok(here.join("8.1.0.hmod"))).unwrap(),
+            Some(Verdict::Unchecked)
+        );
+        let selected = install_planned(
+            &index,
+            &Files::LOCAL,
+            p,
+            &home,
+            Pick {
+                exact: Some(v),
+                back: None,
+            },
+            || Ok(()),
+            &|_, _| {},
+        );
+        assert!(selected.is_err());
+        let current = installed::Installed::load(&home).unwrap().entries.remove(0);
+        assert_eq!(current.version, "8.0.0");
+    });
+}
+
+#[test]
+fn a_launcher_legacy_pair_does_not_reuse_a_native_verdict_for_a_later_minecraft() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let index = package_for_game(
+        ID,
+        root,
+        "8.1.0",
+        uses("hook:player_logged_in", "test-hook"),
+        "",
+        "26.3",
+    );
+    let build =
+        LocalFit::published_for_game(&root.join("target"), PLAYED, "same", None, true, "27.1");
+    let p = &index.projects[0];
+    let v = &p.versions[0];
+    let sdk = build.sdk_id();
+    let key = Key::new(p, v, &build.commit, sdk.as_deref());
+    assert_eq!(check(&key, || Some(Verdict::Fits)), Some(Verdict::Fits));
+    assert_eq!(
+        known(p, v, &build.commit, sdk.as_deref(), None, Some("27.1")),
+        Verdict::Unchecked
+    );
+    assert_eq!(
+        fits(p, v, &build, || Ok(root.join("8.1.0.hmod"))).unwrap(),
+        Some(Verdict::Unchecked)
+    );
 }
 
 #[test]

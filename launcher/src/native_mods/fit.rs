@@ -249,18 +249,23 @@ pub(super) fn judge_with_game(
         project,
         build,
         &project.bundle.native().game,
+        &project.bundle.manifest.api,
         surface,
+        &mut |_| unreachable!("same-game comparison"),
         &mut || Ok(std::rc::Rc::new(game_fingerprints.clone())),
     )
 }
 
 /// Like [`judge_with_game`], loading the target build's game-code fingerprints lazily only when
 /// the mod declares game code or lists `game:*` entries in its `uses.json`.
+/// An absent historical surface leaves only that mod unverified.
 pub(super) fn judge_with_game_loader(
     project: &api::Project<'_>,
     build: &str,
     target_game: &str,
+    target_api: &str,
     surface: &mut dyn FnMut() -> Result<std::rc::Rc<mod_surface::Surface>, sdk_cache::Refusal>,
+    original: &mut dyn FnMut(&str) -> Result<Option<mod_surface::Surface>, sdk_cache::Refusal>,
     game_fingerprints: &mut dyn FnMut() -> Result<
         std::rc::Rc<std::collections::BTreeMap<String, String>>,
         sdk_cache::Refusal,
@@ -273,11 +278,14 @@ pub(super) fn judge_with_game_loader(
         return Ok(Verdict::MadeFor);
     }
     let manifest = &project.bundle.manifest;
-    // Game-code fingerprints can establish compatibility between Nightlies
-    // of the same game. Only API-only source may cross the 26.4 -> 26.4.1 and 26.3 -> 26.4.1 boundaries.
+    // The original two migrations also allow a trial compile. Anywhere else, moving across
+    // games requires positive evidence for the entire API-only package before a build.
+    use horizon_platform::mod_package::index::{earlier_release, previous_game};
+    let strict = cross_game && !previous_game(source_game, target_game);
     let exact = if cross_game
         && (made_for == build
-            || !horizon_platform::mod_package::index::previous_game(source_game, target_game))
+            || manifest.api != target_api
+            || strict && !earlier_release(source_game, target_game))
     {
         Some("game version")
     } else if cross_game {
@@ -316,8 +324,10 @@ pub(super) fn judge_with_game_loader(
         return Ok(Verdict::Exact { made_for, why, age });
     }
     let declared_game = declared_game_ids(manifest);
-    let Some(table) = table(&project.bundle.dir).filter(|table| table.made_for == made_for) else {
-        if prebuilt::changes_game(project).is_none() {
+    let Some(mut table) = table(&project.bundle.dir)
+        .filter(|table| table.made_for == made_for && (!strict || !table.entries.is_empty()))
+    else {
+        if !strict && prebuilt::changes_game(project).is_none() {
             let misfits = Vec::new();
             return Ok(Verdict::Untested { made_for, misfits });
         }
@@ -344,6 +354,19 @@ pub(super) fn judge_with_game_loader(
         }
     }
     let target = surface()?;
+    if strict && table.needs_hook_history(&target) {
+        if let Some(original) = original(&made_for)? {
+            table.restore_hook_versions(&original);
+        }
+        if table.needs_hook_history(&target) {
+            let age = sdk_cache::age(&made_for, build);
+            return Ok(Verdict::NoList {
+                made_for,
+                why: None,
+                age,
+            });
+        }
+    }
     let needs_game =
         !declared_game.is_empty() || table.entries.iter().any(|e| uses::is_game_code_id(&e.id));
     let empty_game;
@@ -358,7 +381,7 @@ pub(super) fn judge_with_game_loader(
     if let Fit::DoesNotFit(misfits) =
         uses::fits_with_game(&table.entries, target.as_ref(), game_map)
     {
-        if !needs_game && prebuilt::changes_game(project).is_none() {
+        if !strict && !needs_game && prebuilt::changes_game(project).is_none() {
             return Ok(Verdict::Untested { made_for, misfits });
         }
         let age = sdk_cache::age(&made_for, build);

@@ -3358,7 +3358,7 @@ fn project_and_versions_explain_releases_blocked_by_missing_dependency_build() {
     lib.id = "core_lib".into();
     lib.name = "Core Lib".into();
     lib.versions[0].version = "2.0.0".into();
-    lib.versions[0].game = "26.1".into(); // no build for GAME
+    lib.versions[0].game = "99.1".into(); // future game, no build for GAME
 
     let mut app = template.clone();
     app.id = "dep_app".into();
@@ -3485,6 +3485,7 @@ fn staged_install_activates_mod_with_dependency_or_leaves_previous_set_untouched
         project: &pinned.projects[i],
         version: &pinned.projects[i].versions[j],
         as_dependency: None,
+        allow_explicit_target: false,
         staged: None,
     });
     let why = install_staged(
@@ -3563,6 +3564,38 @@ fn staged_install_activates_mod_with_dependency_or_leaves_previous_set_untouched
     let after_fail = installed::Installed::load(&home).unwrap();
     assert_eq!(after_fail.entries.len(), 1);
     assert_eq!(after_fail.entries[0].version, "1.0.0");
+
+    // The same upgrade cannot introduce a library made for an earlier game.
+    let mut earlier_library = sample();
+    earlier_library.projects = vec![app_proj.clone(), core_proj.clone()];
+    earlier_library.projects[1].versions[0].game = "26.2".into();
+    let app = &earlier_library.projects[0];
+    let core = &earlier_library.projects[1];
+    assert!(fits_explicitly(&earlier_library, core, &core.versions[0]));
+    let app_browser = project_of(&earlier_library, app).unwrap();
+    let no_download =
+        |_: &str, _: f32| panic!("an earlier dependency must be refused before download");
+    let why = install_from(
+        &earlier_library,
+        &Files::LOCAL,
+        &app_browser,
+        &home,
+        &no_download,
+    )
+    .unwrap_err();
+    assert!(
+        why.contains("Core Lib ^2") && why.contains("2.0.0"),
+        "{why}"
+    );
+    assert_eq!(
+        installed::Installed::load(&home).unwrap().entries,
+        after_fail.entries
+    );
+    assert_eq!(
+        fs::read(home.join("horizon-mods/core_lib.hmod")).unwrap(),
+        core_v1_bytes
+    );
+    assert!(!home.join("horizon-mods/app_mod.hmod").exists());
 
     // 3. Valid staged install activates both `core_lib` 2.0.0 and `app_mod` 1.0.0 together.
     let mut ok_index = sample();

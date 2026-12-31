@@ -31,7 +31,8 @@ impl Check {
     pub(crate) fn for_native(self) -> Option<Self> {
         (!self.mods.unfit.is_empty()
             || !self.mods.trials.is_empty()
-            || !self.mods.fitting.is_empty())
+            || !self.mods.fitting.is_empty()
+            || self.mods.earlier_releases().next().is_some())
         .then_some(self)
     }
 
@@ -260,6 +261,7 @@ fn forget_fitting(i: &Instance, mods: &Mods) -> Result<(), String> {
 /// still run before playing. A non-patch mod that needs a refused patch counts.
 fn nothing_new(i: &Instance, mods: &Mods) -> bool {
     mods.fitting.is_empty()
+        && mods.earlier_releases().next().is_none()
         && mods.trials.iter().all(|(id, _)| mods.patch(id))
         && mods
             .unfit
@@ -874,7 +876,11 @@ pub fn headline(check: &Check) -> String {
     if !check.mods.trials.is_empty() {
         return trial_warning(&to);
     }
-    if check.mods.unfit.iter().any(|m| check.mods.untested(m)) {
+    if check.mods.unfit.iter().any(|m| check.mods.untested(m))
+        || (check.mods.fitting.is_empty()
+            && check.mods.unfit.is_empty()
+            && check.mods.earlier_releases().next().is_some())
+    {
         return trf("Move to {build}?", &[("build", &to)]);
     }
     let off = check.mods.unfit.len();
@@ -946,10 +952,12 @@ pub fn lines(w: &Waiting) -> Vec<String> {
 
 pub(crate) fn unchanged_lines(mods: &Mods) -> impl Iterator<Item = String> + '_ {
     mods.unchanged().map(|m| {
-        let status = if m.untested {
-            crate::native_mods::fit::untested()
+        let status = if let Some(game) = &m.earlier_game {
+            trf("Made for Minecraft {game}", &[("game", game)])
+        } else if m.untested {
+            crate::native_mods::fit::untested().into()
         } else {
-            tr("Fits this game")
+            tr("Fits this game").into()
         };
         format!("{}: {status} ({})", m.name, m.version)
     })

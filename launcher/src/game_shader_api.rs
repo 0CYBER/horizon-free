@@ -4,6 +4,7 @@
 //! pack is offered, checked and marked by the lines of the game it is for, never by the line
 //! this launcher was built with (#17527).
 use crate::browser::horizon::wasm::Target;
+use crate::native_mods::sdk_cache::History;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -104,12 +105,13 @@ pub fn for_home(home: &Path) -> Operation {
 
 /// [`for_home`], going by installed build `tag` instead of the one the folder's instance plays:
 /// what its mods will meet once it moves there.
-pub(crate) fn for_build(home: &Path, tag: &str) -> Operation {
+/// An update preview carries the historical SDK results from its first pass.
+pub(crate) fn for_build(home: &Path, tag: &str, history: History) -> Operation {
     let (lines, unsaid) = of_game(Some(tag.to_owned()), true);
     begin((
         Some(home.to_owned()),
         lines,
-        Rc::new(Target::new(Some(tag.to_owned()))),
+        Rc::new(Target::new(Some(tag.to_owned())).with_native_history(history)),
         unsaid,
     ))
 }

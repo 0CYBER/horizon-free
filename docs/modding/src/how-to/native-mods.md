@@ -1,7 +1,8 @@
 # Native mods: building and shipping
 
 A native mod is Rust source in a `.hmod`. The launcher compiles it on the player's machine, with its own pinned Rust
-toolchain, against the prebuilt game of the exact Horizon build the mod pins in `[native]`. The game itself is never
+toolchain, against the selected prebuilt game. The pin in `[native]` records the original build.
+[API-only source can move to a compatible build](../concepts/compatibility.md). The game itself is never
 rebuilt for a mod: the mods are compiled and linked against that prebuilt game, and the instance then plays the
 result.
 
@@ -17,14 +18,18 @@ you supply and a server export have separate approvals. Revoke them in **Setting
 For a sandboxed mod, use [WebAssembly](wasm-mods.md).
 
 In the launcher's Mods browser, open a project and select a release under **Versions** to see
-which builds it fits. Install and Update take the newest release that fits the selected build.
-When a release targets another build, the launcher downloads it in the background and compares
+which builds it fits. Install and Update use the standard release rules. For a newly supported
+release pair, choose the earlier package in **Versions** and confirm the version and source
+Minecraft release. The launcher verifies that exact package before installing.
+For the same release and the two original migration pairs, the launcher compares other builds in
+the background. It downloads each candidate and compares
 what it uses with that build's SDK, whose index and surface it fetches once (under 10 MB), then
 tries older ones: up to 8 releases, and no more once 32 MB were read. It doesn't run the mod or change the
-instance's version. An unchecked release isn't offered or installed. A positive check still
+instance's version. A positive check still
 needs a successful build. Content mods are checked by their declared API line, without a package download.
 
-When something your mod uses changed, or its package has no `uses.json`, only the compiler can tell whether it still
+Within one game release and the two original migration pairs, when something your mod uses changed
+or its package has no `uses.json`, only the compiler can tell whether it still
 works. A mod that only uses the mod API is then shown as **Not tested with this game** and can be installed: the next
 build compiles it, and when that fails, switches it off with a message, keeps the other mods, and doesn't offer that
 release for that game again. A release that is known to fit is always preferred. A mod that changes the

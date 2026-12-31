@@ -111,6 +111,49 @@ fn an_instance_with_mods_moves_only_once_they_are_known_to_load() {
 }
 
 #[test]
+fn a_fitting_mod_from_an_earlier_release_keeps_the_nightly_hold_until_accepted() {
+    let Some(root) =
+        own_home("a_fitting_mod_from_an_earlier_release_keeps_the_nightly_hold_until_accepted")
+    else {
+        return;
+    };
+    let home = two_instances(&root);
+    publish(NOV_22);
+    let mut waiting = settle_with(|_, _| {
+        Ok(Mods {
+            total: 1,
+            checked: vec![Checked {
+                id: "ores".into(),
+                name: "Ores".into(),
+                version: "1.0.0".into(),
+                earlier_game: Some("26.2".into()),
+                ..Checked::default()
+            }]
+            .into(),
+            ..Mods::default()
+        })
+    });
+    let waiting = waiting.pop().expect("the earlier release needs a decision");
+    assert!(lines(&waiting)
+        .join("\n")
+        .contains("Made for Minecraft 26.2"));
+    let State::Ask(check) = waiting.state else {
+        panic!("the player wasn't asked to keep the earlier release");
+    };
+    assert_eq!(plays("modded"), NOV_21);
+    assert!(check.mods.fitting.is_empty());
+    assert!(check.mods.unfit.is_empty());
+    let before = fs::read(home.join("horizon-mods/ores.hmod")).unwrap();
+    let outcome = update_with("modded", &check, |_, mods, before| before(mods)).unwrap();
+    assert!(matches!(outcome, Outcome::Done));
+    assert_eq!(plays("modded"), NOV_22);
+    assert_eq!(
+        fs::read(home.join("horizon-mods/ores.hmod")).unwrap(),
+        before
+    );
+}
+
+#[test]
 fn an_unreadable_inventory_preserves_the_hold_and_stay_until_it_can_be_checked() {
     let Some(root) =
         own_home("an_unreadable_inventory_preserves_the_hold_and_stay_until_it_can_be_checked")
@@ -931,6 +974,7 @@ fn a_patch_warns_without_holding_back_otherwise_ready_mods() {
                     version: "1".into(),
                     patch: true,
                     untested: true,
+                    earlier_game: None,
                 },
                 Checked {
                     id: "maps".into(),
@@ -938,6 +982,7 @@ fn a_patch_warns_without_holding_back_otherwise_ready_mods() {
                     version: "1".into(),
                     patch: false,
                     untested: true,
+                    earlier_game: None,
                 },
             ]
             .into(),

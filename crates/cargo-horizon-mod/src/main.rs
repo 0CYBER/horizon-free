@@ -5,7 +5,7 @@
 //!   `--template native|wasm [--horizon <build>]`, a code mod pinned to the current Nightly's
 //!   SDK unless `--horizon` names another build (`nightly-<date>` or a sha), with that SDK fetched
 //!   into `.horizon/sdk/` (`sdk_fetch.rs`).
-//! - `update [--horizon <build>]`: repin this native mod and diff/refresh declared internals.
+//! - `update [--compatible-only] [--horizon <build>]`: compare and move this mod's SDK pins.
 //! - `internals sync [--repo <path>]`: sync declarations for native or wasm mods.
 //! - `internals add <path>… [--kind <kind>]`: declare internals from the prebuilt catalog.
 //! - `build`: the `.hmod` in `target/horizon-mod/`, with the mod's `assets/`
@@ -60,7 +60,7 @@ usage: cargo horizon-mod <command>
   check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json]
   hooks <text> [--all]
   fits [<file.hmod>] [--build <name>]...
-  update [--horizon <build>]
+  update [--compatible-only] [--horizon <build>]
   sdk diff <build> <build>
   internals add <path>... [--kind <kind>]
   internals sync [--repo <path>]
@@ -198,8 +198,11 @@ const BUILD_SPEC: cli::Spec = cli::Spec {
 
 const UPDATE_SPEC: cli::Spec = cli::Spec {
     command: "update",
-    usage: "cargo horizon-mod update [--horizon <build>]",
-    flags: &[cli::Flag::value("--horizon")],
+    usage: "cargo horizon-mod update [--compatible-only] [--horizon <build>]",
+    flags: &[
+        cli::Flag::bool("--compatible-only"),
+        cli::Flag::value("--horizon"),
+    ],
     positionals: cli::Positionals::NONE,
     passthrough: false,
 };
@@ -242,9 +245,17 @@ fn build_command(entry: mod_surface::child::ChildEntry, args: &[String]) -> Resu
 fn update_command(entry: mod_surface::child::ChildEntry, args: &[String]) -> Result<(), String> {
     let parsed = UPDATE_SPEC.parse(args)?;
     let horizon = parsed.value("--horizon");
-    // The build reported is the one pinned, however the list moves meanwhile.
-    let reported = sdk_cmds::update_report(entry, Path::new("."), horizon)?;
-    update(Path::new("."), reported.as_deref().or(horizon))?;
+    let root = Path::new(".");
+    let strict = parsed.has("--compatible-only");
+    // Use the very inventory that was compared, even if Nightly moves meanwhile.
+    let index = match sdk_cmds::update_report(entry, root, horizon, strict)? {
+        Some(index) => index,
+        None if strict => return Err("Cannot verify API compatibility. SDK pins unchanged.".into()),
+        None => {
+            sdk_fetch::fetch_build(root, horizon.unwrap_or(horizon_release_sign::NIGHTLY))?.index
+        }
+    };
+    move_pins(root, &index)?;
     println!("Run `cargo horizon-mod check`.");
     Ok(())
 }
@@ -635,13 +646,6 @@ fn usable(index: &Index) -> Result<(), String> {
         "the SDK of build {build} has mod API {theirs}, this cargo horizon-mod {ours}. Install that build's: \
          cargo install --locked --git https://github.com/horizon-rust/horizon --rev {build} cargo-horizon-mod"
     ))
-}
-
-/// Repins the native mod, reporting signature changes before writing. Its `Cargo.toml` names the
-/// SDK by path, so only the manifest's `[native]` pins move; the next command fetches the new SDK.
-fn update(dir: &Path, horizon: Option<&str>) -> Result<(), String> {
-    let sdk = sdk_fetch::fetch_build(dir, horizon.unwrap_or(horizon_release_sign::NIGHTLY))?;
-    move_pins(dir, &sdk.index)
 }
 
 /// Moves the mod's pins to the SDK `index` describes: a native mod's build, game version and mixins

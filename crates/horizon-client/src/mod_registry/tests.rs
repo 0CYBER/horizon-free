@@ -27,9 +27,8 @@ fn ruby(version: &str) -> Vec<u8> {
     .unwrap()
 }
 
-/// A registry listing `ruby` at `version` with these bytes (the file at
-/// `url`), and a native mod and a mod for another Minecraft version that the
-/// game doesn't offer.
+/// A registry listing `ruby` at `version` with these bytes (the file at `url`),
+/// a content mod from an earlier release, a snapshot mod, and a native mod.
 fn registry(version: &str, bytes: &[u8], url: &str) -> Index {
     let file = |name: &str, size: usize, sha: String| serde_json::json!({ "name": name, "url": url, "size": size, "sha256": sha });
     let ruby = serde_json::json!({
@@ -48,13 +47,21 @@ fn registry(version: &str, bytes: &[u8], url: &str) -> Index {
             "capabilities": ["registries"],
             "file": file("old-1.hmod", 1, "a".repeat(64)) }]
     });
+    let snapshot = serde_json::json!({
+        "id": "snapshot", "kind": "mod", "name": "Snapshot", "summary": "For a snapshot",
+        "license": "MIT", "source": "https://github.com/someone/snapshot",
+        "versions": [{ "version": "1", "api": "0.2", "game": "26.3-snapshot-1",
+            "capabilities": ["registries"],
+            "file": file("snapshot-1.hmod", 1, "c".repeat(64)) }]
+    });
     let native = serde_json::json!({
         "id": "zoom", "kind": "native-mod", "name": "Zoom", "summary": "Zoom",
         "license": "MIT", "source": "https://github.com/someone/zoom", "downloads": 99,
         "versions": [{ "version": "1", "api": "0.2", "game": crate::mod_registry::GAME,
             "file": file("zoom-1.hmod", 1, "b".repeat(64)) }]
     });
-    let text = serde_json::json!({ "schema": 1, "projects": [ruby, old, native] }).to_string();
+    let text =
+        serde_json::json!({ "schema": 1, "projects": [ruby, old, snapshot, native] }).to_string();
     Index::parse_local(&text).unwrap()
 }
 
@@ -72,7 +79,15 @@ fn the_browser_lists_only_content_mods_for_this_game() {
     let home = scratch("list");
     let listed = listings(&index, &home);
     let ids: Vec<&str> = listed.iter().map(|l| l.id.as_str()).collect();
-    assert_eq!(ids, ["ruby"], "no native mod, no mod for another version");
+    assert_eq!(ids, ["ruby"]);
+    let refused = install(&index, &home, "old", &|_, _| {
+        panic!("the game browser must not fetch an earlier release")
+    });
+    assert!(
+        refused
+            .unwrap_err()
+            .contains("has no version this game can install")
+    );
     assert_eq!(listed[0].version, "1.0");
     assert_eq!(listed[0].page, "https://playhorizon.dev/mods/ruby");
     assert_eq!(listed[0].installed, None);
@@ -388,7 +403,9 @@ fn the_game_reads_only_the_index_the_launcher_verified() {
         },
     };
     record::store(&home, &pinned, text.as_bytes()).unwrap();
-    assert_eq!(listings(&load_index(&home, None).unwrap(), &home).len(), 1);
+    let listed = listings(&load_index(&home, None).unwrap(), &home);
+    let ids: Vec<&str> = listed.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["ruby"]);
     fs::write(record::index_path(&home, &pinned.index.sha256), "{}").unwrap();
     assert!(load_index(&home, None).is_err());
     fs::remove_dir_all(&home).unwrap();

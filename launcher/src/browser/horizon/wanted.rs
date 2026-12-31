@@ -3,6 +3,7 @@
 //! is *unknown*, distinct from a known mismatch, including for the current build.
 use super::{index, installed, next_build, wasm, Kind, SourceId};
 use crate::i18n::{tr, trf};
+use crate::native_mods::sdk_cache::History;
 use crate::{backend, browser, native_mods, native_status};
 use horizon_platform::mod_package::{dependencies, manifest, mod_list, Content, Package};
 use std::collections::BTreeMap;
@@ -18,6 +19,10 @@ fn missing(id: &str) -> String {
         "Check {mod} in Mods. Its enabled files or dependencies couldn't be verified.",
         &[("mod", id)],
     )
+}
+
+fn comparison_target(tag: &str, history: &History) -> wasm::Target {
+    wasm::Target::new(Some(tag.to_owned())).with_native_history(history.clone())
 }
 
 #[derive(Debug, PartialEq)]
@@ -284,6 +289,7 @@ impl Wanted {
         &self,
         tag: &str,
         minecraft: Option<&str>,
+        history: &History,
         stop: &dyn Fn() -> Result<(), String>,
     ) -> Result<bool, String> {
         let native_build = native_mods::checked_about(tag)?;
@@ -292,7 +298,17 @@ impl Wanted {
                 return Ok(false);
             }
         }
-        let target = wasm::Target::new(Some(tag.to_owned()));
+        let target = comparison_target(tag, history);
+        self.fits_target(&target, minecraft, native_build.is_some(), stop)
+    }
+
+    fn fits_target(
+        &self,
+        target: &wasm::Target,
+        minecraft: Option<&str>,
+        native_build: bool,
+        stop: &dyn Fn() -> Result<(), String>,
+    ) -> Result<bool, String> {
         for (id, file) in &self.files.0 {
             stop()?;
             if let Some(entry) = &file.entry {
@@ -307,7 +323,7 @@ impl Wanted {
                 }
             }
             let package = &self.packages[id];
-            if file.compiled.is_some() && native_build.is_some() {
+            if file.compiled.is_some() && native_build {
                 continue;
             }
             let build = target.native().ok_or_else(unknown)?;
@@ -341,6 +357,47 @@ impl Wanted {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_mods::sdk_cache::LocalFit;
+
+    #[test]
+    fn candidate_builds_share_one_missing_historical_sdk_lookup() {
+        use super::super::fit::tests::{package_for_game, uses};
+        use std::fs;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let home = root.join("profile");
+        let native = home.join(native_mods::INSTALLED);
+        fs::create_dir_all(&native).unwrap();
+        let _index = package_for_game(
+            "hook_mod",
+            root,
+            "1.0.0",
+            uses("hook:player_logged_in", "test-hook"),
+            "",
+            "26.1",
+        );
+        fs::rename(root.join("1.0.0.hmod"), native.join("hook_mod.hmod")).unwrap();
+        fs::write(home.join(mod_list::FILE), "mod.hook_mod:true\n").unwrap();
+
+        let wanted = Wanted::load(&home).unwrap();
+        let history = History::test_at(root.join("history"));
+        for n in 1..=3 {
+            let tag = format!("candidate-{n}");
+            let commit = format!("{n:040x}");
+            let target = comparison_target(&tag, &history);
+            target.plays_native(LocalFit::for_registry_test(
+                &root.join(&tag),
+                &commit,
+                "calls",
+            ));
+            assert_eq!(
+                wanted.fits_target(&target, Some(browser::GAME), false, &|| Ok(())),
+                Ok(false)
+            );
+            assert_eq!(history.test_source_requests(), 1);
+        }
+    }
 
     #[test]
     fn registry_dependency_requires_the_enabled_version_and_exact_pinned_file() {

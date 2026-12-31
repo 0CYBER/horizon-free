@@ -107,6 +107,170 @@ fn publish(
     fs::write(folder.join(SIGNATURE_V2), &signature).unwrap();
 }
 
+#[test]
+fn native_update_passes_share_historical_sdk_misses_and_budget() {
+    use crate::native_mods::{api, bundle_in, fit::Verdict, world_guard::judge_all_with_history};
+    use horizon_platform::mod_package::{index::native, manifest, mod_surface::uses};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let fixture_id = sha256_hex(scratch.path().to_string_lossy().as_bytes());
+    let pin = |n: usize| format!("{}{:02x}", &fixture_id[..38], n);
+    let target = pin(0);
+    let missing = pin(1);
+    let cached = pin(MAX_HISTORY + 1);
+    let deferred = pin(MAX_HISTORY + 2);
+    let server = scratch.path().join("server");
+    let signing = SigningKey::generate().unwrap().0;
+    let mut base = Base::test_base(server.clone());
+    base.keys.push(signing.public());
+    base.kept_keys.push(signing.public());
+    let surface = serde_json::json!({
+        "schema": mod_surface::SCHEMA, "hash": "test",
+        "functions": [{"id": "fn:give", "hash": "function-hash", "signature": "fn give()", "wasm": true}],
+        "hooks": [{
+            "id": "hook:player_logged_in", "hash": "hook-hash", "version": 2,
+            "side": "server", "contract": "listen", "arguments": [],
+        }],
+    })
+    .to_string();
+    let publish_sdk = |commit: &str, game: &str| {
+        let assets = [("surface.json", surface.as_bytes())];
+        let mut index = index_of(&assets, rust_toolchain::VERSION);
+        index.build.commit = commit.to_owned();
+        index.build.game = game.to_owned();
+        let release = tag(commit);
+        publish(
+            &server,
+            &release,
+            &release,
+            &signing,
+            index.to_json().as_bytes(),
+            &assets,
+        );
+    };
+    publish_sdk(&target, "27.1");
+    publish_sdk(&cached, "26.1");
+    publish_sdk(&deferred, "26.1");
+    let sdk = index_in(&scratch.path().join("target-sdk"), &base, &target).unwrap();
+    super::surface(&sdk, &base).unwrap();
+    let history_dir = scratch.path().join("historical-sdk");
+    let cached_sdk = index_in_for(&history_dir, &base, &cached, IndexUse::Surface).unwrap();
+    super::surface(&cached_sdk, &base).unwrap();
+    let cached_release = server.join(tag(&cached));
+    fs::remove_file(cached_release.join(INDEX)).unwrap();
+    fs::remove_file(cached_release.join("surface.json")).unwrap();
+    let online = Base {
+        from: Source::Listed(Vec::new()),
+        ..base.clone()
+    };
+    let make_mod = |id: &str, commit: &str, game: &str, item: &str, hash: &str| {
+        let dir = scratch.path().join(id);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            dir.join(manifest::MANIFEST),
+            format!("id='{id}'\nname='{id}'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{game}'\nhorizon='{commit}'\nmixins='{}'\n", "a".repeat(40)),
+        ).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            format!("[package]\nname='{id}'\nversion='0.1.0'\n[dependencies]\nhorizon-mod-api={{ path = '.horizon/sdk/api/crates/horizon-mod-api' }}\n"),
+        ).unwrap();
+        let table = serde_json::json!({
+            "schema": uses::USES_SCHEMA, "made_for": commit, "entries": [{"id": item, "hash": hash}],
+        });
+        fs::write(dir.join(uses::USES_FILE), table.to_string()).unwrap();
+        bundle_in(&dir).unwrap().unwrap()
+    };
+    let old =
+        |id: &str, build: &str| make_mod(id, build, "26.1", "hook:player_logged_in", "hook-hash");
+    let missed = old("missed", &missing);
+    let kept = old("kept", &cached);
+    let over_limit = old("over_limit", &deferred);
+    let current = make_mod(
+        "current",
+        &pin(MAX_HISTORY + 3),
+        "27.1",
+        "fn:give",
+        "function-hash",
+    );
+    let mut first = vec![old("first_miss", &missing), missed.clone()];
+    for n in 2..=MAX_HISTORY {
+        first.push(old(&format!("older_{n}"), &pin(n)));
+    }
+    first.push(kept.clone());
+    first.push(over_limit.clone());
+    first.push(current.clone());
+    let projects: Vec<_> = first
+        .iter()
+        .map(|bundle| api::Project::read(bundle).unwrap())
+        .collect();
+    let new_history = || History {
+        test_cache: Some(history_dir.clone()),
+        ..History::default()
+    };
+    let history = new_history();
+    let stop = || Ok(());
+    let verdicts = judge_all_with_history(&projects, &sdk, &online, true, &history, &stop).unwrap();
+    let (misses, the_rest) = verdicts.split_at(MAX_HISTORY + 1);
+    assert!(misses
+        .iter()
+        .all(|(_, v)| matches!(v, Verdict::NoList { .. })));
+    assert!(matches!(the_rest, [
+        (kept_id, Verdict::Fits { .. }),
+        (deferred_id, Verdict::NoList { .. }),
+        (current_id, Verdict::Fits { .. }),
+    ] if kept_id == "kept" && deferred_id == "over_limit" && current_id == "current"));
+    assert_eq!(history.reads.borrow().uncached, MAX_HISTORY);
+    assert_eq!(history.reads.borrow().checked.len(), MAX_HISTORY + 1);
+    assert!(!history.reads.borrow().checked.contains_key(&deferred));
+
+    // Even if the release appears before the second pass, this operation keeps its first result.
+    publish_sdk(&missing, "26.1");
+    let compare = |history, source: &Base, bundle: &crate::native_mods::Bundle| {
+        let fit = LocalFit::new(
+            target.clone(),
+            Some(sdk.index.content_api.clone()),
+            Some(sdk.clone()),
+            source.clone(),
+        )
+        .with_history(history);
+        fit.online.replace(Some(source.clone()));
+        let package = native::Bundle {
+            manifest: bundle.manifest.clone(),
+            files: ["Cargo.toml", uses::USES_FILE]
+                .into_iter()
+                .map(|name| (name.to_owned(), fs::read(bundle.dir.join(name)).unwrap()))
+                .collect(),
+        };
+        fit.compare(package, &stop).unwrap().unwrap()
+    };
+    assert!(matches!(
+        compare(history.clone(), &base, &missed),
+        Verdict::NoList { .. }
+    ));
+    assert!(matches!(
+        compare(history.clone(), &online, &over_limit),
+        Verdict::NoList { .. }
+    ));
+    assert!(matches!(
+        compare(history.clone(), &online, &current),
+        Verdict::Fits { .. }
+    ));
+    assert!(matches!(
+        compare(new_history(), &base, &missed),
+        Verdict::Fits { .. }
+    ));
+    assert!(matches!(
+        compare(history.clone(), &base, &over_limit),
+        Verdict::Fits { .. }
+    ));
+    let stopped = || Err("stopped".to_owned());
+    assert_eq!(
+        judge_all_with_history(&projects, &sdk, &online, true, &history, &stopped),
+        Err(Refusal::Cancelled)
+    );
+}
+
 impl LocalFit {
     /// Game code the test builds have, of the hash their API has.
     pub(crate) const TEST_GAME_CODE: &str = "game:fn:game::tick";
@@ -133,9 +297,24 @@ impl LocalFit {
         archive: Option<&[u8]>,
         kept: bool,
     ) -> Self {
+        Self::published_for_game(dir, commit, hash, archive, kept, sdk::GAME)
+    }
+
+    pub(crate) fn published_for_game(
+        dir: &Path,
+        commit: &str,
+        hash: &str,
+        archive: Option<&[u8]>,
+        kept: bool,
+        minecraft: &str,
+    ) -> Self {
         let surface = serde_json::json!({
             "schema": mod_surface::SCHEMA, "hash": "test",
-            "functions": [{"id":"fn:give", "hash":hash, "signature":"fn give()", "wasm":true}]
+            "functions": [{"id":"fn:give", "hash":hash, "signature":"fn give()", "wasm":true}],
+            "hooks": [{
+                "id": "hook:player_logged_in", "hash": "test-hook", "version": 2,
+                "side": "server", "contract": "listen", "arguments": [],
+            }],
         })
         .to_string();
         let mut assets = vec![("surface.json", surface.as_bytes())];
@@ -144,6 +323,7 @@ impl LocalFit {
         }
         let mut metadata = index_of(&assets, rust_toolchain::VERSION);
         metadata.build.commit = commit.into();
+        metadata.build.game = minecraft.into();
         let key = SigningKey::generate().unwrap().0;
         let mut base = Base::test_base(dir.join("server"));
         base.keys.push(key.public());
@@ -174,7 +354,13 @@ impl LocalFit {
             return fit;
         }
         // Every publication above has a new signing key, even for an unchanged index.
-        let sdk = fetched(&base, commit, dir.join("kept").join(commit)).unwrap();
+        let sdk = fetched(
+            &base,
+            commit,
+            dir.join("kept").join(commit),
+            IndexUse::Build,
+        )
+        .unwrap();
         fs::write(sdk.dir.join("surface.json"), surface).unwrap();
         if archive.is_some() {
             game_fingerprints(&sdk, &base, &|| Ok(())).unwrap();
@@ -1648,6 +1834,32 @@ fn a_kept_surface_must_be_the_one_the_index_lists() {
     let read = surface(&sdk, &fixture.base()).unwrap();
     assert_eq!(read.hash, "a");
     assert_eq!(fs::read(sdk.dir.join("surface.json")).unwrap(), listed);
+}
+
+#[test]
+fn historical_surface_uses_its_signed_sdk_without_its_compiler() {
+    let fixture = Fixture::new();
+    let directory = fixture.scratch.path().join("base");
+    let tag = tag(COMMIT);
+    let bytes = serde_json::json!({"schema": mod_surface::SCHEMA, "hash": "source"}).to_string();
+    let files = [("surface.json", bytes.as_bytes())];
+    let index = index_of(&files, "1.0.0").to_json();
+    publish(
+        &directory,
+        &tag,
+        &tag,
+        &fixture.key,
+        index.as_bytes(),
+        &files,
+    );
+    let base = fixture.base();
+    let sdk = index_in_for(&fixture.kept(), &base, COMMIT, IndexUse::Surface).unwrap();
+    assert!(sdk.vouched);
+    assert_eq!(surface(&sdk, &base).unwrap().hash, "source");
+    assert!(matches!(
+        index_in(&fixture.kept(), &base, COMMIT),
+        Err(Refusal::OlderRust { .. })
+    ));
 }
 
 /// Records that can't be read check what is kept as strictly as roles do: with no keys to check

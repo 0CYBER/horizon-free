@@ -6,6 +6,15 @@ Submit your project page and version file in a pull request on horizon-mods ([Pu
 Versions are pinned by SHA-256. The launcher and website read schema 1 of `index.json`.
 The format is defined by `horizon_mod_package::index` and `horizon_mod_package::modpack`.
 
+## Using mods across releases
+
+See [Keeping a mod working across updates](../concepts/compatibility.md). On an earlier numbered
+release, a content or Wasm mod on the current API line or a native mod with a valid `native-1`
+source pin can be a candidate for an explicit choice on the mod's page. The launcher names
+the version and source release and checks that package before installing.
+Wasm needs a verifiable SDK comparison. Native code must be API-only with matching fingerprints.
+Keep the original game, file, signature and hash. No new index format or per-release listing is needed.
+
 ## Using 26.4 and 26.3 packages on 26.4.1
 
 Keep the original `game`, file and hash together. The 26.4.1 launcher can offer a release built for 26.4 (the release just before it, with the same registries) or for 26.3 (26.4 never shipped as a nightly, so 26.3 players move straight to 26.4.1) under these rules.
@@ -16,7 +25,9 @@ Keep the original `game`, file and hash together. The 26.4.1 launcher can offer 
 - Resource and data packs display an older-version warning. The game checks the pack's declared format range when enabling it.
 - Modpacks keep their exact game requirement.
 
-The launcher still checks revocations, capabilities, hashes and signatures. This exception covers exactly two pairs, 26.4 → 26.4.1 and 26.3 → 26.4.1 (`PREVIOUS_GAMES`). Packages built for any other game, 26.2 included, are not offered across versions.
+The launcher still checks revocations, capabilities, hashes and signatures. Only these two pairs
+(`PREVIOUS_GAMES`) also support the old pack exceptions and trial builds of API-only source
+whose usage cannot be confirmed.
 
 ## Repository page fields
 
@@ -194,6 +205,7 @@ Run these commands in your native mod’s project folder.
 
 | Command | Behaviour |
 | --- | --- |
+| `cargo horizon-mod update --compatible-only [--horizon <build>]` | Moves an API-only project to the compared SDK when all used contracts match. Returns an error with the old pins intact on unknown or incompatible usage. |
 | `cargo horizon-mod internals sync` | Explicitly checks a native mod's library through the launcher against an isolated copy of its pinned game source, then replaces top-level `internals` with compiler-discovered paths, kinds and hashes. Handles globs and macros, removes unused declarations, preserves retained entries and prints additions/removals. Requires a trusted mod and `horizon-launcher` on `PATH` (or `HORIZON_LAUNCHER` set to its executable). Never runs automatically on build. |
 | `cargo horizon-mod internals add <path>…` | Adds each declared internal and its tool-written hash to top-level `internals` in your mod's `horizon-mod.toml`. Without support modules, reads `internals.json` from the build data of the native mod's pinned SDK; with `[[native.module]]` tables it asks the launcher for a discovery catalog of the pinned source with those modules applied (trusted native code required). Unknown paths, shape-only entries and paths available only under a `cfg` are refused before the manifest is changed. Existing declarations are refreshed, not duplicated. |
 | `cargo horizon-mod update [--horizon <build>]` | Moves the mod's pin to the current Nightly's build (or the build given: `nightly-<date>` or a sha): a native mod's `[native] horizon`, a wasm mod's `sdk` under `[package.metadata.horizon]`. The next command fetches that build's SDK into `.horizon/sdk/`. `Cargo.toml` names the SDK by path, so its dependency does not change. For a native mod, for every declared internal, prints `missing`, `changed` (old signature → new signature), or `unchanged`, then refreshes the available hashes. Missing or gated declarations keep their old hash and must be removed or replaced before building. Build names: [the pin](sdk/03-in-a-project.md#the-pin). |
