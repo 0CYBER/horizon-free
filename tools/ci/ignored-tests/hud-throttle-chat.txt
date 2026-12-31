@@ -1,3 +1,4 @@
-# Chat text that comes without a window event redraws the held HUD: the test game reads the prepared 26.4.1 data.
+# The held HUD with the chat open: text without a window event redraws it, and a mod that is off does not stop it. The test game reads the prepared 26.4.1 data.
 # PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::hud_throttle::tests::only_a_mod_that_is_on_stops_the_open_chat_from_being_held lib daily resources
 horizon-client game::hud_throttle::tests::text_typed_without_a_window_event_rebuilds_the_open_chat lib daily resources

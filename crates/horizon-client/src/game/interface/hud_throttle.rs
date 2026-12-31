@@ -126,15 +126,26 @@ impl Game<'_> {
         self.hud_throttle.record(key);
     }
 
-    /// Whether the open chat may be held over: no mod draws into the screen or its tooltips.
+    /// Whether the open chat may be held over: no mod that is on draws into the screen or its
+    /// tooltips. `listened` also counts mods that are off, such as the built-in ones a player
+    /// has not turned on, and those are never called.
     fn chat_reusable(&self) -> bool {
-        use mod_api::{__private::listened, HookId};
+        use mod_api::{__private::enabled_listened, HookId};
         self.screen == Screen::Chat
-            && !self.screen_render_listened()
-            && !listened(HookId::ComponentHover)
-            && !listened(HookId::RenderTooltipPre)
-            && !listened(HookId::RenderTooltipTransform)
-            && !listened(HookId::RenderTooltipTexture)
+            && ![
+                HookId::ScreenRenderPre,
+                HookId::ScreenRenderBackground,
+                HookId::ScreenRenderForeground,
+                HookId::ScreenRenderPost,
+                HookId::ScreenWidgets,
+                HookId::ScreenControls,
+                HookId::ComponentHover,
+                HookId::RenderTooltipPre,
+                HookId::RenderTooltipTransform,
+                HookId::RenderTooltipTexture,
+            ]
+            .into_iter()
+            .any(enabled_listened)
     }
 
     /// Whether the HUD may be held over: playing in a world with nothing but the chat in front of
@@ -349,6 +360,36 @@ mod tests {
                 let after = next + Duration::from_micros(500);
                 assert!(!game.hud_throttle.may_reuse(after, HELD), "{name}");
             }
+        });
+    }
+
+    struct DrawsOnScreens;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for DrawsOnScreens {
+        fn screen_render_foreground(
+            &self,
+            _: &dyn mod_api::ClientHost,
+            _: &mut mod_api::ScreenRenderForegroundEvent<'_>,
+        ) {
+        }
+    }
+
+    /// A built-in mod that is off stays installed; only one that is on can draw over the chat.
+    #[test]
+    #[ignore = "daily"]
+    fn only_a_mod_that_is_on_stops_the_open_chat_from_being_held() {
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("draws", Box::new(DrawsOnScreens))].into();
+        mod_platform::testing::with_mods(mods, || {
+            with_client_game(|game| {
+                let at = horizon_core::geometry::Vec3::ZERO;
+                let player = crate::game::PlayerMotion::new(game.motion, at);
+                game.player = Some(player.unwrap());
+                game.screen = Screen::Chat;
+                assert!(!game.hud_reusable(), "on");
+                assert!(mod_api::__private::set_mod_enabled("draws", false));
+                assert!(game.hud_reusable(), "off");
+            });
         });
     }
 }
