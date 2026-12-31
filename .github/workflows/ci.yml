@@ -392,16 +392,25 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      # Main saves this cache in one hour of the day: a copy for every dependency change filled the repository's cache
-      # and pushed the parity build and the release caches out (#30207). Other runs restore the newest copy.
+      # Some days have no merge in the old 04 UTC save window. Let the first successful main build each day
+      # try to save, without publishing a large archive per dependency change (#30207). actions/cache
+      # writes the tiny marker on success only. Never unpack it over the checkout.
+      - id: day
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: echo "utc=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: daily
-        run: echo "save=$([ "$(date -u +%H)" = 04 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: check-writer-native-clippy-${{ runner.os }}-${{ steps.day.outputs.utc }}
+          path: tools/ci/rust-version
+          lookup-only: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # A new layout needs a new Windows key; an exact old hit cannot be saved again.
           shared-key: ${{ runner.os == 'Windows' && 'native-clippy-workspace-v1' || 'native-clippy' }}
           cache-workspace-crates: ${{ runner.os == 'Windows' }}
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.cache-hit != 'true' }}
       - name: Restore unchanged Windows sources alongside their build
         if: runner.os == 'Windows'
         run: python tools/ci/platform_cache.py restore
@@ -411,7 +420,7 @@ jobs:
           -p horizon-client -p horizon-threads -p horizon-perf-format
           -p horizon-perf-share -p horizon-server -- -D warnings
       - name: Limit the Windows build before the daily cache save
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.save == 'true'
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.daily.outputs.cache-hit != 'true'
         run: python tools/ci/platform_cache.py bound
       - name: Test SDK module lookup on a case-insensitive filesystem
         if: runner.os == 'macOS'
