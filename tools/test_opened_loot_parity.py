@@ -35,6 +35,7 @@ def main():
                lab.ROOT / 'tools/test_rust_parity.py', lab.ROOT / 'tools/integration_env.py',
                lab.ROOT / 'Cargo.toml', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/src/game/administration/commands/mod.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/administration/commands/block_cmds.rs',
                lab.ROOT / 'crates/horizon-client/src/save.rs',
                lab.ROOT / 'crates/horizon-client/src/save/loot_tests.rs',
                lab.ROOT / 'crates/horizon-client-render/src/chunk.rs',

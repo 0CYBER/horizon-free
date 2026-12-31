@@ -223,7 +223,7 @@ ItemProvider.FallbackItemProvider.findNext	inline	crates/horizon-client/src/game
 ItemProvider.FallbackItemProvider.next	inline	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_ghost	ghost slot item list
 ItemProvider.FallbackItemProvider.peek	inline	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_ghost	ghost slot item list
 JukeboxSongs	skip:data		registry of jukebox songs; song data is read from files
-KnowledgeBookItem.use	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::use_knowledge_book	the recipes the book names become known and the book is used up; an invalid recipe knows nothing
+KnowledgeBookItem.use	port	crates/horizon-client/src/game/interface/advancements/awarding.rs::Game::use_knowledge_book	the recipes the book names become known and the book is used up; an invalid recipe knows nothing
 LingeringPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions.rs::thrown_kind	lingering entity type
 LingeringPotionItem.use	inline	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_potion_item	lingering potion throw
 NameTagItem.interactLivingEntity	port	crates/horizon-client/src/game/interface/names.rs::Game::name_mob	a tag with a custom name names the mob under the crosshair, makes it persistent and is used up, in creative too

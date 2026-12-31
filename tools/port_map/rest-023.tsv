@@ -12,7 +12,7 @@ StringUtil.lineCount	skip:other		no caller in 26.3 (dead helper)
 StringUtil.isBlank	port	crates/horizon-client/src/title/preset_buttons.rs::Title::buttons	Save of the rename screen is active only for a non-blank name, through horizon_core::java_character::is_blank (Java whitespace tables); Title::buttons moved from title.rs into title/preset_buttons.rs
 ThreadingDetector	skip:debug		debug check that two threads enter the same structure; Rust's ownership rules rule it out
 TickThrottler.isUnderThreshold	port	crates/horizon-client/src/game/network/lan_chat.rs::detect_rate_spam	a chat message or command adds 20 to the guest's counter, and a guest over the threshold who is not an operator is kicked with disconnect.spam; a threshold of 0 or less never kicks
-Util.makeDescriptionId	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::stack_display_name	gap: minor: each caller builds its own item, block or entity key (creative.rs, brewing.rs, stats_screen.rs, combat.rs); no shared key builder
+Util.makeDescriptionId	inline	crates/horizon-client/src/game/administration/commands/item_cmds.rs::Game::stack_display_name	gap: minor: each caller builds its own item, block or entity key (creative.rs, brewing.rs, stats_screen.rs, combat.rs); no shared key builder
 Util.makeExecutor	skip:java		background ForkJoin pool with thread names
 Util.getMaxThreads	skip:java		max.bg.threads pool size; Horizon sizes its own pools
 Util.makeIoExecutor	skip:java		cached IO thread pool

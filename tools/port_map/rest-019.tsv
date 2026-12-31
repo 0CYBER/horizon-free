@@ -98,10 +98,10 @@ CachedUserNameToIdResolver.lookupGameProfile	port	crates/horizon-server-files/sr
 CachedUserNameToIdResolver.getTopMRUProfiles	inline	crates/horizon-server-files/src/user_cache.rs::UserCache::to_json	the 1000 most recently used entries
 CachedUserNameToIdResolver.writeGameProfile	inline	crates/horizon-server-files/src/user_cache.rs::UserCache::to_json	entry JSON with expiresOn
 CachedUserNameToIdResolver.readGameProfile	port	crates/horizon-server-files/src/user_cache.rs::UserCache::parse	reads entries with their expiry dates
-IpBanList.isBanned	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Lists::login_refusal	the IP ban branch of the login check
-IpBanList.getIpFromAddress	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Lists::login_refusal	gap: minor: the address comes from IpAddr, not a cut of the text
-IpBanList.add	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_command	ban-ip: adds, replies, kicks matching players; gap: minor: no JSON-RPC ipBanned notice
-IpBanList.remove	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_command	pardon-ip: removes and replies; gap: minor: no JSON-RPC ipUnbanned notice
+IpBanList.isBanned	port	crates/horizon-client/src/game/interface/dedicated/lists.rs::Lists::login_refusal	the IP ban branch of the login check
+IpBanList.getIpFromAddress	inline	crates/horizon-client/src/game/interface/dedicated/lists.rs::Lists::login_refusal	gap: minor: the address comes from IpAddr, not a cut of the text
+IpBanList.add	port	crates/horizon-client/src/game/interface/dedicated/console.rs::Game::console_command	ban-ip: adds, replies, kicks matching players; gap: minor: no JSON-RPC ipBanned notice
+IpBanList.remove	port	crates/horizon-client/src/game/interface/dedicated/console.rs::Game::console_command	pardon-ip: removes and replies; gap: minor: no JSON-RPC ipUnbanned notice
 IpBanList.clear	skip:server		only the JSON-RPC ban API calls clear (MinecraftBanListServiceImpl); Horizon has no JSON-RPC server
 IpBanListEntry.createIpInfo	port	crates/horizon-server-files/src/user_lists.rs::BanEntry::from_json	reads the ip field of an entry
 IpBanListEntry.serialize	port	crates/horizon-server-files/src/user_lists.rs::BanEntry::serialize	writes the ip field and the ban fields

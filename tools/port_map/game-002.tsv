@@ -52,7 +52,7 @@ ServerLevel.updateNeighboursOnBlockSet	inline	crates/horizon-world/src/level/upd
 ServerLevel.mayInteract	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::under_spawn_protection	gap: minor: spawn protection only for guests on a dedicated server; the world border check is a stub that always allows (hand.rs within_border), so blocks can be built and broken outside the border
 ServerLevel.save	port	crates/horizon-client/src/game/world/saving.rs::Game::save_level	save_level_pass: changed chunks, entities and raids; wait drains generation and the writer
 ServerLevel.saveLevelData	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_metadata
-ServerLevel.getEntities	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select_in_level	entity selectors filter the per-kind entity lists
+ServerLevel.getEntities	inline	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select_in_level	entity selectors filter the per-kind entity lists
 ServerLevel.addDuringTeleport	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::resolve_arrivals	mobs, items, boats and carts waiting for a portal exit join the level with the chunk entities; players go through Hub::respawn
 ServerLevel.addPlayer	inline	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player
 ServerLevel.addEntity	inline	crates/horizon-client/src/game/mobs/creatures/mob_spawning.rs::Game::spawn_mob	mobs go in Game::mobs; other kinds have their own lists
@@ -92,13 +92,13 @@ ServerPlayer.loadAndSpawnParentVehicle	port	crates/horizon-client/src/game/world
 ServerPlayer.saveEnderPearls	port	crates/horizon-client/src/game/network/lan_ender_pearls.rs::Game::take_ender_pearls	a leaving player's pearls, from every level, go into their file as ender_pearls with ender_pearl_dimension, and leave the world (PlayerList.remove); an autosave of a player still online leaves them with their chunks
 ServerPlayer.loadAndSpawnEnderPearl	port	crates/horizon-client/src/game/network/lan_ender_pearls.rs::Game::load_and_spawn_ender_pearl	each saved pearl joins the level it names at login, with an ENDER_PEARL ticket of radius 2 on its chunk (placeEnderPearlTicket); one whose chunk is not loaded waits for it
 ServerPlayer.placeEnderPearlTicket	port	crates/horizon-client/src/ticket_levels.rs::ChunkTickets::add_ender_pearl	TicketType.ENDER_PEARL of radius 2 (level 31), 40 ticks once its chunk has loaded, never saved, keeps its level active
-ServerPlayer.setExperiencePoints	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::change_experience	/xp set points
-ServerPlayer.setExperienceLevels	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::change_experience	/xp set levels
+ServerPlayer.setExperiencePoints	port	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::change_experience	/xp set points
+ServerPlayer.setExperienceLevels	port	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::change_experience	/xp set levels
 ServerPlayer.onLeaveCombat	port	crates/horizon-client/src/game/items/combat.rs::Game::recheck_combat	the end packet (duration from combat_start/combat_end) goes to the fighting player's connection; at death it waits for removal in guest_respawn
 ServerPlayer.playShoulderEntityAmbientSound	port	crates/horizon-client/src/game/mobs/shoulders.rs::Game::play_shoulder_entity_ambient_sound	a parrot that is not Silent chirps or imitates a mob within 20 blocks, one tick in 200, from handle_shoulder_entities
 ServerPlayer.respawnEntityOnShoulder	port	crates/horizon-client/src/game/mobs/shoulders.rs::Game::remove_entities_on_shoulder
-ServerPlayer.trackStartFallingPosition	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::tick_marks	the fall start and the lava ride feed `DistanceTrigger` (`fall_from_height`, `ride_entity_in_lava`)
-ServerPlayer.trackEnteredOrExitedLavaOnVehicle	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::tick_marks	the fall start and the lava ride feed `DistanceTrigger` (`fall_from_height`, `ride_entity_in_lava`)
+ServerPlayer.trackStartFallingPosition	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::tick_marks	the fall start and the lava ride feed `DistanceTrigger` (`fall_from_height`, `ride_entity_in_lava`)
+ServerPlayer.trackEnteredOrExitedLavaOnVehicle	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::tick_marks	the fall start and the lava ride feed `DistanceTrigger` (`fall_from_height`, `ride_entity_in_lava`)
 ServerPlayer.updateScoreForCriteria	port	crates/horizon-client/src/game/interface/scoreboard/mod.rs::Game::tick_scoreboard	health, food, air, armor, xp and level objectives
 ServerPlayer.tellNeutralMobsThatIDied	port	crates/horizon-client/src/game/mobs/creatures/combat.rs::Game::tell_neutral_mobs_player_died	mobs within 32 blocks across and 10 up and down forgive a dead player when the rule is on
 ServerPlayer.handleTeamKill	inline	crates/horizon-client/src/game/interface/scoreboard/mod.rs::Game::score_player_killed	teamkill and killedByTeam objectives
@@ -107,7 +107,7 @@ ServerPlayer.addPostEffect	port	crates/horizon-client/src/game/administration/co
 ServerPlayer.clearPostEffects	port	crates/horizon-client/src/game/administration/commands/extra.rs::Game::cmd_posteffect	the same per-target lists; clearing empties the target's
 ServerPlayer.removePostEffect	port	crates/horizon-client/src/game/administration/commands/extra.rs::Game::cmd_posteffect	the same per-target lists; removing takes the one effect out
 ServerPlayer.forceSetRotation	inline	crates/horizon-gameplay/src/commands/rotate.rs::rotate	/rotate turns a guest through a teleport packet with the new rotation
-ServerPlayer.triggerDimensionChangeTriggers	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_dimension	nether_travel fires on the way back to the Overworld from the position the Nether was entered at (adv.marks.nether), restored from entered_nether_pos after a reload
+ServerPlayer.triggerDimensionChangeTriggers	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_dimension	nether_travel fires on the way back to the Overworld from the position the Nether was entered at (adv.marks.nether), restored from entered_nether_pos after a reload
 ServerPlayer.broadcastToPlayer	port	crates/horizon-client/src/lan/entity/cells.rs::broadcast_to_player	a spectator viewer sees a player only while its camera is that player; anyone else never sees a spectator (player_shown)
 ServerPlayer.startSleeping	port	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep
 ServerPlayer.isReachableBedBlock	inline	crates/horizon-client/src/game/loop_split/game_sleep.rs::Game::try_sleep	the reachable closure: 3 blocks sideways, 2 vertically
@@ -137,7 +137,7 @@ ServerPlayer.calculateGameModeForNewPlayer	port	crates/horizon-client/src/game/n
 ServerPlayer.storeGameTypes	port	crates/horizon-client/src/save/level_player.rs::Level::player_tag	both are saved: playerGameType, and previousPlayerGameType (absent when unset, as storeNullable is), read back into previous_game_mode
 ServerPlayer.shouldFilterMessageTo	skip:service		text filtering
 ServerPlayer.mayInteract	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::under_spawn_protection	gap: minor: same as ServerLevel.mayInteract, no world border check
-ServerPlayer.onItemPickup	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_thrown_picked_up_by_player	a taken stack whose owner is another player fires thrown_item_picked_up_by_player, whole or partial
+ServerPlayer.onItemPickup	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_thrown_picked_up_by_player	a taken stack whose owner is another player fires thrown_item_picked_up_by_player, whole or partial
 ServerPlayer.getChatSession	skip:java		getter with an expiry check
 ServerPlayer.startRiding	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_riding	gap: minor: SetPassengers goes out, but the mount's active effects (a horse's speed) are not sent to the rider
 ServerPlayer.removeVehicle	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_riding	gap: minor: SetPassengers updates, vehicle effects are not removed from the rider

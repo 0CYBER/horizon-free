@@ -64,7 +64,7 @@ MinecartTNT.addAdditionalSaveData	port	crates/horizon-gameplay/src/minecarts.rs:
 MinecartTNT.damageSourceIgnitesTnt	port	crates/horizon-client/src/game/entities/minecarts/save_lending.rs::Game::hurt_cart_result	the caller's fire flag (in-fire blocks, explosions) destroys and primes a TNT cart through cart_is_destroyed and the speed prime test instead of breaking it; burning arrows explode it through arrow_hits_cart
 OldMinecartBehavior.tick	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::tick_cart	gravity, track or off-track move, activator rail, yaw from motion and the flip
 OldMinecartBehavior.getMotionDirection	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::dismount_cart	the dismount side is the cart's facing, taken from its yaw
-OldMinecartBehavior.getKnownMovement	inline	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::cart_entity	the x and z clamp to 0.4 that a movement predicate reads
+OldMinecartBehavior.getKnownMovement	inline	crates/horizon-client/src/game/interface/advancements/entity_views.rs::Game::cart_entity	the x and z clamp to 0.4 that a movement predicate reads
 FoodData.add	port	crates/horizon-world/src/food.rs::FoodData::eat_properties	food points and saturation are added and clamped to 0..20 and to the food level
 FoodData.readAdditionalSaveData	port	crates/horizon-world/src/food_storage.rs::FoodData::read_nbt	food level, tick timer, saturation and exhaustion read back
 FoodData.addAdditionalSaveData	port	crates/horizon-world/src/food_storage.rs::FoodData::write_nbt	food level, tick timer, saturation and exhaustion written

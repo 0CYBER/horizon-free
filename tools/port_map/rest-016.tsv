@@ -6,7 +6,7 @@ SpreadPlayersCommand.Position.clamp	inline	crates/horizon-client/src/game/admini
 SpreadPlayersCommand.Position.randomize	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_spreadplayers	helper folded into the spread loop
 SpreadPlayersCommand.Position.getSpawnY	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::spread_spawn_y	the first solid block under two air blocks, searched down from max_y; max_y + 1 when there is none
 SpreadPlayersCommand.Position.isSafe	port	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::spread_safe	spawn y minus one under max_y, not a liquid and in the entities_can_teleport_to tag
-StopCommand.register	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_command	gap: minor: /stop only from the dedicated console; no in-game /stop node
+StopCommand.register	port	crates/horizon-client/src/game/interface/dedicated/console.rs::Game::console_command	gap: minor: /stop only from the dedicated console; no in-game /stop node
 StopSoundCommand.register	port	crates/horizon-command/src/tree_world.rs::sounds	/stopsound command tree
 StopSoundCommand.stopSound	inline	crates/horizon-gameplay/src/commands/sound.rs::stopsound	the StopSound packet is built once and sent to each target's connection there; the local player's own sounds stop through Audio::stop_sounds
 StopwatchCommand.createStopwatch	port	crates/horizon-gameplay/src/commands/misc.rs::stopwatch	stopwatch.create arm
@@ -15,8 +15,8 @@ StopwatchCommand.restartStopwatch	port	crates/horizon-gameplay/src/commands/misc
 StopwatchCommand.removeStopwatch	port	crates/horizon-gameplay/src/commands/misc.rs::stopwatch	default arm: remove
 StopwatchCommand.register	port	crates/horizon-command/src/tree_misc.rs::stopwatch	create, query, restart and remove under the stopwatch literal
 SummonCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	root summon node
-SummonCommand.spawnEntity	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_summon	commands.summon.success
-SummonCommand.createEntity	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_summon	plain and NBT summons share EntityType.isAllowedInPeaceful admission through mobs::finalize::allowed_in_peaceful
+SummonCommand.spawnEntity	port	crates/horizon-client/src/game/administration/commands/entity_cmds.rs::Game::cmd_summon	commands.summon.success
+SummonCommand.createEntity	inline	crates/horizon-client/src/game/administration/commands/entity_cmds.rs::Game::cmd_summon	plain and NBT summons share EntityType.isAllowedInPeaceful admission through mobs::finalize::allowed_in_peaceful
 SwingCommand.register	port	crates/horizon-command/src/tree_world.rs::rotate_swing	/swing command tree
 SwingCommand.handSwing	port	crates/horizon-command/src/tree_world.rs::rotate_swing	gap: minor: hand literal is parsed but cmd_swing ignores it; only the main-hand swing plays
 SwingCommand.swing	port	crates/horizon-gameplay/src/commands/swing.rs::swing	gap: minor: ignores hand, animation and duration; mobs get the swing flag, the player swings the main arm
@@ -40,9 +40,9 @@ TeamCommand.emptyTeam	port	crates/horizon-client/src/scoreboard_cmd.rs::team	tea
 TeamCommand.deleteTeam	port	crates/horizon-client/src/scoreboard_cmd.rs::team	team.remove arm
 TeamMsgCommand.sendMessage	port	crates/horizon-client/src/game/administration/commands/misc.rs::Game::send_team_message	sender and teammates get outgoing and incoming bound chat respectively; gap: minor: no per-receiver text filter
 TeleportCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	teleport and tp nodes
-TeleportCommand.teleportToPos	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_teleport	location arm
-TeleportCommand.getRelatives	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_teleport	relative coords resolved from the source up front; same end position
-TeleportCommand.performTeleport	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::teleport_to_in_level	gap: minor: zeroes all velocity and clears on_ground for a player; vanilla keeps horizontal motion, sets on_ground, stops mob navigation, skips Y reset while fall-flying
+TeleportCommand.teleportToPos	port	crates/horizon-client/src/game/administration/commands/teleport.rs::Game::cmd_teleport	location arm
+TeleportCommand.getRelatives	inline	crates/horizon-client/src/game/administration/commands/teleport.rs::Game::cmd_teleport	relative coords resolved from the source up front; same end position
+TeleportCommand.performTeleport	port	crates/horizon-client/src/game/administration/commands/teleport.rs::Game::teleport_to_in_level	gap: minor: zeroes all velocity and clears on_ground for a player; vanilla keeps horizontal motion, sets on_ground, stops mob navigation, skips Y reset while fall-flying
 TickCommand.nanosToMilisString	port	crates/horizon-client/src/game/administration/commands/misc.rs::millis	one-decimal millisecond string
 TickCommand.setTickingRate	port	crates/horizon-gameplay/src/commands/misc.rs::tick	tick.rate arm
 TickCommand.step	port	crates/horizon-gameplay/src/commands/misc.rs::tick	tick.step arm
@@ -78,7 +78,7 @@ WeatherCommand.getDuration	inline	crates/horizon-gameplay/src/commands/weather.r
 WeatherCommand.setClear	port	crates/horizon-gameplay/src/commands/weather.rs::weather	clear branch
 WeatherCommand.setRain	port	crates/horizon-gameplay/src/commands/weather.rs::weather	rain branch
 WeatherCommand.setThunder	port	crates/horizon-gameplay/src/commands/weather.rs::weather	thunder branch
-WhitelistCommand.register	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::console_command	gap: minor: console only; no in-game /whitelist node
+WhitelistCommand.register	port	crates/horizon-client/src/game/interface/dedicated/console.rs::Game::console_command	gap: minor: console only; no in-game /whitelist node
 WhitelistCommand.reload	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the reload arm: reload the whitelist, report, kick unlisted players
 WhitelistCommand.addPlayers	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the add arm loops the targets (game_profiles of the argument), adding and reporting each new name and failing when none was added — the old one-name gap is closed
 WhitelistCommand.removePlayers	inline	crates/horizon-gameplay/src/commands/profiles.rs::whitelist	the remove arm loops the targets, removing and reporting each listed name, failing when none was, then kicks unlisted players
@@ -125,4 +125,4 @@ DedicatedPlayerList.loadUserBanList	port	crates/horizon-server-files/src/user_li
 DedicatedPlayerList.saveOps	port	crates/horizon-server-files/src/user_lists.rs::UserList::save
 DedicatedPlayerList.loadWhiteList	port	crates/horizon-server-files/src/user_lists.rs::UserList::load	startup and console reload
 DedicatedPlayerList.saveWhiteList	port	crates/horizon-server-files/src/user_lists.rs::UserList::save
-DedicatedPlayerList.isWhiteListed	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Lists::whitelisted
+DedicatedPlayerList.isWhiteListed	port	crates/horizon-client/src/game/interface/dedicated/lists.rs::Lists::whitelisted

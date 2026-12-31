@@ -40,6 +40,7 @@ def main():
     source = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaWorldSpawnPacketOracle.java'
     sources = [Path(__file__), source, lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/src/game/administration/commands/mod.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/administration/commands/player_state.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan_actions/mod.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan_actions/packets.rs',
                lab.ROOT / 'crates/horizon-client/src/game/network/lan_actions/respawn.rs',

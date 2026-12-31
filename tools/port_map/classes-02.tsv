@@ -17,7 +17,7 @@ ToolMaterial.applyToolProperties	skip:data		tool properties come from item data 
 ToolMaterial.createSwordAttributes	skip:data		sword attribute modifiers come from item data (items.rs)
 ToolMaterial.createToolAttributes	skip:data		tool attribute modifiers come from item data (items.rs)
 TippedArrowItem.getDefaultInstance	skip:data		creative entries come from the exported creative list (creative.rs), not a default stack built in code
-TippedArrowItem.getName	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::stack_display_name	the hover name takes the potion's name key for a tipped arrow
+TippedArrowItem.getName	port	crates/horizon-client/src/game/administration/commands/item_cmds.rs::Game::stack_display_name	the hover name takes the potion's name key for a tipped arrow
 BlockTransformers.axe	skip:data		axe rules are built in code; Horizon loads block transforms from data (block_transform.rs)
 BlockTransformers.axeStrippables	skip:data		stripping table is data; Horizon loads it from block_transform.rs
 BlockTransformers.bootstrap	skip:data		registry bootstrap; transforms are read from data

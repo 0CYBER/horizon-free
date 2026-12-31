@@ -24,6 +24,7 @@ def main():
     sources = [source, Path(__file__).resolve(),
                lab.ROOT / 'crates/horizon-client/src/game/mobs/mob_discard_tests.rs',
                lab.ROOT / 'crates/horizon-client/src/game/administration/commands/mod.rs',
+               lab.ROOT / 'crates/horizon-client/src/game/administration/commands/selector.rs',
                lab.ROOT / 'crates/horizon-client/src/game/entities/entity.rs',
                lab.ROOT / 'crates/horizon-client/src/game/modding/native_mobs.rs',
                lab.ROOT / 'crates/horizon-client/src/game/world/persist.rs']

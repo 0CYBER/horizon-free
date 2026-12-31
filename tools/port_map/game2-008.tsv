@@ -151,4 +151,4 @@ PotionItem.getName	port	crates/horizon-client/src/game/blocks/stations.rs::Game:
 ProjectileItem.DispenseConfig.Builder.build	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	per-item dispense config
 ProjectileWeaponItem.getHeldProjectile	port	crates/horizon-client/src/game/items/crossbow.rs::Game::projectile_slot	offhand first, then the held slot
 ProjectileWeaponItem.createProjectile	inline	crates/horizon-client/src/game/items/crossbow.rs::Game::shoot_crossbow	the arrow from the ammo, with the weapon's piercing
-ShieldItem.getName	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::stack_display_name
+ShieldItem.getName	port	crates/horizon-client/src/game/administration/commands/item_cmds.rs::Game::stack_display_name

@@ -1,9 +1,9 @@
-MessageArgument.getMessage	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::expand_selectors	gap: minor: plain text only, no chat signing
-MessageArgument.resolveChatMessage	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_say	gap: minor: no chat signing or decorator
+MessageArgument.getMessage	port	crates/horizon-client/src/game/administration/commands/chat_cmds.rs::Game::expand_selectors	gap: minor: plain text only, no chat signing
+MessageArgument.resolveChatMessage	port	crates/horizon-client/src/game/administration/commands/chat_cmds.rs::Game::cmd_say	gap: minor: no chat signing or decorator
 MessageArgument.resolveSignedMessage	missing		minor: no signed chat (signature, ChatDecorator); /say sends plain text
 MessageArgument.resolveDisguisedMessage	inline	crates/horizon-client/src/lan/hub/messaging.rs::Hub::say	the /say of a source with no player: a disguised chat of type say_command named after the source
 MessageArgument.filterPlainText	skip:service		text filtering; Horizon has no text filter
-MessageArgument.Message.toComponent	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::expand_selectors	@-selector expansion into names
+MessageArgument.Message.toComponent	port	crates/horizon-client/src/game/administration/commands/chat_cmds.rs::Game::expand_selectors	@-selector expansion into names
 NbtPathArgument.readUnquotedName	port	crates/horizon-client-core/src/nbt_path.rs::parse_node	unquoted node name read in the bare-name arm of parse_node
 NbtPathArgument.isAllowedInUnquotedName	inline	crates/horizon-client-core/src/nbt_path.rs::parse_node	the excluded-character set of parse_node's bare-name arm
 NbtPathArgument.AllElementsNode.getTag	port	crates/horizon-client-core/src/nbt_path.rs::NbtPath::step	Node::AllElements arm of step
@@ -37,7 +37,7 @@ ResourceArgument.getLearnableRecipe	port	crates/horizon-gameplay/src/commands/re
 ResourceKeyArgument.key	skip:java		builder: Horizon names the registry in the ArgType::ResKey variant
 ResourceKeyArgument.getRegistryKey	port	crates/horizon-command/src/args.rs::ArgType::parse	gap: minor: ResKey arm does not check membership; consumers do
 ResourceKeyArgument.resolveKey	port	crates/horizon-command/src/args.rs::ArgType::parse	gap: minor: registry lookup is done by the consumer (cmd_recipe, cmd_advancement)
-ResourceKeyArgument.getAdvancement	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_advancement	advancementNotFound lookup
+ResourceKeyArgument.getAdvancement	port	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_advancement	advancementNotFound lookup
 ResourceOrIdArgument.createGrammar	port	crates/horizon-command/src/codec.rs::resource_or_id	id or inline value
 ResourceOrTagArgument.getResourceOrTag	port	crates/horizon-command/src/args.rs::ArgType::parse	ArgType::ResOrTag arm
 ResourceOrTagArgument.ResourceResult.cast	skip:java		generic unchecked cast; the registry check is in the ArgType::ResOrTag arm
@@ -58,11 +58,11 @@ TeamArgument.getTeam	port	crates/horizon-client/src/scoreboard_cmd.rs::team_name
 TeamArgument.listSuggestions	port	crates/horizon-command/src/args.rs::ArgType::suggest	ArgType::Team arm
 TimeArgument.time	skip:java		builder: Horizon names ArgType::Time in the command tree
 TimeArgument.listSuggestions	port	crates/horizon-command/src/args.rs::ArgType::suggest	ArgType::Time arm
-BlockInput.test	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::block_matches	gap: minor: block-entity NBT of the input is not compared
-BlockInput.overwriteWithDefinedProperties	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::block_input_state	/setblock normalizes neighbour shapes, then reapplies explicit properties; strict skips normalization; gap: /fill still places resolved input directly
+BlockInput.test	port	crates/horizon-client/src/game/administration/commands/block_cmds.rs::Game::block_matches	gap: minor: block-entity NBT of the input is not compared
+BlockInput.overwriteWithDefinedProperties	port	crates/horizon-client/src/game/administration/commands/block_cmds.rs::Game::block_input_state	/setblock normalizes neighbour shapes, then reapplies explicit properties; strict skips normalization; gap: /fill still places resolved input directly
 BlockPredicateArgument.parse	port	crates/horizon-command/src/block.rs::parse
-BlockPredicateArgument.BlockPredicate.test	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::block_matches	gap: minor: block-entity NBT is not compared
-BlockPredicateArgument.TagPredicate.test	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::block_matches	gap: minor: block-entity NBT is not compared
+BlockPredicateArgument.BlockPredicate.test	port	crates/horizon-client/src/game/administration/commands/block_cmds.rs::Game::block_matches	gap: minor: block-entity NBT is not compared
+BlockPredicateArgument.TagPredicate.test	port	crates/horizon-client/src/game/administration/commands/block_cmds.rs::Game::block_matches	gap: minor: block-entity NBT is not compared
 BlockStateArgument.parse	port	crates/horizon-command/src/block.rs::parse
 BlockStateParser.parseForTesting	port	crates/horizon-command/src/block.rs::parse	for_testing = true, tags allowed
 BlockStateParser.suggestPropertyNameOrEnd	inline	crates/horizon-command/src/block.rs::BlockParser::fill_suggestions	property name suggestions and ]
@@ -109,23 +109,23 @@ ItemParser.State.suggestComponentAssignmentOrRemoval	port	crates/horizon-command
 ItemPredicateArgument.createComponentExistencePredicate	port	crates/horizon-command/src/item.rs::predicate_grammar	exists: predicate for a component id
 ItemPredicateArgument.ComponentWrapper.create	port	crates/horizon-command/src/item.rs::predicate_grammar	component value predicate built from the codec
 ItemPredicateArgument.ComponentWrapper.decode	port	crates/horizon-command/src/item.rs::decode_component
-ItemPredicateArgument.Context.forElementType	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::item_matches	item id match
-ItemPredicateArgument.Context.forTagType	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::item_matches	item tag match
+ItemPredicateArgument.Context.forElementType	port	crates/horizon-client/src/game/administration/commands/item_cmds.rs::Game::item_matches	item id match
+ItemPredicateArgument.Context.forTagType	port	crates/horizon-client/src/game/administration/commands/item_cmds.rs::Game::item_matches	item tag match
 ItemPredicateArgument.Context.lookupComponentType	port	crates/horizon-command/src/item.rs::lookup	component id lookup and validation
 ItemPredicateArgument.Context.lookupPredicateType	port	crates/horizon-command/src/item.rs::lookup	predicate id lookup and validation
 ItemPredicateArgument.Context.listComponentTypes	port	crates/horizon-command/src/item.rs::ItemState::suggest_component	persistent (non-transient) component names
 ItemPredicateArgument.PredicateWrapper.decode	port	crates/horizon-command/src/item.rs::decode_predicate
 net/minecraft/commands/arguments/selector/EntitySelector#checkPermissions	inline	crates/horizon-command/src/selector.rs::SelectorParser::parse	@ selectors refused without permission, checked at parse time
-net/minecraft/commands/arguments/selector/EntitySelector#findSingleEntity	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::entities	gap: minor: no single-entity check here; callers check argument.entity.toomany
-net/minecraft/commands/arguments/selector/EntitySelector#findEntities	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select
-net/minecraft/commands/arguments/selector/EntitySelector#addEntities	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select	per-level collection with the result limit
-net/minecraft/commands/arguments/selector/EntitySelector#findSinglePlayer	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::entities	gap: minor: no single-player check here
-net/minecraft/commands/arguments/selector/EntitySelector#findPlayers	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select	players only when the selector has no entities
-net/minecraft/commands/arguments/selector/EntitySelector#getPredicate	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select_in_level	type, name, gamemode, level, distance and box filters
-net/minecraft/commands/arguments/selector/EntitySelector#sortAndLimit	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select	sort kinds and the limit
+net/minecraft/commands/arguments/selector/EntitySelector#findSingleEntity	port	crates/horizon-client/src/game/administration/commands/selector.rs::Game::entities	gap: minor: no single-entity check here; callers check argument.entity.toomany
+net/minecraft/commands/arguments/selector/EntitySelector#findEntities	port	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select
+net/minecraft/commands/arguments/selector/EntitySelector#addEntities	inline	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select	per-level collection with the result limit
+net/minecraft/commands/arguments/selector/EntitySelector#findSinglePlayer	port	crates/horizon-client/src/game/administration/commands/selector.rs::Game::entities	gap: minor: no single-player check here
+net/minecraft/commands/arguments/selector/EntitySelector#findPlayers	port	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select	players only when the selector has no entities
+net/minecraft/commands/arguments/selector/EntitySelector#getPredicate	port	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select_in_level	type, name, gamemode, level, distance and box filters
+net/minecraft/commands/arguments/selector/EntitySelector#sortAndLimit	inline	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select	sort kinds and the limit
 EntitySelectorParser.allowSelectors	inline	crates/horizon-command/src/args.rs::ArgType::parse	reg.permission >= 2 at each selector call site
-EntitySelectorParser.createAabb	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select_in_level	dx, dy, dz box from the origin
-EntitySelectorParser.finalizePredicates	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select_in_level	player: x_rotation and y_rotation are parsed but never filter the selection; the level filter is here
+EntitySelectorParser.createAabb	inline	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select_in_level	dx, dy, dz box from the origin
+EntitySelectorParser.finalizePredicates	port	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select_in_level	player: x_rotation and y_rotation are parsed but never filter the selection; the level filter is here
 EntitySelectorParser.createRotationPredicate	inline	crates/horizon-client/src/game/administration/commands/mod.rs::rotation_in	x_rotation is the pitch and y_rotation the yaw, wrapped and compared with the wrapped range that runs through 180 when its minimum is above its maximum
 EntitySelectorParser.shouldInvertValue	port	crates/horizon-command/src/selector.rs::SelectorParser::should_invert
 EntitySelectorParser.fillSelectorSuggestions	port	crates/horizon-command/src/selector.rs::SelectorParser::fill_selectors

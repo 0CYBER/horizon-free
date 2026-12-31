@@ -47,10 +47,10 @@ ChaseServer.runAcceptor	skip:debug		/chase remote-control server, a developer to
 ChaseServer.getPlayerPosition	skip:debug		/chase remote-control server, a developer tool
 ChaseServer.PlayerPosition.format	skip:debug		/chase remote-control wire format, a developer tool
 AdvancementCommands.performCriterion	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::grant_advancement	grant path with a criterion; the revoke path is Game::revoke_advancement
-AdvancementCommands.getAdvancements	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_advancement	parents, target, then children, walked inside cmd_advancement
-AdvancementCommands.addChildren	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_advancement	subtree walk (nested add fn) inside cmd_advancement
-AdvancementCommands.Action.<init>	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_advancement	per-action message keys built from grant/revoke inside cmd_advancement
-AdvancementCommands.Action.perform	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_advancement	loops the targets, counts changes, quiet when no single advancement
+AdvancementCommands.getAdvancements	inline	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_advancement	parents, target, then children, walked inside cmd_advancement
+AdvancementCommands.addChildren	inline	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_advancement	subtree walk (nested add fn) inside cmd_advancement
+AdvancementCommands.Action.<init>	inline	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_advancement	per-action message keys built from grant/revoke inside cmd_advancement
+AdvancementCommands.Action.perform	port	crates/horizon-client/src/game/administration/commands/player_state.rs::Game::cmd_advancement	loops the targets, counts changes, quiet when no single advancement
 ArgProvider.buildList	skip:java		list builder; tree_data.rs providers builds the entity, block and storage branches directly
 AttributeCommand.register	port	crates/horizon-command/src/tree_world.rs::attribute	attribute syntax tree
 AttributeCommand.getAttributeInstance	inline	crates/horizon-client/src/game/administration/commands/world_cmds.rs::Game::cmd_attribute	instance lookup and no-attribute error inside cmd_attribute

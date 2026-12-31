@@ -1,36 +1,36 @@
 PlayerHurtEntityTrigger.TriggerInstance.playerHurtEntityWithDamage	skip:data		criterion factory; Horizon reads the criterion from the advancement JSON
-PlayerHurtEntityTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_player_hurt_entity	player, damage and victim predicates through advancements.rs damage and conditions
-PlayerInteractTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_item_entity	gap: player: fires player_interacted_with_entity only; player_sheared_equipment (remove_wolf_armor) is never fired
+PlayerHurtEntityTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_player_hurt_entity	player, damage and victim predicates through advancements.rs damage and conditions
+PlayerInteractTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_item_entity	gap: player: fires player_interacted_with_entity only; player_sheared_equipment (remove_wolf_armor) is never fired
 PlayerInteractTrigger.TriggerInstance.itemUsedOnEntity	skip:data		criterion factory
 PlayerInteractTrigger.TriggerInstance.equipmentSheared	skip:data		criterion factory; the sheared trigger it feeds is never fired, see PlayerInteractTrigger.trigger
-PlayerInteractTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_item_entity	item and entity predicates
+PlayerInteractTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_item_entity	item and entity predicates
 PlayerTrigger.TriggerInstance.located	skip:data		criterion factory
 PlayerTrigger.TriggerInstance.walkOnBlockWithEquipment	skip:data		criterion factory
-RecipeCraftedTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_recipe_crafted	player crafts, furnace output and the crafter
+RecipeCraftedTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_recipe_crafted	player crafts, furnace output and the crafter
 RecipeCraftedTrigger.TriggerInstance.craftedItem	skip:data		criterion factory
 RecipeCraftedTrigger.TriggerInstance.matches	port	crates/horizon-client/src/advancements.rs::recipe_crafted	the recipe and one used stack per ingredient predicate
 RecipeUnlockedTrigger.unlocked	skip:data		criterion factory
 RecipeUnlockedTrigger.TriggerInstance.matches	port	crates/horizon-client/src/advancements/player_triggers.rs::recipe_unlocked	the player and the recipe id
 ShotCrossbowTrigger.TriggerInstance.shotCrossbow	skip:data		criterion factory
-ShotCrossbowTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_item	fired from crossbow.rs with the shot item
+ShotCrossbowTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_item	fired from crossbow.rs with the shot item
 SlideDownBlockTrigger.TriggerInstance.slidesDownBlock	skip:data		criterion factory
-SlideDownBlockTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_honey_slide	block and state match
-SpearMobsTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_spear_mobs	the criterion fires from there; its test is the closure given to `trigger`
-SummonedEntityTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_entity	summoned_entity fired from wither.rs
-SummonedEntityTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_entity	entity predicate
-TameAnimalTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_entity	tame_animal fired from creatures.rs, nautili.rs and mounts.rs
+SlideDownBlockTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_honey_slide	block and state match
+SpearMobsTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_spear_mobs	the criterion fires from there; its test is the closure given to `trigger`
+SummonedEntityTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_entity	summoned_entity fired from wither.rs
+SummonedEntityTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_entity	entity predicate
+TameAnimalTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_entity	tame_animal fired from creatures.rs, nautili.rs and mounts.rs
 TameAnimalTrigger.TriggerInstance.tamedAnimal	skip:data		criterion factory
-TameAnimalTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_entity	entity predicate
-TargetBlockTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_target_hit	fired from creatures.rs on projectile hit
-TargetBlockTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_target_hit	signal strength and projectile predicates
-TradeTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_trade	fired from trading.rs
+TameAnimalTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_entity	entity predicate
+TargetBlockTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_target_hit	fired from creatures.rs on projectile hit
+TargetBlockTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_target_hit	signal strength and projectile predicates
+TradeTrigger.trigger	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_trade	fired from trading.rs
 TradeTrigger.TriggerInstance.tradedWithVillager	skip:data		criterion factory
-TradeTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_trade	villager and item predicates
+TradeTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_trade	villager and item predicates
 UsedEnderEyeTrigger.trigger	missing		minor: no 26.3 advancement uses used_ender_eye; ender eye use (end.rs) fires no trigger
 UsedTotemTrigger.TriggerInstance.usedTotem	skip:data		criterion factory
-UsedTotemTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_item	fired from totem.rs
+UsedTotemTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_item	fired from totem.rs
 UsingItemTrigger.TriggerInstance.lookingAt	skip:data		criterion factory
-UsingItemTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::trigger_using_item	item and looking-at predicates
+UsingItemTrigger.TriggerInstance.matches	port	crates/horizon-client/src/game/interface/advancements/triggers.rs::Game::trigger_using_item	item and looking-at predicates
 Camera.createProjectionMatrixForCulling	port	crates/horizon-client-render/src/gfx.rs::Renderer::camera_frustum	gap: minor: the max(FOV, option FOV) rule is not in this fn
 Camera.prepareCullFrustum	port	crates/horizon-client-render/src/gfx.rs::Renderer::camera_frustum	gap: minor: no captured frustum (F3+U kill and capture)
 Camera.setPosition	inline	crates/horizon-client-render/src/camera.rs::Camera::align_with_entity	the position is stored there

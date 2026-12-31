@@ -51,7 +51,7 @@ Container.getSlot	port	crates/horizon-client/src/game/administration/commands/it
 Container.ContainerIterator.next	skip:java		iterator over slots
 ContainerHelper.removeItem	skip:java		NonNullList helper: split a stack in a slot Vec; block entities take from their own slot vector
 ContainerHelper.takeItem	skip:java		NonNullList helper: Option::take on the slot
-ContainerHelper.clearOrCountMatchingItems	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::clear_matching	/clear over main, armor, offhand, crafting grid and carried stack, count only when max is 0
+ContainerHelper.clearOrCountMatchingItems	port	crates/horizon-client/src/game/administration/commands/item_cmds.rs::Game::clear_matching	/clear over main, armor, offhand, crafting grid and carried stack, count only when max is 0
 DifficultyInstance.isHard	skip:other		no vanilla caller (isHarderThan is what Illusioner uses)
 DifficultyInstance.getSpecialMultiplier	port	crates/horizon-client/src/mobs/spawning.rs::LocalDifficulty::special
 DifficultyInstance.calculateDifficulty	port	crates/horizon-client/src/mobs/spawning.rs::LocalDifficulty::new

@@ -73,7 +73,7 @@ ClientboundPlayerInfoUpdatePacket.createPlayerInitializing	port	crates/horizon-c
 ClientboundPlayerInfoUpdatePacket.entryCodec	port	crates/horizon-protocol/src/packets/play/player_info.rs::PlayerInfoUpdate::write	per-entry write in action order
 ClientboundPlayerInfoUpdatePacket.toString	skip:debug		debug string
 ClientboundPlayerInfoUpdatePacket.EntryBuilder.build	inline	crates/horizon-protocol/src/packets/play/player_info.rs::PlayerInfoUpdate::read	entry fields read in action order
-ClientboundPlayerLookAtPacket.<init>	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::send_player_look_at	every target of /tp ... facing and /rotate ... facing gets the packet, a guest over its connection
+ClientboundPlayerLookAtPacket.<init>	port	crates/horizon-client/src/game/administration/commands/teleport.rs::Game::send_player_look_at	every target of /tp ... facing and /rotate ... facing gets the packet, a guest over its connection
 ClientboundPlayerLookAtPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! PlayerLookAt {from, target, entity LookAtEntity {id, anchor}}
 ClientboundPlayerLookAtPacket.getPosition	inline	crates/horizon-client/src/game/network/remote/entity_updates.rs::Game::remote_look_at_body	the point is read off the packet, unless the named entity is tracked, then its feet or eyes
 ClientboundRotateHeadPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! RotateHead {id VarInt, head_yaw Byte}
