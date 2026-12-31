@@ -140,25 +140,29 @@ impl Target {
 /// anywhere in the tree counts for all of it: a dependency another mod needs at any version
 /// takes the pinned one.
 pub fn plan(source: &dyn Source, target: &Target, project: &Project) -> Result<Vec<Step>, String> {
-    plan_with(source, target, project, Pins::new())
+    plan_with(source, target, project, None)
 }
 
 /// Pins by project id: the version id, and the title of the mod that pins it.
 type Pins = HashMap<String, (String, String)>;
 
-/// [`plan`] with `pins` already known, such as those of the mods installed ([`held`]).
+/// [`plan`] taking an existing instance and its active pins into account.
 fn plan_with(
     source: &dyn Source,
     target: &Target,
     project: &Project,
-    mut pins: Pins,
+    instance: Option<(&Path, &Installed)>,
 ) -> Result<Vec<Step>, String> {
+    let mut pins = instance
+        .map(|(home, list)| held(home, list, &project.id))
+        .unwrap_or_default();
     // A round that meets a pin of a project an earlier branch chose freely starts again with
     // that pin known. A project is pinned once at most, so the rounds end.
     loop {
         let mut planner = Planner {
             source,
             target,
+            instance,
             pins: &pins,
             steps: Vec::new(),
             pinned: HashMap::new(),
@@ -176,18 +180,20 @@ fn plan_with(
     }
 }
 
-/// The pins of the mods installed in `home`, but `except`'s (being installed again, its new
+/// The pins of the mods enabled in `home`, but `except`'s (being installed again, its new
 /// version brings its own).
-fn held(home: &Path, except: &str) -> Result<Pins, String> {
-    let installed = Installed::load(home)?;
+fn held(home: &Path, installed: &Installed, except: &str) -> Pins {
     let mut pins = Pins::new();
-    for e in installed.entries.iter().filter(|e| e.project != except) {
+    for e in &installed.entries {
+        if e.project == except || e.pinned_deps.is_empty() || !active(home, e) {
+            continue;
+        }
         for (id, version) in &e.pinned_deps {
             pins.entry(id.clone())
                 .or_insert_with(|| (version.clone(), e.title.clone()));
         }
     }
-    Ok(pins)
+    pins
 }
 
 enum Planning {
@@ -206,6 +212,7 @@ impl From<String> for Planning {
 struct Planner<'a> {
     source: &'a dyn Source,
     target: &'a Target,
+    instance: Option<(&'a Path, &'a Installed)>,
     pins: &'a Pins,
     steps: Vec<Step>,
     /// The projects of `steps` a pin chose the version of, and who pins each.
@@ -308,11 +315,18 @@ impl Planner<'_> {
         let title = &project.title;
         let pinned = (version.pinned.iter()).map(|(id, v)| (id, Some((v.clone(), title.clone()))));
         let any = version.required.iter().map(|id| (id, None));
-        for (id, pin) in pinned.chain(any) {
-            let needed = source
-                .project(id)
-                .map_err(|e| format!("{title} needs {id}: {e}"))?;
-            self.add(needed, Some(pin), depth + 1)?;
+        // A disabled jar stays off. Save its requirements on the step without installing them.
+        let disabled = self.instance.is_some_and(|(home, list)| {
+            list.find(project.source, &project.id)
+                .is_some_and(|e| !is_on(home, e))
+        });
+        if !disabled {
+            for (id, pin) in pinned.chain(any) {
+                let needed = source
+                    .project(id)
+                    .map_err(|e| format!("{title} needs {id}: {e}"))?;
+                self.add(needed, Some(pin), depth + 1)?;
+            }
         }
         self.resolving.pop();
         if let Some(by) = by {
@@ -338,7 +352,8 @@ pub fn install(
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<Entry>, String> {
     let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
-    let steps = plan_with(source, target, project, held(home, &project.id)?)?;
+    let installed = Installed::load(home)?;
+    let steps = plan_with(source, target, project, Some((home, &installed)))?;
     let folder = |kind| target.folder(kind).expect("plan checks every kind");
     installed::put(source, steps, home, &folder, progress)
 }
@@ -377,10 +392,17 @@ pub fn is_on(home: &Path, entry: &Entry) -> bool {
     entry.kind != Kind::Mod || !off(home, entry).is_some_and(|o| o.is_file())
 }
 
+/// Only mods switch off. The loader sees an active jar even if both names exist.
+fn active(home: &Path, entry: &Entry) -> bool {
+    entry.kind != Kind::Mod || entry.path(home).is_some_and(|path| path.is_file())
+}
+
 /// Turns the mod `entry` on or off by renaming its file; it stays installed.
-pub fn set_on(home: &Path, entry: &Entry, on: bool) -> Result<(), String> {
+/// Returns warnings for inactive or untracked requirements and mismatched pins after enabling.
+pub fn set_on(home: &Path, entry: &Entry, on: bool) -> Result<Option<String>, String> {
     let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
-    if !Installed::load(home)?.entries.contains(entry) {
+    let installed = Installed::load(home)?;
+    if !installed.entries.contains(entry) {
         return Err(format!("{}: {}", entry.file, std::io::ErrorKind::NotFound));
     }
     if entry.kind != Kind::Mod {
@@ -389,13 +411,61 @@ pub fn set_on(home: &Path, entry: &Entry, on: bool) -> Result<(), String> {
             entry.title
         ));
     }
-    switch_jar(home, &entry.file, on)
+    rename_jar(home, &entry.file, on)?;
+    if !on {
+        return Ok(None);
+    }
+    let mut warnings = Vec::new();
+    let mut untracked = false;
+    for id in &entry.required_deps {
+        match installed.find(entry.source, id) {
+            None => untracked = true,
+            Some(e) if !active(home, e) => warnings.push(trf(
+                "{mod} needs {dep}, which is off or missing.",
+                &[("mod", &entry.title), ("dep", &e.title)],
+            )),
+            _ => {}
+        }
+    }
+    if untracked {
+        warnings.push(trf(
+            "The launcher didn't install all the mods {mod} needs. Check your mods folder.",
+            &[("mod", &entry.title)],
+        ));
+    }
+    // Either end of the pin can be the mod just enabled. The pin stores only a
+    // Modrinth version id, so show the installed version's display number.
+    for other in &installed.entries {
+        if other.source != entry.source || other.project == entry.project {
+            continue;
+        }
+        for (holder, dep) in [(entry, other), (other, entry)] {
+            let Some(pin) = holder.pinned_deps.get(&dep.project) else {
+                continue;
+            };
+            if pin != &dep.version && active(home, other) {
+                warnings.push(trf(
+                    "{mod} needs a different version of {dep}. {version} is installed.",
+                    &[
+                        ("mod", &holder.title),
+                        ("dep", &dep.title),
+                        ("version", &dep.number),
+                    ],
+                ));
+            }
+        }
+    }
+    Ok((!warnings.is_empty()).then(|| warnings.join("\n")))
 }
 
 /// The instance page also switches jars the player installed by hand.
 pub fn switch_jar(home: &Path, file: &str, on: bool) -> Result<(), String> {
     let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
     Installed::load(home)?;
+    rename_jar(home, file, on)
+}
+
+fn rename_jar(home: &Path, file: &str, on: bool) -> Result<(), String> {
     if !installed::in_folders(file)
         || !file.starts_with("mods/")
         || Path::new(file).components().count() != 2
@@ -464,7 +534,8 @@ fn check_update(
     let project = source.project(&entry.project)?;
     let versions = source.versions(&project)?;
     let mut candidates = versions.as_slice();
-    if let Some((pinned, by)) = held(home, &entry.project)?.remove(&entry.project) {
+    let installed = Installed::load(home)?;
+    if let Some((pinned, by)) = held(home, &installed, &entry.project).remove(&entry.project) {
         let Some(index) = versions.iter().position(|v| v.id == pinned) else {
             return Ok(UpdateCheck::default());
         };

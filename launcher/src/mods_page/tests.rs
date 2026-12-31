@@ -124,6 +124,38 @@ fn removing_a_holder_clears_the_cached_note_before_the_next_check(cx: &mut gpui:
     });
 }
 
+#[gpui::test]
+fn enabling_either_end_of_a_pin_warns_but_leaves_both_on(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let mut mods = Mods::new(cx);
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::create_dir(home.join("mods")).unwrap();
+        let mut iris = java_entry("Iris");
+        iris.pinned_deps.insert("Sodium".into(), "old-id".into());
+        let sodium = java_entry("Sodium");
+        let list = installed::Installed {
+            entries: vec![iris.clone(), sodium.clone()],
+        };
+        list.save(home).unwrap();
+        for entry in &list.entries {
+            std::fs::write(home.join(&entry.file), []).unwrap();
+        }
+        mods.updates
+            .insert((sodium.source, sodium.project.clone()), held_offer());
+        for entry in [&iris, &sodium] {
+            mods.switch_java(home, entry, false);
+            assert!(mods.held_label(&sodium).is_none());
+            mods.switch_java(home, entry, true);
+            assert!(java_instance::is_on(home, entry));
+            assert_eq!(
+                mods.message.as_ref().unwrap().as_deref().unwrap(),
+                "Iris needs a different version of Sodium. 1 is installed."
+            );
+        }
+    });
+}
+
 fn horizon_entry(id: &str, version: &str) -> installed::Entry {
     serde_json::from_value(serde_json::json!({
         "source": "horizon", "kind": "mod", "project": id, "slug": id,

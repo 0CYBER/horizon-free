@@ -538,7 +538,9 @@ pub(super) fn run(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 .lookup(&project)
                 .cloned()
                 .ok_or_else(|| format!("{project} wasn't installed by the browser."))?;
-            java_instance::set_on(&home, &e, on)?;
+            if let Some(warning) = java_instance::set_on(&home, &e, on)? {
+                eprintln!("{warning}");
+            }
             switched(&e, on, as_json);
         }
         ModsCmd::Enable { project, .. } | ModsCmd::Disable { project, .. } => {

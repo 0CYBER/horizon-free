@@ -324,7 +324,15 @@ impl Mods {
         self.installed = entries;
     }
 
-    fn request_update_check(&mut self) {
+    pub(super) fn switch_java(&mut self, home: &Path, e: &installed::Entry, on: bool) {
+        let result = java_instance::set_on(home, e, on);
+        if result.is_ok() && !e.pinned_deps.is_empty() {
+            self.request_update_check();
+        }
+        self.message = result.transpose();
+    }
+
+    pub(super) fn request_update_check(&mut self) {
         self.updates.clear();
         self.update_check += 1;
         self.update_pending = true;

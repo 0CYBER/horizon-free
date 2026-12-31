@@ -451,13 +451,14 @@ impl Launcher {
         };
         if self.mods.java.is_some() {
             let on = !java_instance::is_on(&home, e);
-            self.mods.message = Some(java_instance::set_on(&home, e, on).map(|()| {
-                format!(
+            self.mods.switch_java(&home, e, on);
+            self.mods.message.get_or_insert_with(|| {
+                Ok(format!(
                     "{} is {}. The game reads this when it starts.",
                     e.title,
                     if on { "on" } else { "off" }
-                )
-            }));
+                ))
+            });
             return;
         }
         let Some(id) = horizon::mod_id(e) else {

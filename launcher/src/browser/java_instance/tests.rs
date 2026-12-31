@@ -301,6 +301,111 @@ fn a_newer_fabric_file_does_not_make_a_preferred_quilt_release_look_held() {
     let _ = fs::remove_dir_all(&home);
 }
 
+fn disabled_iris() -> (tempfile::TempDir, Fake, Target, Entry, Entry) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let t = target("1.21.1", Some("fabric"));
+    let mut fake = Fake::default();
+    for version in ["0.8.13", "0.8.14", "0.8.15"] {
+        fake.release("Sodium", Kind::Mod, version, &["1.21.1"], &["fabric"], &[]);
+    }
+    fake.release("Iris", Kind::Mod, "1", &["1.21.1"], &["fabric"], &[]);
+    fake.versions.get_mut("Iris").unwrap()[0].pinned =
+        vec![("Sodium".into(), "Sodium@0.8.13".into())];
+    let iris = fake.project("Iris").unwrap();
+    let mut done = install(&fake, &t, &iris, home, NONE).unwrap();
+    let iris = done.pop().unwrap();
+    set_on(home, &iris, false).unwrap();
+    // The next Iris release adds a dependency and changes its Sodium pin.
+    fake.release("lib", Kind::Mod, "1", &["1.21.1"], &["fabric"], &[]);
+    fake.release("Iris", Kind::Mod, "2", &["1.21.1"], &["fabric"], &["lib"]);
+    fake.versions.get_mut("Iris").unwrap()[0].pinned =
+        vec![("Sodium".into(), "Sodium@0.8.14".into())];
+    (dir, fake, t, iris, done.pop().unwrap())
+}
+
+#[test]
+fn a_disabled_mod_releases_the_update_and_its_held_label() {
+    let (dir, fake, t, iris, sodium) = disabled_iris();
+    let home = dir.path();
+    let offer = || offer_for(&fake, &t, home, &sodium).unwrap().unwrap();
+    assert_eq!(offer().held_label(), None);
+    assert_eq!(offer().number, "0.8.15");
+
+    set_on(home, &sodium, false).unwrap();
+    assert_eq!(
+        set_on(home, &iris, true).unwrap().as_deref(),
+        Some("Iris needs Sodium, which is off or missing.")
+    );
+    set_on(home, &iris, false).unwrap();
+    set_on(home, &sodium, true).unwrap();
+
+    // Neither name, then both: only a loadable jar holds the pin.
+    let jar = home.join(&iris.file);
+    let disabled = home.join(format!("{}.disabled", iris.file));
+    fs::remove_file(&disabled).unwrap();
+    assert_eq!(offer().number, "0.8.15");
+    fs::write(&jar, b"active").unwrap();
+    fs::write(&disabled, b"off").unwrap();
+    assert_eq!(
+        offer().held_label().as_deref(),
+        Some("Held at 0.8.13 by Iris")
+    );
+    assert!(remove(home, "Iris").is_err());
+    assert_eq!(fs::read(jar).unwrap(), b"active");
+    assert_eq!(fs::read(disabled).unwrap(), b"off");
+}
+
+#[test]
+fn a_disabled_mod_skips_its_dependencies_until_enabled_again() {
+    let (dir, fake, t, _, _) = disabled_iris();
+    let home = dir.path();
+    let sodium = fake.project("Sodium").unwrap();
+    let newer = install(&fake, &t, &sodium, home, NONE).unwrap().remove(0);
+    assert_eq!(newer.number, "0.8.15");
+    install(&fake, &t, &fake.project("Iris").unwrap(), home, NONE).unwrap();
+    assert!(home.join("mods/Iris-2.jar.disabled").is_file());
+    assert!(!home.join("mods/lib-1.jar").exists());
+    assert!(home.join("mods/Sodium-0.8.15.jar").is_file());
+    let list = Installed::load(home).unwrap();
+    let iris = list.lookup("Iris").unwrap();
+    let warning = set_on(home, iris, true).unwrap().unwrap();
+    assert_eq!(
+        warning,
+        "The launcher didn't install all the mods Iris needs. Check your mods folder.\n\
+         Iris needs a different version of Sodium. 0.8.15 is installed."
+    );
+    let offer = offer_for(&fake, &t, home, &newer).unwrap().unwrap();
+    assert_eq!(offer.label(), "Update to 0.8.14");
+    install(&fake, &t, &sodium, home, NONE).unwrap();
+    assert!(home.join("mods/Sodium-0.8.14.jar").is_file());
+}
+
+#[test]
+fn a_shared_dependency_follows_its_pins_even_if_the_disabled_mod_comes_first() {
+    let (dir, mut fake, t, _, _) = disabled_iris();
+    let home = dir.path();
+    fake.release("Sodium", Kind::Mod, "0.8.16", &["1.21.1"], &["fabric"], &[]);
+    fake.versions.get_mut("lib").unwrap()[0].pinned =
+        vec![("Sodium".into(), "Sodium@0.8.15".into())];
+    let needs = ["Iris", "lib"];
+    fake.release("A", Kind::Mod, "1", &["1.21.1"], &["fabric"], &needs);
+    install(&fake, &t, &fake.project("A").unwrap(), home, NONE).unwrap();
+    assert!(home.join("mods/Sodium-0.8.15.jar").is_file());
+}
+
+#[test]
+fn resource_packs_still_hold_pins() {
+    let (dir, mut fake, t, _, sodium) = disabled_iris();
+    let home = dir.path();
+    let pack = Kind::ResourcePack;
+    fake.release("pack", pack, "1", &["1.21.1"], &["minecraft"], &[]);
+    fake.versions.get_mut("pack").unwrap()[0].pinned =
+        vec![("Sodium".into(), sodium.version.clone())];
+    install(&fake, &t, &fake.project("pack").unwrap(), home, NONE).unwrap();
+    assert!(update_for(&fake, &t, home, &sodium).unwrap().is_none());
+}
+
 /// Iris pins one Sodium version (#25546): that one is installed, kept when it is there already,
 /// and put back over a newer one.
 #[test]
