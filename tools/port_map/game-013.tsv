@@ -1,5 +1,5 @@
 AbstractNautilus.createAttributes	skip:data		attributes come from the entity type table (MobType in mobs.rs)
-AbstractNautilus.canBeAffected	port	crates/horizon-client/src/mobs.rs::Mob::can_be_affected	poison, for the nautilus and its zombie
+AbstractNautilus.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	poison, for the nautilus and its zombie
 AbstractNautilus.checkNautilusSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Nautilus arm: sea level minus 25 to minus 5, water below and above; only the nautilus has a placement (the zombie nautilus has none of its own)
 AbstractNautilus.canUseSlot	port	crates/horizon-client/src/game/blocks/dispenser.rs::mob_can_use_slot	saddle and body slots need an alive, grown, tame nautilus
 AbstractNautilus.canDispenserEquipIntoSlot	port	crates/horizon-client/src/game/blocks/dispenser.rs::mob_can_dispenser_equip	body and saddle always, other slots only with pick_up_loot
@@ -26,7 +26,7 @@ Nautilus.getAmbientSound	port	crates/horizon-client/src/mobs/nautilus.rs::sounds
 Nautilus.getHurtSound	port	crates/horizon-client/src/mobs/nautilus.rs::sounds	by age and by under water or on land
 Nautilus.getDeathSound	port	crates/horizon-client/src/mobs/nautilus.rs::sounds	by age and by under water or on land
 Nautilus.playEatingSound	port	crates/horizon-client/src/mobs/nautilus.rs::eat_sound	baby and adult eat sounds
-Nautilus.baseTick	inline	crates/horizon-client/src/mobs/ai.rs::decide_mob_air	NoAI skips custom supply and uses superclass Breath/drown; gap: minor: the normal handler still uses generic needs_water air so damage is drown instead of dry_out
+Nautilus.baseTick	inline	crates/horizon-client/src/mobs/ai/breathing.rs::decide_mob_air	NoAI skips custom supply and uses superclass Breath/drown; gap: minor: the normal handler still uses generic needs_water air so damage is drown instead of dry_out
 NautilusAi.initCoreActivity	inline	crates/horizon-client/src/mobs/nautilus.rs::register	panic 1.6 is a goal; the look and move sinks are the generic controls and the cooldown counters tick in ai_step
 NautilusAi.initIdleActivity	inline	crates/horizon-client/src/mobs/nautilus.rs::register	gap: minor: breed 0.4, tempt 1.3, swim stroll 1.0 and the target pick (find_target), but SetWalkTargetFromLookTarget is not ported so it does not swim toward what it looks at
 NautilusAi.initFightActivity	inline	crates/horizon-client/src/mobs/nautilus.rs::register	the Charge goal: speed 0.6, 12 block range, 80 tick cooldown, only without love or temptation
@@ -86,7 +86,7 @@ Pig.tickRidden	inline	crates/horizon-client/src/mobs/equine.rs::ridden_step	turn
 Pig.getRiddenSpeed	inline	crates/horizon-client/src/mobs/equine.rs::ridden_step	movement speed times 0.225 times the boost factor
 Pig.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: minor: the baby always takes the first parent's variant, not either parent's by a coin
 Pig.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	0.6 of the eye height, the default width/2 forwards
-Pig.getSoundSet	inline	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	the Pig branch takes ambient/hurt/death from finalize::variant_sound, so classic, mini and big sets (and the baby set) sound different (the old player-facing gap is closed)
+Pig.getSoundSet	inline	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	the Pig branch takes ambient/hurt/death from finalize::variant_sound, so classic, mini and big sets (and the baby set) sound different (the old player-facing gap is closed)
 Pig.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome tag and a random sound variant
 PigSoundVariants.bootstrap	skip:data		sound variant registry; names come from finalize::sound_variants
 PigVariants.bootstrap	skip:data		variant registry; the variants and their biome tags are read from data
@@ -121,7 +121,7 @@ Rabbit.RaidGardenGoal.tick	port	crates/horizon-client/src/mobs/rabbit.rs::RaidGa
 Rabbit.RaidGardenGoal.isValidTarget	port	crates/horizon-client/src/mobs/rabbit.rs::raid_target	a crop-supporting block under a carrot at its maximum age, while the rabbit wants more food and found none
 Sheep.registerGoals	port	crates/horizon-client/src/mobs/farm.rs::register	Species::Sheep arm: float, panic, breed, tempt, follow parent, eat block, stroll, look
 Sheep.readAdditionalSaveData	inline	crates/horizon-client/src/mobs/farm.rs::saved_color	Color uses DyeColor.LEGACY_ID_CODEC: an id outside 0..=15 is white; Sheared through entity_nbt::mob_from_nbt
-Sheep.aiStep	inline	crates/horizon-client/src/mobs/ai.rs::species_ai_step	the eat animation counter (anim_ticks) counts down each tick
+Sheep.aiStep	inline	crates/horizon-client/src/mobs/ai/server_step.rs::species_ai_step	the eat animation counter (anim_ticks) counts down each tick
 Sheep.handleEntityEvent	port	crates/horizon-client/src/mobs/sync.rs::entity_event	ticked in #3512; `Sheep.handleEntityEvent` is cited at crates/horizon-client/src/mobs/sync.rs:132 (in a comment, so `where` names the enclosing fn)
 Sheep.getHeadEatPositionScale	inline	crates/horizon-client/src/mobs/anim.rs::setup	Anim::Sheep arm: head drops by 9 times the scale (halved for a lamb)
 Sheep.getHeadEatAngleScale	inline	crates/horizon-client/src/mobs/anim.rs::setup	Anim::Sheep arm: head tilt of pi/5 with the nibbling wobble
@@ -146,8 +146,8 @@ Sniffer.onDiggingStart	inline	crates/horizon-client/src/mobs/animal_brain.rs::tr
 Sniffer.dropSeed	inline	crates/horizon-client/src/mobs/sniffer.rs::ai_step	gift loot sniffer_digging at the head block and the drop seed sound when the tick comes
 Sniffer.storeExploredPosition	inline	crates/horizon-client/src/mobs/animal_brain.rs::B::do_stop	the on-pos is put in front of the explored list, kept to 20
 Sniffer.jumpFromGround	port	crates/horizon-client/src/mobs/living.rs::jump_from_ground	the sniffer arm: a hop the move control asked for, from under 0.1 a tick of ground speed, adds moveRelative(0.1, forward)
-Sniffer.mobInteract	inline	crates/horizon-client/src/mobs/ai.rs::eating_sound	the eating sound plays when the food was taken (feed_animal)
-Sniffer.playEatingSound	port	crates/horizon-client/src/mobs/ai.rs::eating_sound	Species::Sniffer arm: entity.sniffer.eat with pitch 0.8 to 1.2
+Sniffer.mobInteract	inline	crates/horizon-client/src/mobs/ai/sounds.rs::eating_sound	the eating sound plays when the food was taken (feed_animal)
+Sniffer.playEatingSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::eating_sound	Species::Sniffer arm: entity.sniffer.eat with pitch 0.8 to 1.2
 Sniffer.playSearchingSound	port	crates/horizon-client/src/game/mobs/sniffers.rs::Game::tick_sniffer_effects	searching sound every 20 ticks while searching, near any player
 Parrot.canBeABaby	port	crates/horizon-client/src/mobs/species.rs::can_be_a_baby	the false arm: a parrot with a negative Age is an adult, and its getVoicePitch is the plain range
 ZombieNautilus.canBeABaby	port	crates/horizon-client/src/mobs/species.rs::can_be_a_baby	the false arm: a zombie nautilus with a negative Age is an adult

@@ -1567,3 +1567,30 @@ horizon_client_render::gfx::terrain_group  #32147
 horizon_client_render::gfx::texture_within_limit  #32147
 horizon_client_render::gfx::unsorted_indices  #32147
 horizon_client_render::gfx::zero_z_row  #32147
+# Split out of mobs.rs into focused submodules; original paths stay re-exported via `pub use` (#32139).
+horizon_client_lib::mobs::Aim  kind=struct  #32139
+horizon_client_lib::mobs::Attrs  kind=struct  #32139
+horizon_client_lib::mobs::BoxReach  kind=struct  #32139
+horizon_client_lib::mobs::BreedExperience  kind=enum  #32139
+horizon_client_lib::mobs::Damage  kind=struct  #32139
+horizon_client_lib::mobs::DamageKind  kind=enum  #32139
+horizon_client_lib::mobs::ElytraAnimation  kind=struct  #32139
+horizon_client_lib::mobs::EntityModelDocument  kind=struct  #32139
+horizon_client_lib::mobs::Extra  kind=struct  #32139
+horizon_client_lib::mobs::ForeignSeen  kind=trait  #32139
+horizon_client_lib::mobs::GearKnockback  kind=struct  #32139
+horizon_client_lib::mobs::HandProtection  kind=struct  #32139
+horizon_client_lib::mobs::LiveMobs  kind=trait  #32139
+horizon_client_lib::mobs::MobEvent  kind=enum  #32139
+horizon_client_lib::mobs::MobType  kind=struct  #32139
+horizon_client_lib::mobs::MobWorld  kind=struct  #32139
+horizon_client_lib::mobs::ModEffectTicks  kind=trait  #32139
+horizon_client_lib::mobs::NamedDamage  kind=struct  #32139
+horizon_client_lib::mobs::PendingPushes  kind=struct  #32139
+horizon_client_lib::mobs::PlayerView  kind=struct  #32139
+horizon_client_lib::mobs::StoredEffect  kind=struct  #32139
+horizon_client_lib::mobs::SwimAnimation  kind=struct  #32139
+horizon_client_lib::mobs::TargetChange  kind=enum  #32139
+horizon_client_lib::mobs::Teams  kind=struct  #32139
+horizon_client_lib::mobs::Vehicle  kind=struct  #32139
+horizon_client_lib::mobs::WhoLookup  kind=trait  #32139

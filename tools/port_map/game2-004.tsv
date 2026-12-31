@@ -100,14 +100,14 @@ Bogged.getArrow	port	crates/horizon-client/src/mobs/undead.rs::perform_ranged_at
 Bogged.shear	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_shear_mob	shear sound, sheared flag, shearing loot, game event
 Bogged.spawnShearedMushrooms	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_shear_mob	drops the shearing/bogged loot table at the mob's height
 WitherSkeleton.registerGoals	port	crates/horizon-client/src/mobs/undead.rs::register	piglin and piglin brute target at priority 3, then the skeleton goals
-WitherSkeleton.canBeAffected	port	crates/horizon-client/src/mobs.rs::Mob::can_be_affected	the wither effect, over #minecraft:undead's poison and regeneration
+WitherSkeleton.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	the wither effect, over #minecraft:undead's poison and regeneration
 WitherSkeleton.canHoldItem	port	crates/horizon-client/src/mobs/equip.rs::wants_to_pick_up	the wither_skeleton_disliked_weapons tag is refused
 WitherSkeleton.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::skeleton	attack damage 4 for wither skeletons
 WitherSkeleton.getArrow	port	crates/horizon-client/src/mobs/undead.rs::perform_ranged_attack	the arrow the bow made is `igniteForSeconds(100)` before the shot, so a wither skeleton's arrow burns for 2000 ticks
 Spider.registerGoals	port	crates/horizon-client/src/mobs/hostile.rs::register	spider goals: leap at target and the spider melee that gives up in bright light
-Spider.canBeAffected	port	crates/horizon-client/src/mobs.rs::Mob::can_be_affected	poison, and CaveSpider takes the same arm by inheritance
+Spider.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	poison, and CaveSpider takes the same arm by inheritance
 Spider.isClimbing	skip:other		getter; Horizon reads the mob's climbing field
-Spider.setClimbing	inline	crates/horizon-client/src/mobs/ai.rs::ai_step	climbing set from the horizontal collision each tick
+Spider.setClimbing	inline	crates/horizon-client/src/mobs/ai/ai_step.rs::ai_step	climbing set from the horizontal collision each tick
 Spider.getVehicleAttachmentPoint	port	crates/horizon-client/src/mobs/riders.rs::vehicle_attachment	0.3125 of the scale when the vehicle's box is no wider than the spider's; a wider one falls to the type's vehicle attachment, which is its feet
 Spider.SpiderEffectsGroupData.setRandomEffect	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::spider	hard-difficulty effect: speed, strength, regeneration or invisibility
 AngerManagement.codec	port	crates/horizon-client/src/entity_nbt/mob_save.rs::warden_anger_to_nbt	the `anger` compound: `suspects` as {uuid, anger} pairs, read back by warden_anger_from_nbt; a warden writes no `angry_at` or `anger_end_time`, which are NeutralMob's

@@ -59,7 +59,7 @@ ServerLevel.addEntity	inline	crates/horizon-client/src/game/mobs/creatures/mob_s
 ServerLevel.tryAddFreshEntityWithPassengers	inline	crates/horizon-client/src/game/world/persist.rs::Game::load_mob	gap: minor: loads a mob with its Passengers but never refuses a UUID that is already loaded, so /summon with a fixed UUID twice makes two
 ServerLevel.unload	inline	crates/horizon-client/src/game/world/world_update.rs::Game::update_world	unloaded columns drop their block entities and names, and their entities are saved out
 ServerLevel.playSeededSound	port	crates/horizon-client/src/lan/containers.rs::Hub::sound
-ServerLevel.sendBlockUpdated	inline	crates/horizon-client/src/mobs.rs::blocks_changed	a write that changes a collision shape re-paths the mobs whose path runs near it (should_recompute_path), found once per tick (collision_changes)
+ServerLevel.sendBlockUpdated	inline	crates/horizon-client/src/mobs/brain_events.rs::blocks_changed	a write that changes a collision shape re-paths the mobs whose path runs near it (should_recompute_path), found once per tick (collision_changes)
 ServerLevel.neighborChanged	port	crates/horizon-world/src/level/hooks.rs::Sim::neighbor_changed
 ServerLevel.getDestroyType	port	crates/horizon-client/src/game/entities/explosion.rs::Game::destroy_type	mob explosions pick Keep, Destroy or DestroyWithDecay: destroy_type picks decay vs destroy by rule, Keep when griefing is refused
 ServerLevel.doBlockEvent	inline	crates/horizon-world/src/level/pistons.rs::Behaviours::run_block_events

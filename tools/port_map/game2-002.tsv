@@ -70,11 +70,11 @@ Enderman.repeatedlyTryToTeleport	port	crates/horizon-client/src/mobs/enderman.rs
 Enderman.dropCustomDeathLoot	port	crates/horizon-client/src/mobs/enderman.rs::carried_block_roll	the carried block's drops with a silk-touch diamond axe (carried_block_tool), drawn from the block table's random sequence (game/mobs/creatures/mod.rs, the death handling)
 Enderman.hurtWithCleanWater	inline	crates/horizon-client/src/game/blocks/splash_water.rs::Game::affect_entities_around
 Enderman.EndermanLeaveBlockGoal.canPlaceBlock	inline	crates/horizon-client/src/mobs/enderman.rs::LeaveBlock::tick	gap: minor: the place-on blacklist tag and the carried block canSurvive check are not in the tick
-Endermite.registerGoals	port	crates/horizon-client/src/mobs/ai.rs::register	Hostile family defaults; Float and ClimbOnTopOfPowderSnow at 1 are in mobs/hostile.rs
+Endermite.registerGoals	port	crates/horizon-client/src/mobs/ai/register.rs::register	Hostile family defaults; Float and ClimbOnTopOfPowderSnow at 1 are in mobs/hostile.rs
 Endermite.createAttributes	skip:data		attribute defaults come from data tables
 Endermite.checkEndermiteSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	the Endermite and Silverfish arm
 Ghast.registerGoals	port	crates/horizon-client/src/mobs/nether.rs::register_ghast
-Ghast.isInvulnerableTo	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	reflected fireball and fire immunity checks are in damage_with
+Ghast.isInvulnerableTo	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	reflected fireball and fire immunity checks are in damage_with
 Ghast.createAttributes	skip:data		attribute defaults come from data tables
 Ghast.checkGhastSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules
 Ghast.RandomFloatAroundGoal.getSuitableFlyToPosition	port	crates/horizon-client/src/mobs/happy_ghast.rs::FloatAround::start	gap: minor: plain Ghast uses one random point in RandomFloatAround::start; the 64-try search runs for happy ghasts here
@@ -89,7 +89,7 @@ Guardian.getActiveAttackTarget	inline	crates/horizon-client/src/mobs/guardian.rs
 Guardian.checkGuardianSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	the Guardian and ElderGuardian arm
 Guardian.GuardianAttackGoal.canContinueToUse	port	crates/horizon-client/src/mobs/guardian.rs::GuardianAttack::can_continue
 Guardian.GuardianAttackSelector.test	inline	crates/horizon-client/src/mobs/guardian.rs::register	one Prey::PlayerOrSpecies target goal beyond 9 in register, the nearest of players, squid and axolotls
-Monster.updateNoActionTime	port	crates/horizon-client/src/mobs/ai.rs::server_ai_step	the idle counter is counted up there and read by the despawn path in raids.rs
+Monster.updateNoActionTime	port	crates/horizon-client/src/mobs/ai/server_step.rs::server_ai_step	the idle counter is counted up there and read by the despawn path in raids.rs
 Monster.getProjectile	port	crates/horizon-client/src/game/items/crossbow.rs::Game::mob_vanilla_ammo	the weapon's supported stack from the off hand then the main hand, else a new arrow; the ProjectileWeaponItem guard and the per-weapon supported set are not kept (an arrow or a firework rocket for a crossbow)
 PatrollingMonster.addAdditionalSaveData	port	crates/horizon-client/src/mobs/raider.rs::write_nbt
 PatrollingMonster.readAdditionalSaveData	port	crates/horizon-client/src/mobs/raider.rs::read_nbt
@@ -137,8 +137,8 @@ Shulker.ShulkerNearestAttackGoal.getTargetSearchArea	inline	crates/horizon-clien
 Shulker.ShulkerPeekGoal.canContinueToUse	port	crates/horizon-client/src/mobs/shulker.rs::Peek::can_continue
 Silverfish.registerGoals	port	crates/horizon-client/src/mobs/hostile.rs::register
 Silverfish.createAttributes	skip:data		attribute defaults come from data tables
-Silverfish.getWalkTargetValue	inline	crates/horizon-client/src/mobs/ai.rs::walk_target_value	a block standing on an infested host is worth 10, else the monster light value (moved from ai/walk_target.rs)
-Enderman.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	0 everywhere, so its stroll picks one of the ten at random (moved from ai/walk_target.rs)
-Pillager.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	0 everywhere (Pillager arm, with Enderman and Warden; moved from mobs/ai/walk_target.rs)
-Warden.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	0 everywhere (Warden arm, with Enderman and Pillager; moved from mobs/ai/walk_target.rs)
+Silverfish.getWalkTargetValue	inline	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	a block standing on an infested host is worth 10, else the monster light value (moved from ai/walk_target.rs)
+Enderman.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	0 everywhere, so its stroll picks one of the ten at random (moved from ai/walk_target.rs)
+Pillager.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	0 everywhere (Pillager arm, with Enderman and Warden; moved from mobs/ai/walk_target.rs)
+Warden.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	0 everywhere (Warden arm, with Enderman and Pillager; moved from mobs/ai/walk_target.rs)
 Silverfish.checkSilverfishSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	the Endermite and Silverfish arm

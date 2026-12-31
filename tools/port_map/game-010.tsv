@@ -104,8 +104,8 @@ PoiSection.Packed.unpack	skip:other		POI files are not loaded into sections
 PoiTypes.registerBlockStates	inline	crates/horizon-world/src/poi.rs::vanilla_poi	state to POI type in one match (job blocks, cauldrons, bed heads, bell); poi_type adds that type's max tickets
 PoiTypes.bootstrap	port	crates/horizon-world/src/poi.rs::poi_type	every POI type with its tickets from the PoiType enum (Meeting/bell 32, jobs and home 1, the rest 0); villagers use villager_jobs::poi_at for jobs, beds and bell
 Bat.isFlapping	port	crates/horizon-client/src/game/blocks/sculk.rs::flaps	an awake bat flaps every tenth tick, and the movement pass posts minecraft:flap when the block below is air (a bee, every other tick in the air, shares the same fn)
-Bat.getMovementEmission	port	crates/horizon-client/src/mobs/ai.rs::movement_sounds	EVENTS
-Bat.getAmbientSound	inline	crates/horizon-client/src/mobs/ai.rs::play_ambient	Species::Bat arm: a resting bat is silent three times in four
+Bat.getMovementEmission	port	crates/horizon-client/src/mobs/ai/sounds.rs::movement_sounds	EVENTS
+Bat.getAmbientSound	inline	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	Species::Bat arm: a resting bat is silent three times in four
 Bat.isResting	port	crates/horizon-client/src/mobs/bat.rs::resting
 Bat.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	BatFlags byte, bit 0 resting
 Bat.checkBatSpawnRules	inline	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Bat arm: below the surface, coin flip, light against nextInt(4), bats_spawnable_on, mob rules

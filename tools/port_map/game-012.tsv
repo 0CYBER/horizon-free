@@ -19,8 +19,8 @@ Fox.dropItemStack	inline	crates/horizon-gameplay/src/foxes.rs::fox_pick_up	the r
 Fox.pickUpItem	port	crates/horizon-gameplay/src/foxes.rs::fox_pick_up	the game's pickup loop takes one item of the stack and marks the mouth as full
 Fox.getHeadRollAngle	port	crates/horizon-client/src/mobs/fox.rs::pose	head_roll_angle from the interested angle at the partial tick
 Fox.setTarget	missing		minor: only clears the defending flag, which is never set
-Fox.playAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::play_ambient	ticked in #3512; `Fox.playAmbientSound` is cited at crates/horizon-client/src/mobs/ai.rs:1095 (in a comment, so `where` names the enclosing fn)
-Fox.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::play_ambient	ticked in #3512; `Fox.getAmbientSound` is cited at crates/horizon-client/src/mobs/ai.rs:1093 (in a comment, so `where` names the enclosing fn)
+Fox.playAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	ticked in #3512; `Fox.playAmbientSound` is cited at crates/horizon-client/src/mobs/ai.rs:1095 (in a comment, so `where` names the enclosing fn)
+Fox.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	ticked in #3512; `Fox.getAmbientSound` is cited at crates/horizon-client/src/mobs/ai.rs:1093 (in a comment, so `where` names the enclosing fn)
 Fox.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	0.55 of the eye height
 Fox.FoxAlertableEntitiesSelector.test	inline	crates/horizon-client/src/mobs/fox.rs::alertable	the mob branch takes chickens and rabbits and untamed wolf, cat, parrot and nautilus; alertable_players checks each nearby player independently, excluding trusted, sleeping and sneaking players
 Fox.FoxEatBerriesGoal.onReachedTarget	inline	crates/horizon-client/src/mobs/fox.rs::EatBerries::tick	after 40 ticks at the bush, picks when mob griefing is on
@@ -74,12 +74,12 @@ Goat.createHorn	port	crates/horizon-client/src/mobs/goat.rs::create_horn	ticked 
 Goat.createAttributes	skip:data		attributes come from entity-types.json
 Goat.ageBoundaryReached	port	crates/horizon-client/src/mobs/finalize.rs::age_boundary_reached	attack damage 1 for a baby, 2 for an adult
 Goat.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::breed	ticked in arismoko/horizon#3512; `Goat.getBreedOffspring` is cited at crates/horizon-client/src/game/mobs/creatures/mod.rs:2605 (in a comment, so `where` names the enclosing fn)
-Goat.customServerAiStep	inline	crates/horizon-client/src/mobs/ai.rs::generic	goals stand in for the brain: Float, Panic 2.0, Breed, Tempt, FollowParent, stroll and look (ai.rs generic) and the ram goal (goat.rs); the ram cooldown counts down in goat.rs::tick
+Goat.customServerAiStep	inline	crates/horizon-client/src/mobs/ai/register.rs::generic	goals stand in for the brain: Float, Panic 2.0, Breed, Tempt, FollowParent, stroll and look (ai.rs generic) and the ram goal (goat.rs); the ram cooldown counts down in goat.rs::tick
 Goat.setYHeadRot	port	crates/horizon-client/src/mobs/control.rs::look_control_tick	the head is clamped to `getMaxHeadYRot` (15 degrees) from the body after every look update, walking or standing
-Goat.playEatingSound	port	crates/horizon-client/src/mobs/ai.rs::eating_sound	screaming or normal eat sound at 0.8 to 1.2 pitch
-Goat.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	screaming ambient event selected by IsScreamingGoat (renamed from voice_sounds)
-Goat.getHurtSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	screaming hurt event selected by IsScreamingGoat
-Goat.getDeathSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	screaming death event selected by IsScreamingGoat
+Goat.playEatingSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::eating_sound	screaming or normal eat sound at 0.8 to 1.2 pitch
+Goat.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	screaming ambient event selected by IsScreamingGoat (renamed from voice_sounds)
+Goat.getHurtSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	screaming hurt event selected by IsScreamingGoat
+Goat.getDeathSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	screaming death event selected by IsScreamingGoat
 Goat.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::goat_spawn	called for a live spawn by spawning.rs::finalize; Ctx::finalize has its own arm with the same draws for a structure mob: the ram and long jump cooldowns, screaming when nextDouble is below 0.02, ageBoundaryReached, and for an adult a lost horn one time in ten (nextFloat below 0.1, the side by nextBoolean)
 Goat.getDefaultDimensions	port	crates/horizon-client/src/mobs/living.rs::Mob::dims	baby box (0.45 x 0.65, eye 0.59375) from the species table; no long jump pose scale since there is no long jump
 Goat.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	IsScreamingGoat, HasLeftHorn, HasRightHorn; the GoatAi LONG_JUMP_COOLDOWN_TICKS brain memory is saved too
@@ -87,8 +87,8 @@ Goat.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.r
 Goat.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: minor: the two horn flags are synced; the screaming flag is not
 Goat.checkGoatSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	goats_spawnable_on below and bright enough
 GoatAi.initMemories	port	crates/horizon-client/src/mobs/finalize.rs::goat_init_memories	the long jump cooldown uniform 600 to 1200 and the ram cooldown uniform 600 to 6000 (TIME_BETWEEN_LONG_JUMPS, TIME_BETWEEN_RAMS); Ctx::finalize and creatures.rs::breed (a baby, as Goat.getBreedOffspring calls initMemories) call it, and goat_spawn draws the same two values for a live spawn
-GoatAi.initCoreActivity	inline	crates/horizon-client/src/mobs/ai.rs::generic	Float (swim), Panic 2.0 and the cooldown count in goat.rs::tick
-GoatAi.initIdleActivity	inline	crates/horizon-client/src/mobs/ai.rs::generic	Breed, Tempt 1.25 with goat_food, FollowParent 1.25, stroll, look at player 6; no walk-to-look-target or do-nothing options
+GoatAi.initCoreActivity	inline	crates/horizon-client/src/mobs/ai/register.rs::generic	Float (swim), Panic 2.0 and the cooldown count in goat.rs::tick
+GoatAi.initIdleActivity	inline	crates/horizon-client/src/mobs/ai/register.rs::generic	Breed, Tempt 1.25 with goat_food, FollowParent 1.25, stroll, look at player 6; no walk-to-look-target or do-nothing options
 GoatAi.initLongJumpActivity	port	crates/horizon-client/src/mobs/goat.rs::register	ticked in #3512; `GoatAi.initLongJumpActivity` is cited at crates/horizon-client/src/mobs/goat.rs:61 (in a comment, so `where` names the enclosing fn)
 GoatAi.initRamActivity	port	crates/horizon-client/src/mobs/goat.rs::register	the Ram goal: prepare four to seven blocks away, wait 20 ticks head down, charge, knock back or break a horn
 CopperGolem.createAttributes	skip:data		attributes come from entity-types.json
@@ -101,14 +101,14 @@ CopperGolemAi.initIdleActivity	port	crates/horizon-client/src/mobs/animal_brain.
 CopperGolemAi.getTargetReachedInteractions	inline	crates/horizon-client/src/mobs/transport_items.rs::reached_interaction	pickup, pickup nothing, place, place nothing from what the chest holds and what the golem carries
 CopperGolemAi.onReachedTargetInteraction	inline	crates/horizon-client/src/mobs/transport_items.rs::Transport::on_reached	tick 1 opens the chest and sets the state, tick 9 plays the sound, tick 60 closes it
 IronGolem.registerGoals	port	crates/horizon-client/src/mobs/golem.rs::register_iron	registers MoveBackToVillageGoal (10-tick interval), GolemRandomStrollInVillageGoal and ResetUniversalAngerTargetGoal with the golem's alertOthersOfSameType false
-IronGolem.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai.rs::keeps_its_air	iload_1; ireturn: the air is handed back unchanged, so a golem under water never loses a bubble and never reaches the -20 that drowns (moved from ai/air.rs)
+IronGolem.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai/breathing.rs::keeps_its_air	iload_1; ireturn: the air is handed back unchanged, so a golem under water never loses a bubble and never reaches the -20 that drowns (moved from ai/air.rs)
 IronGolem.createAttributes	skip:data		attributes come from entity-types.json
-IronGolem.doPush	port	crates/horizon-client/src/mobs/ai.rs::push_entities	a monster that is not a creeper becomes the target one time in 20, drawn only for those, then the push
-IronGolem.canSpawnSprintParticle	port	crates/horizon-client/src/mobs/ai.rs::base_tick_until_breathing	ticked in #3512; `IronGolem.canSpawnSprintParticle` is cited at crates/horizon-client/src/mobs/ai.rs:862 (in a comment, so `where` names the enclosing fn)
+IronGolem.doPush	port	crates/horizon-client/src/mobs/ai/ai_step.rs::push_entities	a monster that is not a creeper becomes the target one time in 20, drawn only for those, then the push
+IronGolem.canSpawnSprintParticle	port	crates/horizon-client/src/mobs/ai/breathing.rs::base_tick_until_breathing	ticked in #3512; `IronGolem.canSpawnSprintParticle` is cited at crates/horizon-client/src/mobs/ai.rs:862 (in a comment, so `where` names the enclosing fn)
 IronGolem.canAttack	port	crates/horizon-client/src/mobs/goals.rs::Mob::spares_players	the creator rule: player_created makes every player-target path skip players; gap: minor: the creeper refusal is only golem_prey's nearest-target filter, so HurtByTarget can still target a creeper that hits the golem
 IronGolem.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	PlayerCreated in the iron golem arm; persistent anger writes anger_end_time and angry_at
 IronGolem.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	PlayerCreated (absent is false); persistent anger reads anger_end_time and angry_at, IronGolem being a persistent_anger species
-IronGolem.hurtServer	port	crates/horizon-client/src/mobs.rs::Mob::damage_with	golem::crackiness is read before the hit and compared after; a changed level plays entity.iron_golem.damage at 1.0/1.0
+IronGolem.hurtServer	port	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	golem::crackiness is read before the hit and compared after; a changed level plays entity.iron_golem.damage at 1.0/1.0
 IronGolem.isPlayerCreated	inline	crates/horizon-client/src/mobs/goals.rs::Mob::spares_players	the flag is extra.player_created; spares_players reads it, and entity_nbt.rs writes and reads it
 IronGolem.setPlayerCreated	inline	crates/horizon-client/src/game/mobs/golems.rs::Game::check_golem_spawn	sets extra.player_created on the golem built from blocks; mob_from_nbt sets it on load
 IronGolem.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	0.875 of the eye height, the default width/2 forwards

@@ -33,16 +33,16 @@ LivingEntity.<init>	port	crates/horizon-client/src/mobs.rs::Mob::new	box, health
 LivingEntity.canFreeze	port	crates/horizon-client/src/mobs/ai/freezing.rs::can_freeze	the immune_to_freezing tag and the freeze_immune_wearables on every armour slot, with the class answers below
 Skeleton.canFreeze	port	crates/horizon-client/src/mobs/ai/freezing.rs::can_freeze	false: a skeleton never freezes; the bogged, parched and wither skeleton extend AbstractSkeleton, and all are immune through the immune_to_freezing tag (#undead)
 SulfurCube.canFreeze	port	crates/horizon-client/src/mobs/ai/freezing.rs::can_freeze	`!hasBodyItem() && super`: a cube carrying a block never freezes
-LivingEntity.canBreatheUnderwater	port	crates/horizon-client/src/mobs/ai.rs::can_breathe_under_water	the can_breathe_under_water tag, then the baby happy ghast and the sulfur cube with a block in its body
-LivingEntity.canBeAffected	port	crates/horizon-client/src/mobs.rs::Mob::can_be_affected	the three tags (immune_to_infested, immune_to_oozing, ignores_poison_and_regen which is #minecraft:undead) then the class overrides below; asked by addEffect before anything is stored
+LivingEntity.canBreatheUnderwater	port	crates/horizon-client/src/mobs/ai/breathing.rs::can_breathe_under_water	the can_breathe_under_water tag, then the baby happy ghast and the sulfur cube with a block in its body
+LivingEntity.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	the three tags (immune_to_infested, immune_to_oozing, ignores_poison_and_regen which is #minecraft:undead) then the class overrides below; asked by addEffect before anything is stored
 LivingEntity.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: player: arrow count (12) and stinger count (13) are never kept or sent, so arrows and bee stingers do not stay stuck in a body
 LivingEntity.hasLandedInLiquid	port	crates/horizon-world/src/living_fall.rs::ImpulseContext::landed_in_liquid	water or lava with getDeltaMovement().y below 9.9999997E-6, from the guest move loop; the grace time still defers it
 LivingEntity.getDimensions	port	crates/horizon-client/src/mobs/living.rs::dims	getDefaultDimensions(pose).scale(getScale()) for every living entity: the type's box (a class's baby, size or dig dims) with width, height and eye height all times minecraft:scale; a sleeper's 0.2 SLEEPING_DIMENSIONS comes before the scale
 LivingEntity.getScale	port	crates/horizon-client/src/mobs/living.rs::model_scale	the minecraft:scale a client has for any living entity, through sanitizeScale; the server's player reads its own in PlayerMotion::refresh_dimensions (PlayerMotion.scale keeps it for Guest::dimensions)
 LivingEntity.sanitizeScale	inline	crates/horizon-client/src/mobs/living.rs::model_scale	identity for every species Horizon runs as a Mob; Shulker caps the scale at 3 and HappyGhast at 1 (the EnderDragon, always 1, has no Mob)
 LivingEntity.shouldDropLoot	inline	crates/horizon-client/src/mobs/drops.rs::die	mob_drops rule and not a baby (monsters excepted)
-LivingEntity.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai.rs::decrease_air_supply	the player and mobs read oxygen_bonus (Respiration), a mob from its live attribute map, which takes its gear's enchantment attribute effects; the draw happens only with a bonus above 0 (player: folded into MotionWorld::tick_environment_damage, motion/environment.rs)
-LivingEntity.setLastHurtByPlayer	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	ai.last_hurt_by_player = 100 on a player's hit; Game::last_hurt_by_player records which guest
+LivingEntity.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai/breathing.rs::decrease_air_supply	the player and mobs read oxygen_bonus (Respiration), a mob from its live attribute map, which takes its gear's enchantment attribute effects; the draw happens only with a bonus above 0 (player: folded into MotionWorld::tick_environment_damage, motion/environment.rs)
+LivingEntity.setLastHurtByPlayer	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	ai.last_hurt_by_player = 100 on a player's hit; Game::last_hurt_by_player records which guest
 LivingEntity.onRemoval	skip:other		waypoint tracking is per player (game/network/lan_waypoints.rs); no mob has a transmit range
 LivingEntity.updateDirtyEffects	skip:java		dirty flag; Horizon reads invisibility and swirls from the effect list when needed
 LivingEntity.updateInvisibilityStatus	inline	crates/horizon-client/src/mobs/trader.rs::is_invisible	the Invisibility effect hides the model (render_with) and sets flag 0x20 in lan.rs::mob_meta
@@ -52,10 +52,10 @@ LivingEntity.removeEffect	inline	crates/horizon-client/src/game/administration/c
 LivingEntity.onEffectUpdated	port	crates/horizon-client/src/game/items/potions.rs::Game::apply_effect_status	gap: minor: player only; a mob's attributes follow just speed and slowness, strength, weakness, resistance and absorption do nothing on mobs
 LivingEntity.onEffectsRemoved	port	crates/horizon-client/src/game/items/potions.rs::Game::apply_effect_status	gap: minor: same as onEffectUpdated, mobs only react to speed and slowness
 LivingEntity.refreshDirtyAttributes	port	crates/horizon-client/src/game/items/potions.rs::Game::apply_effect_status	modifiers diffed against the applied list each tick (player)
-LivingEntity.dealDefaultKnockback	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	gap: minor: pushed away from the source position; an arrow uses its previous position, vanilla uses its flight direction
+LivingEntity.dealDefaultKnockback	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	gap: minor: pushed away from the source position; an arrow uses its previous position, vanilla uses its flight direction
 LivingEntity.applyItemBlocking	port	crates/horizon-client/src/health.rs::Environment::apply_blocking	gap: minor: the player's shield only; a mob holding a shield never blocks
 LivingEntity.playSecondaryHurtSound	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::thorns	enchant.thorns.hit at the attacker
-LivingEntity.resolveMobResponsibleForDamage	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	gap: minor: last_hurt_by comes from any attacker; no #no_anger damage types or wind charge exemption
+LivingEntity.resolveMobResponsibleForDamage	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	gap: minor: last_hurt_by comes from any attacker; no #no_anger damage types or wind charge exemption
 LivingEntity.resolvePlayerResponsibleForDamage	inline	crates/horizon-client/src/game/mobs/creatures/death.rs::Game::resolve_player_responsible	a tamed wolf's or cat's hit is its owner's (setLastHurtByPlayer), so the kill drops experience and player-only loot
 LivingEntity.breakItem	port	crates/horizon-client/src/game/items/item_durability.rs::Game::damage_held	breaks report through player_equipment_broke's per-slot entity event; remote clients answer with breakItem (sound and crumbs, remote_equipment_break)
 LivingEntity.dropExperience	inline	crates/horizon-client/src/mobs/drops.rs::die	orbs only when a player killed it and mob_drops is on
@@ -69,7 +69,7 @@ LivingEntity.postPiercingAttack	port	crates/horizon-client/src/game/items/enchan
 LivingEntity.trapdoorUsableAsLadder	port	crates/horizon-world/src/climbing.rs::on_climbable	gap: minor: the player only; a mob's ai.rs::on_climbable checks the climbable tag at its feet, no open trapdoor over a ladder
 LivingEntity.isAlive	port	crates/horizon-client/src/mobs.rs::Mob::alive	not removed and health above zero
 LivingEntity.setIgnoreFallDamageFromCurrentImpulse	port	crates/horizon-world/src/living_fall.rs::ImpulseContext::set_ignore_fall_damage	40 ticks of grace
-LivingEntity.getDamageAfterArmorAbsorb	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	the player's armor wear is health.rs hurt_armor; the mob path also scales armor effectiveness (breach)
+LivingEntity.getDamageAfterArmorAbsorb	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	the player's armor wear is health.rs hurt_armor; the mob path also scales armor effectiveness (breach)
 LivingEntity.getKillCredit	port	crates/horizon-client/src/game/mobs/creatures/death.rs::Game::mob_died	the last player to hit it, else the last mob
 LivingEntity.getTicksSinceLastKineticHitFeedback	port	crates/horizon-client/src/game/items/spear.rs::Game::kinetic_hit_ticks
 LivingEntity.swapHandItems	inline	crates/horizon-client/src/game/network/remote/apply_packet/combat.rs::Game::apply_entity_event_packet	entity event 55 swaps another player's hands; the arm is in `handle_packet`
@@ -113,7 +113,7 @@ LivingEntity.getSlot	port	crates/horizon-client/src/game/administration/commands
 LivingEntity.recreateFromPacket	port	crates/horizon-client/src/game/network/remote/entities.rs::Game::spawn_entity_body	position, head yaw and movement of a server's mob
 LivingEntity.getPassengerRidingPosition	port	crates/horizon-client/src/mobs/riders.rs::seat	gap: minor: attachments are a table by species, not scaled by the age scale
 LivingEntity.lerpHeadRotationStep	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	head_lerps: 1/steps of the way to the target yaw
-LivingEntity.isInvulnerableTo	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	gap: minor: the invulnerable flag only; no enchantment damage immunity
+LivingEntity.isInvulnerableTo	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	gap: minor: the invulnerable flag only; no enchantment damage immunity
 Mob.getMoveControl	port	crates/horizon-client/src/mobs/control.rs::Mob::move_control_tick	a mount is steered through riders.rs::drive
 Mob.getNavigation	inline	crates/horizon-client/src/mobs/riders.rs::tick	controlling mob passengers lend the vehicle navigation recursively; path creation uses the vehicle body, raw serverAiStep ticks private navigation
 Mob.getControllingPassenger	inline	crates/horizon-client/src/mobs/riders.rs::controller	NoAI vehicle has no controller; a mob passenger may have NoAI but must not be in non_controlling_rider
@@ -121,7 +121,7 @@ Mob.asValidTarget	port	crates/horizon-client/src/mobs/monster_brain.rs::can_atta
 Mob.spawnAnim	port	crates/horizon-client/src/game/mobs/spawner.rs::Game::poof_particles	the poof of a mob a spawner made (event 20 on a server's client)
 Mob.updateControlFlags	inline	crates/horizon-client/src/mobs/riders.rs::drive	a controlled rider disables MOVE, JUMP and LOOK (and TARGET for a ravager) through the goal flags `drive` sets
 Mob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	drop_chances writes only the non-default chances; DeathLootTable and DeathLootTableSeed are written from the mob's fields
-Mob.burnUndead	inline	crates/horizon-client/src/mobs/ai.rs::ai_step	burn_undead sends SunProtectionWear for an undead with its sun-protection item, and Game::wear_sun_protection does hurtAndBreak(nextInt(2)) on a damageable one, emptying the slot with the break event when it breaks; an unprotected undead is ignited for 160 ticks
+Mob.burnUndead	inline	crates/horizon-client/src/mobs/ai/ai_step.rs::ai_step	burn_undead sends SunProtectionWear for an undead with its sun-protection item, and Game::wear_sun_protection does hurtAndBreak(nextInt(2)) on a damageable one, emptying the slot with the break event when it breaks; an unprotected undead is ignited for 160 ticks
 Mob.pickUpItem	port	crates/horizon-client/src/mobs/equip.rs::wants_to_pick_up	ticked in #3514; `Mob.pickUpItem` is cited at crates/horizon-client/src/mobs/equip.rs:211
 Mob.attemptToShearEquipment	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::shear_saddle	first shearable slot in EquipmentSlot order (horse/nautilus BODY armour before the saddle), an occupied mount excluded, shearing via shear_equipment with the item's sound; generalized beyond the old pig-only adapter, happy-ghast harness and llama carpet remain separate shear_equipment callers
 Mob.shearItem	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::shear_equipment	shears wear damage, the BODY/SADDLE slot empties, SHEAR event, the stack drops at the passenger attachment and player_sheared_equipment triggers, with the shearing sound on the mob's source
@@ -155,5 +155,5 @@ OminousItemSpawner.tickServer	inline	crates/horizon-client/src/game/mobs/ominous
 OminousItemSpawner.tickClient	inline	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::tick_ominous_item_spawners	particles every 5 game ticks
 OminousItemSpawner.spawnItem	port	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::spawn_ominous_item	item entity or projectile, level event 3021 and entity_place game event
 OminousItemSpawner.spawnProjectile	inline	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::spawn_ominous_item	gap: minor: power and uncertainty come from projectile(); the spawner is not set as the projectile's owner
-PathfinderMob.checkSpawnRules	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	natural spawning needs a walk target value of 0 or more
+PathfinderMob.checkSpawnRules	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	natural spawning needs a walk target value of 0 or more
 LivingEntity.isBaby	port	crates/horizon-client/src/mobs/living.rs::Mob::is_baby	false for every species the table cannot make a baby (the point of can_be_a_baby); getVoicePitch's 1.5 and getAgeScale's 0.5 hang off it

@@ -1,4 +1,4 @@
-DamageSources.source	port	crates/horizon-client/src/mobs.rs::Damage::of	a damage source is a DamageKind plus attacker and origin; type ids are resolved in creatures.rs::damage_type
+DamageSources.source	port	crates/horizon-client/src/mobs/damage.rs::Damage::of	a damage source is a DamageKind plus attacker and origin; type ids are resolved in creatures.rs::damage_type
 DamageSources.fireball	inline	crates/horizon-client/src/health/attack.rs::damage_type	gap: minor: always minecraft:fireball; an owner-less fireball is not the unattributed_fireball type (death message and loot condition only)
 DamageSources.explosion	inline	crates/horizon-client/src/health/attack.rs::damage_type	player_explosion whenever the source has a causing entity: source_damage_type passes attacker.is_some() (creeper covered, creatures/mod.rs:10201)
 FallLocation.blockToFallLocation	port	crates/horizon-client/src/game/items/combat.rs::Game::fall_location	gap: minor: trapdoors are not mapped to the ladder location, they count as other_climbable
@@ -47,7 +47,7 @@ AgeableMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_s
 AgeableMob.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	Age/ForcedAge through int_value (entity_nbt.rs:2075); AgeLocked unchanged
 AgeableMob.canBeABaby	port	crates/horizon-client/src/mobs/species.rs::can_be_a_baby	false for the frog, parrot, zombie nautilus, camel husk, slime and magma cube, true for the rest of the ageable tree and for the zombie/piglin/zoglin synced flag
 AgeableMob.isBaby	port	crates/horizon-client/src/mobs/living.rs::Mob::is_baby	canBeABaby && getAge() < 0: a negative Age alone is not a baby, so the box, voice, breeding, growth and loot stay an adult's
-AgeableMob.canAgeUp	port	crates/horizon-client/src/mobs/ai.rs::can_age_up	isBaby && !isAgeLocked, and false outright for skeleton and zombie horses (SkeletonHorse/ZombieHorse.canAgeUp): the growing branch of Animal.mobInteract and of the feeding paths, and the age step
+AgeableMob.canAgeUp	port	crates/horizon-client/src/mobs/ai/feeding.rs::can_age_up	isBaby && !isAgeLocked, and false outright for skeleton and zombie horses (SkeletonHorse/ZombieHorse.canAgeUp): the growing branch of Animal.mobInteract and of the feeding paths, and the age step
 AnimationState.getTimeInMillis	port	crates/horizon-client/src/mobs/keyframes.rs::AnimationState::millis
 AreaEffectCloud.defineSynchedData	port	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_projectile_states	radius, waiting and particle for dragon breath and lingering clouds; read back in remote_arrows.rs::remote_projectile_data
 AreaEffectCloud.setRadius	inline	crates/horizon-client/src/game/items/potions.rs::Game::tick_potion_cloud	loaded radius and nonzero per-tick/per-use changes clamp to 0..32
@@ -102,4 +102,4 @@ Display.TransformationInterpolator.get	port	crates/horizon-client/src/text_displ
 DropChances.filterDefaultValues	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	only the chances that are not the default 0.085 are written; an all-default set is dropped from the tage and reload
 DropChances.toEnumMap	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	the saved drop_chances compound read back by slot name (entity_nbt.rs:2065), missing slots keeping the default
 DropChances.withEquipmentChance	port	crates/horizon-client/src/mobs/finalize.rs::set_drop_chance	stored per slot in extra.drop_chances
-ElytraAnimationState.tick	port	crates/horizon-client/src/mobs.rs::ElytraAnimation::tick
+ElytraAnimationState.tick	port	crates/horizon-client/src/mobs/model_render.rs::ElytraAnimation::tick

@@ -11,7 +11,7 @@ Strider.getPassengerAttachmentPoint	port	crates/horizon-client/src/mobs/riders.r
 Strider.getDismountLocationForPassenger	port	crates/horizon-client/src/game/mobs/mounts.rs::strider_dismount_location	the five columns along the rider's facing (0, -22.5, 22.5, -45, 45), each from the top of the strider down to half a block below its feet; no lava, a valid floor and room for a dismount pose
 Strider.tickRidden	port	crates/horizon-client/src/mobs/equine.rs::ridden_step	strider branch: rider yaw, half pitch, boost factor, cold slowdown
 Strider.playStepSound	port	crates/horizon-client/src/mobs/ai/step.rs::inherited_step_sound	lava or normal step sound at 1.0 by in_lava (renamed from step_sound)
-Strider.isBeingTempted	inline	crates/horizon-client/src/mobs/ai.rs::play_ambient	the Tempt goal running check is folded into the ambient sound guard
+Strider.isBeingTempted	inline	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	the Tempt goal running check is folded into the ambient sound guard
 Strider.canAddPassenger	missing		no boarding rule of its own: `mobs/riders.rs::start_riding` tests the mount and the cooldown only, so a player can still board a saddled strider whose head is in lava where vanilla refuses (`isEyeInFluid` LAVA)
 Strider.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::leash_offset	0.6 of the eye height, the default width/2 forwards
 Strider.StriderPathNavigation.createPathFinder	port	crates/horizon-client/src/mobs/nav.rs::Navigation::evaluator	ground nav kind gets the walk evaluator, as WalkNodeEvaluator
@@ -26,7 +26,7 @@ Vex.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize
 Vex.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::populate	iron sword in hand with drop chance 0
 Witch.registerGoals	port	crates/horizon-client/src/mobs/witch.rs::register	gap: minor: raiders that hurt a witch are still targeted back (vanilla ignores them)
 Witch.handleEntityEvent	port	crates/horizon-client/src/game/network/remote_mob_particles.rs::Game::witch_magic_particles	event 15: `nextInt(35) + 10` purple puffs half a block over the head, the count drawn again every pass as the Java loop condition does; `game/network/remote/mod.rs:3949` hands it every witch entity event (the rest of the handler is LivingEntity's)
-Witch.getDamageAfterMagicAbsorb	port	crates/horizon-client/src/mobs.rs::Mob::damage_with	85% less from #witch_resistant_to, nothing from its own hit
+Witch.getDamageAfterMagicAbsorb	port	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	85% less from #witch_resistant_to, nothing from its own hit
 Zoglin.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them
 Zoglin.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	gap: minor: idle is a stroll only; no look-target sometimes and no do-nothing pauses
 Zoglin.initFightActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no zoglin brain)
@@ -40,7 +40,7 @@ Zoglin.updateActivity	port	crates/horizon-client/src/mobs/piglin.rs::zoglin_step
 Zoglin.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin.rs::zoglin_step	gap: minor: the brain tick is not run; the zoglin goal set runs in the general AI loop
 Zoglin.setBaby	port	crates/horizon-client/src/mobs/finalize.rs::set_baby	Zoglin arm: non-ageable baby age and 0.5 attack damage
 Zoglin.handleEntityEvent	port	crates/horizon-client/src/mobs/piglin.rs::client_event	event 4 starts the headbutt; the attack sound comes from hoglin_hurt_target
-Zoglin.getAmbientSound	port	crates/horizon-client/src/mobs/ai.rs::play_ambient
+Zoglin.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient
 Breeze.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
 Breeze.makeBrain	port	crates/horizon-client/src/mobs/monster_brain.rs::init	breezes get the fight default activity
 Breeze.onSyncedDataUpdated	port	crates/horizon-client/src/mobs/breeze.rs::ai_step	client pose change restarts the matching animation
@@ -77,7 +77,7 @@ Creaking.checkEyeBlink	inline	crates/horizon-client/src/mobs/creaking.rs::animat
 Creaking.knockback	port	crates/horizon-client/src/mobs/knockback.rs::Mob::knockback_full	a creaking that cannot move takes no knockback, else LivingEntity knockback; the short knockback entry delegates here
 Creaking.CreakingPathNavigation.createPathFinder	port	crates/horizon-client/src/mobs/nav.rs::Mob::path_mob	a heart-bound creaking's home goes to the path finder as `PathMob.home`
 Creaking.HomeNodeEvaluator.getPathType	port	crates/horizon-client/src/mobs/path.rs::Finder::beyond_home	checked first in `compute_path_type`, under every evaluator's own path type
-Creaking.getHurtSound	port	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	the sway while it is bound to a heart, Monster.getHurtSound (the hostile hurt) otherwise (renamed from voice_sounds)
+Creaking.getHurtSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	the sway while it is bound to a heart, Monster.getHurtSound (the hostile hurt) otherwise (renamed from voice_sounds)
 CreakingAi.initCoreActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	core swim, look-at-target and move sink
 CreakingAi.initIdleActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	idle: attack active creakings, look sometimes, stroll, look-walk or do nothing
 CreakingAi.initFightActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::creaking_packages	fight: walk to target, melee on a 40 tick cooldown, stop when unreachable
@@ -97,13 +97,13 @@ Slime.addTargetingGoals	port	crates/horizon-client/src/mobs/cube.rs::register	sa
 Slime.finalizeSpawn	port	crates/horizon-client/src/mobs/cube.rs::finalize	same spawn size roll as the other cubes
 SulfurCube.defineSynchedData	skip:java		SynchedEntityData builder; the synced values are Mob fields (extra.counter2, flags)
 SulfurCube.playStepSound	port	crates/horizon-client/src/mobs/ai/step.rs::inherited_step_sound	a cube carrying a block in its body returns None and walks silently; an empty cube takes the block's step at 15%
-SulfurCube.canBreatheUnderwater	port	crates/horizon-client/src/mobs/ai.rs::can_breathe_under_water	true while it has a body item, beside the tag rule and the baby happy ghast override in the same fn
+SulfurCube.canBreatheUnderwater	port	crates/horizon-client/src/mobs/ai/breathing.rs::can_breathe_under_water	true while it has a body item, beside the tag rule and the baby happy ghast override in the same fn
 SulfurCube.addBehaviourGoals	port	crates/horizon-client/src/mobs/sulfur_cube.rs::register	temptation goal at 2 and search-for-items at 3
 SulfurCube.onSyncedDataUpdated	skip:other		client copy of the fuse sync; the fuse is mob state (sulfur_cube::fuse)
 SulfurCube.saveToBucketTag	inline	crates/horizon-client/src/mobs/sulfur_cube.rs::to_nbt	the bucket keeps the mob NBT, including Age and AgeLocked
 SulfurCube.travelInFluid	inline	crates/horizon-client/src/mobs/sulfur_cube.rs::ai_step	buoyancy bob runs in the tick, not in the fluid travel
 SulfurCube.loadFromBucketTag	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::mob_placed	the bucket's lowercase age and age_locked, 0 and false when absent
-SulfurCube.requiresCustomPersistence	port	crates/horizon-client/src/mobs/ai.rs::requires_custom_persistence	holding a block or let out of a bucket
+SulfurCube.requiresCustomPersistence	port	crates/horizon-client/src/mobs/ai/despawn.rs::requires_custom_persistence	holding a block or let out of a bucket
 SulfurCube.hurtServer	port	crates/horizon-client/src/mobs/sulfur_cube.rs::accepts_damage	fire or explosion primes; a held block shrugs off blows and only knocks back
 SulfurCube.matchingArchetypes	port	crates/horizon-client/src/mobs/sulfur_cube.rs::archetype_of	one archetype per item, not a list
 SulfurCube.tickFuse	port	crates/horizon-client/src/mobs/sulfur_cube.rs::tick_fuse	fuse countdown and blast; at zero the lead drops and the death effects run through the corpses pass before the discard
@@ -152,7 +152,7 @@ HoglinAi.piglinsOutnumberHoglins	port	crates/horizon-client/src/mobs/piglin.rs::
 HoglinAi.maybeRetaliate	port	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: no check for hoglin attackers or the 4-block nearer-target rule; HurtByTarget alerts others
 HoglinAi.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: target has no 200-tick expiry; taking a target erases the breed target without touching the love timer
 HoglinAi.setAttackTargetIfCloserThanCurrent	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	NearestTarget keeps the closest target and skips pacified hoglins
-HoglinAi.getSoundForActivity	inline	crates/horizon-client/src/mobs/ai.rs::play_ambient	gap: player: the retreat grunt near repellents or while retreating is missing; the angry grunt while a target is set is ported
+HoglinAi.getSoundForActivity	inline	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	gap: player: the retreat grunt near repellents or while retreating is missing; the angry grunt while a target is set is ported
 Evoker.EvokerAttackSpellGoal.createSpellEntity	port	crates/horizon-client/src/mobs/illager.rs::fang_floor	gap: minor: the sturdy-face test is a full-collision test on the block below; the fang event comes from cast_fangs
 SulfurCube.doPush	inline	crates/horizon-client/src/mobs/sulfur_cube.rs::mob_contacts	mob contact stage only; ordinary AI push impulse remains in ai::push_entities
 Slime.canBeABaby	port	crates/horizon-client/src/mobs/species.rs::can_be_a_baby	the false arm: an AbstractCubeMob that is ageable but never a baby

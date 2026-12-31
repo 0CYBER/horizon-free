@@ -1,7 +1,7 @@
 AbstractFish.addAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	FromBucket always written; tadpole getter is always true
 AbstractFish.removeWhenFarAway	port	crates/horizon-client/src/mobs/aquatic.rs::named_keeps_it	`!fromBucket() && !hasCustomName()`: the bucket flag is persistence in check_despawn, the name keeps it there too
 AbstractFish.readAdditionalSaveData	inline	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	mob_from_nbt_at's read_variant sets from_bucket from FromBucket (false when absent) for cod/salmon/pufferfish/tropical fish
-AgeableWaterCreature.handleAirSupply	inline	crates/horizon-client/src/mobs/ai.rs::decide_mob_air	the needs_water branch of decide_mob_air; dolphins override it to nothing and refill air in aquatic.rs
+AgeableWaterCreature.handleAirSupply	inline	crates/horizon-client/src/mobs/ai/breathing.rs::decide_mob_air	the needs_water branch of decide_mob_air; dolphins override it to nothing and refill air in aquatic.rs
 AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::surface_water
 Animal.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Animal fields: modeled InLove and optional LoveCause, removing stale raw when absent; inherited Ageable writer separate; UUID admission gaps retained
 Animal.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	is_animal branch reads InLove (int, 0 default) and LoveCause UUID
@@ -124,7 +124,7 @@ CamelAi.RandomSitting.checkExtraStartConditions	port	crates/horizon-client/src/m
 Chicken.isFlapping	port	crates/horizon-client/src/mobs/farm.rs::chicken_process_flapping	strict flyDist > nextFlap, used by air movement and live Game flap dispatch
 Chicken.onFlap	port	crates/horizon-client/src/mobs/farm.rs::chicken_process_flapping	nextFlap = flyDist + flapSpeed / 2, no sound
 Chicken.registerGoals	port	crates/horizon-client/src/mobs/farm.rs::register
-Chicken.getSoundSet	inline	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	Chicken branch takes ambient/hurt/death from finalize::variant_sound: baby_chicken.* for a baby, chicken_picky.* for an adult picky variant; the step sound takes variant_sound "step" in inherited_step_sound
+Chicken.getSoundSet	inline	crates/horizon-client/src/mobs/ai/sounds.rs::inherited_voice_sounds	Chicken branch takes ambient/hurt/death from finalize::variant_sound: baby_chicken.* for a baby, chicken_picky.* for an adult picky variant; the step sound takes variant_sound "step" in inherited_step_sound
 Chicken.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
 Chicken.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome and a random sound variant
 Chicken.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: variant is synced, sound variant is not
@@ -143,7 +143,7 @@ Cow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs
 Cow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
 Cow.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome and a random sound variant
 CowVariants	skip:data		cow variants come from the registry data files
-MushroomCow.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	Mooshroom branch: mycelium below is 10, anything else scored by light, replacing Animal's grass rule
+MushroomCow.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai/walk_target.rs::walk_target_value	Mooshroom branch: mycelium below is 10, anything else scored by light, replacing Animal's grass rule
 MushroomCow.checkMushroomSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules
 MushroomCow.thunderHit	port	crates/horizon-client/src/game/entities/lightning.rs::Game::thunder_hit	swaps colour once per bolt, convert sound
 MushroomCow.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	the type entry

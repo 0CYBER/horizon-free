@@ -1,7 +1,7 @@
-Squid.hurtServer	inline	crates/horizon-client/src/mobs.rs::Mob::hurt_server	after shared parent damage, ink (aquatic::spawn_ink) only with a last living attacker, and false without one
+Squid.hurtServer	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::hurt_server	after shared parent damage, ink (aquatic::spawn_ink) only with a last living attacker, and false without one
 GlowSquid.aiStep	port	crates/horizon-client/src/mobs/aquatic.rs::glow_squid_ai_step
 GlowSquid.checkGlowSquidSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::GlowSquid arm: 33 blocks below sea level, dark, in water
-GlowSquid.hurtServer	inline	crates/horizon-client/src/mobs.rs::Mob::hurt_server	Squid's ink and return rule in Mob::hurt_server; aquatic::hurt_server sets dark ticks to 100 under the same last-attacker gate
+GlowSquid.hurtServer	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::hurt_server	Squid's ink and return rule in Mob::hurt_server; aquatic::hurt_server sets dark ticks to 100 under the same last-attacker gate
 WolfSoundVariants	skip:data		registry bootstrap of the wolf sound sets; sounds are in species.rs and finalize.rs
 AbstractDragonPhaseInstance.getTurnSpeed	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_dragon	0.7 / dist / rot turn for every phase but Landing; only applied while a fly target is set
 DragonChargePlayerPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Charging arm: 10-tick countdown once close; gap: minor: no collision re-target
@@ -69,7 +69,7 @@ StartAdmiringItemIfSeen.create	inline	crates/horizon-gameplay/src/piglins.rs::pi
 StopAdmiringIfItemTooFarAway.create	inline	crates/horizon-client/src/mobs/piglin.rs::Memories::admire_seen	the 9 block test on NEAREST_VISIBLE_WANTED_ITEM (squared 81) while the off hand holds what is admired, folded into the admire memory tick
 StopAdmiringIfTiredOfTryingToReachItem.create	inline	crates/horizon-client/src/mobs/piglin.rs::Memories::admire_seen	the 200 tick TIME_TRYING_TO_REACH_ADMIRE_ITEM countdown that ends the admire, then DISABLE_WALK_TO_ADMIRE_ITEM for 200
 Parched.getArrow	inline	crates/horizon-client/src/mobs/undead.rs::perform_ranged_attack	Parched arrows carry weakness for 600 ticks
-Parched.canBeAffected	port	crates/horizon-client/src/mobs.rs::Mob::can_be_affected	weakness only, so weakness arrows a parched fires still land on others
+Parched.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	weakness only, so weakness arrows a parched fires still land on others
 Stray.checkStraySpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Stray | S::Frostbite arm (Monster.checkColdVariantSpawnRules): no sky test in #spawns_cold_variants_underground; otherwise powder snow skipped, sky must be visible
 Stray.getArrow	inline	crates/horizon-client/src/mobs/undead.rs::perform_ranged_attack	Stray arrows carry slowness for 600 ticks
 CaveSpider.getVehicleAttachmentPoint	port	crates/horizon-client/src/mobs/riders.rs::vehicle_attachment	0.21875 of the scale when the vehicle's box is no wider than the spider's; the wider case falls to the type default
@@ -90,7 +90,7 @@ LargeFireball.onHit	port	crates/horizon-client/src/game/mobs/creatures/projectil
 LargeFireball.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_hit	LargeFireball arm: 6 damage to the entity
 SmallFireball.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_hit	SmallFireball arm: ignites for 5 seconds and deals 5 damage
 AbstractThrownPotion.affectEntitiesAround	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::affect_entities_around	water potion in the potion's (4, 2, 4) box: 1 indirect-magic damage to water-sensitive mobs, put out burning mobs, players and armor stands, then Axolotl.rehydrate
-AbstractThrownPotion.calculateHorizontalHurtKnockbackDirection	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	the splash hurt is `Damage::indirect_magic` from the potion position and the hurt pushes away from the source position
+AbstractThrownPotion.calculateHorizontalHurtKnockbackDirection	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	the splash hurt is `Damage::indirect_magic` from the potion position and the hurt pushes away from the source position
 AbstractThrownPotion.douseFire	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::douse_fire	fire blocks break without drops, lit candles and campfires go out (campfire with level event 1009 and the block-change game event, sourced from the potion's owner through `CampfireBlock.douse`)
 AbstractThrownPotion.onHitBlock	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::potion_hit_block	a potion in #douses_fire puts out the cell in front of the face it hit, the block it hit and the four horizontal neighbours of the cell in front
 Snowball.getParticle	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::item_burst	crumbs of the snowball's own stack (`getItem`, `Projectile::thrown_stack`) on break
