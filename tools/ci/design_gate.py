@@ -29,6 +29,7 @@ QUESTIONS = ("Limitation", "Existing API", "Mod or library", "Smallest primitive
 LINK = re.compile(r"^Design:[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)
 COMMAND = re.compile(r"/design (hold|mod|approve [a-f0-9]{16})")
 API_SIGNALS = {"mod API declaration", "capability or wire contract", "engine extension point"}
+TEST_FILE = re.compile(r"/(?:tests?|fixtures)(?:[/.]|_|$)|_tests\.rs$")
 MARK = "<!-- horizon-design -->"
 ACTIONS_ID = 41898282
 GUIDE = "docs/design/mod-first.md"
@@ -70,6 +71,13 @@ def game_change(path, patch):
     return compact("+") != compact("-")
 
 
+def moved(f):
+    """A crate's own source file under a new name or folder, unchanged. GitHub lists it without a patch."""
+    old, path = f.get("previous_filename") or "", f["filename"]
+    return (f["status"] == "renamed" and f.get("changes") == 0 and "/src/" in old and not TEST_FILE.search(old)
+            and old.split("/src/")[0] == path.split("/src/")[0])
+
+
 def reasons(pr, files, growth=False):
     """Early signals for the issue/PR bot and queue. verify also has the actual SDK comparison."""
     found = set()
@@ -90,7 +98,7 @@ def reasons(pr, files, growth=False):
             found.add("platform crate")
         if not path.endswith(".rs") or not path.startswith("crates/") or "/src/" not in path:
             continue
-        if re.search(r"/(?:tests?|fixtures)(?:[/.]|_|$)|_tests\.rs$", path):
+        if TEST_FILE.search(path) or moved(f):
             continue
         if kinds & {"feature", "extra"} and game_change(path, patch):
             found.add("new game feature")
