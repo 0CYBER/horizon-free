@@ -210,10 +210,10 @@ pub fn install() {
     }
 }
 
-/// The registered provider. Unit tests of this crate always have Horizon's.
+/// The registered provider. Unit tests and crates built with `test-support` always have Horizon's.
 fn provider() -> Option<&'static dyn GlyphProvider> {
     let registered = PROVIDER.get();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let registered = registered.or(Some(&HorizonGlyphs));
     registered
 }

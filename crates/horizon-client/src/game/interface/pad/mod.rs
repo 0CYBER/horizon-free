@@ -115,7 +115,7 @@ pub(super) struct Pads {
     /// What the radial menu ran, for `pad status`.
     radial_runs: RadialRuns,
     /// The moments the radial menu's overlay moves from (`radial_overlay::Look`).
-    pub(super) radial_look: horizon_client_render::radial_overlay::Look,
+    pub(super) radial_look: horizon_client_ui::radial_overlay::Look,
     /// The player's skin for the overlay's Emote face, read as it opens.
     radial_face: Option<String>,
     /// The D-pad's quiet after the menu closed on a D-pad opener.

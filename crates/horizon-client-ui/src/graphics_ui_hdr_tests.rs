@@ -9,7 +9,7 @@ use winit::keyboard::KeyCode as K;
 /// says why, a press leaves the saved mode alone, and Auto asks for nothing.
 #[test]
 fn hdr_waits_for_a_device_that_draws_its_frame() {
-    use crate::gfx::{HdrOutput, output::tests};
+    use crate::gfx::{HdrOutput, output::test_support as tests};
     let unsupported = "Your GPU or graphics API doesn't support it.";
     let mut s = Settings::default();
     for mode in [HdrMode::On, HdrMode::Auto] {
@@ -91,7 +91,7 @@ fn look_is_the_packs_and_greyed_while_a_pack_runs() {
 /// Horizon's own, on the layered frame, all of them are live.
 #[test]
 fn ui_brightness_is_greyed_under_a_shaders_pack() {
-    use crate::gfx::{FrameRequest, HdrOutput, output::tests};
+    use crate::gfx::{FrameRequest, HdrOutput, output::test_support as tests};
     let mut s = Settings::default();
     s.horizon.hdr = HdrMode::On;
     let (caps, reading) = tests::window(Some(HdrOutput::Pq), Some(true));
@@ -131,7 +131,7 @@ fn ui_brightness_is_greyed_under_a_shaders_pack() {
 /// says why. PQ on Wayland keeps it.
 #[test]
 fn color_boost_is_greyed_for_scrgb_on_wayland() {
-    use crate::gfx::{HdrOutput, output::tests};
+    use crate::gfx::{HdrOutput, output::test_support as tests};
     let mut s = Settings::default();
     s.horizon.hdr = HdrMode::On;
     let boost = Item::Horizon(H::HdrColorBoost);
@@ -391,7 +391,7 @@ fn ui_brightness_reads_in_nits_on_paper_whites_steps() {
 /// the mode; any change of the mode drops the hold, and HDR is asked for again.
 #[test]
 fn a_held_hdr_start_is_said_on_the_page_and_a_mode_change_tries_again() {
-    use crate::gfx::{HdrOutput, output::tests};
+    use crate::gfx::{HdrOutput, output::test_support as tests};
     let mut s = Settings::default();
     s.horizon.hdr = HdrMode::Auto;
     s.horizon.hdr_failed_start = Some("Vulkan 10de:2684 GPU; driver; 1.0".into());
@@ -426,7 +426,7 @@ fn a_held_hdr_start_is_said_on_the_page_and_a_mode_change_tries_again() {
 /// that hold too.
 #[test]
 fn a_device_loss_hold_is_said_on_the_page_and_a_mode_change_drops_it() {
-    use crate::gfx::{HdrOutput, output::tests};
+    use crate::gfx::{HdrOutput, output::test_support as tests};
     let mut s = Settings::default();
     s.horizon.hdr = HdrMode::On;
     s.horizon.safe_start = Some("Dx12 10de:25a9 GPU; ; 1.0; os".into());

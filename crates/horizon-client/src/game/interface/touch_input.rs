@@ -5,7 +5,7 @@
 //! rule the pad follows holds for touch too. Out of play (title, menus, inventories) a finger is
 //! the mouse: it moves the pointer and holds the left button.
 //!
-//! In play, with the upstream touch layout (`horizon_client_render::touch::layout`, crosshair scheme):
+//! In play, with the upstream touch layout (`horizon_client_ui::touch::layout`, crosshair scheme):
 //! a finger on the joystick's side (the left, or the right for left-handed players) is a joystick
 //! from where it lands; anywhere else it drags the view, a quick tap there uses (places, opens)
 //! and a still hold attacks (mines). The layout's buttons jump, sneak (a toggle), sprint, attack, use, open the inventory, chat, pause
@@ -21,7 +21,7 @@
 #![cfg(target_os = "ios")]
 
 use super::*;
-use horizon_client_render::touch::{self, aim, holds::Holds, layout};
+use horizon_client_ui::touch::{self, aim, holds::Holds, layout};
 use layout::Control;
 use std::cell::RefCell;
 use winit::dpi::PhysicalPosition;
@@ -122,7 +122,7 @@ impl MenuButton {
     }
 }
 
-/// The touch layout the launcher's editor writes (`horizon_client_render::touch::layout::Settings`
+/// The touch layout the launcher's editor writes (`horizon_client_ui::touch::layout::Settings`
 /// as JSON): one for every instance, in the app's Documents. The game runs in the instance's
 /// folder (`--game-dir`), so the path isn't relative to it.
 fn layout_file() -> std::path::PathBuf {

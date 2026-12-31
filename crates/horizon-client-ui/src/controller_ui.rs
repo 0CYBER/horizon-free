@@ -7,8 +7,9 @@ use crate::{
     gamepad::{self, GlyphOf, GlyphStyle, PadSettings},
     lang,
     options_ui::Event,
+    options_ui::Opt,
     pad_glyph::{Glyph, Glyphs},
-    settings::{Opt, Settings},
+    settings::Settings,
     settings_shell::{
         self as shell, Binding, Capture, Group, Output, Reset, Row, Screen, Sheet, Shown, Value,
     },

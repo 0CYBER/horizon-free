@@ -7,6 +7,7 @@
 //! switching packs, or when the screen closes, so multi-option tweaks rebuild the pack once in
 //! the background instead of on every click.
 use crate::gfx::output::RayStatus;
+use crate::horizon_shader_api::{OptionKind, PageItem};
 use crate::shader_pack_list::Kind;
 use crate::{
     lang,
@@ -15,7 +16,6 @@ use crate::{
     settings_shell::{self as shell, Group, Output, Row, Sheet, Value},
     text::Text,
 };
-use horizon_shader_api::{OptionKind, PageItem};
 use std::collections::BTreeMap;
 
 /// A page of the screen: the pack list, or screen `.0` of the picked pack (`screens`, 0 its
@@ -132,7 +132,7 @@ fn screens(s: &Settings) -> Vec<PackScreen> {
 }
 
 fn classic_screens(o: &crate::shader_options::ShaderOptions) -> Vec<PackScreen> {
-    use horizon_shaders::ScreenItem;
+    use crate::horizon_shaders::ScreenItem;
     let keys: Vec<&String> = o.options.keys().collect();
     let mut names = vec![(String::new(), 0u8)];
     let mut out = Vec::new();

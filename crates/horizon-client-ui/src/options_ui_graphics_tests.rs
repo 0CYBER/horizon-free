@@ -7,7 +7,7 @@ use crate::gfx::EffectiveOutput;
 /// What a window offering HDR10 shows the options when its system reports `system` HDR, Auto
 /// saved.
 fn auto_window(system: Option<bool>) -> EffectiveOutput {
-    use crate::gfx::output::tests::{snapshot, window};
+    use crate::gfx::output::test_support::{snapshot, window};
     let (caps, reading) = window(Some(crate::gfx::HdrOutput::Pq), system);
     let auto = crate::graphics::Graphics {
         hdr: crate::graphics::HdrMode::Auto,
@@ -32,7 +32,7 @@ fn calibrates(ui: &mut OptionsUi, s: &mut Settings, atlas: &HudAtlas) -> bool {
 /// row is the pack's over a world only.
 #[test]
 fn look_is_the_packs_only_over_a_world() {
-    use crate::gfx::output::tests::{snapshot, window};
+    use crate::gfx::output::test_support::{snapshot, window};
     use crate::graphics_ui::{H, Item};
     let atlas = atlas();
     let mut s = Settings::default();
@@ -209,7 +209,7 @@ fn the_graphics_screens_wheel_scrolls_even_over_a_slider_being_changed() {
 /// Calibrate blocked, where the same window not holding it back calibrates.
 #[test]
 fn a_held_hdr_start_shows_as_the_graphics_screen_opens() {
-    use crate::gfx::output::tests::{snapshot, window};
+    use crate::gfx::output::test_support::{snapshot, window};
     let atlas = atlas();
     let mut s = Settings::default();
     s.horizon.hdr = crate::graphics::HdrMode::Auto;
@@ -323,10 +323,8 @@ fn a_tracing_pack_says_why_it_draws_without_ray_tracing() {
     ui.show(Page::ShaderPacks);
     // The pack list's description, and the picked pack's (`i`) row's.
     let mut shown = |s: &Settings, rays, i| {
-        let output = EffectiveOutput {
-            rays,
-            ..EffectiveOutput::NONE
-        };
+        let mut output = EffectiveOutput::NONE;
+        output.rays = rays;
         ui.draw_test_frame(
             s,
             output,

@@ -1116,12 +1116,7 @@ fn scroller_height(height: f32, content: f32) -> f32 {
         .min(height - 8.0)
 }
 /// The visible scrollbar thumb, shared by painting and pointer input.
-pub(crate) fn scrollbar_thumb(
-    top: f32,
-    bottom: f32,
-    content: f32,
-    scroll: f32,
-) -> Option<(f32, f32)> {
+pub fn scrollbar_thumb(top: f32, bottom: f32, content: f32, scroll: f32) -> Option<(f32, f32)> {
     let height = bottom - top;
     if content <= height {
         return None;

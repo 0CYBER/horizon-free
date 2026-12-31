@@ -255,7 +255,7 @@ pub fn collections_shuffle<T>(list: &mut [T]) {
 }
 
 /// `HORIZON_STILL=1`, read once, as the clock's `still_requested` reads it.
-pub(crate) fn still() -> bool {
+pub fn still() -> bool {
     static STILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *STILL.get_or_init(|| std::env::var("HORIZON_STILL").is_ok_and(|v| v == "1"))
 }

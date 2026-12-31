@@ -1,9 +1,9 @@
 use super::*;
+use crate::horizon_shaders::{Lang, Macros, PackOption, Properties, Screens};
 use crate::hud::HudBatch;
 use crate::settings_shell::{Hosted, Part, Screen as _, Shell, Target};
 use crate::shader_options::ShaderOptions;
 use crate::shader_pack_list::Entry;
-use horizon_shaders::{Lang, Macros, PackOption, Properties, Screens};
 use winit::keyboard::KeyCode as K;
 
 const SIZE: (f32, f32) = (854.0, 480.0);
@@ -379,7 +379,7 @@ fn tab_reaches_every_pack_the_folder_and_the_built_in_setting() {
 fn horizon_pack() -> Settings {
     let mut pack = entry("H", Kind::Horizon);
     pack.key = "horizon:slider_test".into();
-    pack.options = vec![horizon_shader_api::PackOption {
+    pack.options = vec![crate::horizon_shader_api::PackOption {
         id: "strength".into(),
         name: "Strength".into(),
         description: String::new(),

@@ -3,7 +3,7 @@ use super::{
     native_entity_refs::tests::{run_fresh_cases, with_client_game},
     native_hooks::particle_count_tests::frame_scene,
 };
-use horizon_client::{chunk::Chunk, settings::Opt};
+use horizon_client::{chunk::Chunk, options_ui::Opt};
 use horizon_core::geometry::Vec3;
 
 #[test]

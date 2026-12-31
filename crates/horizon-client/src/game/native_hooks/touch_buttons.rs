@@ -1,5 +1,5 @@
 use super::*;
-use horizon_client_render::touch::{
+use horizon_client_ui::touch::{
     CustomButton, Mode as LayoutMode, Placement, Settings as TouchSettings,
 };
 use mod_api::TouchButtonSpec;

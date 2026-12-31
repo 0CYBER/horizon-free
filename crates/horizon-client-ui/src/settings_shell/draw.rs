@@ -233,26 +233,7 @@ pub(crate) fn name_and_value(label: &str) -> (String, Option<String>) {
     }
 }
 
-/// A slider's position one step on: a step of its own, or a pixel of its `width` wide track.
-pub(crate) fn slider_step(pos: f32, steps: Option<u32>, width: f32, forward: bool) -> f32 {
-    if let Some(steps) = steps {
-        let steps = steps as f32;
-        let current = (pos * steps).round();
-        let next = if forward {
-            current + 1.0
-        } else {
-            current - 1.0
-        };
-        (next / steps).clamp(0.0, 1.0)
-    } else {
-        let delta = 1.0 / (width - 8.0).max(1.0);
-        if forward {
-            (pos + delta).min(1.0)
-        } else {
-            (pos - delta).max(0.0)
-        }
-    }
-}
+pub use crate::widgets::slider_step;
 
 /// A setting's row as the screen reads it.
 pub(crate) struct RowView<'a> {

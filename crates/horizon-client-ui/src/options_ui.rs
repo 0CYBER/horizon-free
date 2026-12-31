@@ -16,11 +16,11 @@ use rows::{
     tooltip_text,
 };
 
+use crate::horizon_optifine::better_grass::Mode as BetterGrassMode;
 use horizon_core::java_number::{float_to_string, format_fixed2};
-use horizon_optifine::better_grass::Mode as BetterGrassMode;
 use std::time::Instant;
 
-pub use crate::settings::Opt;
+pub use opt::Opt;
 
 /// `CommonLinks.SYMLINK_HELP`, shared by the world and pack symlink warnings.
 pub const SYMLINK_HELP: &str = "https://aka.ms/MinecraftSymLinks";
@@ -500,7 +500,7 @@ pub enum Event {
     /// ones that differ from their defaults (the others went back to theirs).
     PackOptions {
         entries: Vec<String>,
-        chosen: std::collections::BTreeMap<String, horizon_polytone::pack::ConfigValue>,
+        chosen: std::collections::BTreeMap<String, crate::horizon_polytone::pack::ConfigValue>,
     },
     /// An accepted button press or the release of a slider.
     ButtonClick,
@@ -707,7 +707,7 @@ pub struct OptionsUi {
     /// Pack Options, on the settings shell, and the packs' Polytone config entries by pack id
     /// (the game fills them beside `pack_infos`).
     pack_options: shell::Shell<crate::pack_options_ui::PackOptionsScreen>,
-    pub pack_configs: std::collections::BTreeMap<String, horizon_polytone::pack::Configs>,
+    pub pack_configs: std::collections::BTreeMap<String, crate::horizon_polytone::pack::Configs>,
     pub split_profiles: crate::split_profiles::SplitProfiles,
     /// HDR calibration while its page is open.
     pub calibration: Option<crate::hdr_calibration::Calibration>,
@@ -1334,6 +1334,15 @@ impl OptionsUi {
             .map(|c| c.picture(&atlas.font, size))
     }
 }
+
+#[cfg(feature = "test-support")]
+mod daily_tests;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use daily_tests::{
+    daily_test_classic_hover_draws_the_selected_options_wrapped_tooltip,
+    daily_test_the_new_video_options_read_as_vanilla_words_them,
+};
 
 #[cfg(test)]
 #[path = "options_ui_graphics_tests.rs"]

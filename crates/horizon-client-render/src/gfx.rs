@@ -774,7 +774,7 @@ mod occlusion;
 pub use occlusion::Occlusion;
 mod oit;
 mod oit_features;
-pub(crate) mod output;
+pub mod output;
 mod output_apply;
 mod pack_atlas;
 pub(crate) use pack_atlas::stitch::stitch_rectangles;

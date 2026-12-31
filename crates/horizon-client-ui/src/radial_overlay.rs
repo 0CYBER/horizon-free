@@ -1109,5 +1109,90 @@ fn hint_look() -> hint::Look {
 
 mod vanilla;
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn daily_test_every_action_has_an_icon_and_every_string_a_horizon_key() {
+    use crate::gamepad::MenuJob;
+    use crate::hud_kit::icon::NoItems;
+    use crate::pad_glyph::Glyphs;
+
+    let english = lang::Language::load(&[], "en_us");
+    let ((), missed) = lang::scoped(english, || {
+        let mut pages = Pages::default();
+        pages.set_slot(0, 1, Slot::Missing("mymod:dash".to_owned()));
+        for (i, action) in [
+            RadialAction::TogglePerspective,
+            RadialAction::ToggleGui,
+            RadialAction::SmoothCamera,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            pages.set_slot(1, i + 3, Slot::Action(action));
+        }
+        let room = Room::new(427.0, 240.0);
+        let glyphs = Glyphs::default();
+        let atlas = crate::hud::test_atlas();
+        for page in 0..pages.len() {
+            for selected in (0..SLOTS).map(Some).chain([None]) {
+                for waiting in [false, true] {
+                    let seen = Seen {
+                        page,
+                        selected,
+                        waiting,
+                    };
+                    let mut d = Dial {
+                        pages: &pages,
+                        seen,
+                        available: [true; SLOTS],
+                        why: [None; SLOTS],
+                        toggles: Toggles::default(),
+                        page_keys: [MenuJob::PagePrev, MenuJob::PageNext]
+                            .map(|j| Some(Glyph::menu(j, glyphs))),
+                        cancel: Glyph::menu(MenuJob::Back, glyphs),
+                        backing: 204,
+                        room: &room,
+                    };
+                    d.available[1] = false;
+                    d.why[1] = Some("horizon.radial.why.cosmetics");
+                    let mut look = Look::default();
+                    look.observe(Some(seen), Instant::now());
+                    for view in [
+                        View::FirstPerson,
+                        View::ThirdPersonBack,
+                        View::ThirdPersonFront,
+                    ] {
+                        d.toggles.view = view;
+                        let mut batch = HudBatch::scratch([854, 480]);
+                        let clock = Clock::new(Instant::now(), true);
+                        draw_overlay(&mut batch, &atlas, &NoItems, &d, &look, clock);
+                    }
+                }
+            }
+        }
+        for why in [
+            "horizon.radial.why.cosmetics",
+            "horizon.radial.why.quick_actions",
+            "horizon.radial.why.social",
+        ] {
+            lang::get(why);
+        }
+    });
+    let missed: Vec<_> = missed
+        .iter()
+        .filter(|key| key.starts_with("horizon."))
+        .collect();
+    assert!(missed.is_empty(), "no text for {missed:?}");
+    for action in RadialAction::ALL {
+        // Every picture is the player's own: an item, a vanilla GUI sprite or their face.
+        match icon(action) {
+            Icon::Item(id) => assert!(id.starts_with("minecraft:"), "{action:?}"),
+            Icon::Sprite(name) => assert!(!name.starts_with("horizon"), "{action:?}"),
+            Icon::PlayerFace => assert_eq!(action, RadialAction::Emote),
+            Icon::Glyph(_) => panic!("{action:?} drawn as a glyph"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

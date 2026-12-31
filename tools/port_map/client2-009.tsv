@@ -130,7 +130,7 @@ AbstractSliderButton.extractWidgetRenderState	port	crates/horizon-client-render/
 AbstractSliderButton.handleCursor	port	crates/horizon-client-render/src/widgets.rs::slider_cursor	a hovered slider points, a dragged one resizes horizontally, an inactive one is not allowed
 AbstractSliderButton.setFocused	port	crates/horizon-client/src/game/interface/key_focus.rs::slider_edit_on_focus	the arrows change the value only when the mouse or Tab focused the slider, not when an arrow did
 AbstractSliderButton.keyPressed	port	crates/horizon-client/src/game/interface/key_focus.rs::act	left and right nudge a focused slider once Tab or Enter let them (Act::Nudge), Enter toggles it (Act::ToggleSlider)
-AbstractSliderButton.setValue	port	crates/horizon-client-render/src/options_ui/opt.rs::set_slider	gap: minor: the 0..1 clamp is done by the caller (ui.rs slider_value)
+AbstractSliderButton.setValue	port	crates/horizon-client-ui/src/options_ui/opt.rs::set_slider	gap: minor: the 0..1 clamp is done by the caller (ui.rs slider_value)
 AbstractStringWidget.extractWidgetRenderState	port	crates/horizon-client-render/src/screen_draw.rs::string_widget	gap: minor: hover tooltip and click cursor for styled text are not drawn
 AbstractStringWidget.onClick	missing		minor: clicking a styled label with a click event does nothing here; book links and chat links do work
 AbstractStringWidget.setMessage	skip:ui		width is measured at draw time

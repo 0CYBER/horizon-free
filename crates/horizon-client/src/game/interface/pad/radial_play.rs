@@ -7,7 +7,7 @@ use horizon_client::gamepad::{self, Button, RadialMode, RadialStick, Rumble};
 use horizon_client::pad_glyph::Glyph;
 use horizon_client::text::Text;
 use horizon_client_input::radial::{self, RadialAction, Slot};
-use horizon_client_render::radial_overlay::{self, Dial, Seen, Toggles, View};
+use horizon_client_ui::radial_overlay::{self, Dial, Seen, Toggles, View};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -242,13 +242,13 @@ impl Game<'_> {
         let pages = &self.settings.controller.radial;
         let page = self.pad.radial.page();
         if !std::mem::replace(&mut self.pad.radial_page_said, true) {
-            let name = horizon_client_render::radial_overlay::page_label(pages.page(page));
+            let name = horizon_client_ui::radial_overlay::page_label(pages.page(page));
             self.say_system_now(&Text::literal(name));
         }
         let at = self.pad.radial.selected().map(|slot| (page, slot));
         if let Some((page, slot)) = self.pad.radial_said.poll(at, now) {
             let slot = pages.page(page).slot(slot);
-            let caption = horizon_client_render::radial_overlay::slot_caption(slot)
+            let caption = horizon_client_ui::radial_overlay::slot_caption(slot)
                 .unwrap_or_else(|| horizon_client::lang::get("horizon.radial.empty"));
             self.say_system_now(&Text::literal(caption));
         }
@@ -443,7 +443,7 @@ impl Game<'_> {
             "latched": menu.latched(),
             "page": menu.page(),
             "pages": pages.len(),
-            "name": horizon_client_render::radial_overlay::page_label(page),
+            "name": horizon_client_ui::radial_overlay::page_label(page),
             "slots": page.slots().map(|slot| (!slot.is_empty()).then(|| slot.id())),
             "available": self.pad_radial_available(),
             "selected": menu.selected(),

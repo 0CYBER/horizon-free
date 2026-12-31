@@ -388,7 +388,7 @@ pub struct PackScreen {
     pub in_world: bool,
     pub packs: Vec<PackInfo>,
     pub model: SelectionModel,
-    pub(crate) search: TextField,
+    pub search: TextField,
     focus: Focus,
     /// 0: available, 1: selected.
     lists: [List; 2],
@@ -1948,11 +1948,6 @@ mod icon_tests {
         screen.drop_file("Cancelled.zip".into());
         assert!(screen.cancel_confirm(&m));
         assert!(!screen.confirming());
-        let mut options = crate::options_ui::OptionsUi::default();
-        options.pack_screen = Some(screen);
-        options.update_pack_infos(vec![pack("file/Keep", None), pack("file/Imported", None)]);
-        assert_eq!(options.pack_selection, ["file/Keep"]);
-        assert!(options.pack_screen.is_none());
     }
 
     fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {

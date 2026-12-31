@@ -1010,5 +1010,160 @@ impl SplitUi {
             .map_or_else(Vec::new, |l| l.windows.iter().map(|w| w.number).collect())
     }
 }
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn daily_test_locale_switch_and_pack_overrides_keep_the_same_draft(module_path: &str) {
+    use crate::bundled_text::bundled;
+
+    const SIZE: (f32, f32) = (427.0, 300.0);
+    // The language table is process-wide. Run this test alone in a child so
+    // other UI tests cannot observe its temporary French language.
+    const CHILD: &str = "HORIZON_TEST_SPLIT_SETUP_LOCALE";
+    if std::env::var_os(CHILD).is_none() {
+        let module = module_path.split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--include-ignored",
+                "--exact",
+                &format!("{module}::locale_switch_and_pack_overrides_keep_the_same_draft"),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed;"),
+            "locale child test did not run: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    struct Pack;
+    impl lang::ResourceSource for Pack {
+        fn namespaces(&self) -> Vec<String> {
+            vec!["horizon".into()]
+        }
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            (path == "assets/horizon/lang/fr_fr.json").then(|| {
+                serde_json::to_vec(&serde_json::json!({
+                    "horizon.splitscreen.setup.new_window": "Créer une fenêtre",
+                    "horizon.splitscreen.setup.monitor": "Écran personnalisé %s",
+                    "horizon.splitscreen.setup.fill_monitor": "Occuper %s",
+                    "horizon.splitscreen.setup.warning.empty_main": "Fenêtre principale masquée"
+                }))
+                .unwrap()
+            })
+        }
+    }
+    let labels = |ui: &SplitUi| -> Vec<String> {
+        ui.buttons(SIZE.0, SIZE.1)
+            .into_iter()
+            .map(|b| b.1)
+            .collect()
+    };
+    let press = |ui: &mut SplitUi, label: &str| {
+        let r = ui
+            .buttons(SIZE.0, SIZE.1)
+            .into_iter()
+            .find(|(_, l, _, _)| l == label)
+            .unwrap_or_else(|| panic!("no {label}"))
+            .0;
+        ui.click((r[0] + 1.0, r[1] + 1.0), SIZE, false);
+    };
+    let mut ui = SplitUi {
+        live: Some(Draft::everyone_here(
+            2,
+            Placement::Free(Some(([0, 0], [2000, 1200]))),
+            0,
+            0,
+        )),
+        monitors: vec![
+            Monitor {
+                name: "Built-in".into(),
+                at: [0, 0],
+                size: [3024, 1964],
+                scale: 2.0,
+            },
+            Monitor {
+                name: "TV".into(),
+                at: [3024, 0],
+                size: [1920, 1080],
+                scale: 1.0,
+            },
+        ],
+        main: "Built-in".into(),
+        names: vec!["P1".into(), "Élodie %s".into()],
+        on: true,
+        ..Default::default()
+    };
+    lang::scoped(lang::Language::load(&[], "en_us"), || {
+        press(&mut ui, "Élodie %s");
+        assert!(labels(&ui).contains(&"New window".to_owned()));
+    });
+    // Proofreaders change the bundled texts at any time, so the file says what to expect.
+    let fr = |key: &str| bundled("fr_fr", &format!("horizon.splitscreen.setup.{key}"));
+    let switched = |name: &str, value: &str| {
+        fr("switch")
+            .replacen("%s", name, 1)
+            .replacen("%s", value, 1)
+    };
+    let draft = lang::scoped(lang::Language::load(&[], "fr_fr"), || {
+        assert!(labels(&ui).contains(&fr("new_window")));
+        assert!(labels(&ui).contains(&fr("apply")));
+        assert!(labels(&ui).contains(&switched(&fr("names"), &fr("off"))));
+        assert!(labels(&ui).contains(&fr("layout.two").replace("%s", &fr("layout.two.0"))));
+        assert!(
+            labels(&ui).contains(&"Élodie %s".to_owned()),
+            "player names remain literal"
+        );
+        press(&mut ui, &fr("new_window"));
+        let draft = ui.edit.clone().unwrap();
+        assert_eq!(draft.players, [1, 2]);
+        draft
+    })
+    .0;
+    lang::scoped(lang::Language::load(&[&Pack], "fr_fr"), || {
+        let translated = labels(&ui);
+        assert!(translated.contains(&"Créer une fenêtre".to_owned()));
+        assert!(translated.contains(&"Occuper Écran personnalisé 2".to_owned()));
+        assert_eq!(
+            ui.edit,
+            Some(draft),
+            "a language change must not reset the arrangement"
+        );
+        ui.place(0, Spot::Window(2));
+        assert!(
+            ui.warnings()
+                .contains(&"Fenêtre principale masquée".to_owned())
+        );
+        press(&mut ui, &fr("apply"));
+        assert_eq!(ui.apply.take().unwrap().players, [2, 2]);
+        ui.on = false;
+        assert_eq!(
+            ui.status(),
+            "off",
+            "agent protocol states stay language independent"
+        );
+        assert_eq!(ui.status_lines().unwrap()[0], fr("status.off"));
+        assert!(labels(&ui).contains(&switched(
+            &bundled("fr_fr", "horizon.extras.splitscreen"),
+            &fr("off")
+        )));
+    });
+    lang::scoped(lang::Language::load(&[], "de_de"), || {
+        assert_eq!(
+            ui.status_lines().unwrap()[0],
+            bundled("de_de", "horizon.splitscreen.setup.status.off"),
+            "German translation"
+        );
+    });
+}
+
 #[cfg(test)]
 mod tests;

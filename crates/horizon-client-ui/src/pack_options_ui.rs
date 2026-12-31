@@ -5,12 +5,12 @@
 //! page starts with the pack-wide presets and Reset all. The shell gives it the keyboard, a
 //! controller's focus, the search, the strip's descriptions and Undo; leaving keeps what differs
 //! from how the screen opened, and the packs load again with it.
+use crate::horizon_polytone::pack::{ConfigKind, ConfigValue, Configs};
 use crate::{
     lang,
     settings::Settings,
     settings_shell::{self as shell, Group, Output, Row, Sheet, Value},
 };
-use horizon_polytone::pack::{ConfigKind, ConfigValue, Configs};
 
 /// A row: the pack-wide presets, Reset all, or the entry at an index of `ids`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

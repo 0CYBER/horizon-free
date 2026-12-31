@@ -110,7 +110,7 @@ pub struct Strip {
     pub pips: Vec<([f32; 4], bool)>,
 }
 
-pub(crate) fn collapsed_inset(atlas: &HudAtlas) -> f32 {
+pub fn collapsed_inset(atlas: &HudAtlas) -> f32 {
     atlas.font.width("‹").max(atlas.font.width("›")) + ARROW_GAP
 }
 

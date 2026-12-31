@@ -949,7 +949,7 @@ mod tests {
             let mut seen = Vec::new();
             for _ in 0..steps + 2 {
                 let at = entry.slider_position(0).unwrap();
-                let next = crate::settings_shell::slider_step(at, Some(steps), 100.0, forward);
+                let next = crate::widgets::slider_step(at, Some(steps), 100.0, forward);
                 entry.set_slider_position(0, next);
                 seen.push(entry.values[0]);
             }

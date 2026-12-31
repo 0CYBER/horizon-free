@@ -270,7 +270,7 @@ impl OptionsUi {
             _ => panic!("options overlays follow contents"),
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn draw_test_frame(
         &mut self,
         s: &Settings,

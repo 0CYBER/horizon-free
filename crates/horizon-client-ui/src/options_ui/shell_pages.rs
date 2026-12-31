@@ -3,12 +3,8 @@
 //! name entry is drawn here in place of a shell, and whose rows of Controller Settings step here.
 use super::{Event, OptionsUi, Page, tr};
 use crate::{
-    gamepad,
-    hud::HudAtlas,
-    radial_editor::Named,
-    settings::{Opt, Settings},
-    settings_shell as shell,
-    text::Text,
+    gamepad, hud::HudAtlas, options_ui::Opt, radial_editor::Named, settings::Settings,
+    settings_shell as shell, text::Text,
 };
 
 impl OptionsUi {
@@ -54,7 +50,7 @@ impl OptionsUi {
     }
     /// Pack Options for the pack `id`, from the pack screen: its Polytone config entries.
     pub(super) fn open_pack_options(&mut self, id: &str) {
-        let mut configs = horizon_polytone::pack::Configs::default();
+        let mut configs = crate::horizon_polytone::pack::Configs::default();
         if let Some(own) = self.pack_configs.get(id) {
             configs.merge(own);
         }

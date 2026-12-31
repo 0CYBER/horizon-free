@@ -4,9 +4,10 @@
 use horizon_client_render::{
     audio::Audio,
     resource_source::ResourceSource,
-    settings::{Opt, Settings},
+    settings::Settings,
     sound_engine::{Attenuation, SoundInstance, Sounds},
 };
+use horizon_client_ui::options_ui::Opt;
 use horizon_core::random::LegacyRandom;
 
 fn main() {

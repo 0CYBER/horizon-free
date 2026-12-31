@@ -8,7 +8,7 @@ use crate::graphics::{Graphics, HdrMode, Reported};
 
 /// What a renderer's destination and device can draw and present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OutputCapabilities {
+pub struct OutputCapabilities {
     /// The HDR output the destination presents: its surface's, or offscreen the one
     /// `HORIZON_HDR_OUTPUT` names (`hdr::offscreen_output`).
     pub hdr: Option<Output>,
@@ -69,10 +69,10 @@ pub fn driver_fingerprint(info: &wgpu::AdapterInfo, os: &str) -> String {
 /// reported it (`compositor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisplayReading {
-    pub(crate) luminance: Option<Reported>,
+    pub luminance: Option<Reported>,
     pub(crate) primaries: Option<super::hdr::Primaries>,
-    pub(crate) hdr: Option<bool>,
-    pub(crate) compositor: bool,
+    pub hdr: Option<bool>,
+    pub compositor: bool,
 }
 impl DisplayReading {
     /// The watch stopped (HDR Off asks the system nothing): no system report. The luminance
@@ -159,12 +159,12 @@ impl FrameRequest {
 /// What a renderer's frame is drawn in, and what the hand, overlays and HUD draw on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameConfiguration {
-    pub(crate) format: wgpu::TextureFormat,
-    pub(crate) overlay_format: wgpu::TextureFormat,
+    pub format: wgpu::TextureFormat,
+    pub overlay_format: wgpu::TextureFormat,
     /// The layered float HDR frame: an 8-bit HUD target and an R8 coverage target beside it.
-    pub(crate) hud_layer: bool,
+    pub hud_layer: bool,
     /// The frame holds linear light, not vanilla's gamma (`linear_blend::stores_linear`).
-    pub(crate) linear_light: bool,
+    pub linear_light: bool,
 }
 
 /// The display a 0.2 pack's `Frame` describes (docs/api/shaders-reference-0.2.md).
@@ -204,49 +204,49 @@ impl DisplayValues {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectiveOutput {
     /// The HDR output this renderer's destination offers.
-    pub(crate) offered: Option<Output>,
+    pub offered: Option<Output>,
     /// What this renderer's display last reported (`DisplayReading`).
-    pub(crate) system_hdr: Option<bool>,
-    pub(crate) reported: Option<Reported>,
+    pub system_hdr: Option<bool>,
+    pub reported: Option<Reported>,
     /// The device draws HDR's frame (`OutputCapabilities::hdr_frame`).
-    pub(crate) hdr_frame_supported: bool,
+    pub hdr_frame_supported: bool,
     /// HDR output is held back on this window's graphics driver (`OutputCapabilities::held`).
-    pub(crate) held: bool,
+    pub held: bool,
     /// The HDR output presented; `None` is SDR.
-    pub(crate) encoding: Option<Output>,
-    pub(crate) frame: FrameConfiguration,
+    pub encoding: Option<Output>,
+    pub frame: FrameConfiguration,
     /// Paper white, peak and black level in nits, as HDR output's last pass and its
     /// metadata take them, while it is on.
-    pub(crate) nits: [f32; 3],
+    pub nits: [f32; 3],
     /// The HUD and menus' brightness, as a share of paper white: their nits over its.
-    pub(crate) ui_brightness: f32,
+    pub ui_brightness: f32,
     /// The display's primaries as last reported (`DisplayReading`).
     pub(crate) primaries: Option<super::hdr::Primaries>,
     /// Color Boost's BT.709 to BT.2020 for them (`hdr::gamut`); `None` at 0. HDR output's last
     /// pass takes it through `boost`.
     pub(crate) gamut: Option<super::hdr::Matrix>,
     /// A Wayland compositor reported the display (`DisplayReading::compositor`).
-    pub(crate) compositor: bool,
+    pub compositor: bool,
     /// The running shader pack lights the world itself: Horizon lifts none of it, so Look has
     /// nothing to pick (`with_pack`).
-    pub(crate) pack_lights: bool,
+    pub pack_lights: bool,
     /// The running pack permits shadow reuse and/or Horizon's sharpening pass.
-    pub(crate) cacheable_shadows: bool,
-    pub(crate) pack_sharpens: bool,
-    pub(crate) no_gpu_timer: bool,
+    pub cacheable_shadows: bool,
+    pub pack_sharpens: bool,
+    pub no_gpu_timer: bool,
     /// The active device limits the block texture sampler to 1x anisotropy.
-    pub(crate) no_anisotropy: bool,
+    pub no_anisotropy: bool,
     /// The renderer can draw 4x terrain MSAA (`Renderer::output`).
-    pub(crate) msaa: bool,
+    pub msaa: bool,
     /// Active graphics API, including when Auto switched after a crash.
-    pub(crate) api: Option<crate::graphics::GraphicsApi>,
+    pub api: Option<crate::graphics::GraphicsApi>,
     /// What its ray tracing is to a pack that asks for it; `None` before a renderer.
-    pub(crate) rays: Option<RayStatus>,
+    pub rays: Option<RayStatus>,
 }
 
 /// What a renderer's ray tracing is to a shader pack with `[ray_tracing]` (spec #16011 item 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum RayStatus {
+pub enum RayStatus {
     /// It traces rays.
     Ready,
     /// The GPU and graphics API have ray queries, but the device was opened without them: the
@@ -272,7 +272,7 @@ impl Default for EffectiveOutput {
 impl EffectiveOutput {
     /// No destination yet: nothing offered or reported, SDR on an 8-bit frame. No device has
     /// refused HDR's frame either.
-    pub(crate) const NONE: Self = Self {
+    pub const NONE: Self = Self {
         offered: None,
         system_hdr: None,
         reported: None,
@@ -301,7 +301,7 @@ impl EffectiveOutput {
     };
     /// This output while a shader pack runs (`pack`), a `shaders/` one or one of Horizon's
     /// own: it lights its world itself, and Horizon lifts nothing.
-    pub(crate) fn with_pack(self, pack: bool) -> Self {
+    pub fn with_pack(self, pack: bool) -> Self {
         Self {
             pack_lights: pack,
             cacheable_shadows: pack && self.cacheable_shadows,
@@ -312,7 +312,7 @@ impl EffectiveOutput {
     /// This output as the options show it over a world (`world`) or at the title. No pack
     /// draws the title's panorama, and the picks made there load with the next world, while
     /// the renderer keeps the last world's pack: there the rows read as with none running.
-    pub(crate) fn shown(self, world: bool) -> Self {
+    pub fn shown(self, world: bool) -> Self {
         self.with_pack(self.pack_lights && world)
     }
     /// Whether the compositor stretches the presented colours toward the display itself:
@@ -320,7 +320,7 @@ impl EffectiveOutput {
     /// perceptual intent), which KWin shows at its "SDR color intensity", as it does the
     /// desktop. Color Boost on top would stretch them twice, past the display's own, so it is
     /// left off there; PQ, a BT.2020 surface, is shown exactly and keeps it.
-    pub(crate) fn compositor_stretches(&self) -> bool {
+    pub fn compositor_stretches(&self) -> bool {
         self.compositor && self.encoding == Some(Output::ScRgb)
     }
     /// The Color Boost HDR output's last pass applies: `gamut`, unless the compositor
@@ -447,15 +447,15 @@ pub(crate) fn resolve_output(
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support {
     use super::*;
-    use crate::gfx::LINEAR_FRAME;
-    use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb};
+    use wgpu::TextureFormat::Bgra8UnormSrgb;
 
     /// A window whose display offers `hdr` and reports `system` HDR at 400/1000 nits, on a
     /// device that draws every frame.
-    pub(crate) fn window(
+    pub fn window(
         hdr: Option<Output>,
         system: Option<bool>,
     ) -> (OutputCapabilities, DisplayReading) {
@@ -478,9 +478,10 @@ pub(crate) mod tests {
             },
         )
     }
+
     /// The snapshot a renderer of `caps` and `reading` applies for `settings`, on the frame it
     /// would be made with.
-    pub(crate) fn snapshot(
+    pub fn snapshot(
         settings: &Graphics,
         request: FrameRequest,
         caps: OutputCapabilities,
@@ -489,6 +490,14 @@ pub(crate) mod tests {
         let frame = resolve_frame(settings, request, caps, reading, Bgra8UnormSrgb);
         resolve_output(settings, caps, reading, frame, true)
     }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    pub(crate) use super::test_support::{snapshot, window};
+    use super::*;
+    use crate::gfx::LINEAR_FRAME;
+    use wgpu::TextureFormat::Bgra8Unorm;
 
     /// Color Boost stretches PQ anywhere and scRGB off Wayland, but not scRGB that a Wayland
     /// compositor stretches itself.

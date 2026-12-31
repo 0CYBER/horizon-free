@@ -62,12 +62,12 @@ ContainerObjectSelectionList.Entry.setFocused	missing		minor: focus moves betwee
 ContainerObjectSelectionList.Entry.focusPathAtIndex	missing		minor: unsure: no per-row focus path; see focus_step
 ContainerObjectSelectionList.Entry.nextFocusPath	port	crates/horizon-client-input/src/gamepad.rs::focus_step	gap: minor: moves by nearest target rectangle, not by child index within the row
 ContainerObjectSelectionList.Entry.updateNarration	port	crates/horizon-client/src/screen_narrator.rs::narrate_row	the row widget findNarratableWidget picks (inactive ones too), with narrator.position.object_list when the row has more than one
-CycleButton.extractContents	port	crates/horizon-client-render/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	option button sprite and its label
-CycleButton.onPress	port	crates/horizon-client-render/src/options_ui/opt.rs::Opt::cycle	click cycles forward; the back flag comes from the caller
+CycleButton.extractContents	port	crates/horizon-client-ui/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	option button sprite and its label
+CycleButton.onPress	port	crates/horizon-client-ui/src/options_ui/opt.rs::Opt::cycle	click cycles forward; the back flag comes from the caller
 CycleButton.getCycledValue	skip:other		only feeds the narration of the next value
-CycleButton.mouseScrolled	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::wheel	the wheel over a cycle button outside a list takes its step (up goes back); a list keeps the wheel (AbstractScrollArea.mouseScrolled) unless the Horizon extra is on
-CycleButton.updateValue	inline	crates/horizon-client-render/src/options_ui/opt.rs::Opt::cycle	labels are read live from Settings (Opt::label), so no cached message needs updating
-CycleButton.createLabelForValue	port	crates/horizon-client-render/src/options_ui/opt.rs::Opt::label	value label or full name, from the setting
+CycleButton.mouseScrolled	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::wheel	the wheel over a cycle button outside a list takes its step (up goes back); a list keeps the wheel (AbstractScrollArea.mouseScrolled) unless the Horizon extra is on
+CycleButton.updateValue	inline	crates/horizon-client-ui/src/options_ui/opt.rs::Opt::cycle	labels are read live from Settings (Opt::label), so no cached message needs updating
+CycleButton.createLabelForValue	port	crates/horizon-client-ui/src/options_ui/opt.rs::Opt::label	value label or full name, from the setting
 CycleButton.updateWidgetNarration	inline	crates/horizon-client/src/screen_narrator.rs::narrate	narrate's cycle arm: gui.narrate.button(name: value), then narration.cycle_button.usage.{focused,hovered} with the value a click moves to
 CycleButton.createDefaultNarrationMessage	inline	crates/horizon-client/src/screen_narrator.rs::narrate	the gui.narrate.button wrap of narrate's cycle arm; the name and value it wraps are built where the widget is recorded (options.generic_value in the screen's label)
 CycleButton.builder	skip:java		builder
@@ -98,7 +98,7 @@ EditBox.setInvertHighlightedTextColor	port	crates/horizon-client-render/src/ui.r
 EditBox.getHighlighted	port	crates/horizon-client-render/src/ui.rs::EditBox::selected_text	the text between cursor and highlight
 EditBox.moveCursorTo	port	crates/horizon-client-render/src/ui.rs::EditBox::set_cursor	sets the cursor and keeps the highlight unless extending
 EditBox.setCursorPosition	port	crates/horizon-client-render/src/ui.rs::EditBox::set_cursor	clamps and scrolls to the cursor
-EditBox.canConsumeInput	port	crates/horizon-client-render/src/options_ui.rs::OptionsUi::typing	whether the focused widget is a text field taking the keys; the narrator and the screens route typing through the same check
+EditBox.canConsumeInput	port	crates/horizon-client-ui/src/options_ui.rs::OptionsUi::typing	whether the focused widget is a text field taking the keys; the narrator and the screens route typing through the same check
 EditBox.preeditUpdated	port	crates/horizon-client-render/src/preedit.rs::set_preedit	the composition is kept once for the focused field and drawn by the overlay, the field reporting its caret each frame
 EditBox.selectWord	port	crates/horizon-client-render/src/ui.rs::EditBox::click	a double click selects the word (the double flag)
 EditBox.applyFormat	port	crates/horizon-client-render/src/ui.rs::EditBox::draw	the format text passed to draw
@@ -136,11 +136,11 @@ LockIconButton.extractContents	port	crates/horizon-client/src/game/network/lan_s
 LogoRenderer.extractRenderState	port	crates/horizon-client/src/title/logo.rs::draw_logo	logo top 44 rows and edition banner; gap: minor: no easter-egg logo variant
 MultiLineEditBox.updateWidgetNarration	inline	crates/horizon-client/src/screen_narrator.rs::narrate	narrate's edit-box arm: gui.narrate.editBox(message, value), the two things MultiLineEditBox adds; books and dialogs record their multi-line boxes as Narratable::edit_box
 MultiLineEditBox.onClick	port	crates/horizon-client-render/src/screen_draw.rs::TextField::click	a click places the caret, a double click selects the word (EditBox.onClick's getWordPosition bounds)
-MultiLineEditBox.onDrag	port	crates/horizon-client-render/src/multiline_edit.rs::MultiLineEdit::drag	the selection follows the pointer, or the held scroll bar does
+MultiLineEditBox.onDrag	port	crates/horizon-client-ui/src/multiline_edit.rs::MultiLineEdit::drag	the selection follows the pointer, or the held scroll bar does
 MultiLineEditBox.charTyped	port	crates/horizon-client-render/src/screen_draw.rs::TextField::insert_text	typed text replaces the selection or goes at the cursor
 MultiLineEditBox.preeditUpdated	port	crates/horizon-client-render/src/preedit.rs::set_preedit	the composition is kept once for the focused field and drawn by the overlay, the box reporting its caret each frame
 MultiLineEditBox.extractContents	port	crates/horizon-client-render/src/screen_draw.rs::TextField::draw	placeholder, lines, caret and selection highlight
-MultiLineEditBox.extractDecorations	port	crates/horizon-client-render/src/multiline_edit.rs::MultiLineEdit::draw	a limited box prints its character count under the box, right-aligned to it
+MultiLineEditBox.extractDecorations	port	crates/horizon-client-ui/src/multiline_edit.rs::MultiLineEdit::draw	a limited box prints its character count under the box, right-aligned to it
 MultiLineEditBox.scrollToCursor	port	crates/horizon-client-render/src/screen_draw.rs::TextField::scroll_to	keeps the cursor line in view
 MultiLineEditBox.seekCursorScreen	port	crates/horizon-client-render/src/screen_draw.rs::TextField::click	maps the pointer to a cursor position
 MultiLineEditBox.setFocused	inline	crates/horizon-client-render/src/screen_draw.rs::TextField::draw	gap: minor: focus does not restart the caret blink here; the caller passes the blink clock

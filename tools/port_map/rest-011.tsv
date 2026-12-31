@@ -14,7 +14,7 @@ ChatTypeDecoration.outgoingDirectMessage	skip:data		chat_type registry bootstrap
 ChatTypeDecoration.decorate	port	crates/horizon-client/src/game/network/remote/mod.rs::chat_type_decorate	select the received type's chat or narration decoration
 ChatTypeDecoration.resolveParameters	port	crates/horizon-client/src/lan/data.rs::decorate_chat_component	the ordered sender, target and content parameters shared by server and client
 ClickEvent.Action.filterForSerialization	port	crates/horizon-client-core/src/component.rs::object_style	gap: minor: a disallowed action (open_file) is dropped; vanilla refuses the whole component
-CommonComponents.optionStatus	port	crates/horizon-client-render/src/options_ui_values.rs::on_off	options.on / options.off text for the boolean (the composed Component overload stays at its own call sites)
+CommonComponents.optionStatus	port	crates/horizon-client-ui/src/options_ui_values.rs::on_off	options.on / options.off text for the boolean (the composed Component overload stays at its own call sites)
 CommonComponents.joinForNarration	port	crates/horizon-client-render/src/widgets.rs::join_for_narration	the parts joined with ". " (NARRATION_SEPARATOR), as vanilla; every narrated title-and-message screen goes through it
 Component.tryCollapseToString	skip:java		JSON shape only: Text always writes the object form, which reads the same
 Component.copy	skip:java		clone; Text is Clone

@@ -2260,6 +2260,79 @@ horizon_client_lib::multiplayer::servers_file  kind=fn  #32236
 horizon_client_lib::multiplayer::servers_file_of  kind=fn  #32236
 horizon_client_lib::multiplayer::swap_servers  kind=fn  #32236
 horizon_client_lib::multiplayer::wrap  kind=fn  #32236
+# Settings, options, and UI screens extracted from horizon-client-render into horizon-client-ui (#32287).
+horizon_client_render::controller_ui::Context  #32287
+horizon_client_render::controller_ui::ControllerScreen  #32287
+horizon_client_render::controller_ui::Device  #32287
+horizon_client_render::extras_ui::AddedScreen  #32287
+horizon_client_render::extras_ui::ExtrasScreen  #32287
+horizon_client_render::graphics_ui::GraphicsScreen  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkAction  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkChange  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkLimit  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkOutcome  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkPreset  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkPresetView  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkReason  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkResult  #32287
+horizon_client_render::graphics_ui::benchmark::BenchmarkView  #32287
+horizon_client_render::mods_screen::Entry  #32287
+horizon_client_render::mods_screen::ModsScreen  #32287
+horizon_client_render::mods_screen::Scroll  #32287
+horizon_client_render::multiline_edit::MultiLineEdit  #32287
+horizon_client_render::options_ui::Act  #32287
+horizon_client_render::options_ui::Event  #32287
+horizon_client_render::options_ui::FocusId  #32287
+horizon_client_render::options_ui::MusicGroup  #32287
+horizon_client_render::options_ui::MusicTrack  #32287
+horizon_client_render::options_ui::OptionsUi  #32287
+horizon_client_render::options_ui::Page  #32287
+horizon_client_render::options_ui::WKind  #32287
+horizon_client_render::options_ui::Widget  #32287
+horizon_client_render::options_ui::draw::FrameDraw  #32287
+horizon_client_render::options_ui::layout::OptionsLayout  #32287
+horizon_client_render::pack_options_ui::PackOptionsScreen  #32287
+horizon_client_render::pvp_ui::Hsv  #32287
+horizon_client_render::pvp_ui::PvpScreen  #32287
+horizon_client_render::radial_editor::NameEntry  #32287
+horizon_client_render::radial_editor::PickScreen  #32287
+horizon_client_render::radial_editor::RadialScreen  #32287
+horizon_client_render::radial_overlay::Look  #32287
+horizon_client_render::radial_overlay::Seen  #32287
+horizon_client_render::radial_overlay::Toggles  #32287
+horizon_client_render::radial_overlay::View  #32287
+horizon_client_render::settings::Opt  #32287
+horizon_client_render::settings_shell::Binding  #32287
+horizon_client_render::settings_shell::Built  #32287
+horizon_client_render::settings_shell::Capture  #32287
+horizon_client_render::settings_shell::Columns  #32287
+horizon_client_render::settings_shell::Entry  #32287
+horizon_client_render::settings_shell::Line  #32287
+horizon_client_render::settings_shell::PageList  #32287
+horizon_client_render::settings_shell::PageOf  #32287
+horizon_client_render::settings_shell::Part  #32287
+horizon_client_render::settings_shell::Reset  #32287
+horizon_client_render::settings_shell::Row  #32287
+horizon_client_render::settings_shell::Segments  #32287
+horizon_client_render::settings_shell::Shell  #32287
+horizon_client_render::settings_shell::Shown  #32287
+horizon_client_render::settings_shell::Target  #32287
+horizon_client_render::settings_shell::Value  #32287
+horizon_client_render::settings_shell::View  #32287
+horizon_client_render::shader_ui::ShaderScreen  #32287
+horizon_client_render::split_profiles::FirstPlayer  #32287
+horizon_client_render::split_profiles::SplitProfiles  #32287
+horizon_client_render::split_ui::Drop  #32287
+horizon_client_render::split_ui::Held  #32287
+horizon_client_render::split_ui::SplitUi  #32287
+horizon_client_render::touch::Role  #32287
+horizon_client_render::touch::TouchControls  #32287
+horizon_client_render::touch::custom::CustomButton  #32287
+horizon_client_render::touch::holds::Holds  #32287
+horizon_client_render::touch::layout::Control  #32287
+horizon_client_render::touch::layout::Mode  #32287
+horizon_client_render::touch::layout::Placement  #32287
+horizon_client_render::touch::layout::Settings  #32287
 # Moved decoupled client-only gameplay subsystems from horizon-client into horizon-client-gameplay (#32292).
 horizon_bench::App  kind=struct  #32292
 horizon_bench::Conditions  kind=struct  #32292

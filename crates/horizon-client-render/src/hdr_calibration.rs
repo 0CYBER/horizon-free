@@ -155,7 +155,7 @@ impl Step {
     }
 }
 
-pub(crate) struct Layout {
+pub struct Layout {
     top: f32,
     hint: Vec<Text>,
     slider: (f32, f32, f32),
@@ -254,7 +254,7 @@ impl Calibration {
             self.layout(font, size).top / size.1.max(1.0),
         )
     }
-    pub(crate) fn draw_background(&self, batch: &mut HudBatch, atlas: &HudAtlas) -> Layout {
+    pub fn draw_background(&self, batch: &mut HudBatch, atlas: &HudAtlas) -> Layout {
         let (w, h) = (batch.width, batch.height);
         let l = self.layout(&atlas.font, (w, h));
         // Above the band HDR output draws the test picture over whatever is here.
@@ -262,7 +262,7 @@ impl Calibration {
         batch.fill(atlas, 0.0, l.top, w, h - l.top, rgba(24, 24, 24, 255));
         l
     }
-    pub(crate) fn draw_contents(
+    pub fn draw_contents(
         &self,
         batch: &mut HudBatch,
         atlas: &HudAtlas,

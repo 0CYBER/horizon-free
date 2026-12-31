@@ -29,7 +29,7 @@ CreateFlatWorldScreen.DetailsList.HeaderEntry.getNarration	port	crates/horizon-c
 CreateFlatWorldScreen.DetailsList.LayerEntry.extractContent	port	crates/horizon-client/src/title/flat.rs::draw_layers	slot, block name and the Top, Bottom or height label
 CreateFlatWorldScreen.DetailsList.LayerEntry.getDisplayItem	port	crates/horizon-client/src/title/flat.rs::layer_icon	water and lava use the bucket sprites
 CreateFlatWorldScreen.DetailsList.LayerEntry.blitSlot	port	crates/horizon-client/src/title/flat.rs::slot	slot frame and icon
-CreditsAndAttributionScreen.init	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Credits page: Credits, Attribution and Licenses buttons; Attribution and Licenses are drawn inactive, Horizon opens no links
+CreditsAndAttributionScreen.init	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	Credits page: Credits, Attribution and Licenses buttons; Attribution and Licenses are drawn inactive, Horizon opens no links
 CreditsAndAttributionScreen.openCreditsScreen	port	crates/horizon-client/src/game/interface/win.rs::Game::open_win_screen	rolls the credits without the poem, then returns here
 DatapackLoadFailureScreen.init	missing		gap: minor: no datapack failure screen; a pack that fails to install is logged (game.rs:12109-12111) and the world opens with the packs it has
 DatapackLoadFailureScreen.extractRenderState	missing		gap: minor: same as init, there is no failure screen to draw; a failed pack install only reaches the log

@@ -48,13 +48,13 @@ ServerSelectionList.OnlineServerEntry.swap	port	crates/horizon-client/src/multip
 ServerSelectionList.OnlineServerEntry.getNarration	port	crates/horizon-client/src/multiplayer/input.rs::Screen::server_narration	the entry's name then its status, joined for the screen narrator
 ServerSelectionList.OnlineServerEntry.matches	skip:java		selection is kept by index, so no entry identity match is needed
 WarningScreen	home	crates/horizon-client/src/game/interface/code_of_conduct.rs	title, the text box with 12 px around it, the checkbox, then the footer 8 px apart (Prompt::layout); title.rs warning_top is the same column for the safety warning
-AccessibilityOptionsScreen.options	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	ACCESSIBILITY_OPTIONS list, same options in the same order
+AccessibilityOptionsScreen.options	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	ACCESSIBILITY_OPTIONS list, same options in the same order
 AccessibilityOptionsScreen.init	missing		minor: High Contrast is not greyed out when the high_contrast pack is unavailable, and gets no error tooltip; Rotate with Minecarts is greyed out (layout)
-AccessibilityOptionsScreen.addOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	Narrator row with the Controls button, then the rest of the rows
-AccessibilityOptionsScreen.addFooter	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	the Accessibility Help link button sits beside Done on the Accessibility page, and Act::AccessibilityHelp confirms CommonLinks.ACCESSIBILITY_HELP over the options screen
-AccessibilityOptionsScreen.isMinecartOptionEnabled	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Rotate with Minecarts is inactive unless a world is open whose feature flags include minecart_improvements (the layout's active-flag pass)
-ChatOptionsScreen.options	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	gap: minor: Chat Delay is on the Accessibility page instead; Chat page rows
-FontOptionsScreen.options	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	Force Unicode Font and Japanese glyph variants
+AccessibilityOptionsScreen.addOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	Narrator row with the Controls button, then the rest of the rows
+AccessibilityOptionsScreen.addFooter	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	the Accessibility Help link button sits beside Done on the Accessibility page, and Act::AccessibilityHelp confirms CommonLinks.ACCESSIBILITY_HELP over the options screen
+AccessibilityOptionsScreen.isMinecartOptionEnabled	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	Rotate with Minecarts is inactive unless a world is open whose feature flags include minecart_improvements (the layout's active-flag pass)
+ChatOptionsScreen.options	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	gap: minor: Chat Delay is on the Accessibility page instead; Chat page rows
+FontOptionsScreen.options	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	Force Unicode Font and Japanese glyph variants
 InWorldGameRulesScreen.initContent	port	crates/horizon-client/src/game/network/lan_screen.rs::Game::world_options_click	GameRules button: a remote world sends REQUEST_GAMERULE_VALUES (action 2); a local world builds RulesScreen from its rules
 InWorldGameRulesScreen.onDone	port	crates/horizon-client/src/game/network/lan_screen.rs::Game::close_game_rules	Done sends only the changed rules, and only with permission 2 on a remote world
 InWorldGameRulesScreen.collectChangedGameRule	port	crates/horizon-client/src/game_rules_screen.rs::RulesScreen::changes	rules whose value differs from the initial one
@@ -62,54 +62,54 @@ InWorldGameRulesScreen.hasGameRuleChanged	inline	crates/horizon-client/src/game_
 InWorldGameRulesScreen.onGameRuleValuesUpdated	port	crates/horizon-client/src/game/network/lan_screen.rs::Game::remote_world_options_rules	server values for the rules view (GameRuleValues)
 InWorldGameRulesScreen.initializeGameRuleValue	inline	crates/horizon-client/src/game/network/lan_screen.rs::Game::remote_world_options_rules	each server value parsed into the rules
 InWorldGameRulesScreen.onGamemasterPermissionChanged	port	crates/horizon-client/src/game/network/lan_screen.rs::Game::remote_world_options_permission	gap: minor: closes the rules only for a remote world; vanilla closes on any lost permission
-LanguageSelectScreen.addTitle	inline	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	language title and search box at the top of the Language page
+LanguageSelectScreen.addTitle	inline	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	language title and search box at the top of the Language page
 LanguageSelectScreen.setInitialFocus	skip:ui		focus only: typed text goes to the language search whatever has focus (type_text)
-LanguageSelectScreen.addContents	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	language rows of the Language page
-LanguageSelectScreen.addFooter	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	the options.languageAccuracyWarning line above the Font... and Done buttons
+LanguageSelectScreen.addContents	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	language rows of the Language page
+LanguageSelectScreen.addFooter	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	the options.languageAccuracyWarning line above the Font... and Done buttons
 LanguageSelectScreen.repositionElements	skip:ui		layout only: rows are laid out from the window size each frame
-LanguageSelectScreen.onDone	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::back	Done applies the chosen language (language_choice)
-LanguageSelectScreen.LanguageSelectionList.filterEntries	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	filter by the search text against the language's label and code (Page::Language)
-LanguageSelectScreen.LanguageSelectionList.Entry.extractContent	port	crates/horizon-client-render/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	the language row's label, centred
-LanguageSelectScreen.LanguageSelectionList.Entry.keyPressed	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::key	Enter, Space or keypad Enter on a focused language row (FocusId::Lang) applies the row's language and finishes the page at once, as Entry.keyPressed's isSelection arm then onDone does; other keys fall to the box and the list
-LanguageSelectScreen.LanguageSelectionList.Entry.mouseClicked	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::click	gap: minor: a second click on the chosen language finishes the page, which stands in for double-click; click selects
-MouseSettingsScreen.options	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	MOUSE_OPTIONS in vanilla order
-OnlineOptionsScreen	home	crates/horizon-client-render/src/options_ui.rs	Page::Online: friends notifications, presence sharing, server listing and Realms notifications (no Xbox or friends-list entries)
-OptionsScreen.init	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	main page rows; the Online button opens Page::Online and Skin Customisation Page::Skin
-OptionsScreen.createOnlineButton	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	the Online button on the options page pushes Page::Online
-OptionsScreen.openScreenButton	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::click	sub-page buttons push their page (Act::Push)
-OptionsSubScreen.init	port	crates/horizon-client-render/src/options_ui.rs::OptionsUi::push	opening a page resets its scroll, search and page state
-OptionsSubScreen.addContents	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	the page's rows
-OptionsSubScreen.addFooter	inline	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Done button at the bottom of each page
+LanguageSelectScreen.onDone	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::back	Done applies the chosen language (language_choice)
+LanguageSelectScreen.LanguageSelectionList.filterEntries	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	filter by the search text against the language's label and code (Page::Language)
+LanguageSelectScreen.LanguageSelectionList.Entry.extractContent	port	crates/horizon-client-ui/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	the language row's label, centred
+LanguageSelectScreen.LanguageSelectionList.Entry.keyPressed	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::key	Enter, Space or keypad Enter on a focused language row (FocusId::Lang) applies the row's language and finishes the page at once, as Entry.keyPressed's isSelection arm then onDone does; other keys fall to the box and the list
+LanguageSelectScreen.LanguageSelectionList.Entry.mouseClicked	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::click	gap: minor: a second click on the chosen language finishes the page, which stands in for double-click; click selects
+MouseSettingsScreen.options	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	MOUSE_OPTIONS in vanilla order
+OnlineOptionsScreen	home	crates/horizon-client-ui/src/options_ui.rs	Page::Online: friends notifications, presence sharing, server listing and Realms notifications (no Xbox or friends-list entries)
+OptionsScreen.init	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	main page rows; the Online button opens Page::Online and Skin Customisation Page::Skin
+OptionsScreen.createOnlineButton	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	the Online button on the options page pushes Page::Online
+OptionsScreen.openScreenButton	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::click	sub-page buttons push their page (Act::Push)
+OptionsSubScreen.init	port	crates/horizon-client-ui/src/options_ui.rs::OptionsUi::push	opening a page resets its scroll, search and page state
+OptionsSubScreen.addContents	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	the page's rows
+OptionsSubScreen.addFooter	inline	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	Done button at the bottom of each page
 OptionsSubScreen.repositionElements	skip:ui		layout only: rows are laid out from the window size each frame
-OptionsSubScreen.onClose	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::back	Done and Escape leave the page and apply its results
-SkinCustomizationScreen.addOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	Page::Skin: the seven skin layers and Main Hand as paired options
-SoundOptionsScreen.addOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	master and per-source volumes, subtitles, music frequency, sound device; directional audio and the music toast are greyed until something reads them
-SoundOptionsScreen.getAllSoundOptionsExceptMaster	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	per-source volume rows (Volume(1..))
+OptionsSubScreen.onClose	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::back	Done and Escape leave the page and apply its results
+SkinCustomizationScreen.addOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	Page::Skin: the seven skin layers and Main Hand as paired options
+SoundOptionsScreen.addOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	master and per-source volumes, subtitles, music frequency, sound device; directional audio and the music toast are greyed until something reads them
+SoundOptionsScreen.getAllSoundOptionsExceptMaster	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	per-source volume rows (Volume(1..))
 UnsupportedGraphicsWarningScreen	missing		minor: no GPU warn list in Horizon, so the unsupported-graphics warning never appears when Improved Transparency is turned on
-VideoSettingsScreen.qualityOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	Video page quality rows, Texture Filtering and Max Anisotropy included
-VideoSettingsScreen.displayOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	framerate, vsync, inactivity FPS, GUI scale, fullscreen, exclusive fullscreen, gamma, graphics backend
-VideoSettingsScreen.preferenceOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	autosave indicator, vignette, attack indicator, chunk fade-in
-VideoSettingsScreen.addOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	Video page sections with Horizon's Graphics buttons first, the exclusive fullscreen row included
-VideoSettingsScreen.addTitle	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	options.restartRequired in red above the list while the graphics API differs from the one the game started with
-VideoSettingsScreen.tick	port	crates/horizon-client-render/src/options_ui/rows.rs::option_widget	Max Anisotropy is greyed unless Texture Filtering is Anisotropic; the restart line is drawn in layout
+VideoSettingsScreen.qualityOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	Video page quality rows, Texture Filtering and Max Anisotropy included
+VideoSettingsScreen.displayOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	framerate, vsync, inactivity FPS, GUI scale, fullscreen, exclusive fullscreen, gamma, graphics backend
+VideoSettingsScreen.preferenceOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	autosave indicator, vignette, attack indicator, chunk fade-in
+VideoSettingsScreen.addOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	Video page sections with Horizon's Graphics buttons first, the exclusive fullscreen row included
+VideoSettingsScreen.addTitle	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	options.restartRequired in red above the list while the graphics API differs from the one the game started with
+VideoSettingsScreen.tick	port	crates/horizon-client-ui/src/options_ui/rows.rs::option_widget	Max Anisotropy is greyed unless Texture Filtering is Anisotropic; the restart line is drawn in layout
 VideoSettingsScreen.removed	port	crates/horizon-client/src/game/interface/options.rs::Game::apply_ui_settings	gap: minor: applied on every apply, not only when the value changed; mipmap levels, texture filtering and anisotropy applied to the renderer
 VideoSettingsScreen.mouseClicked	missing		minor: no unsupported-graphics warning when Improved Transparency is turned on
-VideoSettingsScreen.mouseScrolled	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::video_wheel_gui_scale	Ctrl with the wheel steps the GUI scale (auto counts as one past the maximum) and the list goes back to the top
+VideoSettingsScreen.mouseScrolled	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::video_wheel_gui_scale	Ctrl with the wheel steps the GUI scale (auto counts as one past the maximum) and the list goes back to the top
 VideoSettingsScreen.updateFullscreenButton	skip:ui		rows are rebuilt from Settings on each layout, so there is no fullscreen widget to set
 VideoSettingsScreen.repositionElements	port	crates/horizon-client-input/src/window.rs::VideoModeList::refresh	the current monitor's modes are listed again for another monitor while the Video page is open (game/interface/options.rs Game::apply_fullscreen)
 VideoSettingsScreen.updateTransparencyButton	skip:ui		rows are rebuilt from Settings on each layout, so the transparency row reads its value each frame
-ControlsScreen.options	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	toggle crouch, sprint, attack, use, auto jump, sprint window, quit shortcuts, operator items; Control-click only on macOS
-ControlsScreen.addOptions	port	crates/horizon-client-render/src/options_ui/rows.rs::OptionsUi::list_rows	Mouse Settings and Key Binds buttons, then the toggles; Horizon adds Controller Settings
-KeyBindsList.CategoryEntry.extractContent	port	crates/horizon-client-render/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	category header text
-KeyBindsList.KeyEntry.<init>	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	change and reset buttons per key row (the Page::KeyBinds loop in layout)
-KeyBindsList.KeyEntry.extractContent	port	crates/horizon-client-render/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	row name and conflict highlight
-KeyBindsList.KeyEntry.refreshEntry	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	conflicts from key_conflicts; reset inactive while the key is its default
-KeyBindsList.KeyEntry.updateChangeButtonMessage	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	key label, with the > < marker while waiting for a key (selected_key)
-KeyBindsScreen.addContents	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	the key bind rows
-KeyBindsScreen.addFooter	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Reset All and Done buttons
+ControlsScreen.options	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	toggle crouch, sprint, attack, use, auto jump, sprint window, quit shortcuts, operator items; Control-click only on macOS
+ControlsScreen.addOptions	port	crates/horizon-client-ui/src/options_ui/rows.rs::OptionsUi::list_rows	Mouse Settings and Key Binds buttons, then the toggles; Horizon adds Controller Settings
+KeyBindsList.CategoryEntry.extractContent	port	crates/horizon-client-ui/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	category header text
+KeyBindsList.KeyEntry.<init>	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	change and reset buttons per key row (the Page::KeyBinds loop in layout)
+KeyBindsList.KeyEntry.extractContent	port	crates/horizon-client-ui/src/options_ui/draw.rs::OptionsUi::draw_standard_contents	row name and conflict highlight
+KeyBindsList.KeyEntry.refreshEntry	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	conflicts from key_conflicts; reset inactive while the key is its default
+KeyBindsList.KeyEntry.updateChangeButtonMessage	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	key label, with the > < marker while waiting for a key (selected_key)
+KeyBindsScreen.addContents	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	the key bind rows
+KeyBindsScreen.addFooter	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	Reset All and Done buttons
 KeyBindsScreen.repositionElements	skip:ui		layout only
-KeyBindsScreen.mouseClicked	port	crates/horizon-client-render/src/options_ui/input.rs::OptionsUi::bind_mouse	a mouse button is bound to the key being changed
-KeyBindsScreen.extractRenderState	port	crates/horizon-client-render/src/options_ui/layout.rs::OptionsUi::layout	Reset All is active only while a binding differs from its default (KeyBinds::changed_from_defaults, or a native mod mapping differs from its registered default)
+KeyBindsScreen.mouseClicked	port	crates/horizon-client-ui/src/options_ui/input.rs::OptionsUi::bind_mouse	a mouse button is bound to the key being changed
+KeyBindsScreen.extractRenderState	port	crates/horizon-client-ui/src/options_ui/layout.rs::OptionsUi::layout	Reset All is active only while a binding differs from its default (KeyBinds::changed_from_defaults, or a native mod mapping differs from its registered default)
 PackSelectionModel.getUnselected	port	crates/horizon-client-render/src/packs/selection.rs::SelectionModel::list	unselected list (list(false)), returned as a slice rather than a stream
 PackSelectionModel.getSelected	port	crates/horizon-client-render/src/packs/selection.rs::SelectionModel::list	selected list (list(true)), returned as a slice rather than a stream
 PackSelectionModel.updateRepoSelectedList	port	crates/horizon-client-render/src/packs/selection.rs::SelectionModel::commit	selection written bottom first, as options.txt stores it; downloaded server/… packs are omitted from the saved list
@@ -120,12 +120,12 @@ PackSelectionScreen.closeWatcher	missing		minor: no folder watcher to close (see
 PackSelectionScreen.setInitialFocus	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::set_focus	search box focused on open
 PackSelectionScreen.updateFilteredEntries	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::filter	filters both lists by the search text
 PackSelectionScreen.repositionElements	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::reposition	search box and both list boxes
-PackSelectionScreen.tick	port	crates/horizon-client-render/src/options_ui.rs::OptionsUi::watch_data_packs	once a second the data pack folder is listed again when its stamp changes
+PackSelectionScreen.tick	port	crates/horizon-client-ui/src/options_ui.rs::OptionsUi::watch_data_packs	once a second the data pack folder is listed again when its stamp changes
 PackSelectionScreen.reload	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::populate	gap: minor: rebuilds both lists; no rescan here (see findNewPacks)
 PackSelectionScreen.copyPacks	port	crates/horizon-client-render/src/packs/import.rs::copy_pack	gap: minor: a failed copy opens the options alert (pack.copyFailure) in place of SystemToast.onPackCopyFailure, and a pack whose copy fails partway is removed rather than left half copied
 PackSelectionScreen.onFilesDrop	port	crates/horizon-client-render/src/packs/import.rs::import_dropped	the Resource Packs and Data Packs screens ask pack.dropConfirm; forbidden links open the pack symlink warning and copy nothing, entries that are not packs are named in pack.dropRejected (OptionsUi::show_drop_outcome)
 PackSelectionScreen.getPackIcon	port	crates/horizon-client-render/src/pack_screen.rs::load_icon	icons decoded once into PackInfo.icon, then bound as textures (icon_texture)
-PackSelectionScreen.Watcher	home	crates/horizon-client-render/src/datapack.rs,crates/horizon-client-render/src/options_ui.rs	polling instead of a WatchService: the folder is stamped once a second by `folder_stamp` (`OptionsUi::watch_data_packs`) and a changed stamp re-lists the packs
+PackSelectionScreen.Watcher	home	crates/horizon-client-render/src/datapack.rs,crates/horizon-client-ui/src/options_ui.rs	polling instead of a WatchService: the folder is stamped once a second by `folder_stamp` (`OptionsUi::watch_data_packs`) and a changed stamp re-lists the packs
 TransferableSelectionList.keyPressed	missing		minor: no keyboard entry navigation: keys reach only the search box (type_text, shortcut, erase), not a selected pack
 TransferableSelectionList.HeaderEntry.extractContent	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::draw_list	header row (Available or Selected) drawn in the list
 TransferableSelectionList.PackEntry.getNarration	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::draw_list	the row under the mouse else the selected one: a pack narrates as narrator.select with its title, a header as its own title

@@ -38,7 +38,6 @@ pub mod collisions;
 pub mod command_block;
 pub mod connected;
 pub mod containers;
-pub mod controller_ui;
 pub mod core_shader;
 pub mod crash;
 pub mod custom_sky;
@@ -49,7 +48,6 @@ pub mod dynamic_resolution;
 pub mod effects;
 pub mod environment;
 pub mod extras;
-pub(crate) mod extras_ui;
 pub mod fast_hash;
 pub(crate) mod fast_math;
 pub(crate) mod fast_round;
@@ -61,7 +59,6 @@ pub mod gfx;
 pub mod ghost_blocks;
 pub mod graphics;
 pub mod graphics_style;
-pub mod graphics_ui;
 pub mod hdr_calibration;
 pub mod hud;
 pub mod hud_kit;
@@ -72,12 +69,12 @@ pub mod java_text;
 mod jei_sprites;
 pub mod jigsaw_block;
 pub mod keypad;
-pub(crate) mod pvp_ui;
 pub mod terrain_model;
 pub mod terrain_tiers;
 pub use horizon_world::json_folder;
-#[cfg(test)]
-mod bundled_text;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod bundled_text;
 pub mod dimension_transition;
 pub mod fluid_models;
 #[cfg(test)]
@@ -103,17 +100,13 @@ pub mod mod_pipelines;
 pub mod mod_sprite_sources;
 pub mod model_library;
 pub mod models;
-pub mod mods_screen;
 pub mod monitor;
-pub mod multiline_edit;
 pub mod native_emissive;
 pub mod options_file;
 pub mod options_fixes;
-pub mod options_ui;
 pub mod overlay;
 pub mod pack_browser;
 pub mod pack_hooks;
-pub mod pack_options_ui;
 pub mod pack_palette;
 pub mod pack_screen;
 pub mod pack_tags;
@@ -137,8 +130,6 @@ pub use horizon_pvp_hud::pvp_hud;
 pub mod spectator_shaders;
 pub use horizon_assets::resource_source;
 pub mod api_context;
-pub mod radial_editor;
-pub mod radial_overlay;
 pub mod random_source;
 pub mod report;
 pub mod screen_draw;
@@ -148,10 +139,8 @@ pub mod section_map;
 pub mod section_mask;
 pub mod server_terrain;
 pub mod settings;
-pub mod settings_shell;
 pub mod shader_options;
 pub mod shader_pack_list;
-pub mod shader_ui;
 pub mod signs;
 pub mod skins;
 pub mod social;
@@ -161,8 +150,6 @@ pub mod sound_preview;
 pub mod spans;
 // Splitscreen's layout and map moved to horizon-splitscreen; kept at their old paths.
 pub use horizon_splitscreen::{split_layout, split_map};
-pub mod split_profiles;
-pub mod split_ui;
 mod sprite_cache;
 pub mod sprites;
 pub mod spyglass_polar_look;
@@ -174,7 +161,6 @@ pub mod test_instance_block;
 pub mod testgen;
 pub mod tfr;
 pub mod title_edition;
-pub mod touch;
 pub mod trims;
 pub mod ui;
 pub mod vault;
@@ -217,6 +203,15 @@ pub use horizon_items::item_data;
 pub use horizon_items::items;
 pub use horizon_items::random_sequences;
 
+#[doc(hidden)]
+pub use horizon_optifine;
+#[doc(hidden)]
+pub use horizon_polytone;
+#[doc(hidden)]
+pub use horizon_shader_api;
+#[doc(hidden)]
+pub use horizon_shaders;
+
 pub mod render_geometry;
 pub mod render_slots;
 
@@ -224,3 +219,55 @@ pub mod render_views;
 
 #[cfg(test)]
 mod test_log;
+
+#[cfg(test)]
+mod graphics_ui {
+    mod tests {
+        #[test]
+        #[ignore = "daily"]
+        fn hdr_sliders_step_through_every_value_they_can_be_set_to() {
+            horizon_client_ui::graphics_ui::daily_test_hdr_sliders_step_through_every_value_they_can_be_set_to();
+        }
+    }
+}
+
+#[cfg(test)]
+mod options_ui {
+    mod tests {
+        #[test]
+        #[ignore = "daily"]
+        fn the_new_video_options_read_as_vanilla_words_them() {
+            horizon_client_ui::options_ui::daily_test_the_new_video_options_read_as_vanilla_words_them();
+        }
+
+        #[test]
+        #[ignore = "daily"]
+        fn classic_hover_draws_the_selected_options_wrapped_tooltip() {
+            horizon_client_ui::options_ui::daily_test_classic_hover_draws_the_selected_options_wrapped_tooltip();
+        }
+    }
+}
+
+#[cfg(test)]
+mod radial_overlay {
+    mod tests {
+        #[test]
+        #[ignore = "daily"]
+        fn every_action_has_an_icon_and_every_string_a_horizon_key() {
+            horizon_client_ui::radial_overlay::daily_test_every_action_has_an_icon_and_every_string_a_horizon_key();
+        }
+    }
+}
+
+#[cfg(test)]
+mod split_ui {
+    mod tests {
+        #[test]
+        #[ignore = "daily"]
+        fn locale_switch_and_pack_overrides_keep_the_same_draft() {
+            horizon_client_ui::split_ui::daily_test_locale_switch_and_pack_overrides_keep_the_same_draft(
+                module_path!(),
+            );
+        }
+    }
+}

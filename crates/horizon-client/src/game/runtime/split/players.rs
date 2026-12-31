@@ -371,7 +371,7 @@ impl Split<'_> {
         // The profile's own touch layout, not the `.joining` scratch one the
         // guest started with. Not `touch_settings_path()`: it reads the
         // `OPTIONS` thread-local, which is set only around `start_guest`.
-        guest.game.touch_settings = horizon_client_render::touch::Settings::load(
+        guest.game.touch_settings = horizon_client_ui::touch::Settings::load(
             &guest.options.with_file_name("horizon-touch.json"),
         );
         guest.game.options.player_name = Some(name.clone());

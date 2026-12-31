@@ -725,8 +725,9 @@ pub struct HudRenderer {
     pub zoom: f32,
 }
 
-#[cfg(test)]
-pub(crate) fn test_atlas() -> HudAtlas {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn test_atlas() -> HudAtlas {
     HudAtlas::build(&ResourceSource::directory(
         "/nonexistent/horizon-test-assets".into(),
     ))

@@ -553,10 +553,8 @@ fn fullbright_row_is_hidden_while_held_and_keeps_its_choice() {
 fn auto_explains_the_active_backend_after_a_graphics_crash_until_reselected() {
     let mut s = Settings::default();
     s.horizon.lost_drivers.push("Dx12 gpu".into());
-    let output = EffectiveOutput {
-        api: Some(GraphicsApi::OpenGl),
-        ..NONE
-    };
+    let mut output = NONE;
+    output.api = Some(GraphicsApi::OpenGl);
     let setting = rows()
         .into_iter()
         .flat_map(|(_, groups)| groups)
@@ -635,10 +633,8 @@ fn unsupported_anisotropy_explains_the_limit_and_allows_switching_to_rgss() {
     let mut s = Settings::default();
     s.file
         .set("textureFiltering", crate::options_file::V::Int(2));
-    let unsupported = EffectiveOutput {
-        no_anisotropy: true,
-        ..NONE
-    };
+    let mut unsupported = NONE;
+    unsupported.no_anisotropy = true;
     let filtering = Item::Vanilla(Opt::TextureFiltering);
     let slider = Item::Vanilla(Opt::MaxAnisotropy);
     for item in [filtering, slider] {

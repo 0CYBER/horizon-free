@@ -32,6 +32,7 @@ horizon-client-core = { path = "../horizon-client-core" }
 horizon-client-debug = { path = "../horizon-client-debug" }
 horizon-client-input = { path = "../horizon-client-input" }
 horizon-client-render = { path = "../horizon-client-render" }
+horizon-client-ui = { path = "../horizon-client-ui" }
 horizon-command = { path = "../horizon-command" }
 horizon-items = { path = "../horizon-items" }
 horizon-core = { path = "../horizon-core" }

@@ -169,20 +169,20 @@ pub fn install(style: MenuStyle) -> bool {
 /// The surfaces the settings pages draw on: the style's, or in this crate's tests the ones
 /// [`with_surfaces`] pinned, so a test doesn't depend on what [`NEUTRAL`] uses.
 pub fn surfaces() -> Surfaces {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(pinned) = PINNED.get() {
         return pinned;
     }
     get().surfaces
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PINNED: std::cell::Cell<Option<Surfaces>> = const { std::cell::Cell::new(None) };
 }
 
 /// Run `f` with the settings pages on `surfaces`, on this thread (tests only).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn with_surfaces<R>(surfaces: Surfaces, f: impl FnOnce() -> R) -> R {
     let before = PINNED.replace(Some(surfaces));
     let out = f();

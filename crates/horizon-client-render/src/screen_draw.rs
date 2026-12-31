@@ -305,7 +305,7 @@ impl Measure<'_> {
         }
     }
     /// `split(t, max).len().min(max_rows)` without building the lines.
-    pub(crate) fn line_count(&self, t: &Text, max: i32, max_rows: usize) -> usize {
+    pub fn line_count(&self, t: &Text, max: i32, max_rows: usize) -> usize {
         if max_rows == 0 {
             return 0;
         }
@@ -1019,7 +1019,7 @@ impl TextField {
     }
     /// `key`, else the `text` the key types (`charTyped`): `Some(changed)` when the box used it.
     /// Select all is `shortcut`'s, by the layout's letter: here A may come with AltGr's Ctrl.
-    pub(crate) fn key_or_text(
+    pub fn key_or_text(
         &mut self,
         m: &Measure,
         key: winit::keyboard::KeyCode,
@@ -1410,8 +1410,9 @@ mod scissor_tests;
 #[cfg(test)]
 mod max_length_tests;
 
-#[cfg(test)]
-pub(crate) mod test_hash;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_hash;
 
 #[cfg(test)]
 mod split_tests;

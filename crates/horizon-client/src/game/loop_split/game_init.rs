@@ -473,9 +473,7 @@ impl<'a> Game<'a> {
             settings,
             // A missing or unreadable file gives the defaults; mod buttons are
             // merged at read time, never persisted.
-            touch_settings: horizon_client_render::touch::Settings::load(
-                &Self::touch_settings_path(),
-            ),
+            touch_settings: horizon_client_ui::touch::Settings::load(&Self::touch_settings_path()),
             tutorial,
             tutorial_toasts: Vec::new(),
             narrator_toast: None,

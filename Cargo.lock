@@ -2467,6 +2467,7 @@ dependencies = [
  "horizon-client-input",
  "horizon-client-lib",
  "horizon-client-render",
+ "horizon-client-ui",
  "horizon-command",
  "horizon-core",
  "horizon-cosmetics",
@@ -2614,6 +2615,7 @@ dependencies = [
  "horizon-client-perf",
  "horizon-client-render",
  "horizon-client-services",
+ "horizon-client-ui",
  "horizon-command",
  "horizon-core",
  "horizon-game-discovery",
@@ -2703,6 +2705,7 @@ dependencies = [
  "horizon-assets",
  "horizon-client-core",
  "horizon-client-input",
+ "horizon-client-ui",
  "horizon-command",
  "horizon-controllers",
  "horizon-core",
@@ -2771,6 +2774,35 @@ dependencies = [
  "open",
  "serde_json",
  "xxhash-rust",
+]
+
+[[package]]
+name = "horizon-client-ui"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "horizon-assets",
+ "horizon-client-core",
+ "horizon-client-input",
+ "horizon-client-render",
+ "horizon-core",
+ "horizon-hooks",
+ "horizon-mod-package",
+ "horizon-mod-vocab",
+ "horizon-narrator",
+ "horizon-pvp-hud",
+ "horizon-splitscreen",
+ "horizon-system",
+ "horizon-theme",
+ "horizon-threads",
+ "horizon-winit-ios",
+ "png",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wgpu",
+ "winit",
+ "zip",
 ]
 
 [[package]]

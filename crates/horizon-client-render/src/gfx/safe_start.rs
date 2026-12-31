@@ -274,7 +274,7 @@ pub(super) fn skip_after_loss(info: &wgpu::AdapterInfo) -> bool {
 
 impl Graphics {
     /// An explicit selection, including Auto, releases the current and saved API holds.
-    pub(crate) fn clear_api_holds(&mut self) {
+    pub fn clear_api_holds(&mut self) {
         self.watchdog_api = None;
         self.watchdog_driver = None;
         if !self.lost_drivers.is_empty() {

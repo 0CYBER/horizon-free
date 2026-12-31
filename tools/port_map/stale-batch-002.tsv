@@ -32,10 +32,10 @@
 #80 crates/horizon-client-render/src/gfx/visbuffer.rs:515 WeightedList.Flat.flatten_phase2 - FP Rust: gfx Flat::flatten_phase2 flat.rs:1200; vanilla WeightedList.Flat only get :211
 #81 crates/horizon-client-render/src/gfx/visbuffer.rs:516 WeightedList.Flat.page_instances - FP Rust: gfx Flat page_instances field flat.rs:180; vanilla WeightedList.Flat only get :211
 #82 crates/horizon-client-render/src/gfx/world_views.rs:279 WeightedList.Flat.view_calls - FP Rust: gfx Flat::view_calls flat.rs:1227; vanilla WeightedList.Flat only get :211
-#83 crates/horizon-client-render/src/graphics_ui.rs:923 Item.blocked - FP Rust: settings Item enum graphics_ui.rs:163, blocked :1219; vanilla Item.java:112 implements ItemLike (asItem only) + FeatureElement (requiredFeatures/isEnabled), no blocked
-#84 crates/horizon-client-render/src/graphics_ui.rs:1006 Item.blocked - FP Rust as #83
-#85 crates/horizon-client-render/src/graphics_ui.rs:1021 Item.blocked - FP Rust as #83
-#86 crates/horizon-client-render/src/graphics_ui.rs:1038 Item.blocked - FP Rust as #83
+#83 crates/horizon-client-ui/src/graphics_ui.rs:923 Item.blocked - FP Rust: settings Item enum graphics_ui.rs:163, blocked :1219; vanilla Item.java:112 implements ItemLike (asItem only) + FeatureElement (requiredFeatures/isEnabled), no blocked
+#84 crates/horizon-client-ui/src/graphics_ui.rs:1006 Item.blocked - FP Rust as #83
+#85 crates/horizon-client-ui/src/graphics_ui.rs:1021 Item.blocked - FP Rust as #83
+#86 crates/horizon-client-ui/src/graphics_ui.rs:1038 Item.blocked - FP Rust as #83
 #87 crates/horizon-client-render/src/hud.rs:488 AdvancementTabType.Sprites.load - FP Rust as batch-001 #22: render Sprites sprites.rs:247, load :931; vanilla AdvancementTabType.Sprites record AdvancementTabType.java:160 is (first, middle, last), a homonym
 #88 crates/horizon-client-render/src/hud.rs:508 AnimationMetadataSection.frameSize - FP rename: vanilla calculateFrameSize AnimationMetadataSection.java:25 already mapped port client2-007.tsv:135 to AnimationMetadata::frame_size
 #89 crates/horizon-client-render/src/hud.rs:2927 Font.drawInternal - FP rename: 26.3 successor PreparedTextBuilder.accept Font.java:271 (visit :310) already mapped port client2-009.tsv:23 to HudBatch::text_styled, the fn this doc heads (hud.rs:2929); vanilla Font has no drawInternal

@@ -1,0 +1,46 @@
+[package]
+name = "horizon-client-ui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The client's settings, options, and UI screens above horizon-client-render"
+
+[dependencies]
+horizon-assets = { path = "../horizon-assets" }
+horizon-client-core = { path = "../horizon-client-core" }
+horizon-client-input = { path = "../horizon-client-input" }
+horizon-client-render = { path = "../horizon-client-render", default-features = false }
+horizon-core = { path = "../horizon-core" }
+horizon-hooks = { path = "../horizon-hooks" }
+horizon-mod-package = { path = "../horizon-mod-package" }
+horizon-narrator = { path = "../horizon-narrator" }
+horizon-pvp-hud = { path = "../horizon-pvp-hud" }
+horizon-splitscreen = { path = "../horizon-splitscreen" }
+horizon-system = { path = "../horizon-system" }
+horizon-threads = { path = "../horizon-threads" }
+mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
+bytemuck = { version = "1.24", features = ["derive"] }
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl", "naga-ir"] }
+zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+winit = "0.30.13"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+horizon-winit-ios = { path = "../../ios/rust/winit" }
+
+[features]
+# Helpers for tests and daily test forwarders in horizon-client-render.
+test-support = ["horizon-client-render/test-support"]
+
+[dev-dependencies]
+horizon-client-render = { path = "../horizon-client-render", features = ["test-support"] }
+horizon-theme = { path = "../horizon-theme" }
+tempfile = "3"
+
+[lints]
+workspace = true

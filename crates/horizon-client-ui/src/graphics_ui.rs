@@ -15,9 +15,10 @@ use crate::{
     },
     graphics_style::Cost,
     lang,
+    options_ui::Opt,
     options_ui::{Event, Page as OptionsPage},
     resource_source::{LeafCullingSupport, LeafOverride},
-    settings::{Opt, Settings},
+    settings::Settings,
     settings_shell::{self as shell, Group, Output, Row, Screen, Segments, Sheet, Value},
     text::Text,
 };
@@ -406,6 +407,81 @@ impl Screen for GraphicsScreen {
             ]
         })
     }
+}
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn daily_test_hdr_sliders_step_through_every_value_they_can_be_set_to() {
+    use crate::gfx::{HdrOutput, output::test_support};
+    let (caps, reading) = test_support::window(Some(HdrOutput::Pq), None);
+    let out = test_support::snapshot(
+        &crate::graphics::Graphics::default(),
+        Default::default(),
+        caps,
+        reading,
+    );
+    let value = |h: H, s: &Settings| match h {
+        H::HdrPaperWhite => s.horizon.hdr_paper_white,
+        H::HdrPeak => s.horizon.hdr_peak,
+        H::HdrBlackLevel => s.horizon.hdr_black_level,
+        H::HdrUiBrightness => s.horizon.hdr_ui_nits,
+        _ => unreachable!(),
+    };
+    let fresh = || {
+        let mut s = Settings::default();
+        s.horizon.hdr = HdrMode::On;
+        s
+    };
+    for h in [
+        H::HdrPaperWhite,
+        H::HdrPeak,
+        H::HdrBlackLevel,
+        H::HdrUiBrightness,
+    ] {
+        // Everything a drag can land on, each read back where the slider puts it.
+        // `set_slider` overwrites only this slider's field, so both settings are reused.
+        let mut set = std::collections::BTreeSet::new();
+        let (mut s, mut again) = (fresh(), fresh());
+        for i in 0..=10_000 {
+            h.set_slider(&mut s, i as f32 / 10_000.0);
+            let v = value(h, &s);
+            set.insert(v);
+            h.set_slider(&mut again, h.slider(&s).unwrap());
+            assert_eq!(value(h, &again), v, "{h:?} round trip");
+        }
+        // Everything a key or the controller reaches, from the bottom to the top.
+        let mut s = fresh();
+        h.set_slider(&mut s, 0.0);
+        let mut stepped = std::collections::BTreeSet::from([value(h, &s)]);
+        for _ in 0..h.slider_steps().unwrap() {
+            Item::Horizon(h).step_slider(&mut s, true, 200.0, &out);
+            stepped.insert(value(h, &s));
+        }
+        assert_eq!(stepped, set, "{h:?}");
+    }
+    // Auto, then 10..480 by 10; Auto, then 200..2000 by 50 and 2500..10 000 by 500;
+    // 0..1 nit by 0.01 with 0 no lift.
+    let mut s = fresh();
+    let reach = |h: H, s: &mut Settings| {
+        h.set_slider(s, 0.0);
+        let mut all = vec![value(h, s)];
+        for _ in 0..h.slider_steps().unwrap() {
+            Item::Horizon(h).step_slider(s, true, 200.0, &out);
+            all.push(value(h, s));
+        }
+        all
+    };
+    let paper: Vec<u32> = std::iter::once(0).chain((10..=480).step_by(10)).collect();
+    assert_eq!(reach(H::HdrPaperWhite, &mut s), paper);
+    let peak: Vec<u32> = std::iter::once(0)
+        .chain((200..=2000).step_by(50))
+        .chain((2500..=10_000).step_by(500))
+        .collect();
+    assert_eq!(reach(H::HdrPeak, &mut s), peak);
+    assert_eq!(
+        reach(H::HdrBlackLevel, &mut s),
+        (0..=100).collect::<Vec<u32>>()
+    );
 }
 
 #[cfg(test)]

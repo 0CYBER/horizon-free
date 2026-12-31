@@ -33,12 +33,14 @@ fn hash_text(h: &mut u64, t: &Text) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn fold_hash(acc: u64, value: u64) -> u64 {
     let mut h = acc;
     hash_u64(&mut h, value);
     h
 }
 
+#[cfg(test)]
 pub(crate) fn hash_lines(lines: &[Text]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     hash_u64(&mut h, lines.len() as u64);
@@ -48,7 +50,7 @@ pub(crate) fn hash_lines(lines: &[Text]) -> u64 {
     h
 }
 
-pub(crate) fn hash_draws(draws: &[Draw]) -> u64 {
+pub fn hash_draws(draws: &[Draw]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     hash_u64(&mut h, draws.len() as u64);
     for draw in draws {
@@ -153,7 +155,7 @@ pub(crate) fn hash_draws(draws: &[Draw]) -> u64 {
 }
 
 /// The fixed language the benchmark harness set while taking screen hashes.
-pub(crate) fn test_language() -> Language {
+pub fn test_language() -> Language {
     let entries = [
         ("pack.nameAndSource", "%s by %s"),
         ("pack.source.builtin", "Built-in"),

@@ -1936,7 +1936,7 @@ struct Game<'a> {
     hand_strength: horizon_client::attack_strength::AttackStrength,
     settings: Settings,
     /// This player's touch layout (`horizon-touch.json`), loaded at client start.
-    touch_settings: horizon_client_render::touch::Settings,
+    touch_settings: horizon_client_ui::touch::Settings,
     tutorial: tutorial::Tutorial,
     tutorial_toasts: Vec<tutorial::HintToast>,
     /// The `SystemToastId.NARRATOR_TOGGLE` toast, wherever the player is.
