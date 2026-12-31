@@ -419,6 +419,35 @@ class StripProse(unittest.TestCase):
             "net.neoforged.neoforge.event.entity.LivingEvent.LivingJumpEvent",
             symbols)
 
+    def test_kotlin_imports_resolve_without_a_semicolon(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Mod.kt").write_text(
+                "import net.neoforged.neoforge.event.entity.living.LivingEvent.LivingJumpEvent\n"
+                "import net.neoforged.neoforge.event.entity.player.PlayerEvent.Clone as Copied // renamed\n"
+                "import net.neoforged.neoforge.event.tick.*\n"
+                "class Mod {\n"
+                "    fun jump(event: LivingJumpEvent) {}\n"
+                "    fun copy(event: Copied) {}\n"
+                "}\n", encoding="utf-8")
+            symbols, _ = scan_symbols(root)
+        self.assertEqual(symbols, {"LivingEvent.LivingJumpEvent", "PlayerEvent.Clone", "Mod"})
+
+    def test_a_quote_in_a_text_block_hides_no_code(self):
+        for suffix, block in [
+            (".java", '"""\n  a 5" pipe, \\""" and PipeEvent\n  """'),
+            (".kt", '"""a 5" pipe in C:\\"""'),
+            (".kt", '"""PipeEvent is a "pipe""""'),
+            (".toml", '"""\na 5" pipe\n"""'),
+            (".toml", '1 # a pipe starts with """, not "'),
+            (".toml", "'a # and a \" pipe'"),
+            (".toml", "'''a 'pipe''''"),
+        ]:
+            with self.subTest(suffix=suffix, block=block):
+                stripped = _strip_prose(f'a = {block}\nAnimalTameEvent e; b = "x";\n', suffix)
+                self.assertIn("AnimalTameEvent", stripped)
+                self.assertNotIn("pipe", stripped.lower())
+
 
 class ScanJar(unittest.TestCase):
     def _jar(self, path, classes):
