@@ -8,6 +8,11 @@
 use horizon_optifine::better_grass::Mode as BetterGrassMode;
 use std::{collections::VecDeque, fs, path::Path};
 
+/// False only in a game built without the `horizon-extras` feature (docs/forking.md), which says
+/// so once at startup: the Options screen then has vanilla's Telemetry Data slot instead of
+/// Horizon Settings and Mods, and Credits & Attribution names the official build.
+pub static HORIZON_EXTRAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub const FILE: &str = "horizon-extras.txt";
 /// The name the options screen uses while the shader pack toggle key waits for a key.
 pub const SHADER_PACK_KEY: &str = "horizon.shader_pack";

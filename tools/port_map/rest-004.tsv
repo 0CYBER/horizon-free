@@ -146,6 +146,6 @@ LocalPlayer.onGameModeChanged	missing		minor: switching to spectator keeps verti
 LocalPlayer.getRopeHoldPosition	port	crates/horizon-client/src/game/entities/leads.rs::Game::player_rope_hold	the first-person rope point from the look angles and the main arm
 LocalPlayer.raycastHitResult	port	crates/horizon-client/src/game/items/hand.rs::GameHands::hit	gap: minor: block fallback is Game::pick; no separate item attack-range pass
 LocalPlayer.filterHitResult	inline	crates/horizon-client/src/game/loop_split/game_raycast.rs::Game::pick	gap: minor: reach is applied inside the clip; no miss direction is returned
-LocalPlayerResolver.fetchByName	inline	crates/horizon-client-render/src/skins.rs::Resolver::state	a name is fetched by getByName (resolve_profile) after StringUtil.isValidPlayerName; an invalid name caches as no profile
+LocalPlayerResolver.fetchByName	inline	crates/horizon-client-render/src/skins/resolver.rs::Resolver::state	a name is fetched by getByName (resolve_profile) after StringUtil.isValidPlayerName; an invalid name caches as no profile
 LocalPlayerResolver.fetchById	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::remote_pushes_body	the uuid -> tab entry lookup is inline wherever a player's name, team or skin is needed
 Options.mouseWheelSensitivity	port	crates/horizon-client-render/src/options_ui_wheel.rs::kind	IntRange(-200, 100) through logMouse/unlogMouse: the slider runs over 10^(i/100), 0.01 to 10.0

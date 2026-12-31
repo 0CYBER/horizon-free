@@ -136,6 +136,10 @@ def main():
                                     "pack_resources_fixture", make,
                                     "Pack discovery, overlays, filters and the resource stacks vanilla merges.",
                                     sources=[lab.ROOT / "crates/horizon-client-render/src/packs.rs",
+                                             lab.ROOT / "crates/horizon-client-render/src/packs/format.rs",
+                                             lab.ROOT / "crates/horizon-client-render/src/packs/overlay.rs",
+                                             lab.ROOT / "crates/horizon-client-render/src/packs/merge.rs",
+                                             lab.ROOT / "crates/horizon-client-render/src/packs/selection.rs",
                                              lab.ROOT / "crates/horizon-client-render/src/sound_events.rs",
                                              lab.ROOT / "crates/horizon-client-core/src/lang.rs"])
         total += len(QUERIES)

@@ -41,7 +41,7 @@ DecoratedPotSpecialRenderer.submit	port	crates/horizon-client/src/item_render/sp
 EndCubeSpecialRenderer.Unbaked.bake	missing		minor: no bundled item uses the end cube model (special.rs notes it), so no end portal or gateway effect in hand
 PlayerHeadSpecialRenderer.submit	port	crates/horizon-client/src/item_render/special.rs::submit	PlayerHead arm
 PlayerHeadSpecialRenderer.getExtents	port	crates/horizon-client/src/item_render/special.rs::extents	PlayerHead arm
-PlayerHeadSpecialRenderer.extractArgument	port	crates/horizon-client-render/src/skins.rs::head_skin	profile to skin lookup
+PlayerHeadSpecialRenderer.extractArgument	port	crates/horizon-client-render/src/skins/resolver.rs::head_skin	profile to skin lookup
 PlayerHeadSpecialRenderer.Unbaked.bake	inline	crates/horizon-client/src/item_render/special.rs::load_parts	models are baked once from entity-models.json
 ShieldSpecialRenderer.getExtents	port	crates/horizon-client/src/item_render/special.rs::extents	Shield arm
 ShieldSpecialRenderer.Unbaked.bake	inline	crates/horizon-client/src/item_render/special.rs::load_parts	models are baked once from entity-models.json
@@ -114,11 +114,11 @@ MissingTextureAtlasSprite.create	port	crates/horizon-client-render/src/sprites.r
 OverlayTexture.pack	skip:other		packs u and v into one int for vertex data; overlay.rs::living uses one code
 ReloadableTexture.apply	inline	crates/horizon-client-render/src/sprites.rs::Sprites::load	gap: minor: sampler flags read from the texture section; upload happens later in gfx
 ReloadableTexture.doLoad	inline	crates/horizon-client-render/src/sprites.rs::Sprites::finish	gap: minor: lays out layers; the GPU upload is in gfx
-SkinTextureDownloader.downloadAndRegisterSkin	port	crates/horizon-client-render/src/skins.rs::Downloader::state	starts the skin download and decode
-SkinTextureDownloader.downloadSkin	port	crates/horizon-client-render/src/skins.rs::Downloader::state	disk cache read or HTTP fetch with cache write, in the spawned thread
-SkinTextureDownloader.registerTextureInManager	inline	crates/horizon-client-render/src/skins.rs::Downloader::queue	ready skin queued for the atlas upload
-SkinTextureDownloader.doNotchTransparencyHack	inline	crates/horizon-client-render/src/skins.rs::process_legacy_skin	hat layer cleared when fully opaque
-SkinTextureDownloader.setNoAlpha	inline	crates/horizon-client-render/src/skins.rs::process_legacy_skin	legacy skin regions made opaque
+SkinTextureDownloader.downloadAndRegisterSkin	port	crates/horizon-client-render/src/skins/download.rs::Downloader::state	starts the skin download and decode
+SkinTextureDownloader.downloadSkin	port	crates/horizon-client-render/src/skins/download.rs::Downloader::state	disk cache read or HTTP fetch with cache write, in the spawned thread
+SkinTextureDownloader.registerTextureInManager	inline	crates/horizon-client-render/src/skins/download.rs::Downloader::queue	ready skin queued for the atlas upload
+SkinTextureDownloader.doNotchTransparencyHack	inline	crates/horizon-client-render/src/skins/processing.rs::process_legacy_skin	hat layer cleared when fully opaque
+SkinTextureDownloader.setNoAlpha	inline	crates/horizon-client-render/src/skins/processing.rs::process_legacy_skin	legacy skin regions made opaque
 SpriteContents.increaseMipLevel	port	crates/horizon-client-render/src/mipmap.rs::generate	mip chain generation
 SpriteContents.createAnimatedTexture	port	crates/horizon-client-render/src/sprites.rs::Sprites::load	animation frames from mcmeta
 SpriteContents.createAnimationState	inline	crates/horizon-client-render/src/sprites.rs::Sprites::finish	animation frames laid out per layer

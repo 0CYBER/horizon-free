@@ -56,10 +56,7 @@ fn tr(key: &str) -> Text {
     Text::translate(key, &[])
 }
 
-/// False only in a game built without the `horizon-extras` feature (docs/forking.md), which says
-/// so once at startup: the Options screen then has vanilla's Telemetry Data slot instead of
-/// Horizon Settings and Mods, and Credits & Attribution names the official build.
-pub static HORIZON_EXTRAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub use crate::extras::HORIZON_EXTRAS;
 fn horizon_extras() -> bool {
     HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
 }

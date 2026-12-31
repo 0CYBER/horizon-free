@@ -1455,7 +1455,7 @@ impl HudAtlas {
         // Without horizon-extras the original static banner is retained; with it, the
         // live overlay is also disabled when a pack claims LIVE_SPRITE.
         let extras_enabled =
-            crate::options_ui::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed);
+            crate::extras::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed);
         let live_edition = extras_enabled
             && !images
                 .iter()

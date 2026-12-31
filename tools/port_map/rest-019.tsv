@@ -2,19 +2,19 @@ LinkFSPath	skip:other		Java path of the in-memory link filesystem; Horizon links
 LinkFSProvider	skip:other		Java NIO provider of the link filesystem; Horizon reads host folders and zips directly
 LinkFileSystem	skip:other		link filesystem and its getPath; Horizon builds overlay folders instead (packs.rs::build_overlay)
 LinkFileSystem.Builder	skip:other		builder of the link filesystem tree; no equivalent, see packs.rs::build_overlay
-PackFormat.fullCodec	port	crates/horizon-client-render/src/packs.rs::format_codec	supported_formats / pack_format as an int, or a list of 1 to 256 non-negative ints whose second is the minor
-PackFormat.validateHolderList	inline	crates/horizon-client-render/src/packs.rs::overlays_of	gap: minor: a broken overlay entry is dropped alone; vanilla rejects the whole overlays list
-PackFormat.lastPreMinorVersion	port	crates/horizon-client-render/src/packs.rs::last_pre_minor	the last major without a minor version, 81 for data packs and 64 for resource packs, which the old-format validator compares against
+PackFormat.fullCodec	port	crates/horizon-client-render/src/packs/format.rs::format_codec	supported_formats / pack_format as an int, or a list of 1 to 256 non-negative ints whose second is the minor
+PackFormat.validateHolderList	inline	crates/horizon-client-render/src/packs/format.rs::overlays_of	gap: minor: a broken overlay entry is dropped alone; vanilla rejects the whole overlays list
+PackFormat.lastPreMinorVersion	port	crates/horizon-client-render/src/packs/format.rs::last_pre_minor	the last major without a minor version, 81 for data packs and 64 for resource packs, which the old-format validator compares against
 PackFormat.packCodec	skip:java		codec wiring; the validation it runs is missing (IntermediaryFormat.validate)
 PackFormat.of	skip:java		constructor; Horizon keeps (major, minor) tuples (packs.rs::RESOURCE_FORMAT)
 PackFormat.compareTo	skip:java		ordering; Horizon compares the (major, minor) tuples directly (packs.rs::compatibility)
 PackFormat.toString	skip:debug		text form of a format, used in validation messages only
 PackFormat.IntermediaryFormat.fromRange	skip:java		encoder back to pack.mcmeta; Horizon never writes pack.mcmeta
-PackFormat.IntermediaryFormat.effectiveMinMajorVersion	inline	crates/horizon-client-render/src/packs.rs::validate_pack_format_for_range	feeds the range check
-PackFormat.IntermediaryFormat.validate	port	crates/horizon-client-render/src/packs.rs::validate_pack_range	pack.mcmeta format fields are checked against the supported range
-PackFormat.IntermediaryFormat.validateNewFormat	port	crates/horizon-client-render/src/packs.rs::validate_new_format	min above max and a missing supported_formats / pack_format are refused
-PackFormat.IntermediaryFormat.validateOldFormat	port	crates/horizon-client-render/src/packs.rs::validate_old_format	an old range above the last pre-minor version is refused
-PackFormat.IntermediaryFormat.validatePackFormatForRange	port	crates/horizon-client-render/src/packs.rs::validate_pack_format_for_range	a pack_format outside min to max is refused, and a multi-version pack may not support below format 15
+PackFormat.IntermediaryFormat.effectiveMinMajorVersion	inline	crates/horizon-client-render/src/packs/format.rs::validate_pack_format_for_range	feeds the range check
+PackFormat.IntermediaryFormat.validate	port	crates/horizon-client-render/src/packs/format.rs::validate_pack_range	pack.mcmeta format fields are checked against the supported range
+PackFormat.IntermediaryFormat.validateNewFormat	port	crates/horizon-client-render/src/packs/format.rs::validate_new_format	min above max and a missing supported_formats / pack_format are refused
+PackFormat.IntermediaryFormat.validateOldFormat	port	crates/horizon-client-render/src/packs/format.rs::validate_old_format	an old range above the last pre-minor version is refused
+PackFormat.IntermediaryFormat.validatePackFormatForRange	port	crates/horizon-client-render/src/packs/format.rs::validate_pack_format_for_range	a pack_format outside min to max is refused, and a multi-version pack may not support below format 15
 PackMetadataSection.codecForPackType	skip:java		codec for the pack section; packs.rs::pack reads the same fields
 PackMetadataSection.forPackType	skip:java		picks the section type per pack type; Horizon reads one pack section
 BuiltInPackSource.loadPacks	port	crates/horizon-client-render/src/packs.rs::discover	built-in Programmer Art and High Contrast packs; the vanilla pack is added by game/world/packs/mod.rs::pack_infos
@@ -32,33 +32,33 @@ PackRepository.displayPackList	skip:debug		pack ids for the system report (Minec
 PackRepository.reload	port	crates/horizon-client/src/game/world/packs/mod.rs::Game::refresh_pack_lists	re-discovers the packs and resets the selection
 PackRepository.discoverAvailable	port	crates/horizon-client-render/src/packs.rs::discover	scans the sources for packs
 PackRepository.isAbleToClearAnyPack	port	crates/horizon-client-render/src/packs.rs::able_to_clear_any_pack	a failed reload drops every selected pack and toasts (game/world/packs/mod.rs::selection_reload_failed), as clearResourcePacksOnError does
-PackRepository.addPack	inline	crates/horizon-client-render/src/packs.rs::SelectionModel::activate	gap: minor: vanilla appends by id with no position rules
-PackRepository.removePack	inline	crates/horizon-client-render/src/packs.rs::SelectionModel::activate	gap: minor: vanilla removes by id even when the pack is required; the screen never offers that
-PackRepository.getAvailablePacks	inline	crates/horizon-client-render/src/packs.rs::SelectionModel::rebuild	rebuild also adds required packs (vanilla and active downloaded server packs from Game::pack_infos)
+PackRepository.addPack	inline	crates/horizon-client-render/src/packs/selection.rs::SelectionModel::activate	gap: minor: vanilla appends by id with no position rules
+PackRepository.removePack	inline	crates/horizon-client-render/src/packs/selection.rs::SelectionModel::activate	gap: minor: vanilla removes by id even when the pack is required; the screen never offers that
+PackRepository.getAvailablePacks	inline	crates/horizon-client-render/src/packs/selection.rs::SelectionModel::rebuild	rebuild also adds required packs (vanilla and active downloaded server packs from Game::pack_infos)
 PackRepository.getRequestedFeatureFlags	missing		no pack's `feature_flags` are read from its metadata: the only feature list is the world's own `enabled_features` (`world_loading.rs`), which the game rules, the datapack function filter and the command dispatcher read
 PackSource.decorateWithSource	port	crates/horizon-client-render/src/pack_screen.rs::PackInfo::extended_description	source label after the pack name (built-in, world, server)
 ServerPacksSource.createVanillaPackSource	port	crates/horizon-client-render/src/datapack.rs::DataPack::builtin	the built-in vanilla data source (id vanilla), used by functions.rs
 ServerPacksSource.createPackRepository	port	crates/horizon-client-render/src/datapack.rs::discover	gap: minor: finds world datapacks; the enable list is kept by functions.rs::reload_datapacks
 ServerPacksSource.createVanillaTrustedRepository	skip:other		known-packs reply: Horizon answers SelectKnownPacks with no packs (net.rs), so the server sends every registry entry
-FallbackResourceManager.push	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	packs layered in load order, last wins
-FallbackResourceManager.pushInternal	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	same layering, with an optional content filter
-FallbackResourceManager.getResource	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	the top file per path; a filter stops the search
+FallbackResourceManager.push	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	packs layered in load order, last wins
+FallbackResourceManager.pushInternal	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	same layering, with an optional content filter
+FallbackResourceManager.getResource	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	the top file per path; a filter stops the search
 FallbackResourceManager.wrapForDebug	skip:debug		leak warning on unclosed resource streams
-FallbackResourceManager.getResourceStack	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	gap: minor: stacks merge only for lang, font, atlases and sounds.json (merge_kind)
+FallbackResourceManager.getResourceStack	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	gap: minor: stacks merge only for lang, font, atlases and sounds.json (merge_kind)
 FallbackResourceManager.getIdentifierFromMetadata	skip:other		maps a .mcmeta sidecar to its resource; each feature strips the suffix itself (ui.rs)
-FallbackResourceManager.listResources	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	gap: minor: sidecar metadata is not attached; features read their own .png.mcmeta
+FallbackResourceManager.listResources	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	gap: minor: sidecar metadata is not attached; features read their own .png.mcmeta
 FallbackResourceManager.createStackMetadataFinder	skip:other		finds the top sidecar for a resource; each feature reads its own .png.mcmeta (locator_bar.rs)
 FallbackResourceManager.parseMetadata	skip:other		parses a sidecar; each feature parses its own (ui.rs, mipmap.rs); pack.mcmeta goes through packs.rs::read_meta
-FallbackResourceManager.applyPackFiltersToExistingResources	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	a pack's filter drops files of the packs below it
-FallbackResourceManager.listPackResources	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	pack_files lists each pack's assets, overlay folders included
-FallbackResourceManager.listResourceStacks	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	gap: minor: same merge limit as getResourceStack
+FallbackResourceManager.applyPackFiltersToExistingResources	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	a pack's filter drops files of the packs below it
+FallbackResourceManager.listPackResources	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	pack_files lists each pack's assets, overlay folders included
+FallbackResourceManager.listResourceStacks	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	gap: minor: same merge limit as getResourceStack
 FallbackResourceManager.listPacks	skip:java		stream of the pack list; Horizon passes the slice
 FallbackResourceManager.LeakedResourceWarningInputStream.finalize	skip:debug		leak warning when a stream is garbage collected unclosed
-FallbackResourceManager.PackEntry.filterAll	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	files and stacks are dropped when a filter blocks them
+FallbackResourceManager.PackEntry.filterAll	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	files and stacks are dropped when a filter blocks them
 FallbackResourceManager.PackEntry.isFiltered	port	crates/horizon-client-render/src/packs.rs::Filter::blocks	one pack's filter test
 IoSupplier.create	skip:java		lambda over Files.newInputStream; Horizon reads files directly
-MultiPackResourceManager.<init>	inline	crates/horizon-client-render/src/packs.rs::build_overlay_uncached	gap: minor: namespace-only filters are not kept; filters act on each file path
-MultiPackResourceManager.getPackFilterSection	port	crates/horizon-client-render/src/packs.rs::filter_of	reads the pack's filter section
+MultiPackResourceManager.<init>	inline	crates/horizon-client-render/src/packs/overlay.rs::build_overlay_uncached	gap: minor: namespace-only filters are not kept; filters act on each file path
+MultiPackResourceManager.getPackFilterSection	port	crates/horizon-client-render/src/packs/format.rs::filter_of	reads the pack's filter section
 MultiPackResourceManager.getResource	skip:other		lookups read the built overlay folder (packs.rs::resource_root); no manager object
 MultiPackResourceManager.getResourceStack	skip:other		same overlay folder lookup
 MultiPackResourceManager.listResources	skip:other		same overlay folder listing

@@ -128,7 +128,7 @@ OrderedSubmitNodeCollector.submitModel	skip:other		submit queue of vanilla's ren
 OrderedSubmitNodeCollector.submitCrumblingOverlay	port	crates/horizon-client-render/src/gfx/world_features.rs::Renderer::draw_features	crumbling overlay drawn on the block being broken; a translucent block's in draw_features_after_terrain, or in draw_oit_features with Improved Transparency and no hdr_gain
 OrderedSubmitNodeCollector.submitModelPart	skip:other		submit queue of vanilla's render thread; Horizon draws each model part in place
 Panorama.extractRenderState	port	crates/horizon-client-render/src/gfx/panorama.rs::Rotation::update	spin accumulated from the panorama speed option; overlay blit is drawn by the title screen
-PlayerSkinRenderCache.createLookup	port	crates/horizon-client-render/src/skins.rs::lookup	skin texture chosen from the profile, falling back to the default skin
+PlayerSkinRenderCache.createLookup	port	crates/horizon-client-render/src/skins/processing.rs::lookup	skin texture chosen from the profile, falling back to the default skin
 PlayerSkinRenderCache.RenderInfo.renderType	port	crates/horizon-client/src/game/interface/item_draw.rs::Host::player_skin	skin texture path a head is drawn with; no separate render type in Horizon
 PlayerSkinRenderCache.RenderInfo.textureView	skip:other		GPU texture view cache; Horizon binds skin textures by atlas name
 PlayerSkinRenderCache.RenderInfo.glyphRenderTypes	skip:other		font render types for name tags; Horizon's text uses its own glyph pipeline

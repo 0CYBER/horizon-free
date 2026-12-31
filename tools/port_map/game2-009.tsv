@@ -71,8 +71,8 @@ KineticWeapon.makeLocalHitSound	port	crates/horizon-client/src/game/items/spear.
 KineticWeapon.computeDamageUseDuration	port	crates/horizon-client/src/spear.rs::Kinetic::damage_use_duration	the delay plus the damage window's duration, which `SpearUseGoal` and `SpearAttack` read as the spear's use duration
 KineticWeapon.Condition.test	port	crates/horizon-client/src/spear.rs::Condition::test	tick, attacker speed and relative speed against the scaled minimums
 PiercingWeapon.makeHitSound	port	crates/horizon-client/src/game/items/spear.rs::Game::jab	the hit sound plays at the spear's target position through `audio.play`, shared with the LAN guests
-ResolvableProfile.createUnresolved	port	crates/horizon-client-render/src/skins.rs::parse_profile	keeps a name or id as the unresolved key, resolved later
-ResolvableProfile.createPartialProfile	port	crates/horizon-client-render/src/skins.rs::parse_profile	id, else the name's offline UUID, else nil
+ResolvableProfile.createUnresolved	port	crates/horizon-client-render/src/skins/resolver.rs::parse_profile	keeps a name or id as the unresolved key, resolved later
+ResolvableProfile.createPartialProfile	port	crates/horizon-client-render/src/skins/resolver.rs::parse_profile	id, else the name's offline UUID, else nil
 ResolvableProfile.Dynamic.hashCode	skip:java		hash of the key and skin patch; Horizon compares them directly
 ResolvableProfile.Static.name	skip:other		no callers in the vanilla source
 ResolvableProfile.Static.equals	skip:java		value equality
