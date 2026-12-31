@@ -776,6 +776,12 @@ horizon-server whitelist on|off|list|add|remove [player]
 horizon-server players [--json]          who is online, operators, whitelist, bans
 horizon-server kick|ban <player> [reason]   pardon <player>   ban-ip <address|player> [reason]   pardon-ip <address>
 horizon-server backup [NAME]             backups [--json]    restore <backup> [--dimension ID] [--yes]
+horizon-server convert [--world PATH] --into native|anvil [--verify] [--keep-staging]
+horizon-server permissions review        list mod web destinations and saved decisions
+horizon-server permissions allow|deny REQUEST
+horizon-server permissions revoke REQUEST
+horizon-server permissions delegate NAME REQUEST
+horizon-server permissions withdraw NAME
 horizon-server import <server.properties>
 horizon-server config [--json]           config set KEY=VALUE... [--json]
 horizon-server service install|uninstall|print [--system]
