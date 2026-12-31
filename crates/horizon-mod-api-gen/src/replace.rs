@@ -27,6 +27,22 @@ pub fn eligible(attrs: &[syn::Attribute], sig: &syn::Signature) -> bool {
     signature_exclusion(attrs, sig).is_none()
 }
 
+/// A conditional lint allowance leaves the function and its calling convention intact.
+/// Other conditional attributes can remove it or make it ineligible (e.g. inline(always)).
+pub(crate) fn conditional_function(attr: &syn::Attribute) -> bool {
+    if !attr.path().is_ident("cfg_attr") {
+        return attr.path().is_ident("cfg");
+    }
+    let parse = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
+    !attr.parse_args_with(parse).is_ok_and(|args| {
+        args.len() > 1
+            && args
+                .iter()
+                .skip(1)
+                .all(|meta| meta.path().is_ident("allow"))
+    })
+}
+
 pub(crate) fn signature_exclusion(
     attrs: &[syn::Attribute],
     sig: &syn::Signature,
@@ -57,7 +73,7 @@ pub(crate) fn signature_exclusion(
         .or_else(|| {
             attrs.iter().find_map(|attr| {
                 let path = attr.path();
-                if path.is_ident("cfg") || path.is_ident("cfg_attr") {
+                if conditional_function(attr) {
                     Some("conditional function")
                 } else if path.is_ident("test") {
                     Some("test function")
@@ -689,10 +705,7 @@ fn functions<'a>(
                     );
                 }
             }
-            Item::Fn(function)
-                if !mod_source::modules::gated(&function.attrs)
-                    && eligible(&function.attrs, &function.sig) =>
-            {
+            Item::Fn(function) if eligible(&function.attrs, &function.sig) => {
                 out.push(Found {
                     module: module.to_owned(),
                     sig: &function.sig,
@@ -1120,7 +1133,7 @@ pub fn stage(root: &Path) -> Result<Staged, String> {
 }
 
 /// `path` with its `..` and `.` resolved, as written: the staged copy has no links to follow.
-fn lexical(path: &Path) -> PathBuf {
+pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {

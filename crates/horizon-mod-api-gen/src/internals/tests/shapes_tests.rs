@@ -150,6 +150,52 @@ fn macro_generated_types_widen_only_in_expansions() {
 }
 
 #[test]
+fn included_layouts_and_methods_keep_their_module_and_edit_their_own_files() {
+    let fixture = shapes_fixture("");
+    fixture.put(
+        "crates/horizon-mod-api-gen/internals.txt",
+        "horizon_items::item_stack::ItemStack::count\n",
+    );
+    fixture.put(
+        "crates/horizon-items/src/item_stack.rs",
+        r#"struct ItemStack { cache: Cache }
+include!("stack/methods.rs");
+#[cfg(test)] include!("test_only.rs");"#,
+    );
+    let methods = "crates/horizon-items/src/stack/methods.rs";
+    let cache = "crates/horizon-items/src/stack/cache.rs";
+    fixture.put(
+        methods,
+        r#"include!("cache.rs");
+impl ItemStack { fn count(&self) -> u8 { self.cache.count } }"#,
+    );
+    fixture.put(cache, "struct Cache { count: u8 }");
+    let listed = catalog(&fixture.0).unwrap();
+    let staged = widen(&fixture.0).unwrap();
+    assert_eq!(listed, staged.entries);
+    let shape = listed
+        .iter()
+        .find(|e| e.path == "horizon_items::item_stack::Cache")
+        .unwrap();
+    assert!(shape.shape_only);
+    assert_eq!(shape.opaque_reason, None);
+    assert!(
+        listed
+            .iter()
+            .any(|e| e.path == "horizon_items::item_stack::ItemStack::count" && e.kind == "method")
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join(cache)).unwrap(),
+        "pub struct Cache { pub count: u8 }"
+    );
+    assert!(
+        fs::read_to_string(fixture.0.join(methods))
+            .unwrap()
+            .contains("pub fn count")
+    );
+}
+
+#[test]
 fn explicitly_listed_lower_layouts_are_widened() {
     let fixture = shapes_fixture("struct Game {}\n");
     fixture.put(

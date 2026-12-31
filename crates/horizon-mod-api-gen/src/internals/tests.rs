@@ -571,8 +571,9 @@ const MOVED: &str = "impl Thing<'_> { fn size(&self, _: &Size) -> u32 { *self.0 
 fn moved_impl() -> (Fixture, Vec<Internal>) {
     let fixture = split_impl(
         &format!("{KEPT}mod parts;\n"),
-        &format!("use super::*;\n{MOVED}"),
+        r#"use super::*; include!("methods.rs");"#,
     );
+    fixture.put("crates/horizon-lower/src/hidden/methods.rs", MOVED);
     let list = [("internals.txt", format!("{PARTS}Thing\n"))];
     let pass = Pass {
         listing: true,

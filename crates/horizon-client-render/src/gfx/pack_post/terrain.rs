@@ -1,9 +1,12 @@
 use super::*;
 
+// The SDK makes World and PackPost public. Their public interfaces mention Geometry and
+// TerrainList. Keep access scoped to gfx through the re-exports in pack_post.
+
 /// Which of the frame's terrain draws: the camera's solid or translucent ones, or the shadow
 /// camera's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::gfx) enum TerrainList {
+pub enum TerrainList {
     /// All of the camera's solid draws, for a pack that draws solid terrain in one pass.
     Solid,
     /// The camera's solid draws that hold quads over opaque texels (`mesher::Part::Opaque`),
@@ -166,7 +169,7 @@ pub(in crate::gfx) fn block_ids(
 /// The game's geometry a gbuffers program draws: its vertex buffers and, for flat draws
 /// (flat.rs), the layout of their bind group 1.
 #[derive(Clone)]
-pub(in crate::gfx) struct Geometry<'a> {
+pub struct Geometry<'a> {
     pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
     pub table: Option<&'a wgpu::BindGroupLayout>,
     /// Writes depth (the sky does not).

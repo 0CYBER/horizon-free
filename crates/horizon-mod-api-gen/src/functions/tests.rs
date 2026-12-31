@@ -349,6 +349,42 @@ fn every_file_the_copy_reads_is_checked_not_only_the_span() {
 }
 
 #[test]
+fn conditional_lint_allowances_preserve_replacement_slots() {
+    let root = fixture();
+    fs::write(
+        root.path().join("crates/horizon-client/src/game.rs"),
+        r#"struct Game;
+#[cfg_attr(not(test), allow(dead_code))]
+fn helper() {}
+impl Game {
+    #[cfg_attr(not(test), allow(dead_code), allow(unused_variables))]
+    fn event(&self) {}
+    #[cfg_attr(unix, allow(dead_code), cfg(test))]
+    fn gated(&self) {}
+    #[cfg_attr(unix, inline(always))]
+    fn inlined(&self) {}
+}"#,
+    )
+    .unwrap();
+    let mut index = index(root.path(), &BTreeSet::new()).unwrap();
+    let staged = crate::replace::stage(root.path()).unwrap();
+    index.retain_slotted(&staged.slots, &BTreeSet::new());
+    let targets: Vec<_> = index
+        .functions
+        .keys()
+        .filter(|key| key.starts_with("horizon_client::"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "horizon_client::game::Game::event",
+            "horizon_client::game::helper"
+        ]
+    );
+}
+
+#[test]
 fn a_function_staging_gave_no_slot_is_refused_unless_a_loop_runs_it() {
     let root = fixture();
     let mut index = index(root.path(), &BTreeSet::new()).unwrap();

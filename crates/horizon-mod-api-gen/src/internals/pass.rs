@@ -49,16 +49,21 @@ pub(super) struct Pass {
 /// The game's crate, by its library name.
 pub(super) const GAME_CRATE: &str = "horizon_client";
 
+/// One physical source contributing items to a logical module. Spans belong to this file.
+pub(super) struct ModulePart {
+    pub(super) file: usize,
+    pub(super) tree: Rc<syn::File>,
+    pub(super) cfg: Vec<String>,
+}
+
 /// A line of `internals.txt` that names a type in the file its methods were split into: `path` is
-/// the line's, `items` are that module's, and its parent `home` declares the type.
+/// the line's, `parts` are that module's, and its parent `home` declares the type.
 pub(super) struct Extension {
     pub(super) path: String,
-    pub(super) file: usize,
     pub(super) home: String,
     pub(super) home_cfg: String,
     pub(super) ident: String,
-    pub(super) cfg: Vec<String>,
-    pub(super) items: Vec<Item>,
+    pub(super) parts: Vec<ModulePart>,
 }
 
 /// Crates whose types are the mod API's own: their fields stay private in every build.

@@ -12,7 +12,7 @@ use std::{
 use syn::Item;
 
 /// What a module's own items and imports name, with `self` and `super`, but not what its globs do.
-pub(super) fn bound(items: &[Item]) -> Result<Scope, String> {
+pub(super) fn bound<'a>(items: impl Iterator<Item = &'a Item>) -> Result<Scope, String> {
     let mut scope = Scope::default();
     scope.names.extend(["self".into(), "super".into()]);
     for item in items {
@@ -24,6 +24,12 @@ pub(super) fn bound(items: &[Item]) -> Result<Scope, String> {
                 continue;
             }
             Item::Impl(_) => continue,
+            Item::Macro(mac)
+                if mac.mac.path.is_ident("include")
+                    && syn::parse2::<syn::LitStr>(mac.mac.tokens.clone()).is_ok() =>
+            {
+                continue;
+            }
             Item::Const(value) => (&value.ident, &value.attrs),
             Item::Enum(value) => (&value.ident, &value.attrs),
             Item::Fn(value) => (&value.sig.ident, &value.attrs),

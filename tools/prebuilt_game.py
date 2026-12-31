@@ -620,10 +620,12 @@ def build(out: Path, server: bool) -> None:
         # objects. horizon-official, an rlib root, would make the crates only it uses bitcode only, which rustc
         # refuses with prefer-dynamic on Windows and the executable's plain link can't use anywhere.
         environment["CARGO_PROFILE_RELEASE_LTO"] = "false"
+    # Staging makes internals public, so an item its source expects to be dead code no longer is.
+    lints = "-D warnings -A unfulfilled-lint-expectations"
     messages = run(
         command,
         cwd=staged,
-        env={**environment, "HORIZON_GAME_BUILD_ID": head(), "RUSTFLAGS": flags + " -D warnings", "CARGO_TARGET_DIR": str(target_dir)},
+        env={**environment, "HORIZON_GAME_BUILD_ID": head(), "RUSTFLAGS": f"{flags} {lints}", "CARGO_TARGET_DIR": str(target_dir)},
     )
     artifacts = list(map(json.loads, messages.splitlines()))
     compiled_once(artifacts, target_dir / host)

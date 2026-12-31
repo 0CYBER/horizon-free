@@ -2975,9 +2975,7 @@ mod census {
                 }
                 total += 1;
                 let sig = &found.function.sig;
-                let why = if attrs
-                    .iter()
-                    .any(|a| a.path().is_ident("cfg") || a.path().is_ident("cfg_attr"))
+                let why = if attrs.iter().any(crate::replace::conditional_function)
                     || found
                         .owner
                         .as_ref()

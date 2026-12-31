@@ -1,4 +1,4 @@
-use super::pass::{API_CRATES, Extension, GAME_CRATE, Pass};
+use super::pass::{API_CRATES, Extension, GAME_CRATE, ModulePart, Pass};
 use super::shapes::{NameIndex, Shapes, bound};
 use super::signatures::{Names, configuration};
 use super::source_edit::{read_outline, read_source, runs};
@@ -7,10 +7,16 @@ use mod_source::modules::{ModuleFile, conditions, test_only};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     rc::Rc,
 };
 use syn::{ImplItem, Item, ext::IdentExt, visit::Visit};
+
+impl ModulePart {
+    fn items(&self) -> impl Iterator<Item = (&Self, &Item)> {
+        self.tree.items.iter().map(move |item| (self, item))
+    }
+}
 
 impl Pass {
     /// An explicit internals entry names an item. A replacement's body can use other items
@@ -26,25 +32,27 @@ impl Pass {
         let mut segments = parsed.segments.iter().peekable();
         let crate_name = segments.next().ok_or("empty path")?.ident.to_string();
         let lib = self.library(root, &crate_name)?;
-        let mut file = self.load(&lib)?;
+        let file = self.load(&lib)?;
         let mut dir = self.sources[file]
             .path
             .parent()
             .expect("source parent")
             .to_owned();
-        let mut tree = Rc::clone(&self.sources[file].parsed);
-        let mut items: &[Item] = &tree.items;
+        let mut parts = self.module_parts(file, Rc::clone(&self.sources[file].parsed))?;
         let mut module = crate_name;
         let (mut home_cfg, mut inline, mut guarded) = (String::new(), false, false);
         while let Some(segment) = segments.next() {
             let ident = &segment.ident;
-            let child = items.iter().find_map(|item| match item {
+            let items = || parts.iter().flat_map(ModulePart::items);
+            let child = items().find_map(|(part, item)| match item {
                 Item::Mod(value) if value.ident == *ident && !test_only(&value.attrs) => {
-                    Some((item, value))
+                    Some((part, item, value))
                 }
                 _ => None,
             });
-            if let Some((item, child)) = child {
+            if let Some((part, item, child)) = child {
+                let file = part.file;
+                self.cfg.clone_from(&part.cfg);
                 self.item(file, &module, item, false);
                 module = format!("{module}::{ident}");
                 if !whole_module && segments.peek().is_none() {
@@ -54,7 +62,12 @@ impl Pass {
                 self.cfg.extend(conditions(&child.attrs));
                 inline = child.content.is_some();
                 if let Some((_, inner)) = &child.content {
-                    items = inner;
+                    let tree = syn::File {
+                        shebang: None,
+                        attrs: Vec::new(),
+                        items: inner.clone(),
+                    };
+                    parts = self.module_parts(file, Rc::new(tree))?;
                     dir = dir.join(ident.to_string());
                 } else {
                     let explicit = child.attrs.iter().find_map(|attr| match &attr.meta {
@@ -85,12 +98,12 @@ impl Pass {
                     } else {
                         child_path.with_extension("")
                     };
-                    file = self.load(&child_path)?;
-                    tree = Rc::clone(&self.sources[file].parsed);
-                    items = &tree.items;
+                    let file = self.load(&child_path)?;
+                    let tree = Rc::clone(&self.sources[file].parsed);
                     guarded |= tree.attrs.iter().any(|attr| {
                         attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr")
                     });
+                    parts = self.module_parts(file, tree)?;
                 }
                 continue;
             }
@@ -98,7 +111,7 @@ impl Pass {
                 return Err("module not found".into());
             }
             let Some(member) = segments.next() else {
-                let selected = items.iter().find(|item| match item {
+                let selected = items().find(|(_, item)| match item {
                     Item::Fn(value) => value.sig.ident == *ident && !test_only(&value.attrs),
                     Item::Struct(value) => value.ident == *ident && !test_only(&value.attrs),
                     Item::Enum(value) => value.ident == *ident && !test_only(&value.attrs),
@@ -109,8 +122,8 @@ impl Pass {
                     Item::Trait(value) => value.ident == *ident && !test_only(&value.attrs),
                     _ => false,
                 });
-                let Some(selected) = selected else {
-                    let extends = items.iter().any(|item| {
+                let Some((part, selected)) = selected else {
+                    let extends = items().any(|(_, item)| {
                         matches!(item, Item::Impl(block) if block.trait_.is_none()
                             && matches!(&*block.self_ty, syn::Type::Path(ty)
                                 if ty.path.segments.last().is_some_and(|ty| ty.ident == *ident)))
@@ -129,22 +142,21 @@ impl Pass {
                     }
                     self.extensions.push(Extension {
                         path: path.to_owned(),
-                        file,
                         home: home.to_owned(),
                         home_cfg,
                         ident: ident.to_string(),
-                        cfg: self.cfg.clone(),
-                        items: items.to_vec(),
+                        parts,
                     });
                     return Ok(());
                 };
-                self.item(file, &module, selected, false);
+                self.cfg.clone_from(&part.cfg);
+                self.item(part.file, &module, selected, false);
                 return Ok(());
             };
             if segments.next().is_none() {
                 let member_name = &member.ident;
                 let mut found = false;
-                for item in items {
+                for (part, item) in items() {
                     if let Item::Impl(block) = item
                         && block.trait_.is_none()
                         && !test_only(&block.attrs)
@@ -169,8 +181,10 @@ impl Pass {
                                 _ => false,
                             };
                             if matches {
+                                self.cfg.clone_from(&part.cfg);
+                                self.cfg.extend(conditions(&block.attrs));
                                 self.member(
-                                    file,
+                                    part.file,
                                     &module,
                                     &format!("{module}::{}", owner(&block.self_ty)),
                                     block,
@@ -183,12 +197,13 @@ impl Pass {
                     }
                 }
                 if found {
-                    for item in items {
+                    for (part, item) in items() {
                         if matches!(item, Item::Struct(value) if value.ident == *ident)
                             || matches!(item, Item::Enum(value) if value.ident == *ident)
                             || matches!(item, Item::Union(value) if value.ident == *ident)
                         {
-                            self.item(file, &module, item, false);
+                            self.cfg.clone_from(&part.cfg);
+                            self.item(part.file, &module, item, false);
                         }
                     }
                     return Ok(());
@@ -197,41 +212,55 @@ impl Pass {
             return Err("item not found".into());
         }
         if whole_module {
-            self.whole(file, &module, items)
+            for part in parts {
+                self.cfg = part.cfg;
+                self.items(part.file, &module, &part.tree.items);
+            }
+            Ok(())
         } else {
             Err("path names a crate, not an item".into())
         }
     }
 
-    /// `items`, in `file`, with the fragments they `include!` by a literal path, which rustc
-    /// reads relative to the including file (`villager_brain.rs` with
-    /// `villager_brain/hostile_sensor.rs`): the fragment's items are the module's too.
-    fn whole(&mut self, file: usize, module: &str, items: &[Item]) -> Result<(), String> {
-        self.items(file, module, items);
-        for item in items {
-            let Item::Macro(mac) = item else { continue };
-            if !mac.mac.path.is_ident("include") {
-                continue;
-            }
-            let Ok(at) = syn::parse2::<syn::LitStr>(mac.mac.tokens.clone()) else {
-                continue;
-            };
-            let dir = self.sources[file].path.parent().expect("source parent");
-            let mut path = PathBuf::new();
-            for component in dir.join(at.value()).components() {
-                match component {
-                    std::path::Component::CurDir => {}
-                    std::path::Component::ParentDir => {
-                        path.pop();
-                    }
-                    component => path.push(component),
+    /// Keep a literal include in its parent's scope, but edit each declaration in the
+    /// source that owns its spans. Generated includes are handled by the source reader.
+    fn module_parts(
+        &mut self,
+        file: usize,
+        tree: Rc<syn::File>,
+    ) -> Result<Vec<ModulePart>, String> {
+        let mut parts = vec![ModulePart {
+            file,
+            tree,
+            cfg: self.cfg.clone(),
+        }];
+        let mut next = 0;
+        while next < parts.len() {
+            let file = parts[next].file;
+            let tree = Rc::clone(&parts[next].tree);
+            for item in &tree.items {
+                let Item::Macro(mac) = item else { continue };
+                if !mac.mac.path.is_ident("include") || test_only(&mac.attrs) {
+                    continue;
                 }
+                let Ok(at) = syn::parse2::<syn::LitStr>(mac.mac.tokens.clone()) else {
+                    continue;
+                };
+                let dir = self.sources[file].path.parent().expect("source parent");
+                let path = crate::replace::lexical(&dir.join(at.value()));
+                let fragment = self.load(&path)?;
+                let tree = Rc::clone(&self.sources[fragment].parsed);
+                let mut cfg = parts[next].cfg.clone();
+                cfg.extend(conditions(&mac.attrs));
+                parts.push(ModulePart {
+                    file: fragment,
+                    tree,
+                    cfg,
+                });
             }
-            let fragment = self.load(&path)?;
-            let parsed = Rc::clone(&self.sources[fragment].parsed);
-            self.whole(fragment, module, &parsed.items)?;
+            next += 1;
         }
-        Ok(())
+        Ok(parts)
     }
 
     /// The methods an [`Extension`] names, listed under the type's own path. Every name in their
@@ -239,7 +268,8 @@ impl Pass {
     /// modules. Anything else is refused, not resolved.
     pub(super) fn extend(&mut self, extension: &Extension) -> Result<(), String> {
         let Extension { home, ident, .. } = extension;
-        let scope = bound(&extension.items)?;
+        let items = || extension.parts.iter().flat_map(ModulePart::items);
+        let scope = bound(items().map(|(_, item)| item))?;
         if scope.globs != BTreeSet::from(["super".to_owned()]) {
             return Err("its module needs `use super::*` and no other glob import".into());
         }
@@ -253,7 +283,7 @@ impl Pass {
             _ => return Err(format!("{declared} depends on a cfg")),
         }
         let before = self.entries.len();
-        for item in &extension.items {
+        for (part, item) in items() {
             let Item::Impl(block) = item else { continue };
             let syn::Type::Path(ty) = &*block.self_ty else {
                 continue;
@@ -279,7 +309,7 @@ impl Pass {
                     "write `impl {ident}`, without a path or type arguments"
                 ));
             }
-            self.cfg = extension.cfg.clone();
+            self.cfg.clone_from(&part.cfg);
             self.cfg.extend(conditions(&block.attrs));
             let path = format!("{home}::{}", owner(&block.self_ty));
             for member in &block.items {
@@ -315,7 +345,7 @@ impl Pass {
                     ));
                 }
                 let listed = self.entries.len();
-                self.member(extension.file, home, &path, block, member, &scope.names);
+                self.member(part.file, home, &path, block, member, &scope.names);
                 if self.entries.len() == listed {
                     return Err(format!("{path}::{name} is listed already"));
                 }
