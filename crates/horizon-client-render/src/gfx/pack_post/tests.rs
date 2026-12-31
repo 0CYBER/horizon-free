@@ -94,9 +94,13 @@ fn pipelines_compile_together_and_a_refused_one_is_named() {
         .map(|i| job(&format!("composite{i}"), module(plain)))
         .unzip();
     // Cancelled before it starts: nothing is made (`new` then drops the pack).
-    assert_eq!(compile(&device, &jobs, &true.into()), None);
+    let stopped = CompileProgress::default();
+    assert_eq!(compile(&device, &jobs, &true.into(), &stopped), None);
+    assert_eq!(stopped.counts(), Some((0, 12)));
     assert!(slots.iter().all(|s| s.get().is_none()));
-    assert_eq!(compile(&device, &jobs, &go), None);
+    let progress = CompileProgress::default();
+    assert_eq!(compile(&device, &jobs, &go, &progress), None);
+    assert_eq!(progress.counts(), Some((12, 12)));
     assert!(slots.iter().all(|s| s.get().is_some()));
     // A binding the layout doesn't have: wgpu refuses the pipeline.
     let bound = "@group(0) @binding(0) var<storage, read_write> b: array<u32>;\n\
@@ -105,7 +109,9 @@ fn pipelines_compile_together_and_a_refused_one_is_named() {
     let (slots, mut jobs): (Vec<_>, Vec<_>) =
         (0..4).map(|i| job(&format!("c{i}"), module(plain))).unzip();
     jobs.insert(2, bad);
-    let (program, _why) = compile(&device, &jobs, &go).expect("the pipeline is refused");
+    let retry = CompileProgress::default();
+    let (program, _why) = compile(&device, &jobs, &go, &retry).expect("the pipeline is refused");
+    assert_eq!(retry.counts(), Some((5, 5)));
     assert_eq!(program, "deferred3");
     // The refusal stops none of the others: they are all made.
     assert!(slots.iter().all(|s| s.get().is_some()));

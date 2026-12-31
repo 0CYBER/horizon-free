@@ -1098,6 +1098,17 @@ impl ReloadFrame {
         style: &LoadingOverlayStyle,
         logo: &[LogoFill],
     ) {
+        self.draw_with_line(batch, atlas, style, logo, "");
+    }
+
+    pub fn draw_with_line(
+        &self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        style: &LoadingOverlayStyle,
+        logo: &[LogoFill],
+        line: &str,
+    ) {
         let (w, h) = (batch.width, batch.height);
         let (_, _, half_width, logo_height) = logo_layout(w, h);
         let cx = ((w as i32) / 2) as f32;
@@ -1224,7 +1235,7 @@ impl ReloadFrame {
         }
 
         if let Some(alpha) = self.bar_alpha {
-            draw_bar(batch, atlas, half_width, self.progress, style, alpha, "");
+            draw_bar(batch, atlas, half_width, self.progress, style, alpha, line);
         }
     }
 }

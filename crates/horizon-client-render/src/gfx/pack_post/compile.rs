@@ -1,4 +1,66 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// One background build owns one counter, even while an older build winds down.
+#[derive(Default)]
+pub(in crate::gfx) struct CompileProgress {
+    total: AtomicUsize,
+    done: AtomicUsize,
+}
+
+impl CompileProgress {
+    pub(in crate::gfx) fn counts(&self) -> Option<(usize, usize)> {
+        let total = self.total.load(Ordering::Relaxed);
+        (total != 0).then(|| (self.done.load(Ordering::Relaxed), total))
+    }
+
+    fn run<T: Sync>(
+        &self,
+        jobs: &[T],
+        threads: usize,
+        cancel: &AtomicBool,
+        create: impl Fn(&T) + Sync,
+    ) {
+        self.total.store(jobs.len(), Ordering::Relaxed);
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    while !cancel.load(Ordering::Relaxed)
+                        && let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        create(job);
+                        self.done.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+    }
+}
+
+#[test]
+fn shader_progress_counts_finished_pipelines_only() {
+    let progress = CompileProgress::default();
+    let cancel = AtomicBool::new(false);
+    assert_eq!(progress.counts(), None);
+    let jobs = ["sky", "terrain", "water", "clouds"];
+    progress.run(&jobs, 1, &cancel, |job| match *job {
+        "sky" => assert_eq!(progress.counts(), Some((0, 4))),
+        "terrain" => {
+            assert_eq!(progress.counts(), Some((1, 4)));
+            cancel.store(true, Ordering::Relaxed);
+        }
+        _ => panic!("started {job} after cancellation"),
+    });
+    assert_eq!(progress.counts(), Some((2, 4)));
+
+    let replacement = CompileProgress::default();
+    let live = AtomicBool::new(false);
+    replacement.run(&[()], 1, &live, |()| {
+        assert_eq!(replacement.counts(), Some((0, 1)));
+    });
+    assert_eq!(replacement.counts(), Some((1, 1)));
+}
 
 /// What a pack brings besides its programs: custom textures, images and storage buffers.
 pub(super) struct Resources<'a> {
@@ -254,34 +316,25 @@ impl Job {
 pub(super) fn compile(
     device: &wgpu::Device,
     jobs: &[Job],
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &AtomicBool,
+    progress: &CompileProgress,
 ) -> Option<(String, String)> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let threads = horizon_threads::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 8)
         .min(jobs.len().max(1));
-    let next = AtomicUsize::new(0);
     let refused = std::sync::Mutex::new(None);
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                while !cancel.load(Ordering::Relaxed)
-                    && let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    if let Err(e) = job.create_checked(device) {
-                        if job.is_optional() {
-                            log::debug!(
-                                "shader pack: optional pipeline {} skipped ({e})",
-                                job.label()
-                            );
-                        } else {
-                            let mut refused = refused.lock().unwrap_or_else(|e| e.into_inner());
-                            refused.get_or_insert((job.label().to_owned(), e));
-                        }
-                    }
-                }
-            });
+    progress.run(jobs, threads, cancel, |job| {
+        if let Err(e) = job.create_checked(device) {
+            if job.is_optional() {
+                log::debug!(
+                    "shader pack: optional pipeline {} skipped ({e})",
+                    job.label()
+                );
+            } else {
+                let mut refused = refused.lock().unwrap_or_else(|e| e.into_inner());
+                refused.get_or_insert((job.label().to_owned(), e));
+            }
         }
     });
     refused.into_inner().unwrap_or_else(|e| e.into_inner())

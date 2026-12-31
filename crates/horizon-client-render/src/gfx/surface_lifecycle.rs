@@ -1045,6 +1045,7 @@ pub(super) struct PackLoading {
     pub(super) dimension: i32,
     /// Held to be dropped on retire: that cancels the build.
     pub(super) _cancel: CancelOnDrop,
+    pub(super) progress: Arc<pack_post::CompileProgress>,
     pub(super) thread: std::thread::JoinHandle<PackBuildResult>,
     pub(super) label: String,
     pub(super) started: std::time::Instant,

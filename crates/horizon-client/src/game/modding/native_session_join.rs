@@ -1078,7 +1078,7 @@ mod tests {
                 reload.progress,
             );
             game.session_joins.frame_start();
-            game.prepare_frame_hud([1280, 720], Some((reload, style, logo)));
+            game.prepare_frame_hud([1280, 720], Some((reload, style, logo, String::new())));
             refused(game, "under the reload overlay");
             // Frames that build no HUD at all: a loading screen in its place.
             frame(game);

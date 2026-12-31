@@ -329,7 +329,10 @@ fn depth_prepass_refused_optional_job_leaves_slot_empty_and_falls_back() {
     };
     let (sp, ss) = (Slot::default(), Slot::default());
     let jobs = [Job::OptionalRender(sp.clone(), bad.clone())];
-    assert!(compile(&g.device, &jobs, &Default::default()).is_none() && sp.get().is_none());
+    let progress = CompileProgress::default();
+    let refused = compile(&g.device, &jobs, &Default::default(), &progress);
+    assert!(refused.is_none() && sp.get().is_none());
+    assert_eq!(progress.counts(), Some((1, 1)));
     assert!(
         Job::OptionalRender(ss.clone(), bad)
             .create_checked(&g.device)

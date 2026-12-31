@@ -359,6 +359,8 @@ impl Renderer {
         let clouds = self.cloud_bindings.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cancelled = cancel.clone();
+        let progress = Arc::new(pack_post::CompileProgress::default());
+        let worker_progress = progress.clone();
         let build = move || {
             let world = pack_post::World {
                 atlas,
@@ -381,8 +383,16 @@ impl Renderer {
                 weather: true,
                 hand: true,
             };
-            pack_post::PackPost::new(&device, &queue, &adapter, pack, format, world, &cancelled)
-                .map(|p| p.with_attribute_ids(|| block_ids))
+            pack_post::PackPost::with_progress(
+                &device,
+                &queue,
+                &adapter,
+                pack,
+                format,
+                world,
+                (&cancelled, &worker_progress),
+            )
+            .map(|p| p.with_attribute_ids(|| block_ids))
         };
         // A pack is not the game's code: a panic building it turns the pack off (#3525).
         // Video memory running out under it is neither's fault, whatever else failed after it:
@@ -416,6 +426,7 @@ impl Renderer {
                     thread,
                     label,
                     started,
+                    progress,
                     _cancel: CancelOnDrop(cancel),
                 });
             }
@@ -461,6 +472,12 @@ impl Renderer {
     pub fn shader_pack_loading(&self) -> bool {
         self.pack_loading.is_some() || self.native_pack_loader.is_loading()
     }
+
+    /// Finished and scheduled pipelines, once a classic pack has planned its jobs.
+    pub fn shader_job_counts(&self) -> Option<(usize, usize)> {
+        self.pack_loading.as_ref()?.progress.counts()
+    }
+
     /// Whether the classic shader pack has a running build.
     pub fn classic_shader_pack_loading(&self) -> bool {
         self.pack_loading.is_some()

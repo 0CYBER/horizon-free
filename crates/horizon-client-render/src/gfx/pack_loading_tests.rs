@@ -31,6 +31,7 @@ fn retired_pack_builds_wait_for_blocked_thread_on_teardown() {
 
     let loading = PackLoading {
         dimension: 0,
+        progress: Default::default(),
         _cancel: CancelOnDrop(cancel.clone()),
         thread,
         label: "blocked".into(),
@@ -79,6 +80,7 @@ fn retired_pack_builds_reaps_finished_and_ignores_panics() {
     let d = done.clone();
     let panicker = PackLoading {
         dimension: 0,
+        progress: Default::default(),
         _cancel: CancelOnDrop(Arc::new(AtomicBool::new(false))),
         thread: std::thread::spawn(move || {
             d.wait();

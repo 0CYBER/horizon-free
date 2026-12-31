@@ -54,6 +54,7 @@ mod targets;
 mod terrain;
 
 use build::*;
+pub(super) use compile::CompileProgress;
 use compile::*;
 use gpu_helpers::*;
 use terrain::can_share_terrain_pass;

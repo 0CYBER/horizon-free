@@ -1488,6 +1488,8 @@
   "horizon.graphics.os_thermal_limit": "The OS is holding the CPU below full speed to stay cool, which slows this game too.",
   "horizon.extras.shader_pack_key": "Shader pack key",
   "horizon.extras.shader_pack_key.tooltip": "Turns the picked shader pack off, or turns the last one back on. Click, then press a key; Escape unbinds it.",
+  "horizon.shaders.compiling": "Compiling shaders...",
+  "horizon.shaders.progress": "Compiling shaders (%s/%s)...",
   "horizon.shaders.toggled_off": "Shader pack %s turned off",
   "horizon.shaders.toggled_on": "Shader pack %s turned on",
   "horizon.shaders.none_picked": "No shader pack picked. Choose one under Options > Video Settings > Shaders > Shader Packs.",
