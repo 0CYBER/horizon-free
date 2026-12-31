@@ -22,6 +22,9 @@ use horizon_core::geometry::{Aabb, Vec3};
 use horizon_protocol::entity_data::Value;
 use mod_api::{EntityRef, Pose};
 
+/// Bound checked before an entity_size answer is stored on either copy.
+pub(super) const MAX_SIZE: f32 = 32.0;
+
 /// `EntityDimensions.makeBoundingBox(Vec3)`: centred horizontally on `position`,
 /// rising `height` from `position.y`.
 pub(in crate::game) fn make_bounding_box(position: Vec3, width: f32, height: f32) -> Aabb {
@@ -118,7 +121,7 @@ impl Game<'_> {
         // Invalid answers retain vanilla size, just like non-finite answers.
         let usable = size
             .iter()
-            .all(|v| v.is_finite() && *v >= 0.0 && *v <= 32.0);
+            .all(|v| v.is_finite() && *v >= 0.0 && *v <= MAX_SIZE);
         Some(SizeAnswer {
             pose,
             vanilla,

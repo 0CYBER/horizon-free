@@ -19,14 +19,28 @@ impl Game<'_> {
     pub(super) fn primed_tnt_hit(&self, reach: f64) -> Option<(&PrimedTnt, f64)> {
         let (eye, direction) = self.aim()?;
         let in_chain = self.camera_chain();
+        // Picks run several times a frame. Reject distant centres before
+        // fetching tracked poses. Even cached mod answers fit this envelope:
+        // half the width on either side and the full height above the feet.
+        // Leave an extra block for rounding. Check the actual box on a hit.
+        let size = f64::from(super::entity_sizes::MAX_SIZE);
+        let side = reach + size / 2.0 + 1.0;
         self.tnts
             .iter()
-            .filter(|tnt| tnt.id != 0 && !in_chain(tnt.id))
             .filter_map(|tnt| {
+                let p = tnt.position;
+                if tnt.id == 0
+                    || (p.x - eye[0]).abs() > side
+                    || (p.z - eye[2]).abs() > side
+                    || p.y - eye[1] > reach + 1.0
+                    || eye[1] - p.y > reach + size + 1.0
+                {
+                    return None;
+                }
                 let bounds =
                     self.client_copy_box(tnt.id, tnt.position, [0.98, 0.98, 0.15], tnt.bounds());
                 let distance = ray_box(eye, direction, reach, bounds)?;
-                (distance < reach).then_some((tnt, distance))
+                (distance < reach && !in_chain(tnt.id)).then_some((tnt, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }

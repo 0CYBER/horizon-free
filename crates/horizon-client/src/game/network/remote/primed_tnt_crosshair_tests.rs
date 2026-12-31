@@ -700,6 +700,41 @@ fn check_falling_blocks_and_camera_vehicle_chain() {
             );
             assert!(game.attack());
             assert_eq!(game.attack_ticks, 0);
+
+            let at = game.tnts[0].position;
+            game.add_primed_tnt(BlockPos::new(0, 65, 4), 0.0, 80, None, None);
+            game.tnts[1].position = at;
+            let tied_id = game.tnts[1].id;
+            assert_eq!(game.primed_tnt_hit(3.0).map(|(t, _)| t.id), Some(tnt_id));
+            game.remove_entity(tied_id as i32);
+
+            // At the size limit, the box can still reach the ray from a distant position.
+            let vanilla = [0.98, 0.98, 0.15];
+            for (position, size) in [
+                (Vec3::new(at.x, at.y, at.z + 16.0), [32.0, 0.98, 0.15]),
+                (Vec3::new(at.x, at.y - 31.0, at.z), [0.98, 32.0, 0.15]),
+            ] {
+                game.tnts[0].position = position;
+                track_test_entity(
+                    game,
+                    tnt_id,
+                    "minecraft:tnt",
+                    [position.x, position.y, position.z],
+                );
+                assert!(game.primed_tnt_hit(3.0).is_none());
+                game.remote
+                    .as_mut()
+                    .unwrap()
+                    .entities
+                    .get_mut(&(tnt_id as i32))
+                    .unwrap()
+                    .size_answer = Some(horizon_client::pose::SizeAnswer {
+                    pose: mod_api::Pose::Standing,
+                    vanilla,
+                    size: Some(size),
+                });
+                assert_eq!(game.primed_tnt_hit(3.0).map(|(t, _)| t.id), Some(tnt_id));
+            }
             game.remove_entity(tnt_id as i32);
 
             // A block a size answer made wider than the reach is picked by its box,
