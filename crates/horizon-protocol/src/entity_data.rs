@@ -756,11 +756,19 @@ pub fn decode_optional_unsigned_int(wire: i32) -> Option<i32> {
 pub struct EntityData;
 impl Codec<Vec<(u8, i32, Value)>> for EntityData {
     fn read(r: &mut Reader) -> Result<Vec<(u8, i32, Value)>> {
-        let mut out = Vec::new();
+        // A one-byte slot, serializer and integer followed by the end
+        // marker is common for a fuse. Guess only for small payloads.
+        // Neither a longer value nor trailing packet fields limit decoding.
+        let mut out = Vec::with_capacity(match r.remaining() {
+            4..=6 => 1,
+            7..=9 => 2,
+            10..=12 => 3,
+            _ => 0,
+        });
         loop {
             let index = r.u8()?;
             if index == 0xFF {
-                return Ok(out);
+                return Ok(if out.is_empty() { Vec::new() } else { out });
             }
             let wire_kind = r.varint()?;
             if wire_kind == 16 && ids::quirks().shoulder_parrots_as_nbt {
@@ -797,7 +805,7 @@ impl Codec<Vec<(u8, i32, Value)>> for EntityData {
                 Some(v) => out.push((index, kind, v)),
                 None => {
                     r.rest();
-                    return Ok(out);
+                    return Ok(if out.is_empty() { Vec::new() } else { out });
                 }
             }
         }
@@ -1410,6 +1418,24 @@ mod tests {
             ))
         );
         assert_eq!(r.u8().unwrap(), 99);
+    }
+
+    #[test]
+    fn a_short_counter_keeps_one_slot_and_stops_at_its_marker() {
+        let mut w = Writer::new();
+        let entries = vec![(8, serializer::INT, Value::Int(79))];
+        EntityData::write(&entries, &mut w);
+        let parsed = EntityData::read(&mut Reader::new(&w.data)).unwrap();
+        assert_eq!(parsed, entries);
+        assert_eq!(parsed.capacity(), 1);
+
+        // An embedded list can have trailing bytes. A guess about its
+        // length must never consume the next field or retain an empty slot.
+        let mut r = Reader::new(&[0xff, 4, 3, 2, 1]);
+        assert_eq!(EntityData::read(&mut r).unwrap().capacity(), 0);
+        assert_eq!(r.u8().unwrap(), 4);
+        let mut r = Reader::new(&[8, 1, 0x80, 0x80]);
+        assert!(EntityData::read(&mut r).is_err());
     }
 
     #[test]
