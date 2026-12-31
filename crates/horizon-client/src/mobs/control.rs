@@ -452,8 +452,37 @@ impl Mob {
         self.ai.jumping = self.ai.jump;
         self.ai.jump = false;
     }
+    /// `LivingEntity.tick`'s body target and `LivingEntity.tickHeadTurn`, which a player and a
+    /// mannequin keep: the body turns toward where it walks (backwards when walking back), or to
+    /// the look while the arm swings, and stays within 50 degrees of the look.
+    pub fn living_head_turn(&mut self) {
+        let dx = self.position.x - self.previous.x;
+        let dz = self.position.z - self.previous.z;
+        let mut target = self.body_yaw;
+        if (dx * dx + dz * dz) as f32 > 0.002_500_000_2 {
+            let walk = trig::atan2(dz, dx) as f32 * trig::RAD_TO_DEG - 90.0;
+            let facing = (wrap(self.yaw) - walk).abs();
+            target = if 95.0 < facing && facing < 265.0 {
+                walk - 180.0
+            } else {
+                walk
+            };
+        }
+        if self.anim.attack_anim > 0.0 {
+            target = self.yaw;
+        }
+        self.body_yaw += wrap(target - self.body_yaw) * 0.3;
+        let head = wrap(self.yaw - self.body_yaw);
+        if head.abs() > 50.0 {
+            self.body_yaw += head - head.signum() * 50.0;
+        }
+    }
     /// BodyRotationControl.clientTick (Mob.tickHeadTurn).
     pub fn body_rotation_tick(&mut self) {
+        // `Mannequin` is no `Mob`: it has no `BodyRotationControl`.
+        if &*self.kind.id == "minecraft:mannequin" {
+            return self.living_head_turn();
+        }
         // Shulker.ShulkerBodyRotationControl.clientTick is empty: the body
         // stays at 0 (recreateFromPacket), only the head turns.
         if self.species() == super::Species::Shulker {
@@ -507,6 +536,28 @@ mod body_rotation_tests {
     use super::*;
     use horizon_core::geometry::Vec3;
     use std::sync::Arc;
+
+    /// `LivingEntity.tickHeadTurn`: a mannequin's body stays 50 degrees behind its look, however
+    /// long it stands, and turns toward where it walks.
+    #[test]
+    fn a_mannequin_s_body_follows_its_look_like_a_player_s() {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.id = "minecraft:mannequin".into();
+        let mut m = Mob::new(1, Arc::new(kind), Vec3::ZERO, 0.0);
+        m.body_yaw = 0.0;
+        for (yaw, body) in [(40.0, 0.0), (90.0, 40.0)] {
+            (m.yaw, m.head_yaw) = (yaw, yaw);
+            for _ in 0..30 {
+                m.previous = m.position;
+                m.body_rotation_tick();
+            }
+            assert_eq!(m.body_yaw, body, "turned to {yaw}");
+        }
+        (m.yaw, m.previous) = (40.0, m.position);
+        m.position.z += 1.0;
+        m.body_rotation_tick();
+        assert!((m.body_yaw - 28.0).abs() < 1.0e-4, "{}", m.body_yaw);
+    }
 
     /// `BodyRotationControl.clientTick`: a standing mob whose head is turned 40 degrees squares
     /// its body up behind it, unless a mob rides it (`notCarryingMobPassengers`): then the body

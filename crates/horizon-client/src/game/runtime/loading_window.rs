@@ -409,6 +409,10 @@ pub(super) fn start_game<'a>(
         game.run_display_motion_fixture(std::path::Path::new(&directory))?;
         return Ok(None);
     }
+    if let Some(directory) = std::env::var_os("HORIZON_MANNEQUIN_TURN_FIXTURE") {
+        game.run_mannequin_turn_fixture(std::path::Path::new(&directory))?;
+        return Ok(None);
+    }
     if let Some(directory) = std::env::var_os("HORIZON_BOAT_AUTHORITY_FIXTURE") {
         game.run_boat_authority_fixture(std::path::Path::new(&directory))?;
         return Ok(None);
