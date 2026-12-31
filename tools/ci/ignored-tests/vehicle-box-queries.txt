@@ -1,1 +1,2 @@
 horizon-client game::boat_passengers::tests::a_vehicles_box_query_matches_a_walk_over_every_boat_and_minecart lib daily resources
+horizon-client game::machines::hopper_cart_transfer_tests::a_hopper_finds_resized_vehicles_even_after_the_listener_is_disabled lib daily resources

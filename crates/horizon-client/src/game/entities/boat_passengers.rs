@@ -8,7 +8,7 @@ use super::{
     Game,
     boats::{self, Boat},
     lan_mobs::guest_bounds,
-    minecarts::{self, CartIndex, Minecart},
+    minecarts::{self, Minecart},
 };
 use horizon_client::mobs::riders::RidingQuery;
 use horizon_client::{
@@ -45,10 +45,9 @@ const WALKS_BEFORE_GRID: u32 = 8;
 /// A list of boats or minecarts this short is walked: asking its grid costs about as much.
 const WALKED_VEHICLES: usize = 32;
 
-/// The slots, ascending, of the vehicles whose box may meet `area`: those the list's cell grid
-/// has near it, or every slot of a short list, of an area too big for the grid, and with native
-/// mods (whose `entity_size` answers can make a box any size). `size` is the `[width, height]`
-/// every box has otherwise.
+/// The slots, ascending, of vehicles whose box may meet `area`. The list's grid tracks
+/// writes even from mod callbacks. Only `entity_size` can extend a box beyond the vanilla
+/// reach, and its answer can outlive the listener being switched off.
 fn vehicle_slots<T: Joined>(
     list: &JoinList<T, false>,
     area: Aabb,
@@ -58,7 +57,10 @@ fn vehicle_slots<T: Joined>(
     // The room for rounding is what the queries for items and TNT leave.
     let reach = (width / 2.0).max(height) + 0.02;
     Some(list)
-        .filter(|list| list.len() > WALKED_VEHICLES && CartIndex::usable())
+        .filter(|list| {
+            list.len() > WALKED_VEHICLES
+                && !mod_api::__private::listened(mod_api::HookId::EntitySize)
+        })
         .and_then(|list| list.grid_indices([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z], reach))
         .unwrap_or_else(|| (0..list.len()).collect())
 }

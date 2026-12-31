@@ -233,3 +233,36 @@ fn hopper_cart_takes_one_item_a_tick() {
         );
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_hopper_finds_resized_vehicles_even_after_the_listener_is_disabled() {
+    struct Wide;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Wide {
+        fn entity_size(&self, _: &dyn mod_api::Host, event: &mut mod_api::EntitySizeEvent<'_>) {
+            event.size[0] = 12.0;
+        }
+    }
+
+    let mods = vec![mod_api::ModEntry::new("wide", Box::new(Wide))].into();
+    mod_platform::testing::with_mods(mods, || {
+        let mut resources = None;
+        let mut game = super::super::game_tests::tests::server_game(&mut resources);
+        // Both lists are long enough for the grid. The last two vehicles reach
+        // the hopper from a cell outside the search for vanilla-sized boxes.
+        for id in 1..=40 {
+            let at = Vec3::new(if id == 40 { 13.5 } else { 30.0 }, 65.0, 8.5);
+            game.boats
+                .push(Boat::new(id, "oak".into(), at, 0.0).with_chest());
+            game.carts
+                .push(Minecart::new(id + 100, CartKind::Chest, at));
+        }
+        let above = [8.5, 65.5, 8.5];
+        assert!(game.container_entities_at(above).is_empty());
+        game.native_boat_sizes();
+        game.native_cart_sizes();
+        assert!(mod_api::__private::set_mod_enabled("wide", false));
+        assert_eq!(game.container_entities_at(above), [140, 40]);
+    });
+}

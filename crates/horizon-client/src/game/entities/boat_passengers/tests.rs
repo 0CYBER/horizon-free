@@ -268,6 +268,23 @@ fn a_vehicles_box_query_matches_a_walk_over_every_mob() {
 #[test]
 #[ignore = "daily"]
 fn a_vehicles_box_query_matches_a_walk_over_every_boat_and_minecart() {
+    struct TickListener;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for TickListener {
+        fn server_tick(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            _: &mut mod_api::ServerTickEvent<'_>,
+        ) {
+        }
+    }
+
+    check_vehicle_queries();
+    let mods = vec![mod_api::ModEntry::new("tick", Box::new(TickListener))].into();
+    mod_platform::testing::with_mods(mods, check_vehicle_queries);
+}
+
+fn check_vehicle_queries() {
     use super::super::minecarts::{CartKind, Minecart};
     let mut resources = None;
     let mut game = super::super::game_tests::tests::server_game(&mut resources);
