@@ -7,7 +7,7 @@ RotationSegment.convertToDirection	inline	crates/horizon-world/src/level/place.r
 SideChainPart.whenDisconnectedFromTheRight	port	crates/horizon-world/src/level/shelf.rs::Part::disconnected_from_the_right	same table
 SideChainPart.whenDisconnectedFromTheLeft	port	crates/horizon-world/src/level/shelf.rs::Part::disconnected_from_the_left	same table
 BlockScanUtils.sectionBasedScan	inline	crates/horizon-world/src/level/timeline.rs::box_scan_order	gap: minor: only the visiting order; no section skip, no abort, no virtual AIR outside the world bounds
-BlockScanUtils.findBlocksInSection	inline	crates/horizon-client-render/src/light.rs::light_chunk	gap: minor: section loop only for light emitters; no generic predicate and consumer
+BlockScanUtils.findBlocksInSection	inline	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk	gap: minor: section loop only for light emitters; no generic predicate and consumer
 BlockScanUtils.findBlocksWithCache	inline	crates/horizon-client/src/mobs/world.rs::MobWorld::nearest_block	gap: minor: first match in Manhattan box order, used by mob goals; explicit position lists are not generalised
 WorldBorder.getDistanceToBorder	port	crates/horizon-core/src/geometry/border.rs::BorderGeometry::distance_to_border	-
 WorldBorder.lerpSizeBetween	port	crates/horizon-client-render/src/worldborder.rs::WorldBorder::lerp_between	-
@@ -36,8 +36,8 @@ ChunkAccess.getHeight	port	crates/horizon-world/src/heightmap.rs::Heightmap::hig
 ChunkAccess.addReferenceForStructure	inline	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::references	references are derived from the starts on each call; nothing is stored per chunk
 ChunkAccess.isYSpaceEmpty	skip:java	-	only a shortcut for PathNavigationRegion's all-air check; the block reads themselves are unchanged
 ChunkAccess.setBlockEntityNbt	port	crates/horizon-world/src/worldgen/generator_decoration.rs::World::set_block_entity	gap: minor: replaces any entry at the position; vanilla keeps a live block entity and stores NBT only as pending
-ChunkAccess.findBlockLightSources	port	crates/horizon-client-render/src/light.rs::light_chunk	light emitters are seeded from the palette in one pass over the region
-ChunkAccess.findBlocks	inline	crates/horizon-client-render/src/light.rs::light_chunk	gap: minor: only the light-emitter predicate; no generic predicate and consumer
+ChunkAccess.findBlockLightSources	port	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk	light emitters are seeded from the palette in one pass over the region
+ChunkAccess.findBlocks	inline	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk	gap: minor: only the light-emitter predicate; no generic predicate and consumer
 ChunkAccess.collectBiomesInPalette	port	crates/horizon-world/src/worldgen/biome_chunk.rs::BiomeRegion::present_in_chunk	one chunk at a time, sorted; the caller gathers the region
 ChunkAccess.carverBiome	port	crates/horizon-world/src/worldgen/generator/pipeline.rs::Pipeline::carver_biome	-
 ChunkAccess.fillBiomesFromNoise	port	crates/horizon-world/src/worldgen/biome_chunk.rs::BiomeChunk::fill	-
@@ -52,8 +52,8 @@ ChunkGeneratorStructureState.createForFlat	inline	crates/horizon-world/src/world
 ChunkGeneratorStructureState.createForNormal	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::new	-
 ChunkGeneratorStructureState.hasBiomesForStructureSet	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::new	keeps the sets with a structure in a possible biome
 ChunkGeneratorStructureState.getRingPositionsFor	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::ring_positions	-
-DataLayer.set	port	crates/horizon-client-render/src/light.rs::Slot::set_level_at	writes one nibble of the packed light byte
-DataLayer.packFilled	inline	crates/horizon-client-render/src/light.rs::pack_lighting	uniform layers are stored as one packed byte (0xF0 or 0)
+DataLayer.set	port	crates/horizon-client-render/src/light/relight.rs::Slot::set_level_at	writes one nibble of the packed light byte
+DataLayer.packFilled	inline	crates/horizon-client-render/src/light/chunk_light.rs::pack_lighting	uniform layers are stored as one packed byte (0xF0 or 0)
 DataLayer.getData	port	crates/horizon-protocol/src/chunk.rs::LightData::layers	-
 DataLayer.copy	skip:java	-	clone of the layer data
 DataLayer.toString	skip:debug	-	debug dump of the layer

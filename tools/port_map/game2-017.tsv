@@ -142,7 +142,7 @@ SignText.validateLineCounts	skip:java		codec check of four lines; Horizon fixes 
 SignText.withGlowingText	port	crates/horizon-client/src/game/interface/sign_edit.rs::Game::use_sign_applicator	glow ink sac
 SignText.withColor	port	crates/horizon-client/src/game/interface/sign_edit.rs::Game::use_sign_applicator	dye
 SignText.hasMessage	port	crates/horizon-client-render/src/signs.rs::SignText::is_empty	inverse of is_empty
-SignText.getRenderMessages	port	crates/horizon-client-render/src/block_entity_render.rs::sign_text_calls	lines drawn on the sign
+SignText.getRenderMessages	port	crates/horizon-client-render/src/block_entity_render/sign_text.rs::sign_text_calls	lines drawn on the sign
 SignText.filteredMessagesForSerialization	skip:service		chat-filtered sign text for clients; Horizon has no text filter
 SignText.hasAnyClickCommands	port	crates/horizon-client-render/src/signs.rs::SignText::has_any_click_commands	ticked in #3516; `SignText.hasAnyClickCommands` is cited at crates/horizon-client-render/src/signs.rs:81
 SignText.hasEditableText	skip:other		Horizon sign text has no click events, so every line is editable

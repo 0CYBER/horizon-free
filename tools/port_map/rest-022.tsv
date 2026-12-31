@@ -131,7 +131,7 @@ ProblemReporter.ScopedCollector.close	skip:other		log text for load problems; Ho
 RandomSource.createThreadLocalInstance	port	crates/horizon-client-render/src/random_source.rs::entity	gap: minor: seeds from a uniquifier and the clock, not ThreadLocalRandom
 SegmentedAnglePrecision.isSameAxis	skip:other		minor: no caller in 26.3 (dead helper)
 SegmentedAnglePrecision.fromDirection	port	crates/horizon-world/src/level/place.rs::rotation_segment_of
-SegmentedAnglePrecision.toDegrees	inline	crates/horizon-client-render/src/block_entity_render.rs::classify	the segment-to-angle step (segment * 22.5); minor: no wrap to -180..180, same rotation
+SegmentedAnglePrecision.toDegrees	inline	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	the segment-to-angle step (segment * 22.5); minor: no wrap to -180..180, same rotation
 SequencedPriorityIterator.add	inline	crates/horizon-world/src/worldgen/structure/jigsaw.rs::Placer::children	the priority queue insert is inside children
 SequencedPriorityIterator.computeNext	port	crates/horizon-world/src/worldgen/structure/jigsaw.rs::Placer::next	gap: minor: the queue is a BTreeMap, not a cache that switches queues
 SequencedPriorityIterator.switchCacheToNextHighestPrioQueue	inline	crates/horizon-world/src/worldgen/structure/jigsaw.rs::Placer::next	BTreeMap last_entry finds the highest priority queue

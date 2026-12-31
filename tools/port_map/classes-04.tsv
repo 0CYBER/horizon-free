@@ -217,7 +217,7 @@ ChunkStatusTasks.generateFeatures	port	crates/horizon-world/src/worldgen/generat
 ChunkStatusTasks.generateSpawn	port	crates/horizon-world/src/worldgen/spawn_finder.rs::find_spawn_position
 ChunkStatusTasks.generateStructureReferences	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::references
 ChunkStatusTasks.generateStructureStarts	port	crates/horizon-world/src/worldgen/generator_structures.rs::StructureState::starts_at
-ChunkStatusTasks.initializeLight	port	crates/horizon-client-render/src/light.rs::light_chunk
+ChunkStatusTasks.initializeLight	port	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk
 ChunkStatusTasks.isLighted	skip:other		status check; streaming tracks which chunks are lit
 ChunkStep.apply	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	stage advance
 ChunkStep.completeChunkGeneration	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	final stage hand-over

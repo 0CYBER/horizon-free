@@ -113,7 +113,7 @@ MapRenderer.extractDecorationRenderState	port	crates/horizon-client/src/game/blo
 MappableRingBuffer.currentBuffer	skip:other		GPU ring buffer bookkeeping
 MappableRingBuffer.rotate	skip:other		GPU ring buffer bookkeeping
 MappableRingBuffer.close	skip:other		GPU buffer release
-MultiblockChestResources.select	inline	crates/horizon-client-render/src/block_entity_render.rs::BlockEntityRenderer::render_one	single, left and right chest sprite chosen by ChestPart
+MultiblockChestResources.select	inline	crates/horizon-client-render/src/block_entity_render/draw.rs::BlockEntityRenderer::render_one	single, left and right chest sprite chosen by ChestPart
 MultiblockChestResources.map	skip:java		record mapping of the three sprites
 Octree.isClose	missing		unsure: vanilla flags sections next to the camera so the occlusion walk keeps them; not traced in Horizon's occlusion path
 Octree.AxisSorting.getAxisSorting	skip:java		traversal-order helper; Resident::visible sorts visible sections by distance

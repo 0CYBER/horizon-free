@@ -29,7 +29,7 @@ ShadowFeatureRenderer.prepare	port	crates/horizon-client/src/shadows.rs::shadow	
 ShadowFeatureRenderer.shadowVertex	inline	crates/horizon-client/src/shadows.rs::shadow	vertex push folded into shadow
 ShapeOutlineFeatureRenderer.buildGroup	port	crates/horizon-client-render/src/gfx.rs::outline_vertices	block selection outline edges as line vertices
 TextFeatureRenderer.buildGroup	skip:other		dispatch over text and background submits; each kind is covered below or by Horizon's text draw
-TextFeatureRenderer.renderText	port	crates/horizon-client-render/src/block_entity_render.rs::draw_text	the outline as the eight one-pixel offsets NORMAL under the text POLYGON_OFFSET; both share a mesh here, so the text is lifted 0.05 of a font pixel instead of z-fighting
+TextFeatureRenderer.renderText	port	crates/horizon-client-render/src/block_entity_render/sign_text.rs::draw_text	the outline as the eight one-pixel offsets NORMAL under the text POLYGON_OFFSET; both share a mesh here, so the text is lifted 0.05 of a font pixel instead of z-fighting
 TextFeatureRenderer.GlyphRenderer.acceptRenderable	skip:other		glyph sink for the text pass; Horizon's font pass draws the glyphs
 FeatureRenderPhase.Output.acceptFeatureGroup	skip:other		phase plumbing: hands sorted groups to the renderer pass
 SimpleFeatureRenderPhase	skip:other		submit, sort, shuffle (debug only) and clear of feature submits; Horizon sorts its own draws

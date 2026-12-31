@@ -51,7 +51,7 @@ ShaderManager.getPostChain	inline	crates/horizon-client-render/src/post_chain.rs
 ShaderManager.PostChainCache.getOrLoadPostChain	inline	crates/horizon-client-render/src/post_chain.rs::PostEffects::apply	the `chains` map holds each loaded chain (a miss as `None`) and a chain already there is reused, so a chain is built once
 ShaderManager.PostChainCache.loadPostChain	port	crates/horizon-client-render/src/post_chain.rs::PostEffects::load	targets, passes and pipelines are built from the config; a pass whose GLSL does not translate falls back to `post_chain.wgsl`, and a chain that still fails is skipped
 ShaderManager.PostChainCache.close	skip:other		releases post chains; Horizon has none
-Sheets.chooseSprite	port	crates/horizon-client-render/src/block_entity_render.rs::classify	gap: minor: the Christmas chest texture is picked outside this fn (block_entity_render.rs extended_christmas)
+Sheets.chooseSprite	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	gap: minor: the Christmas chest texture is picked outside this fn (block_entity_render.rs extended_christmas)
 SkyRenderer.<init>	inline	crates/horizon-client-render/src/gfx/pack_sky.rs::PackSky::new	gap: minor: builds the disc, sunset fan, stars and void up front; sun and moon quads are built per frame in game.rs celestial_geometry
 SkyRenderer.extractRenderState	port	crates/horizon-client-render/src/environment.rs::Environment::sample	gap: minor: the End flash state is read in game/world/end.rs (end_flash_sky)
 SkyRenderer.render	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	sky pass; the frame's sky and dark-disc flags come from Game::render
@@ -103,7 +103,7 @@ SubmitNodeCollection.submitLeash	port	crates/horizon-client/src/game/entities/le
 SubmitNodeCollection.submitModel	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::mob_geometry_inner	mob models
 SubmitNodeCollection.submitCrumblingOverlay	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::cracks	the destroy-stage crack sprites over each breaking block (own and other players', within 32 blocks), drawn by the renderer; the ordered-collector half is recorded under OrderedSubmitNodeCollector.submitCrumblingOverlay
 SubmitNodeCollection.submitMovingBlock	port	crates/horizon-client/src/game/blocks/moving_pistons.rs::Game::moving_piston_geometry	moving piston blocks
-SubmitNodeCollection.submitBlockModel	port	crates/horizon-client-render/src/block_entity_render.rs::BlockEntityRenderer::render_block	gap: minor: block models driven by block entities only
+SubmitNodeCollection.submitBlockModel	port	crates/horizon-client-render/src/block_entity_render/draw.rs::BlockEntityRenderer::render_block	gap: minor: block models driven by block entities only
 SubmitNodeCollection.getOutlineRenderType	inline	crates/horizon-client-render/src/gfx.rs::Renderer::draw_outline	one outline pass; the render type choice is folded into it
 SubmitNodeCollection.submitBreakingBlockModel	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::cracks	vanilla redraws the model parts with the crumbling RenderType (SheetedDecal UVs); Horizon draws the same baked quads with decal UVs and the crumbling blend (breaking::geometry), geometry-matched by tools/test_breaking_model_parity.py
 SubmitNodeCollection.submitShapeOutline	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_outline	block shape outline (selection box)

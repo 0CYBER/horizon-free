@@ -7,18 +7,18 @@ ServerPlayerGameMode.abortDestroyBlock	inline	crates/horizon-client/src/game/net
 ServerPlayerGameMode.destroyAndAck	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	the sequence ack every PlayerAction arm sends first (Hub::ack); the ABORT arm also sends the state/crack clear
 SimulationChunkTracker.getLevel	port	crates/horizon-client/src/ticket_levels.rs::Map::get	simulation level per chunk, 33 where no ticket reaches
 SimulationChunkTracker.setLevel	inline	crates/horizon-client/src/ticket_levels/field.rs::Params::levels	per-cell simulation level from player and other ticket strengths
-ThreadedLevelLightEngine.checkBlock	inline	crates/horizon-client-render/src/light.rs::relight	a block change relights resident chunks directly, no queued PRE_UPDATE task
+ThreadedLevelLightEngine.checkBlock	inline	crates/horizon-client-render/src/light/relight.rs::relight	a block change relights resident chunks directly, no queued PRE_UPDATE task
 ThreadedLevelLightEngine.updateChunkStatus	skip:other		Horizon lights a chunk in one flood fill and keeps no per-section light state to reset
 ThreadedLevelLightEngine.updateSectionStatus	skip:other		no per-section empty flags: light_chunk reads the sections directly
-ThreadedLevelLightEngine.propagateLightSources	inline	crates/horizon-client-render/src/light.rs::light_chunk	light_chunk seeds sky and block sources and propagates in one pass
+ThreadedLevelLightEngine.propagateLightSources	inline	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk	light_chunk seeds sky and block sources and propagates in one pass
 ThreadedLevelLightEngine.setLightEnabled	skip:other		no light-enabled flag per chunk; relight only touches resident, lit chunks
-ThreadedLevelLightEngine.queueSectionData	inline	crates/horizon-client-render/src/light.rs::update_light_layers	light layers from a chunk packet are applied at once, not queued
+ThreadedLevelLightEngine.queueSectionData	inline	crates/horizon-client-render/src/light/layers.rs::update_light_layers	light layers from a chunk packet are applied at once, not queued
 ThreadedLevelLightEngine.addTask	skip:java		light thread task queue
 ThreadedLevelLightEngine.retainData	skip:other		no retained light data between chunk statuses
 ThreadedLevelLightEngine.initializeLight	skip:other		INITIALIZE_LIGHT step marks sections and enables light; Horizon has no such step before light_chunk
-ThreadedLevelLightEngine.lightChunk	port	crates/horizon-client-render/src/light.rs::light_chunk	the chunk's light is computed from its 3x3 neighbourhood
+ThreadedLevelLightEngine.lightChunk	port	crates/horizon-client-render/src/light/chunk_light.rs::light_chunk	the chunk's light is computed from its 3x3 neighbourhood
 ThreadedLevelLightEngine.tryScheduleUpdate	skip:java		schedules the light thread
-ThreadedLevelLightEngine.runUpdate	inline	crates/horizon-client-render/src/light.rs::relight	runLightUpdates: decrease then increase passes, run directly on the changed positions
+ThreadedLevelLightEngine.runUpdate	inline	crates/horizon-client-render/src/light/relight.rs::relight	runLightUpdates: decrease then increase passes, run directly on the changed positions
 ThreadedLevelLightEngine.waitForPendingTasks	skip:java		future that completes when the light queue drains
 ThrottlingChunkTaskDispatcher.popTasks	skip:other		caps chunk tasks in flight; Horizon schedules chunk work on its own worker pool
 ThrottlingChunkTaskDispatcher.getDebugStatus	skip:debug
