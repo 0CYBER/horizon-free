@@ -88,15 +88,16 @@ fn consume() -> Interaction {
 /// `ItemUtils.createFilledResult`: `new` for one item of the stack in `player`'s hand. In
 /// creative (with `limit_creative`) the hand is kept and `new` added unless the inventory has
 /// it; otherwise one item of the hand is used up, and `new` takes its place when it was the
-/// last, else goes into the inventory, else is dropped.
-pub fn create_filled_result(player: &mut dyn Player, new: ItemStack, limit_creative: bool) {
+/// last, else goes into the inventory, else is dropped. Whether `new` went into the inventory:
+/// `Inventory.add` empties the stack it takes.
+pub fn create_filled_result(player: &mut dyn Player, new: ItemStack, limit_creative: bool) -> bool {
     let creative = player.creative();
     if limit_creative && creative {
         if !player.contains(&new) {
             let mut new = new;
-            player.add(&mut new);
+            return player.add(&mut new);
         }
-        return;
+        return false;
     }
     let hand = player.hand();
     if !creative && let Some(held) = hand.as_mut() {
@@ -107,12 +108,14 @@ pub fn create_filled_result(player: &mut dyn Player, new: ItemStack, limit_creat
     }
     if hand.is_none() {
         *hand = Some(new);
-        return;
+        return false;
     }
     let mut new = new;
-    if !player.add(&mut new) {
+    let added = player.add(&mut new);
+    if !added {
         player.drop_stack(new);
     }
+    added
 }
 
 /// `LayeredCauldronBlock.handleEntityOnFireInside`: a burning entity in a

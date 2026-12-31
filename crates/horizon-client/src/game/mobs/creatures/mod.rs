@@ -864,12 +864,30 @@ impl Game<'_> {
             return;
         };
         let target = self.mob_entity(mob);
-        let empty = ItemStack::new("minecraft:air", 0);
-        self.trigger_item_entity(
-            "minecraft:player_interacted_with_entity",
-            used.unwrap_or(&empty),
-            &target,
-        );
+        self.trigger_taken_click(used, &target);
+    }
+    /// The end of `Bucketable.bucketMobPickup`: `bucket` holds the mob and takes the place of the
+    /// empty one in the hand, `filled_bucket` fires, and the mob leaves its lead and the level.
+    pub(super) fn bucket_mob(&mut self, index: usize, bucket: &str) {
+        let id = self.mobs[index].id;
+        let mut filled = ItemStack::new(bucket, 1);
+        filled.extra = Some(std::sync::Arc::new(
+            horizon_client::entity_nbt::bucket_components(&self.mobs[index]),
+        ));
+        if self.filled_result_in(self.held_slot(), filled.clone(), false) {
+            // The trigger reads the stack that `Inventory.add` emptied.
+            filled = ItemStack::new("minecraft:air", 0);
+        }
+        self.trigger_item("minecraft:filled_bucket", &filled);
+        // Leashable.dropLeash, then discard: a reward function may have taken the mob away.
+        self.break_leash(id, true, false);
+        if let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id) {
+            mob.removed = true;
+        }
+        if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone()) {
+            let species = bucket.trim_end_matches("_bucket");
+            self.native_player_bucket_entity(player, &name, id as i32, species);
+        }
     }
     /// Right click on a mob (Mob.interact / mobInteract), on the mob under the
     /// crosshair or on the one a guest's interact packet named: returns true

@@ -31,6 +31,7 @@ horizon_mod_runtime::impl_attachment_lifetime!(Knot);
 /// The item context of a leash success (`InteractionResult.Success`): tying
 /// held mobs to this one and the holder's detach are `withoutItem`, so item
 /// criteria see an empty hand; shears and a new lead keep the used item.
+#[derive(PartialEq, Eq)]
 pub(super) enum LeashInteraction {
     WithItem,
     WithoutItem,
@@ -1077,7 +1078,13 @@ impl Game<'_> {
             .filter(|&i| self.mobs[i].extra.leash == Some(Holder::Knot(knot_pos)))
             .collect();
         let existing_boats = self.boats_on(Holder::Knot(knot_pos));
-        let held_item = self.held().map(|s| s.item.to_string());
+        let used = self.held().cloned();
+        let held_item = used.as_ref().map(|s| s.item.to_string());
+        // For PlayerInteractTrigger below: the click may take the knot away.
+        let clicked = knot_hit
+            .then(|| self.level_entity(self.knot_id(knot_pos) as i32))
+            .flatten()
+            .map(|knot| self.clicked_view(knot));
         let sneaking = self.keys.held(Action::Sneak);
         // `Entity.shearOffAllLeashConnections`: shears snip every lead on the knot. A knot with
         // none drops nothing, so `dropAllLeashConnections` is false: no event, snip or wear, and
@@ -1096,6 +1103,9 @@ impl Game<'_> {
             self.audio
                 .play("minecraft:item.shears.snip", Some(at), 1.0, 1.0);
             self.damage_held_tool();
+            if let Some(target) = &clicked {
+                self.trigger_taken_click(used.as_ref(), target);
+            }
             return true;
         }
         let in_hand = self.player_leashed(center);
@@ -1154,6 +1164,9 @@ impl Game<'_> {
             };
             self.lead_game_event("minecraft:block_attach", event_at);
             self.lead_sound("tied", at);
+            if let Some(target) = &clicked {
+                self.trigger_taken_click(used.as_ref(), target);
+            }
             self.swing_arm();
         }
         attached

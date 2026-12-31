@@ -221,7 +221,6 @@ impl Game<'_> {
     /// (`SulfurCube.canBePickedUpWithBucket`: an empty bucket), as the water
     /// bucket's mobs are picked up in `interact_mob`.
     fn bucket_sulfur_cube(&mut self, index: usize) {
-        let held = self.held().cloned();
         let m = &self.mobs[index];
         self.audio.play(
             "minecraft:item.bucket.fill_sulfur_cube",
@@ -229,25 +228,7 @@ impl Game<'_> {
             1.0,
             1.0,
         );
-        // getBucketItemStack, then saveToBucketTag.
-        let mut filled = ItemStack::new("minecraft:sulfur_cube_bucket", 1);
-        filled.extra = Some(std::sync::Arc::new(
-            horizon_client::entity_nbt::bucket_components(m),
-        ));
-        self.trigger_item("minecraft:filled_bucket", &filled);
-        // PlayerInteractTrigger: the bucket as it was, and the cube picked up.
-        if let Some(stack) = &held {
-            let target = self.mob_entity(&self.mobs[index]);
-            self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, &target);
-        }
-        let id = self.mobs[index].id;
-        // Leashable.dropLeash, then discard.
-        self.break_leash(id, true, false);
-        self.mobs[index].removed = true;
-        self.filled_result_in(self.held_slot(), filled, false);
-        if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone()) {
-            self.native_player_bucket_entity(player, &name, id as i32, "minecraft:sulfur_cube");
-        }
+        self.bucket_mob(index, "minecraft:sulfur_cube_bucket");
     }
     /// The resident sulfur cubes whose adopted body (`adopted_body`, the
     /// body `collectEquipmentChanges` last took) explodes, with its fuse:

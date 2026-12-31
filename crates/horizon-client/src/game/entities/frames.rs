@@ -682,6 +682,7 @@ impl Game<'_> {
         }
         let at = center(&self.item_frames[i]);
         let entity_id = self.item_frames[i].id;
+        let used = self.held().cloned();
         let action;
         if self.item_frames[i].item.is_none() {
             let Some(held) = self.held().cloned() else {
@@ -739,6 +740,7 @@ impl Game<'_> {
                 rotation.rem_euclid(8) as u8,
             );
         }
+        self.entity_took_click(super::commands::Target::Frame(entity_id), used.as_ref());
         self.swing_arm();
         true
     }

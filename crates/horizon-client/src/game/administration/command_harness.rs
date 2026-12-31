@@ -957,7 +957,7 @@ impl Game<'_> {
     }
 
     fn harness_mob_interact(&mut self, op: &Value) -> Result<()> {
-        // The owner's real Interact packet on a live mob, by UUID.
+        // The owner's real Interact packet on a live mob, by UUID, with the off hand for `hand` 1.
         let uuid = u128::from_str_radix(
             &op["uuid"]
                 .as_str()
@@ -987,7 +987,7 @@ impl Game<'_> {
                 horizon_protocol::packets::play::Serverbound::Interact(
                     horizon_protocol::packets::play::Interact {
                         id: id as i32,
-                        hand: 0,
+                        hand: op["hand"].as_i64().unwrap_or(0) as _,
                         location: [0.0; 3],
                         secondary: false,
                     },
@@ -1403,16 +1403,26 @@ impl Game<'_> {
     }
 
     fn harness_entity_interact(&mut self, op: &Value, deadline: Instant) -> Result<()> {
-        // The owner's real Interact packet on any live entity, by UUID.
+        // The owner's real Interact packet on any live entity, by UUID, or on the leash knot
+        // of the fence at `knot`.
         self.harness_accept_teleport(deadline)?;
-        let uuid = op["uuid"].as_str().ok_or("entity click: missing UUID")?;
-        let uuid = u128::from_str_radix(&uuid.replace('-', ""), 16)?;
+        let uuid = match op["uuid"].as_str() {
+            Some(uuid) => Some(u128::from_str_radix(&uuid.replace('-', ""), 16)?),
+            None if op["knot"].is_array() => None,
+            None => return Err("entity click: missing UUID".into()),
+        };
+        let fence = std::array::from_fn(|i| op["knot"][i].as_i64().unwrap_or(0) as i32);
         let location = std::array::from_fn(|i| op["at"][i].as_f64().unwrap_or(0.0));
         let conn = self.harness_owner_menu()?.0;
         self.in_owner_level(|g| -> Result<()> {
             // One that is gone takes no click, as in the oracle.
-            let target = g.target_by_uuid(uuid);
-            if let Some(id) = target.and_then(super::native_entities::target_id) {
+            let id = match uuid {
+                Some(uuid) => g
+                    .target_by_uuid(uuid)
+                    .and_then(super::native_entities::target_id),
+                None => g.knot_ids.get(&fence).copied(),
+            };
+            if let Some(id) = id {
                 g.lan_guest_packet(
                     conn,
                     horizon_protocol::packets::play::Serverbound::Interact(

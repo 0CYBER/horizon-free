@@ -209,13 +209,49 @@ impl Game<'_> {
         };
         let player = self.acting_player_uuid();
         let timestamp = self.world.game_time;
-        self.others.update(index, |o| {
+        let id = self.others[index].id;
+        let taken = self.others.update(index, |o| {
             let Some(state) = o.interaction.as_mut() else {
                 return false;
             };
             state.interaction = Some(super::interactions::PlayerAction { player, timestamp });
             true
-        })
+        });
+        if taken {
+            let used = self.held().cloned();
+            self.entity_took_click(commands::Target::Other(id), used.as_ref());
+        }
+        taken
+    }
+
+    /// PlayerInteractTrigger for a click that `entity`, which is no mob, took: with the hand's
+    /// stack as it was, empty or not, and the entity as the click left it.
+    pub(super) fn entity_took_click(&mut self, entity: commands::Target, used: Option<&ItemStack>) {
+        let target = self.clicked_view(entity);
+        self.trigger_taken_click(used, &target);
+    }
+
+    /// `entity` as the criteria of a taken click read it.
+    pub(super) fn clicked_view(
+        &mut self,
+        entity: commands::Target,
+    ) -> horizon_client::advancements::EntityView {
+        let mut view = self.entity_view_of(entity);
+        view.nbt = self.predicate_nbt(|game| game.entity_tag_to_compare(entity));
+        view
+    }
+
+    pub(super) fn trigger_taken_click(
+        &mut self,
+        used: Option<&ItemStack>,
+        target: &horizon_client::advancements::EntityView,
+    ) {
+        let empty = ItemStack::new("minecraft:air", 0);
+        self.trigger_item_entity(
+            "minecraft:player_interacted_with_entity",
+            used.unwrap_or(&empty),
+            target,
+        );
     }
 
     /// Asks the mods whether the acting guest may empty `stack` at `pos`

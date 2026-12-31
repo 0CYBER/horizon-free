@@ -327,6 +327,7 @@ impl Game<'_> {
         }
         let sneaking = self.keys.held(Action::Sneak);
         let held = self.held().cloned();
+        let cart = super::commands::Target::Cart(self.carts[i].id);
         match self.carts[i].kind {
             CartKind::Rideable => {
                 let id = self.carts[i].id;
@@ -334,11 +335,7 @@ impl Game<'_> {
                 if sneaking || self.cart_is_vehicle(id) {
                     return false;
                 }
-                self.start_riding_target(
-                    super::commands::Target::Player,
-                    super::commands::Target::Cart(id),
-                    false,
-                );
+                self.start_riding_target(super::commands::Target::Player, cart, false);
             }
             // AbstractMinecartContainer.interact: no sneak check.
             CartKind::Chest | CartKind::Hopper => self.open_cart_container(i),
@@ -375,10 +372,17 @@ impl Game<'_> {
             // MinecartCommandBlock.interact: a game master gets SUCCESS (the
             // client opens the editor, `open_cart_command_block`), anyone else
             // PASSes to the held item. SUCCESS swings on the client only.
-            CartKind::CommandBlock => return self.can_use_game_master_blocks(),
+            CartKind::CommandBlock => {
+                let used = self.can_use_game_master_blocks();
+                if used {
+                    self.entity_took_click(cart, held.as_ref());
+                }
+                return used;
+            }
             // MinecartSpawner has no interact of its own (`Entity.interact` passes).
             CartKind::Spawner => return false,
         }
+        self.entity_took_click(cart, held.as_ref());
         self.swing_arm();
         true
     }

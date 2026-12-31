@@ -119,13 +119,13 @@ impl Game<'_> {
         slot: usize,
         filled: ItemStack,
         limit_creative: bool,
-    ) {
+    ) -> bool {
         let mut held = HeldSlot {
             game: self,
             slot,
             dropper: None,
         };
-        cauldron::create_filled_result(&mut held, filled, limit_creative);
+        cauldron::create_filled_result(&mut held, filled, limit_creative)
     }
     /// `Inventory.add`, and `Player.drop(stack, false)` for what it refuses: thrown along the
     /// view, or gone in creative.

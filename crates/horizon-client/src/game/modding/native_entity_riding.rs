@@ -681,7 +681,10 @@ impl Game<'_> {
                 }
                 self.riding = Some(vehicle_id);
                 self.seat_acting_player(vehicle_id);
+                // `Entity.startRiding` still succeeds when a reward takes the rider off again.
+                let boarded = self.native_vehicle_id(rider) == Some(vehicle_id);
                 self.trigger_player("minecraft:started_riding");
+                return boarded;
             }
             Target::Mob(id) => {
                 horizon_client::mobs::riders::link(&mut self.mobs, id, vehicle_id);

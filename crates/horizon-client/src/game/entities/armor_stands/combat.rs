@@ -260,8 +260,13 @@ impl Game<'_> {
             // alive or not (`NameTagItem` succeeds either way).
             let ctx = self.who_context(Some(Who::Player), None);
             self.post_game_event("minecraft:entity_interact", at, ctx);
+            self.entity_took_click(super::commands::Target::Stand(id), held.as_ref());
             self.swing_arm();
             return true;
+        }
+        // `ArmorStand.interact`: a marker passes.
+        if self.armor_stands[i].marker {
+            return false;
         }
         let a = &self.armor_stands[i];
         let slot = match &held {
@@ -364,6 +369,7 @@ impl Game<'_> {
             };
             (placed, taken)
         });
+        let used = held.clone();
         // ArmorStand.swapItem.
         match held {
             // A player with infinite materials puts a copy of one on an empty
@@ -394,10 +400,11 @@ impl Game<'_> {
         self.world
             .modified
             .insert(((p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4));
+        let id = self.armor_stands[i].id;
         if let Some((placed, taken)) = moved
             && let Some(player) = self.lan_acting_uuid
         {
-            let stand = self.armor_stands[i].id as i32;
+            let stand = id as i32;
             let slot_name = ["mainhand", "offhand", "feet", "legs", "chest", "head"][slot];
             let hand = match self.hand {
                 horizon_client::first_person::Hand::Main => "main_hand",
@@ -412,6 +419,7 @@ impl Game<'_> {
                 taken.as_ref(),
             );
         }
+        self.entity_took_click(super::commands::Target::Stand(id), used.as_ref());
         self.swing_arm();
         true
     }

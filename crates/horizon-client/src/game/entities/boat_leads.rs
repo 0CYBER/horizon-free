@@ -11,7 +11,7 @@
 //! that client's position back (`handleMoveVehicle`), so vanilla never moves
 //! it by the rope either. Here the pull lands on the server's copy and the
 //! rider's client overwrites it the same way (`tick_boats`).
-use super::{Game, boats::Boat};
+use super::{Game, boats::Boat, leads::LeashInteraction};
 use horizon_client::actions::Action;
 use horizon_client::mobs::leash::{self, Holder, HolderState, Pending};
 use horizon_core::geometry::Vec3;
@@ -520,9 +520,9 @@ impl Game<'_> {
         }
     }
 
-    /// `Entity.interact`'s lead part for the boat at `i`; whether it took
-    /// the click.
-    pub(super) fn interact_boat_leash(&mut self, i: usize) -> bool {
+    /// `Entity.interact`'s lead part for the boat at `i`: the item context when
+    /// it took the click.
+    pub(super) fn interact_boat_leash(&mut self, i: usize) -> Option<LeashInteraction> {
         let item = self.held().map(|s| s.item.to_string());
         let c = center(&self.boats[i]);
         let at = [c.x, c.y, c.z];
@@ -535,7 +535,7 @@ impl Game<'_> {
         {
             self.lead_game_event("minecraft:entity_action", at);
             self.lead_sound("tied", at);
-            return true;
+            return Some(LeashInteraction::WithoutItem);
         }
         // Entity.shearOffAllLeashConnections: its own lead and every one
         // hanging on it.
@@ -559,7 +559,7 @@ impl Game<'_> {
                 self.audio
                     .play("minecraft:item.shears.snip", Some(at), 1.0, 1.0);
                 self.damage_held_tool();
-                return true;
+                return Some(LeashInteraction::WithItem);
             }
         }
         if self.boat_led_by_player(i) {
@@ -568,7 +568,7 @@ impl Game<'_> {
             self.release_stored_boat_leash(i, drop);
             self.lead_game_event("minecraft:entity_interact", at);
             self.lead_sound("untied", at);
-            return true;
+            return Some(LeashInteraction::WithoutItem);
         }
         let taken_by_player = self.boats[i].leash == Some(Holder::Player);
         if item.as_deref() == Some("minecraft:lead") && !taken_by_player {
@@ -576,7 +576,7 @@ impl Game<'_> {
             if self.boat_can_attach(i, player) {
                 self.release_stored_boat_leash(i, true);
                 let Some(i) = self.boats.iter().position(|boat| boat.id == id) else {
-                    return true;
+                    return Some(LeashInteraction::WithItem);
                 };
                 let player_uuid = self.acting_player_uuid();
                 self.boats.update(i, |b| {
@@ -593,10 +593,10 @@ impl Game<'_> {
                         *self.held_mut() = None;
                     }
                 }
-                return true;
+                return Some(LeashInteraction::WithItem);
             }
         }
-        false
+        None
     }
 
     /// The leads on boats that hang on a player or a mob, for the entity

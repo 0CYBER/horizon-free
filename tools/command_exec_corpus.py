@@ -3175,6 +3175,18 @@ def advancement_reward_fixtures(group_names):
         except ImportError:
             from command_exec_groups import mob_click_advancements
         fixtures.update(mob_click_advancements.advancements())
+    if 'entity click advancements' in group_names:
+        try:
+            from .command_exec_groups import entity_click_advancements
+        except ImportError:
+            from command_exec_groups import entity_click_advancements
+        fixtures.update(entity_click_advancements.advancements())
+    if 'mob bucket advancements' in group_names:
+        try:
+            from .command_exec_groups import mob_bucket_advancements
+        except ImportError:
+            from command_exec_groups import mob_bucket_advancements
+        fixtures.update(mob_bucket_advancements.advancements())
     if 'inventory changed components' in group_names:
         def sword(predicates):
             return {'criteria': {'held': {'trigger': 'minecraft:inventory_changed', 'conditions': {
@@ -3256,6 +3268,18 @@ def function_return_fixtures(group_names):
         except ImportError:
             from wolf_anger_corpus import functions as anger_functions
         functions.update(anger_functions())
+    if 'entity click advancements' in group_names:
+        try:
+            from .command_exec_groups import entity_click_advancements
+        except ImportError:
+            from command_exec_groups import entity_click_advancements
+        functions.update(entity_click_advancements.functions())
+    if 'mob bucket advancements' in group_names:
+        try:
+            from .command_exec_groups import mob_bucket_advancements
+        except ImportError:
+            from command_exec_groups import mob_bucket_advancements
+        functions.update(mob_bucket_advancements.functions())
     if 'macro source type error' in group_names:
         functions.update({'command_macro:apply': '$scoreboard players add #hits macro_error $(amount)\n',
                           'command_macro:admit': 'scoreboard players add #admit macro_error 1\n',
