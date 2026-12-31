@@ -39,7 +39,8 @@ def main():
     sources = [Path(__file__), source, source.parent / 'ParityData.java', lab.ROOT / 'Cargo.lock',
                lab.ROOT / 'crates/horizon-client/src/game.rs',
                lab.ROOT / 'crates/horizon-client/src/game/blocks/block_entity_anims.rs',
-               lab.ROOT / 'crates/horizon-client/src/game/blocks/spill.rs']
+               lab.ROOT / 'crates/horizon-client/src/game/blocks/spill.rs',
+               lab.ROOT / 'crates/horizon-gameplay/src/spill/level.rs']
     hashes = base.source_hashes(sources)
 
     def run(command, label, **kwargs):

@@ -3350,3 +3350,297 @@ horizon_client::game::repro::stamp  kind=fn  #32290
 horizon_client::game::repro::unique_dest  kind=fn  #32290
 horizon_client::game::repro::write_bundle  kind=fn  #32290
 horizon_client_lib::projectiles::BorderStop  kind=struct  #32290
+horizon_client::game::lan_mobs::GuestViews  kind=type  #32291
+horizon_client::game::lan_mobs::Present  kind=struct  #32291
+horizon_client::game::lan_mobs::Present::adventure  kind=field  #32291
+horizon_client::game::lan_mobs::Present::alive  kind=field  #32291
+horizon_client::game::lan_mobs::Present::creative  kind=field  #32291
+horizon_client::game::lan_mobs::Present::eye  kind=field  #32291
+horizon_client::game::lan_mobs::Present::height  kind=field  #32291
+horizon_client::game::lan_mobs::Present::omen  kind=field  #32291
+horizon_client::game::lan_mobs::Present::position  kind=field  #32291
+horizon_client::game::lan_mobs::Present::spectator  kind=field  #32291
+horizon_client::game::lan_mobs::Present::uuid  kind=field  #32291
+horizon_client::game::lan_mobs::VibrationPlayer  kind=enum  #32291
+horizon_client::game::lan_mobs::VibrationPlayer::Named::0  kind=field  #32291
+horizon_client::game::lan_mobs::acts_on_player  kind=fn  #32291
+horizon_client::game::lan_mobs::choose  kind=fn  #32291
+horizon_client::game::lan_mobs::fights_player  kind=fn  #32291
+horizon_client::game::lan_mobs::guest_block_trigger_boxes  kind=fn  #32291
+horizon_client::game::lan_mobs::guest_bounds  kind=fn  #32291
+horizon_client::game::lan_mobs::guest_view  kind=fn  #32291
+horizon_client::game::lan_mobs::omen_of  kind=fn  #32291
+horizon_client::game::lan_mobs::player_for  kind=fn  #32291
+horizon_client::game::lan_mobs::vibration_player  kind=fn  #32291
+horizon_client::game::lan_particles::QueuedParticle  kind=struct  #32291
+horizon_client::game::lan_particles::QueuedParticle::at  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::count  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::dimension  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::force  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::options  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::randomization  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::speed  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::spread  kind=field  #32291
+horizon_client::game::lan_particles::QueuedParticle::state  kind=field  #32291
+horizon_client::game::lan_particles::explosion_audience  kind=fn  #32291
+horizon_client::game::lan_particles::explosion_near  kind=fn  #32291
+horizon_client::game::lan_particles::explosion_packet  kind=fn  #32291
+horizon_client::game::lan_particles::legacy_effect_options  kind=fn  #32291
+horizon_client::game::lan_particles::mod_particle_options  kind=fn  #32291
+horizon_client::game::lan_particles::mod_particle_with_data  kind=fn  #32291
+horizon_client::game::lan_particles::packet_particle_count  kind=fn  #32291
+horizon_client::game::lan_particles::particle_position_source  kind=fn  #32291
+horizon_client::game::lan_particles::powder_snow_velocity  kind=fn  #32291
+horizon_client::game::lan_particles::rgb  kind=fn  #32291
+horizon_client::game::lan_particles::rgba  kind=fn  #32291
+horizon_client::game::lan_particles::send_hub_level_particles  kind=fn  #32291
+horizon_client::game::lan_particles::send_native_nearby  kind=fn  #32291
+horizon_client::game::lan_particles::spread  kind=fn  #32291
+horizon_client::game::lightning::Bolt  kind=struct  #32291
+horizon_client::game::lightning::Bolt::at  kind=field  #32291
+horizon_client::game::lightning::Bolt::cause  kind=field  #32291
+horizon_client::game::lightning::Bolt::converted  kind=field  #32291
+horizon_client::game::lightning::Bolt::fires  kind=field  #32291
+horizon_client::game::lightning::Bolt::flashes  kind=field  #32291
+horizon_client::game::lightning::Bolt::hit  kind=field  #32291
+horizon_client::game::lightning::Bolt::hit_items  kind=field  #32291
+horizon_client::game::lightning::Bolt::id  kind=field  #32291
+horizon_client::game::lightning::Bolt::life  kind=field  #32291
+horizon_client::game::lightning::Bolt::random  kind=field  #32291
+horizon_client::game::lightning::Bolt::seed  kind=field  #32291
+horizon_client::game::lightning::Bolt::spared  kind=field  #32291
+horizon_client::game::lightning::Bolt::uuid  kind=field  #32291
+horizon_client::game::lightning::Bolt::visual_only  kind=field  #32291
+horizon_client::game::lightning::block_position  kind=fn  #32291
+horizon_client::game::lightning::in_viewer_box  kind=fn  #32291
+horizon_client::game::lightning::lightning_search_box  kind=fn  #32291
+horizon_client::game::lightning::players_to_strike  kind=fn  #32291
+horizon_client::game::lightning::thunder_strike_column  kind=fn  #32291
+horizon_client::game::ordered_tick::Batch  kind=enum  #32291
+horizon_client::game::ordered_tick::Batch::COUNT  kind=const  #32291
+horizon_client::game::ordered_tick::OrderedTicks  kind=struct  #32291
+horizon_client::game::ordered_tick::OrderedTicks::announced  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::born  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::deferred_carts  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::done  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::falling_ticked  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::general_min  kind=method  #32291
+horizon_client::game::ordered_tick::OrderedTicks::hold_after_late_stands  kind=method  #32291
+horizon_client::game::ordered_tick::OrderedTicks::items  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::late_stand_cut  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::late_stand_cut  kind=method  #32291
+horizon_client::game::ordered_tick::OrderedTicks::lava_random  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::pending_buf  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::restarts  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::suffix_min  kind=field  #32291
+horizon_client::game::ordered_tick::OrderedTicks::tick_key  kind=method  #32291
+horizon_client::game::ordered_tick::OrderedTicks::unsimulated  kind=field  #32291
+horizon_client::game::ordered_tick::Pending  kind=enum  #32291
+horizon_client::game::ordered_tick::TickRestarts  kind=struct  #32291
+horizon_client::game::ordered_tick::TickRestarts::idle  kind=field  #32291
+horizon_client::game::ordered_tick::TickRestarts::idle_clock  kind=field  #32291
+horizon_client::game::ordered_tick::TickRestarts::restarted  kind=field  #32291
+horizon_client::game::spill::BlockDrops  kind=struct  #32291
+horizon_client::game::spill::BlockDrops::canceled  kind=field  #32291
+horizon_client::game::spill::BlockDrops::experience  kind=field  #32291
+horizon_client::game::spill::BlockDrops::items  kind=field  #32291
+horizon_client::game::spill::BlockItemDrop  kind=struct  #32291
+horizon_client::game::spill::BlockItemDrop::from_api  kind=method  #32291
+horizon_client::game::spill::BlockItemDrop::pickup_delay  kind=field  #32291
+horizon_client::game::spill::BlockItemDrop::position  kind=field  #32291
+horizon_client::game::spill::BlockItemDrop::random  kind=field  #32291
+horizon_client::game::spill::BlockItemDrop::random_with_state  kind=method  #32291
+horizon_client::game::spill::BlockItemDrop::stack  kind=field  #32291
+horizon_client::game::spill::BlockItemDrop::state  kind=field  #32291
+horizon_client::game::spill::BlockItemDrop::velocity  kind=field  #32291
+horizon_client::game::spill::DropState  kind=struct  #32291
+horizon_client::game::spill::DropState::age  kind=field  #32291
+horizon_client::game::spill::DropState::apply  kind=method  #32291
+horizon_client::game::spill::DropState::no_gravity  kind=field  #32291
+horizon_client::game::spill::DropState::of  kind=method  #32291
+horizon_client::game::spill::DropState::target  kind=field  #32291
+horizon_client::game::spill::DropState::thrower  kind=field  #32291
+horizon_client::game::spill::DropState::to_api  kind=method  #32291
+horizon_client::game::spill::ItemRandom  kind=struct  #32291
+horizon_client::game::spill::ItemRandom::bob  kind=field  #32291
+horizon_client::game::spill::ItemRandom::own  kind=field  #32291
+horizon_client::game::spill::ItemRandom::state  kind=field  #32291
+horizon_client::game::spill::ItemRandom::uuid  kind=field  #32291
+horizon_client::game::spill::ItemRandom::velocity  kind=field  #32291
+horizon_client::game::spill::ItemRandom::yaw  kind=field  #32291
+horizon_client::game::spill::Pending  kind=struct  #32291
+horizon_client::game::spill::Pending::absorb  kind=method  #32291
+horizon_client::game::spill::Pending::attach  kind=method  #32291
+horizon_client::game::spill::Pending::attach_and_split  kind=method  #32291
+horizon_client::game::spill::Pending::banner  kind=field  #32291
+horizon_client::game::spill::Pending::clear  kind=method  #32291
+horizon_client::game::spill::Pending::copied  kind=field  #32291
+horizon_client::game::spill::Pending::dynamic  kind=method  #32291
+horizon_client::game::spill::Pending::names  kind=field  #32291
+horizon_client::game::spill::Pending::pot  kind=field  #32291
+horizon_client::game::spill::Pending::record  kind=method  #32291
+horizon_client::game::spill::Pending::record_from  kind=method  #32291
+horizon_client::game::spill::Pending::record_saved  kind=method  #32291
+horizon_client::game::spill::Pending::shulker  kind=field  #32291
+horizon_client::game::spill::Pending::shulker_ids  kind=field  #32291
+horizon_client::game::spill::Pending::take_leftover  kind=method  #32291
+horizon_client::game::spill::Spawn  kind=struct  #32291
+horizon_client::game::spill::Spawn::delay  kind=field  #32291
+horizon_client::game::spill::Spawn::mint_at  kind=field  #32291
+horizon_client::game::spill::Spawn::motion  kind=field  #32291
+horizon_client::game::spill::Spawn::pos  kind=field  #32291
+horizon_client::game::spill::Spawn::random  kind=field  #32291
+horizon_client::game::spill::Spawn::stack  kind=field  #32291
+horizon_client::game::spill::Spill  kind=struct  #32291
+horizon_client::game::spill::Spill::absorb  kind=method  #32291
+horizon_client::game::spill::Spill::is_empty  kind=method  #32291
+horizon_client::game::spill::Spill::orbs  kind=field  #32291
+horizon_client::game::spill::Spill::piston_positions  kind=field  #32291
+horizon_client::game::spill::Spill::provenance_removed  kind=field  #32291
+horizon_client::game::spill::Spill::removed  kind=field  #32291
+horizon_client::game::spill::Spill::spawns  kind=field  #32291
+horizon_client::game::spill::Spill::used  kind=field  #32291
+horizon_client::game::spill::UsedDrops  kind=struct  #32291
+horizon_client::game::spill::UsedDrops::end  kind=field  #32291
+horizon_client::game::spill::UsedDrops::pos  kind=field  #32291
+horizon_client::game::spill::UsedDrops::start  kind=field  #32291
+horizon_client::game::spill::UsedDrops::state  kind=field  #32291
+horizon_client::game::spill::UsedDrops::table  kind=field  #32291
+horizon_client::game::spill::is_block_item  kind=fn  #32291
+horizon_client::game::spill::places_shulker_box  kind=fn  #32291
+horizon_client::game::spill::pop_position  kind=fn  #32291
+horizon_client::game::spill::pop_position_from_face  kind=fn  #32291
+horizon_client::game::spill::prepare_item_random  kind=fn  #32291
+horizon_client::game::spill::put_saved_entity  kind=fn  #32291
+horizon_client::game::spill::restore_saved_entity  kind=fn  #32291
+horizon_client::game::spill::retell_runs  kind=fn  #32291
+horizon_client::game::spill::saved_entity  kind=fn  #32291
+horizon_client::game::state_digest::DUMP_FAILED  kind=static  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::DigestParts  kind=trait  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::JOIN_BASE  kind=static  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry  kind=struct  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::absorption  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::air  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::dead  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::death_time  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::entity_id  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::fall_distance  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::fire_ticks  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::flags  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::food  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::game_mode  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::health  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::is_passenger  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::label  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::name  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::on_ground  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::placed  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::pos  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::random  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::rot  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::saturation  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::score  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::sort_key  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::ticks  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::vehicle  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::vehicle_order  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::vel  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::xp_level  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::PlayerDigestEntry::xp_total  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RANKED_JOINS  kind=static  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry  kind=enum  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::DestroyingVehicle::0  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::health_bits  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::id  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::kind  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::mount  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::native_type  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::pos  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::random  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::removed  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::rot  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::vehicle_order  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::OffLevel::vel  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::PendingRemoval::0  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::RemovedVehicle::id  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::RemovedVehicle::kind  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::RemovedVehicle::native_type  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::RemovedVehicle::pos  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::RemovedVehicle::rot  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::RemovedVehicle::vel  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::RetainedDigestEntry::sort_key  kind=method  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry  kind=enum  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::MobOwner::id  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::MobOwner::owner  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::MobSeat::id  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::MobSeat::mount  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::MobSeat::order  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::MobSeat::rider  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::PassengerSlots::slots  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::PassengerSlots::vehicle  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::PlayerSeat::order  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::PlayerSeat::player  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::PlayerSeat::vehicle  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::ProjectileOwner::guest  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::ProjectileOwner::id  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::ProjectileOwner::owner  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::ProjectileOwner::owner_uuid  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::ProjectileOwner::owner_vehicle  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatDigestEntry::sort_key  kind=method  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatSlotDigest  kind=enum  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatSlotDigest::Live::0  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::SeatSlotDigest::Saved::0  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::Sink  kind=struct  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::Sink::detail  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::Sink::lines  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::Sink::nanos  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::Sink::out  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TAPE_MAX_STEPS  kind=const  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TAPE_REPORT_FAILED  kind=static  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay  kind=struct  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::base  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::dimension  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::exhausted_recorded  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::last_processed  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::max_tick  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::mismatches  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::missing_uuid_recorded  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::segments  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::sources  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::unavailable  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeReplay::unavailable_recorded  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeSegment  kind=struct  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeSegment::cum_before  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeSegment::from  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeSegment::steps  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::TapeSegment::to  kind=field  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::be_bookkeeping  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::dump_sink  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::dump_ticks  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::hash_players  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::hash_retained  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::hash_seats  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::hash_tag  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::hasher  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::join_key  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::lcg_steps  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::num  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::parse_tape  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::random_json  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::random_words  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::relative  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::restore_random  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::sink  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::sorted_ticks  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tag_json  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_active  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_cell  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_check_source  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_divergence  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_index_text  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_state_json  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_state_text  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tape_write_report  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::tick0_unserved  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::uuid_string  kind=fn  cfg=feature = "state-digest"  #32291
+horizon_client::game::state_digest::vec3  kind=fn  cfg=feature = "state-digest"  #32291

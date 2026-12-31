@@ -70,7 +70,7 @@ IntRangePredicate.Line.validate	skip:data		validation at datapack load
 LootContextArg.ArgCodecBuilder	skip:java		codec builders for context arguments
 LootContextArg.Getter.get	skip:java		codec getter for a context argument
 LootDataType	skip:data		validation of loot data at datapack load
-LootParams.addDynamicDrops	port	crates/horizon-client/src/game/blocks/spill.rs::Pending::dynamic	gap: minor: decorated pot sherds only; shulker contents are attached by Pending::attach
+LootParams.addDynamicDrops	port	crates/horizon-gameplay/src/spill/pending.rs::Pending::dynamic	gap: minor: decorated pot sherds only; shulker contents are attached by Pending::attach
 LootParams.Builder	skip:java		builder for loot params
 Validatable	skip:data		validation at datapack load
 ValidationContext	skip:data		validation at datapack load
@@ -101,7 +101,7 @@ ApplyBonusCount.UniformBonusCount.calculateNewCount	inline	crates/horizon-items/
 ApplyExplosionDecay.run	port	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	explosion_decay arm
 CopyBlockState.run	port	crates/horizon-items/src/items/loot_modifiers.rs::LootContext::modifiers	copy_state arm; copies the listed properties
 CopyBlockState.Builder	skip:java		builder (build, copy)
-CopyComponentsFunction.run	port	crates/horizon-client/src/game/blocks/spill.rs::Pending::record	gap: minor: copies only what spill.rs keeps for block entities (shulker, banner, names, heads, bees)
+CopyComponentsFunction.run	port	crates/horizon-gameplay/src/spill/pending.rs::Pending::record	gap: minor: copies only what spill.rs keeps for block entities (shulker, banner, names, heads, bees)
 CopyComponentsFunction.Builder	skip:java		builder (build, exclude, include)
 CopyCustomDataFunction.run	port	crates/horizon-world/src/loot/functions.rs::Context::run	gap: context provider only, command storage is unavailable to loot
 CopyCustomDataFunction.copyData	skip:java		builder factory

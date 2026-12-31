@@ -461,19 +461,6 @@ where
     call_write(call)?.try_into_api().map_err(Into::into)
 }
 
-impl TryIntoApi for super::spill::BlockItemDrop {
-    type Api = mod_api::ItemDrop;
-    type Error = StackReadError;
-    fn try_into_api(&self) -> Result<Self::Api, Self::Error> {
-        Ok(self.state.to_api(mod_api::ItemDrop::new(
-            self.stack.try_into_api()?,
-            self.position,
-            self.velocity,
-            self.pickup_delay,
-        )))
-    }
-}
-
 /// Edited drops back as engine drops, as `Vec<ItemDrop>::try_into_engine` would. The engine type is
 /// the game's own, so this cannot be a `TryIntoEngine` impl on `ItemDrop`: the trait and the type
 /// both live in other crates.

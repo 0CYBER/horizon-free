@@ -1,7 +1,7 @@
 use super::*;
 use horizon_client::entities::ArmorStand;
-use horizon_client::mobs::{Anim, Brain, Mob, MobType, Part};
-use horizon_core::random::LegacyRandom;
+use horizon_client::mobs::{Anim, Brain, Mob, MobType, Part, Species};
+use horizon_core::random::{EntityRandom, LegacyRandom, RandomSource};
 use mod_api::{self, ServerHost};
 use std::sync::Arc;
 
@@ -97,68 +97,6 @@ fn a_struck_rod_updates_the_wire_beside_the_block_behind_it() {
         .get("power")
         .cloned();
     assert_eq!(power.as_deref(), Some("15"));
-}
-
-#[test]
-fn viewer_box_reaches_15_around_and_down_and_21_up() {
-    let bolt = [0.0, 64.0, 0.0];
-    assert!(in_viewer_box(bolt, [15.0, 49.0, -15.0]));
-    assert!(in_viewer_box(bolt, [0.0, 85.0, 0.0]));
-    assert!(!in_viewer_box(bolt, [0.0, 85.5, 0.0]));
-    assert!(!in_viewer_box(bolt, [0.0, 48.5, 0.0]));
-    assert!(!in_viewer_box(bolt, [15.5, 64.0, 0.0]));
-}
-
-/// `findLightningTargetAround` picks among the living entities whose box
-/// meets its search box, players included. A server has no player of its
-/// own, so a player it serves, standing in the open beside the column,
-/// must be a target, or natural lightning never strikes a player there.
-/// A dead one, one under a roof, one whose box stays 4 blocks off and one
-/// whose box stays more than 3 below the column's top are not; one whose
-/// centre is outside but whose box reaches into the search box is.
-#[test]
-fn lightning_can_strike_the_players_a_server_serves() {
-    use super::super::natural_spawning::LevelPlayer;
-    let served = |x: f64, y: f64, alive: bool| {
-        let position = Vec3::new(x, y, 0.5);
-        LevelPlayer {
-            uuid: 1,
-            position,
-            // A player's 0.6 x 1.8 box, so the test can tell a box from
-            // its centre.
-            bounds: Aabb::new(Vec3::new(x - 0.3, y, 0.2), Vec3::new(x + 0.3, y + 1.8, 0.8)),
-            alive,
-            creative: false,
-            spectator: false,
-        }
-    };
-    // The column at (0, 0) tops out at 64; a roof covers (1, 64, 0).
-    let open = |p: [i32; 3]| p != [1, 64, 0];
-    let search = lightning_search_box([0, 64, 0], 319);
-    assert_eq!(
-        players_to_strike([served(2.5, 64.0, true)], search, open),
-        vec![[2, 64, 0]]
-    );
-    // 4.2 is more than 3 blocks from the column, but the player's box
-    // starts at 3.9, inside `[x - 3, x + 4)`.
-    assert_eq!(
-        players_to_strike([served(4.2, 64.0, true)], search, open),
-        vec![[4, 64, 0]]
-    );
-    let players = [
-        served(2.5, 64.0, false),
-        served(1.5, 64.0, true),
-        served(4.5, 64.0, true),
-        served(0.5, 58.0, true),
-        served(-2.5, 61.0, true),
-        // Feet below `top - 3`, but the box reaches up to 61.8, into
-        // the search box.
-        served(0.5, 60.0, true),
-    ];
-    assert_eq!(
-        players_to_strike(players, search, open),
-        vec![[-3, 61, 0], [0, 60, 0]]
-    );
 }
 
 /// A stand is a `LivingEntity`: `findLightningTargetAround` includes it,
@@ -322,22 +260,7 @@ fn conversion_post_reads_original_and_lightning_outcome() {
             0.0,
         ));
         game.ui.difficulty = 2;
-        let mut bolt = Bolt {
-            id: 0,
-            uuid: None,
-            at: [0.0, 64.0, 0.0],
-            life: 0,
-            flashes: 0,
-            seed: 0,
-            random: EntityRandom::own(LegacyRandom::new(0)),
-            visual_only: false,
-            converted: Vec::new(),
-            hit: Vec::new(),
-            hit_items: Vec::new(),
-            spared: Vec::new(),
-            fires: 0,
-            cause: None,
-        };
+        let mut bolt = Bolt::struck_at(0, [0.0, 64.0, 0.0]);
         game.thunder_hit(&mut bolt);
         assert!(game.entity(pig_id).is_none());
         let mushroom_type = game
@@ -423,21 +346,6 @@ fn conversion_post_reads_original_and_lightning_outcome() {
             Some("minecraft:golden_sword" | "minecraft:golden_spear")
         ));
     });
-}
-
-/// `ServerLevel.tickThunder` picks its strike column from `Level.randValue`
-/// (`Ticks::block_random_pos`), using bits `2..=5` for X and `10..=13` for Z
-/// rather than drawing from `Level.random`.
-#[test]
-fn thunder_strike_column_uses_block_random_pos_lcg_bits() {
-    let mut ticks = Ticks::new(12345);
-    let mut expected_lcg = 12345i32;
-    for (cx, cz) in [(0, 0), (-3, 5), (12, -8)] {
-        expected_lcg = expected_lcg.wrapping_mul(3).wrapping_add(1_013_904_223);
-        let r = expected_lcg >> 2;
-        let expected = (cx * 16 + (r & 15), cz * 16 + ((r >> 8) & 15));
-        assert_eq!(thunder_strike_column(&mut ticks, cx, cz), expected);
-    }
 }
 
 /// #11375: the thunder rolls draw from the spawning pass's level random
@@ -528,7 +436,8 @@ fn a_weather_bolt_ticks_in_the_tick_it_spawned() {
     game.thunder_pass(&[(0, 0)]);
     assert_eq!(game.bolts.len(), 1, "the hit roll spawned a weather bolt");
     assert_eq!(
-        game.bolts[0].life, 1,
+        game.bolts[0].life(),
+        1,
         "the bolt already took its first tick in the spawning tick"
     );
 }
@@ -659,22 +568,7 @@ fn a_mod_spares_one_pig_from_the_bolt() {
                 game.mobs
                     .push(Mob::new(id, pig.clone(), Vec3::new(x, 64.0, 0.0), 0.0));
             }
-            let mut bolt = Bolt {
-                id: 77,
-                uuid: None,
-                at: [0.5, 64.0, 0.5],
-                life: 0,
-                flashes: 0,
-                seed: 0,
-                random: EntityRandom::own(LegacyRandom::new(0)),
-                visual_only: false,
-                converted: Vec::new(),
-                hit: Vec::new(),
-                hit_items: Vec::new(),
-                spared: Vec::new(),
-                fires: 0,
-                cause: None,
-            };
+            let mut bolt = Bolt::struck_at(77, [0.5, 64.0, 0.5]);
             game.thunder_hit(&mut bolt);
             let kind = |game: &Game<'_>, id| {
                 game.mobs
@@ -693,8 +587,8 @@ fn a_mod_spares_one_pig_from_the_bolt() {
             let mut heard = heard.lock().unwrap().clone();
             heard.sort();
             assert_eq!(heard, [(spared, 77), (struck, 77)]);
-            bolt.hit.sort();
-            assert_eq!(bolt.hit, [spared, struck]);
+            bolt.hit_mobs_mut().sort();
+            assert_eq!(bolt.hit_mobs_mut().as_slice(), [spared, struck]);
         });
     });
 }
