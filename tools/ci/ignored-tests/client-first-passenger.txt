@@ -1,2 +1,4 @@
 horizon-client game::remote_vehicles::first_passenger_tests::an_entity_with_a_taken_uuid_does_not_take_the_reins lib daily resources
 horizon-client game::remote_vehicles::first_passenger_tests::the_reins_pass_to_the_player_when_the_passenger_before_it_leaves lib daily resources
+horizon-client game::remote_vehicles::first_passenger_tests::a_llama_with_a_matching_saddle_sends_vehicle_moves lib daily resources
+horizon-client game::remote_vehicles::first_passenger_tests::a_reload_can_allow_an_ordinary_saddle_on_a_llama lib daily resources

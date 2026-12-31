@@ -70,10 +70,15 @@ fn only_an_abstract_horse_is_steered_by_its_saddled_player_rider() {
         (Species::Villager, false),
     ] {
         let mut m = horse(species);
-        m.rider = Some(Rider::default());
+        m.rider = Some(Rider {
+            client: true,
+            steer: true, // The equipped saddle allows this species.
+            ..Rider::default()
+        });
         assert!(!controlled(&m), "{species:?} unsaddled");
         m.extra.set_saddled(true);
         assert_eq!(controlled(&m), expected, "{species:?} saddled");
+        assert_eq!(moved_by_client(&m), expected, "{species:?} rider's client");
     }
 }
 

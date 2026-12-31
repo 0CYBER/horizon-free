@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare pig/strider client authority with the real 26.3 controlling-passenger methods.
+"""Compare pig, strider and llama client authority with vanilla controlling-passenger methods.
 
 The ignored Rust fixture exercises actual client prediction and MoveVehicle packet
 selection, plus the server's moved-by-client guard, without a window or network server.
@@ -35,6 +35,10 @@ def main():
     env["HORIZON_TEST_RESOURCES"] = os.environ.get("HORIZON_TEST_RESOURCES", str(lab.RESOURCES))
     subprocess.run(["cargo", "test", "-p", "horizon-client", "--lib",
                     "game::remote_vehicles::tests::steering_mount_control_matches_vanilla",
+                    "--", "--exact", "--ignored"], cwd=lab.ROOT, env=env, check=True)
+    env["HORIZON_LLAMA_CONTROL_REFERENCE"] = str(work / "llama-control-reference.json")
+    subprocess.run(["cargo", "test", "-p", "horizon-client", "--lib",
+                    "game::remote_vehicles::first_passenger_tests::a_llama_with_a_matching_saddle_sends_vehicle_moves",
                     "--", "--exact", "--ignored"], cwd=lab.ROOT, env=env, check=True)
     env["HORIZON_BODY_YAW_REFERENCE"] = str(work / "body-yaw-reference.json")
     for test in ("native_entity_moves::tests::entity_set_body_yaw_targets_living_owners_and_respects_overrides",

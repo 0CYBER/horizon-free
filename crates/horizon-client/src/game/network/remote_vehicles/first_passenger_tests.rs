@@ -99,3 +99,85 @@ fn the_reins_pass_to_the_player_when_the_passenger_before_it_leaves() {
         assert!(drives(game), "the display rides another entity");
     });
 }
+
+/// #27976: a server can give a llama a saddle whose equippable component
+/// allows it. A regular saddle in that slot does not give the rider control.
+#[test]
+#[ignore = "daily"]
+fn a_llama_with_a_matching_saddle_sends_vehicle_moves() {
+    use horizon_protocol::item::{WirePatch, component::EQUIPPABLE};
+
+    with_client_game(|game| {
+        let _server = logged_client(game);
+        add(game, 31, 1, "minecraft:llama");
+        seat(game, 31, vec![7]);
+        let item = id_of(game, "minecraft:item", "minecraft:saddle");
+        let equip = |game: &mut Game<'_>, stack| {
+            game.handle_packet(C::SetEquipment(play::SetEquipment {
+                id: 31,
+                slots: vec![(7, stack)],
+            }))
+            .unwrap();
+        };
+        let mut actual = Vec::new();
+        let mut check = |game: &mut Game<'_>, stack, expected| {
+            equip(game, Some(stack));
+            actual.push([drives(game), game.jumpable_mount()]);
+            let keys = horizon_client::sprint::Keys {
+                jump: true,
+                ..Default::default()
+            };
+            let index = game.mount_index().unwrap();
+            game.charge_mount_jump(index, keys);
+            game.charge_mount_jump(index, keys);
+            assert_eq!(game.mount_jump_charging(), expected);
+        };
+        let patched = |patch: Vec<u8>| {
+            let mut saddle = Stack::new(item, 1);
+            (saddle.added, saddle.removed) = WirePatch::decode(&patch).unwrap();
+            saddle.wire = WirePatch(Some(patch.into()));
+            saddle
+        };
+        check(game, Stack::new(item, 1), false);
+        // Equippable.STREAM_CODEC: saddle slot, no sound, asset, overlay or
+        // entity restrictions, five flags and no shearing sound.
+        let patch = vec![1, 0, EQUIPPABLE as u8, 11, 7, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0];
+        check(game, patched(patch), true);
+        check(game, patched(vec![0, 1, EQUIPPABLE as u8]), false);
+        assert_eq!(actual, [[false, false], [true, true], [false, false]]);
+        if let Some(path) = std::env::var_os("HORIZON_LLAMA_CONTROL_REFERENCE") {
+            let expected: Vec<[bool; 2]> =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(actual, expected);
+        }
+        equip(game, None);
+        assert!(!drives(game));
+    });
+}
+
+/// An integrated client retains its prepared item table when the server reloads tags.
+#[test]
+#[ignore = "daily"]
+fn a_reload_can_allow_an_ordinary_saddle_on_a_llama() {
+    with_client_game(|game| {
+        let _server = logged_client(game);
+        add(game, 31, 1, "minecraft:llama");
+        seat(game, 31, vec![7]);
+        let index = game.mount_index().unwrap();
+        game.mobs[index].extra.set_saddled(true);
+        assert!(!drives(game));
+        let llama = id_of(game, "minecraft:entity_type", "minecraft:llama");
+        let set_tag = |game: &mut Game<'_>, members| {
+            let remote = game.remote.as_mut().unwrap();
+            std::sync::Arc::make_mut(&mut remote.registries)
+                .tags
+                .entry("minecraft:entity_type".into())
+                .or_default()
+                .insert("minecraft:can_equip_saddle".into(), members);
+        };
+        set_tag(game, vec![llama]);
+        assert!(drives(game));
+        set_tag(game, vec![]);
+        assert!(!drives(game));
+    });
+}

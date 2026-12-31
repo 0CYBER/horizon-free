@@ -8,7 +8,7 @@ impl Game<'_> {
     /// server plays is broadcast to the players near the mount, the rider
     /// included (their own client plays none).
     pub(super) fn lan_start_riding_jump(&mut self, conn: u32, data: i32) {
-        let index = self.as_guest(conn, |g| g.mount_index());
+        let index = self.as_guest(conn, |g| g.jumpable_mount_index());
         let Some(Some(index)) = index else {
             return;
         };

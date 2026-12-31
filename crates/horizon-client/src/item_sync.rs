@@ -318,22 +318,37 @@ pub fn equippable_allows(
     tags: &HashMap<String, HashSet<String>>,
     builtin: Option<&Builtin>,
 ) -> bool {
-    let mut allows =
-        crate::mobs::equip::equippable(items, stack).is_none_or(|e| e.allows(entity, tags));
-    let Some((added, _)) = stack
-        .data()
-        .and_then(|data| data.wire.patch())
-        .and_then(|p| decode_patch_of(p, &[component::EQUIPPABLE]))
-    else {
-        return allows;
-    };
+    wire_equippable_matches(stack, None, entity, builtin, |tag| {
+        tags.get(tag)
+            .is_some_and(|members| members.contains(entity))
+    })
+    .unwrap_or_else(|| {
+        crate::mobs::equip::equippable(items, stack).is_none_or(|e| e.allows(entity, tags))
+    })
+}
+
+/// Check both the slot (when requested) and allowed entities in one decode.
+/// No answer means the wire patch leaves the saved or default component in force.
+pub fn wire_equippable_matches(
+    stack: &ItemStack,
+    slot: Option<&str>,
+    entity: &str,
+    builtin: Option<&Builtin>,
+    in_tag: impl Fn(&str) -> bool,
+) -> Option<bool> {
+    let patch = stack.data()?.wire.patch()?;
+    let (added, removed) = decode_patch_of(patch, &[component::EQUIPPABLE])?;
     for (kind, c) in &added {
         if let (component::EQUIPPABLE, Component::Raw(bytes)) = (*kind, c) {
-            allows = match decode_equippable(bytes).and_then(|(_, allowed)| allowed) {
+            let Some((equipment, allowed)) = decode_equippable(bytes) else {
+                return Some(slot.is_none());
+            };
+            if slot.is_some_and(|slot| slot != equipment.slot) {
+                return Some(false);
+            }
+            return Some(match allowed {
                 None => true,
-                Some(AllowedEntities::Tag(tag)) => tags
-                    .get(&tag)
-                    .is_some_and(|members| members.contains(entity)),
+                Some(AllowedEntities::Tag(tag)) => in_tag(&tag),
                 // An empty set allows nobody, with or without a registry to name ids.
                 Some(AllowedEntities::Ids(ids)) => {
                     !ids.is_empty()
@@ -343,10 +358,12 @@ pub fn equippable_allows(
                                 ids.iter().any(|&id| types.name(id) == Some(entity))
                             })
                 }
-            };
+            });
         }
     }
-    allows
+    removed
+        .contains(&component::EQUIPPABLE)
+        .then_some(slot.is_none())
 }
 
 /// `Equippable.equipSound` from the stack's component, else the item's.

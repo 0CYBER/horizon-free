@@ -370,6 +370,26 @@ public final class VanillaCommandExecOracle {
             }
             Files.writeString(output.resolveSibling("mount-body-reference.json"), fits.toString());
 
+            var saddleSlot = net.minecraft.world.entity.EquipmentSlot.SADDLE;
+            var regular = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SADDLE);
+            var custom = regular.copy();
+            custom.set(component, net.minecraft.world.item.equipment.Equippable.builder(saddleSlot).build());
+            var removed = regular.copy();
+            removed.remove(component);
+            llama.setPos(oldPosition);
+            if (!player.startRiding(llama, true, true)) throw new IllegalStateException("llama passenger rejected");
+            JsonArray controls = new JsonArray();
+            for (var stack : List.of(regular, custom, removed)) {
+                llama.setItemSlot(saddleSlot, stack);
+                JsonArray row = new JsonArray();
+                row.add(llama.getControllingPassenger() == player);
+                row.add(player.getControlledVehicle() == llama && llama.canJump());
+                controls.add(row);
+            }
+            player.stopRiding();
+            player.setPos(oldPosition);
+            Files.writeString(output.resolveSibling("llama-control-reference.json"), controls.toString());
+
             JsonObject yaw = new JsonObject();
             for (String kind : new String[] {"horse", "camel", "chicken", "pig"}) {
                 var type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getValue(

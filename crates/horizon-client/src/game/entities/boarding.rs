@@ -82,6 +82,18 @@ impl Game<'_> {
         }
     }
 
+    /// Only the first seat can give its player control. Use the same order
+    /// as `seated_passengers` without building a list for each movement.
+    pub(super) fn first_player_on(&self, vehicle: u32, player: u32) -> bool {
+        let mut first: Option<(i64, u32, bool)> = None;
+        self.visit_seats(vehicle, |seat| {
+            if first.is_none_or(|f| seat.0 < f.0) {
+                first = Some(seat);
+            }
+        });
+        first.is_some_and(|(_, id, is_player)| is_player && id == player)
+    }
+
     /// (Total occupants, players), including retained riders.
     pub(in crate::game) fn seat_counts(&self, vehicle: u32) -> (usize, usize) {
         let mut count = (0, 0);

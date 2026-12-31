@@ -13,7 +13,6 @@ use super::{Dim, Game, Keys, lan::LanHost, minecarts::SEAT};
 use horizon_client::collisions::SceneCollisions;
 use horizon_client::lan::guest::Guest;
 use horizon_client::lan::hub::{VehicleEffect, no_blocks_in};
-use horizon_client::mobs::equine;
 use horizon_core::geometry::{Aabb, Axis, Vec3};
 use horizon_protocol::{
     packets::play::{self, Clientbound as C},
@@ -284,6 +283,20 @@ impl Game<'_> {
             .is_some_and(|h| h.hub.guests.iter().any(|g| g.vehicle == Some(vehicle)))
     }
 
+    /// The first passenger controls the mount according to its current equipment.
+    fn guest_drives_mount(&self, g: &Guest, m: &horizon_client::mobs::Mob) -> bool {
+        if !m.rider.is_some_and(|r| r.client) || !self.first_player_on(m.id, g.entity_id as u32) {
+            return false;
+        }
+        let main = g.inventory.get(g.selected).and_then(Option::as_ref);
+        let steer = self.mount_steering(
+            m,
+            main.map(|s| s.item.as_ref()),
+            g.offhand.as_ref().map(|s| s.item.as_ref()),
+        );
+        super::remote_vehicles::client_moves(m, true, steer)
+    }
+
     /// `ServerGamePacketListenerImpl.tickPlayer`: the vehicle's last good
     /// position is where it is now, so a move the server made (a piston, a
     /// push) is not held against the rider's next move, which would fail, be
@@ -299,7 +312,7 @@ impl Game<'_> {
             boat.map(|b| b.position).or_else(|| {
                 self.mobs
                     .iter()
-                    .find(|m| m.id == v && equine::moved_by_client(m))
+                    .find(|m| m.id == v && self.guest_drives_mount(g, m))
                     .map(|m| m.position)
             })
         });
@@ -598,7 +611,7 @@ impl Game<'_> {
         let mount = vehicle.and_then(|v| {
             self.mobs
                 .iter()
-                .position(|m| m.id == v && equine::moved_by_client(m))
+                .position(|m| m.id == v && self.guest_drives_mount(g, m))
         });
         // The vehicle's id, kind, position, rotation, motion, box, step height
         // and ground.

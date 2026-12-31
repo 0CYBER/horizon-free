@@ -7,7 +7,7 @@
 use super::{Game, commands::Target, mounts::steering_item};
 use horizon_client::{
     lan::playerdata::ints_uuid,
-    mobs::{Mob, Species, equine, happy_ghast, leash::Holder, nautilus},
+    mobs::{Mob, Species, leash::Holder},
 };
 use mod_api::{EntityRef, LeashDistanceError, LeashHolder, LivingRef};
 
@@ -326,17 +326,11 @@ impl Game<'_> {
     /// The overrides of `getControllingPassenger` on `mob`: whether the player `rider`, its
     /// first passenger, steers it.
     pub(super) fn native_player_controls(&self, mob: &Mob, rider: Target) -> bool {
-        let species = mob.species();
-        match species {
-            Species::Pig | Species::Strider => {
-                mob.extra.saddled() && self.native_player_steers(species, rider)
-            }
-            Species::HappyGhast => {
-                happy_ghast::wearing_harness(mob) && !happy_ghast::on_still_timeout(mob)
-            }
-            s if equine::is_equine(s) || nautilus::is_nautilus(s) => mob.extra.saddled(),
-            _ => false,
-        }
+        let steer = match mob.species() {
+            Species::Pig | Species::Strider => self.native_player_steers(mob.species(), rider),
+            _ => self.mount_steering(mob, None, None),
+        };
+        super::remote_vehicles::client_moves(mob, true, steer)
     }
     /// The first passenger, when it steers the entity (`Entity.getControllingPassenger`): a
     /// player in a boat, a player on a mount that is ready for one, or a mob on a mob with AI
