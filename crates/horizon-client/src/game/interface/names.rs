@@ -1146,14 +1146,8 @@ pub(super) struct TagStyle {
     pub line: u32,
 }
 
-/// `Entity.DATA_CUSTOM_NAME` of a mob named `name`: its component with its style (a name
-/// summoned or set as `{text: "..", color: "red"}` keeps its colour), else the plain text.
-pub(super) fn name_component(m: &Mob, name: &str) -> horizon_core::nbt::Tag {
-    match &m.custom_name_text {
-        Some(text) => horizon_client::scoreboard::component_tag(&text.component()),
-        None => horizon_protocol::text::literal(name),
-    }
-}
+#[cfg(test)]
+pub(super) use horizon_client_gameplay::remote_mob_data::entity_meta::name_component;
 
 #[cfg(test)]
 #[path = "tests/name_tag_tests.rs"]

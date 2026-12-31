@@ -41,6 +41,7 @@ def main():
                lab.ROOT / 'crates/horizon-client/src/game.rs',
                lab.ROOT / 'crates/horizon-client/src/game/interface/debug_options.rs',
                lab.ROOT / 'crates/horizon-client/src/game/interface/debug_keys.rs',
+               lab.ROOT / 'crates/horizon-client-gameplay/src/debug_helpers.rs',
                lab.ROOT / 'crates/horizon-client/src/game/interface/ime.rs',
                lab.ROOT / 'crates/horizon-client/src/game/interface/screen_backgrounds.rs']
     hashes = base.source_hashes(sources)

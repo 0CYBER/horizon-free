@@ -3,8 +3,8 @@
 //! forward (LivingEntity.isVisuallySwimming), sleeping on its back the way its
 //! body faces when no bed gives the direction (LivingEntityRenderer.setupRotations).
 //! Another player is drawn by the same pose (horizon-rust/horizon#29265).
-use super::super::lan;
 use super::apply;
+use super::entity_meta as lan;
 use super::tests::fixture_mob;
 use horizon_client::lan::data::SyncData;
 use horizon_client::mobs::Mob;

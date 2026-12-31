@@ -37,7 +37,7 @@ fn no_gravity_metadata_syncs_mob_and_resets_default() {
     let (mut meta, mut defaults) = (Vec::new(), Vec::new());
 
     host_mob.no_gravity = true;
-    super::super::lan::mob_meta_sync(
+    super::entity_meta::mob_meta_sync(
         &host_mob,
         &sync,
         Vec::new(),
@@ -59,7 +59,7 @@ fn no_gravity_metadata_syncs_mob_and_resets_default() {
     host_mob.no_gravity = false;
     meta.clear();
     defaults.clear();
-    super::super::lan::mob_meta_sync(
+    super::entity_meta::mob_meta_sync(
         &host_mob,
         &sync,
         Vec::new(),

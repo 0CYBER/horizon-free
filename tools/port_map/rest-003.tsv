@@ -42,8 +42,8 @@ ClientRecipeBook.categorizeAndGroupRecipes	port	crates/horizon-client/src/recipe
 CommandHistory.addCommand	port	crates/horizon-client-render/src/chat.rs::Chat::add_recent	no repeats; keeps the last 50 saved commands
 CommandHistory.save	inline	crates/horizon-client-render/src/chat.rs::Chat::add_recent	writes command_history.txt there
 ComponentCollector.getResult	skip:java		collector helper
-DebugQueryHandler.handleResponse	port	crates/horizon-client/src/game/interface/debug_keys.rs::DebugQuery::answer
-DebugQueryHandler.startTransaction	port	crates/horizon-client/src/game/interface/debug_keys.rs::DebugQuery::start
+DebugQueryHandler.handleResponse	port	crates/horizon-client-gameplay/src/debug_helpers.rs::DebugQuery::answer
+DebugQueryHandler.startTransaction	port	crates/horizon-client-gameplay/src/debug_helpers.rs::DebugQuery::start
 DebugQueryHandler.queryEntityTag	inline	crates/horizon-client/src/game/interface/debug_keys.rs::Game::copy_recreate_command	the query waits in Remote.debug_query
 DebugQueryHandler.queryBlockEntityTag	inline	crates/horizon-client/src/game/interface/debug_keys.rs::Game::copy_recreate_command	the query waits in Remote.debug_query
 DeltaTracker.Timer.pause	port	crates/horizon-client/src/clock.rs::Timer::update_pause_state	residual kept while paused

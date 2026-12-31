@@ -1,5 +1,7 @@
 use super::*;
+use horizon_client::mobs::Mob;
 use horizon_client::mobs::{MobTypes, render};
+use horizon_protocol::{entity_data::Value, registry::Builtin};
 use std::sync::Arc;
 fn table() -> ResolvedProfessions {
     ordered_table(&["test:engineer"])

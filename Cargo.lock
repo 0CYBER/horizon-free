@@ -2559,11 +2559,19 @@ name = "horizon-client-gameplay"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "horizon-bench",
  "horizon-client-lib",
+ "horizon-client-render",
  "horizon-core",
+ "horizon-protocol",
+ "horizon-threads",
  "horizon-world",
  "log",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "wgpu",
 ]
 
 [[package]]

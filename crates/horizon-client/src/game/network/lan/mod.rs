@@ -11,7 +11,6 @@ mod game_mode;
 mod game_rule_sync_tests;
 #[cfg(test)]
 mod level_event_targets;
-mod mob_metadata;
 mod mob_states;
 pub(super) mod publish_message;
 mod raw_inbox;
@@ -40,15 +39,15 @@ use horizon_client::{
         chunks::ChunkEncoder,
         data::{BIOME_REGISTRY, SyncData},
         entity::{EntityState, States},
-        hub::{HostEvent, Hub, HubConfig, TickCtx, stuck_meta},
+        hub::{HostEvent, Hub, HubConfig, TickCtx},
         playerdata,
     },
-    mobs::{Mob, Species, Who, leash::Holder},
+    mobs::{Mob, Who, leash::Holder},
     text::Text,
     world::World,
 };
 use horizon_protocol::{
-    entity_data::{Value, encode_optional_unsigned_int, serializer},
+    entity_data::{Value, serializer},
     packets::play::{self, Clientbound as C},
 };
 use horizon_world::block_collision::BlockCollisionRegistry;

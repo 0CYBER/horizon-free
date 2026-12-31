@@ -7,12 +7,22 @@ rust-version.workspace = true
 description = "Client-only gameplay: what vanilla's client jar adds to the logical side"
 
 [dependencies]
+horizon-bench = { path = "../horizon-bench" }
 horizon-client-lib = { path = "../horizon-client-lib", default-features = false }
-horizon-world = { path = "../horizon-world" }
+horizon-client-render = { path = "../horizon-client-render" }
 horizon-core = { path = "../horizon-core" }
+horizon-protocol = { path = "../horizon-protocol" }
+horizon-threads = { path = "../horizon-threads" }
+horizon-world = { path = "../horizon-world" }
 glam = "0.30"
 log = "0.4"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
+sha2 = "0.10.9"
+wgpu = { version = "31.0.1", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true
