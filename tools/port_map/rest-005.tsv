@@ -1,4 +1,4 @@
-RemotePlayer.shouldRenderAtSqrDistance	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry_inner	the distance test: box mean edge times 10 for a player mob, times 64 and the view scale, against the squared camera distance — RemotePlayer's override inline in the geometry loop, where Entity's default_range (entity_occlusion.rs) lacks the ten times
+RemotePlayer.shouldRenderAtSqrDistance	inline	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::mob_geometry_inner	the distance test: box mean edge times 10 for a player mob, times 64 and the view scale, against the squared camera distance — RemotePlayer's override inline in the geometry loop, where Entity's default_range (entity_occlusion.rs) lacks the ten times
 RemotePlayer.aiStep	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::tick_remote_entities_body	gap: minor: the head yaws over its lerp steps; the smoothed delta movement and the push step are not ported
 RemotePlayer.lerpMotion	missing		unsure: no lerp of received remote-player motion found in game/network/remote/mod.rs
 Hotbar.storeFrom	port	crates/horizon-client/src/game/items/creative_hotbar.rs::Game::hotbar_load_or_save	save copies the nine slots into the hotbar.nbt row
@@ -28,9 +28,9 @@ IntegratedServer.processPacketsAndTick	skip:debug		gizmo collector for debug dra
 IntegratedServer.fillServerSystemReport	skip:debug		system report for crash reports
 IntegratedServer.getPersonalGameMode	port	crates/horizon-client/src/game/world/integrated.rs::Game::server_options	owner's game mode, read from the guest record
 IntegratedServer.updateGameModeBasedOnPermission	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::lan_guest_joined	gap: player: a guest already in the world keeps their mode when force-gamemode or the default mode changes; only a join applies it
-IntegratedServer.updatePermissions	port	crates/horizon-client/src/lan/hub.rs::Hub::resend_commands	permission level and commands sent to every guest
+IntegratedServer.updatePermissions	port	crates/horizon-client/src/lan/hub/join.rs::Hub::resend_commands	permission level and commands sent to every guest
 IntegratedServer.setDefaultGameType	port	crates/horizon-client/src/game/network/lan/mod.rs::Game::set_default_game_mode
-IntegratedServer.isSingleplayerOwner	port	crates/horizon-client/src/lan/hub.rs::Hub::player_info	the owner is kept by uuid on the hub, and player_info marks the guest it names
+IntegratedServer.isSingleplayerOwner	port	crates/horizon-client/src/lan/hub/visibility.rs::Hub::player_info	the owner is kept by uuid on the hub, and player_info marks the guest it names
 IntegratedServer.getScaledTrackingDistance	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::tick_lan	the Entity Distance option becomes the hub's entity range percent for an integrated or LAN host
 IntegratedServer.getForcedGameType	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::lan_guest_joined	forced mode is sent when a guest joins
 IntegratedServer.selectLevelLoadFocusPos	missing		unsure: no load focus at the owner's saved position found in game/world/integrated.rs open_integrated
@@ -118,7 +118,7 @@ CommandSourceStack.withAnchor	inline	crates/horizon-client/src/game/administrati
 CommandSourceStack.withSigningContext	skip:service		chat message signing
 CommandSourceStack.getPlayer	port	crates/horizon-client/src/game/administration/commands/players.rs::Game::source_entity	the source entity; callers check for a player
 CommandSourceStack.shouldFilterMessageTo	skip:service		chat text filtering
-CommandSourceStack.sendChatMessage	port	crates/horizon-client/src/lan/hub.rs::Hub::chat	gap: minor: console and command block sources are not sent here
+CommandSourceStack.sendChatMessage	port	crates/horizon-client/src/lan/hub/messaging.rs::Hub::chat	gap: minor: console and command block sources are not sent here
 CommandSourceStack.suggestRegistryElements	port	crates/horizon-command/src/args.rs::suggest_resources	registry tags and elements
 CommandSourceStack.getLookup	skip:data		registry lookup; registries come from tables
 Commands.<init>	port	crates/horizon-command/src/vanilla.rs::build	registers the command tree

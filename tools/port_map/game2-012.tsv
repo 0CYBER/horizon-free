@@ -110,7 +110,7 @@ ChorusFlowerBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim
 ChorusFlowerBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Needs a chorus plant or support tag below, or a single plant neighbour in the air.
 ChorusFlowerBlock.generatePlant	port	crates/horizon-world/src/worldgen/chorus_plant.rs::ChorusPlantFeature::place	Connects the base plant and grows the tree.
 ChorusFlowerBlock.growTreeRecursive	port	crates/horizon-world/src/worldgen/chorus_plant.rs::ChorusPlantFeature::grow	Random height, stems and flowers at the tips.
-ChorusFlowerBlock.onProjectileHit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_breaks_block	an impact projectile breaks and drops the flower under the mayBreak rules
+ChorusFlowerBlock.onProjectileHit	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_breaks_block	an impact projectile breaks and drops the flower under the mayBreak rules
 ChorusPlantBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Class::ChorusPlant arm updates the side connection and schedules the survival check.
 ChorusPlantBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	Destroys the plant when it cannot survive.
 ChorusPlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Plant or support tag below, or a plant neighbour with support under it.

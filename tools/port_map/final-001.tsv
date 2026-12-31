@@ -8,4 +8,4 @@ MinecraftServer.halt	port	crates/horizon-client/src/game/world/integrated.rs::In
 DedicatedPlayerList.loadOps	inline	crates/horizon-server-files/src/user_lists/startup.rs::load_dedicated_lists	warn and keep the operators loaded so far, preserving a malformed file for repair
 ServerStatsCounter.toJson	port	crates/horizon-gameplay/src/stats.rs::Stats::to_json	what Stats::write puts in the file, called from Game::save_stats in game/interface/stats.rs
 LevelChunk.getFluidState	port	crates/horizon-world/src/level/mod.rs::Behaviours::fluid	fluid state of a block state
-Fox.getBreedOffspring	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	the Fox arm: either parent's variant on a coin flip
+Fox.getBreedOffspring	inline	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	the Fox arm: either parent's variant on a coin flip

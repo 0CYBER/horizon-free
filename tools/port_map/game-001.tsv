@@ -30,7 +30,7 @@ ChunkMap.getChunkQueueLevel	inline	crates/horizon-client-render/src/streaming/ra
 ChunkMap.getChunkDebugData	skip:debug		chunk debug renderer text
 ChunkMap.getChunkRangeFuture	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	neighbourhood waits: 3x3 protos to decorate, 3x3 decorated to finish, 3x3 lit to mesh
 ChunkMap.debugFuturesAndCreateReportedException	skip:debug		crash report detail
-ChunkMap.prepareEntityTickingChunk	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::entity_ticking_area	entity ticking comes from the ticket levels alone
+ChunkMap.prepareEntityTickingChunk	inline	crates/horizon-client/src/game/mobs/creatures/tick.rs::Game::entity_ticking_area	entity ticking comes from the ticket levels alone
 ChunkMap.updateChunkScheduling	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	columns past every kept range are unloaded in the update scan
 ChunkMap.onLevelChange	port	crates/horizon-client-render/src/streaming.rs::Streaming::requeue	queued jobs are ranked again when the centre moves
 ChunkMap.close	port	crates/horizon-client-render/src/streaming.rs::Streaming::drop	waits for saves in flight
@@ -47,13 +47,13 @@ ChunkMap.markPosition	skip:java		chunk type cache for isExistingChunkFull
 ChunkMap.applyStep	inline	crates/horizon-client-render/src/streaming.rs::Streaming::new	the worker loop runs the Generate, Decorate and Finish jobs
 ChunkMap.scheduleGenerationTask	port	crates/horizon-client-render/src/streaming/commit.rs::Streaming::schedule_generation
 ChunkMap.runGenerationTask	port	crates/horizon-client-render/src/streaming.rs::Streaming::submit	queues the job by distance
-ChunkMap.onChunkReadyToSend	inline	crates/horizon-client/src/lan/hub.rs::Hub::next_batch	queued columns are sent once lit
+ChunkMap.onChunkReadyToSend	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::next_batch	queued columns are sent once lit
 ChunkMap.prepareAccessibleChunk	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	a column finishes once its 3x3 is decorated
 ChunkMap.allChunksWithAtLeastStatus	inline	crates/horizon-client/src/game/world/integrated.rs::Game::publish_load_view	only the loading screen asks: lit chunks around the spawn
 ChunkMap.saveChunkIfNeeded	inline	crates/horizon-client/src/game.rs::Game::save_chunks_eagerly	resident full chunks only; ordered selection delegates to World.modified
 ChunkMap.isExistingChunkFull	inline	crates/horizon-client-render/src/streaming.rs::Streaming::checkout_protos	protos exist only for columns not final (checkout takes from the protos map; final chunks are in the world), so one cannot overwrite a final chunk
-ChunkMap.markChunkPendingToSend	port	crates/horizon-client/src/lan/hub.rs::requeue	chunks entering the view join the guest's queue, closest first
-ChunkMap.getChunkToSend	inline	crates/horizon-client/src/lan/hub.rs::Hub::next_batch	only lit columns are taken
+ChunkMap.markChunkPendingToSend	port	crates/horizon-client/src/lan/hub/chunks.rs::requeue	chunks entering the view join the guest's queue, closest first
+ChunkMap.getChunkToSend	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::next_batch	only lit columns are taken
 ChunkMap.dumpChunks	skip:debug		CSV chunk dump
 ChunkMap.printFuture	skip:debug
 ChunkMap.readChunk	port	crates/horizon-client/src/save/save_dir_read.rs::SaveDir::read_record	reads the raw record (pending writes first); the upgrade is done when the world opens
@@ -65,8 +65,8 @@ ChunkMap.playerIsCloseEnoughForSpawning	port	crates/horizon-client/src/game/mobs
 ChunkMap.playerIsCloseEnoughTo	inline	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::can_spread_fire_around	the only caller (fire spread radius), spectators left out
 ChunkMap.skipPlayer	port	crates/horizon-client/src/game/interface/game_mode.rs::loads_chunks	a skipped player holds no ticket and streams no chunks; sending chunks to a spectator is unchanged
 ChunkMap.updatePlayerStatus	inline	crates/horizon-client/src/game.rs::Game::update_chunk_tickets	tickets follow every player in the level each tick; a leaving guest's view is dropped by the hub
-ChunkMap.updateChunkTracking	port	crates/horizon-client/src/lan/hub.rs::Hub::update_view	a new centre or view distance (center reset) re-applies the view
-ChunkMap.applyChunkTrackingView	inline	crates/horizon-client/src/lan/hub.rs::Hub::update_view	SetChunkCacheCenter, then forget and queue the difference
+ChunkMap.updateChunkTracking	port	crates/horizon-client/src/lan/hub/chunks.rs::Hub::update_view	a new centre or view distance (center reset) re-applies the view
+ChunkMap.applyChunkTrackingView	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::update_view	SetChunkCacheCenter, then forget and queue the difference
 ChunkMap.getPlayers	inline	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_block_changes	guests whose sent_chunks hold the column (chunk_holders); the border form is in broadcast_light_changes
 ChunkMap.removeEntity	inline	crates/horizon-client/src/lan/entity.rs::Entities::tick	entities gone from the level leave each client in one RemoveEntities at the next tick
 ChunkMap.sendToTrackingPlayers	port	crates/horizon-client/src/lan/containers.rs::Hub::send_to_tracking	sends to every placed guest whose tracker holds the entity
@@ -75,7 +75,7 @@ ChunkMap.sendToTrackingPlayersAndSelf	port	crates/horizon-client/src/lan/contain
 ChunkMap.isTrackedByAnyPlayer	skip:debug		only the debug synchronizers ask
 ChunkMap.forEachEntityTrackedBy	skip:debug		only the debug synchronizers ask
 ChunkMap.resendBiomesForChunks	inline	crates/horizon-gameplay/src/commands/fillbiome.rs::fillbiome	/fillbiome sends the changed columns' biomes to the guests that have them (Hub::resend_biomes, a ChunksBiomes packet), in the order the columns were gathered
-ChunkMap.waitForLightBeforeSending	inline	crates/horizon-client/src/lan/hub.rs::Hub::next_batch	columns are sent only once lit
+ChunkMap.waitForLightBeforeSending	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::next_batch	columns are sent only once lit
 ChunkMap.forEachReadyToSendChunk	skip:debug		only the debug synchronizers ask
 ChunkMap.TrackedEntity.equals	skip:java		identity by entity id; Horizon keys tracked entities by id
 ChunkMap.TrackedEntity.sendToTrackingPlayers	port	crates/horizon-client/src/lan/containers.rs::Hub::send_to_tracking	sends to the guests tracking the entity, see ChunkMap.sendToTrackingPlayers
@@ -97,11 +97,11 @@ ChunkTaskPriorityQueue.pop	inline	crates/horizon-client-render/src/streaming.rs:
 ChunkTracker.checkNeighborsAfterUpdate	inline	crates/horizon-client/src/ticket_levels/field.rs::Propagated::propagate	clear and spread changed sources through neighbouring chunks
 ChunkTracker.getComputedLevel	inline	crates/horizon-client/src/ticket_levels/field.rs::Params::levels	lowest ticket level plus distance, per cell
 ChunkTracker.computeLevelFromNeighbor	inline	crates/horizon-client/src/ticket_levels/field.rs::Propagated::spread	one level per chunk of distance
-ChunkTrackingView.difference	inline	crates/horizon-client/src/lan/hub.rs::Hub::update_view	forget what left (scan of sent chunks), queue what entered (requeue)
-ChunkTrackingView.isWithinDistance	port	crates/horizon-client/src/lan/hub.rs::tracked	buffer 2 form; the buffer 1 form is streaming.rs in_view_distance
+ChunkTrackingView.difference	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::update_view	forget what left (scan of sent chunks), queue what entered (requeue)
+ChunkTrackingView.isWithinDistance	port	crates/horizon-client/src/lan/hub/chunks.rs::tracked	buffer 2 form; the buffer 1 form is streaming.rs in_view_distance
 ChunkTrackingView.Positioned.squareIntersects	skip:java		optimisation that picks a box scan over a full enumeration
-ChunkTrackingView.Positioned.contains	port	crates/horizon-client/src/lan/hub.rs::tracked
-ChunkTrackingView.Positioned.forEach	inline	crates/horizon-client/src/lan/hub.rs::requeue	loops the view's square around the centre
+ChunkTrackingView.Positioned.contains	port	crates/horizon-client/src/lan/hub/chunks.rs::tracked
+ChunkTrackingView.Positioned.forEach	inline	crates/horizon-client/src/lan/hub/chunks.rs::requeue	loops the view's square around the centre
 ColumnPos.asLong	skip:java		key packing
 DemoMode	missing		minor: no demo mode: no demo timer, intro hints or five day limit (the dedicated server's --demo argument is accepted and ignored)
 DistanceManager.runAllUpdates	port	crates/horizon-client/src/ticket_levels.rs::ChunkTickets::update	levels rebuilt when sources change

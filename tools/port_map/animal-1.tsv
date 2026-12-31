@@ -56,7 +56,7 @@ Axolotl.tickAdultAnimations	inline	crates/horizon-client/src/mobs/axolotl.rs::An
 Axolotl.rehydrate	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::affect_entities_around	water potion on #rehydrates_axolotls: 1800 more air up to MAX_AIR (6000)
 Axolotl.get	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::bucket_components	axolotl/variant component written to the bucket; entity predicates read it through mobs/finalize.rs::species_variant_component
 Axolotl.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	axolotl/variant read from the bucket or spawn egg
-Axolotl.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	gap: baby takes the first parent's colour; no random parent, no 1-in-1200 blue, not set persistent
+Axolotl.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby takes the first parent's colour; no random parent, no 1-in-1200 blue, not set persistent
 Axolotl.createAttributes	skip:data		attributes come from entity-types.json
 Axolotl.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_with_target_mob	a water bucket scoops it up (bucketable)
 Axolotl.playAttackSound	port	crates/horizon-client/src/mobs/combat.rs::do_hurt_target	AXOLOTL_ATTACK at 1.0/1.0 after the blow lands, skipped for a silent mob
@@ -125,7 +125,7 @@ Chicken.isFlapping	port	crates/horizon-client/src/mobs/farm.rs::chicken_process_
 Chicken.onFlap	port	crates/horizon-client/src/mobs/farm.rs::chicken_process_flapping	nextFlap = flyDist + flapSpeed / 2, no sound
 Chicken.registerGoals	port	crates/horizon-client/src/mobs/farm.rs::register
 Chicken.getSoundSet	inline	crates/horizon-client/src/mobs/ai.rs::inherited_voice_sounds	Chicken branch takes ambient/hurt/death from finalize::variant_sound: baby_chicken.* for a baby, chicken_picky.* for an adult picky variant; the step sound takes variant_sound "step" in inherited_step_sound
-Chicken.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
+Chicken.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
 Chicken.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome and a random sound variant
 Chicken.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: variant is synced, sound variant is not
 Chicken.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	EggLayTime on the Chicken branch, variant and sound_variant generic reads, IsChickenJockey via riders::read_nbt
@@ -140,7 +140,7 @@ AbstractCow.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/inter
 Cow.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	gap: variant is synced, sound variant is not
 Cow.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt
 Cow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	variant (saves_variant_name) and sound_variant generic reads in mob_from_nbt_at
-Cow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
+Cow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: baby copies the first parent's variant, no random parent
 Cow.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	variant by biome and a random sound variant
 CowVariants	skip:data		cow variants come from the registry data files
 MushroomCow.getWalkTargetValue	port	crates/horizon-client/src/mobs/ai.rs::walk_target_value	Mooshroom branch: mycelium below is 10, anything else scored by light, replacing Animal's grass rule
@@ -153,7 +153,7 @@ MushroomCow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob
 MushroomCow.getEffectsFromItemStack	port	crates/horizon-items/src/flowers.rs::stew_effect	the flower block's one entry, floor(seconds * 20)
 MushroomCow.get	port	crates/horizon-client/src/mobs/finalize.rs::species_variant_component	the variant component, red (0) or brown (1)
 MushroomCow.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	an egg's mooshroom/variant sets the colour
-MushroomCow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	see getOffspringVariant
-MushroomCow.getOffspringVariant	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::breed	ticked in arismoko/horizon#3512; `MushroomCow.getOffspringVariant` is cited at crates/horizon-client/src/game/mobs/creatures/mod.rs:2566 (in a comment, so `where` names the enclosing fn)
+MushroomCow.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	see getOffspringVariant
+MushroomCow.getOffspringVariant	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::breed	ticked in arismoko/horizon#3512; `MushroomCow.getOffspringVariant` is cited at crates/horizon-client/src/game/mobs/creatures/mod.rs:2566 (in a comment, so `where` names the enclosing fn)
 Tadpole.fromBucket	inline	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	saved FromBucket is always true
 CamelHusk.canBeABaby	port	crates/horizon-client/src/mobs/species.rs::can_be_a_baby	the false arm: a camel husk inherits Camel's age but never its baby box

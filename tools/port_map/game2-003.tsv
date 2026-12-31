@@ -48,7 +48,7 @@ Breeze.resetAnimations	inline	crates/horizon-client/src/mobs/breeze.rs::ai_step	
 Breeze.emitJumpTrailParticles	missing		`mobs/breeze.rs` has no particle call (only `dangerous_block`), so no block dust follows a long jump
 Breeze.emitGroundParticles	port	crates/horizon-client/src/mobs/breeze.rs::emit_ground_particles	the block it stands in (else the one it stands on) crumbled at the centre of its box and its feet; twenty crumbs while sliding, one while standing, shooting or inhaling; none as a passenger or over a block that draws nothing
 Breeze.playWhirlSound	port	crates/horizon-client/src/mobs/breeze.rs::tick	whirl sound on a random clock, as a local sound
-Breeze.deflection	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::tick_projectiles_until	breeze reverses every projectile but wind charges, then the deflect sound plays; the tick_projectiles wrapper now lives in game/modding/entity_sections.rs
+Breeze.deflection	port	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::tick_projectiles_until	breeze reverses every projectile but wind charges, then the deflect sound plays; the tick_projectiles wrapper now lives in game/modding/entity_sections.rs
 Breeze.getHurtBy	port	crates/horizon-client/src/mobs/monster_brain.rs::hurt_by_entity	the living source of the last hurt
 Breeze.registerDebugValues	skip:debug		debug subscription values
 BreezeAi.initCoreActivity	port	crates/horizon-client/src/mobs/monster_brain.rs::breeze_packages	core swim and look-at-target sink
@@ -85,7 +85,7 @@ AbstractCubeMob.registerGoals	port	crates/horizon-client/src/mobs/cube.rs::regis
 AbstractCubeMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	Size stored minus one, and wasOnGround
 AbstractCubeMob.refreshDimensions	skip:other		bounds are read from the size on each use, so there is no separate refresh; the position is never reset
 AbstractCubeMob.onSyncedDataUpdated	missing		no size sync from a spawn or a data update: `mobs/living.rs` takes a mob's dimensions from its own size, and `game/network/remote/mod.rs` applies no cube size
-AbstractCubeMob.setUpSplitCube	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_died	gap: minor: children get half size and the same fixed offsets, but no random yaw
+AbstractCubeMob.setUpSplitCube	port	crates/horizon-client/src/game/mobs/creatures/death.rs::Game::mob_died	gap: minor: children get half size and the same fixed offsets, but no random yaw
 AbstractCubeMob.push	inline	crates/horizon-client/src/mobs/cube.rs::hurt_touching_golems	an iron golem whose box overlaps a cube that can deal damage is hurt through dealDamage (MobEvent::CubeHurtMob, with the attack sound after a landed hit)
 AbstractCubeMob.dealDamage	inline	crates/horizon-client/src/mobs/cube.rs::ai_step	the player touch (CubeHurtPlayer) and a golem's overlap (CubeHurtMob, hurt_touching_golems): alive, teams allow damage, in melee range, line of sight, then mobAttack for getAttackDamage
 AbstractCubeMob.getPassengerAttachmentPoint	port	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	gap: minor: the rider sits at full height; vanilla lowers it by size/64 per block
@@ -137,7 +137,7 @@ Hoglin.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interactio
 Hoglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	zombification turns it into a zoglin with nausea
 Hoglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	gap: minor: CannotBeHunted is not written
 Hoglin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	IsImmuneToZombification, TimeInOverworld and CannotBeHunted (false when absent; the former CannotBeHunted gap is closed)
-Hoglin.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	gap: minor: the hoglin child is not made persistent
+Hoglin.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: minor: the hoglin child is not made persistent
 HoglinAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them
 HoglinAi.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: player: hoglins do not walk away from adult piglins within 8 blocks; the rest of the idle is there
 HoglinAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no hoglin brain)

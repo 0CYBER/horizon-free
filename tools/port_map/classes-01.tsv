@@ -86,16 +86,16 @@ Fireball.getSlot	port	crates/horizon-client/src/game/administration/commands/ite
 Fireball.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::fireball_from_nbt	the `Item` it is drawn as goes through `setItem`, which refuses an empty stack and keeps a single one
 Fireball.setItem	port	crates/horizon-client/src/projectiles.rs::Projectile::set_item	an empty stack puts the default fire charge back, anything else is kept as one (`copyWithCount(1)`); a kind that is no `Fireball` has no item
 Fireball.shouldRenderAtSqrDistance	skip:ui		render distance rule for the first two ticks; Horizon draws the projectile as its own pass
-LargeFireball.onHit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	LargeFireball arm: explosion power and fire flag (mob_griefing), MOB block interaction, then projectile removal. Bounded fire-presence fixture includes disabled-rule and TNT controls; exact motion/counts/geometry and UUID-view serialization are separate.
-LargeFireball.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	LargeFireball arm: 6 damage to the entity
-SmallFireball.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	SmallFireball arm: ignites for 5 seconds and deals 5 damage
+LargeFireball.onHit	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_hit	LargeFireball arm: explosion power and fire flag (mob_griefing), MOB block interaction, then projectile removal. Bounded fire-presence fixture includes disabled-rule and TNT controls; exact motion/counts/geometry and UUID-view serialization are separate.
+LargeFireball.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_hit	LargeFireball arm: 6 damage to the entity
+SmallFireball.onHitEntity	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_hit	SmallFireball arm: ignites for 5 seconds and deals 5 damage
 AbstractThrownPotion.affectEntitiesAround	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::affect_entities_around	water potion in the potion's (4, 2, 4) box: 1 indirect-magic damage to water-sensitive mobs, put out burning mobs, players and armor stands, then Axolotl.rehydrate
 AbstractThrownPotion.calculateHorizontalHurtKnockbackDirection	inline	crates/horizon-client/src/mobs.rs::Mob::damage_with	the splash hurt is `Damage::indirect_magic` from the potion position and the hurt pushes away from the source position
 AbstractThrownPotion.douseFire	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::douse_fire	fire blocks break without drops, lit candles and campfires go out (campfire with level event 1009 and the block-change game event, sourced from the potion's owner through `CampfireBlock.douse`)
 AbstractThrownPotion.onHitBlock	port	crates/horizon-client/src/game/blocks/splash_water.rs::Game::potion_hit_block	a potion in #douses_fire puts out the cell in front of the face it hit, the block it hit and the four horizontal neighbours of the cell in front
-Snowball.getParticle	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::item_burst	crumbs of the snowball's own stack (`getItem`, `Projectile::thrown_stack`) on break
-Snowball.handleEntityEvent	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::thrown_break_event	break event 3 for thrown items
-Snowball.onHit	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_hit	Snowball arm: 3 damage to blazes, then the break burst
+Snowball.getParticle	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::item_burst	crumbs of the snowball's own stack (`getItem`, `Projectile::thrown_stack`) on break
+Snowball.handleEntityEvent	port	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::thrown_break_event	break event 3 for thrown items
+Snowball.onHit	inline	crates/horizon-client/src/game/mobs/creatures/projectile_hits.rs::Game::projectile_hit	Snowball arm: 3 damage to blazes, then the break burst
 ThrowableItemProjectile.setItem	port	crates/horizon-client/src/projectiles.rs::Projectile::set_thrown_item	one of the stack, kept on the projectile; `Projectile::set_thrown_stack` gives a thrown snowball or egg the stack it was thrown or dispensed as
 ThrowableItemProjectile.getItem	port	crates/horizon-client/src/projectiles.rs::Projectile::thrown_stack	the kept stack, or the kind's default item; a Horizon server syncs a snowball's or egg's that isn't the default (`DATA_ITEM_STACK`) and the client reads it
 ThrowableItemProjectile.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::throwable_from_nbt	the `Item` it flies as is read back with the rest (a potion keeps its effects); a tag without one keeps `getItem`'s default
@@ -196,9 +196,9 @@ DebugStickItem	home	crates/horizon-client/src/game/blocks/debug_stick.rs
 DoubleHighBlockItem.placeBlock	port	crates/horizon-world/src/level/place.rs::Sim::place	the block above is cleared to air (or water when it was water) before the placed half, as `BlockItem.place` does for a double-high item
 DyeItem.interactLivingEntity	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_with_target_mob	a dye recolours an unsheared sheep's wool and a tamed wolf's or cat's collar, consumed with `item.dye.use`
 DyeItem.tryApplyToSign	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::use_sign_applicator	dye colours the sign text
-EggItem.asProjectile	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	egg kinds in throw_item
-EggItem.use	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	egg throw
-EnderpearlItem.use	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	ender pearl throw
+EggItem.asProjectile	port	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::throw_item	egg kinds in throw_item
+EggItem.use	inline	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::throw_item	egg throw
+EnderpearlItem.use	inline	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::throw_item	ender pearl throw
 ExperienceBottleItem.asProjectile	port	crates/horizon-client/src/game/items/potions.rs::thrown_kind	thrown bottle entity type
 ExperienceBottleItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	dispensed bottle flight
 ExperienceBottleItem.use	inline	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	thrown bottle path

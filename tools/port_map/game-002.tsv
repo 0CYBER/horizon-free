@@ -37,11 +37,11 @@ ServerEntityGetter.getNearbyPlayers	inline	crates/horizon-client/src/mobs/goals.
 ServerEntityGetter.getNearbyEntities	inline	crates/horizon-client/src/mobs/world.rs::MobWorld::nearby	each caller (breed partner, raider shout, fox, evoker) scans this and filters itself
 ServerLevel.<init>	inline	crates/horizon-client/src/game/world/world_loading.rs::WorldRequest::prepare
 ServerLevel.getNextEntityId	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_assign_ids	one counter, Game::next_entity, bumped wherever an entity is created; ids for guests' tracking are given here
-ServerLevel.tickCustomSpawners	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::tick_creatures	wandering trader, patrol, cat and siege spawners; the phantom spawner runs from stats.rs
+ServerLevel.tickCustomSpawners	inline	crates/horizon-client/src/game/mobs/creatures/tick.rs::Game::tick_creatures	wandering trader, patrol, cat and siege spawners; the phantom spawner runs from stats.rs
 ServerLevel.tickThunder	port	crates/horizon-client/src/game/entities/lightning.rs::Game::thunder_pass
 ServerLevel.findLightningTargetAround	port	crates/horizon-client/src/game/entities/lightning.rs::Game::lightning_target
 ServerLevel.announceSleepStatus	port	crates/horizon-client/src/game/network/lan_actions/sleep.rs::Game::announce_sleep_status
-ServerLevel.getMoonBrightness	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::local_difficulty	MOON_BRIGHTNESS table indexed by day / 24000 mod 8
+ServerLevel.getMoonBrightness	inline	crates/horizon-client/src/game/mobs/creatures/mob_spawning.rs::Game::local_difficulty	MOON_BRIGHTNESS table indexed by day / 24000 mod 8
 ServerLevel.prepareWeather	port	crates/horizon-client/src/save/level.rs::Level::read	rain and thunder levels start at 1 when the saved flags are on
 ServerLevel.advanceWeatherCycle	port	crates/horizon-client-render/src/world.rs::Weather::tick_timers	level fade in tick_levels, game events broadcast in Hub::sync_world
 ServerLevel.resetWeatherCycle	inline	crates/horizon-client/src/game/runtime/sleep.rs::Game::tick_sleep	the sleep-through-night reset; /weather sets the timers itself
@@ -54,8 +54,8 @@ ServerLevel.save	port	crates/horizon-client/src/game/world/saving.rs::Game::save
 ServerLevel.saveLevelData	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_metadata
 ServerLevel.getEntities	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::select_in_level	entity selectors filter the per-kind entity lists
 ServerLevel.addDuringTeleport	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::resolve_arrivals	mobs, items, boats and carts waiting for a portal exit join the level with the chunk entities; players go through Hub::respawn
-ServerLevel.addPlayer	inline	crates/horizon-client/src/lan/hub.rs::Hub::place_new_player
-ServerLevel.addEntity	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::spawn_mob	mobs go in Game::mobs; other kinds have their own lists
+ServerLevel.addPlayer	inline	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player
+ServerLevel.addEntity	inline	crates/horizon-client/src/game/mobs/creatures/mob_spawning.rs::Game::spawn_mob	mobs go in Game::mobs; other kinds have their own lists
 ServerLevel.tryAddFreshEntityWithPassengers	inline	crates/horizon-client/src/game/world/persist.rs::Game::load_mob	gap: minor: loads a mob with its Passengers but never refuses a UUID that is already loaded, so /summon with a fixed UUID twice makes two
 ServerLevel.unload	inline	crates/horizon-client/src/game/world/world_update.rs::Game::update_world	unloaded columns drop their block entities and names, and their entities are saved out
 ServerLevel.playSeededSound	port	crates/horizon-client/src/lan/containers.rs::Hub::sound
@@ -100,7 +100,7 @@ ServerPlayer.respawnEntityOnShoulder	port	crates/horizon-client/src/game/mobs/sh
 ServerPlayer.trackStartFallingPosition	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::tick_marks	the fall start and the lava ride feed `DistanceTrigger` (`fall_from_height`, `ride_entity_in_lava`)
 ServerPlayer.trackEnteredOrExitedLavaOnVehicle	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::tick_marks	the fall start and the lava ride feed `DistanceTrigger` (`fall_from_height`, `ride_entity_in_lava`)
 ServerPlayer.updateScoreForCriteria	port	crates/horizon-client/src/game/interface/scoreboard/mod.rs::Game::tick_scoreboard	health, food, air, armor, xp and level objectives
-ServerPlayer.tellNeutralMobsThatIDied	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::tell_neutral_mobs_player_died	mobs within 32 blocks across and 10 up and down forgive a dead player when the rule is on
+ServerPlayer.tellNeutralMobsThatIDied	port	crates/horizon-client/src/game/mobs/creatures/combat.rs::Game::tell_neutral_mobs_player_died	mobs within 32 blocks across and 10 up and down forgive a dead player when the rule is on
 ServerPlayer.handleTeamKill	inline	crates/horizon-client/src/game/interface/scoreboard/mod.rs::Game::score_player_killed	teamkill and killedByTeam objectives
 ServerPlayer.hurtServer	port	crates/horizon-client/src/game/network/lan_pvp.rs::Game::pvp_land	pvp rule and team friendly fire gate the damage
 ServerPlayer.addPostEffect	port	crates/horizon-client/src/game/administration/commands/extra.rs::Game::cmd_posteffect	each target keeps its own list (change_post_effects: the player's here, a guest's on its record); the client builds its post chain from the player's, and a guest's is sent when it changes (Hub::send_post_effects)
@@ -120,18 +120,18 @@ ServerPlayer.awardStat	port	crates/horizon-client/src/game/interface/stats.rs::G
 ServerPlayer.resetStat	port	crates/horizon-gameplay/src/stats.rs::Stats::reset	game.stats.reset from the player-stat paths (native_player_stats.rs:78, game.rs:8119)
 ServerPlayer.disconnect	inline	crates/horizon-client/src/game/network/lan/mod.rs::Game::tick_lan	HostEvent::Left: the guest is saved and removed; its mount just loses its rider (no eject or forced wake)
 ServerPlayer.transferInventoryXpAndScore	inline	crates/horizon-client/src/game/interface/screens.rs::Game::respawn_player	keep_inventory keeps the inventory and Experience::respawn keeps xp
-ServerPlayer.onEffectUpdated	port	crates/horizon-client/src/lan/hub.rs::Hub::sync_effects	the effects_changed trigger exists (advancements.rs::Game::trigger_effects_changed, from the end-of-tick comparison of the effect list); gap: minor: that comparison reads the host player's list, while this path only sends a guest its effects
-ServerPlayer.onEffectsRemoved	port	crates/horizon-client/src/lan/hub.rs::Hub::sync_effects	same effect comparison and trigger as onEffectUpdated
+ServerPlayer.onEffectUpdated	port	crates/horizon-client/src/lan/hub/join.rs::Hub::sync_effects	the effects_changed trigger exists (advancements.rs::Game::trigger_effects_changed, from the end-of-tick comparison of the effect list); gap: minor: that comparison reads the host player's list, while this path only sends a guest its effects
+ServerPlayer.onEffectsRemoved	port	crates/horizon-client/src/lan/hub/join.rs::Hub::sync_effects	same effect comparison and trigger as onEffectUpdated
 ServerPlayer.magicCrit	port	crates/horizon-client/src/lan/containers.rs::Hub::critical_hit
-ServerPlayer.onUpdateAbilities	inline	crates/horizon-client/src/lan/hub.rs::Hub::set_game_mode	abilities go out with a game mode change; there is no other way abilities change
+ServerPlayer.onUpdateAbilities	inline	crates/horizon-client/src/lan/hub/visibility.rs::Hub::set_game_mode	abilities go out with a game mode change; there is no other way abilities change
 ServerPlayer.createCommandSourceStack	inline	crates/horizon-client/src/game/network/lan_actions/commands.rs::Game::run_guest_command	the guest is swapped in as the acting player and its permission level applied
-ServerPlayer.sendSystemMessage	port	crates/horizon-client/src/lan/hub.rs::Hub::system_message
+ServerPlayer.sendSystemMessage	port	crates/horizon-client/src/lan/hub/messaging.rs::Hub::system_message
 ServerPlayer.sendBuildLimitMessage	port	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::build_limit_message	the build.tooHigh and build.tooLow overlay at the world height limits
 ServerPlayer.getIpAddress	skip:server		for ban-ip and the dedicated server log
-ServerPlayer.updateOptions	port	crates/horizon-client/src/lan/hub.rs::Hub::process_inbox	the ClientInformation arm: view distance, main hand, model parts and chat visibility are kept
+ServerPlayer.updateOptions	port	crates/horizon-client/src/lan/hub/inbox.rs::Hub::process_inbox	the ClientInformation arm: view distance, main hand, model parts and chat visibility are kept
 ServerPlayer.clientInformation	skip:java		getter
-ServerPlayer.sendServerStatus	port	crates/horizon-client/src/lan/hub.rs::Hub::place_new_player	ServerData with the motd and icon at join
-ServerPlayer.updateInvisibilityStatus	inline	crates/horizon-client/src/lan/hub.rs::guest_body	a spectator is always invisible, else the invisibility effect decides; guest_body feeds the shared flags sent by ServerEntity.sendDirtyEntityData (shared_flags)
+ServerPlayer.sendServerStatus	port	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player	ServerData with the motd and icon at join
+ServerPlayer.updateInvisibilityStatus	inline	crates/horizon-client/src/lan/hub/player_sync.rs::guest_body	a spectator is always invisible, else the invisibility effect decides; guest_body feeds the shared flags sent by ServerEntity.sendDirtyEntityData (shared_flags)
 ServerPlayer.drop	port	crates/horizon-client/src/game.rs::Game::player_drop	item_dropped and drop statistics, thrower set
 ServerPlayer.calculateGameModeForNewPlayer	port	crates/horizon-client/src/game/network/lan/mod.rs::Game::lan_guest_joined	default or forced game mode for a new or force-gamemode guest
 ServerPlayer.storeGameTypes	port	crates/horizon-client/src/save/level_player.rs::Level::player_tag	both are saved: playerGameType, and previousPlayerGameType (absent when unset, as storeNullable is), read back into previous_game_mode
@@ -143,5 +143,5 @@ ServerPlayer.startRiding	inline	crates/horizon-client/src/game/network/lan_entit
 ServerPlayer.removeVehicle	inline	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_riding	gap: minor: SetPassengers updates, vehicle effects are not removed from the rider
 ServerPlayer.getKnownSpeed	port	crates/horizon-client/src/game/items/spear.rs::Game::known_player_movement	a rider's speed is its root vehicle's (mob_speed walks up the mounts); a guest's is the movement it last reported
 ServerPlayer.onEquippedItemBroken	port	crates/horizon-client/src/game/items/item_durability.rs::Game::damage_held	breaks report through player_equipment_broke (lan/mod.rs:3531): broken stat for every slot, armour included
-ServerPlayer.registerAndUpdateEnderPearlTicket	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::tick_projectiles_until	ThrownEnderpearl.tick refreshes a radius-2 ENDER_PEARL ticket on the pearl level and chunk while its player owner is online; Horizon keeps the per-pearl ticketTimer (39 after a refresh) and refreshes on timer expiry or chunk crossing
+ServerPlayer.registerAndUpdateEnderPearlTicket	port	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::tick_projectiles_until	ThrownEnderpearl.tick refreshes a radius-2 ENDER_PEARL ticket on the pearl level and chunk while its player owner is online; Horizon keeps the per-pearl ticketTimer (39 after a refresh) and refreshes on timer expiry or chunk crossing
 ServerPlayer.debugSubscriptions	skip:debug		debug subscriptions for the debug screen

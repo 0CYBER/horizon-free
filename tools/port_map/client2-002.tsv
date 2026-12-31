@@ -100,7 +100,7 @@ SubmitNodeCollection.submitTextBackground	inline	crates/horizon-client/src/game/
 SubmitNodeCollection.submitTextPart	inline	crates/horizon-client/src/game/entities/text_displays.rs::Game::text_display_geometry	the see-through or opaque choice for a text part
 SubmitNodeCollection.submitFlame	port	crates/horizon-client/src/fire_render.rs::flames	entity fire flames
 SubmitNodeCollection.submitLeash	port	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	lead rope from a leashed mob to its holder
-SubmitNodeCollection.submitModel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry_inner	mob models
+SubmitNodeCollection.submitModel	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::mob_geometry_inner	mob models
 SubmitNodeCollection.submitCrumblingOverlay	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::cracks	the destroy-stage crack sprites over each breaking block (own and other players', within 32 blocks), drawn by the renderer; the ordered-collector half is recorded under OrderedSubmitNodeCollector.submitCrumblingOverlay
 SubmitNodeCollection.submitMovingBlock	port	crates/horizon-client/src/game/blocks/moving_pistons.rs::Game::moving_piston_geometry	moving piston blocks
 SubmitNodeCollection.submitBlockModel	port	crates/horizon-client-render/src/block_entity_render.rs::BlockEntityRenderer::render_block	gap: minor: block models driven by block entities only

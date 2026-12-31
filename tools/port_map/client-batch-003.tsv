@@ -1,4 +1,4 @@
-AbstractCubeMob.remove	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::split_dead_cube	the split is !isClientSide in vanilla; the children spawn as new entities and arrive by packet
+AbstractCubeMob.remove	port	crates/horizon-client/src/game/mobs/creatures/death.rs::Game::split_dead_cube	the split is !isClientSide in vanilla; the children spawn as new entities and arrive by packet
 AbstractCubeMob.tick	port	crates/horizon-client/src/mobs/cube.rs::landing_splash	cube::client_tick in tick_remote_entities_body draws the landing splash and squish from the synced on-ground flag; the squish sound is the server's playSound broadcast
 Blaze.aiStep	port	crates/horizon-client/src/mobs/ambient.rs::client_ai_step	tick_client_ambient in the remote tick runs client_ai_step: the burn LocalSound one tick in 24 and two large smoke particles
 Breeze.playAmbientSound	port	crates/horizon-client/src/mobs/breeze.rs::ambient	breeze::client_sounds (the sync::client_tick breeze arm in tick_remote_entities_body) plays the ambient LocalSound on the ambient clock

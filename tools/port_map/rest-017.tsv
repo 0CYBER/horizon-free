@@ -2,7 +2,7 @@ DedicatedServer.readCodeOfConducts	port	crates/horizon-client/src/lan/code_of_co
 DedicatedServer.setEnforceWhitelist	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::set_enforce_whitelist	management stores enforce-whitelist and kicks unlisted players when enforcement is enabled
 DedicatedServer.setUsingWhitelist	port	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::set_using_whitelist	the flag, and white-list in server.properties via store_property (settings.update)
 DedicatedServer.saveAllChunks	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game	gap: minor: no save notifications to the JSON-RPC management API
-DedicatedServer.sendLowDiskSpaceWarning	port	crates/horizon-client/src/lan/hub.rs::Hub::send_low_disk_space_warning	chunk_io reports the low disk space and the operators are told (game/interface/dedicated/mod.rs); a client shows the toast (game/network/remote/mod.rs)
+DedicatedServer.sendLowDiskSpaceWarning	port	crates/horizon-client/src/lan/hub/messaging.rs::Hub::send_low_disk_space_warning	chunk_io reports the low disk space and the operators are told (game/interface/dedicated/mod.rs); a client shows the toast (game/network/remote/mod.rs)
 DedicatedServer.setAllowFlight	port	crates/horizon-client/src/game/interface/dedicated/management.rs::Game::management	updates the live movement check and server.properties through management
 DedicatedServer.setDifficulty	inline	crates/horizon-client/src/game/interface/dedicated/management.rs::Game::management	the serversettings/difficulty/set arm stores the property (store_property writes server.properties back — the old gap is closed) and forces the world difficulty through set_difficulty_forced
 DedicatedServer.setViewDistance	port	crates/horizon-client/src/game/network/lan/mod.rs::Game::set_view_distance	updates the live player chunk radius and view-distance through management
@@ -92,8 +92,8 @@ LegacyTextFilter.processJoinOrLeave	skip:service		external chat filter service; 
 LegacyTextFilter.processRequest	skip:service		external chat filter service; Horizon has no text filter
 LegacyTextFilter.filterText	skip:service		external chat filter service; Horizon has no text filter
 MemoryServerHandshakePacketListenerImpl.handleIntention	inline	crates/horizon-client/src/lan/conn.rs::serve_connection	gap: minor: the in-memory connection accepts every intention; vanilla throws for anything but login
-PlayerChunkSender.sendChunk	inline	crates/horizon-client/src/lan/hub.rs::Hub::update_chunks	gap: minor: the debug synchronizer and the chunk-sent event are not ported
-PlayerChunkSender.collectChunksToSend	port	crates/horizon-client/src/lan/hub.rs::Hub::next_batch	closest first within the batch quota; gap: minor: the in-memory player is cut to the quota too, vanilla sends it all pending chunks
+PlayerChunkSender.sendChunk	inline	crates/horizon-client/src/lan/hub/chunks.rs::Hub::update_chunks	gap: minor: the debug synchronizer and the chunk-sent event are not ported
+PlayerChunkSender.collectChunksToSend	port	crates/horizon-client/src/lan/hub/chunks.rs::Hub::next_batch	closest first within the batch quota; gap: minor: the in-memory player is cut to the quota too, vanilla sends it all pending chunks
 PlayerSafetyServiceTextFilter.createTextFilterFromConfig	skip:service		external chat filter service (Microsoft identity, text-filtering-config); Horizon has no text filter
 PlayerSafetyServiceTextFilter.filterText	skip:service		external chat filter service; Horizon has no text filter
 ServerCommandSuggestionsProvider.tick	port	crates/horizon-client/src/game/network/lan_actions/commands.rs::Game::guest_try_suggestions	the budget is refilled for each guest once a tick, and the newest request is answered then

@@ -39,7 +39,7 @@ AbstractHorse.getDismountLocationInDirection	inline	crates/horizon-client/src/ga
 AbstractHorse.getDismountLocationForPassenger	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::dismount_mount	gap: minor: tries both sides by the mount's yaw then on top, not by the rider's main arm
 AbstractHorse.getPassengerAttachmentPoint	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	gap: player: the rider does not slide back and up when the horse rears; the seat is a fixed point per species
 Donkey.canMate	inline	crates/horizon-client/src/mobs/goals.rs::Breed::can_use	a mule never mates; horse, donkey and llama keep the tame, full health and not-ridden rules
-Donkey.getBreedOffspring	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::breed	donkey with horse gives a mule, donkey with donkey a donkey; attributes from both parents
+Donkey.getBreedOffspring	inline	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	donkey with horse gives a mule, donkey with donkey a donkey; attributes from both parents
 Horse.randomizeAttributes	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse	health, speed and jump strength
 Horse.setVariantAndMarkings	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	coat and markings drawn at spawn; breeding mixes them in creatures.rs Game::breed
 Horse.setVariant	port	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the `minecraft:horse/variant` name sets the coat colour (`setTypeVariant(id & 0xFF | getTypeVariant() & -256)`), the markings the spawn picked stay

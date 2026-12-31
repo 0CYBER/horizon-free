@@ -86,7 +86,7 @@ MinecraftServer.forceGameTimeSynchronization	port	crates/horizon-client/src/lan/
 MinecraftServer.fillSystemReport	skip:debug		system report for crash and debug output
 MinecraftServer.setDifficulty	port	crates/horizon-client/src/game/administration/commands/difficulty.rs::Game::set_difficulty_forced	hardcore forces hard, the level data takes the new difficulty, rules resync, and every guest is now sent ChangeDifficulty (the old LAN gap is closed); the lock check stays with the non-forced callers
 MinecraftServer.updateMobSpawningFlags	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawn_natural	rules are read at each spawn; no cached spawn flag
-MinecraftServer.sendDifficultyUpdate	inline	crates/horizon-client/src/lan/hub.rs::Hub::place_new_player	gap: player: sent when a guest joins, respawns or changes dimension; see setDifficulty
+MinecraftServer.sendDifficultyUpdate	inline	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player	gap: player: sent when a guest joins, respawns or changes dimension; see setDifficulty
 MinecraftServer.enforceGameTypeForPlayers	inline	crates/horizon-client/src/game/network/lan/mod.rs::enforce_guest_game_mode	applies the default mode to online players when force game mode is enabled
 MinecraftServer.executeIfPossible	skip:java		rejects tasks during shutdown
 MinecraftServer.reloadResources	port	crates/horizon-client/src/game/administration/functions.rs::Game::cmd_reload	gap: minor: data packs only, via reload_datapacks
@@ -122,7 +122,7 @@ PlayerAdvancements.asData	inline	crates/horizon-client/src/game/interface/advanc
 PlayerAdvancements.revoke	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::revoke_advancement	revokes one criterion or all of them
 PlayerAdvancements.markForVisibilityUpdate	inline	crates/horizon-client/src/lan/advancements.rs::ServerAdvancements::update	visibility is recomputed for the whole tree on each update
 PlayerAdvancements.unregisterListeners	skip:other		no per-criterion listener map; trigger() tests every criterion when an event fires
-PlayerAdvancements.setSelectedTab	port	crates/horizon-client/src/lan/hub.rs::Hub::process_inbox	the SeenAdvancements arm: a root with a display is kept as Guest::selected_tab, anything else clears it, and the tab is sent back when it changed; ServerAdvancements::selectable decides
+PlayerAdvancements.setSelectedTab	port	crates/horizon-client/src/lan/hub/inbox.rs::Hub::process_inbox	the SeenAdvancements arm: a root with a display is kept as Guest::selected_tab, anything else clears it, and the tab is sent back when it changed; ServerAdvancements::selectable decides
 PlayerAdvancements.getOrStartProgress	skip:java		map get-or-create
 PlayerAdvancements.startProgress	skip:java		initialises progress for an advancement
 PlayerAdvancements.updateTreeVisibility	port	crates/horizon-client/src/advancements.rs::Tree::visible	gap: minor: returns the visible flags; the added and removed lists are built in lan/advancements.rs

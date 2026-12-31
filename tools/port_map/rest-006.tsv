@@ -1,7 +1,7 @@
 MessageArgument.getMessage	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::expand_selectors	gap: minor: plain text only, no chat signing
 MessageArgument.resolveChatMessage	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_say	gap: minor: no chat signing or decorator
 MessageArgument.resolveSignedMessage	missing		minor: no signed chat (signature, ChatDecorator); /say sends plain text
-MessageArgument.resolveDisguisedMessage	inline	crates/horizon-client/src/lan/hub.rs::Hub::say	the /say of a source with no player: a disguised chat of type say_command named after the source
+MessageArgument.resolveDisguisedMessage	inline	crates/horizon-client/src/lan/hub/messaging.rs::Hub::say	the /say of a source with no player: a disguised chat of type say_command named after the source
 MessageArgument.filterPlainText	skip:service		text filtering; Horizon has no text filter
 MessageArgument.Message.toComponent	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::expand_selectors	@-selector expansion into names
 NbtPathArgument.readUnquotedName	port	crates/horizon-client-core/src/nbt_path.rs::parse_node	unquoted node name read in the bare-name arm of parse_node
