@@ -1,12 +1,56 @@
 //! Native hook targets come from definitions, not declaration file names.
 use crate::catalog::Catalog;
 use quote::ToTokens;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Each top-level file in `game/native_hooks/` and any `include!("...")` files it pulls into
+/// the same logical area module, paired with that area's stem.
+pub(crate) fn area_files(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let top_level = horizon_game_discovery::native_hook_files(root)?;
+    let top_set: BTreeSet<PathBuf> = top_level.iter().cloned().collect();
+    let mut files = Vec::new();
+    for path in top_level {
+        let area = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![path];
+        while let Some(current) = pending.pop() {
+            if !seen.insert(current.clone()) {
+                continue;
+            }
+            let source =
+                fs::read_to_string(&current).map_err(|e| format!("{}: {e}", current.display()))?;
+            let parsed =
+                syn::parse_file(&source).map_err(|e| format!("{}: {e}", current.display()))?;
+            let dir = current.parent().expect("a source file has a folder");
+            let mut included = Vec::new();
+            for item in parsed.items {
+                if let syn::Item::Macro(mac) = item
+                    && mac.mac.path.is_ident("include")
+                    && !mod_source::modules::test_only(&mac.attrs)
+                    && let Ok(relative) = syn::parse2::<syn::LitStr>(mac.mac.tokens)
+                {
+                    let child = dir.join(relative.value());
+                    if !top_set.contains(&child) {
+                        included.push(child);
+                    }
+                }
+            }
+            for child in included.into_iter().rev() {
+                pending.push(child);
+            }
+            files.push((area.clone(), current));
+        }
+    }
+    Ok(files)
+}
 
 fn definitions(root: &Path) -> Result<BTreeMap<String, (String, syn::Signature)>, String> {
     let mut targets = BTreeMap::new();
-    for path in horizon_game_discovery::native_hook_files(root)? {
-        let area = path.file_stem().unwrap().to_str().unwrap();
+    for (area, path) in area_files(root)? {
         let file = syn::parse_file(&fs::read_to_string(&path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         for item in file.items {

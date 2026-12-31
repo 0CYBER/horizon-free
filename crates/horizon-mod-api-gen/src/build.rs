@@ -569,7 +569,7 @@ fn track_inner(
         directory(
             &root.join("crates/horizon-client/src/game/native_hooks"),
             "rs",
-            false,
+            true,
         )?;
     }
     for hook in catalog.hooks {

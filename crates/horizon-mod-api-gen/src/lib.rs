@@ -512,7 +512,7 @@ fn sources(root: &Path, fill: FillMode) -> Result<Sources, String> {
     let mut catalog = Catalog::load(root)?;
     let mut files = Vec::new();
     let mut methods = Vec::new();
-    for path in horizon_game_discovery::native_hook_files(root)? {
+    for (_, path) in hook_targets::area_files(root)? {
         let source = fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let file = syn::parse_file(&source).map_err(|e| e.to_string())?;
         let mut names = HashSet::new();
