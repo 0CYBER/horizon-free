@@ -2,3 +2,4 @@
 horizon-client game::scoreboard::drawn_text_tests::a_mod_replaces_tab_list_and_sidebar_text_only_as_drawn lib daily resources
 horizon-client game::text_displays::tests::a_mod_replaces_a_text_display_s_text_only_as_drawn lib daily resources
 horizon-client game::scoreboard::drawn_text_tests::a_mod_replaces_the_action_bar_titles_and_boss_bar_names_only_as_drawn lib daily resources
+horizon-client game::scoreboard::drawn_text_tests::removing_the_sidebar_or_leaving_the_server_releases_its_draws lib daily resources

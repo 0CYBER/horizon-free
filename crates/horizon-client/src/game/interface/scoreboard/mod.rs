@@ -110,12 +110,18 @@ pub(super) struct ScoreState {
     loaded: bool,
     recorded: Recorded,
     entity_holders: EntityHolderCache,
+    /// The displayed sidebar's draws, rebuilt only when its inputs change.
+    sidebar_cache: std::cell::RefCell<hud_overlays::SidebarCache>,
 }
 
 #[path = "client_snapshot.rs"]
 mod client_snapshot;
 
 impl ScoreState {
+    pub(in crate::game) fn clear_sidebar_cache(&self) {
+        self.sidebar_cache.take();
+    }
+
     pub(in crate::game) fn entity_holder_uuids(&mut self) -> &HashSet<[i32; 4]> {
         self.entity_holders.uuids(&self.board)
     }
@@ -221,6 +227,7 @@ impl Game<'_> {
         if let Some(root) = save::read_saved_dat(&self.scoreboard_path())
             && let Some(data) = root.get("data")
         {
+            self.score.clear_sidebar_cache();
             self.score.board = Scoreboard::unpack(data);
         }
         self.score.storage =
@@ -1089,28 +1096,49 @@ impl Game<'_> {
 
     /// `Hud.extractScoreboardSidebar` / `displayScoreboardSidebar`.
     pub(super) fn draw_scoreboard(&self, batch: &mut HudBatch) {
+        if let Some(draws) = self.scoreboard_draws(batch) {
+            hud_layout::paint(batch, &self.gui.atlas, &draws);
+        }
+    }
+
+    fn scoreboard_draws(&self, batch: &HudBatch) -> Option<std::sync::Arc<[hud_layout::GuiDraw]>> {
         let board = &self.score.board;
         let Some(objective) = self.sidebar_objective() else {
-            return;
+            self.score.clear_sidebar_cache();
+            return None;
         };
-        let mut contents = hud_overlays::sidebar_contents(board, objective);
-        if mod_api::__private::listened(mod_api::HookId::DrawnText) {
+        let draws = if mod_api::__private::listened(mod_api::HookId::DrawnText) {
+            self.score.clear_sidebar_cache();
+            // Listeners must observe per-frame text: build uncached, as before.
+            let mut contents = hud_overlays::sidebar_contents(board, objective);
             use mod_api::DrawnTextKind as Kind;
             self.drawn_text(Kind::SidebarTitle, &mut contents.0);
             for line in &mut contents.1 {
                 self.drawn_text(Kind::SidebarLine, &mut line.name);
                 self.drawn_text(Kind::SidebarScore, &mut line.score);
             }
-        }
-        let draws = hud_overlays::sidebar_draws(
-            batch.width as i32,
-            batch.height as i32,
-            contents,
-            &self.gui.atlas.font,
-            self.settings.text_background(0.3),
-            self.settings.text_background(0.4),
-        );
-        hud_layout::paint(batch, &self.gui.atlas, &draws);
+            hud_overlays::sidebar_draws(
+                batch.width as i32,
+                batch.height as i32,
+                contents,
+                &self.gui.atlas.font,
+                self.settings.text_background(0.3),
+                self.settings.text_background(0.4),
+            )
+            .into()
+        } else {
+            self.score.sidebar_cache.borrow_mut().draws(
+                board,
+                objective,
+                &self.gui.atlas.font,
+                batch.width as i32,
+                batch.height as i32,
+                self.settings.text_background(0.3),
+                self.settings.text_background(0.4),
+                horizon_client::lang::generation(),
+            )
+        };
+        Some(draws)
     }
 }
 

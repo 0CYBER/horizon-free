@@ -581,6 +581,7 @@ impl Game<'_> {
         self.world.weather = Default::default();
         self.border = Default::default();
         self.tab_list = Default::default();
+        self.score.clear_sidebar_cache();
         self.score.board = Default::default();
         self.titles.clear();
         self.titles.reset_times();

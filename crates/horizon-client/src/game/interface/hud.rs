@@ -135,6 +135,7 @@ impl Game<'_> {
     pub(super) fn hud_layers_into(&mut self, size: [u32; 2], batch: &mut HudBatch) {
         self.input_hud_begin();
         if self.title.is_some() {
+            self.score.clear_sidebar_cache();
             self.flush_skin_atlas();
         }
         batch.reset(size, self.settings.gui_scale_inputs());
@@ -153,6 +154,7 @@ impl Game<'_> {
             self.show_calibration((w, h));
         }
         if !dialog && self.screen == Screen::Win {
+            self.score.clear_sidebar_cache();
             // Credits frames return before the world skin flush below, and
             // `title` is gone in a world, so drain finished skin downloads
             // here (as the title path does above) before the screen hooks:
@@ -170,6 +172,7 @@ impl Game<'_> {
             return;
         }
         if !dialog && self.screen == Screen::Options {
+            self.score.clear_sidebar_cache();
             if self.title.is_none() {
                 self.flush_skin_slots();
                 self.update_remote_skins();
@@ -298,6 +301,7 @@ impl Game<'_> {
         // The ToastManager draws over every screen: a server's packs
         // download while the connection screen shows.
         if self.remote_overlay(batch) {
+            self.score.clear_sidebar_cache();
             self.draw_pack_toasts(batch, false);
             self.draw_music_toast(batch, false);
             return;
@@ -614,9 +618,17 @@ impl Game<'_> {
             self.gui_layer("minecraft:title", batch, |g, batch| {
                 g.draw_title(batch);
             });
-            self.gui_layer("minecraft:scoreboard_sidebar", batch, |g, batch| {
-                g.draw_scoreboard(batch);
-            });
+        }
+        if !show_hud
+            || self
+                .gui_layer("minecraft:scoreboard_sidebar", batch, |g, batch| {
+                    g.draw_scoreboard(batch);
+                })
+                .is_none()
+        {
+            self.score.clear_sidebar_cache();
+        }
+        if show_hud {
             if subtitles != Subtitles::Hidden {
                 self.gui_layer("minecraft:subtitle_overlay", batch, |g, batch| {
                     g.draw_subtitles(batch);

@@ -585,10 +585,49 @@ impl Team {
     }
 }
 
+/// Shared size estimates for cached team names and sidebar draws.
+pub mod cache_size {
+    use super::{Text, Value};
+
+    /// Takes the size of `c`'s tree off `left`: false once there is none left.
+    pub fn fits(c: &Value, left: &mut usize) -> bool {
+        let own = 32
+            + match c {
+                Value::String(s) => s.len(),
+                Value::Object(o) => o.keys().map(String::len).sum(),
+                _ => 0,
+            };
+        let Some(rest) = left.checked_sub(own) else {
+            return false;
+        };
+        *left = rest;
+        match c {
+            Value::Array(parts) => parts.iter().all(|part| fits(part, left)),
+            Value::Object(o) => o.values().all(|value| fits(value, left)),
+            _ => true,
+        }
+    }
+
+    /// [`fits`] for the spans `text` draws, their styles and hovers included: a short
+    /// translation can repeat its arguments into far more than its component's size.
+    pub fn drawn_fits(text: &Text, left: &mut usize) -> bool {
+        text.spans.iter().all(|span| {
+            let Some(rest) = left.checked_sub(
+                std::mem::size_of_val(span) + span.text.len() + span.style.owned_bytes(),
+            ) else {
+                return false;
+            };
+            *left = rest;
+            (span.style.hover.as_deref()).is_none_or(|hover| drawn_fits(hover, left))
+        })
+    }
+}
+
 /// Team names formatted before. An answer is kept only when the prefix and the suffix are plain
 /// literal text, so it depends on nothing but what it is kept with: no language, key binding or
 /// other state that could change under it.
 mod kept_names {
+    use super::cache_size::{drawn_fits, fits};
     use super::{Comp, Team, Text};
     use serde_json::Value;
     use std::cell::RefCell;
@@ -611,39 +650,6 @@ mod kept_names {
 
     thread_local! {
         static KEPT: RefCell<Vec<Option<Kept>>> = const { RefCell::new(Vec::new()) };
-    }
-
-    /// Takes the size of `c`'s tree off `left`: false once there is none left.
-    fn fits(c: &Value, left: &mut usize) -> bool {
-        let own = 32
-            + match c {
-                Value::String(s) => s.len(),
-                Value::Object(o) => o.keys().map(String::len).sum(),
-                _ => 0,
-            };
-        let Some(rest) = left.checked_sub(own) else {
-            return false;
-        };
-        *left = rest;
-        match c {
-            Value::Array(parts) => parts.iter().all(|part| fits(part, left)),
-            Value::Object(o) => o.values().all(|value| fits(value, left)),
-            _ => true,
-        }
-    }
-
-    /// [`fits`] for the spans `text` draws, their styles and hovers included: a short
-    /// translation can repeat its arguments into far more than its component's size.
-    fn drawn_fits(text: &Text, left: &mut usize) -> bool {
-        text.spans.iter().all(|span| {
-            let Some(rest) = left.checked_sub(
-                std::mem::size_of_val(span) + span.text.len() + span.style.owned_bytes(),
-            ) else {
-                return false;
-            };
-            *left = rest;
-            (span.style.hover.as_deref()).is_none_or(|hover| drawn_fits(hover, left))
-        })
     }
 
     /// Whether `c` draws the same whenever it is read.

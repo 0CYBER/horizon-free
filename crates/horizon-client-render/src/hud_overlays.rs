@@ -13,7 +13,7 @@ use crate::{
 };
 use horizon_core::color::hsv_to_argb;
 use mod_api::CameraOverlay;
-use std::{borrow::Cow, cmp::Ordering};
+use std::{borrow::Cow, cmp::Ordering, sync::Arc};
 
 /// `graphics.text`: dropped when fully transparent.
 fn text(out: &mut Vec<GuiDraw>, text: Text, x: i32, y: i32, color: u32, shadow: bool) {
@@ -773,14 +773,23 @@ pub fn sidebar_contents(
     board: &crate::scoreboard::Scoreboard,
     objective: &crate::scoreboard::Objective,
 ) -> (Text, Vec<SidebarLine>) {
+    sidebar_contents_from_entries(board, objective, &sidebar_entries(board, &objective.name))
+}
+
+/// [`sidebar_contents`] with the top-15 entries already selected, so a caller
+/// that derived them for validation does not scan the holders twice.
+fn sidebar_contents_from_entries(
+    board: &crate::scoreboard::Scoreboard,
+    objective: &crate::scoreboard::Objective,
+    entries: &[(&str, &crate::scoreboard::Score)],
+) -> (Text, Vec<SidebarLine>) {
     use crate::scoreboard::NumberFormat;
     let format = objective.format_or_default(NumberFormat::sidebar_default());
-    let entries = sidebar_entries(board, &objective.name);
     // Font draws each literal through StringDecomposer.iterateFormatted:
     // legacy `§` codes style what follows and are not drawn.
     let lines = entries
-        .into_iter()
-        .map(|(owner, score)| {
+        .iter()
+        .map(|&(owner, score)| {
             let owner_name = match &score.display {
                 Some(display) => crate::scoreboard::comp_text(display),
                 None => Text::untrusted(owner.to_owned()),
@@ -873,6 +882,197 @@ pub fn sidebar_draws(
         text(&mut out, score, right - score_width, y, white, false);
     }
     out
+}
+
+/// Value-keyed cache of one displayed sidebar objective's draws. The key
+/// material is re-derived from the board on every call and compared, the way
+/// `EntityHolderCache` does in the game's scoreboard module, so direct edits
+/// to the public scoreboard fields cannot go stale. A hit hands out the
+/// shared draws — [`crate::tab_list`] shares its layout draws the same way —
+/// instead of rebuilding every row's text and re-measuring it each frame.
+/// Callers bypass the cache while the `DrawnText` hook has listeners, so
+/// listeners keep observing per-frame text.
+#[derive(Default)]
+pub struct SidebarCache {
+    entry: Option<(SidebarKey, Arc<[GuiDraw]>)>,
+}
+
+/// Everything [`sidebar_contents`] and [`sidebar_draws`] read, owned so the
+/// comparison against the freshly derived board state allocates nothing.
+struct SidebarKey {
+    objective: String,
+    display_name: crate::scoreboard::Comp,
+    number_format: Option<crate::scoreboard::NumberFormat>,
+    /// The top-15 entries, in draw order.
+    rows: Vec<(String, crate::scoreboard::Score)>,
+    /// Per row owner, the team material `formatted_name` reads.
+    teams: Vec<
+        Option<(
+            crate::scoreboard::Comp,
+            crate::scoreboard::Comp,
+            Option<String>,
+        )>,
+    >,
+    lang_generation: u64,
+    font_epoch: u64,
+    /// Window size and the two background colours.
+    surface: (i32, i32, u32, u32),
+}
+
+impl SidebarCache {
+    /// The draws for `objective` as currently displayed, rebuilding only when
+    /// something the output depends on changed since the last call.
+    pub fn draws(
+        &mut self,
+        board: &crate::scoreboard::Scoreboard,
+        objective: &crate::scoreboard::Objective,
+        font: &Font,
+        w: i32,
+        h: i32,
+        background: u32,
+        header: u32,
+        lang_generation: u64,
+    ) -> Arc<[GuiDraw]> {
+        let font_epoch = font.epoch();
+        let surface = (w, h, background, header);
+        let entries = sidebar_entries(board, &objective.name);
+        // A hit already passed both size checks and excludes live components.
+        if let Some((key, draws)) = &self.entry
+            && key.objective == objective.name
+            && key.display_name == objective.display_name
+            && key.number_format == objective.number_format
+            && key.lang_generation == lang_generation
+            && key.font_epoch == font_epoch
+            && key.surface == surface
+            && key.rows.len() == entries.len()
+            && key.teams.len() == entries.len()
+            && key.rows.iter().zip(&entries).all(
+                |((owner, score), (current_owner, current_score))| {
+                    owner.as_str() == *current_owner && score == *current_score
+                },
+            )
+            && key.teams.iter().zip(&entries).all(|(kept, (owner, _))| {
+                match (kept, board.players_team(owner)) {
+                    (None, None) => true,
+                    (Some((prefix, suffix, color)), Some(team)) => {
+                        *prefix == team.prefix && *suffix == team.suffix && *color == team.color
+                    }
+                    _ => false,
+                }
+            })
+        {
+            return Arc::clone(draws);
+        }
+
+        self.entry = None;
+        let draws: Arc<[GuiDraw]> = sidebar_draws(
+            w,
+            h,
+            sidebar_contents_from_entries(board, objective, &entries),
+            font,
+            background,
+            header,
+        )
+        .into();
+        // Bound both sides independently: a small component can expand into
+        // many styled spans. Oversized sidebars still draw in full this frame.
+        let mut drawn_left = 64 * 1024;
+        if sidebar_inputs_fit(board, objective, &entries)
+            && draws.iter().all(|draw| match draw {
+                GuiDraw::Text { text, .. } => {
+                    crate::scoreboard::cache_size::drawn_fits(text, &mut drawn_left)
+                }
+                _ => true,
+            })
+        {
+            let key = SidebarKey {
+                objective: objective.name.clone(),
+                display_name: objective.display_name.clone(),
+                number_format: objective.number_format.clone(),
+                rows: entries
+                    .iter()
+                    .map(|(owner, score)| ((*owner).to_owned(), (*score).clone()))
+                    .collect(),
+                teams: entries
+                    .iter()
+                    .map(|(owner, _)| {
+                        board.players_team(owner).map(|team| {
+                            (team.prefix.clone(), team.suffix.clone(), team.color.clone())
+                        })
+                    })
+                    .collect(),
+                lang_generation,
+                font_epoch,
+                surface,
+            };
+            self.entry = Some((key, Arc::clone(&draws)));
+        }
+        draws
+    }
+}
+
+/// Charge the whole key before cloning any of it. A team shared by all
+/// fifteen rows costs fifteen copies of its affixes.
+fn sidebar_inputs_fit(
+    board: &crate::scoreboard::Scoreboard,
+    objective: &crate::scoreboard::Objective,
+    entries: &[(&str, &crate::scoreboard::Score)],
+) -> bool {
+    use crate::scoreboard::{NumberFormat, cache_size::fits};
+
+    fn component(c: &crate::scoreboard::Comp, left: &mut usize) -> bool {
+        fits(c, left) && !has_live_state(c)
+    }
+
+    fn format_fits(format: &Option<NumberFormat>, left: &mut usize) -> bool {
+        match format {
+            Some(NumberFormat::Fixed(c) | NumberFormat::Styled(c)) => component(c, left),
+            _ => true,
+        }
+    }
+
+    let Some(mut left) = (16 * 1024usize).checked_sub(objective.name.len()) else {
+        return false;
+    };
+    component(&objective.display_name, &mut left)
+        && format_fits(&objective.number_format, &mut left)
+        && entries.iter().all(|(owner, score)| {
+            let team = board.players_team(owner);
+            let color = team.and_then(|t| t.color.as_ref()).map_or(0, String::len);
+            let Some(rest) = left.checked_sub(owner.len() + color) else {
+                return false;
+            };
+            left = rest;
+            score
+                .display
+                .as_ref()
+                .is_none_or(|c| component(c, &mut left))
+                && format_fits(&score.number_format, &mut left)
+                && team.is_none_or(|t| {
+                    component(&t.prefix, &mut left) && component(&t.suffix, &mut left)
+                })
+        })
+}
+
+/// True when a component tree resolves through state outside the cache key:
+/// key bindings (`keybind`, resolved through `key_display` when the value is
+/// a string) and inline objects (player profiles, atlas sprites), detected
+/// with `inline_object_fields` itself so the walk cannot drift from the
+/// decoder. Such text must be rebuilt every call rather than served from the
+/// cache. `selector` resolves to its literal string and `nbt` gets no
+/// contents hook on this path, so both are deterministic.
+fn has_live_state(c: &crate::scoreboard::Comp) -> bool {
+    match c {
+        serde_json::Value::Array(list) => list.iter().any(has_live_state),
+        serde_json::Value::Object(o) => {
+            o.get("keybind")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+                || crate::component::inline_object_fields(o).is_some()
+                || o.values().any(has_live_state)
+        }
+        _ => false,
+    }
 }
 
 /// What `GuiGraphicsExtractor.itemDecorations` draws over a stack.
@@ -1880,5 +2080,341 @@ mod sidebar_entry_tests {
                 "p29", "p28", "p27"
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod sidebar_cache_tests {
+    use super::*;
+    use crate::hud::Rect;
+    use crate::scoreboard::{NumberFormat, RenderType, Scoreboard};
+    use std::collections::HashMap;
+
+    /// Missing-glyph metrics, as the other overlay tests use: no game assets.
+    fn font() -> Font {
+        Font::load(
+            &horizon_assets::resource_source::ResourceSource::default(),
+            &HashMap::new(),
+            &[],
+            (1, 1),
+            (0, 0),
+            Rect {
+                u0: 0.0,
+                v0: 0.0,
+                u1: 1.0,
+                v1: 1.0,
+                w: 1,
+                h: 1,
+            },
+        )
+    }
+
+    fn board() -> Scoreboard {
+        let mut board = Scoreboard::default();
+        assert!(board.add_objective(
+            "sidebar",
+            "dummy",
+            serde_json::json!({"text": "Title"}),
+            RenderType::Integer,
+            false,
+            None,
+        ));
+        for i in 0..3u32 {
+            let score = board.score_mut(&format!("Player{i}"), "sidebar");
+            score.value = 10 - i as i32;
+            score.locked = false;
+        }
+        board.score_mut("#hidden", "sidebar").value = 99;
+        let team = board.add_team("red");
+        team.prefix = serde_json::json!({"text": "[R] "});
+        team.suffix = serde_json::json!({"text": " x"});
+        team.color = Some("red".to_string());
+        assert!(board.add_to_team("Player0", "red"));
+        board
+    }
+
+    const SURFACE: (i32, i32, u32, u32) = (854, 480, 0xC0000000, 0x40000000);
+
+    fn draws(
+        cache: &mut SidebarCache,
+        board: &Scoreboard,
+        font: &Font,
+        lang: u64,
+    ) -> Arc<[GuiDraw]> {
+        let objective = board.objective("sidebar").unwrap();
+        cache.draws(
+            board, objective, font, SURFACE.0, SURFACE.1, SURFACE.2, SURFACE.3, lang,
+        )
+    }
+
+    /// What the uncached path produces for the current board: cached output is
+    /// compared against this, not just Arc identity.
+    fn uncached(board: &Scoreboard, font: &Font) -> Vec<GuiDraw> {
+        let objective = board.objective("sidebar").unwrap();
+        sidebar_draws(
+            SURFACE.0,
+            SURFACE.1,
+            sidebar_contents(board, objective),
+            font,
+            SURFACE.2,
+            SURFACE.3,
+        )
+    }
+
+    #[test]
+    fn unchanged_board_hits_and_shares_the_same_draws() {
+        let board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(&first[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn repeated_team_prefix_bypasses_cache_and_releases_previous_draws() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let previous = Arc::downgrade(&draws(&mut cache, &board, &font, 1));
+        assert!(previous.upgrade().is_some());
+        for i in 1..15 {
+            let name = format!("Player{i}");
+            board.score_mut(&name, "sidebar").value = i;
+            board.add_to_team(&name, "red");
+        }
+        board.team_mut("red").unwrap().prefix = serde_json::json!("x".repeat(1500));
+        let result = draws(&mut cache, &board, &font, 1);
+        assert!(previous.upgrade().is_none());
+        assert_eq!(&result[..], &uncached(&board, &font)[..]);
+        let weak = Arc::downgrade(&result);
+        drop(result);
+        assert!(weak.upgrade().is_none());
+        board.team_mut("red").unwrap().prefix = serde_json::json!("ok");
+        let small = draws(&mut cache, &board, &font, 1);
+        assert!(Arc::ptr_eq(&small, &draws(&mut cache, &board, &font, 1)));
+    }
+
+    #[test]
+    fn compact_input_with_many_styled_spans_is_drawn_but_not_retained() {
+        let mut board = board();
+        board.objective_mut("sidebar").unwrap().display_name =
+            serde_json::json!("§aA§bB".repeat(512));
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let result = draws(&mut cache, &board, &font, 1);
+        assert_eq!(&result[..], &uncached(&board, &font)[..]);
+        let weak = Arc::downgrade(&result);
+        drop(result);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn hidden_holder_changes_still_hit() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        board.score_mut("#hidden", "sidebar").value = 100;
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn shown_score_change_misses_with_updated_text() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        board.score_mut("Player1", "sidebar").value = 50;
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn number_format_change_misses_with_updated_text() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        board.score_mut("Player1", "sidebar").number_format = Some(NumberFormat::Blank);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn team_affix_change_misses_with_updated_text() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        board.team_mut("red").unwrap().prefix = serde_json::json!({"text": "[X] "});
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn team_membership_change_misses_with_updated_text() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        assert!(board.add_to_team("Player1", "red"));
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn language_generation_change_misses() {
+        // Literal text does not depend on the generation, so the content stays
+        // equal; the miss itself is what this pins. Translate and keybind
+        // components resolve through language and binding state, which is why
+        // the generation is in the key at all.
+        let board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 2);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(&first[..], &second[..]);
+    }
+
+    #[test]
+    fn surface_change_misses_with_updated_positions() {
+        let board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let objective = board.objective("sidebar").unwrap();
+        let first = cache.draws(&board, objective, &font, 854, 480, SURFACE.2, SURFACE.3, 1);
+        let second = cache.draws(&board, objective, &font, 800, 480, SURFACE.2, SURFACE.3, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        let expected = sidebar_draws(
+            800,
+            480,
+            sidebar_contents(&board, objective),
+            &font,
+            SURFACE.2,
+            SURFACE.3,
+        );
+        assert_eq!(&second[..], &expected[..]);
+    }
+
+    #[test]
+    fn objective_display_change_misses_with_updated_title() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        board.objective_mut("sidebar").unwrap().display_name = serde_json::json!({"text": "New"});
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn sixteenth_row_promotion_misses() {
+        // A new holder entering the top 15 changes the rows even though every
+        // previously shown row is untouched.
+        let mut board = board();
+        for i in 3..15u32 {
+            board.score_mut(&format!("Player{i}"), "sidebar").value = 10 - i as i32;
+        }
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        board.score_mut("Player15", "sidebar").value = 100;
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_ne!(&first[..], &second[..]);
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn keybind_components_bypass_the_cache() {
+        // A rebind changes the resolved text without touching the board,
+        // language or font, so keybind components must never be served cached.
+        let mut board = board();
+        board.objective_mut("sidebar").unwrap().display_name =
+            serde_json::json!({"keybind": "key.jump"});
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn keybind_in_score_display_bypasses() {
+        let mut board = board();
+        board.score_mut("Player0", "sidebar").display =
+            Some(serde_json::json!({"text": "", "extra": [{"keybind": "key.jump"}]}));
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn keybind_in_team_affix_bypasses() {
+        let mut board = board();
+        board.team_mut("red").unwrap().prefix = serde_json::json!({"keybind": "key.sneak"});
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn inline_objects_bypass_the_cache() {
+        let mut board = board();
+        let font = font();
+        let mut cache = SidebarCache::default();
+        // Player profile inline object.
+        board.objective_mut("sidebar").unwrap().display_name =
+            serde_json::json!({"object": "player", "player": {"name": "Alex"}});
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
+        // Atlas sprite inline object (no `object` key, `sprite` present).
+        board.objective_mut("sidebar").unwrap().display_name =
+            serde_json::json!({"sprite": "minecraft:block/stone"});
+        let third = draws(&mut cache, &board, &font, 1);
+        let fourth = draws(&mut cache, &board, &font, 1);
+        assert!(!Arc::ptr_eq(&third, &fourth));
+        assert_eq!(&fourth[..], &uncached(&board, &font)[..]);
+    }
+
+    #[test]
+    fn cache_resumes_when_live_components_are_removed() {
+        let mut board = board();
+        board.objective_mut("sidebar").unwrap().display_name =
+            serde_json::json!({"keybind": "key.jump"});
+        let font = font();
+        let mut cache = SidebarCache::default();
+        let _ = draws(&mut cache, &board, &font, 1);
+        let _ = draws(&mut cache, &board, &font, 1);
+        board.objective_mut("sidebar").unwrap().display_name = serde_json::json!({"text": "Title"});
+        let first = draws(&mut cache, &board, &font, 1);
+        let second = draws(&mut cache, &board, &font, 1);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(&second[..], &uncached(&board, &font)[..]);
     }
 }
