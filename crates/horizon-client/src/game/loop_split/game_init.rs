@@ -55,8 +55,11 @@ impl<'a> Game<'a> {
             phase => phase,
         };
         let mod_phase = mod_api::__private::PhaseOwner::new(phase);
-        // A scoped hook on this thread asks this game's parts.
-        mod_api::__private::mark_game_thread();
+        // A scoped hook on this thread asks this game's parts. A splitscreen player's thread
+        // is P1's, marked already and holding the parts P1 reads.
+        if !options.split_guest {
+            mod_api::__private::mark_game_thread();
+        }
         let standalone_geometry = native_block_entity_draw::StandaloneGeometry::new(&pack, &gui);
         let loop_side = options.execution_role.loop_side();
         let root = options.resources.clone();

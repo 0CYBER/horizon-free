@@ -628,6 +628,9 @@ impl Split<'_> {
     /// Guest `k` (player `k + 1`) leaves: keyboard and mouse stay with whoever had them (P1 if
     /// it was this one), and the server forgets the name (the world may pause again).
     pub(super) fn remove_guest(&mut self, k: usize) {
+        // One dropped while connected logs out here, on its own turn: nothing else will.
+        self.turn(k + 1);
+        self.guests[k].game.client_logging_out();
         // Its turn's buttons and options go back to their owners before the order shifts.
         self.turn(0);
         if self.focus == k + 1 {
@@ -653,6 +656,14 @@ impl Split<'_> {
 fn folder_name(name: &str) -> bool {
     !name.is_empty() && name != "." && !name.contains(['/', '\\']) && !name.contains("..")
 }
+
+#[cfg(test)]
+#[path = "players/logout_tests.rs"]
+mod logout_tests;
+
+#[cfg(test)]
+#[path = "players/shared_parts_tests.rs"]
+mod shared_parts_tests;
 
 #[cfg(test)]
 mod tests {

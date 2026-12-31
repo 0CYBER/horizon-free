@@ -394,9 +394,13 @@ impl Game<'_> {
         self.attachment_indexes.clear();
         self.passages.retire_world();
         self.resident_entities.table.get_mut().reset();
-        super::cauldron_interactions::clear();
         self.clear_composter_randoms();
-        self.clear_world_parts();
+        // The parts and the cauldron table are this thread's, and a splitscreen player shares
+        // it with P1, whose world goes on.
+        if !self.options.split_guest {
+            super::cauldron_interactions::clear();
+            self.clear_world_parts();
+        }
     }
 
     pub(super) fn native_lifecycle_server_tick_start(&mut self, world_running: bool) {

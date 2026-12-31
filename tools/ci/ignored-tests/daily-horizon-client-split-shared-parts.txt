@@ -1,0 +1,3 @@
+# A splitscreen player joining or leaving keeps the mods' parts and the cauldron table P1 reads.
+horizon-client game::split::players::shared_parts_tests::a_joining_player_keeps_p1s_parts lib daily resources
+horizon-client game::split::players::shared_parts_tests::a_leaving_player_keeps_p1s_parts_and_cauldrons lib daily resources
