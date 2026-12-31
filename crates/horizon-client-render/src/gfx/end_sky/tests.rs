@@ -97,7 +97,7 @@ fn separate_draws_match_combined_celestial_pixels() {
     let attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Uint32,3=>Unorm8x4,4=>Uint8x4,5=>Snorm8x4,6=>Float32x2];
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("End sky differential pipeline"),
-        layout: None,
+        layout: Some(&crate::gfx::test_gpu::celestial_layout(&device)),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_entity"),

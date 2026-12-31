@@ -4,6 +4,21 @@ use std::sync::{Mutex, MutexGuard};
 
 static GPU_TEST: Mutex<()> = Mutex::new(());
 
+/// The entity vertex shader queries atlas dimensions while the celestial fragment
+/// shader samples it. Inference disagrees on filterability, so use the renderer's
+/// bindings for globals, atlas and lightmap, omitting the unused glint resources.
+#[cfg(test)]
+pub(super) fn celestial_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
+    let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Celestial test bindings"),
+        entries: &super::entity_binding_entries()[..5],
+    });
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        bind_group_layouts: &[Some(&bindings)],
+        ..Default::default()
+    })
+}
+
 /// Serialize an entire GPU test, including driver initialization and teardown.
 ///
 /// Bind this guard before creating any GPU objects, in the test itself rather

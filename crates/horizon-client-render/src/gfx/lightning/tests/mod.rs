@@ -247,12 +247,13 @@ fn retained_gpu_draw_matches_transient_additive_draw() {
             attributes: &offsets,
         }),
     ];
+    let layout = crate::gfx::test_gpu::celestial_layout(&device);
     let pipelines: Vec<_> = [false, true]
         .into_iter()
         .map(|retained| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Lightning differential pipeline"),
-                layout: None,
+                layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(if retained {
