@@ -1,0 +1,2 @@
+# A client's nautilus swings the arm only for food it can use: prepared mob and item data.
+horizon-client game::remote::cooldown_use_tests::a_nautilus_that_only_consumes_its_food_does_not_swing_the_hand lib daily resources

@@ -93,6 +93,15 @@ pub fn is_food(m: &Mob, item: &str, taming: &[String]) -> bool {
         m.kind.food.iter().any(|t| t == item)
     }
 }
+/// `AbstractNautilus.mobInteract` on a client, for an item that `is_food`:
+/// whether it answers SUCCESS, which swings the hand. The answer is CONSUME when
+/// only the server can use the food (taming, breeding) or nothing can.
+pub fn food_swings(m: &Mob, sneaking: bool) -> bool {
+    if m.is_baby() {
+        return super::ai::can_age_up(m);
+    }
+    m.extra.tame && sneaking || m.health < m.attrs.max_health
+}
 /// `TamableAnimal.feed`'s heal: twice the food's nutrition, or 1 for an item
 /// without a food component (a fish bucket).
 pub fn feed_heal(nutrition: Option<i32>) -> f32 {

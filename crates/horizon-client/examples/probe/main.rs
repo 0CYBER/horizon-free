@@ -89,6 +89,7 @@ mod mob_attribute_nbt_fixture;
 mod mob_attributes_fixture;
 mod music_fixture;
 mod natural_spawn_fixture;
+mod nautilus_feed_fixture;
 mod old_chunk_probe;
 mod options_probe;
 mod pack_resources_fixture;
@@ -253,6 +254,7 @@ probes! {
     skin_image_fixture,
     late_entity_pair_fixture,
     legacy_owner_cache_fixture,
+    nautilus_feed_fixture,
     sheep_dye_fixture,
     shulker_bullet_probe,
     allay_interaction_fixture,

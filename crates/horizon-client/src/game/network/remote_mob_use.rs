@@ -184,14 +184,7 @@ impl Game<'_> {
             // AbstractNautilus.mobInteract: an untamed adult only answers its
             // taming items, a tame one is fed, mounted or opens its screen.
             Species::Nautilus | Species::ZombieNautilus => {
-                let taming: Vec<String> = self
-                    .res
-                    .items()
-                    .item_tags
-                    .get("minecraft:nautilus_taming_items")
-                    .map(|t| t.iter().cloned().collect())
-                    .unwrap_or_default();
-                nautilus_takes(nautilus::is_food(m, item, &taming), m.extra.tame, baby)
+                nautilus_takes(self.nautilus_food(m, item), m.extra.tame, baby)
             }
             // Dolphin.mobInteract: a #minecraft:fishes item is SUCCESS on both
             // sides (the server feeds it), so the client swings and keeps the fish.
@@ -252,6 +245,17 @@ impl Game<'_> {
             _ => false,
         }
     }
+    /// [`nautilus::is_food`] with the loaded taming items.
+    fn nautilus_food(&self, m: &Mob, item: &str) -> bool {
+        let taming: Vec<String> = self
+            .res
+            .items()
+            .item_tags
+            .get("minecraft:nautilus_taming_items")
+            .map(|t| t.iter().cloned().collect())
+            .unwrap_or_default();
+        nautilus::is_food(m, item, &taming)
+    }
     /// `Entity.isVehicle` on a remote client: the local player, a recorded
     /// rider or passenger from `SetPassengers`, or any live mob mounted on `m`.
     fn remote_mob_is_vehicle(&self, m: &Mob) -> bool {
@@ -295,6 +299,11 @@ impl Game<'_> {
         // an unnamed one passes on to the trader's trading (SUCCESS_SERVER).
         if m.species() == Species::WanderingTrader && item == "minecraft:name_tag" {
             return stack.is_some_and(|s| s.custom_name().is_some());
+        }
+        if nautilus::is_nautilus(m.species()) && self.nautilus_food(m, item) {
+            // Entity.interact: the lead's holder unties it (SUCCESS) before mobInteract.
+            return m.extra.leash == Some(horizon_client::mobs::leash::Holder::Player)
+                || nautilus::food_swings(m, self.remote_shift_down());
         }
         let dist_sq = self
             .player
