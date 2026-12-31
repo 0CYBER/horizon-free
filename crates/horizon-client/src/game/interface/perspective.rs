@@ -830,7 +830,6 @@ impl Game<'_> {
                     && !self.own_invisible()
                     && !self.own_glowing()
                     && !self.spectator()
-                    && armor.is_empty()
                     && !want_parts
                     && !hooks.any_pre()
                     && self.pack_ids.is_none()
@@ -849,6 +848,7 @@ impl Game<'_> {
                         packed,
                         self.res.mob_data(),
                         &worn,
+                        &armor,
                         hidden,
                         want_parts.then_some(&mut parts),
                         out,
@@ -1391,6 +1391,7 @@ impl Game<'_> {
             assets
                 .player
                 .get(if baby { "elytra_baby" } else { "elytra" })
+                .map(|part| &**part)
         }) else {
             return;
         };

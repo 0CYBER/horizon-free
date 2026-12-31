@@ -689,7 +689,7 @@ pub fn render_with(
     light: u32,
     data: &MobData,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     out: &mut Vec<Vertex>,
 ) {
     render_with_hidden(
@@ -719,7 +719,7 @@ pub fn render_with_hidden(
     light: u32,
     data: &MobData,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     hidden: mod_api::HiddenParts,
     mut parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
@@ -878,6 +878,7 @@ pub fn render_skinned(
     light: u32,
     data: &MobData,
     worn: &WornArmor,
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     hidden: mod_api::HiddenParts,
     parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
@@ -885,7 +886,7 @@ pub fn render_skinned(
 ) {
     let packs = packs(data);
     render_skinned_with_packs(
-        m, alpha, camera, atlas, light, data, &packs, worn, hidden, parts, out, skin, None,
+        m, alpha, camera, atlas, light, data, &packs, worn, extra, hidden, parts, out, skin, None,
     );
 }
 
@@ -912,6 +913,7 @@ pub fn render_skinned_with_packs(
     data: &MobData,
     packs: &RenderPacks<'_>,
     worn: &WornArmor,
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     hidden: mod_api::HiddenParts,
     parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
@@ -923,17 +925,7 @@ pub fn render_skinned_with_packs(
     }
     if m.is_invisible() {
         render_with_hidden(
-            m,
-            alpha,
-            camera,
-            atlas,
-            light,
-            data,
-            worn,
-            &[],
-            hidden,
-            parts,
-            out,
+            m, alpha, camera, atlas, light, data, worn, extra, hidden, parts, out,
         );
         return;
     }
@@ -946,7 +938,7 @@ pub fn render_skinned_with_packs(
         data,
         packs,
         worn,
-        &[],
+        extra,
         Some(body_color(m, alpha)),
         hidden,
         parts,

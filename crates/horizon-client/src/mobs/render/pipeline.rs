@@ -14,7 +14,7 @@ pub fn render_layers(
     light: u32,
     data: &MobData,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
 ) {
@@ -41,7 +41,7 @@ pub fn render_layers_with_hidden(
     light: u32,
     data: &MobData,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     hidden: mod_api::HiddenParts,
     parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
@@ -61,7 +61,7 @@ pub fn render_armor_only(
     atlas: Atlas,
     data: &MobData,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     out: &mut Vec<Vertex>,
 ) {
     let base = base_transform(m, alpha, camera);
@@ -152,7 +152,7 @@ pub(super) fn render_visible(
     light: u32,
     data: &MobData,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     // `submit`'s `tintedColor` to draw the body in, or `None` for its layers only.
     paint: Option<u32>,
     hidden: mod_api::HiddenParts,
@@ -202,7 +202,7 @@ pub(super) fn render_visible_with_packs(
     data: &MobData,
     packs: &RenderPacks<'_>,
     worn: &WornArmor,
-    extra: &[(&Part, [f32; 4], u32, u32, bool)],
+    extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)],
     // `submit`'s `tintedColor` to draw the body in, or `None` for its layers only.
     paint: Option<u32>,
     hidden: mod_api::HiddenParts,
@@ -326,12 +326,27 @@ pub(super) fn render_visible_with_packs(
     // order: only plain draws of models it can pose (no custom models,
     // translucent body or energy swirl, which the CPU path changes after
     // drawing), and with improved transparency off the tagged layers too.
+    // Nor armour of which only the foil is drawn (`ARMOR_GLINT_ONLY`): posed draws all go to the
+    // ordinary entity pass, which would show the hidden piece, and that belongs in the additive one.
+    let hidden_stock = crate::mobs::stock_layer_mask::hidden_stock_layers();
+    let foil_only = |layer: &Layer| {
+        let slot = layer
+            .worn
+            .and_then(crate::mobs::stock_layer_mask::armor_layer_slot);
+        slot.is_some_and(|slot| {
+            let (show_base, _, show_glint) = hidden_stock.armor_visibility(slot);
+            !show_base && show_glint && !layer.texture.starts_with("horizon/trim/")
+        })
+    };
     let mut skin = skin;
     let posable = match skin.as_deref_mut() {
         Some(skin) => {
             (dynamic_handle.is_none() || skin.models().tagged)
                 && custom_body.is_none()
-                && extra.is_empty()
+                && extra.iter().all(|(part, _, _, overlay, _)| {
+                    overlay & 0xffff != ARMOR_GLINT_ONLY && skin.supports(part)
+                })
+                && !all_layers.iter().any(foil_only)
                 && m.species() != Species::SulfurCube
                 && (!translucent_body(m)
                     || (skin.models().tagged && paint.is_none_or(|t| t >> 24 == 0xFF)))
@@ -693,7 +708,18 @@ pub(super) fn render_visible_with_packs(
     // The worn armour's layers (and their emissive overlays, full bright).
     for (part, uv, color, layer_overlay, glows) in extra {
         let light = if *glows { FULL_BRIGHT } else { light };
-        draw(part, base, &poses, *uv, *color, light, *layer_overlay, out);
+        put(
+            &mut skin,
+            part,
+            base,
+            &poses,
+            *uv,
+            0.0,
+            *color,
+            light,
+            *layer_overlay,
+            out,
+        );
     }
     // One Poses refilled for every layer (armour draws up to seven): it keeps
     // its maps' capacity. Only borrow from the pool when this mob actually has layers or swirl.
@@ -703,7 +729,6 @@ pub(super) fn render_visible_with_packs(
         .map(|_| (model.as_ref(), &*poses));
     let body_keys = [&*model_key, cem_key];
     let shown = shown_equipment();
-    let hidden_stock = crate::mobs::stock_layer_mask::hidden_stock_layers();
     let mut foil_slot = None;
     // The armour slot whose first base layer has drawn (the glint's layer).
     let mut armor_base_seen = [false; 6];

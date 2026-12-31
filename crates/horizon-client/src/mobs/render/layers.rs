@@ -522,7 +522,8 @@ pub(super) fn humanoid_armor(m: &Mob, worn: &WornArmor, v: &mut Vec<Layer>) {
         }
         // A visible, resolved trim can carry the foil. Queue candidate masks after it so
         // the draw loop can fall back if equipment visibility or sprite lookup rejects it.
-        if !show_base && show_glint && crate::mobs::gear::enchanted(m, slot) {
+        if !show_base && show_glint && crate::mobs::gear::enchanted(m, crate::mobs::gear::ARMOR[i])
+        {
             for (texture, undyed) in piece.layers {
                 let color = armor_tint(*undyed, stack);
                 if color != 0 {

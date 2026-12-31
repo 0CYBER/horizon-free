@@ -17,7 +17,7 @@ pub(super) struct ArmorStandAssets {
     /// (slot model suffix, small) -> model.
     pub layers: HashMap<(&'static str, bool), Arc<Part>>,
     /// The player's armour models by slot (helmet, chestplate, leggings, boots).
-    pub player: HashMap<&'static str, Part>,
+    pub player: HashMap<&'static str, Arc<Part>>,
     /// asset id -> layer kind (humanoid / humanoid_leggings / wolf_body / horse_body...) -> each
     /// layer's (texture, colour when undyed: `None` when it isn't dyeable), in order.
     pub equipment: HashMap<String, HashMap<String, Vec<(String, Option<u32>)>>>,
@@ -45,7 +45,7 @@ impl ArmorStandAssets {
             if let Some(mut part) = load(&format!("minecraft:player#{slot}")) {
                 // The player's armour bends with its limbs (`set_player_pose`).
                 part.split_limbs();
-                player.insert(slot, part);
+                player.insert(slot, Arc::new(part));
             }
             for (small, model) in [(false, "armor_stand"), (true, "armor_stand_small")] {
                 if let Some(part) = load(&format!("minecraft:{model}#{slot}")) {
@@ -58,7 +58,7 @@ impl ArmorStandAssets {
             ("minecraft:elytra_baby#main", "elytra_baby"),
         ] {
             if let Some(part) = load(key) {
-                player.insert(name, part);
+                player.insert(name, Arc::new(part));
             }
         }
         let mut equipment = HashMap::new();
@@ -243,13 +243,15 @@ impl Game<'_> {
     }
     /// `HumanoidArmorLayer` for the player: (model, texture rect, colour,
     /// overlay) of each worn piece, head to feet.
-    pub(in crate::game) fn player_armor_layers(&self) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    pub(in crate::game) fn player_armor_layers(
+        &self,
+    ) -> Vec<(&Arc<Part>, [f32; 4], u32, u32, bool)> {
         self.stack_armor_layers(&self.armor)
     }
     /// First-person armor with the helmet slot omitted before resolving its textures.
     pub(in crate::game) fn player_armor_layers_without_helmet(
         &self,
-    ) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    ) -> Vec<(&Arc<Part>, [f32; 4], u32, u32, bool)> {
         let [_, chest, legs, feet] = self.armor.each_ref();
         self.armor_layers(
             [None, chest.as_ref(), legs.as_ref(), feet.as_ref()]
@@ -260,7 +262,7 @@ impl Game<'_> {
     pub(super) fn stack_armor_layers(
         &self,
         armor: &[Option<ItemStack>; 4],
-    ) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    ) -> Vec<(&Arc<Part>, [f32; 4], u32, u32, bool)> {
         self.armor_layers(
             armor
                 .each_ref()
@@ -272,7 +274,7 @@ impl Game<'_> {
     pub(in crate::game) fn worn_armor_layers(
         &self,
         m: &Mob,
-    ) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    ) -> Vec<(&Arc<Part>, [f32; 4], u32, u32, bool)> {
         let e = &m.extra;
         self.armor_layers(
             horizon_items::equipment::ARMOR
@@ -291,7 +293,7 @@ impl Game<'_> {
     fn armor_layers(
         &self,
         worn: [Option<(&str, Option<&ItemStack>)>; 4],
-    ) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    ) -> Vec<(&Arc<Part>, [f32; 4], u32, u32, bool)> {
         let assets = &self.armor_stand_assets;
         let emissive = self
             .res

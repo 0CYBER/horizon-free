@@ -364,7 +364,7 @@ impl Game<'_> {
                 worn.armor = Default::default();
             }
             let body = out.len();
-            // The GPU path: an ordinary mob (or unarmored player when improved transparency is
+            // The GPU path: an ordinary mob (or player when improved transparency is
             // off and `SkinModels::tagged` permits `OIT_ENTITY`), no layers the CPU path changes
             // after drawing them (the HDR tiers below, the sulfur cube's shell). A glowing mob's
             // silhouette is posed too (`SkinFrame::outline_since`), unless it is invisible:
@@ -376,7 +376,6 @@ impl Game<'_> {
                 && !seen_invisible
                 && !illusioner_mirrors
                 && silhouette_on_gpu
-                && armor.is_empty()
                 && !matches!(
                     mob.species(),
                     Species::Blaze | Species::MagmaCube | Species::GlowSquid | Species::SulfurCube
@@ -483,6 +482,7 @@ impl Game<'_> {
                         mob_data,
                         &mob_packs,
                         &worn,
+                        &armor,
                         hidden,
                         want_parts.then_some(&mut parts),
                         out,

@@ -65,6 +65,7 @@ fn posed_parts_are_the_poses_the_draw_made_and_change_nothing() {
         0xf0f0,
         &data,
         &Default::default(),
+        &[],
         Default::default(),
         Some(&mut skinned),
         &mut Vec::new(),
@@ -153,6 +154,7 @@ fn posed_parts_are_the_poses_the_draw_made_and_change_nothing() {
             0xf0f0,
             &data,
             &Default::default(),
+            &[],
             hidden,
             None,
             &mut Vec::new(),
@@ -195,36 +197,31 @@ fn posed_parts_are_the_poses_the_draw_made_and_change_nothing() {
         gpu(&villager, hidden),
         gpu(&villager, Default::default()) - 8
     );
-    let armour = [(
-        &*villager.kind.model,
-        [0.0, 0.0, 1.0, 1.0],
-        0xf0f0,
-        0,
-        false,
-    )];
+    let armour = [(&villager.kind.model, [0.0, 0.0, 1.0, 1.0], 0xf0f0, 0, false)];
     for gpu_path in [false, true] {
-        let draw_armoured = |hidden, extra: &[(&Part, [f32; 4], u32, u32, bool)]| {
-            let mut out = Vec::new();
-            let mut models = super::super::skin::SkinModels::default();
-            let mut frame = crate::gfx::entity_skin::SkinFrame::default();
-            let mut skin = super::super::skin::Skin::new(&mut models, &mut frame);
-            render_visible(
-                &villager,
-                0.5,
-                glam::Mat4::IDENTITY,
-                &atlas,
-                0xf0f0,
-                &data,
-                &Default::default(),
-                extra,
-                Some(body_color(&villager, 0.5)),
-                hidden,
-                None,
-                &mut out,
-                gpu_path.then_some(&mut skin),
-            );
-            out.len() as u32 + frame.jobs.iter().map(|job| job.count).sum::<u32>()
-        };
+        let draw_armoured =
+            |hidden, extra: &[(&std::sync::Arc<Part>, [f32; 4], u32, u32, bool)]| {
+                let mut out = Vec::new();
+                let mut models = super::super::skin::SkinModels::default();
+                let mut frame = crate::gfx::entity_skin::SkinFrame::default();
+                let mut skin = super::super::skin::Skin::new(&mut models, &mut frame);
+                render_visible(
+                    &villager,
+                    0.5,
+                    glam::Mat4::IDENTITY,
+                    &atlas,
+                    0xf0f0,
+                    &data,
+                    &Default::default(),
+                    extra,
+                    Some(body_color(&villager, 0.5)),
+                    hidden,
+                    None,
+                    &mut out,
+                    gpu_path.then_some(&mut skin),
+                );
+                out.len() as u32 + frame.jobs.iter().map(|job| job.count).sum::<u32>()
+            };
         let bare = draw_armoured(Default::default(), &[]);
         let armoured = draw_armoured(Default::default(), &armour);
         assert!(armoured > bare);
@@ -938,6 +935,7 @@ fn living_model_posed_edits_and_resets_parts_refuses_bad_edits_and_skips_when_un
             0xf0f0,
             &data,
             &Default::default(),
+            &[],
             Default::default(),
             Some(&mut skinned_parts),
             &mut Vec::new(),

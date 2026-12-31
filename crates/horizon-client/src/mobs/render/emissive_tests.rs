@@ -296,8 +296,8 @@ fn worn_armour_glows_when_its_extra_layer_says_so() {
     let atlas = |_: &str| Some([0.0, 0.0, 0.5, 0.5]);
     let part = m.kind.model.clone();
     let extra = [
-        (part.as_ref(), [0.5, 0.0, 1.0, 0.5], 0xFFFF_FFFF, 0, false),
-        (part.as_ref(), [0.5, 0.5, 1.0, 1.0], 0xFFFF_FFFF, 0, true),
+        (&part, [0.5, 0.0, 1.0, 0.5], 0xFFFF_FFFF, 0, false),
+        (&part, [0.5, 0.5, 1.0, 1.0], 0xFFFF_FFFF, 0, true),
     ];
     let mut out = Vec::new();
     render_with(
@@ -314,6 +314,75 @@ fn worn_armour_glows_when_its_extra_layer_says_so() {
     assert_eq!(out.len(), 12, "body, armour, armour's glow");
     assert!(out[..8].iter().all(|v| v.light == 7));
     assert!(out[8..].iter().all(|v| v.light == FULL_BRIGHT));
+}
+
+/// Armour with its base hidden and its foil shown keeps the whole figure on the CPU: the GPU
+/// path's draws all go to the ordinary entity pass, which would draw the hidden piece.
+#[test]
+fn armour_with_only_its_foil_shown_stays_off_the_gpu() {
+    use crate::mobs::stock_layer_mask::{StockLayerMask, StockLayerScope};
+    use mod_api::{ArmorLayerPass, ArmorLayerSlot, StockLayer};
+    let data = data(&[]);
+    let atlas = |_: &str| Some([0.0, 0.0, 0.5, 0.5]);
+    // How many draws the GPU takes, and the overlays of what stays on the CPU.
+    let draw = |m: &Mob, worn: &WornArmor, extra: &[_]| {
+        let mut models = crate::mobs::skin::SkinModels::default();
+        models.tagged = true;
+        let mut frame = crate::gfx::entity_skin::SkinFrame::default();
+        let mut skin = crate::mobs::skin::Skin::new(&mut models, &mut frame);
+        let mut out = Vec::new();
+        render_skinned(
+            m,
+            0.0,
+            glam::DVec3::ZERO,
+            &atlas,
+            7,
+            &data,
+            worn,
+            extra,
+            Default::default(),
+            None,
+            &mut out,
+            &mut skin,
+        );
+        let overlays: Vec<u32> = out.chunks(4).map(|q| q[0].layer & 0xffff).collect();
+        (frame.jobs.len(), overlays)
+    };
+
+    let mut player = silverfish();
+    let kind = Arc::make_mut(&mut player.kind);
+    kind.id = "minecraft:player".into();
+    kind.species = Species::Zombie;
+    let part = kind.model.clone();
+    let chest = |overlay| [(&part, [0.5, 0.0, 1.0, 0.5], 0xFFFF_FFFF, overlay, false)];
+    let none = WornArmor::default();
+    assert_eq!(draw(&player, &none, &chest(ARMOR_GLINT)), (2, vec![]));
+    assert_eq!(
+        draw(&player, &none, &chest(ARMOR_GLINT_ONLY)),
+        (0, vec![0, ARMOR_GLINT_ONLY])
+    );
+
+    let mut zombie = silverfish();
+    let kind = Arc::make_mut(&mut zombie.kind);
+    kind.id = "minecraft:zombie".into();
+    kind.species = Species::Zombie;
+    kind.layers.insert("zombie#chestplate".into(), part.clone());
+    let mut gear = crate::mobs::gear::Gear::default();
+    gear.slots[crate::mobs::gear::CHEST].push(("minecraft:protection".into(), 1));
+    zombie.extra.gear = Some(gear.into());
+    let layers = [(String::from("entity/equipment/humanoid/iron"), None)];
+    let piece = WornPiece {
+        layers: &layers,
+        trim: None,
+    };
+    let worn = WornArmor {
+        armor: [None, Some(piece), None, None],
+        body: None,
+    };
+    assert_eq!(draw(&zombie, &worn, &[]), (2, vec![]));
+    let base = StockLayer::Armor(ArmorLayerSlot::Chest, ArmorLayerPass::Base);
+    let _hidden = StockLayerScope::enter(StockLayerMask::EMPTY.with(base));
+    assert_eq!(draw(&zombie, &worn, &[]), (0, vec![0, ARMOR_GLINT_ONLY]));
 }
 
 /// A pack's `fox_item` anchor stands in for `FoxHeldItemLayer`'s head translate and head
