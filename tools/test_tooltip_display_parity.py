@@ -66,6 +66,7 @@ if __name__ == '__main__':
         'Tooltip visibility, styled custom names, jukebox song component patches and potion modifier blocks',
         sources=[
             lab.ROOT / 'crates/horizon-client/src/game/blocks/stations.rs',
+            lab.ROOT / 'crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs',
             lab.ROOT / 'crates/horizon-client/src/item_tooltip.rs',
             lab.ROOT / 'crates/horizon-items/src/item_data.rs',
             lab.ROOT / 'crates/horizon-items/src/item_data/books_and_templates.rs',

@@ -68,9 +68,9 @@ StonecutterScreen.extractTooltip	inline	crates/horizon-client/src/game/blocks/st
 StonecutterScreen.extractButtons	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	recipe cell sprites: selected and highlighted
 StonecutterScreen.extractRecipes	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	recipe result icons in the grid
 StonecutterScreen.mouseDragged	port	crates/horizon-client/src/game/blocks/stations.rs::stonecutter_drag_offs	the dragged scroller's offset picks the recipe row
-StonecutterScreen.mouseScrolled	port	crates/horizon-client/src/game/blocks/stations.rs::Game::station_scroll	one row of recipes per wheel step, only with more than 12 recipes
-StonecutterScreen.isScrollBarActive	inline	crates/horizon-client/src/game/blocks/stations.rs::Game::station_scroll	more than 12 visible recipes
-StonecutterScreen.getOffscreenRows	inline	crates/horizon-client/src/game/blocks/stations.rs::Game::station_scroll	rows beyond the 3 visible rows, ceil(recipes/4) - 3
+StonecutterScreen.mouseScrolled	port	crates/horizon-client/src/game/blocks/stations/interaction.rs::Game::station_scroll	one row of recipes per wheel step, only with more than 12 recipes
+StonecutterScreen.isScrollBarActive	inline	crates/horizon-client/src/game/blocks/stations/interaction.rs::Game::station_scroll	more than 12 visible recipes
+StonecutterScreen.getOffscreenRows	inline	crates/horizon-client/src/game/blocks/stations/interaction.rs::Game::station_scroll	rows beyond the 3 visible rows, ceil(recipes/4) - 3
 StructureBlockEditScreen	home	crates/horizon-client/src/game/interface/block_editor.rs
 TestBlockEditScreen	home	crates/horizon-client/src/game/interface/block_editor.rs
 TestInstanceBlockEditScreen	home	crates/horizon-client/src/game/interface/block_editor.rs

@@ -15,7 +15,7 @@ CopperGolemStatueBlock.isPathfindable	skip:data		path types come from the per-st
 CopperGolemStatueBlock.getCloneItemStack	port	crates/horizon-client/src/game/blocks/block_items.rs::Game::picked_stack	the statue's pose goes into the item's block_state (copper_golem_pose), picked with or without the block data
 CopperGolemStatueBlock.getFluidState	skip:data		waterlogged water source comes from the per-state fluid facts table (Level::fluid)
 CopperGolemStatueBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	statue arm runs waterlogged_tick then the default shape update
-CrafterBlock.getAnalogOutputSignal	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::signal	crafter signal is the filled or disabled slot count from the block entity
+CrafterBlock.getAnalogOutputSignal	port	crates/horizon-client/src/game/blocks/machines/containers.rs::Containers::signal	crafter signal is the filled or disabled slot count from the block entity
 CrafterBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Crafter arm sets orientation from look direction and triggered from neighbour signal
 CrafterBlock.setPlacedBy	port	crates/horizon-world/src/level/place.rs::Sim::set_placed_by	schedules the 4-tick crafter tick when triggered
 CrafterBlock.rotate	skip:data		rotation results come from the exported BlockState rotate table (worldgen/structure.rs)
@@ -96,7 +96,7 @@ EndGatewayBlock.getPortalDestination	port	crates/horizon-client/src/game/world/e
 EndPortalFrameBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	EndPortalFrame arm: facing opposite the player and eye set to false
 EndPortalFrameBlock.rotate	skip:data		rotation results come from the exported BlockState rotate table (worldgen/structure.rs)
 EndPortalFrameBlock.createBlockStateDefinition	skip:data		facing and eye properties come from the block state tables
-EntityBlock.getListener	inline	crates/horizon-client/src/game/blocks/sculk.rs::Game::post_game_event	gap: minor: listeners within reach are found in post_game_event, which reads only the sculk listener tables
+EntityBlock.getListener	inline	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::post_game_event	gap: minor: listeners within reach are found in post_game_event, which reads only the sculk listener tables
 EyeblossomBlock.randomTick	port	crates/horizon-world/src/level/timeline.rs::Sim::eyeblossom_tick	random tick runs tryChangingState and picks the long switch sound
 FaceAttachedHorizontalDirectionalBlock.canAttach	inline	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	the sturdy-face test on the attached side is inline in the FaceAttached arm
 FaceAttachedHorizontalDirectionalBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	FaceAttached arm: tries the nearest looking directions and keeps the first that survives

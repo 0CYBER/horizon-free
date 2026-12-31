@@ -107,7 +107,7 @@ ShapelessCraftingRecipeDisplay.isEnabled	skip:data		feature flags: Horizon's rec
 SlotDisplays.bootstrap	skip:data		registry bootstrap
 ConditionalEffect.codec	skip:java
 ConditionalEffect.matches	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::post_attack	the requirements check is repeated per hook: post_attack, post_attack_bursts, thorns_damage, on_projectile_spawned
-ItemEnchantments.addToTooltip	port	crates/horizon-client/src/game/blocks/stations.rs::Game::stack_tooltip_lines	enchantment lines; stored enchantments for books
+ItemEnchantments.addToTooltip	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::stack_tooltip_lines	enchantment lines; stored enchantments for books
 ItemEnchantments.equals	skip:java
 ItemEnchantments.getTagOrEmpty	skip:java
 TargetedConditionalEffect.equipmentDropsCodec	skip:java
@@ -137,7 +137,7 @@ EnchantmentsByCost.enchant	port	crates/horizon-world/src/loot/functions.rs::Cont
 SingleEnchantment.enchant	port	crates/horizon-world/src/loot/functions.rs::enchant	one enchantment at a level
 VanillaEnchantmentProviders.bootstrap	skip:data		registry bootstrap
 ArmorMaterials.makeDefense	skip:data		armour defence values come from item data
-ArmorTrim.addToTooltip	port	crates/horizon-client/src/game/blocks/stations.rs::Game::stack_tooltip_lines	upgrade title, trim pattern and material lines
+ArmorTrim.addToTooltip	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::stack_tooltip_lines	upgrade title, trim pattern and material lines
 TrimMaterials.bootstrap	skip:data		registry bootstrap
 TrimMaterials.register	skip:data		trim materials are read from data
 TrimPatterns.bootstrap	skip:data		registry bootstrap

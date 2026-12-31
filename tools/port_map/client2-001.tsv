@@ -106,7 +106,7 @@ LevelRenderer.finalizeGizmoCollection	port	crates/horizon-client/src/game/interf
 LevelTargetBundle.replace	skip:other		render-target bundle for post chains; Horizon has no frame graph
 LevelTargetBundle.get	skip:other		render-target bundle for post chains; Horizon has no frame graph
 Lightmap.render	port	crates/horizon-client-render/src/gfx.rs::Renderer::update_lightmap	lightmap pass from sky, block, darkness, gamma, night vision, flicker and boss darkening
-LightmapRenderStateExtractor.calculateDarknessScale	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::darkness_lighting	pulsing darkness scale from the darkness blend and the option
+LightmapRenderStateExtractor.calculateDarknessScale	port	crates/horizon-client/src/game/blocks/sculk/effects.rs::Game::darkness_lighting	pulsing darkness scale from the darkness blend and the option
 LightmapRenderStateExtractor.extract	port	crates/horizon-client/src/game/loop_split/game_render_frame.rs::Game::render	lightmap inputs gathered into the frame; the end flash is added to sky_light_factor in end.rs::end_flash_sky
 MapRenderer.extractRenderState	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::map_vertices	map texture and decorations gathered for drawing
 MapRenderer.extractDecorationRenderState	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::map_vertices	decoration sprite, position and rotation drawn per map

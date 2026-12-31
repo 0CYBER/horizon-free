@@ -41,14 +41,14 @@ EnderDragonFight.respawnDragon	port	crates/horizon-client/src/game/mobs/dragon/r
 EnderDragonFight.resetSpikeCrystals	port	crates/horizon-client/src/game/mobs/dragon/respawn.rs::Game::reset_spike_crystals	makes spike crystals vulnerable again and clears their beams
 Visibility.fromFullChunkStatus	missing		unsure: Horizon has entity_ticking checks in ticket_levels.rs but no TICKING/TRACKED/HIDDEN split; not clear whether entities in loaded, non-ticking chunks stay visible
 GameEvent.register	skip:data		registers a game event with its default radius; Horizon reads events from fixed tables (notification_radius)
-GameEventDispatcher.post	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::post_game_event	delivers the event to sensors, shriekers and wardens within the radius
-GameEventDispatcher.handleGameEventMessagesInQueue	inline	crates/horizon-client/src/game/blocks/sculk.rs::Game::post_game_event	gap: minor: no sort by distance before delivery; the selector keeps the nearest candidate, which only differs on ties
-VibrationSystem.Listener.forceScheduleVibration	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_stand_on	a step on a sensor schedules the step event after the sensor's own checks
+GameEventDispatcher.post	port	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::post_game_event	delivers the event to sensors, shriekers and wardens within the radius
+GameEventDispatcher.handleGameEventMessagesInQueue	inline	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::post_game_event	gap: minor: no sort by distance before delivery; the selector keeps the nearest candidate, which only differs on ties
+VibrationSystem.Listener.forceScheduleVibration	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::sculk_stand_on	a step on a sensor schedules the step event after the sensor's own checks
 VibrationSystem.Listener.scheduleVibration	port	crates/horizon-client-render/src/sculk.rs::Data::schedule	adds the candidate to the selector; the distance is computed by sculk_listen
 VibrationSystem.Ticker.trySelectAndScheduleVibration	port	crates/horizon-client-render/src/sculk.rs::Data::tick	gap: minor: picks the chosen candidate and travel time; the particle is sent by tick_sculk_block
 VibrationSystem.Ticker.tryReloadVibrationParticle	missing		minor: the travelling vibration particle is sent once when the trip starts; vanilla resends it until a player receives it, which matters only for players who arrive mid-trip
-VibrationSystem.Ticker.receiveVibration	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_receive	gap: minor: the adjacent-chunk hold-back is in Data::tick, not here
-VibrationSystem.Ticker.areAdjacentChunksTicking	inline	crates/horizon-client/src/game/blocks/sculk.rs::Game::tick_sculk_blocks	computes the adjacent flag per sensor from the 3x3 block-ticking chunks
+VibrationSystem.Ticker.receiveVibration	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::sculk_receive	gap: minor: the adjacent-chunk hold-back is in Data::tick, not here
+VibrationSystem.Ticker.areAdjacentChunksTicking	inline	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::tick_sculk_blocks	computes the adjacent flag per sensor from the 3x3 block-ticking chunks
 GameRules.codec	skip:java		codec for the saved game rules; to_nbt and from_nbt do the read and write
 GameRules.get	port	crates/horizon-client-core/src/gamerules.rs::GameRules::get	returns the rule's value, or None for an unknown rule
 GameRules.set	port	crates/horizon-client-core/src/gamerules.rs::GameRules::set	gap: minor: the change is not sent to connected clients; GameRuleValues goes out only on a client's request

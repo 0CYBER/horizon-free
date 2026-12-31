@@ -114,9 +114,9 @@ WitherSkullBlock.getOrCreateWitherFull	inline	crates/horizon-client/src/game/mob
 AbstractFurnaceBlockEntity.consumeFuel	inline	crates/horizon-client/src/furnace.rs::Furnace::tick	Fuel count drops by one when a burn starts; bucket remainder in the same branch.
 AbstractFurnaceBlockEntity.canBurn	inline	crates/horizon-client/src/furnace.rs::Furnace::tick	Output slot check (same item, room left) inside tick.
 AbstractFurnaceBlockEntity.getTotalCookTime	port	crates/horizon-client/src/furnace.rs::total_time
-AbstractFurnaceBlockEntity.getSlotsForFace	port	crates/horizon-client/src/game/blocks/machines/mod.rs::View::slots_for_face_iter	Furnace faces: down 2 and 1, up 0, sides 1.
-AbstractFurnaceBlockEntity.canTakeItemThroughFace	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::can_take
-AbstractFurnaceBlockEntity.canPlaceItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::can_place	Furnace arm: output refused, fuel slot takes fuel or a bucket.
+AbstractFurnaceBlockEntity.getSlotsForFace	port	crates/horizon-client/src/game/blocks/machines/containers.rs::View::slots_for_face_iter	Furnace faces: down 2 and 1, up 0, sides 1.
+AbstractFurnaceBlockEntity.canTakeItemThroughFace	port	crates/horizon-client/src/game/blocks/machines/containers.rs::Containers::can_take
+AbstractFurnaceBlockEntity.canPlaceItem	port	crates/horizon-client/src/game/blocks/machines/containers.rs::Containers::can_place	Furnace arm: output refused, fuel slot takes fuel or a bucket.
 AbstractFurnaceBlockEntity.setRecipeUsed	inline	crates/horizon-client/src/furnace.rs::Furnace::tick	The recipe count goes up at each finished smelt.
 AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience	port	crates/horizon-client/src/game/items/item_entities.rs::Game::award_furnace_recipes	pays the experience, clears the used recipes and returns them; award_furnace_used_recipes awards them and fires recipe_crafted as the taking player
 AbstractFurnaceBlockEntity.getRecipesToAwardAndPopExperience	port	crates/horizon-client/src/furnace.rs::Furnace::recipe_experience	the used recipes the recipe manager has, with their counts and experience
@@ -127,7 +127,7 @@ BannerBlockEntity.collectImplicitComponents	port	crates/horizon-client/src/block
 BaseContainerBlockEntity.loadAdditional	port	crates/horizon-client-core/src/block_entity_nbt.rs::items	container slots from the saved list
 BaseContainerBlockEntity.saveAdditional	port	crates/horizon-client-core/src/block_entity_nbt.rs::canonical	container NBT in its saved form
 BaseContainerBlockEntity.sendChestLockedNotifications	port	crates/horizon-client-render/src/containers.rs::locked_message	the container.isLocked action-bar text, naming the container by its display name; the menu path in game/network/lan_actions.rs refuses a container whose Lock the held item does not open, sends this and plays block.chest.locked
-BaseContainerBlockEntity.isEmpty	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::is_empty
+BaseContainerBlockEntity.isEmpty	port	crates/horizon-client/src/game/blocks/machines/containers.rs::Containers::is_empty
 BaseContainerBlockEntity.removeItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::take_one	gap: minor: takes one item, not a chosen count.
 BaseContainerBlockEntity.createMenu	port	crates/horizon-client/src/game/loop_split/game_level_events.rs::Game::open_block_effect_menu	canOpen half in refuse_locked_container (lock refusal with action bar and chest-locked sound), loot unpacked by unpack_opened_loot, then the container menu opens
 BaseContainerBlockEntity.applyImplicitComponents	port	crates/horizon-client/src/block_entity_item.rs::place	container items, name and lock from item components

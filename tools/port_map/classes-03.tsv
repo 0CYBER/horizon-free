@@ -216,7 +216,7 @@ HeavyCoreBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs
 HeavyCoreBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 HopperBlock.checkPoweredState	port	crates/horizon-world/src/level/redstone.rs::Sim::hopper_check_powered
 HopperBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
-HopperBlock.entityInside	inline	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::suck_item_entities	gap: minor: the hopper pulls item entities every tick, not on contact
+HopperBlock.entityInside	inline	crates/horizon-client/src/game/blocks/machines/hopper.rs::Game::suck_item_entities	gap: minor: the hopper pulls item entities every tick, not on contact
 HopperBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 HopperBlock.makeShapes	skip:java		builds the VoxelShape arrays; shapes are data
 HopperBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place

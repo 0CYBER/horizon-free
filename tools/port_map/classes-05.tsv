@@ -30,20 +30,20 @@ PersistentEntitySectionManager.Callback.onRemove	port	crates/horizon-client/src/
 PersistentEntitySectionManager.Callback.updateStatus	skip:other		visibility changes are chunk ticket levels in Horizon (ticket_levels.rs)
 TransientEntitySectionManager	skip:java		sections for entities that are not saved; Horizon keeps them in its per-kind lists (game.rs)
 TransientEntitySectionManager.Callback	skip:java		section callbacks of the transient manager; no sections in Horizon
-DynamicGameEventListener.ifChunkExists	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_listen	a sensor in an unloaded chunk has no entity, so the listener is dropped
+DynamicGameEventListener.ifChunkExists	port	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::sculk_listen	a sensor in an unloaded chunk has no entity, so the listener is dropped
 DynamicGameEventListener.move	skip:other		listeners are fixed block positions in Horizon; sculk blocks do not move
 DynamicGameEventListener.remove	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_sync_index	drops the listener's index entry when its block is gone
 EntityPositionSource.getId	skip:java		accessor; Horizon's listeners hold the source as a Who (sculk.rs Info)
 EntityPositionSource.getPosition	port	crates/horizon-client/src/mobs/warden.rs::listen	gap: minor: covers the warden's eye-height listener only; no other position source is used
 EntityPositionSource.getUuid	skip:java		accessor; Horizon holds the source as a Who
 EntityPositionSource.resolveEntity	skip:other		the source is a Who held by the listener, so there is no entity lookup to port
-EuclideanGameEventListenerRegistry.getPostableListenerPosition	inline	crates/horizon-client/src/game/blocks/sculk.rs::Game::post_game_event	the in-range distance test that picks the listeners
+EuclideanGameEventListenerRegistry.getPostableListenerPosition	inline	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::post_game_event	the in-range distance test that picks the listeners
 EuclideanGameEventListenerRegistry.register	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_scan_chunk	a sculk block found in a loaded chunk enters the index
 EuclideanGameEventListenerRegistry.sendDebugInfo	skip:debug		debug rendering of listeners
 EuclideanGameEventListenerRegistry.unregister	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_sync_index	index entries of removed sculk blocks are dropped
-EuclideanGameEventListenerRegistry.visitInRangeListeners	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::post_game_event	walks the index for listeners in range, then the wardens
-VibrationInfo.getEntity	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_receive	the source is held as a Who and read there
-VibrationInfo.getProjectileOwner	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_receive	the projectile owner is captured when posted (info.owner) and read there
+EuclideanGameEventListenerRegistry.visitInRangeListeners	port	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::post_game_event	walks the index for listeners in range, then the wardens
+VibrationInfo.getEntity	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::sculk_receive	the source is held as a Who and read there
+VibrationInfo.getProjectileOwner	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::sculk_receive	the projectile owner is captured when posted (info.owner) and read there
 VibrationSelector.addCandidate	port	crates/horizon-client-render/src/sculk.rs::Selector::add_candidate
 VibrationSelector.chosenCandidate	port	crates/horizon-client-render/src/sculk.rs::Selector::chosen_candidate
 VibrationSelector.shouldReplaceVibration	port	crates/horizon-client-render/src/sculk.rs::Selector::should_replace

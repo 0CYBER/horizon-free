@@ -38,14 +38,14 @@ ItemEntity.hurtServer	inline	crates/horizon-client/src/game/entities/explosion/d
 ItemEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::item_entity_to_nbt
 ItemEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::item_entity_from_nbt	a missing Item returns None, which matches the discard
 ItemEntity.getName	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::target_name	the command target's name for a dropped item: its saved CustomName, else the stack's `item_name` (minecraft:item_name), else the item's display name
-ItemEntity.teleport	port	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::spawn_teleported_entity	the recreated item immediately calls merge_with_neighbours after either portal arrival or an explicit cross-level teleport, before its first tick
+ItemEntity.teleport	port	crates/horizon-client/src/game/blocks/nether_portal/arrivals.rs::Game::spawn_teleported_entity	the recreated item immediately calls merge_with_neighbours after either portal arrival or an explicit cross-level teleport, before its first tick
 ItemEntity.getVisualRotationYInDegrees	inline	crates/horizon-client/src/game/interface/item_draw.rs::Game::item_entity_geometry	spin is applied in radians there; no degree conversion
 ItemEntity.getSlot	missing		a dropped item is not addressable as an entity slot: `game/administration/commands/mod.rs` has no item entity case
 PrimedTnt.defineSynchedData	skip:other		fuse and block state are struct fields; spawn sets fuse 80; the block is always TNT
 PrimedTnt.explode	inline	crates/horizon-client/src/game/entities/tnt.rs::Game::tick_one_tnt	the power is the tnt's own field (explosion_power, 4 by default); usedPortal selects the existing calculator that spares Nether portal blocks and gives them no blast resistance
 PrimedTnt.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::tnt_to_nbt	the fuse and the block state are saved
 PrimedTnt.restoreFrom	missing		`PrimedTnt` has no owner field, so the igniter is not kept through a dimension change
-PrimedTnt.teleport	port	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::spawn_teleported_entity	both portal arrivals and explicit cross-level teleports mark the recreated TNT's transient used_portal state; it is not saved
+PrimedTnt.teleport	port	crates/horizon-client/src/game/blocks/nether_portal/arrivals.rs::Game::spawn_teleported_entity	both portal arrivals and explicit cross-level teleports mark the recreated TNT's transient used_portal state; it is not saved
 Blaze.registerGoals	port	crates/horizon-client/src/mobs/nether.rs::register_blaze	gap: minor: MoveTowardsRestriction goal (priority 5) is not registered
 Blaze.createAttributes	skip:data		attribute defaults come from data tables
 Blaze.isCharged	inline	crates/horizon-client/src/mobs/nether.rs::BlazeAttack::tick	the charged state is m.extra.flag, set in the attack goal tick

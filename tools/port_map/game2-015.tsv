@@ -36,7 +36,7 @@ ScaffoldingBlock.getFluidState	port	crates/horizon-world/src/registry_fluid.rs::
 RedStoneOreBlock.interact	port	crates/horizon-world/src/level/interact.rs::Behaviours::attack_block	gap: player: no red dust burst when the ore lights; the lit set is in attack_block and game/blocks/sculk.rs step_on_redstone_ore
 RedStoneOreBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::random_tick_block
 RedStoneOreBlock.spawnAfterBreak	inline	crates/horizon-world/src/level/removal.rs::break_experience	ore experience (1 to 5) for the break is in break_experience
-RedStoneOreBlock.spawnParticles	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::redstone_ore_particles	the dust burst of an ore that lights, from mining, stepping on it or a right click
+RedStoneOreBlock.spawnParticles	port	crates/horizon-client/src/game/blocks/sculk/entities.rs::Game::redstone_ore_particles	the dust burst of an ore that lights, from mining, stepping on it or a right click
 RedstoneWireBlock.makeShapes	skip:data		wire shapes are per-state data from the block tables
 RedstoneWireBlock.getMissingConnections	inline	crates/horizon-world/src/level/redstone.rs::Sim::wire_connection_state	the missing-side loop of the connection state
 RedstoneWireBlock.updateShape	port	crates/horizon-world/src/level/redstone.rs::Sim::redstone_wire_update_shape
@@ -73,9 +73,9 @@ SculkSensorBlock.getFluidState	port	crates/horizon-world/src/registry_fluid.rs::
 SculkSensorBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	sensor arm: clears a stored power on placement
 SculkSensorBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	waterlogged water tick
 SculkSensorBlock.updateNeighbours	port	crates/horizon-world/src/level/sculk.rs::Sim::sensor_update_neighbours
-SculkSensorBlock.getTicker	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::tick_sculk_block	the vibration tick: pending vibrations start and are received here; the cooldown is the block tick in horizon-world tick.rs
+SculkSensorBlock.getTicker	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::tick_sculk_block	the vibration tick: pending vibrations start and are received here; the cooldown is the block tick in horizon-world tick.rs
 SculkSensorBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	the upward signal comes from the generated strong facts
-SculkSensorBlock.tryResonateVibration	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::activate_sensor	resonator game event and amethyst sound; the sensor activation is in the same fn
+SculkSensorBlock.tryResonateVibration	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::activate_sensor	resonator game event and amethyst sound; the sensor activation is in the same fn
 SculkSensorBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
 SculkSensorBlock.spawnAfterBreak	inline	crates/horizon-world/src/level/removal.rs::break_experience	sensor experience of 5 in break_experience
 SculkShriekerBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
@@ -83,7 +83,7 @@ SculkShriekerBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Si
 SculkShriekerBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	waterlogged from the clicked fluid
 SculkShriekerBlock.getFluidState	port	crates/horizon-world/src/registry_fluid.rs::RegistryFluidWorld::fluid_state	waterlogged state from block data
 SculkShriekerBlock.spawnAfterBreak	inline	crates/horizon-world/src/level/removal.rs::break_experience	shrieker experience of 5 in break_experience
-SculkShriekerBlock.getTicker	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::tick_sculk_block	the vibration tick for shriekers
+SculkShriekerBlock.getTicker	port	crates/horizon-client/src/game/blocks/sculk/blocks.rs::Game::tick_sculk_block	the vibration tick for shriekers
 SculkSpreader.save	port	crates/horizon-client-render/src/sculk.rs::cursors_to_nbt	the cursors tag of a catalyst: pos, charge, decay and update delays, facings
 SculkSpreader.ChargeCursor.shouldUpdate	port	crates/horizon-world/src/level/sculk.rs::Sim::sculk_cursor_update	gap: minor: the world generation case is in worldgen/sculk.rs; this is the live tick gate
 SculkSpreader.ChargeCursor.mergeWith	inline	crates/horizon-world/src/level/sculk.rs::Sim::sculk_update_cursors	the merge of cursors on the same position in the update loop

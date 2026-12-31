@@ -53,7 +53,7 @@ ServerLevel.mayInteract	inline	crates/horizon-client/src/game/network/lan_action
 ServerLevel.save	port	crates/horizon-client/src/game/world/saving.rs::Game::save_level	save_level_pass: changed chunks, entities and raids; wait drains generation and the writer
 ServerLevel.saveLevelData	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_metadata
 ServerLevel.getEntities	inline	crates/horizon-client/src/game/administration/commands/selector.rs::Game::select_in_level	entity selectors filter the per-kind entity lists
-ServerLevel.addDuringTeleport	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::resolve_arrivals	mobs, items, boats and carts waiting for a portal exit join the level with the chunk entities; players go through Hub::respawn
+ServerLevel.addDuringTeleport	inline	crates/horizon-client/src/game/blocks/nether_portal/arrivals.rs::Game::resolve_arrivals	mobs, items, boats and carts waiting for a portal exit join the level with the chunk entities; players go through Hub::respawn
 ServerLevel.addPlayer	inline	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player
 ServerLevel.addEntity	inline	crates/horizon-client/src/game/mobs/creatures/mob_spawning.rs::Game::spawn_mob	mobs go in Game::mobs; other kinds have their own lists
 ServerLevel.tryAddFreshEntityWithPassengers	inline	crates/horizon-client/src/game/world/persist.rs::Game::load_mob	gap: minor: loads a mob with its Passengers but never refuses a UUID that is already loaded, so /summon with a fixed UUID twice makes two

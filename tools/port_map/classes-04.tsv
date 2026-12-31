@@ -169,7 +169,7 @@ RandomizableContainerBlockEntity.collectImplicitComponents	port	crates/horizon-c
 RandomizableContainerBlockEntity.createMenu	port	crates/horizon-client/src/game/loop_split/game_level_events.rs::Game::open_block_effect_menu	canOpen half in refuse_locked_container (storage.rs: lock refusal with the action bar and chest-locked sound), loot unpacked by unpack_opened_loot, then the container opens; the spectator path is spectator_open_menu
 SculkSensorBlockEntity.loadAdditional	port	crates/horizon-client-render/src/sculk.rs::SculkEntity::load
 SculkSensorBlockEntity.saveAdditional	port	crates/horizon-client-render/src/sculk.rs::SculkEntity::to_nbt
-SculkSensorBlockEntity.VibrationUser.canReceiveVibration	inline	crates/horizon-client/src/game/blocks/sculk.rs::Game::sculk_listen	After event validation the sensor rejects its own placement or removal, zero frequency and a state that cannot activate.
+SculkSensorBlockEntity.VibrationUser.canReceiveVibration	inline	crates/horizon-client/src/game/blocks/sculk/dispatch.rs::Game::sculk_listen	After event validation the sensor rejects its own placement or removal, zero frequency and a state that cannot activate.
 SculkSensorBlockEntity.VibrationUser.onReceiveVibration	port	crates/horizon-client-render/src/sculk.rs::Data::schedule
 TestBlockEntity	skip:debug		game-test tooling: reset, trigger and logging belong to the test runner, which Horizon does not have; its NBT is kept
 TestInstanceBlockEntity	skip:debug		game-test tooling: export and chunk forcing belong to the test runner, which Horizon does not have

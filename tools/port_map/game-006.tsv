@@ -101,7 +101,7 @@ LivingEntity.getTicksUsingItem	inline	crates/horizon-client/src/game/items/using
 LivingEntity.stopUsingItem	port	crates/horizon-client/src/game/items/using_item.rs::Game::stop_using_item	using is dropped when the use ends, and ItemStack.causeUseVibration sends ITEM_INTERACT_FINISH at the player when the stack's use effects ask for it
 LivingEntity.getLocalBoundsForPose	inline	crates/horizon-client/src/game/mobs/mounts.rs::rider_poses	the rider's box in each dismount pose, standing, crouching then swimming, from the pose's dimensions at its scale; the strider dismount tests it (strider_dismount_location), the other vehicles use their own side checks
 LivingEntity.wouldNotSuffocateAtTargetPose	port	crates/horizon-client/src/pose.rs::MotionWorld::can_fit_pose	gap: minor: the player's poses only; a camel changing pose is not checked
-LivingEntity.canUsePortal	port	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::mob_portal_eligible	mobs::mob_can_use_portal: alive, not sleeping (villager or fox), not wither, creaking-heart check; riding/carrying is the caller's half
+LivingEntity.canUsePortal	port	crates/horizon-client/src/game/blocks/nether_portal/travel.rs::Game::mob_portal_eligible	mobs::mob_can_use_portal: alive, not sleeping (villager or fox), not wither, creaking-heart check; riding/carrying is the caller's half
 LivingEntity.setPosToBed	port	crates/horizon-client/src/mobs/villager.rs::start_sleeping	x and z at the bed's centre, y 0.6875 above its base (sleep height plus 0.125)
 LivingEntity.entityEventForEquipmentBreak	inline	crates/horizon-client/src/mobs/item_break.rs::equipment_break_event	the slot-to-event table itself; a mob's worn armour that breaks broadcasts 49 to 52 and 65 (Game::hurt_mob_armor, #5317) and a player's hands, armour and shield reach every client through onEquippedItemBroken (#5392)
 LivingEntity.onEquippedItemBroken	inline	crates/horizon-client/src/game/items/item_durability.rs::Game::damage_held	the stack is cleared and modifiers rebuilt; the break event is broadcast by player_equipment_broke (entity events 47+)
@@ -142,7 +142,7 @@ Mob.setAggressive	skip:java		plain field Ai::aggressive, synced in game/lan.rs::
 Mob.isNoAi	skip:java		plain field Mob::no_ai
 Mob.isLeftHanded	skip:java		plain field Extra::left_handed
 Mob.getAttackBoundingBox	inline	crates/horizon-client/src/mobs/goals/targeting.rs::Mob::within_melee_range	gap: minor: a mounted mob's box is not merged with its mount's
-Mob.removeAfterChangingDimensions	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::send_through_portal	the mob moves through as NBT with its leash dropped, so nothing is left to clear
+Mob.removeAfterChangingDimensions	inline	crates/horizon-client/src/game/blocks/nether_portal/arrivals.rs::Game::send_through_portal	the mob moves through as NBT with its leash dropped, so nothing is left to clear
 Mob.onAttributeUpdated	missing		minor: follow_range set at runtime does not resize the pathfinder's visited-node cap (set once in Mob::new)
 Mob.registerDebugValues	skip:debug		debug overlay values
 Mob.swingForAttack	port	crates/horizon-client/src/mobs/ai.rs::Mob::swing_hand_modified	swing duration with haste, conduit power and mining fatigue

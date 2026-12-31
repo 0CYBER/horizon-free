@@ -129,11 +129,11 @@ ComparatorBlock.triggerEvent	skip:other		No effect: vanilla BlockEntity.triggerE
 ComparatorBlock.createBlockStateDefinition	skip:data		Block state properties come from extracted data.
 ComposterBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	A full composter schedules its ready tick in 20 ticks.
 ComposterBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	Full composter becomes ready (level 8) with the ready sound.
-ComposterBlock.getContainer	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::view	Composter level picks the input, output or empty view.
-ComposterBlock.InputContainer.getSlotsForFace	port	crates/horizon-client/src/game/blocks/machines/mod.rs::View::slots_for_face_iter	Up face, slot 0 while the level is under 7.
+ComposterBlock.getContainer	port	crates/horizon-client/src/game/blocks/machines/containers.rs::Containers::view	Composter level picks the input, output or empty view.
+ComposterBlock.InputContainer.getSlotsForFace	port	crates/horizon-client/src/game/blocks/machines/containers.rs::View::slots_for_face_iter	Up face, slot 0 while the level is under 7.
 ComposterBlock.InputContainer.canPlaceItemThroughFace	port	crates/horizon-client/src/game/blocks/composter.rs::Game::composter_container_insert	Only from above, below level 7, and compostable.
 ComposterBlock.InputContainer.setChanged	port	crates/horizon-client/src/game/blocks/composter.rs::Game::composter_container_insert	Composts the item at once through addLayer.
-ComposterBlock.OutputContainer.getSlotsForFace	port	crates/horizon-client/src/game/blocks/machines/mod.rs::View::slots_for_face_iter	Down face, slot 0 at level 8.
+ComposterBlock.OutputContainer.getSlotsForFace	port	crates/horizon-client/src/game/blocks/machines/containers.rs::View::slots_for_face_iter	Down face, slot 0 at level 8.
 ComposterBlock.OutputContainer.setChanged	port	crates/horizon-world/src/level/interact.rs::Behaviours::composter_empty	Empties the composter to level 0.
 ChestBlock.getBlockType	port	crates/horizon-client/src/game/world/storage.rs::Game::chest_partner	Partner half and right-half flag give the single, first or second combine type.
 ChestBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Class::Chest arm joins or splits a double chest with the neighbour.

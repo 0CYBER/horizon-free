@@ -1,12 +1,12 @@
-ClientBundleTooltip.extractEmptyBundleTooltip	port	crates/horizon-client/src/game/blocks/stations.rs::Game::draw_bundle_tooltip	empty branch: description, bar and label drawn from the layout
+ClientBundleTooltip.extractEmptyBundleTooltip	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::draw_bundle_tooltip	empty branch: description, bar and label drawn from the layout
 ClientBundleTooltip.extractBundleWithItemsTooltip	port	crates/horizon-items/src/bundle.rs::tooltip_layout	grid and bar placement here; the selected item's name box above the grid is Game::draw_bundle_selected_name
 ClientBundleTooltip.getShownItems	port	crates/horizon-items/src/bundle.rs::Contents::shown	shown count (getNumberOfItemsToShow) and the visible items
 ClientBundleTooltip.shouldRenderSurplusText	inline	crates/horizon-items/src/bundle.rs::tooltip_layout	overflow cell is the first cell of the first row when items are hidden
 ClientBundleTooltip.getAmountOfHiddenItems	port	crates/horizon-items/src/bundle.rs::Contents::shown	hidden count is the second return value
-ClientBundleTooltip.extractSlot	port	crates/horizon-client/src/game/blocks/stations.rs::Game::draw_bundle_tooltip	slot background or highlight sprite, item, and front highlight
-ClientBundleTooltip.extractCount	port	crates/horizon-client/src/game/blocks/stations.rs::Game::draw_bundle_tooltip	the +N label in the overflow cell
-ClientBundleTooltip.extractSelectedItemTooltip	port	crates/horizon-client/src/game/blocks/stations.rs::Game::draw_bundle_selected_name	the selected item's name in its own box, centred over the grid and kept on screen
-ClientBundleTooltip.extractProgressbar	port	crates/horizon-client/src/game/blocks/stations.rs::Game::draw_bundle_tooltip	fill, border and label sprites at the layout's bar position
+ClientBundleTooltip.extractSlot	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::draw_bundle_tooltip	slot background or highlight sprite, item, and front highlight
+ClientBundleTooltip.extractCount	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::draw_bundle_tooltip	the +N label in the overflow cell
+ClientBundleTooltip.extractSelectedItemTooltip	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::draw_bundle_selected_name	the selected item's name in its own box, centred over the grid and kept on screen
+ClientBundleTooltip.extractProgressbar	port	crates/horizon-client/src/game/blocks/stations/stack_tooltip.rs::Game::draw_bundle_tooltip	fill, border and label sprites at the layout's bar position
 ClientBundleTooltip.getEmptyBundleDescriptionTextHeight	inline	crates/horizon-items/src/bundle.rs::tooltip_layout	font.split(description, 96).size() * 9, the line count the tooltip's probe and draw pass in
 ClientBundleTooltip.getProgressBarFillText	port	crates/horizon-items/src/bundle.rs::tooltip_layout	empty and full labels (the label field), drawn by draw_bundle_tooltip
 ClientTooltipComponent.create	inline	crates/horizon-client/src/game/blocks/stations/tooltip.rs::Game::draw_stack_tooltip	bundles, text lines and native mod image components (native_tooltip_component); vanilla 26.3 has no producer of ActivePlayersTooltip (stock items yield only BundleTooltip), so no component is dropped

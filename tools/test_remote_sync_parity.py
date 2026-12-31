@@ -31,7 +31,8 @@ def main():
                lab.ROOT / f'mods/horizon/src/test/java/dev/horizonlab/parity/{ORACLE}.java']
     sources.extend(lab.ROOT / 'crates/horizon-client/src' / name for name in (
         'menu.rs', 'menu/crafting_take.rs', 'motion.rs', 'game/blocks/stations.rs',
-        'game/blocks/stations/draw.rs', 'game/network/remote_stations.rs', 'game/interface/play_keys.rs',
+        'game/blocks/stations/draw.rs', 'game/blocks/stations/interaction.rs',
+        'game/blocks/stations/stack_tooltip.rs', 'game/network/remote_stations.rs', 'game/interface/play_keys.rs',
         'game/interface/debug_options.rs', 'game/items/hand.rs', 'game/items/use_hand.rs',
         'game/items/trading.rs', 'game/network/remote/interaction_actions.rs',
         'game/network/remote/interaction_prediction.rs',
