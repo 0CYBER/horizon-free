@@ -43,6 +43,13 @@ impl Game<'_> {
         seats
     }
 
+    /// Whether [`Self::seated_passengers`] and [`Self::ordered_live_passengers`] of `vehicle`
+    /// are both empty, without the latter's walks over every mob: with no one seated, no mob
+    /// or general entity names `vehicle`, so only its saved passenger slots can hold a rider.
+    pub(in crate::game) fn nobody_aboard(&self, vehicle: u32) -> bool {
+        self.seat_counts(vehicle).0 == 0 && self.slot_live_passengers(vehicle).is_empty()
+    }
+
     /// `Entity.getPassengers`: capacity and ordering use the same live links.
     /// Counting must not build or sort a passenger list.
     fn visit_seats(&self, vehicle: u32, mut visit: impl FnMut((i64, u32, bool))) {
@@ -213,6 +220,58 @@ mod tests {
             assert_eq!(game.boarding_order(71, 75, true), -1);
             game.seat_mob(72);
             assert_eq!(game.mob_object(72).unwrap().extra.vehicle_order, 3);
+        });
+    }
+
+    /// Each kind of rider takes a vehicle's seat, so a cart with one does not wait for the
+    /// entities before it; a discarded mob does not.
+    #[test]
+    #[ignore = "daily"]
+    fn every_kind_of_rider_counts_as_aboard() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            use crate::game::minecarts::{CartKind, Minecart};
+            use crate::game::persist::{OffLevel, PassengerSlot};
+            use horizon_client::mobs::Mob;
+            use horizon_core::geometry::Vec3;
+            game.build_registries();
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.next_entity += 4;
+            let [vehicle, slotted, resident, retained] =
+                [3, 2, 1, 0].map(|back| game.next_entity - back);
+            game.carts
+                .push(Minecart::new(vehicle, CartKind::Rideable, Vec3::ZERO));
+            game.vehicles_ticking(true);
+            assert!(game.nobody_aboard(vehicle));
+
+            // A cart rides through the vehicle's saved slot alone.
+            game.carts
+                .push(Minecart::new(slotted, CartKind::Rideable, Vec3::ZERO));
+            game.persist
+                .passenger_slots
+                .insert(vehicle, vec![PassengerSlot::Live(slotted)]);
+            assert!(!game.nobody_aboard(vehicle), "slot rider");
+            game.persist.passenger_slots.remove(&vehicle);
+
+            let mut rider = Mob::new(resident, pig.clone(), Vec3::ZERO, 0.0);
+            rider.extra.mount = Some(vehicle);
+            game.mobs.push(rider);
+            assert!(!game.nobody_aboard(vehicle), "mob");
+            game.mobs[0].health = 0.0;
+            assert!(!game.nobody_aboard(vehicle), "dying mob");
+            game.mobs[0].removed = true;
+            assert!(game.nobody_aboard(vehicle), "discarded mob");
+
+            let mut rider = Mob::new(retained, pig, Vec3::ZERO, 0.0);
+            rider.extra.mount = Some(vehicle);
+            game.persist
+                .off_level
+                .insert(retained, OffLevel::Mob(rider));
+            assert!(!game.nobody_aboard(vehicle), "mob off the level");
+            game.persist.off_level.remove(&retained);
+
+            game.riding = Some(vehicle);
+            assert!(!game.nobody_aboard(vehicle), "player");
+            game.vehicles_ticking(false);
         });
     }
 

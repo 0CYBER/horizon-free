@@ -800,6 +800,70 @@ mod tests {
         });
     }
 
+    /// A cart that waits for an earlier mob seats the mob its own tick picks up, at once.
+    #[test]
+    #[ignore = "daily"]
+    fn a_waiting_cart_seats_the_mob_it_picks_up() {
+        use super::super::minecarts::{CartKind, Minecart};
+        use horizon_client::entities::ItemEntity;
+        use horizon_client::items::ItemStack;
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world_root = game.save.root.clone();
+            game.build_registries();
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                ChunkPos::new(0, 0),
+            );
+            game.streaming.forced.insert((0, 0));
+            let [rail, stone] = ["minecraft:rail", "minecraft:stone"]
+                .map(|name| game.pack.assets.registry.default_state(name).unwrap());
+            for z in 6..=11 {
+                game.world.set(8, 63, z, stone).unwrap();
+                game.world.set(8, 64, z, rail).unwrap();
+            }
+            let kind = game.res.mob_types()["minecraft:pig"].clone();
+            let pig = |id, at| {
+                let mut pig = Mob::new(id, kind.clone(), at, 0.0);
+                pig.no_gravity = true;
+                pig.no_ai = true;
+                pig
+            };
+            game.next_entity += 4;
+            let first = game.next_entity - 3;
+            // A mob, then an item still to tick: both joined before the cart, which waits.
+            game.mobs.push(pig(first, Vec3::new(12.5, 64.0, 8.5)));
+            let mut item = ItemEntity::new(
+                first + 1,
+                ItemStack::new("minecraft:apple", 1),
+                Vec3::new(2.5, 65.0, 2.5),
+                Vec3::ZERO,
+                0.0,
+            );
+            item.no_gravity = true;
+            game.dropped.push(item);
+            let mut cart =
+                Minecart::new(first + 2, CartKind::Rideable, Vec3::new(8.5, 64.0625, 8.5));
+            cart.velocity = Vec3::new(0.0, 0.0, 0.3);
+            game.carts.push(cart);
+            game.mobs.push(pig(first + 3, Vec3::new(9.5, 64.0625, 8.8)));
+
+            game.tick_world(true).unwrap();
+            let cart = &game.carts[0];
+            let rider = game.mobs.iter().find(|m| m.id == first + 3).unwrap();
+            assert_eq!(rider.extra.mount, Some(cart.id), "picked up");
+            assert!(rider.extra.passenger);
+            assert_eq!(
+                (rider.position.x, rider.position.z),
+                (cart.position.x, cart.position.z),
+                "seated on the cart"
+            );
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn items_and_orbs_before_a_mob_vehicle_tick_before_its_earlier_rider() {

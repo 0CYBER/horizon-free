@@ -1,3 +1,14 @@
+/// The cart grid holds while the list is as it was at `since`: a cart moved, added or removed
+/// since is seen by the next query.
+fn forget_written_carts<const DIRECT: bool>(
+    index: &mut CartIndex,
+    carts: &horizon_client::join_seq::JoinList<Minecart, DIRECT>,
+    since: horizon_client::join_seq::ListStamp,
+) {
+    if carts.stamp() != since {
+        index.forget_carts();
+    }
+}
 impl Game<'_> {
     /// Runs `push_from_cart` for the cart being ticked (`c` is a copy of the
     /// stored one, kept at `slot`): the stored cart is replaced by `c` for the
@@ -895,8 +906,7 @@ impl Game<'_> {
                 && ticking(bx, bz)
                 && self.blocked_by_later(super::ordered_tick::Batch::Tridents, join)
                 && self.ordered_pending_before(join)
-                && self.seated_passengers(id).is_empty()
-                && self.ordered_live_passengers(id).is_empty()
+                && self.nobody_aboard(id)
                 && !self
                     .creatures
                     .projectiles
@@ -1065,8 +1075,9 @@ impl Game<'_> {
             }
             let cut = join.min(self.ordered.general_min());
             if cut != horizon_client::join_seq::JoinSeq::MAX {
+                let written = self.carts.stamp();
                 self.run_ordered_ticks(cut, false)?;
-                index.forget_carts();
+                forget_written_carts(&mut index, &self.carts, written);
             }
             let Some(i) = self.carts.locate(join) else {
                 continue;
@@ -1093,21 +1104,25 @@ impl Game<'_> {
                 continue;
             };
             let before: Vec<u32> = self
-                .mobs
-                .iter()
-                .filter(|m| m.extra.mount == Some(id) && !m.removed)
-                .map(|m| m.id)
+                .resident_riders(id)
+                .into_iter()
+                .map(|j| self.mobs[j].id)
                 .collect();
+            let written = self.mobs.stamp();
             let (due, section_step) =
                 self.with_entity_held_out(id, |game| section_steps::tick(game, id, i, &mut index));
+            // A cart that was not stored may have left the grid its new box.
+            if section_step.is_none() {
+                index.forget_carts();
+            }
             section_steps::tell(self, id, section_step);
-            let newly: Vec<usize> = self
-                .mobs
-                .iter()
-                .enumerate()
-                .filter(|(_, m)| !m.removed && m.extra.mount == Some(id) && !before.contains(&m.id))
-                .map(|(i, _)| i)
-                .collect();
+            // A mob boards by a write to the list: none since `before`, none boarded.
+            let mut newly = if self.mobs.stamp() == written {
+                Vec::new()
+            } else {
+                self.resident_riders(id)
+            };
+            newly.retain(|&j| !before.contains(&self.mobs[j].id));
             if !newly.is_empty() {
                 let mut riding = super::passengers::Riders::default();
                 riding.insert(id, newly);

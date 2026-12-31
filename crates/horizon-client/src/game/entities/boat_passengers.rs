@@ -69,6 +69,8 @@ fn vehicle_slots<T: Joined>(
 /// mobs near it and not every mob of the level ([`Game::mobs_meeting`]).
 #[derive(Default)]
 pub(in crate::game) struct VehicleMobs {
+    /// A stretch of vehicle ticks runs ([`Game::vehicles_ticking`]).
+    stretch: Cell<bool>,
     /// The mobs' [`BoxReach`] with the mob count it was worked out for; None outside a stretch.
     reach: Cell<Option<(usize, BoxReach)>>,
     grid: RefCell<MobGrid>,
@@ -140,6 +142,7 @@ impl Game<'_> {
     /// The first query that needs one works it out (the reach's count is one no list has), so
     /// a level without boats or carts never walks its mobs for them.
     pub(super) fn vehicles_ticking(&self, on: bool) {
+        self.vehicle_mobs.stretch.set(on);
         let reach = (on && mod_api::__private::mods().is_empty())
             .then(|| (usize::MAX, BoxReach::default()));
         self.vehicle_mobs.reach.set(reach);
@@ -172,9 +175,10 @@ impl Game<'_> {
     /// The slots, ascending, of the mobs whose vehicle is `id`, whatever their state. While
     /// vehicles tick, one walk over the mobs answers for every vehicle until the mob list is
     /// next written: each boat asks for its passengers and each cart on rails whether it is
-    /// ridden, and each one walked every mob of the level.
+    /// ridden, and each one walked every mob of the level. Native mods keep the index: a mount
+    /// is a field of a mob, and nothing sets one without writing the list.
     fn vehicle_riders(&self, id: u32, mut visit: impl FnMut(usize)) {
-        if !self.vehicle_mobs_indexed() {
+        if !self.vehicle_mobs.stretch.get() {
             for j in self.mobs.passenger_slots(id) {
                 visit(j);
             }
@@ -199,6 +203,17 @@ impl Game<'_> {
                 visit(j);
             }
         }
+    }
+
+    /// The slots, ascending, of the resident mobs aboard vehicle `id` that are not removed.
+    pub(super) fn resident_riders(&self, id: u32) -> Vec<usize> {
+        let mut slots = Vec::new();
+        self.vehicle_riders(id, |j| {
+            if !self.mobs[j].removed {
+                slots.push(j);
+            }
+        });
+        slots
     }
 
     /// `Entity.isVehicle` for mob links, including retained objects. A

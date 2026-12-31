@@ -1,0 +1,2 @@
+horizon-client game::boarding::tests::every_kind_of_rider_counts_as_aboard lib daily resources
+horizon-client game::ordered_tick::tests::a_waiting_cart_seats_the_mob_it_picks_up lib daily resources

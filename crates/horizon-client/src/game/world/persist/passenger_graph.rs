@@ -218,7 +218,8 @@ impl Game<'_> {
         self.put_passenger_slots(tag, slots);
     }
 
-    pub(in crate::game) fn ordered_live_passengers(&self, vehicle: u32) -> Vec<u32> {
+    /// The part of [`Self::ordered_live_passengers`] that the passenger slots alone give.
+    pub(in crate::game) fn slot_live_passengers(&self, vehicle: u32) -> Vec<u32> {
         let mut ids = Vec::new();
         if let Some(slots) = self.persist.passenger_slots.get(&vehicle) {
             for slot in slots {
@@ -230,6 +231,11 @@ impl Game<'_> {
                 }
             }
         }
+        ids
+    }
+
+    pub(in crate::game) fn ordered_live_passengers(&self, vehicle: u32) -> Vec<u32> {
+        let mut ids = self.slot_live_passengers(vehicle);
         for id in self.linked_passenger_ids(vehicle) {
             if self.passenger_present(id) && !ids.contains(&id) {
                 ids.push(id);
