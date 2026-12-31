@@ -1394,9 +1394,15 @@ impl Game<'_> {
             }
         }
     }
+    pub(super) fn render_biome_preview(&mut self, id: i32) {
+        self.render_biome_preview_on(id, horizon_client::parallel::helper_lanes().min(8));
+    }
+
     /// `MapItem.renderBiomePreviewMap`: the map's biomes at sea level, water
     /// outlines (`#water_on_map_outlines`) drawn in orange and brown.
-    pub(super) fn render_biome_preview(&mut self, id: i32) {
+    pub(super) fn render_biome_preview_on(&mut self, id: i32, lanes: usize) {
+        use horizon_client::streaming::ChunkGenerator as _;
+
         let Some(terrain) = self.end.locator() else {
             return;
         };
@@ -1428,11 +1434,31 @@ impl Game<'_> {
                 })
             })
             .collect();
-        let watery: Vec<bool> = terrain
-            .noise_biomes(&quarts)
-            .into_iter()
-            .map(|b| b.is_some_and(|b| watery_biomes.contains(&b)))
-            .collect();
+        // A tie in the climate index favours the previous biome. Share only
+        // the independent samples, then use one search in pixel order.
+        let watery: Vec<bool> = if lanes > 1
+            && terrain.noise_ground()
+            && let Some((climate, mut search)) = terrain.worker().map_climate()
+        {
+            let targets = horizon_client::parallel::par_map_on(&quarts, 2, lanes, |part, out| {
+                let mut context = horizon_core::density::SamplerContext::default();
+                out.extend(part.iter().map(|&q| climate.sample(&mut context, q).ok()));
+            });
+            targets
+                .into_iter()
+                .map(|target| {
+                    target
+                        .and_then(|t| search.find(t).ok())
+                        .is_some_and(|b| watery_biomes.contains(b))
+                })
+                .collect()
+        } else {
+            terrain
+                .noise_biomes(&quarts)
+                .into_iter()
+                .map(|b| b.is_some_and(|b| watery_biomes.contains(&b)))
+                .collect()
+        };
         let is_watery = |x: i32, z: i32| watery[(z * 128 + x) as usize];
         // MapColor ids and MapColor.Brightness ids.
         const ORANGE: u8 = 15;

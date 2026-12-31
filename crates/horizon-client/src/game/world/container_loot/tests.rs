@@ -434,6 +434,42 @@ fn item_replace_unpacks_before_writing() {
     });
 }
 
+fn shipwreck_map_matches_the_single_threaded_preview() {
+    use horizon_client::vanillagen::{TerrainResources, VanillaTerrain};
+
+    with_game(|game| {
+        let terrain = VanillaTerrain::new(
+            TerrainResources {
+                dir: &game.options.resources.join("worldgen"),
+                data: Some(&game.pack.data_changes),
+                registry: &game.pack.assets.registry,
+                biomes: &game.res.core.biomes,
+                item_data: &game.res.core.item_data,
+            },
+            1234,
+        )
+        .unwrap();
+        game.end.set_locator(Some(Arc::new(terrain)));
+        place(game, POS, "minecraft:chests/shipwreck_map", 37);
+        let before = game.map_id_pool().last();
+        game.unpack_loot(LootTarget::Block(POS), None);
+        game.resolve_container_maps(POS, [8.5, 64.5, 8.5]);
+        let id = game.map_id_pool().last();
+        assert_eq!(id, before + 1);
+        let colors = {
+            let mut map = game.maps.data.get_mut(id).unwrap();
+            // The serial lookup marks buried treasure at (-359, -151) on a scale-1 map.
+            assert_eq!(map.center, [-448, -192]);
+            let colors = map.colors.clone();
+            assert!(colors.iter().any(|&pixel| pixel != 0));
+            map.colors.fill(0);
+            colors
+        };
+        game.render_biome_preview_on(id, 1);
+        assert_eq!(game.maps.data.get(id).unwrap().colors, colors);
+    });
+}
+
 fn double_chest_rolls_each_half_once() {
     with_game(|g| {
         assert!(g.run_command("setblock 8 64 8 minecraft:chest[facing=north,type=left]{LootTable:\"test:left\",LootTableSeed:37L}"));
@@ -1429,6 +1465,10 @@ fn player_and_world_triggers() {
         (
             "explosion_unpacks_before_contents_drop",
             explosion_unpacks_before_contents_drop as fn(),
+        ),
+        (
+            "shipwreck_map_matches_the_single_threaded_preview",
+            shipwreck_map_matches_the_single_threaded_preview as fn(),
         ),
         (
             "double_chest_rolls_each_half_once",

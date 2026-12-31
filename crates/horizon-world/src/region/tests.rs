@@ -112,6 +112,36 @@ fn a_positioned_read_starts_at_its_offset_and_reports_the_end() {
 }
 
 #[test]
+fn an_inline_record_ends_at_its_length_within_its_own_sectors() {
+    // The following sector has bytes too. Neither it nor a previous read
+    // can supply the missing end of this record.
+    let read = |len: u32, available: usize, codec: u8| {
+        let mut image = vec![0; HEADER];
+        image.extend_from_slice(&len.to_be_bytes());
+        image.push(codec);
+        image.resize(HEADER + available, 7);
+        let drive = Rc::new(RefCell::new(sim::Drive::synced(image)));
+        read_record(
+            &mut Disk::Sim(sim::Handle::new(drive)),
+            Path::new("."),
+            ChunkPos::new(0, 0),
+            (2 << 8) | 1,
+            1,
+        )
+    };
+    let codec = Compression::None as u8;
+    let full = read(4092, 4096, codec).unwrap().unwrap();
+    assert_eq!(full.compressed, vec![7; 4091]);
+    assert!(read(4092, 4095, codec).unwrap().is_none());
+    assert!(read(4093, 8192, codec).unwrap().is_none());
+    assert!(read(u32::MAX, 4096, codec).unwrap().is_none());
+    assert!(read(0, 4096, codec).unwrap().is_none());
+    assert!(read(2, 4, codec).unwrap().is_none());
+    assert!(read(2, 6, 127).is_err());
+    assert_eq!(read(2, 6, codec).unwrap().unwrap().compressed, [7]);
+}
+
+#[test]
 fn a_kept_header_reads_the_chunks_of_its_file() {
     let dir = scratch_folder();
     let path = dir.join("r.-1.2.mca");

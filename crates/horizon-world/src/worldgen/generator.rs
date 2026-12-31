@@ -21,7 +21,7 @@ use super::{
     biome_temperature::{BiomeTemperature, BiomeTemperatureSettings, Precipitation},
     carver::{CarverCatalog, CarverPaths, MaskGenerationError, WorldCarver, carving_mask},
     carving::{CarvingBlocks, apply_carving_mask_shared},
-    climate::{ClimateSampler, decode_parameter, quantize},
+    climate::{ClimateSampler, ClimateSearch, decode_parameter, quantize},
     decode_noise,
     density::DensityRegistry,
     generator_structures::Starts,
@@ -668,6 +668,7 @@ trait SeededPipeline: Send + Sync {
         worker: &mut WorkerState,
         search: &BiomeSearch<'_>,
     ) -> Option<(String, [i32; 3])>;
+    fn map_climate(&self) -> Option<(&ClimateSampler, ClimateSearch<'_, String>)>;
     /// `BiomeSource.getNoiseBiome` at each quart position (unloaded chunks).
     fn noise_biomes(&self, worker: &mut WorkerState, quarts: &[[i32; 3]]) -> Vec<Option<String>>;
     fn jigsaw_pieces(
@@ -1260,6 +1261,11 @@ impl GeneratorWorker {
     ) -> Result<Vec<LodColumn>, GeneratorError> {
         self.pipeline
             .lod_grid(&mut self.state, x, z, width, side, approximate)
+    }
+    /// Only plain multi-noise terrain can sample the climate separately
+    /// from choosing biomes. Other sources keep their own resolver.
+    pub fn map_climate(&self) -> Option<(&ClimateSampler, ClimateSearch<'_, String>)> {
+        self.pipeline.map_climate()
     }
     pub fn noise_biomes(&mut self, quarts: &[[i32; 3]]) -> Vec<Option<String>> {
         self.pipeline.noise_biomes(&mut self.state, quarts)

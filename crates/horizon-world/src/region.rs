@@ -656,6 +656,29 @@ fn read_record(
         return Ok(None);
     }
     let start = u64::from(offset >> 8) * SECTOR as u64;
+    // A distant structure search can read thousands of small records. Read
+    // their five-byte header and inline data together, within the allocation.
+    // On a short read, retry the ordinary path from the header so we never
+    // splice together bytes from two attempts.
+    let allocated = (offset & 255) as usize * SECTOR;
+    if allocated <= READ_CHUNK_BYTES
+        && let Some(record) = PAYLOAD_READ_SCRATCH.with_borrow_mut(|scratch| {
+            let buf = scratch.get_mut(..allocated)?;
+            let n = file.read_at(buf, start).ok()?;
+            let (header, bytes) = buf[..n].split_first_chunk::<5>()?;
+            let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+            if header[4] & 128 != 0 {
+                return None; // External stub: use the .mcc checks below.
+            }
+            Some(ChunkRecord {
+                compression: Compression::try_from(header[4]).ok()?,
+                compressed: bytes.get(..len.checked_sub(1)?)?.to_vec(),
+                timestamp,
+            })
+        })
+    {
+        return Ok(Some(record));
+    }
     let mut header = [0; 5];
     if file.read_at(&mut header, start)? < header.len() {
         return Ok(None); // "Chunk header is truncated"

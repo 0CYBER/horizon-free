@@ -484,6 +484,12 @@ where
     ) -> Result<Vec<LodColumn>, GeneratorError> {
         self.lod_grid_impl(worker, x, z, width, side, approximate)
     }
+    fn map_climate(&self) -> Option<(&ClimateSampler, ClimateSearch<'_, String>)> {
+        let ResolvedBiomeSource::MultiNoise(source) = &self.source else {
+            return None;
+        };
+        Some((&self.climate, source.parameters().searcher()))
+    }
     fn noise_biomes(&self, worker: &mut WorkerState, quarts: &[[i32; 3]]) -> Vec<Option<String>> {
         let mut resolver = self.source.resolver(
             &self.climate,

@@ -304,10 +304,10 @@ mod tests {
             assert_eq!(far(&save, (x, z)), Some((x.into(), z.into(), 1)));
         }
         let read = read_so_far().unwrap() - before;
-        // The header and 64 records of under a sector each. A header a chunk
-        // is 64 * 8 KiB before the first record: twice the file.
+        // The header once and a sector a record: the file, and what reading the
+        // counter itself takes. A second header is 8 KiB more.
         assert!(
-            read <= file,
+            read < file + 8192,
             "64 far reads took {read} bytes from a region file of {file}"
         );
         let _ = fs::remove_dir_all(&dir);
