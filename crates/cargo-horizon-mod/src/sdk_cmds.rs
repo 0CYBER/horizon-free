@@ -797,8 +797,12 @@ pub(crate) fn check_mod(entry: ChildEntry, show_uses: bool) -> Result<(), String
     // The mod's `horizon-mod-api` is a path into `.horizon/sdk/`: fetch it before Cargo looks.
     let sdk = ensure_sdk(root)?;
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    crate::wasm::add_target(root);
-    for target in [None, Some(crate::wasm::TARGET)] {
+    let (targets, skipped) = check_targets(&package.manifest);
+    match skipped {
+        Some(why) => println!("{why}"),
+        None => crate::wasm::add_target(root),
+    }
+    for target in targets {
         let mut command = Command::new(&cargo);
         command.arg("check").current_dir(root);
         if let Some(target) = target {
@@ -849,6 +853,47 @@ pub(crate) fn check_mod(entry: ChildEntry, show_uses: bool) -> Result<(), String
         println!("Not built yet: `cargo horizon-mod build --wasm` makes its mod.wasm.");
     }
     uses.map(|_| ())
+}
+
+/// The targets `check` runs `cargo check` for (None is this computer), and why wasm32 is not one
+/// of them: a mod that declares a table only a native mod can have could not be loaded as wasm.
+fn check_targets(manifest: &Manifest) -> (Vec<Option<&'static str>>, Option<String>) {
+    let native = manifest.native.as_ref();
+    let table = [
+        ("[[internals]]", !manifest.internals.is_empty()),
+        (
+            "[[native.mixin]]",
+            native.is_some_and(|n| !n.mixin.is_empty()),
+        ),
+        (
+            "[[native.loop]]",
+            native.is_some_and(|n| !n.r#loop.is_empty()),
+        ),
+        (
+            "[[native.bridge]]",
+            native.is_some_and(|n| !n.bridge.is_empty()),
+        ),
+        (
+            "[[native.state]]",
+            native.is_some_and(|n| !n.state.is_empty()),
+        ),
+        (
+            "[[native.module]]",
+            native.is_some_and(|n| !n.module.is_empty()),
+        ),
+    ]
+    .into_iter()
+    .find_map(|(table, declared)| declared.then_some(table));
+    match table {
+        Some(table) => (
+            vec![None],
+            Some(format!(
+                "Skipping cargo check for {}: the mod declares {table}, which a wasm mod can't have.",
+                crate::wasm::TARGET
+            )),
+        ),
+        None => (vec![None, Some(crate::wasm::TARGET)], None),
+    }
 }
 
 /// The mod at `root` and its files under the package rules, and whether it is a wasm mod that
@@ -914,6 +959,34 @@ mod tests {
             vec![],
             vec![],
         )
+    }
+
+    #[test]
+    fn a_native_only_mod_is_checked_for_this_computer_alone() {
+        let pin = "0".repeat(40);
+        let native = format!(
+            "id = 'm'\nname = 'M'\nversion = '1.0.0'\napi = '{}'\ncapabilities = ['registries']\n\
+             [native]\ngame = '26.3'\n\
+             horizon = '{pin}'\nmixins = '{pin}'\n",
+            manifest::API
+        );
+        let targets =
+            |rest: &str| check_targets(&Manifest::parse(&format!("{native}{rest}")).unwrap());
+        let both = vec![None, Some(crate::wasm::TARGET)];
+        assert_eq!(targets(""), (both, None));
+        for (rest, table) in [
+            ("[[internals]]\npath = 'Game::world'\n", "[[internals]]"),
+            (
+                "[[native.mixin]]\nid = 'slow'\ntarget = 'game::Game::f'\nkind = 'HEAD'\n\
+                 helper = 'src/h.rs'\n",
+                "[[native.mixin]]",
+            ),
+        ] {
+            let (targets, why) = targets(rest);
+            assert_eq!(targets, [None], "{table}");
+            let why = why.expect("check says why");
+            assert!(why.contains("wasm32") && why.contains(table), "{why}");
+        }
     }
 
     #[test]

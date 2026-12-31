@@ -2,7 +2,9 @@
 
 In a mod folder, `cargo horizon-mod` does this for you from the SDK it fetched into `.horizon/sdk/`:
 
-- `cargo horizon-mod check` runs `cargo check` for this computer and for wasm32, checks the package rules,
+- `cargo horizon-mod check` runs `cargo check` for this computer and for wasm32 (only for this computer when
+  the mod declares internals or a `[[native.mixin]]`, `loop`, `bridge`, `state` or `module` table, which wasm
+  can't have; it says so), checks the package rules,
   and prints what the mod uses: `Greeter uses 14 items of the API (6 hooks, 5 methods, 3 types). Made for
   nightly-2026-11-13 (afe471c).` With `--uses` it lists each item with the line that brought it in.
 - `cargo horizon-mod build` packs the list into the package as `uses.json`, with each item's fingerprint at the
