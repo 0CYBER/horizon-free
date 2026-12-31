@@ -7,7 +7,7 @@ impl Game<'_> {
     /// past the objective count/byte caps (`MAX_OBJECTIVES`,
     /// `MAX_SCOREBOARD_BYTES`) ends the connection.
     pub(super) fn remote_objective_body(&mut self, p: play::SetObjective) -> Result<()> {
-        use horizon_client::scoreboard::{MAX_SCOREBOARD_BYTES, RenderType, tag_to_json};
+        use horizon_client::scoreboard::{RenderType, tag_to_json};
         let board = &mut self.score.board;
         match (p.method, p.display) {
             (1, _) => board.remove_objective(&p.name),
@@ -36,7 +36,7 @@ impl Game<'_> {
                     o.render_type = render;
                     o.number_format = format;
                 }
-                if board.state_bytes() > MAX_SCOREBOARD_BYTES {
+                if !board.fits_with_objective(&p.name) {
                     return Err("server exceeded the scoreboard size limits".into());
                 }
             }
@@ -48,16 +48,15 @@ impl Game<'_> {
     /// (`MAX_SCOREBOARD_BYTES`) ends the connection; team count is uncapped,
     /// as in vanilla.
     pub(super) fn remote_team_body(&mut self, p: play::SetPlayerTeam) -> Result<()> {
-        use horizon_client::scoreboard::{
-            CollisionRule, MAX_SCOREBOARD_BYTES, Visibility, tag_to_json,
-        };
+        use horizon_client::scoreboard::{CollisionRule, Visibility, tag_to_json};
         let board = &mut self.score.board;
         if p.method == 1 {
             board.remove_team(&p.name);
             return Ok(());
         }
-        if p.method == 0 && board.try_add_team(&p.name).is_none() {
-            return Err("server exceeded the scoreboard team limits".into());
+        if p.method == 0 {
+            // Held to the byte cap below, with what the packet puts in it.
+            board.push_team(&p.name);
         }
         // Vanilla's `ClientPacketListener.handleSetPlayerTeamPacket` returns
         // early for a non-ADD action naming an unknown team. Without this,
@@ -103,7 +102,7 @@ impl Game<'_> {
             }
             _ => {}
         }
-        if board.state_bytes() > MAX_SCOREBOARD_BYTES {
+        if !board.fits_with_team(&p.name, &p.players) {
             return Err("server exceeded the scoreboard size limits".into());
         }
         Ok(())
