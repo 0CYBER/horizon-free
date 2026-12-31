@@ -83,6 +83,7 @@ pub mod shape;
 // On wasm the scan answers "cannot judge" before parsing, which leaves the reader unused.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod syntax;
+pub mod target;
 pub mod uses;
 
 pub use diff::{Diff, Verdict, diff};

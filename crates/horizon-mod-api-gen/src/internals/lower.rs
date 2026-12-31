@@ -386,7 +386,7 @@ impl Pass {
                 shapes.roots.insert(crate_name.to_owned(), lib);
                 only_known_crates = false;
             }
-            let (_, owner, _) = crate::patch::target_path(&marker.target)
+            let (_, owner, _) = mod_surface::target::target_path(&marker.target)
                 .and_then(|target| target.qualified)
                 .expect("a marked trait method has a qualified target");
             let owners = shapes.resolve(&marker.module, &owner, &mut BTreeSet::new())?;

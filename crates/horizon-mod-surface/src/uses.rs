@@ -2680,9 +2680,10 @@ impl ItemKind {
     }
 }
 
-/// The `uses.json` entry id for a mixin target function (`game:fn:<path>`).
+/// The `uses.json` entry id for a mixin target function (`game:fn:<path>`), with the path as the
+/// function index keys it ([`crate::target::key`]), so `Game<'_>::tick` is `Game::tick`.
 pub fn game_fn_id(path: &str) -> String {
-    format!("game:fn:{path}")
+    format!("game:fn:{}", crate::target::key(path))
 }
 
 /// The `uses.json` entry id for a declared game internal (`game:internal:<kind>:<path>`).

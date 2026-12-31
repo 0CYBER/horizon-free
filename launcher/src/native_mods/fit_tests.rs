@@ -771,6 +771,41 @@ fn mixins_loops_and_internals_fit_while_declared_game_code_fingerprints_match() 
 }
 
 #[test]
+fn a_mixin_target_written_with_its_lifetime_is_checked_against_its_function() {
+    let dir = project_dir(
+        "fit-mixin-lifetime",
+        Some(&[("game:fn:game::Game::tick", "fn_h1")]),
+        None,
+    );
+    let manifest = dir.join(crate::native_mods::NATIVE_MANIFEST);
+    let text = std::fs::read_to_string(&manifest).unwrap()
+        + "[[native.mixin]]\nid = \"m\"\ntarget = \"game::Game<'_>::tick\"\nkind = \"HEAD\"\nhelper = \"src/m.rs\"\n";
+    std::fs::write(&manifest, text).unwrap();
+    std::fs::write(dir.join("src/m.rs"), "").unwrap();
+
+    let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+    let project = api::Project::read(&bundle).unwrap();
+    let matching = std::collections::BTreeMap::from([(
+        "game:fn:game::Game::tick".to_owned(),
+        "fn_h1".to_owned(),
+    )]);
+    let verdict = judge_with_game(
+        &project,
+        OTHER_BUILD,
+        &mut || Ok(std::rc::Rc::new(surface(&[]))),
+        &matching,
+    )
+    .unwrap();
+    assert_eq!(
+        verdict,
+        Verdict::Fits {
+            made_for: pin(&dir)
+        }
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn mixin_with_raw_internals_dependency_is_exact_internals() {
     let dir = project_dir(
         "fit-mixin-raw-internals",

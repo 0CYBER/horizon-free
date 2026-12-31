@@ -5,7 +5,8 @@
 //! source and a parse of every crate below it), so a mixin build reads only the files of the
 //! modules its targets are in. Before a function is copied, its text is checked against the
 //! index's hash: a source that is not the build's is refused by name, never walked.
-use crate::patch::{Found, Source, TargetPath, plain, replaceable, target_path};
+use crate::patch::{Found, Source, replaceable};
+use mod_surface::target::plain;
 use quote::ToTokens;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::{ImplItem, Item};
+
+pub use mod_surface::target::key;
 
 /// The index's file name in the build data.
 pub const FILE: &str = mod_surface::build_data::FUNCTIONS;
@@ -89,20 +92,6 @@ impl Code {
             Code::NotReplaceable => "E_MIXIN_NOT_REPLACEABLE",
             Code::Ambiguous => "E_MIXIN_TARGET_AMBIGUOUS",
         }
-    }
-}
-
-/// A target as the index keys it: no generic arguments or spaces, and a trait method's trait by
-/// its last segment (`m::<GameLevel as LevelAccess>::block_state`), as the copy finds it.
-pub fn key(target: &str) -> String {
-    match target_path(target) {
-        None => plain(target),
-        Some(TargetPath {
-            qualified: Some((module, ty, tr)),
-            name,
-            ..
-        }) => format!("{}::<{ty} as {tr}>::{name}", plain(module)),
-        Some(TargetPath { front, name, .. }) => format!("{}::{name}", plain(front)),
     }
 }
 

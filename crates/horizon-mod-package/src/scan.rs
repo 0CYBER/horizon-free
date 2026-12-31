@@ -83,3 +83,46 @@ pub fn attach_game_code(
     uses.items.dedup_by(|a, b| a.entry.id == b.entry.id);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_with_generics_finds_the_fingerprint_of_its_function() {
+        let fingerprints = BTreeMap::from([
+            (
+                "game:fn:game::autosave::Game::tick".to_owned(),
+                "h1".to_owned(),
+            ),
+            (
+                "game:fn:game::access::<Level as LevelAccess>::block_state".to_owned(),
+                "h2".to_owned(),
+            ),
+        ]);
+        let game_code = DeclaredGameCode {
+            functions: vec![
+                "game::autosave::Game<'_>::tick".to_owned(),
+                "game::access::<Level<'_> as crate::LevelAccess>::block_state".to_owned(),
+            ],
+            ..Default::default()
+        };
+        let mut uses = Uses { items: Vec::new() };
+        attach_game_code(&mut uses, &game_code, &fingerprints).unwrap();
+        let found: Vec<_> = uses
+            .items
+            .iter()
+            .map(|used| (used.entry.id.as_str(), used.entry.hash.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "game:fn:game::access::<Level as LevelAccess>::block_state",
+                    "h2"
+                ),
+                ("game:fn:game::autosave::Game::tick", "h1"),
+            ]
+        );
+    }
+}

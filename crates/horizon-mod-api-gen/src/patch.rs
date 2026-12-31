@@ -7,6 +7,7 @@
 //! they meant. A method moves into a one-method trait implemented for its own type, so `self`,
 //! `Self` and the helpers' bindings stay as written. horizon-mixins then patches the copies, and
 //! the game installs each through its function's replacement slot (`__fnr_<name>`).
+use mod_surface::target::{TargetPath, plain, target_path};
 use quote::{ToTokens, format_ident, quote};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -404,24 +405,6 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// A type or path without its generic arguments or spaces: `Game<'_>` is `Game`.
-pub(crate) fn plain(text: &str) -> String {
-    let mut depth = 0usize;
-    text.chars()
-        .filter(|&c| match c {
-            '<' => {
-                depth += 1;
-                false
-            }
-            '>' => {
-                depth = depth.saturating_sub(1);
-                false
-            }
-            c => depth == 0 && !c.is_whitespace(),
-        })
-        .collect()
-}
-
 /// What a copied body may not contain.
 #[derive(Default)]
 struct BodyCheck<'a> {
@@ -480,31 +463,6 @@ pub(crate) struct Found {
     /// The `impl` it is in: none for a free function. Only its header is read.
     pub(crate) owner: Option<syn::ItemImpl>,
     pub(crate) function: syn::ImplItemFn,
-}
-
-/// A target's path as `[[native.mixin]]` rows and bridges write it: what comes before its last
-/// segment, its name, and for a trait method (`module::<Type as Trait>::name`) the module, the
-/// type without generic arguments or spaces, and the trait's last segment. The one parse of a
-/// target: [`find`] and the function index's keys both read it.
-pub(crate) struct TargetPath<'a> {
-    pub(crate) front: &'a str,
-    pub(crate) name: &'a str,
-    pub(crate) qualified: Option<(&'a str, String, String)>,
-}
-
-pub(crate) fn target_path(target: &str) -> Option<TargetPath<'_>> {
-    let (front, name) = target.rsplit_once("::")?;
-    let qualified = front.split_once("::<").and_then(|(module, rest)| {
-        let (ty, tr) = rest.strip_suffix('>')?.split_once(" as ")?;
-        let tr = plain(tr);
-        let last = tr.rsplit("::").next().unwrap_or_default().to_owned();
-        Some((module, plain(ty), last))
-    });
-    Some(TargetPath {
-        front,
-        name,
-        qualified,
-    })
 }
 
 /// The function a bridge's target names, looked up by name in its module. A mixin's target is
