@@ -52,7 +52,7 @@ LootCommand.playerGive	inline	crates/horizon-client/src/game/administration/comm
 LootCommand.setSlots	inline	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::cmd_loot	replace entity branch of cmd_loot
 LootCommand.entityReplace	inline	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::cmd_loot	replace entity branch of cmd_loot
 LootCommand.dropInWorld	inline	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::cmd_loot	spawn branch: items with pickup delay 10
-LootCommand.getSourceHandItem	port	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::tool_stack	mainhand or offhand of the source, or the tool argument
+LootCommand.getSourceHandItem	port	crates/horizon-gameplay/src/commands/loot.rs::tool_stack	mainhand or offhand of the source, or the tool argument
 LootCommand.dropBlockLoot	inline	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::cmd_loot	loot.mine branch of cmd_loot
 LootCommand.dropKillLoot	inline	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::cmd_loot	loot.kill branch of cmd_loot
 LootCommand.dropChestLoot	inline	crates/horizon-client/src/game/administration/commands/terrain_cmds.rs::Game::cmd_loot	loot.loot branch of cmd_loot

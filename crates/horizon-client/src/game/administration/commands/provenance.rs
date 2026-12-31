@@ -1,72 +1,8 @@
-use super::{Arg, Context, Game, R, Text, err};
-use horizon_client::{
-    command::{Dispatcher, args::ArgType},
-    lan::provenance::ProvenanceRequester,
-};
-use horizon_core::provenance::{Actor, Location, MintSource, Minted, Query, StackId};
-
-pub(in crate::game) fn register(tree: &mut Dispatcher, level: u8, quarantine: bool) {
-    // The dedicated hub attaches after resource loading builds the parser.
-    // Give this root the same definition at startup and on command reload.
-    if let Some(root) = tree.find("antidupe") {
-        let has = |command| {
-            tree.nodes[root]
-                .children
-                .iter()
-                .any(|&child| tree.nodes[child].command == Some(command))
-        };
-        if has("antidupe.status") && tree.nodes[root].children.iter().any(|&child| {
-            matches!(&tree.nodes[child].kind, horizon_client::command::NodeKind::Literal(name) if name == "quarantine")
-        }) == quarantine {
-            return;
-        }
-        tree.nodes[0].children.retain(|&child| child != root);
-    }
-    let root = tree.literal(0, "antidupe");
-    tree.requires(root, level.max(1));
-    let status = tree.literal(root, "status");
-    tree.executes(status, "antidupe.status");
-    for (name, handler) in [
-        ("trace", "antidupe.trace"),
-        ("quarantine", "antidupe.quarantine"),
-        ("release", "antidupe.release"),
-    ] {
-        if name != "trace" && !quarantine {
-            continue;
-        }
-        let command = tree.literal(root, name);
-        let id = tree.argument(command, "id", ArgType::Word);
-        tree.executes(id, handler);
-    }
-    let alerts = tree.literal(root, "alerts");
-    tree.executes(alerts, "antidupe.alerts");
-    let limit = tree.argument(
-        alerts,
-        "limit",
-        ArgType::Integer {
-            min: 1,
-            max: i32::MAX,
-        },
-    );
-    tree.executes(limit, "antidupe.alerts");
-}
-
-fn clear_copied_ids(stack: &mut horizon_client::items::ItemStack) {
-    stack.stack_id = StackId::NONE;
-    // Components are shared between clones: copied out only for a stack that holds stacks.
-    let nested = stack
-        .extra
-        .as_deref()
-        .is_some_and(|d| !d.container.is_empty() || !d.bundle_contents.is_empty());
-    if nested && let Some(data) = stack.extra.as_mut().map(std::sync::Arc::make_mut) {
-        for (_, child) in &mut data.container {
-            clear_copied_ids(child);
-        }
-        for child in &mut data.bundle_contents {
-            clear_copied_ids(child);
-        }
-    }
-}
+use super::{Context, Game, R};
+use horizon_core::provenance::{Actor, Location, MintSource, Minted};
+#[cfg(test)]
+use horizon_core::provenance::{Query, StackId};
+pub(in crate::game) use horizon_gameplay::commands::provenance::register;
 
 impl Game<'_> {
     pub(in crate::game) fn refresh_provenance_commands(&mut self) {
@@ -89,7 +25,7 @@ impl Game<'_> {
     ) -> Option<Minted> {
         let mint = crate::game::provenance_mint::MintHost::new(self.lan.as_ref(), self.dim)?;
         if count.is_none() {
-            clear_copied_ids(stack);
+            horizon_gameplay::commands::provenance::clear_copied_ids(stack);
         }
         let actor = self.command_mint_actor();
         mint.prepare(
@@ -115,81 +51,7 @@ impl Game<'_> {
     }
 
     pub(super) fn cmd_provenance(&mut self, id: &str, ctx: &Context) -> R<i32> {
-        let unavailable = || err("command.unknown.command", &[]);
-        let host = self.lan.as_mut().ok_or_else(unavailable)?;
-        let level = host
-            .hub
-            .provenance()
-            .ok_or_else(unavailable)?
-            .alert_level()
-            .max(1);
-        if self.ui.registries.permission < level {
-            return Err(unavailable());
-        }
-        if self.command_source.is_some_and(|source| source.silent) {
-            return Ok(0);
-        }
-        let requester = if let Some(conn) = self.lan_acting {
-            let guest = host
-                .hub
-                .guest(conn)
-                .filter(|g| host.hub.ops.contains_key(&g.uuid))
-                .ok_or_else(unavailable)?;
-            ProvenanceRequester::Guest {
-                conn,
-                uuid: guest.uuid,
-            }
-        } else if !self.rcon_source
-            && self.command_source.is_some_and(|source| {
-                !source.origin_player && source.block.is_none() && source.cart.is_none()
-            })
-        {
-            ProvenanceRequester::Console
-        } else {
-            return Err(unavailable());
-        };
-        let id_name = id;
-        let query = match id_name {
-            "antidupe.status" => Query::Status,
-            "antidupe.trace" | "antidupe.quarantine" | "antidupe.release" => {
-                let Some(Arg::Str(id)) = ctx.get("id") else {
-                    return Err(unavailable());
-                };
-                let parsed =
-                    if let Some(hex) = id.strip_prefix("0x").or_else(|| id.strip_prefix("0X")) {
-                        u64::from_str_radix(hex, 16)
-                    } else {
-                        id.parse()
-                    };
-                let id = parsed.map_err(|_| err("parsing.int.invalid", &[id]))?;
-                let stack = StackId::from_raw(id);
-                match id_name {
-                    "antidupe.quarantine" => Query::Quarantine(stack),
-                    "antidupe.release" => Query::Release(stack),
-                    _ => Query::Trace(stack),
-                }
-            }
-            "antidupe.alerts" => Query::Alerts {
-                limit: match ctx.get("limit") {
-                    Some(Arg::Int(n)) => *n as usize,
-                    _ => 20,
-                },
-            },
-            _ => return Err(unavailable()),
-        };
-        if matches!(query, Query::Quarantine(_) | Query::Release(_))
-            && !host.hub.quarantine_enabled()
-        {
-            return Err(unavailable());
-        }
-        let report = host
-            .hub
-            .query_provenance(requester, &query)
-            .ok_or_else(unavailable)?;
-        for line in report.lines {
-            self.system_message(Text::literal(line));
-        }
-        Ok(1)
+        horizon_gameplay::commands::provenance::provenance(self, id, ctx)
     }
 }
 

@@ -16,7 +16,6 @@ mod effects;
 pub(super) mod execute;
 pub(super) mod extra;
 mod give;
-mod item_count;
 mod item_predicate;
 pub(in crate::game) mod items;
 pub(in crate::game) mod message;
@@ -943,36 +942,6 @@ include!("block_cmds.rs");
 include!("player_state.rs");
 include!("locate.rs");
 include!("chat_cmds.rs");
-
-/// Split at a separator outside brackets, braces and quotes.
-fn split_top_level(s: &str, sep: char) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut quote, mut escaped, mut start) = (0i32, None::<char>, false, 0);
-    for (i, ch) in s.char_indices() {
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '"' | '\'' => quote = Some(ch),
-            '[' | '{' => depth += 1,
-            ']' | '}' => depth -= 1,
-            c if c == sep && depth == 0 => {
-                out.push(&s[start..i]);
-                start = i + ch.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    out.push(&s[start..]);
-    out
-}
 
 /// BlockPredicateArgument test, against the registry and the block tags:
 /// a `#tag` is looked up by its path in `tags[0]`, then by its whole id in

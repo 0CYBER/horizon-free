@@ -46,9 +46,9 @@ NbtProviders	skip:data		registry bootstrap
 AggregateProvider	skip:java		codec only
 BinaryProvider.mapCodec	skip:java		codec
 BinaryProvider.validate	skip:data		datapack validation
-ConditionalProvider.selectValue	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	conditional arm: on_true or on_false by the condition; chest and entity loot: `crates/horizon-world/src/loot.rs::Context::chosen_number`
+ConditionalProvider.selectValue	port	crates/horizon-gameplay/src/commands/compute.rs::provider_select	conditional arm: on_true or on_false by the condition; chest and entity loot: `crates/horizon-world/src/loot.rs::Context::chosen_number`
 DispatcherProvider.mapCodec	skip:java		codec
-DispatcherProvider.selectValue	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	number_dispatcher arm: first case whose condition holds, else default; chest and entity loot: `crates/horizon-world/src/loot.rs::Context::chosen_number`
+DispatcherProvider.selectValue	port	crates/horizon-gameplay/src/commands/compute.rs::provider_select	number_dispatcher arm: first case whose condition holds, else default; chest and entity loot: `crates/horizon-world/src/loot.rs::Context::chosen_number`
 DispatcherProvider.validate	skip:data		datapack validation
 DispatcherProvider.Case.codec	skip:java		codec
 DispatcherProvider.Case.validate	skip:data		datapack validation
@@ -81,7 +81,7 @@ floats/StorageValue	missing		no `storage` provider in `loot.rs::level_value`
 floats/Sum.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	add arm
 floats/Truncate.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_float	truncate arm
 floats/UniformGenerator.getFloatUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::float	uniform arm: min + random * (max - min)
-floats/WeightedListValue.getFloatUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	weighted list pick (the default branch)
+floats/WeightedListValue.getFloatUnsafe	port	crates/horizon-gameplay/src/commands/compute.rs::provider_select	weighted list pick (the default branch)
 ints/Average.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	avg arm
 ints/BinomialDistributionGenerator.getIntUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::int	binomial arm
 ints/BinomialDistributionGenerator.validate	skip:data		datapack validation
@@ -107,7 +107,7 @@ ints/ScoreboardValue.validate	skip:data		datapack validation
 ints/StorageValue	missing		no `storage` provider in `loot.rs::int`
 ints/Sum.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_int	add arm
 ints/UniformGenerator.getIntUnsafe	port	crates/horizon-world/src/loot/eval.rs::Context::int	uniform arm: inclusive random int between min and max
-ints/WeightedListValue.getIntUnsafe	port	crates/horizon-client/src/game/administration/commands/compute.rs::Game::provider_select	weighted list pick (the default branch)
+ints/WeightedListValue.getIntUnsafe	port	crates/horizon-gameplay/src/commands/compute.rs::provider_select	weighted list pick (the default branch)
 ScoreboardNameProviders	skip:data		registry bootstrap
 FunctionCallback.handle	port	crates/horizon-client/src/game/administration/functions/execution.rs::Game::run_function_by_id	runs the function by id when its time comes
 FunctionTagCallback.handle	inline	crates/horizon-client/src/game/administration/functions/execution.rs::Game::tick_functions	tag branch: runs every function in the tag

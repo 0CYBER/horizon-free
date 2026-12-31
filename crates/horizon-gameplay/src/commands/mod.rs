@@ -1,21 +1,29 @@
 //! Chat commands: the logic of the commands moved out of `Game`, each over the small trait
 //! it needs from the game (see [`host`]).
+pub mod compute;
 pub mod data;
+pub mod effects;
 pub mod entity;
 pub mod fillbiome;
 pub mod forceload;
 pub mod gamerule;
 pub mod help;
 pub mod host;
+pub mod item_predicate;
+pub mod loot;
 pub mod misc;
 pub mod profiler;
 pub mod profiles;
+pub mod provenance;
 pub mod publish;
 pub mod recipe;
+pub mod region_scatter;
 pub mod rotate;
 pub mod sound;
 pub mod swing;
 pub mod tag;
+pub mod test_locate;
+pub mod text_commands;
 pub mod time;
 pub mod version;
 pub mod weather;

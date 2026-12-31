@@ -118,8 +118,8 @@ KeybindContents.equals	skip:java		value equality
 ObjectContents.resolve	inline	crates/horizon-client-core/src/component.rs::inline_object	the object's own fallback text: '[sprite]' for a sprite and '[name head]' for a player head, replaced by the drawn sprite
 ObjectContents.visit	port	crates/horizon-client-render/src/hud/text.rs::draw_inline_object	the sprite or player head is drawn at the text's U+FFFC placeholder span, with the hat toggle and the span's tint
 PlainTextContents.LiteralContents.visit	skip:java		leaf of the visit walk; Text holds the literal in its spans
-ScoreContents.findTargetName	inline	crates/horizon-client/src/game/administration/commands/text_commands.rs::Game::resolve_score_component	a selector matching one entity is that entity, none is the name, more than one is an error
-ScoreContents.getScore	port	crates/horizon-client/src/game/administration/commands/text_commands.rs::Game::resolve_score_component	the objective's value in the holder's format; empty when there is none
+ScoreContents.findTargetName	inline	crates/horizon-gameplay/src/commands/text_commands.rs::resolve_score_component	a selector matching one entity is that entity, none is the name, more than one is an error
+ScoreContents.getScore	port	crates/horizon-gameplay/src/commands/text_commands.rs::resolve_score_component	the objective's value in the holder's format; empty when there is none
 SelectorContents.resolve	port	crates/horizon-client/src/game/administration/commands/text_commands.rs::Game::component_arg	gap: minor: the separator is always ', '
 SelectorContents.visit	port	crates/horizon-client-core/src/component.rs::to_text	with a literal resolver the selector text is shown, as visit does
 TranslatableContents.filterAllowedArguments	skip:java		codec filter; Text arguments are typed
@@ -133,8 +133,8 @@ TranslatableContents.resolve	port	crates/horizon-client/src/game/administration/
 TranslatableContents.equals	skip:java		value equality
 TranslatableContents.hashCode	skip:java		hashing
 TranslatableContents.toString	skip:debug		debug text
-BlockDataSource.getData	inline	crates/horizon-client/src/game/administration/commands/text_commands.rs::Game::resolve_nbt_component	the block branch: the block's data for an nbt component
-EntityDataSource.getData	inline	crates/horizon-client/src/game/administration/commands/text_commands.rs::Game::resolve_nbt_component	the entity branch: the entity's data for an nbt component
+BlockDataSource.getData	inline	crates/horizon-gameplay/src/commands/text_commands.rs::resolve_nbt_component	the block branch: the block's data for an nbt component
+EntityDataSource.getData	inline	crates/horizon-gameplay/src/commands/text_commands.rs::resolve_nbt_component	the entity branch: the entity's data for an nbt component
 AtlasSprite.toShortName	inline	crates/horizon-client-core/src/component.rs::inline_object	a minecraft id drops its namespace, any other id keeps it
 AtlasSprite.defaultFallback	inline	crates/horizon-client-core/src/component.rs::inline_object	'[sprite]', or '[sprite@atlas]' when the atlas is not minecraft:blocks
 PlayerSprite.defaultFallback	inline	crates/horizon-client-core/src/component.rs::inline_object	'[name head]', or '[unknown player head]' for a profile with no name
