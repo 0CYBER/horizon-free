@@ -174,21 +174,28 @@ impl Streaming {
         present_protos(&self.protos, None)
             .all(|key| columns.contains(&key) || !self.finishable(&ranges, world, key))
     }
-    /// Every chunk that could be decorated now and was not is one the next update looks at.
-    pub(super) fn leaves_no_decoration_behind(&self, world: &World) -> bool {
-        let Some(columns) = self.ready.columns() else {
-            return true;
-        };
-        let ranges = self.ranges();
-        let wait = DecorationWait {
-            ranges: &ranges,
+    pub(super) fn decoration_wait<'a>(
+        &'a self,
+        ranges: &'a Ranges<'a>,
+        world: &'a World,
+    ) -> DecorationWait<'a> {
+        DecorationWait {
+            ranges,
             world,
             decorated: &self.decorated,
             protos: &self.protos,
             generating: &self.generating,
             failed: &self.failed,
             saves_beside_final: self.saves_beside_final,
+        }
+    }
+    /// Every chunk that could be decorated now and was not is one the next update looks at.
+    pub(super) fn leaves_no_decoration_behind(&self, world: &World) -> bool {
+        let Some(columns) = self.ready.columns() else {
+            return true;
         };
+        let ranges = self.ranges();
+        let wait = self.decoration_wait(&ranges, world);
         let is_held_back = |(x, z): Key| {
             self.decoration_order.rank(x, z).is_some()
                 && self

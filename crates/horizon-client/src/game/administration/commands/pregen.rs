@@ -50,9 +50,10 @@ impl Host for PregenHost<'_, '_> {
     }
 
     fn advance(&mut self) -> bool {
-        let (streaming, chunks) = (&self.game.streaming, &self.game.world.chunks);
+        let (streaming, world) = (&self.game.streaming, &self.game.world);
+        let chunks = &world.chunks;
         let moved = self.plan.advance(|x, z| {
-            streaming.is_lit(x, z)
+            streaming.is_swept(world, x, z)
                 && chunks
                     .get(&(x, z))
                     .is_some_and(|c| c.postprocess.is_empty())

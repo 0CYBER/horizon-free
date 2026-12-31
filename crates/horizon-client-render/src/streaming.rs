@@ -1307,6 +1307,24 @@ impl Streaming {
     pub fn is_lit(&self, x: i32, z: i32) -> bool {
         self.lit.contains(&self.stored(x, z))
     }
+    /// Whether the pregeneration band is done with chunk (`x`, `z`): it is lit, and so far as the band
+    /// decorates them, the two rows after it are decorated. A row can be lit while the band is still
+    /// before it. Left for the next strip then, those rows would be decorated after chunks of that
+    /// strip, or before them, as the workers' timing had it.
+    pub fn is_swept(&self, world: &World, x: i32, z: i32) -> bool {
+        // A region's edge waits for ground that is another's, and an aliased level's band has moved
+        // to the stored chunks, away from the ones asked about here.
+        let ranked =
+            self.decorates && self.own.is_none() && self.lent.is_none() && !self.alias.is_some();
+        let Some(band) = self.band.filter(|_| ranked) else {
+            return self.is_lit(x, z);
+        };
+        let ranges = self.ranges();
+        let wait = self.decoration_wait(&ranges, world);
+        self.is_lit(x, z)
+            && z <= band.z1
+            && !(1..=2).any(|dz| (-2..=2).any(|dx| wait.waits_for(x + dx, z + dz)))
+    }
     /// The non-air sections of a column held here as a proto chunk, if one
     /// is: a level chunk's light layers count them (#4294). Published on
     /// presence alone, without the `decorated` mark (see the free helper).
