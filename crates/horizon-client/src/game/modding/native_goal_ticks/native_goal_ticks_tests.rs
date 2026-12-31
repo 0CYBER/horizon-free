@@ -862,6 +862,7 @@ fn a_goal_picks_spots_with_the_mobs_random_and_navigation() {
             w: &world,
             host: game,
             blows: None,
+            refused: Default::default(),
         };
         let mut cx = GoalContext::new(&mut backend);
         let east = [18.5, 65.0, 8.5];

@@ -265,7 +265,8 @@ pub struct MobWorld<'a> {
     /// (None otherwise: the AI asks nothing).
     pub mob_hooks: Option<&'a dyn MobHooks>,
     /// The goal view's facts (arismoko/horizon#1077), on the native-authoritative side where
-    /// a mod attached an entity part (None otherwise: no mod goal runs).
+    /// a mod attached an entity part or listens to a hook asked through this view (None
+    /// otherwise: no mod goal runs).
     pub goal_host: Option<&'a dyn part_goals::GoalHost>,
     /// Whether a listener can cancel animal taming.
     pub asks_animal_tame: bool,

@@ -991,11 +991,11 @@ fn goal_view(
                 ));
             };
             if args.is_empty() {
-                refusal.to_string()
+                format!("self.refused.set(true); {refusal}")
             } else if args.contains(',') {
-                format!("let _ = ({args}); {refusal}")
+                format!("let _ = ({args}); self.refused.set(true); {refusal}")
             } else {
-                format!("let _ = {args}; {refusal}")
+                format!("let _ = {args}; self.refused.set(true); {refusal}")
             }
         } else {
             // The read names data the tick leaves in place, so the real backend answers it:

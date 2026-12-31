@@ -22,7 +22,8 @@ use mod_api::{
 /// game's facts for the tick's read view, and the one call that runs a goal
 /// with its live context, which only the game side can build. Handed to
 /// the mob tick once beside `mob_world_base`, `None` in `MobWorld::goal_host`
-/// wherever no mod attached an entity part — so no other side runs one.
+/// wherever no mod attached an entity part or listens to a hook asked through
+/// this view — so no other side runs one.
 pub trait GoalHost {
     /// The handles' epoch: a handle of an earlier world refuses.
     fn epoch(&self) -> Option<WorldEpoch>;
@@ -68,6 +69,9 @@ pub trait GoalHost {
         actor: &Mob,
         world: &MobWorld<'_>,
     ) -> Option<mod_api::LivingRef>;
+    /// `EntityEvent.Size` for a mob whose size its own tick just recalculated
+    /// (`Entity.refreshDimensions`): the listeners' answer is kept on it.
+    fn mob_resized_in_tick(&self, mob: &mut Mob, world: &MobWorld<'_>);
     /// `Entity.pick` with the live mob, while the game list is lent to this tick.
     fn mob_pick(
         &self,

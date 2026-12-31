@@ -420,6 +420,150 @@ fn a_fed_horse_that_a_mod_keeps_small_stays_beside_a_wall() {
     });
 }
 
+/// Sizes horses only, which it tells from the entity as the hook's host reads it.
+struct SizeHorses(Calls, [f32; 3]);
+
+#[mod_api::__subscriptions]
+impl Hooks for SizeHorses {
+    fn entity_size(&self, host: &dyn Host, event: &mut EntitySizeEvent<'_>) {
+        if event
+            .entity
+            .kind(host)
+            .is_some_and(|kind| kind.id(host) == "minecraft:horse")
+        {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.pose, event.old_size, *event.size));
+            *event.size = self.1;
+        }
+    }
+}
+
+/// A foal a tick from growing up, at rest beside a stone block and sized by the mod.
+fn foal_beside_a_wall(game: &mut crate::game::Game<'_>) -> usize {
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+    let id = game
+        .spawn_mob_spawned(
+            "horse",
+            [8.5, 64.0, 8.5],
+            crate::game::creatures::SpawnSite::Plain,
+        )
+        .unwrap();
+    assert!(game.native_joins_flush(false, 0));
+    let stone = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:stone")
+        .unwrap();
+    game.world.set(9, 64, 8, stone).unwrap();
+    let i = game.mobs.iter().position(|m| m.id == id).unwrap();
+    game.mobs.update(i, |m| {
+        m.age = 1;
+        m.no_ai = true;
+        m.no_gravity = true;
+        horizon_client::mobs::finalize::set_age(m, -1, None);
+    });
+    game.native_mob_sizes();
+    i
+}
+
+/// `Entity.refreshDimensions` in the tick a foal grows up: the mod answers before the move.
+#[test]
+#[ignore = "daily"]
+fn a_horse_that_a_mod_keeps_small_grows_up_beside_a_wall_without_moving() {
+    let calls = Calls::default();
+    let small = [0.9, 1.0, 0.8];
+    let mods = vec![mod_api::ModEntry::new(
+        "size_horses",
+        Box::new(SizeHorses(calls.clone(), small)),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let i = foal_beside_a_wall(game);
+            let before = game.mobs[i].position;
+            calls.lock().unwrap().clear();
+            game.tick_creature_entities().unwrap();
+            let m = &game.mobs[i];
+            assert_eq!(m.extra.age, 0);
+            assert_eq!(m.position, before);
+            assert_eq!(m.dims(), wide(small));
+            // Once, for the adult's size.
+            assert_eq!(
+                calls.lock().unwrap().as_slice(),
+                &[(Pose::Standing, small, m.vanilla_dims())]
+            );
+        })
+    });
+}
+
+/// `AgeableMob.ageBoundaryReached` measures the size the mod gave the grown horse.
+#[test]
+#[ignore = "daily"]
+fn a_horse_that_a_mod_keeps_small_grows_up_and_stays_in_its_boat() {
+    for (width, stays) in [(0.9, true), (1.5, false)] {
+        let mods = vec![mod_api::ModEntry::new(
+            "size_horses",
+            Box::new(SizeHorses(Calls::default(), [width, 1.0, 0.8])),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                let i = foal_beside_a_wall(game);
+                let at = game.mobs[i].position;
+                game.boats
+                    .push(crate::game::boats::Boat::new(9000, "oak".into(), at, 0.0));
+                game.mobs.update(i, |m| {
+                    m.extra.mount = Some(9000);
+                    m.extra.passenger = true;
+                });
+                game.tick_creature_entities().unwrap();
+                let m = &game.mobs[i];
+                assert_eq!(m.extra.age, 0);
+                assert_eq!(m.extra.mount.is_some(), stays, "{width}");
+            })
+        });
+    }
+}
+
+/// Keeps a horse small while it does not burn, which a mob's own tick cannot read.
+struct SizeUnburntHorses([f32; 3]);
+
+#[mod_api::__subscriptions]
+impl Hooks for SizeUnburntHorses {
+    fn entity_size(&self, host: &dyn Host, event: &mut EntitySizeEvent<'_>) {
+        if event.entity.is_on_fire(host) == Some(false) {
+            *event.size = self.0;
+        }
+    }
+}
+
+/// An answer given without a read that the tick's view refuses does not stick.
+#[test]
+#[ignore = "daily"]
+fn a_mod_that_reads_more_than_a_tick_can_answer_sizes_a_grown_horse_after_it() {
+    let small = [0.9, 1.0, 0.8];
+    let mods = vec![mod_api::ModEntry::new(
+        "size_unburnt_horses",
+        Box::new(SizeUnburntHorses(small)),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let i = foal_beside_a_wall(game);
+            assert_eq!(game.mobs[i].dims(), wide(small));
+            game.tick_creature_entities().unwrap();
+            game.native_mob_sizes();
+            assert_eq!(game.mobs[i].extra.age, 0);
+            assert_eq!(game.mobs[i].dims(), wide(small));
+        })
+    });
+}
+
 struct DiscardOnCrossing;
 
 #[mod_api::__subscriptions]

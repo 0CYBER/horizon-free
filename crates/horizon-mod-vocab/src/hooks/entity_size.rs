@@ -25,6 +25,12 @@ pub trait Hooks {
     /// `entity_bounding_box` follow the answer. A mod that changes an entity's size another
     /// way calls `EntityRef::refresh_dimensions` to ask again at once, as vanilla's
     /// `Entity.refreshDimensions` does. Not cancellable.
+    ///
+    /// A mob is also asked during its own tick, before it is moved clear of blocks, when it grows
+    /// up or a goat starts or ends a long jump. `host` is then the tick's view, as in
+    /// `living_change_target`: it reads the mob directly, but reads that view does not carry
+    /// (such as `entity_is_on_fire` and `entity_team`) answer `None`. After such a read,
+    /// the answer is dropped and the mod is asked again after the tick.
     #[hook(
         side = "both",
         contract = "collect",
