@@ -522,7 +522,8 @@ pub fn mob_meta_sync(
         | "minecraft:trader_llama"
         | "minecraft:skeleton_horse"
         | "minecraft:zombie_horse"
-        | "minecraft:camel" => {
+        | "minecraft:camel"
+        | "minecraft:camel_husk" => {
             // AbstractHorse.DATA_ID_FLAGS: tame 2, eating 16 (grazing), standing
             // 32 (rearing).
             let grazes = horizon_client::mobs::equine::grazes(m.species());

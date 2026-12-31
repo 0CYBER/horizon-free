@@ -42,5 +42,9 @@ impl Game<'_> {
 mod tests;
 
 #[cfg(test)]
+#[path = "remote_mob_data/camel_eating_tests.rs"]
+mod camel_eating_tests;
+
+#[cfg(test)]
 #[path = "remote_mob_data/pet_pose_meta_tests.rs"]
 mod pet_pose_meta_tests;

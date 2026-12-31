@@ -251,7 +251,9 @@ fn camel_breeding_leaves_the_parent_stream_unchanged() {
     super::super::native_entity_refs::tests::with_game(|game| {
         let kind = "minecraft:camel";
         let result = tick_breeding(game, kind, kind, 42, false);
-        assert_eq!(result.next_random, -1_170_105_035); // Random(42).nextInt(), no inheritance.
+        // Random(42)'s third nextInt(): no inheritance, only AbstractHorse.aiStep's
+        // healing and grazing draws later in the same tick.
+        assert_eq!(result.next_random, -1_360_544_799);
         assert_eq!(result.child.attrs.max_health, result.child.kind.max_health);
         assert_eq!(result.child.attrs.speed, result.child.kind.speed);
     });
