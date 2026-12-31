@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    Lookup,
+    Prefetch,
+    Startup,
+}
+
 impl SaveDir {
     /// Every chunk coordinate already persisted on disk for this dimension.
     /// Reads only the 4 KiB Anvil location header per region file,
@@ -110,13 +117,18 @@ impl SaveDir {
     /// Whether the saved chunk at `x, z` is old ([`Self::old_chunk_bits`]'s test), from its
     /// record alone: false for a chunk not saved.
     pub fn is_old_chunk(&self, x: i32, z: i32) -> bool {
-        self.old_chunk_probe(x, z, false).unwrap_or(false)
+        self.old_chunk_probe(x, z, Probe::Lookup).unwrap_or(false)
+    }
+
+    pub(crate) fn warm_map_chunk(&self, chunk: ChunkPos) {
+        self.old_chunk_probe(chunk.x, chunk.z, Probe::Startup);
     }
 
     /// Keep a distant search out of the gameplay file cache. A speculative read
     /// must neither report failures nor read a native backend out of order.
     /// On a race or error the search itself takes the usual locked path.
-    pub(super) fn old_chunk_probe(&self, x: i32, z: i32, prefetch: bool) -> Option<bool> {
+    fn old_chunk_probe(&self, x: i32, z: i32, mode: Probe) -> Option<bool> {
+        let prefetch = mode != Probe::Lookup;
         let key = (x, z);
         let sequence = {
             let cache = self.old_chunks.lock().ok()?;
@@ -142,7 +154,7 @@ impl SaveDir {
                 .ok()
                 .map(|root| root.is_some_and(|root| record_is_old(&root)));
         }
-        let probe = match self.anvil_old_chunk(x, z) {
+        let probe = match self.anvil_old_chunk(x, z, mode) {
             Some(probe) => probe,
             None if prefetch => return None,
             None => OldProbe {
@@ -160,6 +172,9 @@ impl SaveDir {
             // Enough for three full radius-50 searches. Each answer holds
             // at most eight names and 256 bytes of key text.
             if cache.single.len() >= 32768 {
+                if mode == Probe::Startup {
+                    return Some(old);
+                }
                 cache.single.clear();
             }
             cache.single.insert(key, probe);
@@ -178,7 +193,7 @@ impl SaveDir {
             .is_none_or(|starts| starts.iter().any(|key| names.contains(key)))
     }
 
-    pub(super) fn anvil_old_chunk(&self, x: i32, z: i32) -> Option<OldProbe> {
+    fn anvil_old_chunk(&self, x: i32, z: i32, mode: Probe) -> Option<OldProbe> {
         if self.backend.is_some() {
             return None;
         }
@@ -195,6 +210,8 @@ impl SaveDir {
         };
         let pos = ChunkPos::new(x, z);
         let record = match cached {
+            // The idle worker must never hold a gameplay file across I/O.
+            Some(_) if mode == Probe::Startup => return None,
             Some(None) => None,
             Some(Some(file)) => file.try_lock().ok()?.read(pos).ok()?,
             None => {
@@ -214,7 +231,8 @@ impl SaveDir {
             }
         };
         let Some(record) = record else {
-            return Some(OldProbe::default());
+            // Do not fill the cache with guesses about unexplored terrain.
+            return (mode != Probe::Startup).then(OldProbe::default);
         };
         let (root, mut starts) = record.structure_probe(Limits::chunks()).ok()?;
         let old = record_is_old(&root);
@@ -239,7 +257,7 @@ impl SaveDir {
                 crate::parallel::helper_lanes().min(8),
                 |part| {
                     let c = part[0];
-                    self.old_chunk_probe(c.x, c.z, true);
+                    self.old_chunk_probe(c.x, c.z, Probe::Prefetch);
                 },
             );
         }

@@ -84,6 +84,7 @@ pub struct VanillaTerrain {
     /// Held by an exploration map's search from its skip check to the reference it adds: two regions that make a
     /// map at once never point both at the same start (`getMaxReferences` is one).
     map_search: std::sync::Mutex<()>,
+    map_warmup: std::sync::OnceLock<Option<std::thread::JoinHandle<()>>>,
     dimension: String,
     /// When the last proto chunk was generated, in milliseconds since
     /// `created`: the ring search waits for a pause in generation.
@@ -100,6 +101,16 @@ pub struct VanillaTerrain {
     scratch_generator: std::sync::Mutex<Option<(i64, OverworldGenerator)>>,
     /// A new world's first chunks, made while the server started.
     ahead: Option<Arc<ahead::Ahead>>,
+}
+
+impl Drop for VanillaTerrain {
+    fn drop(&mut self) {
+        // The worker never owns the terrain. Checking the strong count stops
+        // the scan after the current read, before we release the save.
+        if let Some(Some(worker)) = self.map_warmup.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 /// One 16-high section of a chunk generated on the side by [`VanillaTerrain::generate_scratch`].
@@ -671,6 +682,7 @@ impl VanillaTerrain {
             referenced: Default::default(),
             saved_checked: Default::default(),
             map_search: Default::default(),
+            map_warmup: Default::default(),
             reference_file: Default::default(),
             saved_references: Default::default(),
             dimension: dimension.to_owned(),
@@ -980,6 +992,34 @@ impl VanillaTerrain {
     pub fn climate_debug_facts(&self, feet: [i32; 3]) -> Vec<(String, String)> {
         self.generator.debug_climate_facts(feet)
     }
+    /// On a reopened server a rare camp map can probe thousands of old
+    /// records. Warm only the save cache, never starts or map references.
+    pub fn warm_camp_maps(self: &Arc<Self>, save: &Arc<crate::save::SaveDir>, center: ChunkPos) {
+        if save.backend().is_some() || self.flat || self.mod_terrain || self.alias().is_some() {
+            return;
+        }
+        self.map_warmup.get_or_init(|| {
+            let chunks = self.generator.camp_map_candidates(center);
+            if chunks.is_empty() {
+                return None;
+            }
+            let terrain = Arc::downgrade(self);
+            let save = save.clone();
+            horizon_guest_stack::builder()
+                .name("Camp map reads".into())
+                .spawn(move || {
+                    horizon_threads::idle_current();
+                    for chunk in chunks {
+                        if terrain.strong_count() == 0 {
+                            break;
+                        }
+                        save.warm_map_chunk(chunk);
+                    }
+                })
+                .ok()
+        });
+    }
+
     /// `ChunkGenerator.findNearestMapStructure` for an exploration map: with
     /// `skip_known` (`skip_existing_chunks`) the nearest start no map pointed
     /// at yet, which then counts as pointed at (`StructureStart.addReference`,

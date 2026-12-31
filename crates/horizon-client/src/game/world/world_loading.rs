@@ -514,6 +514,17 @@ impl WorldRequest {
             level.world_gen_settings.as_ref(),
             None,
         )?;
+        if !created
+            && options.execution_role.is_dedicated_server()
+            && dim == Dim::Overworld
+            && let Some(terrain) = &locator
+        {
+            let [x, _, z] = level.spawn.unwrap_or_default();
+            terrain.warm_camp_maps(
+                &save,
+                horizon_core::position::ChunkPos::new(x.floor() as i32 >> 4, z.floor() as i32 >> 4),
+            );
+        }
         drop(streaming_step);
         streaming.radius = if options.execution_role.is_dedicated_server() {
             -1

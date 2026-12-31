@@ -654,6 +654,7 @@ trait SeededPipeline: Send + Sync {
         radius: i32,
         skip: &dyn Fn(&str, ChunkPos) -> bool,
     ) -> Option<(String, [i32; 3])>;
+    fn camp_map_candidates(&self, center: ChunkPos) -> Vec<ChunkPos>;
     /// The chunks an older version generated, for `Blender.of`.
     fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>);
     /// Optional server salt mixed into placed-feature decoration seeding (`0` = vanilla).
@@ -787,6 +788,11 @@ impl OverworldGenerator {
     /// Install before workers run, so every cache miss can consult the save before generation.
     pub fn set_saved_starts(&self, source: Arc<SavedStructureStarts>) {
         self.pipeline.set_saved_starts(source);
+    }
+    /// Storage hints only. These chunks need not contain a start, and a
+    /// search must still consider candidates outside this window.
+    pub fn camp_map_candidates(&self, center: ChunkPos) -> Vec<ChunkPos> {
+        self.pipeline.camp_map_candidates(center)
     }
     /// Install optional random-spread seed selection before workers run.
     pub fn set_spread_seed(
