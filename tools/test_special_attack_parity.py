@@ -197,6 +197,8 @@ def main():
         'crates/horizon-client/src/game/items/spear_stab_fixture.rs',
         'crates/horizon-client/src/game/interface/dispense_fixture.rs',
         'crates/horizon-client/src/lan/guest.rs',
+        'crates/horizon-client/src/lan/guest/init.rs',
+        'crates/horizon-client/src/lan/guest/body.rs',
         'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaDispenserOracle.java',
         'tools/test_special_attack_parity.py')]
     source_hashes = base.source_hashes(source_paths)

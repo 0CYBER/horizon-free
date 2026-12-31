@@ -60,11 +60,11 @@ ScrollableLayout.Container.setY	skip:ui		positions set by each screen's layout
 ScrollableLayout.Container.setScrollAmount	inline	crates/horizon-client/src/game/network/server_links.rs::Game::server_links_scroll	gap: minor: clamps the server links list only; other scroll areas clamp in their own code
 SelectableEntry.mouseOverIcon	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::entry_click	32 px icon of a pack row; the world row's icon uses the same test in Title::click_action
 SelectableEntry.mouseOverLeftHalf	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::entry_click	left 16 px of the pack icon (unselect)
-SelectableEntry.mouseOverRightHalf	port	crates/horizon-client/src/multiplayer.rs::over_right_half	join half of a server row
+SelectableEntry.mouseOverRightHalf	port	crates/horizon-client/src/multiplayer/draw.rs::over_right_half	join half of a server row
 SelectableEntry.mouseOverTopRightQuarter	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::entry_click	move-up arrow of a pack row
 SelectableEntry.mouseOverBottomRightQuarter	port	crates/horizon-client-render/src/pack_screen.rs::PackScreen::entry_click	move-down arrow of a pack row
-SelectableEntry.mouseOverTopLeftQuarter	port	crates/horizon-client/src/multiplayer.rs::over_top_left	move-up arrow of a server row
-SelectableEntry.mouseOverBottomLeftQuarter	port	crates/horizon-client/src/multiplayer.rs::over_bottom_left	move-down arrow of a server row
+SelectableEntry.mouseOverTopLeftQuarter	port	crates/horizon-client/src/multiplayer/draw.rs::over_top_left	move-up arrow of a server row
+SelectableEntry.mouseOverBottomLeftQuarter	port	crates/horizon-client/src/multiplayer/draw.rs::over_bottom_left	move-down arrow of a server row
 SplashRenderer.extractRenderState	inline	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	the rolled splash is drawn and rotated beside the logo (choose_splash)
 SpriteIconButton.setLoading	skip:service		the loading state is used only by the friends buttons (AddFriendWidget, FriendEntry)
 SpriteIconButton.extractSprite	port	crates/horizon-client/src/title/draw.rs::Title::draw_with_items	draws the title's icon buttons (language, accessibility); the loading state is service-only

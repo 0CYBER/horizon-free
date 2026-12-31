@@ -52,7 +52,9 @@ def main():
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaEntityObstructionOracle.java'
     sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/entity_obstruction_fixture.rs']
     client = lab.ROOT / 'crates/horizon-client/src'
-    sources.extend([client / 'lan/guest.rs', client / 'game/network/lan_actions/shared.rs',
+    sources.extend([client / 'lan/guest.rs', client / 'lan/guest/body.rs',
+                    client / 'lan/guest/init.rs',
+                    client / 'game/network/lan_actions/shared.rs',
                     client / 'game/network/lan_actions/tests/building_cache.rs'])
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)

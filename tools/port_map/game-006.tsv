@@ -90,8 +90,8 @@ LivingEntity.rememberStabbedEntity	inline	crates/horizon-client/src/game/items/s
 LivingEntity.stabbedEntities	port	crates/horizon-client/src/game/items/spear.rs::Game::spear_tick	the living entities stabbed in one use feed the minecraft:spear_mobs trigger
 LivingEntity.stabAttack	port	crates/horizon-client/src/game/items/spear.rs::Game::stab_mob	gap: minor: the player's spear only; mobs never stab
 LivingEntity.handleHandSwap	skip:other		the LAN server sends both changed slots in one SetEquipment instead of entity event 55; clients end in the same state
-LivingEntity.handleEquipmentChanges	port	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_equipment	changed slots as one SetEquipment
-LivingEntity.updatePlayersWithNewEquipment	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_equipment	the packet is built there
+LivingEntity.handleEquipmentChanges	port	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_equipment	changed slots as one SetEquipment
+LivingEntity.updatePlayersWithNewEquipment	inline	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_equipment	the packet is built there
 LivingEntity.tickHeadTurn	port	crates/horizon-client/src/game/network/remote/mod.rs::remote_player_head_turn	another player's body turn; mobs use Mob::body_rotation_tick in control.rs
 LivingEntity.canGlide	inline	crates/horizon-client/src/motion.rs::MotionWorld::player_movement_tick_with_fluids	gap: minor: the player only (airborne, not flying, a worn glider, no Levitation); mobs never glide
 LivingEntity.onItemPickup	port	crates/horizon-client/src/game/mobs/sulfur_cubes.rs::Game::sulfur_cube_pickups	gap: player: only a sulfur cube's pickup fires thrown_item_picked_up_by_entity; a piglin picking up gold you threw does not, so Oh Shiny never unlocks

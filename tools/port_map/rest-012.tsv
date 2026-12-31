@@ -20,7 +20,7 @@ ServerboundResourcePackPacket.write	port	crates/horizon-protocol/src/buf.rs::wri
 CustomPacketPayload.codec	skip:java		StreamCodec factory; packet! macro and Codec trait cover it
 DiscardedPayload.codec	port	crates/horizon-client/src/lan/conn/play_loop.rs::checked_play	a play or configuration payload over 32767 bytes is refused; an accepted unknown payload stays raw
 ServerboundCookieResponsePacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! CookieResponse {key Ident, payload Option<Bytes>}
-ClientboundAddEntityPacket.<init>	port	crates/horizon-client/src/lan/entity.rs::ServerEntity::pairing	builds the spawn packet from the entity state
+ClientboundAddEntityPacket.<init>	port	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::pairing	builds the spawn packet from the entity state
 ClientboundAddEntityPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! AddEntity (play.rs) in the vanilla field order
 ClientboundAddTransientBlockPacket.write	inline	crates/horizon-client/src/game/blocks/transient_blocks.rs::Game::add_transient_block	written once when the block is placed and again on the tick it goes back to air; the client applies each with no state send, and the LAN host does not send the packet
 ClientboundAnimatePacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! Animate {id VarInt, action UByte}
@@ -53,7 +53,7 @@ ClientboundContainerSetSlotPacket.write	port	crates/horizon-protocol/src/buf.rs:
 ClientboundDamageEventPacket.getSource	inline	crates/horizon-client/src/game/network/remote/apply_packet/combat.rs::Game::apply_damage_event_packet	gap: minor: DamageSource is not rebuilt; the hurt sound comes from the host's sound packet
 ClientboundDebugSamplePacket.write	skip:debug		F3 debug chart sample; Horizon has no debug subscription
 ClientboundEntityEventPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! EntityEvent {id Int, event Byte}
-ClientboundEntityPositionSyncPacket.of	port	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	builds the position sync for the LAN host
+ClientboundEntityPositionSyncPacket.of	port	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_changes	builds the position sync for the LAN host
 ClientboundGameEventPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! GameEvent {event UByte, param Float}
 ClientboundHurtAnimationPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! HurtAnimation {id VarInt, yaw Float}
 ClientboundLevelChunkPacketData.calculateChunkSize	skip:java		buffer sizing; Vec grows as sections are written
@@ -108,11 +108,11 @@ ServerboundSetStructureBlockPacket.<init>	port	crates/horizon-client/src/game/ad
 ServerboundSetStructureBlockPacket.write	port	crates/horizon-protocol/src/packets/play.rs::SetStructureBlock::write	pos, update type and mode, the name, each offset and size as a byte, mirror and rotation, data, integrity, seed, then the four flags in one byte
 VecDelta.Stepped.hasDeltaX	skip:other		no callers in vanilla
 VecDelta.Stepped.hasDeltaZ	skip:other		no callers in vanilla
-VecDelta.Stepped.tryEncode	inline	crates/horizon-client/src/lan/entity.rs::try_encode	the Stepped arm walks the steps and encodes each from the step before, each a short delta
+VecDelta.Stepped.tryEncode	inline	crates/horizon-client/src/lan/entity/server_entity.rs::try_encode	the Stepped arm walks the steps and encodes each from the step before, each a short delta
 VecDelta.Linear.decode	port	crates/horizon-protocol/src/packets/play.rs::VecDelta::end	the Linear arm applies the delta to the codec base (1/4096 quantization, zero deltas keep the base coordinate), giving PositionPath.of(decoded) its end in the MoveEntity arm
 VecDelta.Stepped.decode	inline	crates/horizon-client/src/game/network/remote/apply_packet/entities.rs::Game::apply_move_entity_packet	the Stepped arm folds VecDelta::apply from each step's position to the next, keeping each step's tick offset, then sets the codec base to the path end — vanilla restores the base mid-decode and the handler sets the end to the same value
-VecDeltaCodec.isDeltaTooBig	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	the i16 range check on each delta
-VecDeltaCodec.tryEncode	port	crates/horizon-client/src/lan/entity.rs::try_encode	send_changes encodes the position path: a linear target or the tracked steps, each a short delta from the base
+VecDeltaCodec.isDeltaTooBig	inline	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_changes	the i16 range check on each delta
+VecDeltaCodec.tryEncode	port	crates/horizon-client/src/lan/entity/server_entity.rs::try_encode	send_changes encodes the position path: a linear target or the tracked steps, each a short delta from the base
 ClientIntent.byId	missing		minor: an unknown handshake intent is not rejected; the intent stays a raw number in handshake.rs
 ClientIntent.id	skip:other		constants STATUS, LOGIN and TRANSFER in handshake.rs
 ClientIntentionPacket.write	port	crates/horizon-protocol/src/buf.rs::write	packet! Intention {protocol, host, port, intent}
@@ -126,9 +126,9 @@ ServerboundHelloPacket.write	port	crates/horizon-protocol/src/buf.rs::write	logi
 ServerboundKeyPacket.write	port	crates/horizon-protocol/src/buf.rs::write	login key packet! encrypted secret and challenge
 net/minecraft/network/syncher/EntityDataAccessor#equals	skip:java		typed accessor equality; Rust derives it
 SynchedEntityData.defineId	skip:other		entity data ids are fixed in code per entity type, not defined at class load
-SynchedEntityData.set	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	gap: minor: no per-value dirty flag; the metadata list is compared each tick
-SynchedEntityData.packDirty	port	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	sends the changed metadata values
-SynchedEntityData.getNonDefaultValues	port	crates/horizon-client/src/lan/entity.rs::ServerEntity::pairing	non-empty metadata goes out with the spawn
+SynchedEntityData.set	inline	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_changes	gap: minor: no per-value dirty flag; the metadata list is compared each tick
+SynchedEntityData.packDirty	port	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_changes	sends the changed metadata values
+SynchedEntityData.getNonDefaultValues	port	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::pairing	non-empty metadata goes out with the spawn
 SynchedEntityData.assignValues	inline	crates/horizon-client/src/game/network/remote/apply_packet/metadata.rs::Game::apply_set_entity_data_packet	applies the values to the entity by index
 SynchedEntityData.assignValue	inline	crates/horizon-client/src/game/network/remote/apply_packet/metadata.rs::Game::apply_set_entity_data_packet	gap: minor: no serializer type check
 SynchedEntityData.Builder.define	skip:other		entity data ids and defaults are fixed per entity type in Horizon

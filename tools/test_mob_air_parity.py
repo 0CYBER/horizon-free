@@ -46,6 +46,10 @@ def main():
                lab.ROOT / 'crates/horizon-client/src/game/network/remote_mob_data/tests.rs',
                lab.ROOT / 'crates/horizon-client/src/mobs.rs',
                lab.ROOT / 'crates/horizon-client/src/lan/entity.rs',
+               lab.ROOT / 'crates/horizon-client/src/lan/entity/send.rs',
+               lab.ROOT / 'crates/horizon-client/src/lan/entity/server_entity.rs',
+               lab.ROOT / 'crates/horizon-client/src/lan/entity/state.rs',
+               lab.ROOT / 'crates/horizon-client/src/lan/entity/tracker.rs',
                lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaMobAirOracle.java']
     hashes = base.source_hashes(sources)
     rows = list(cases())
