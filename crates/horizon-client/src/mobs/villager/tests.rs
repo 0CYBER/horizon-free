@@ -1,6 +1,38 @@
 use super::*;
 use horizon_core::nbt::Tag;
 
+/// `LivingEntity.stopSleeping` frees an `AbstractBedBlock`, whatever its id says.
+#[test]
+fn a_waking_villager_frees_a_bed_by_its_class_not_its_id() {
+    use crate::mobs::villager_brain::test_world::{Fixture, villager};
+    let mut fx = Fixture::new();
+    fx.set(0, 64, 0, "minecraft:red_bed");
+    let bed = &["BedBlock", "AbstractBedBlock"][..];
+    for (name, classes, frees) in [
+        ("minecraft:red_bed", bed, true),
+        ("demo:cot", bed, true),
+        ("demo:flower_bed", &["FlowerBlock"][..], false),
+    ] {
+        let facts = fx.facts_as("minecraft:red_bed", name, classes);
+        let mut w = fx.mob_world(&[], 0, 0);
+        w.facts = &facts;
+        let mut m = villager(1, horizon_core::geometry::Vec3::new(0.5, 64.5625, 0.5));
+        ext_mut(&mut m).sleeping_pos = Some([0, 64, 0]);
+        let mut events = Vec::new();
+        stop_sleeping(&mut m, &w, &mut events);
+        let freed = events.iter().any(|e| {
+            matches!(
+                e,
+                MobEvent::BedOccupied {
+                    pos: [0, 64, 0],
+                    occupied: false
+                }
+            )
+        });
+        assert_eq!(freed, frees, "{name}");
+    }
+}
+
 // 26.3 VillagerProfession.bootstrap, PoiTypes.bootstrap and TradeSets.
 #[test]
 fn vanilla_profession_table_and_job_sites() {

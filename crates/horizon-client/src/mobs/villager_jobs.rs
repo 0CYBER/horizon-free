@@ -383,8 +383,10 @@ pub(super) fn validate_poi(
     }
     if !poi_exists(m, cx.w, p, filter) {
         which.clear(m);
-    } else if cx.w.block_name(p[0], p[1], p[2]).ends_with("_bed")
-        && cx.w.prop(p[0], p[1], p[2], "occupied") == Some("true")
+    } else if cx.w.has_tag(
+        "minecraft:villagers_can_sleep_on_bed",
+        cx.w.block_name(p[0], p[1], p[2]),
+    ) && cx.w.prop(p[0], p[1], p[2], "occupied") == Some("true")
         && !crate::mobs::villager::sleeping(m)
     {
         // ValidateNearbyPoi.bedIsOccupied: someone else sleeps there.

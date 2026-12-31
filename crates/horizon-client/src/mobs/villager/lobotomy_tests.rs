@@ -646,3 +646,20 @@ fn lobotomy_keeps_brain_active_for_hostile_bed_and_farmer_near_farmland() {
         "trading-hall farmer without nearby farmland still lobotomizes"
     );
 }
+
+/// A bed near a stuck villager is an `AbstractBedBlock`, as for a sleeper, whatever its id says.
+#[test]
+fn a_nearby_bed_is_known_by_its_class_not_its_id() {
+    let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+    fx.set(1, 64, 0, "minecraft:red_bed");
+    let m = crate::mobs::villager_brain::test_world::villager(1, SPOT);
+    for (name, classes, bed) in [
+        ("demo:canopy", &["AbstractBedBlock"][..], true),
+        ("demo:office_bed", &[], false),
+    ] {
+        let facts = fx.facts_as("minecraft:red_bed", name, classes);
+        let mut w = fx.mob_world(&[], 0, 0);
+        w.facts = &facts;
+        assert_eq!(nearby_bed_or_farmland(&m, &w), bed, "{name}");
+    }
+}

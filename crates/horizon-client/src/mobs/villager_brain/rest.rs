@@ -58,7 +58,10 @@ pub(super) fn sleep_in_bed(m: &mut Mob, cx: &mut Bx, t: &mut Timed, next_ok: i64
     }
     let w = cx.w;
     if !(closer_to_center(home, m.position, 2.0)
-        && w.block_name(home[0], home[1], home[2]).ends_with("_bed")
+        && w.has_tag(
+            "minecraft:villagers_can_sleep_on_bed",
+            w.block_name(home[0], home[1], home[2]),
+        )
         && w.prop(home[0], home[1], home[2], "occupied") != Some("true"))
     {
         return false;

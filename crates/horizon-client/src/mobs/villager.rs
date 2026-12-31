@@ -179,6 +179,13 @@ pub(super) fn refresh_sleeping_position(m: &mut Mob, w: &MobWorld) {
         super::living::teleports::set_pos_with(m, position, w.section_writer.clone());
     }
 }
+/// Whether the block at `p` is an `AbstractBedBlock`: what a sleeper lies in, whatever its id.
+pub(super) fn is_bed(w: &MobWorld, p: [i32; 3]) -> bool {
+    is_bed_state(w, w.world.block(p[0], p[1], p[2]))
+}
+fn is_bed_state(w: &MobWorld, state: horizon_world::registry::BlockStateId) -> bool {
+    w.facts.get(state).has_class("AbstractBedBlock")
+}
 /// `LivingEntity.stopSleeping`: the bed is no longer `occupied`, and the
 /// sleeper stands at `AbstractBedBlock.findStandUpPosition` for its yaw,
 /// else 0.1 above the block over the bed.
@@ -190,7 +197,7 @@ pub fn stop_sleeping(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
         .as_deref_mut()
         .and_then(|e| e.sleeping_pos.take());
     let Some(p) = bed else { return };
-    if !w.block_name(p[0], p[1], p[2]).ends_with("_bed") {
+    if !is_bed(w, p) {
         return;
     }
     events.push(MobEvent::BedOccupied {
@@ -288,7 +295,7 @@ pub fn tick(m: &mut Mob, now: i64) {
 #[horizon_mod_api_macros::replaceable]
 pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     if sleeping(m) {
-        let bed = sleeping_pos(m).filter(|p| w.block_name(p[0], p[1], p[2]).ends_with("_bed"));
+        let bed = sleeping_pos(m).filter(|p| is_bed(w, *p));
         if let Some(p) = bed {
             m.extra.ints[1] = bed_facing_code(w.prop(p[0], p[1], p[2], "facing"));
         }
