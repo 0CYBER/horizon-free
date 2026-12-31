@@ -74,6 +74,13 @@ impl LootData {
 /// The faulty tables the load names one by one.
 const REPORTED: usize = 20;
 
+/// What an older version's table says by keys that nothing reads. Vanilla drops them silently too.
+const OLD_CONDITIONS: &str = "the old key `conditions` is not read, it is `condition` now";
+const OLD_FUNCTIONS: &str = "the old key `functions` is not read, it is `modifier` now";
+const UNTYPED_CONDITION: &str = "a condition has no `type`";
+const UNTYPED_MODIFIER: &str = "a modifier has no `type`";
+const UNTYPED_NUMBER: &str = "a number provider has no `type`, so it is 0";
+
 type Check<T = ()> = Result<T, &'static str>;
 
 /// The most nested steps of the walk: tables, entries, modifiers, conditions and number
@@ -201,6 +208,25 @@ impl<'a> Validation<'a> {
         result
     }
 
+    /// At load, `value` has none of the keys that older versions gave tables, pools, entries
+    /// and modifiers.
+    fn current_keys(&self, value: &Value) -> Check {
+        match value {
+            _ if !self.any_context => Ok(()),
+            _ if value.get("conditions").is_some() => Err(OLD_CONDITIONS),
+            _ if value.get("functions").is_some() => Err(OLD_FUNCTIONS),
+            _ => Ok(()),
+        }
+    }
+
+    /// At load, an object that a `type` tells how to read has one.
+    fn typed(&self, value: &Value, untyped: &'static str) -> Check {
+        match value.is_object() && value.get("type").is_none() {
+            true if self.any_context => Err(untyped),
+            _ => Ok(()),
+        }
+    }
+
     fn table(&mut self, value: &Value) -> Check {
         self.step(|walk| walk.table_step(value))
     }
@@ -218,7 +244,9 @@ impl<'a> Validation<'a> {
         if let Some(values) = value.as_array() {
             return values.iter().try_for_each(|table| self.table(table));
         }
+        self.current_keys(value)?;
         for pool in values(&value["pools"]) {
+            self.current_keys(pool)?;
             if self.condition(&pool["condition"])? != Some(false) {
                 self.modifier(&pool["modifier"])?;
                 self.provider(&pool["rolls"])?;
@@ -237,6 +265,9 @@ impl<'a> Validation<'a> {
 
     fn entry_step(&mut self, value: &Value) -> Check {
         let entry_kind = kind(value);
+        if !entry_kind.is_empty() {
+            self.current_keys(value)?;
+        }
         let can_pass = self.condition(&value["condition"])? != Some(false);
         // UniformContainerBase validates its modifier even when its entry cannot expand.
         if can_pass
@@ -282,6 +313,14 @@ impl<'a> Validation<'a> {
                 .iter()
                 .try_for_each(|modifier| self.modifier(modifier));
         }
+        self.typed(value, UNTYPED_MODIFIER)?;
+        match kind(value) {
+            // A mod's modifier may use these names for its own.
+            "" => {}
+            // Its `functions` are what it runs.
+            "sequence" if value.get("conditions").is_none() => {}
+            _ => self.current_keys(value)?,
+        }
         if self.condition(&value["condition"])? == Some(false) {
             return Ok(());
         }
@@ -289,6 +328,7 @@ impl<'a> Validation<'a> {
             "enchanted_count_increase" if !self.any_context => {
                 Err("attacking_entity is unavailable")
             }
+            "enchanted_count_increase" => self.provider(&value["count"]),
             "copy_state" if !self.any_context => Err("block_state is unavailable"),
             "apply_bonus" if !self.fishing => Err("tool is unavailable"),
             "copy_name" | "copy_components" if !self.has_target(&value["source"]) => {
@@ -363,6 +403,7 @@ impl<'a> Validation<'a> {
         if let Some(terms) = value.as_array() {
             return combine(terms.iter().map(|term| self.condition(term)), false);
         }
+        self.typed(value, UNTYPED_CONDITION)?;
         match kind(value) {
             "all_of" | "any_of" => self.condition_set(&value["terms"], kind(value) == "any_of"),
             "inverted" => Ok(self.condition(&value["term"])?.map(|matches| !matches)),
@@ -374,6 +415,23 @@ impl<'a> Validation<'a> {
             | "enchantment_active_check" => Ok(Some(false)),
             "entity_properties" | "entity_scores" if !self.has_target(&value["entity"]) => {
                 Ok(Some(false))
+            }
+            "entity_scores" if self.any_context => {
+                for score in value["scores"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|s| s.values())
+                {
+                    match score.get("type") {
+                        Some(_) => self.provider(score)?,
+                        None => self.range(score)?,
+                    }
+                }
+                Ok(None)
+            }
+            "random_chance" if self.any_context => {
+                self.provider(&value["chance"])?;
+                Ok(None)
             }
             "int_value_check" | "float_value_check" => {
                 self.provider(&value["value"])?;
@@ -424,6 +482,7 @@ impl<'a> Validation<'a> {
     }
 
     fn provider_step(&mut self, value: &Value) -> Check {
+        self.typed(value, UNTYPED_NUMBER)?;
         let fields: &[&str] = match kind(value) {
             "enchantment_level" if !self.any_context => {
                 return Err("enchantment_level is unavailable");
@@ -437,6 +496,7 @@ impl<'a> Validation<'a> {
                 &["fallback"]
             }
             "storage" => &["fallback"],
+            "constant" if self.any_context => &["value"],
             "uniform" => &["min", "max"],
             "binomial" => &["n", "p"],
             "sub" | "div" | "mod" | "floor_div" | "floor_mod" => &["left", "right"],
@@ -707,6 +767,122 @@ mod tests {
              (table minecraft:gone_10)"
         );
         assert_eq!(report[20], "6 more faulty loot tables");
+    }
+
+    /// A table in an older version's format drops the wrong items or none, and the load says why.
+    #[test]
+    fn the_load_names_tables_in_an_older_format() {
+        let pool = |pool: Value| json!({"pools": [pool]});
+        let item = |key: &str, value: Value| {
+            json!({"rolls": 1, "entries": [{
+                "type": "minecraft:item", "name": "minecraft:dirt", key: value}]})
+        };
+        let survives = json!([{"condition": "minecraft:survives_explosion"}]);
+        let count = json!({"min": 1, "max": 2});
+        let files = [
+            (
+                "a_pool",
+                pool(json!({"rolls": 1, "entries": [], "conditions": survives})),
+            ),
+            ("b_entry", pool(item("conditions", survives.clone()))),
+            (
+                "c_functions",
+                pool(item(
+                    "functions",
+                    json!([{"function": "minecraft:set_count", "count": count}]),
+                )),
+            ),
+            ("d_condition", pool(item("condition", survives))),
+            (
+                "e_modifier",
+                pool(item(
+                    "modifier",
+                    json!({"function": "minecraft:set_count", "count": 2}),
+                )),
+            ),
+            (
+                "f_count",
+                pool(item(
+                    "modifier",
+                    json!({"type": "minecraft:set_count", "count": count}),
+                )),
+            ),
+            ("g_rolls", pool(json!({"rolls": count, "entries": []}))),
+            (
+                "ga_constant",
+                pool(json!({"rolls": {"type": "minecraft:constant", "value": count}})),
+            ),
+            (
+                "gb_looting",
+                pool(item(
+                    "modifier",
+                    json!({"type": "minecraft:enchanted_count_increase", "count": count}),
+                )),
+            ),
+            (
+                "gc_sequence",
+                pool(item(
+                    "modifier",
+                    json!({"type": "minecraft:sequence", "conditions": [], "functions": []}),
+                )),
+            ),
+            (
+                "gd_chance",
+                pool(item(
+                    "condition",
+                    json!({"type": "minecraft:random_chance", "chance": count}),
+                )),
+            ),
+            (
+                "ge_scores",
+                pool(item(
+                    "condition",
+                    json!({"type": "minecraft:entity_scores", "entity": "this",
+                        "scores": {"fine": {"min": 1, "max": 2}, "old": {"min": count}}}),
+                )),
+            ),
+            (
+                "h_current",
+                pool(item(
+                    "modifier",
+                    json!([{"type": "minecraft:sequence", "functions": [{
+                        "type": "minecraft:set_count",
+                        "condition": {"type": "minecraft:survives_explosion"},
+                        "count": {"type": "minecraft:uniform", "min": 1, "max": 2}}]}]),
+                )),
+            ),
+            (
+                "i_modded",
+                pool(item(
+                    "modifier",
+                    json!({"type": "demo:own", "conditions": [], "functions": []}),
+                )),
+            ),
+        ]
+        .map(|(name, table)| (format!("loot_table/{name}.json"), table));
+        let loot = loot_with("old-format", files);
+
+        let faulty =
+            |name: &str, problem: &str| format!("Faulty loot table minecraft:{name}: {problem}");
+        assert_eq!(
+            loot.faulty_table_report(),
+            [
+                faulty("a_pool", OLD_CONDITIONS),
+                faulty("b_entry", OLD_CONDITIONS),
+                faulty("c_functions", OLD_FUNCTIONS),
+                faulty("d_condition", UNTYPED_CONDITION),
+                faulty("e_modifier", UNTYPED_MODIFIER),
+                faulty("f_count", UNTYPED_NUMBER),
+                faulty("g_rolls", UNTYPED_NUMBER),
+                faulty("ga_constant", UNTYPED_NUMBER),
+                faulty("gb_looting", UNTYPED_NUMBER),
+                faulty("gc_sequence", OLD_CONDITIONS),
+                faulty("gd_chance", UNTYPED_NUMBER),
+                faulty("ge_scores", UNTYPED_NUMBER),
+            ]
+        );
+        // The loot command still takes them, as vanilla's does.
+        assert!(loot.valid_command_loot_context(&json!("minecraft:b_entry"), false));
     }
 
     #[test]
