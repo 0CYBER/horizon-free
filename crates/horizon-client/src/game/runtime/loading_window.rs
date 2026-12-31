@@ -421,6 +421,10 @@ pub(super) fn start_game<'a>(
         game.run_glowing_tag_fixture(std::path::Path::new(&directory))?;
         return Ok(None);
     }
+    if let Some(directory) = std::env::var_os("HORIZON_TEXT_DISPLAY_ORDER_FIXTURE") {
+        game.run_text_display_order_fixture(std::path::Path::new(&directory))?;
+        return Ok(None);
+    }
     if let Ok(spec) = std::env::var("HORIZON_SCREEN_BUILD_FIXTURE") {
         game.screen_build_fixture(&spec)?;
         return Ok(None);

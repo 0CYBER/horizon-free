@@ -603,6 +603,8 @@ impl Game<'_> {
         let mut displays = std::mem::take(&mut self.text_displays);
         // Drawn after every opaque line (`CachedQuads::blended_and_solid`): a background a pack's
         // shader spreads over the screen must not hide the texts of the displays after it.
+        // Backgrounds write depth, so the nearer of two must come last whichever was added first:
+        // `RenderTypes.textPolygonOffset` has `sortOnUpload`.
         let mut blended = Vec::new();
         for (id, display) in in_spawn_order(&mut displays, |d| d.shows == Shows::Text) {
             display.last_progress = display.progress(partial as f32);
@@ -697,7 +699,7 @@ impl Game<'_> {
             self.text_display_vertices += cached.batch.vertices.len() / 6 * 4;
             self.mod_entity_post(camera, normal);
         }
-        normal.append(&mut blended);
+        horizon_client::gfx::append_far_to_near(normal, &blended);
         self.text_displays = displays;
     }
 }

@@ -506,6 +506,20 @@ pub(super) fn quad_distance_sq(q: &[Vertex; 4]) -> f32 {
     dx * dx + dy * dy + dz * dz
 }
 
+/// Appends `quads` to `out` as a `RenderType` with `sortOnUpload` draws them: far to near by
+/// their centres, equal distances in the order they came (`VertexSorting.DISTANCE_TO_ORIGIN`).
+pub fn append_far_to_near(out: &mut Vec<Vertex>, quads: &[Vertex]) {
+    let quads = quads.as_chunks::<4>().0;
+    let mut order: Vec<(f32, u32)> = (quads.iter().zip(0..))
+        .map(|(quad, q)| (quad_distance_sq(quad), q))
+        .collect();
+    order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    out.reserve(quads.len() * 4);
+    for (_, q) in order {
+        out.extend_from_slice(&quads[q as usize]);
+    }
+}
+
 /// The material of a quad by its overlay (`MATERIALS` order): the overlay is the layer's low 16
 /// bits, as entity.wgsl reads it; HDR output's tier rides in the high ones.
 #[inline]

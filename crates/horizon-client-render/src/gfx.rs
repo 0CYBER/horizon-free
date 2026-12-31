@@ -391,8 +391,9 @@ pub use entity_batch::{
     TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY, TERRAIN_MODEL_CUTOUT_OVERLAY, TERRAIN_MODEL_SOLID_OVERLAY,
     TERRAIN_MODEL_TRANSLUCENT_OVERLAY, TEXT_POLYGON_OFFSET_OVERLAY, TRANSLUCENT_GLINT_ITEM_OVERLAY,
     TRANSLUCENT_ITEM_OVERLAY, TRANSLUCENT_PARTICLE_OVERLAY, WATER_MASK_OVERLAY, WORLD_TEXT_OVERLAY,
-    WORLD_TEXT_POLYGON_OFFSET_OVERLAY, collect_dynamic_texture_runs, dynamic_texture_handle,
-    encode_dynamic_texture_handle, is_dynamic_overlay, is_native_terrain, mark_oit,
+    WORLD_TEXT_POLYGON_OFFSET_OVERLAY, append_far_to_near, collect_dynamic_texture_runs,
+    dynamic_texture_handle, encode_dynamic_texture_handle, is_dynamic_overlay, is_native_terrain,
+    mark_oit,
 };
 use external::{shadow_box, shadow_runs, sort_shadow_sections};
 pub use frustum::{Cull, Frusta, JoinedFrusta, ShadowCull};
