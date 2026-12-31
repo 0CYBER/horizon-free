@@ -154,6 +154,114 @@ class GameBootCheck(unittest.TestCase):
             fn moved() { Game::<'a, T>::new(1); }
             """), [("boots", "Game::new")])
 
+    def test_a_qualified_path_spelling_does_not_hide_the_fixture(self):
+        pattern = check.call("Game::new")
+        for snippet in ("<Game>::new()", "<crate::Game>::new()", "<Game<T>>::new()"):
+            with self.subTest(snippet=snippet):
+                self.assertIsNotNone(pattern.search(snippet), snippet)
+        for snippet in ("Vec<Game>::new()", "Vec::<Game>::new()", "something::<Game>::new()"):
+            with self.subTest(snippet=snippet):
+                self.assertIsNone(pattern.search(snippet), snippet)
+        self.assertEqual(self.offenders("""\
+            #[test]
+            fn qualified_value() { let make = <Game>::new; let _ = make(); }
+            #[test]
+            fn crate_qualified_value() { let make = <crate::Game>::new; let _ = make(); }
+            #[test]
+            fn qualified_call() { <Game>::new(1); }
+            #[test]
+            fn generic_qualified_value() { let make = <Game<T>>::new; }
+            #[test]
+            fn non_fixture_type() { let make = <Other>::new; let _ = make(); }
+            #[test]
+            fn non_fixture_crate_type() { let make = <crate::Other>::new; let _ = make(); }
+            #[test]
+            fn generic_argument_type() { let v = Vec::<Game>::new(); }
+            """), [
+                ("qualified_value", "Game::new"),
+                ("crate_qualified_value", "Game::new"),
+                ("qualified_call", "Game::new"),
+                ("generic_qualified_value", "Game::new"),
+            ])
+
+    def test_a_fixture_taken_as_a_value_boots_the_game(self):
+        self.assertEqual(self.offenders("""\
+            use crate::fixtures::{with_game as with_base_game, Game as LoadedGame};
+            fn helper() { run(with_game); }
+            #[test]
+            fn bound() { let boot = with_game; boot(|game| {}); }
+            #[test]
+            fn passed() { run(with_game); }
+            #[test]
+            fn paired() { let pair = (with_game, Game::new); }
+            #[test]
+            fn aliased() { run(with_base_game); }
+            #[test]
+            fn aliased_type() { let make = LoadedGame::new; }
+            #[test]
+            fn path_qualified() { run(crate::fixtures::with_game); }
+            #[test]
+            fn turbofish_value() { let boot = with_game::<T>; }
+            #[test]
+            fn turbofish_type_value() { let make = Game::new::<T>; }
+            #[test]
+            fn through_helper() { run(helper); }
+            #[test]
+            fn called_and_taken() { with_game::<T>(|game| {}); run(with_game); }
+            #[test]
+            #[ignore = "daily"]
+            fn moved() { run(with_game); }
+            """), [
+                ("bound", "with_game"),
+                ("passed", "with_game"),
+                ("paired", "Game::new"),
+                ("aliased", "with_base_game -> with_game"),
+                ("aliased_type", "LoadedGame::new -> Game::new"),
+                ("path_qualified", "with_game"),
+                ("turbofish_value", "with_game"),
+                ("turbofish_type_value", "Game::new"),
+                ("through_helper", "helper -> with_game"),
+                ("called_and_taken", "with_game"),
+            ])
+
+    def test_a_name_that_is_not_the_fixture_does_not_boot_the_game(self):
+        self.assertEqual(self.offenders("""\
+            #[test]
+            fn field_and_method() { let x = obj.with_game; }
+            #[test]
+            fn longer_names() { run(with_game_at); run(my_with_game); let x = Game::newer; let y = MyGame::new; }
+            #[test]
+            fn macro_name() { with_game!(x); with_game!{x} with_game![x]; }
+            #[test]
+            fn field_name() { let s = S { with_game: 1 }; }
+            #[test]
+            fn mentioned() { let text = "with_game"; // with_game
+            }
+            #[test]
+            fn imported_only() { use crate::fixtures::with_game; }
+            #[test]
+            fn longer_path() { run(with_game::thing); }
+            """), [])
+
+    def test_a_helper_may_be_a_method_but_its_field_namesake_is_not_it(self):
+        self.assertEqual(self.offenders("""\
+            fn boot() { with_game(|game| {}); }
+            #[test]
+            fn method() { obj.boot(); }
+            #[test]
+            fn value() { run(boot); }
+            #[test]
+            fn field() { let x = obj.boot; }
+            """), [("method", "boot -> with_game"), ("value", "boot -> with_game")])
+
+    def test_a_function_that_binds_the_name_is_searched_for_calls_only(self):
+        self.assertEqual(self.offenders("""\
+            #[test]
+            fn local() { let with_game = 1; run(with_game); }
+            #[test]
+            fn qualified_call() { let with_game = 1; crate::fixtures::with_game(|_| {}); }
+            """), [("qualified_call", "with_game")])
+
     def test_import_aliases_reach_fixtures_directly_and_through_helpers(self):
         self.assertEqual(self.offenders("""\
             use crate::fixtures::{other, with_game as with_base_game};
