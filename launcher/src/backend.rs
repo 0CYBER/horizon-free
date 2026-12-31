@@ -3070,7 +3070,7 @@ fn preparer(
     from: MinecraftFrom,
     log: &dyn Fn(String),
     stop: &prepare_job::Stop<'_>,
-) -> Result<(Command, PathBuf), String> {
+) -> Result<(Command, PathBuf, Option<Command>), String> {
     set_prepare_step(PrepareStep::Files);
     // Deleted while the window was open: never the folder's OS error from the steps below.
     if !is_installed(tag) && !matches!(stop, prepare_job::Stop::Pending(_)) {
@@ -3197,16 +3197,17 @@ fn preparer(
             if !reused {
                 cmd.arg(jar);
             }
-            return Ok((cmd, minecraft));
+            return Ok((cmd, minecraft, None));
         }
-        let mut cmd = Command::new(binary);
+        let (mut cmd, sounds) = external_prepare_commands(
+            &binary,
+            &dir,
+            &minecraft,
+            &pins,
+            (!reused).then_some(jar.as_path()),
+        );
         with_java(&mut cmd, &java_home);
-        cmd.current_dir(&dir).arg("--root").arg(&dir);
-        if !reused {
-            cmd.args(["--prepare", "--server-jar"]).arg(&jar);
-        }
-        cmd.arg("--minecraft-dir").arg(&minecraft);
-        return Ok((cmd, minecraft));
+        return Ok((cmd, minecraft, Some(sounds)));
     }
     let mut cmd = Command::new(python.unwrap());
     with_java(&mut cmd, &java_home);
@@ -3216,7 +3217,44 @@ fn preparer(
         cmd.args(["--prepare", "--server-jar"]).arg(&jar);
     }
     cmd.arg("--minecraft-dir").arg(&minecraft);
-    Ok((cmd, minecraft))
+    Ok((cmd, minecraft, None))
+}
+
+/// Older preparers import the asset folder's version JSON in both commands. Keep
+/// a reused Mojang manifest paired with its libraries. A normalized Prism manifest
+/// isn't a pinned version JSON and those preparers reject it as such (#32453).
+fn external_prepare_commands(
+    binary: &Path,
+    dir: &Path,
+    minecraft: &Path,
+    pins: &sources::Pins,
+    server_jar: Option<&Path>,
+) -> (Command, Command) {
+    let mut prepare = Command::new(binary);
+    let mut sounds = crate::process::command(binary);
+    sounds.arg("sounds");
+    for cmd in [&mut prepare, &mut sounds] {
+        cmd.current_dir(dir)
+            .arg("--root")
+            .arg(dir)
+            .arg("--minecraft-dir")
+            .arg(minecraft);
+    }
+    if let Some(jar) = server_jar {
+        prepare.args(["--prepare", "--server-jar"]).arg(jar);
+    } else if fs::read_to_string(dir.join(PREPARER_CRATE).join("src/main.rs"))
+        .is_ok_and(|source| source.contains("--version-json"))
+    {
+        let path = dir
+            .join(".local/minecraft")
+            .join(&pins.version)
+            .join("manifest.json");
+        if pins.manifest_accepted(&path) {
+            prepare.arg("--version-json").arg(&path);
+            sounds.arg("--version-json").arg(&path);
+        }
+    }
+    (prepare, sounds)
 }
 
 /// Copies the pinned version's sounds from the player's own launcher install into the version's
@@ -3224,15 +3262,16 @@ fn preparer(
 /// install without them is a line in the log, never a failed preparation. The version's own
 /// preparer does it when it is not the launcher's and knows how; versions from before it read
 /// the sounds where the launcher's preparer puts them.
-fn sounds(tag: &str, minecraft: &Path, log: &dyn Fn(String), stop: &prepare_job::Stop<'_>) {
+fn sounds(
+    tag: &str,
+    minecraft: &Path,
+    external: Option<Command>,
+    log: &dyn Fn(String),
+    stop: &prepare_job::Stop<'_>,
+) {
     let dir = version_dir(tag);
-    let own = prepare::sources_sha256(&dir.join(PREPARER_CRATE)).as_deref()
-        == Some(prepare::SOURCES_SHA256);
-    let binary = preparer_binary(&dir).filter(|binary| {
-        if own {
-            return false;
-        }
-        let mut cmd = crate::process::command(binary);
+    let external = external.filter(|sounds| {
+        let mut cmd = crate::process::command(sounds.get_program());
         cmd.arg("--help");
         let mut supported = false;
         let mut check = |stderr: bool, line: String| {
@@ -3245,17 +3284,8 @@ fn sounds(tag: &str, minecraft: &Path, log: &dyn Fn(String), stop: &prepare_job:
     }
     set_prepare_step(PrepareStep::Sounds);
     log("Copying the sounds from your Minecraft install".into());
-    let command = match binary {
-        Some(binary) => {
-            let mut cmd = crate::process::command(binary);
-            cmd.current_dir(&dir)
-                .arg("sounds")
-                .arg("--root")
-                .arg(&dir)
-                .arg("--minecraft-dir")
-                .arg(minecraft);
-            Ok(cmd)
-        }
+    let command = match external {
+        Some(cmd) => Ok(cmd),
         None => prepare_job::linked(&dir, minecraft),
     };
     let result = command.and_then(|cmd| run_sounds(cmd, log, stop));
@@ -5795,6 +5825,43 @@ mod java_tests;
 mod tests {
     use super::*;
     use crate::test_lock::poison_lock;
+
+    #[test]
+    fn only_a_reused_mojang_manifest_is_passed_to_both_older_commands() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let source = dir.join(PREPARER_CRATE).join("src/main.rs");
+        let manifest = dir.join(".local/minecraft/9.9/manifest.json");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        let mojang = br#"{"id":"9.9"}"#;
+        let prism = br#"{"id":"9.9","mainJar":{}}"#;
+        let mut pins = sources::Pins::for_version("9.9", "original");
+        pins.manifests.push(sources::sha1_hex(mojang));
+        for (bytes, import, supports, expected) in [
+            (mojang.as_slice(), false, true, true),
+            (prism.as_slice(), false, true, false),
+            (mojang.as_slice(), true, true, false),
+            (mojang.as_slice(), false, false, false),
+        ] {
+            fs::write(&source, if supports { "--version-json" } else { "" }).unwrap();
+            fs::write(&manifest, bytes).unwrap();
+            let jar = import.then_some(Path::new("server.jar"));
+            let (prepare, sounds) =
+                external_prepare_commands(Path::new("preparer"), dir, dir, &pins, jar);
+            for command in [prepare, sounds] {
+                let mut args = command.get_args();
+                assert_eq!(
+                    args.any(|arg| arg == "--version-json"),
+                    expected,
+                    "{command:?}"
+                );
+                if expected {
+                    assert_eq!(args.next(), Some(manifest.as_os_str()));
+                }
+            }
+        }
+    }
 
     #[test]
     fn disk_use_does_not_recurse_through_links() {

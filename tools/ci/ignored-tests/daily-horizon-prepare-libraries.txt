@@ -1,0 +1,3 @@
+horizon-prepare artifacts::tests::a_failed_sibling_copy_cannot_lend_prism_flags_to_an_old_manifest lib daily child-process
+horizon-prepare artifacts::tests::a_missing_client_library_names_the_file_and_the_repair lib daily child-process
+horizon-prepare artifacts::tests::a_republished_asset_manifest_keeps_the_verified_libraries lib daily child-process

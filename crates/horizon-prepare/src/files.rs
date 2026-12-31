@@ -85,6 +85,36 @@ pub(crate) struct Import {
 }
 
 impl Import {
+    fn temporary_path(destination: &Path) -> PathBuf {
+        static COPIES: AtomicUsize = AtomicUsize::new(0);
+        destination.with_file_name(format!(
+            ".{}.partial-{}-{}",
+            destination.file_name().unwrap().to_string_lossy(),
+            std::process::id(),
+            COPIES.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    /// Stage already checked bytes beside their destination for the same atomic commit.
+    pub(crate) fn stage_bytes(destination: &Path, bytes: &[u8]) -> Result<Self, String> {
+        fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
+        let (temporary, mut file) = loop {
+            let path = Self::temporary_path(destination);
+            match fs::File::create_new(&path) {
+                Ok(file) => break (path, file),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            }
+        };
+        let import = Self {
+            temporary: Some(temporary),
+            destination: destination.into(),
+        };
+        file.write_all(bytes)
+            .map_err(|e| format!("{}: {e}", destination.display()))?;
+        Ok(import)
+    }
+
     pub(crate) fn stage(
         source: &Path,
         destination: &Path,
@@ -100,13 +130,7 @@ impl Import {
             return Ok(import);
         }
         fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
-        static COPIES: AtomicUsize = AtomicUsize::new(0);
-        let temporary = destination.with_file_name(format!(
-            ".{}.partial-{}-{}",
-            destination.file_name().unwrap().to_string_lossy(),
-            std::process::id(),
-            COPIES.fetch_add(1, Ordering::Relaxed)
-        ));
+        let temporary = Self::temporary_path(destination);
         import.temporary = Some(temporary.clone());
         let actual = if clone_file(source, &temporary).is_ok() {
             digest(&temporary, algorithm)?

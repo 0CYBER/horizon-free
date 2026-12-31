@@ -234,7 +234,12 @@ pub fn add_assets(
         .iter()
         .find(|(name, ..)| *name == kind)
         .ok_or_else(|| format!("no assets called {kind}"))?;
-    let mut assets = Assets::load(root, output, minecraft, inputs, log)?;
+    let mut assets = {
+        // Standalone asset commands can seed the import's manifest. Full preparation
+        // already holds this lock when it calls Assets::load.
+        let _local_lock = crate::hold_lock(&root.join(".local"), log)?;
+        Assets::load(root, output, minecraft, inputs, log)?
+    };
     let _lock = crate::hold_lock(&assets.target, log)?;
     assets.copy(*wanted, label, required, log)
 }
@@ -572,6 +577,25 @@ mod tests {
         assert_eq!(*lines.borrow(), ["Sound assets ready: 3 files, 0.0 MB"]);
         // Again: the verified copies are kept.
         f.run().unwrap();
+    }
+
+    #[test]
+    fn sounds_replace_a_truncated_manifest_without_inheriting_source_flags() {
+        let f = Fixture::new("truncated-manifest");
+        let dir = f.root.join(".local/minecraft/9.9");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("manifest.json");
+        fs::write(&manifest, b"{").unwrap();
+        let old = dir.join("old.json");
+        fs::hard_link(&manifest, &old).unwrap();
+        fs::write(dir.join("prepared.json"), r#"{"server_source":"client"}"#).unwrap();
+        f.run().unwrap();
+        assert_eq!(fs::read(old).unwrap(), b"{");
+        assert_eq!(
+            fs::read(manifest).unwrap(),
+            fs::read(f.minecraft.join("versions/9.9/9.9.json")).unwrap()
+        );
+        assert!(!dir.join("prepared.json").exists());
     }
 
     #[test]
