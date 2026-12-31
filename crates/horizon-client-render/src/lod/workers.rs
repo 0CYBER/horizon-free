@@ -396,6 +396,8 @@ pub(super) enum Job {
 /// A chunk's columns on their way to the tiles over it: what `Lod::receive`
 /// defers when a frame's [`DETAIL_BUDGET`] is spent.
 pub(super) enum Summary {
+    /// Reapply the current observed reduction to newly ready tiles.
+    Cached((i32, i32)),
     /// A chunk's detail, and the `refreshes` of the request it answers.
     Detail((i32, i32), ReducedColumns, u64),
     /// A visited chunk's summary.

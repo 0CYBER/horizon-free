@@ -711,7 +711,7 @@ impl Lod {
             && !Arc::ptr_eq(&visited, &columns.columns)
         {
             if *visited != *columns.columns {
-                // Its latest reduction is queued; never restore old edits or seed data.
+                // Keep the observation. request_detail reuses its reduction for coarse tiles.
                 self.apply_fine(key, &visited);
                 return;
             }

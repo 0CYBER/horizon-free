@@ -90,6 +90,10 @@ impl Lod {
     pub(super) fn far_jobs_in_flight(&self) -> usize {
         self.pending.len() + self.outstanding_meshes
     }
+    fn observed_detail(&self, key: (i32, i32)) -> Option<&Arc<ReducedColumns>> {
+        let reduced = self.reduced.get(&key)?;
+        Arc::ptr_eq(&reduced.columns, self.saved.get(&key)?).then_some(reduced)
+    }
     pub(super) fn request_detail(&mut self, camera: [i32; 2]) {
         if horizon_threads::memory_budget::pressure()
             == horizon_threads::memory_budget::Pressure::Critical
@@ -165,7 +169,17 @@ impl Lod {
             (outside, dx * dx + dz * dz, x, z)
         });
         chunks.truncate(DETAIL_REQUEST);
-        let chunks: Vec<_> = chunks.into_iter().map(|(chunk, _)| chunk).collect();
+        let mut chunks: Vec<_> = chunks.into_iter().map(|(chunk, _)| chunk).collect();
+        // A newly selected coarse tile can lack detail we already saw. The source
+        // may disagree with that observation forever. Replay it under receive's
+        // detail budget, looking it up again in case it changes before then.
+        chunks.retain(|&key| {
+            if self.observed_detail(key).is_none() {
+                return true;
+            }
+            self.detail_backlog.push_back(Summary::Cached(key));
+            false
+        });
         if chunks.is_empty() {
             self.detail_request_at = std::time::Instant::now();
             return;
@@ -541,6 +555,13 @@ impl Lod {
             Summary::Detail(key, _, asked) if self.refreshed_since(key, asked) => {}
             Summary::Detail(key, columns, _) => self.finish_detail(key, columns, true),
             Summary::Observed(key, columns) => self.finish_observed(key, columns),
+            Summary::Cached(key) => {
+                if let Some(columns) = self.observed_detail(key).cloned() {
+                    self.marking_detail = true;
+                    self.apply_detail(key, &columns);
+                    self.marking_detail = false;
+                }
+            }
         });
     }
     /// A finished mesh: shown when it is newer than what the tile shows now.
