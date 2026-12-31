@@ -195,6 +195,28 @@ class EggTests(unittest.TestCase):
             self.assertEqual((server / "server.toml").read_text(), "port = 1\n")
             self.assertTrue((server / "horizon-start.sh").is_file())
 
+    def test_the_install_script_keeps_its_temporary_files_out_of_tmp(self):
+        """Wings gives a container's /tmp 100 MB by default, less than the server archive: what the egg and install.sh
+        write while they install goes in the server folder, and none of it stays there."""
+        bash = workflow_bash()
+        if not bash:
+            self.skipTest("no bash")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            # An installer that takes a temporary folder as install.sh does and refuses one outside the server folder.
+            (tmp / "served.sh").write_text(
+                '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --dir) d=$2 ;; esac; shift 2; done\n'
+                'for folder in "$(mktemp -d)" "$d"; do\n'
+                '  case "$folder" in "$HORIZON_INSTALL_DIR"/*) ;; *) echo "outside: $folder" >&2; exit 9 ;; esac\ndone\n'
+                'mkdir -p "$d/releases/x"\nln -s "$d/releases/x" "$d/current"\n',
+                newline="\n",
+            )
+            curl = ('#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+                    'cp "$SERVED" "$out"\n')
+            done = self.run_install(bash, tmp, curl)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual({p.name for p in (tmp / "srv").iterdir()}, {"horizon", "horizon-start.sh", "resources"})
+
     def test_the_install_script_falls_back_to_a_second_host_for_the_installer(self):
         """When dl.playhorizon.dev can't serve install.sh, the egg fetches it from GitHub and still installs."""
         bash = workflow_bash()
