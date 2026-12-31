@@ -177,6 +177,7 @@ MOD_API_FILES = {"crates/horizon-client/src/game.rs", "crates/horizon-client/src
                  "tools/mod_api_hook_notes_updates.txt", "Cargo.lock",
                  ".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/ci/surface_report.py",
                  "tools/ci/mod_api_baseline.py", "tools/ci/api_lifecycle.py", "tools/ci/api-lifecycle.json",
+                 "tools/ci/pr_mod_compat.py", "tools/ci/mod_catalog.py", "crates/horizon-stage/examples/catalog_fit.rs",
                  "tools/ci/surface.toml", "crates/horizon-core/src/nbt.rs",
                  # The toolchain the generator parses with and the layouts are compiled by.
                  "rust-toolchain", "rust-toolchain.toml", ".cargo/config.toml"}

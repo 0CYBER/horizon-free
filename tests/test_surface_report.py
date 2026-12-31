@@ -211,7 +211,7 @@ exit {diff_exit}
             with patched_environment({"MOD_IMPACT_DIR": str(dest)}):
                 code, _, _ = self.run_report(diff_exit=1, gate_on=True)
             self.assertEqual(code, 1)
-            for name in ("base.json", "head.json"):
+            for name in ("base.json", "head.json", "base-calls.json", "head-calls.json"):
                 self.assertEqual((dest / name).read_text().strip(), "{}")
 
     def test_a_stub_path_with_shell_metacharacters_runs_without_cmd_splitting(self):

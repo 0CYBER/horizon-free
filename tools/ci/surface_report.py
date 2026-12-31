@@ -513,7 +513,7 @@ def report(tool: str | os.PathLike[str] | Sequence[str], base: Path, head: Path,
     if dest := os.environ.get("MOD_IMPACT_DIR"):
         try:
             Path(dest).mkdir()
-            for name in ("base.json", "head.json"):
+            for name in ("base.json", "head.json", "base-calls.json", "head-calls.json"):
                 (Path(dest) / name).write_bytes((work / name).read_bytes())
         except OSError as error:
             print(f"::warning::Could not keep surfaces for published mods: {error}")

@@ -1,5 +1,32 @@
 # Checking a Nightly against the published catalog
 
+## Before merge
+
+On a PR that changes the exported API, Wasm calls, Wasm loading rules or content API, open **verify (mod API)**
+in the checks summary. The advisory report compares the base with GitHub's proposed merge
+using one Nightly snapshot. Check its date and digest. New publications since that snapshot,
+older versions and private installations need separate review.
+
+Start with **New static mismatches**. Inspect the package, its failing item or Wasm call and
+the mods that require it. A dependent counts once, even through multiple required client
+dependencies. A new finding requires a static match on the base. Existing mismatches, game
+patches and uncertain results stay separate. A missing table, a name scan or imports alone
+cannot establish a new break. A static match gives no proof of a successful load or save.
+
+The proposed merge builds the comparison tool and generates both SDK exports. If the sources
+that define its Wasm rules change, the report skips the base Wasm check even when the exports
+are identical. Check the merge result under **Insufficient evidence** and the changed rule
+files in `wasm_rule_changes` in the artifact. Verify these packages with each build's own
+loader before attributing a failure. Required dependents inherit the uncertainty.
+
+The `pr-mod-compat` artifact retains both commit IDs, the registry digest, every selected
+package hash, the reasons on both sides and the dependency leading to each indirect finding
+for seven days. Only the main Nightly job writes the cache. PRs reuse the public index
+verified by the launcher and cached metadata without downloading or executing any mod for
+this comparison. A cache miss for one package leaves it unknown. If the entire snapshot
+is missing or the helper fails, the summary says the comparison is unavailable. The
+separate native reference scan and required SDK checks still run.
+
 ## Where to find the report
 
 Open [Published mod report](https://github.com/horizon-rust/horizon/actions/workflows/nightly-mod-report.yml)
@@ -50,7 +77,7 @@ files the launcher might select can differ. The report retains the index digest 
 On a cache miss the registry offers a whole archive. Check its size and SHA-256, read members in
 place, and cache only the table, names, imports and relevant metadata by package digest. Newly
 published versions pay the download cost once. The cache also holds public SDK call descriptions.
-Only the workflow revision reads and updates this cache. Build the two Nightly loaders afterwards.
+The Nightly report saves the matching public index with those records. Build the two Nightly loaders afterwards.
 The comparison timer includes reading the snapshot,
 cache misses, the surface diff, the batch checks and dependency propagation. It excludes building
 the tools, staging SDKs and real compilation and loading.

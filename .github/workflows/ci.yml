@@ -932,6 +932,54 @@ jobs:
             echo '::warning::Published mod impact could not be determined.'
             echo '**Warning** Published mod impact could not be determined.' >> "$GITHUB_STEP_SUMMARY"
           fi
+      # Only main's Nightly report saves this cache. Restore public comparison
+      # data on demand, even if the required surface check found a break.
+      - name: Did the exported API or catalog comparison change?
+        id: catalog-scope
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        run: |
+          work="$RUNNER_TEMP/mod-impact-${{ github.run_id }}-${{ github.run_attempt }}"
+          if ! python3 -m tools.ci.pr_mod_compat "$work" --scope >> "$GITHUB_OUTPUT"; then
+            echo '**Published mod comparison unavailable**. Could not read both SDK exports.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Restore Nightly comparison data
+        if: ${{ !cancelled() && steps.catalog-scope.outputs.compare == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mod-compat/cache
+          key: mod-catalog-v3-pr-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mod-catalog-v3-
+      - name: Compare the same published packages on both SDKs
+        id: catalog-pr
+        if: ${{ !cancelled() && steps.catalog-scope.outputs.compare == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          cache="$RUNNER_TEMP/mod-compat/cache"
+          work="$RUNNER_TEMP/mod-impact-${{ github.run_id }}-${{ github.run_attempt }}"
+          if [[ ! -s "$cache/index.json" ]]; then
+            echo '**Published mod comparison unavailable**. No saved Nightly snapshot. The native reference scan runs separately.' >> "$GITHUB_STEP_SUMMARY"
+          elif timeout -k 5 150 cargo build --locked --quiet -p horizon-stage --example catalog_fit &&
+            timeout -k 5 90 python3 -m tools.ci.pr_mod_compat "$work" --cache "$cache" \
+              --tool "${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/catalog_fit" > "$work/report.md"; then
+            cat "$work/report.md" >> "$GITHUB_STEP_SUMMARY"
+            echo 'report=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '**Published mod comparison unavailable**. The static check did not finish.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep per-package results
+        if: ${{ !cancelled() && steps.catalog-pr.outputs.report == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-mod-compat
+          path: ${{ runner.temp }}/mod-impact-${{ github.run_id }}-${{ github.run_attempt }}/pr-mod-compat.json
+          overwrite: true
+          retention-days: 7
       - name: Load probe
         if: always()
         continue-on-error: true

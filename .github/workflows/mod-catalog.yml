@@ -77,7 +77,10 @@ jobs:
           key: mod-catalog-v3-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: mod-catalog-v3-
       - name: Compare all current files
-        run: bash tools/ci/nightly-mod-worker/catalog.sh "$ROOT"
+        run: |
+          bash tools/ci/nightly-mod-worker/catalog.sh "$ROOT"
+          # Pair the metadata with the launcher-verified public index for offline PR comparisons.
+          cp "$ROOT/index.json" "$ROOT/cache/index.json"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main'
         with:

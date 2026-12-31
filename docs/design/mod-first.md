@@ -46,6 +46,8 @@ For an existing issue, use the same seven `###` headings. A short answer to each
    Record new public IDs and Wasm calls in the [lifecycle catalog](mod-api/lifecycle.md).
    Large changes can use the same issue for [the spec](../../CONTRIBUTING.md#large-pull-requests).
 3. A reviewer compares the actual diff to the approved scope and uses the **PR's** approval command on the PR.
+   For SDK changes, check the [published mod comparison](../nightly-mod-check.md#before-merge) for
+   affected packages, their dependents and gaps in coverage.
    The same independent reviewer can do both checks. A push requires a new scope check. A changed proposal
    needs approval on the issue again. After an issue decision, comment `/design check` on the PR to refresh
    its note. After approval, re-run failed jobs on the current head. No empty commit is necessary.

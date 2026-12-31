@@ -131,9 +131,11 @@ def extract(path, tool, folder):
         return result
 
 
-def metadata(row, cache, packages, tool):
+def metadata(row, cache, packages, tool, *, cache_only=False):
     dest = cache / CACHE_VERSION / row["sha256"]
     if not dest.exists():
+        if cache_only:
+            raise ValueError("package absent from the Nightly cache")
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             folder = Path(tmp)
@@ -176,7 +178,8 @@ def assess(row, status, reason, flag=False):
     row.update(status=status, reason=reason[:512], flag=flag)
 
 
-def scan(index, args):
+def scan(index, args, *, pr=False, skip_wasm=False):
+    """PRs use only cached evidence and distinguish direct mismatches before dependency propagation."""
     rows = current(index)
     changes = mod_impact.compare(args.base, args.surface)
     pending = {}
@@ -184,7 +187,7 @@ def scan(index, args):
     declarations = {}
     for row in rows:
         try:
-            data = metadata(row, args.cache, args.packages, args.tool)
+            data = metadata(row, args.cache, args.packages, args.tool, cache_only=pr)
             row["requires"] = data["requires"]
             row["kind"] = data["kind"]
             row["method"] = "table" if "table" in data else "names" if "names" in data else "manifest"
@@ -192,9 +195,17 @@ def scan(index, args):
                 assess(row, "patch", "changes game internals")
                 continue
             declarations[row["id"]] = dict(manifest=data["manifest"])
-            if data.get("table_error"):
+            if pr and data["api"] != args.content_api:
+                row["mismatch"] = True
+                assess(row, "uncertain", f"requires content API {data['api']}, target has {args.content_api}", True)
+            elif pr and data["kind"] == "wasm" and row["sdk"] and data.get("pin", row["sdk"]) != row["sdk"]:
+                assess(row, "uncertain", "uses.json disagrees with the registry Wasm SDK", True)
+            elif data.get("table_error"):
                 row["method"] = "table"
                 assess(row, "uncertain", data["table_error"], True)
+            elif skip_wasm and data["kind"] == "wasm":
+                # Exclude this package from the batch before propagating uncertainty to its consumers.
+                assess(row, "uncertain", "base Wasm rules unavailable because their sources changed", True)
             elif data["kind"] == "content":
                 if data["api"] == args.content_api:
                     assess(row, "fits", "content API matches")
@@ -206,6 +217,9 @@ def scan(index, args):
                 row["changes"] = [hit[:256] for hit in hits[:4]]
                 row["change_count"] = len(hits)
                 assess(row, "uncertain", "name scan only" + (f", possible use of {hits[0]}" if hits else ""), bool(hits))
+            elif pr and ((data["kind"] == "wasm" and "imports" not in data)
+                         or (data["kind"] == "native" and "table" not in data)):
+                assess(row, "uncertain", "incomplete comparison data", True)
             else:
                 if "imports" in data:
                     row["method"] = "imports+table" if "table" in data else "imports"
@@ -215,7 +229,7 @@ def scan(index, args):
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, RecursionError,
                 zipfile.BadZipFile, subprocess.SubprocessError) as error:
             assess(row, "uncertain", f"could not inspect package: {str(error)[:160]}")
-    if not args.offline:
+    if not (pr or args.offline):
         for sdk in sdks:
             fetch_calls(args.cache, sdk)
     result = subprocess.run([args.tool, args.surface, args.calls, args.cache / "calls", args.commit],
@@ -228,6 +242,8 @@ def scan(index, args):
         row["changes"] = answer.get("changes", [])
         row["change_count"] = answer.get("change_count", 0)
         if reason := answer.get("unknown") or answer.get("reason"):
+            if pr and not answer.get("unknown") and row["method"] != "imports":
+                row["mismatch"] = True
             assess(row, "uncertain", reason, True)
         elif row["method"] == "imports":
             assess(row, "uncertain", "Wasm imports only, no uses table", True)
