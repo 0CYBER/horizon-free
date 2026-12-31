@@ -5857,7 +5857,7 @@ mod tests {
                     "{command:?}"
                 );
                 if expected {
-                    assert_eq!(args.next(), Some(manifest.as_os_str()));
+                    assert_eq!(args.next().map(Path::new), Some(manifest.as_path()));
                 }
             }
         }
