@@ -1,5 +1,4 @@
 //! Internal compiler entry and private input handoff.
-#[cfg(unix)]
 use crate::module_cache::{CACHE_DIR, ModuleCache};
 use std::{
     ffi::OsString,
@@ -14,12 +13,18 @@ use std::{
 };
 
 /// Owns both the spelling and validation of private input names.
-#[cfg(unix)]
 struct InputName(u32, u64);
-#[cfg(unix)]
 impl InputName {
     const PREFIX: &str = ".input-";
     const SUFFIX: &str = ".tmp";
+
+    fn next() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        )
+    }
 
     fn file_name(&self) -> String {
         format!("{}{}-{}{}", Self::PREFIX, self.0, self.1, Self::SUFFIX)
@@ -50,15 +55,8 @@ pub(crate) struct Input(pub(crate) PathBuf);
 #[cfg(unix)]
 impl Input {
     pub(crate) fn new(root: &Path, bytes: &[u8]) -> io::Result<Self> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         loop {
-            let path = root.join(
-                InputName(
-                    std::process::id(),
-                    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                )
-                .file_name(),
-            );
+            let path = root.join(InputName::next().file_name());
             let mut options = OpenOptions::new();
             options.write(true).create_new(true).mode(0o600);
             match options.open(&path) {
@@ -77,6 +75,31 @@ impl Input {
 impl Drop for Input {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Written, and removed again, under the parent's audited folder handle.
+#[cfg(windows)]
+pub(crate) struct Input<'a>(pub(crate) PathBuf, &'a ModuleCache);
+#[cfg(windows)]
+impl<'a> Input<'a> {
+    pub(crate) fn new(cache: &'a ModuleCache, bytes: &[u8]) -> io::Result<Self> {
+        loop {
+            let name = InputName::next().file_name();
+            match cache.folder()?.create(name.as_ref(), bytes) {
+                Ok(_) => return Ok(Self(cache.root.join(name), cache)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+#[cfg(windows)]
+impl Drop for Input<'_> {
+    fn drop(&mut self) {
+        if let (Ok(folder), Some(name)) = (self.1.folder(), self.0.file_name()) {
+            let _ = folder.remove(name);
+        }
     }
 }
 
@@ -108,16 +131,6 @@ pub fn compile_child(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
     })
 }
 
-#[cfg(not(unix))]
-pub(crate) fn compile(_: &Path, _: &str) -> wasmtime::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "private compiler input is Unix-only",
-    )
-    .into())
-}
-
-#[cfg(unix)]
 pub(crate) fn compile(input: &Path, expected_key: &str) -> wasmtime::Result<()> {
     let root = input
         .parent()
@@ -129,22 +142,7 @@ pub(crate) fn compile(input: &Path, expected_key: &str) -> wasmtime::Result<()> 
     if cache.disabled.is_some() {
         return Err(io::Error::other("cache folder refused").into());
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(input)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(io::Error::other("input is not a regular file").into());
-    }
-    if metadata.uid() != rustix::process::getuid().as_raw()
-        || metadata.nlink() != 1
-        || metadata.mode() & 0o7777 != 0o600
-    {
-        return Err(io::Error::other("input is not private").into());
-    }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    let bytes = read_input(&cache, input)?;
     let engine = crate::runtime::engine()?;
     if expected_key != ModuleCache::key(&engine, &bytes) {
         return Err(io::Error::other("output does not match module cache key").into());
@@ -153,8 +151,37 @@ pub(crate) fn compile(input: &Path, expected_key: &str) -> wasmtime::Result<()> 
     cache.write(&cache.entry_path(expected_key), &module)
 }
 
-/// Waits only on process status; a compiler crash cannot unwind into the game.
+/// The input passes the checks of a cache entry: a private regular file under one name.
+#[cfg(windows)]
+fn read_input(cache: &ModuleCache, input: &Path) -> io::Result<Vec<u8>> {
+    let name = input.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut bytes = Vec::new();
+    io::Read::read_to_end(&mut cache.folder()?.trusted_entry(name)?, &mut bytes)?;
+    Ok(bytes)
+}
+
 #[cfg(unix)]
+fn read_input(_: &ModuleCache, input: &Path) -> io::Result<Vec<u8>> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(input)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::other("input is not a regular file"));
+    }
+    if metadata.uid() != rustix::process::getuid().as_raw()
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o7777 != 0o600
+    {
+        return Err(io::Error::other("input is not private"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Waits only on process status; a compiler crash cannot unwind into the game.
 pub(crate) fn run(
     cache: &ModuleCache,
     bytes: &[u8],
@@ -163,13 +190,20 @@ pub(crate) fn run(
     timeout: std::time::Duration,
 ) -> wasmtime::Result<()> {
     use std::{process::Stdio, time::Instant};
+    #[cfg(unix)]
     let input = Input::new(&cache.root, bytes)?;
+    #[cfg(windows)]
+    let input = Input::new(cache, bytes)?;
     let mut command = command(&input.0, key);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(unix)]
     let mut child = command.spawn()?;
+    // The job opens no console window and ends the compiler with the game.
+    #[cfg(windows)]
+    let (mut child, _job) = horizon_threads::process_job::ProcessJob::spawn(command)?;
     let started = Instant::now();
     let result = loop {
         // Check the deadline before polling: even a completed child must not turn
@@ -205,6 +239,9 @@ pub(crate) fn run(
     };
     // The writer names temporaries by PID. Reap first, then remove only this child's files.
     let prefix = format!(".{}-", child.id());
+    #[cfg(windows)]
+    cache.folder()?.remove_temporaries(&prefix)?;
+    #[cfg(unix)]
     for entry in fs::read_dir(&cache.root)?.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();

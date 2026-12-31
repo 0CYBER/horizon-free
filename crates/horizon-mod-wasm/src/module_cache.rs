@@ -79,7 +79,6 @@ impl ModuleCache {
     }
 
     /// Child preparation must preserve live parent inputs and cache entries.
-    #[cfg(unix)]
     pub(super) fn for_child(root: PathBuf) -> Self {
         Self::prepare(root, None)
     }
@@ -133,6 +132,14 @@ impl ModuleCache {
         }
     }
 
+    /// The folder [`Self::prepare`] audited, which every file is opened under.
+    #[cfg(windows)]
+    pub(super) fn folder(&self) -> io::Result<&windows::Folder> {
+        self.folder
+            .as_ref()
+            .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
+    }
+
     /// Independent sha256 digests identify the engine and module inputs.
     pub(crate) fn key(engine: &Engine, bytes: &[u8]) -> String {
         format!("{}-{:x}", Self::engine_part(engine), Sha256::digest(bytes))
@@ -166,7 +173,6 @@ impl ModuleCache {
         engine: &Engine,
         bytes: &[u8],
     ) -> wasmtime::Result<(Module, Source)> {
-        #[cfg(unix)]
         let child = if cfg!(test) {
             None
         } else {
@@ -175,8 +181,6 @@ impl ModuleCache {
                 self.budget.limit,
             ))
         };
-        #[cfg(not(unix))]
-        let child = None;
         self.load_with_child(engine, bytes, child)
     }
 
@@ -218,40 +222,26 @@ impl ModuleCache {
         if let Some(module) = self.load_cached(engine, &path) {
             return Ok((module, Source::Cached));
         }
-        #[cfg(not(unix))]
-        let _ = child;
-        #[cfg(unix)]
         if let Some((command, timeout)) = child {
             let result =
                 crate::compile_child::run(self, bytes, &Self::key(engine, bytes), command, timeout);
-            let why = match result {
-                Ok(()) => {
-                    if let Some(module) = self.load_cached(engine, &path) {
-                        return Ok((module, Source::Cached));
-                    }
-                    "no valid cache entry".to_owned()
-                }
-                Err(why)
-                    if why
-                        .downcast_ref::<io::Error>()
-                        .is_some_and(|e| e.kind() == io::ErrorKind::TimedOut) =>
-                {
-                    return Err(CompileTimeout(crate::compile_budget::CompileBudget {
-                        limit: timeout,
-                        ..self.budget
-                    })
-                    .into());
-                }
-                Err(why) => why.to_string(),
-            };
-            return Err(CompileUnavailable {
-                budget: crate::compile_budget::CompileBudget {
-                    limit: timeout,
-                    ..self.budget
-                },
-                why,
+            // On Windows, a second game that has the entry mapped keeps this child from replacing it.
+            if (cfg!(windows) || result.is_ok())
+                && let Some(module) = self.load_cached(engine, &path)
+            {
+                return Ok((module, Source::Cached));
             }
-            .into());
+            #[cfg(unix)]
+            return Err(self.child_refusal(result, timeout));
+            // Windows refuses no module for its compiler: the game compiles it itself.
+            #[cfg(windows)]
+            log::warn!(
+                "wasm compiler process: {}; compiling in the game",
+                result.map_or_else(
+                    |why| why.to_string(),
+                    |()| "no valid cache entry".to_owned()
+                )
+            );
         }
         #[cfg(test)]
         self.compiles.fetch_add(1, Ordering::Relaxed);
@@ -260,6 +250,38 @@ impl ModuleCache {
             log::debug!("wasm module cache write {}: {why}", path.display());
         }
         Ok((module, Source::Compiled))
+    }
+
+    /// Why a child left no usable entry: past its budget, or anything else.
+    #[cfg(unix)]
+    fn child_refusal(
+        &self,
+        result: wasmtime::Result<()>,
+        limit: std::time::Duration,
+    ) -> wasmtime::Error {
+        let budget = crate::compile_budget::CompileBudget {
+            limit,
+            ..self.budget
+        };
+        match result {
+            Err(why)
+                if why
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::TimedOut) =>
+            {
+                CompileTimeout(budget).into()
+            }
+            Err(why) => CompileUnavailable {
+                budget,
+                why: why.to_string(),
+            }
+            .into(),
+            Ok(()) => CompileUnavailable {
+                budget,
+                why: "no valid cache entry".to_owned(),
+            }
+            .into(),
+        }
     }
 
     pub(crate) fn entry_path(&self, key: &str) -> PathBuf {
@@ -302,14 +324,11 @@ impl ModuleCache {
     pub(super) fn write(&self, path: &Path, module: &Module) -> wasmtime::Result<()> {
         let bytes = module.serialize()?;
         #[cfg(windows)]
-        self.folder
-            .as_ref()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::PermissionDenied))?
-            .write(
-                path.file_name()
-                    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
-                &bytes,
-            )?;
+        self.folder()?.write(
+            path.file_name()
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
+            &bytes,
+        )?;
         #[cfg(not(windows))]
         self.write_path(path, &bytes)?;
         Ok(())
@@ -597,7 +616,6 @@ fn check_permissions(metadata: &fs::Metadata) -> io::Result<()> {
 #[path = "module_cache_tests.rs"]
 mod tests;
 
-#[cfg(unix)]
 pub(crate) fn production_command(input: &Path, key: &str) -> std::process::Command {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap_or_default());
     command
@@ -605,5 +623,8 @@ pub(crate) fn production_command(input: &Path, key: &str) -> std::process::Comma
         .arg("--compile-wasm-module")
         .arg(input)
         .arg(key);
+    // Windows' own libraries look their files up through it.
+    #[cfg(windows)]
+    command.envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)));
     command
 }

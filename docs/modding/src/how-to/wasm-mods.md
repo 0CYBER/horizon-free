@@ -296,20 +296,24 @@ The game caches compiled wasm modules in `<game_dir>/.horizon-cache/wasm/`, keye
 wasm bytes, Wasmtime compatibility and engine settings. Hits map the compiled file into memory;
 files shipped beside a mod are never loaded as compiled code.
 
-On Unix, a cache miss compiles in a short-lived child of the game executable, returning
+A cache miss compiles in a short-lived child of the game executable, returning
 compiler memory to the operating system when the child exits. The internal entry runs before
-game initialization, with closed standard streams and an empty environment. It receives a
-private input file and the expected cache key, refuses changed input, and writes through the
-same atomic cache writer. The parent accepts only its expected entry through the verified
-opened-file loader. Startup failure, a crash, a non-zero exit or an invalid entry
+game initialization, with closed standard streams and an empty environment (`SystemRoot` alone
+on Windows). It receives a private input file and the expected cache key, refuses changed
+input, and writes through the same atomic cache writer. The parent accepts only its expected
+entry through the verified opened-file loader. A child past its time limit is killed and
+reaped, and its private input and unfinished writer files are removed.
+
+On Unix, startup failure, a crash, a non-zero exit or an invalid entry
 refuses the module with an actionable compiler/cache diagnostic: the game never
 retries without the applied budget. A timeout names the exceeded limit (not a
-crash), kills and reaps the child, and removes its private input and unfinished
-writer files. It never records a permanent failure: restarting with a larger
-limit can compile the same module. The compiler child is Unix-only. Windows compiles
-cache misses in the game process, saves the result to a trusted cache, and verifies
-each entry before reuse. An unavailable or untrusted Unix cache refuses compilation
+crash). It never records a permanent failure: restarting with a larger
+limit can compile the same module. An unavailable or untrusted Unix cache refuses compilation
 until its private writable directory is restored.
+
+On Windows, a child that fails or runs out of time refuses nothing: the game logs a warning and
+compiles the module in its own process, without a time limit. So it does when the cache is
+unavailable or untrusted.
 
 ### Compilation time setting
 
@@ -356,8 +360,8 @@ measured compiled module (34,039,320 bytes) plus headroom; the 30-module allowan
 maintainer confirmation and does not represent a measured pack.
 
 A failed entry check logs the reason once per launch. Missing, corrupt or incompatible
-entries trigger a budgeted compiler child on Unix, provided the cache directory is trusted
-and writable. On Windows, compilation runs in the game process. Cache writes publish by
+entries trigger a compiler child, provided the cache directory is trusted
+and writable. Cache writes publish by
 atomic rename so live mappings keep their original contents. Deleting the cache is always
 safe: the next launch rebuilds it.
 

@@ -32,7 +32,7 @@ fn answer(engine: &Engine, module: &Module) -> i32 {
             .unwrap()
     })
 }
-fn entries(cache: &ModuleCache) -> Vec<PathBuf> {
+pub(super) fn entries(cache: &ModuleCache) -> Vec<PathBuf> {
     fs::read_dir(&cache.root)
         .unwrap()
         .map(|entry| entry.unwrap().path())

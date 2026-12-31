@@ -467,7 +467,7 @@ fn open_directory(path: &Path, access: u32) -> io::Result<File> {
         .open(path)
 }
 
-pub(super) struct Folder {
+pub(crate) struct Folder {
     file: File,
     user: ProcessUser,
 }
@@ -589,7 +589,7 @@ impl Folder {
         Ok(unsafe { File::from_raw_handle(handle) })
     }
 
-    pub(super) fn trusted_entry(&self, name: &OsStr) -> io::Result<File> {
+    pub(crate) fn trusted_entry(&self, name: &OsStr) -> io::Result<File> {
         let file = self.open(
             name,
             FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
@@ -619,26 +619,41 @@ impl Folder {
         Ok(file)
     }
 
-    pub(super) fn write(&self, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+    /// Writes a new private file, which no one else can open until the returned handle closes.
+    pub(crate) fn create(&self, name: &OsStr, bytes: &[u8]) -> io::Result<File> {
         let private = Descriptor::private(&self.user, false)?;
-        let mut file = loop {
-            let name = temporary_name();
-            match self.open(
-                OsStr::new(&name),
-                GENERIC_WRITE | DELETE,
-                0,
-                FILE_CREATE,
-                Some(&private),
-            ) {
+        let mut file = self.open(name, GENERIC_WRITE | DELETE, 0, FILE_CREATE, Some(&private))?;
+        if let Err(why) = file.write_all(bytes) {
+            let _ = delete(&file, false);
+            return Err(why);
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn remove(&self, name: &OsStr) -> io::Result<()> {
+        let (file, metadata) = self.inspect_for_cleanup(name)?;
+        delete(&file, metadata.permissions().readonly())
+    }
+
+    /// Removes what a writer that has ended left unpublished: the names [`temporary_name`] gave it.
+    pub(crate) fn remove_temporaries(&self, prefix: &str) -> io::Result<()> {
+        self.for_each_name(|name| {
+            let text = name.to_string_lossy();
+            if text.starts_with(prefix) && text.ends_with(".tmp") {
+                let _ = self.remove(&name);
+            }
+        })
+    }
+
+    pub(super) fn write(&self, name: &OsStr, bytes: &[u8]) -> io::Result<()> {
+        let file = loop {
+            match self.create(OsStr::new(&temporary_name()), bytes) {
                 Ok(file) => break file,
                 Err(why) if why.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(why) => return Err(why),
             }
         };
-        let result = file
-            .write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| self.publish(&file, name));
+        let result = file.sync_all().and_then(|()| self.publish(&file, name));
         if result.is_err() {
             let _ = delete(&file, false);
         }

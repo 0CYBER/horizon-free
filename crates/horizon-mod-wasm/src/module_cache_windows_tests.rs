@@ -1,6 +1,6 @@
 use super::super::{
     ModuleCache, Source,
-    tests::{assert_cached, assert_compiled, entry, fixture, replace_artifact, wasm},
+    tests::{assert_cached, assert_compiled, entries, entry, fixture, replace_artifact, wasm},
 };
 use super::*;
 use wasmtime::{Engine, Module};
@@ -432,7 +432,7 @@ fn cache_operations_keep_using_the_audited_directory_after_a_rename() {
 }
 
 #[test]
-fn hidden_compiler_flag_refuses_private_windows_input() {
+fn hidden_compiler_flag_refuses_an_input_that_is_not_private() {
     let (_dir, cache, engine, bytes) = fixture();
     let input = cache.root.join(".input-1-0.tmp");
     fs::write(&input, &bytes).unwrap();
@@ -450,4 +450,95 @@ fn hidden_compiler_flag_refuses_private_windows_input() {
         cache.load_or_compile(&engine, &bytes).unwrap().1,
         Source::Compiled
     );
+}
+
+/// The compiler processes the tests below start: this test binary, running only this test.
+#[test]
+fn compiler_actor() {
+    let Some(input) = std::env::var_os("HORIZON_COMPILER_INPUT") else {
+        return;
+    };
+    match std::env::var("HORIZON_COMPILER_MODE").as_deref() {
+        Ok("crash") => std::process::abort(),
+        Ok("blocked") => {
+            // An unfinished entry, as a compiler killed while it writes leaves.
+            let folder = Path::new(&input).parent().unwrap();
+            fs::write(folder.join(temporary_name()), b"unfinished").unwrap();
+            loop {
+                std::thread::park();
+            }
+        }
+        _ => crate::compile_child::compile(
+            Path::new(&input),
+            &std::env::var("HORIZON_COMPILER_KEY").unwrap(),
+        )
+        .unwrap(),
+    }
+}
+
+fn actor(input: &Path, key: &str, mode: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--include-ignored",
+            "--exact",
+            "module_cache::windows::tests::compiler_actor",
+        ])
+        .env("HORIZON_COMPILER_INPUT", input)
+        .env("HORIZON_COMPILER_KEY", key)
+        .env("HORIZON_COMPILER_MODE", mode);
+    command
+}
+
+// tools/ci/check_process_tests.py leaves Windows-only tests to the Windows job.
+#[cfg(windows)]
+#[test]
+fn a_cache_miss_compiles_in_a_child_and_maps_its_entry() {
+    let (_dir, cache, engine, bytes) = fixture();
+    let command = |input: &Path, key: &str| {
+        // Private while the child reads it, and closed: the child could not open it otherwise.
+        check_private(&trusted_entry(&cache, input).unwrap());
+        actor(input, key, "compile")
+    };
+    let (_, source) = cache
+        .load_with_child_command(
+            &engine,
+            &bytes,
+            Some((command, std::time::Duration::from_secs(60))),
+        )
+        .unwrap();
+    assert_eq!(source, Source::Cached);
+    assert_eq!(cache.compiles.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(entries(&cache), [entry(&cache, &engine, &bytes)]);
+}
+
+// tools/ci/check_process_tests.py leaves Windows-only tests to the Windows job.
+#[cfg(windows)]
+#[test]
+fn a_failed_child_leaves_the_module_to_the_game() {
+    let missing = |_: &Path, _: &str| std::process::Command::new("no-such-horizon-compiler");
+    let crash = |input: &Path, key: &str| actor(input, key, "crash");
+    let blocked = |input: &Path, key: &str| actor(input, key, "blocked");
+    let wrong = |input: &Path, _: &str| actor(input, &"0".repeat(64), "compile");
+    for (name, command) in [
+        (
+            "missing",
+            missing as fn(&Path, &str) -> std::process::Command,
+        ),
+        ("crash", crash),
+        ("blocked", blocked),
+        ("wrong key", wrong),
+    ] {
+        let (_dir, cache, engine, bytes) = fixture();
+        let (_, source) = cache
+            .load_with_child(
+                &engine,
+                &bytes,
+                Some((command, std::time::Duration::from_secs(5))),
+            )
+            .unwrap_or_else(|why| panic!("{name}: {why:#}"));
+        assert_eq!(source, Source::Compiled, "{name}");
+        assert_eq!(entries(&cache), [entry(&cache, &engine, &bytes)], "{name}");
+        assert_cached(&cache, &engine, &bytes);
+    }
 }
