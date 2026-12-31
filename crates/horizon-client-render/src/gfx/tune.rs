@@ -3,7 +3,8 @@
 //! - whether a native pack's solid terrain takes its depth pre-pass (`DepthPipelines`): it draws
 //!   the terrain twice so the material shades each pixel once, which pays where the material is
 //!   dear and costs where the terrain's vertices are the dearer part (`PREPASS`);
-//! - whether an integrated GPU culls the solid draws' quads one by one (`quad_cull`, `QUADS`).
+//! - whether an AMD or integrated GPU culls the solid draws' quads one by one (`quad_cull`,
+//!   `QUADS`).
 //!
 //! Which it is depends on the render size, the view and the GPU. So the two are timed in turns,
 //! a few frames each, in the order current, other, other, current: a drifting GPU clock or scene

@@ -931,6 +931,9 @@ impl Renderer {
         if let Some(copies) = &mut self.capture_copies {
             *copies = capture::Copies::default();
         }
+        if let Some(quads) = &mut self.quad_cull {
+            quads.forget_choice();
+        }
         self.block_entities.clear();
         self.block_entity_section_revisions.clear();
         self.block_entity_membership_revisions.clear();

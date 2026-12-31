@@ -20,9 +20,10 @@
 //!
 //! Where the buffer has no room for a chunk's choice, the chunk is drawn whole.
 //!
-//! On a discrete GPU every frame with enough quads culls them. On an integrated one the
-//! compute shares the chip with the vertex work it saves, so frames with and without it are
-//! timed in turns there and the faster way is taken (`tune`).
+//! On a discrete NVIDIA GPU every frame with enough quads culls them. On an integrated one the
+//! compute shares the chip with the vertex work it saves, and a discrete AMD one can cost more
+//! than it saves (#32542), so frames with and without it are timed in turns there and the
+//! faster way is taken (`tune`).
 
 use super::{
     arena::Arena,
@@ -377,8 +378,9 @@ fn entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntr
 }
 
 /// Whether and how: `HORIZON_QUAD_CULL=1`, `0` or `measure` says. Else, under Vulkan, always
-/// on discrete NVIDIA and AMD GPUs, where the vertex work it saves is far past the compute it
-/// costs, and where it measures faster on integrated AMD and Intel GPUs.
+/// on discrete NVIDIA GPUs, where the vertex work it saves is far past the compute it costs,
+/// and where it measures faster on AMD and integrated Intel GPUs. A Radeon RX 9060 XT at
+/// render distance 32 lost 0.07 ms a frame to it at 1080p (#32542).
 pub(super) fn wanted(info: &wgpu::AdapterInfo, device: &wgpu::Device) -> Option<Policy> {
     let limits = device.limits();
     if limits.max_storage_buffers_per_shader_stage < 8 || limits.max_bind_groups < 4 {
@@ -401,8 +403,8 @@ fn default_mode(info: &wgpu::AdapterInfo) -> Option<Mode> {
         return None;
     }
     match (info.device_type, info.vendor) {
-        (DiscreteGpu, 0x10de | 0x1002) => Some(Mode::Always),
-        (IntegratedGpu, 0x1002 | 0x8086) => Some(Mode::Measured),
+        (DiscreteGpu, 0x10de) => Some(Mode::Always),
+        (DiscreteGpu | IntegratedGpu, 0x1002) | (IntegratedGpu, 0x8086) => Some(Mode::Measured),
         _ => None,
     }
 }
@@ -554,6 +556,14 @@ impl QuadCull {
             && let Some(tune) = &mut self.tune
         {
             select_layout(tune, &mut self.tuned_flat, flat);
+        }
+    }
+
+    /// The terrain it was measured on is gone: what comes next, a new world of the same size
+    /// too, is measured for itself.
+    pub(super) fn forget_choice(&mut self) {
+        if let Some(tune) = &mut self.tune {
+            *tune = Tune::new(&QUADS);
         }
     }
 
@@ -1129,6 +1139,7 @@ mod tests {
             DeviceType::IntegratedGpu,
         );
         assert_eq!(mode(vulkan, discrete, 0x10de), Some(Mode::Always));
+        assert_eq!(mode(vulkan, discrete, 0x1002), Some(Mode::Measured));
         assert_eq!(mode(vulkan, shared, 0x1002), Some(Mode::Measured));
         assert_eq!(mode(vulkan, shared, 0x8086), Some(Mode::Measured));
         assert_eq!(mode(vulkan, shared, 0x10de), None);
