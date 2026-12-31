@@ -919,15 +919,11 @@ impl Game<'_> {
             .filter_map(|m| Some((m.id, tame_owner(m)?)))
             .collect();
         // A mob is on a team through its own name (a holder of the team) or, tamed, through its
-        // owner's. Its name is its UUID's text (or a remote player's name), so the holders that
-        // are such texts are read once, and an entity none of them names, with no tame owner,
-        // has no team: the answer `team_with_owner` gives, without formatting its name.
-        let members: Vec<&str> = self.score.board.team_members().collect();
-        let uuids: horizon_client::fast_hash::FxHashSet<[i32; 4]> = members
-            .iter()
-            .filter_map(|m| uuid_from_text(m).filter(|u| uuid_text(*u) == *m))
-            .collect();
-        let names: horizon_client::fast_hash::FxHashSet<&str> = members.into_iter().collect();
+        // owner's. Its name is its UUID's text (or a remote player's name), and the board knows
+        // the holders that are such texts, so an entity none of them names, with no tame owner,
+        // has no team: the answer `team_with_owner` gives, without formatting its name. Nothing
+        // here reads every holder: servers put tens of thousands on teams.
+        let board = &self.score.board;
         horizon_client::mobs::Teams {
             player: self.player_team(),
             mobs: self
@@ -937,12 +933,12 @@ impl Game<'_> {
                 .filter_map(|id| {
                     if !tame_owners.contains_key(id) {
                         let own = match self.remote_player_name(*id) {
-                            Some(name) => names.contains(name),
+                            Some(name) => board.players_team(name).is_some(),
                             None => self
                                 .persist
                                 .uuids
                                 .get(id)
-                                .is_some_and(|u| uuids.contains(u)),
+                                .is_some_and(|u| board.uuid_on_team(u)),
                         };
                         if !own {
                             return None;

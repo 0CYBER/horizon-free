@@ -6,6 +6,7 @@ use crate::{
     fastutil_order::{HashSetOrder, OpenOrder},
     registries::Registries,
     text::{self, Style, Text},
+    uuid::uuid_chars,
 };
 use horizon_core::nbt::Tag;
 use serde_json::Value;
@@ -1336,6 +1337,11 @@ impl Scoreboard {
         self.team_of.keys().map(String::as_str)
     }
 
+    /// Whether the entity with this UUID is on a team by its own name.
+    pub fn uuid_on_team(&self, uuid: &[i32; 4]) -> bool {
+        std::str::from_utf8(&uuid_chars(*uuid)).is_ok_and(|name| self.team_of.contains_key(name))
+    }
+
     // teams
     pub fn team(&self, name: &str) -> Option<&Team> {
         self.team_index.get(name).and_then(|&i| self.teams.get(i))
@@ -1814,6 +1820,46 @@ mod tests {
         assert!(team.players.is_empty());
         assert!(team.players.retained_bytes() > 0);
         assert!(sb.state_bytes() >= team.players.retained_bytes());
+    }
+
+    #[test]
+    fn uuid_members_follow_joins_moves_and_removed_teams() {
+        const PIG: &str = "00000001-0002-0003-0004-000500000006";
+        const COW: &str = "ffffffff-0002-0003-0004-000500000006";
+        let (pig, cow) = (
+            [1, 0x0002_0003, 0x0004_0005, 6],
+            [-1, 0x0002_0003, 0x0004_0005, 6],
+        );
+        let mut sb = Scoreboard::default();
+        sb.add_team("a");
+        sb.add_team("b");
+        sb.add_to_team(PIG, "a");
+        sb.add_to_team(&COW.to_uppercase(), "a");
+        assert!(sb.uuid_on_team(&pig));
+        assert!(!sb.uuid_on_team(&cow), "an entity's name is lower case");
+        sb.add_to_team(COW, "a");
+        sb.add_to_team(PIG, "b");
+        sb.remove_from_team(&COW.to_uppercase());
+        assert!(sb.uuid_on_team(&pig) && sb.uuid_on_team(&cow));
+        sb.remove_team("a");
+        assert!(sb.uuid_on_team(&pig) && !sb.uuid_on_team(&cow));
+        sb.remove_from_team(PIG);
+        assert!(!sb.uuid_on_team(&pig));
+    }
+
+    #[test]
+    fn a_removed_team_of_uuids_leaves_no_charge() {
+        let mut sb = Scoreboard::default();
+        sb.add_team("kept");
+        assert!(sb.add_to_team("00000001-0002-0003-0004-000500000006", "kept"));
+        let before = sb.state_bytes();
+        sb.add_team("gone");
+        for i in 0..1000 {
+            assert!(sb.add_to_team(&format!("{i:08x}-0000-0000-0000-000000000000"), "gone"));
+        }
+        assert!(sb.state_bytes() > before + 1000 * 36);
+        sb.remove_team("gone");
+        assert_eq!(sb.state_bytes(), before);
     }
 
     #[test]

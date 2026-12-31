@@ -1,15 +1,23 @@
 //! UUIDs as vanilla's four-int form, to and from their text form.
 
 pub fn uuid_text(u: [i32; 4]) -> String {
-    let [a, b, c, d] = u.map(|v| v as u32);
     // One allocation: name tags and team lookups ask this of each entity every frame.
-    format!(
-        "{a:08x}-{:04x}-{:04x}-{:04x}-{:04x}{d:08x}",
-        b >> 16,
-        b & 0xffff,
-        c >> 16,
-        c & 0xffff
-    )
+    uuid_chars(u).iter().map(|&b| char::from(b)).collect()
+}
+/// [`uuid_text`] as ASCII, without an allocation.
+pub fn uuid_chars(u: [i32; 4]) -> [u8; 36] {
+    let mut out = [b'-'; 36];
+    let mut at = 0;
+    for (i, byte) in u.into_iter().flat_map(i32::to_be_bytes).enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            at += 1;
+        }
+        for digit in [byte >> 4, byte & 15] {
+            out[at] = b"0123456789abcdef"[usize::from(digit)];
+            at += 1;
+        }
+    }
+    out
 }
 pub fn uuid_from_text(s: &str) -> Option<[i32; 4]> {
     let mut hex = [0u8; 32];
