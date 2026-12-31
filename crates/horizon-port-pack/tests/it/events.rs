@@ -179,7 +179,7 @@ fn labels_give_counterparts_phases_notes_and_new_names() {
     assert_eq!(c.status("TwoEvent"), hooked(&["two_events"]));
     for missing in [
         "ModConfigEvent.Unloading",
-        "RegisterPayloadHandlersEvent",
+        "RegisterPictureInPictureRendererEvent",
         "IPlayerExtension.openMenu",
     ] {
         assert_eq!(c.status(missing), (Status::Missing, None), "{missing}");
@@ -579,6 +579,16 @@ fn a_jar_and_a_pack_are_ranked_by_how_many_mods_use_each_name() {
 
 #[test]
 fn all_api_mapping_targets_compile() {
+    let _ = <dyn mod_api::Registrar>::payload_handlers;
+    let _ = <dyn mod_api::Registrar>::client_payload_handlers;
+    let _ = <dyn mod_api::Registrar as mod_api::BlockEntitiesRegistrar>::provide_block_entity_capability;
+    let _ = <dyn mod_api::Registrar as mod_api::BlocksRegistrar>::provide_block_capability;
+    let _ = <dyn mod_api::Registrar as mod_api::ItemsRegistrar>::provide_item_capability;
+    let _ = <dyn mod_api::Registrar as mod_api::EntitiesRegistrar>::provide_entity_capability;
+    let _ =
+        <dyn mod_api::Registrar as mod_api::DatapackRegistriesRegistrar>::declare_datapack_registry;
+    let _ = <dyn mod_api::Registrar>::declare_registry::<u32>;
+    let _ = <dyn mod_api::Registrar as mod_api::ItemsRegistrar>::register_tooltip_appender;
     let _ = <dyn mod_api::Registrar as mod_api::KeyMappingsRegistrar>::register_key_mapping;
     let _ =
         <dyn mod_api::Registrar as mod_api::EntityAttributesRegistrar>::declare_entity_attributes;
@@ -604,6 +614,27 @@ fn all_api_mapping_targets_compile() {
 fn every_api_mapping_has_the_expected_target() {
     let catalog = Catalog::parse(r#"{"hooks":[]}"#).unwrap();
     for (event, target) in [
+        (
+            "RegisterPayloadHandlersEvent",
+            "Registrar::payload_handlers",
+        ),
+        (
+            "RegisterClientPayloadHandlersEvent",
+            "Registrar::client_payload_handlers",
+        ),
+        (
+            "RegisterCapabilitiesEvent",
+            "Registrar::block_entity_capability / block_capability / item_capability / entity_capability",
+        ),
+        (
+            "DataPackRegistryEvent.NewRegistry",
+            "Registrar::declare_datapack_registry",
+        ),
+        ("NewRegistryEvent", "Registrar::declare_registry"),
+        (
+            "RegisterTooltipAppendersEvent",
+            "Registrar::register_tooltip_appender",
+        ),
         (
             "RegisterKeyMappingsEvent",
             "Registrar::register_key_mapping",

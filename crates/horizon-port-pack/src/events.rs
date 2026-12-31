@@ -137,7 +137,28 @@ const PARENTS: [(&str, &[&str]); 1] = [("ModConfigEvent", &["Loading", "Reloadin
 /// calls from `Hooks::register`; a NeoForge capability is the capability key
 /// a mod asks or answers by. The rustdoc of each method and key in
 /// `horizon-mod-api` names the NeoForge name it stands under here.
-const API: [(&str, &str); 15] = [
+const API: [(&str, &str); 21] = [
+    (
+        "RegisterPayloadHandlersEvent",
+        "Registrar::payload_handlers",
+    ),
+    (
+        "RegisterClientPayloadHandlersEvent",
+        "Registrar::client_payload_handlers",
+    ),
+    (
+        "RegisterCapabilitiesEvent",
+        "Registrar::block_entity_capability / block_capability / item_capability / entity_capability",
+    ),
+    (
+        "DataPackRegistryEvent.NewRegistry",
+        "Registrar::declare_datapack_registry",
+    ),
+    ("NewRegistryEvent", "Registrar::declare_registry"),
+    (
+        "RegisterTooltipAppendersEvent",
+        "Registrar::register_tooltip_appender",
+    ),
     (
         "RegisterKeyMappingsEvent",
         "Registrar::register_key_mapping",

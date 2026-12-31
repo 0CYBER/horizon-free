@@ -449,7 +449,9 @@ what they carry. `RegisterEvent.RegisterHelper` is the helper `RegisterEvent` ha
 gets `RegisterEvent`'s hooks.
 
 The mod API answers are the registration events a `Registrar` method replaces
-(`RegisterKeyMappingsEvent`, `EntityAttributeCreationEvent` and `…ModificationEvent`,
+(`RegisterPayloadHandlersEvent`, `RegisterClientPayloadHandlersEvent`, `RegisterCapabilitiesEvent`,
+`DataPackRegistryEvent.NewRegistry`, `NewRegistryEvent`, `RegisterTooltipAppendersEvent`,
+`RegisterKeyMappingsEvent`, `EntityAttributeCreationEvent` and `…ModificationEvent`,
 `RegisterSpawnPlacementsEvent`, `RegisterTicketControllersEvent`) and the capabilities with no hook
 label of their own, which get their key (`mod_api::FLUIDS` for `Capabilities.Fluid.BLOCK`).
 
