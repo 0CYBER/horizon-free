@@ -258,7 +258,7 @@ impl Hub {
     ) -> Vec<Vec<Guest>> {
         let mut out: Vec<Vec<Guest>> = (0..regions).map(|_| Vec::new()).collect();
         let mut kept = Vec::with_capacity(self.guests.len());
-        for g in self.guests.take_rows() {
+        for mut g in self.guests.take_rows() {
             // Virtual operators stay pinned to the server-thread hub so region splits never
             // move or duplicate them across hubs.
             match (!g.is_virtual_operator())
@@ -272,6 +272,7 @@ impl Hub {
                     self.lan
                         .shared
                         .roster_lend_scoreboard(g.conn, g.scoreboard.clone());
+                    g.advancement_save = Default::default();
                     out[r].push(g)
                 }
                 _ => kept.push(g),
@@ -312,8 +313,9 @@ impl Hub {
         }
         let mut out = Vec::new();
         let mut kept = Vec::with_capacity(self.guests.len());
-        for g in self.guests.take_rows() {
+        for mut g in self.guests.take_rows() {
             if conns.contains(&g.conn) && !g.is_virtual_operator() {
+                g.advancement_save = Default::default();
                 out.push(g);
             } else {
                 kept.push(g);
@@ -326,10 +328,12 @@ impl Hub {
     /// so unlike [`Hub::take_guests_back`] nothing of the server's roster changes hands.
     pub fn take_peer_guests(&mut self, peer: &mut Hub) {
         self.ticks = self.ticks.max(peer.ticks);
-        for guest in peer.guests.iter() {
+        let mut guests = peer.guests.take_rows();
+        for guest in &mut guests {
             guest.trace_handoff("merge");
+            guest.advancement_save = Default::default();
         }
-        self.guests.extend(peer.guests.take_rows());
+        self.guests.extend(guests);
         self.native_menu_events.append(&mut peer.native_menu_events);
         self.native_tracking.append(&mut peer.native_tracking);
         self.attachment_snapshots
@@ -353,6 +357,7 @@ impl Hub {
         // What the server sent their clients of the scoreboard meanwhile.
         let mut guests = region.guests.take_rows();
         for g in &mut guests {
+            g.advancement_save = Default::default();
             if let Some(view) = self.lan.shared.roster_return_scoreboard(g.conn) {
                 g.scoreboard = view;
             }

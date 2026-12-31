@@ -1,0 +1,2 @@
+horizon-client game::region_saves::tests::region_autosave_repairs_player_records_and_flush_rewrites_both lib daily resources
+horizon-client game::lan::waiting_owner_save_tests::integrated_owner_autosave_updates_statistics_without_rewriting_progress lib daily resources

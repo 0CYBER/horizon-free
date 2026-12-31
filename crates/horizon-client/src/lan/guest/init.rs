@@ -385,6 +385,7 @@ impl Guest {
             recipe_book: Default::default(),
             selected_tab: None,
             advancements: Default::default(),
+            advancement_save: Default::default(),
             advancements_loaded: false,
             advancements_read_failed: false,
             advancements_visible: Vec::new(),

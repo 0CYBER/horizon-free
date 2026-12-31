@@ -574,7 +574,7 @@ impl Game<'_> {
                             let save = self.regions.tasks.arrivals.begin_save();
                             self.arrivals_saved_here(save, 0);
                         }
-                        self.save_game_metadata(false)?;
+                        self.save_game_metadata(false, true)?;
                         tickets?;
                         save.stage = Stage::Writes {
                             retry_attachments: attachments.is_err(),

@@ -877,6 +877,7 @@ pub struct Guest {
     /// see (empty before the first packet), and those whose progress
     /// changed since (`progressChanged`).
     pub advancements: crate::advancements::Progress,
+    pub advancement_save: crate::save::AdvancementSave,
     pub advancements_loaded: bool,
     pub advancements_read_failed: bool,
     pub advancements_visible: Vec<bool>,

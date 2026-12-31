@@ -1264,7 +1264,7 @@ impl Game<'_> {
             if !g.stats.loaded {
                 return Err("merchant stats not loaded".into());
             }
-            g.save_stats();
+            g.save_stats(true);
             let uuid = g.level.player_uuid.ok_or("merchant stats UUID")?;
             let path = super::stats::player_json(&g.world_root, "stats", uuid);
             let raw = std::fs::read_to_string(path)?;

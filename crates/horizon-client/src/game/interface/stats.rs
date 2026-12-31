@@ -10,7 +10,7 @@ use horizon_core::random::RandomSource;
 pub(super) use horizon_gameplay::stats::read_advancements_json;
 pub(super) use horizon_gameplay::stats::{
     Stats, load_advancements_json, locate_player_json, player_json, read_stats_json,
-    write_player_json, write_player_json_fenced,
+    write_player_json,
 };
 use horizon_gameplay::stats::{namespaced, phantom_group_size};
 use std::path::PathBuf;
@@ -129,12 +129,12 @@ impl Game<'_> {
         }
     }
     /// `ServerStatsCounter.save`.
-    pub(super) fn save_stats(&self) {
+    pub(super) fn save_stats(&self, full: bool) {
         if !self.stats.loaded || self.remote.is_some() || self.no_player_here() {
             return;
         }
         if let Some(path) = self.stats_path() {
-            self.stats.write(&path);
+            self.stats.write_fenced(&path, None, full);
         }
     }
     /// `ServerPlayer.awardStat`: `n` more of the statistic `ty` (a bare type

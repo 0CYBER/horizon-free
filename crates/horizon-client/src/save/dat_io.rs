@@ -635,12 +635,81 @@ pub(super) fn stage_and_replace(
     root: &Path,
     old: Option<fs::Permissions>,
 ) -> std::io::Result<Replaced> {
+    if !stage_and_rename(path, bytes, abandoned, old, true)? {
+        return Ok(Replaced::Abandoned);
+    }
+    let mut below_root = path.ancestors().take_while(|at| *at != root);
+    Ok(match below_root.try_for_each(sync_folder) {
+        Ok(()) => Replaced::Durable,
+        Err(e) => Replaced::Unsynced(e),
+    })
+}
+
+/// The last advancement file this player synced in this game. Never transferred between games.
+#[derive(Default)]
+pub struct AdvancementSave(Mutex<Option<(PathBuf, Vec<u8>)>>);
+
+impl AdvancementSave {
+    pub fn write(
+        &self,
+        path: &Path,
+        json: &serde_json::Value,
+        abandoned: Option<&std::sync::atomic::AtomicBool>,
+        full: bool,
+    ) -> std::io::Result<()> {
+        let mut saved = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        // A failed folder sync can leave matching bytes visible after the rename.
+        let previous = saved.take();
+        let bytes = serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?;
+        let unchanged = !full
+            && previous.is_some_and(|(file, old)| file == path && old == bytes)
+            && matches_on_disk(path, &bytes).unwrap_or(false);
+        if unchanged || write_durable_fenced(path, &bytes, abandoned)? {
+            *saved = Some((path.to_owned(), bytes));
+        }
+        Ok(())
+    }
+}
+
+fn matches_on_disk(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    use std::io::Read;
+    // A previous writer may already have passed its last abandonment check.
+    let turn = turn_at(path);
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() != bytes.len() as u64 {
+        return Ok(false);
+    }
+    let file = horizon_core::no_follow::open(fs::OpenOptions::new().read(true), path)?;
+    let mut current = Vec::with_capacity(bytes.len() + 1);
+    file.take(bytes.len() as u64 + 1)
+        .read_to_end(&mut current)?;
+    Ok(current == bytes)
+}
+
+/// Like [`write_durable_fenced`], but leave both file and directory writeback to the OS.
+/// The rename is atomic for readers, but a power loss can lose the file's contents.
+pub fn write_buffered_fenced(
+    path: &Path,
+    bytes: &[u8],
+    abandoned: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<bool> {
+    stage_and_rename(path, bytes, abandoned, None, false)
+}
+
+fn stage_and_rename(
+    path: &Path,
+    bytes: &[u8],
+    abandoned: Option<&std::sync::atomic::AtomicBool>,
+    old: Option<fs::Permissions>,
+    sync: bool,
+) -> std::io::Result<bool> {
     if let Some(abandoned) = abandoned {
         let ours = || !abandoned.load(std::sync::atomic::Ordering::Acquire);
         if !ours() {
-            return Ok(Replaced::Abandoned);
+            return Ok(false);
         }
-        return write_durable_at(path, &own_staging(path)?, bytes, ours, root, old);
+        return write_at(path, &own_staging(path)?, bytes, ours, sync, old);
     }
     let dir = path
         .parent()
@@ -649,7 +718,7 @@ pub(super) fn stage_and_replace(
     fs::create_dir_all(dir)?;
     let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
     let temporary = path.with_file_name(format!("{file}_new"));
-    write_durable_at(path, &temporary, bytes, || true, root, old)
+    write_at(path, &temporary, bytes, || true, sync, old)
 }
 
 /// [`write_durable_io`] for a region's game, whose mark `abandoned` is, with the checks and the
@@ -683,14 +752,14 @@ pub fn replace_file_fenced(
     stage_and_replace(path, bytes, abandoned, root, old)
 }
 
-pub(super) fn write_durable_at(
+fn write_at(
     path: &Path,
     temporary: &Path,
     bytes: &[u8],
     allow_commit: impl Fn() -> bool,
-    root: &Path,
+    sync: bool,
     old: Option<fs::Permissions>,
-) -> std::io::Result<Replaced> {
+) -> std::io::Result<bool> {
     use std::io::Write;
     let options = fs::OpenOptions::new();
     #[cfg(unix)]
@@ -705,7 +774,7 @@ pub(super) fn write_durable_at(
     let written = old
         .map_or(Ok(()), |old| file.set_permissions(old))
         .and_then(|()| file.write_all(bytes))
-        .and_then(|()| file.sync_all());
+        .and_then(|()| if sync { file.sync_all() } else { Ok(()) });
     drop(file);
     let placed = written.and_then(|()| {
         let turn = turn_at(path);
@@ -717,13 +786,8 @@ pub(super) fn write_durable_at(
     });
     if !matches!(placed, Ok(true)) {
         let _ = fs::remove_file(temporary);
-        return placed.map(|_| Replaced::Abandoned);
     }
-    let mut below_root = path.ancestors().take_while(|at| *at != root);
-    Ok(match below_root.try_for_each(sync_folder) {
-        Ok(()) => Replaced::Durable,
-        Err(e) => Replaced::Unsynced(e),
-    })
+    placed
 }
 
 /// The folder of `path` synced, so that a rename into it is on the disk (POSIX; Windows has

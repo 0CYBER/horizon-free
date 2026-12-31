@@ -538,7 +538,7 @@ impl Game<'_> {
             }
         }
         if let Some(host) = self.lan.as_ref() {
-            self.save_guest_records(host, guest);
+            self.save_guest_records(host, guest, true);
         }
     }
 
