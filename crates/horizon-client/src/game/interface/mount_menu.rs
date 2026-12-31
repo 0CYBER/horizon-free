@@ -522,8 +522,9 @@ impl Game<'_> {
         if !m.silent
             && let Some(sound) = sound
         {
+            let (seed, source) = (m.random.next_long(), m.sound_source().index());
             self.audio
-                .play_seeded(&sound, Some(feet), 1.0, 1.0, m.random.next_long(), None);
+                .play_seeded(&sound, Some(feet), 1.0, 1.0, seed, Some(source));
         }
         self.consume_held_for_transfer();
         self.mob_equip_event(id, feet, true);

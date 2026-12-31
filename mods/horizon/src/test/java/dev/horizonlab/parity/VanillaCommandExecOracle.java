@@ -1526,16 +1526,42 @@ public final class VanillaCommandExecOracle {
                     }
                     case "second_sounds" -> {
                         String filter = op.has("filter") ? op.get("filter").getAsString() : "";
-                        JsonArray names = new JsonArray();
+                        boolean detail = op.has("detail") && op.get("detail").getAsBoolean();
+                        JsonArray sounds = new JsonArray();
                         for (Object sent; (sent = secondChannel.readOutbound()) != null; ) {
+                            JsonArray rest = new JsonArray();
                             String name = switch (sent) {
-                                case net.minecraft.network.protocol.game.ClientboundSoundPacket p -> p.getSound().value().location().toString();
-                                case net.minecraft.network.protocol.game.ClientboundSoundEntityPacket p -> p.getSound().value().location().toString();
+                                case net.minecraft.network.protocol.game.ClientboundSoundPacket p -> {
+                                    JsonArray at = new JsonArray();
+                                    at.add(p.getX());
+                                    at.add(p.getY());
+                                    at.add(p.getZ());
+                                    rest.add(at);
+                                    rest.add(p.getSource().ordinal());
+                                    rest.add((double) p.getVolume());
+                                    rest.add((double) p.getPitch());
+                                    yield p.getSound().value().location().toString();
+                                }
+                                case net.minecraft.network.protocol.game.ClientboundSoundEntityPacket p -> {
+                                    rest.add(com.google.gson.JsonNull.INSTANCE);
+                                    rest.add(p.getSource().ordinal());
+                                    rest.add((double) p.getVolume());
+                                    rest.add((double) p.getPitch());
+                                    yield p.getSound().value().location().toString();
+                                }
                                 default -> null;
                             };
-                            if (name != null && name.contains(filter)) names.add(name);
+                            if (name == null || !name.contains(filter)) continue;
+                            if (detail) {
+                                JsonArray sound = new JsonArray();
+                                sound.add(name);
+                                sound.add(rest);
+                                sounds.add(sound);
+                            } else {
+                                sounds.add(name);
+                            }
                         }
-                        out.append(gson.toJson(stateRecord("second_sounds", op, names))).append('\n');
+                        out.append(gson.toJson(stateRecord("second_sounds", op, sounds))).append('\n');
                     }
                     case "mob_target" -> {
                         String name = "no such mob";

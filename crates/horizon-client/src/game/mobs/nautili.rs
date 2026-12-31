@@ -22,10 +22,21 @@ impl Game<'_> {
         }
         self.fill_held(ItemStack::new("minecraft:water_bucket", 1));
     }
+    /// `LivingEntity.makeSound`, which draws the pitch from the nautilus's own
+    /// random before `Entity.playSound` finds it silent.
     fn nautilus_sound(&mut self, index: usize, sound: &str) {
-        let at = self.mobs[index].center();
-        self.audio
-            .play(&format!("minecraft:{sound}"), Some(at), 1.0, 1.0);
+        let m = &mut self.mobs[index];
+        let pitch = m.voice_pitch();
+        if !m.silent {
+            let feet = [m.position.x, m.position.y, m.position.z];
+            self.audio.play_on(
+                m.sound_source().index(),
+                &format!("minecraft:{sound}"),
+                Some(feet),
+                1.0,
+                pitch,
+            );
+        }
     }
     /// `AbstractNautilus.interact` (`super.interact` is `Mob.interact`): any
     /// click on a nautilus, used or not, makes it persistent before its own
@@ -131,12 +142,17 @@ impl Game<'_> {
                     m,
                     horizon_items::equipment::SADDLE,
                 );
-                let sound = nautilus::saddle_sound(m);
-                self.nautilus_sound(index, sound);
+                let id = m.id;
+                let feet = [m.position.x, m.position.y, m.position.z];
+                // LivingEntity.onEquipItem: a silent mob draws no seed.
+                if !m.silent {
+                    let sound = format!("minecraft:{}", nautilus::saddle_sound(m));
+                    let (seed, source) = (m.random.next_long(), m.sound_source().index());
+                    self.audio
+                        .play_seeded(&sound, Some(feet), 1.0, 1.0, seed, Some(source));
+                }
                 self.consume_held_for_transfer();
-                let id = self.mobs[index].id;
-                let pos = self.mobs[index].position;
-                self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);
+                self.mob_equip_event(id, feet, true);
                 return true;
             }
             let m = &self.mobs[index];

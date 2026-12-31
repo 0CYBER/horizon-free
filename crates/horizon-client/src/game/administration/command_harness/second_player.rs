@@ -218,26 +218,43 @@ impl Game<'_> {
     }
 
     /// The names of the sounds the second player was sent since the last
-    /// look, those that contain `filter`.
+    /// look, those that contain `filter`. With `detail`, each one's place,
+    /// category, volume and pitch too; an entity's sound has no place.
     pub(super) fn second_sounds(&mut self, second: &SecondPlayer, op: &Value) -> Result<Value> {
         let filter = op["filter"].as_str().unwrap_or("");
+        let detail = op["detail"] == true;
         let hub = self.harness_hub()?;
-        let names: Vec<String> = second
+        let sounds: Vec<Value> = second
             .packets()
             .filter_map(|packet| match packet {
-                Clientbound::Sound(p) => Some(p.sound),
-                Clientbound::SoundEntity(p) => Some(p.sound),
+                Clientbound::Sound(p) => {
+                    let at = [p.x, p.y, p.z].map(|eighths| f64::from(eighths) / 8.0);
+                    Some((p.sound, json!([at, p.source, p.volume, p.pitch])))
+                }
+                Clientbound::SoundEntity(p) => {
+                    Some((p.sound, json!([null, p.source, p.volume, p.pitch])))
+                }
                 _ => None,
             })
-            .filter_map(|(id, inline)| match inline {
-                Some((name, _)) => Some(name),
-                None => hub
-                    .registry_name("minecraft:sound_event", id)
-                    .map(str::to_owned),
+            .filter_map(|((id, inline), rest)| {
+                let name = match inline {
+                    Some((name, _)) => Some(name),
+                    None => hub
+                        .registry_name("minecraft:sound_event", id)
+                        .map(str::to_owned),
+                };
+                Some((name?, rest))
             })
-            .filter(|name| name.contains(filter))
+            .filter(|(name, _)| name.contains(filter))
+            .map(|(name, rest)| {
+                if detail {
+                    json!([name, rest])
+                } else {
+                    json!(name)
+                }
+            })
             .collect();
-        Ok(state_record("second_sounds", op, json!(names)))
+        Ok(state_record("second_sounds", op, json!(sounds)))
     }
 
     /// The warden's `DISTURBANCE_LOCATION`, which no command reads.
