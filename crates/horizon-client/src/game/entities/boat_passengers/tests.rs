@@ -399,3 +399,81 @@ fn a_vehicle_does_not_pick_up_the_mob_that_carries_it() {
         assert_eq!(game.mobs[1].extra.mount, Some(71));
     });
 }
+
+/// A boat at `at` that a mod answered `width` for.
+fn boat_of_width(id: u32, at: Vec3, width: Option<f32>) -> super::super::boats::Boat {
+    let mut boat = super::super::boats::Boat::new(id, "oak".into(), at, 0.0);
+    let vanilla = boat.vanilla_dims();
+    boat.size_answer = Some(horizon_client::pose::SizeAnswer {
+        pose: mod_api::Pose::Standing,
+        vanilla,
+        size: width.map(|w| [w, vanilla[1], vanilla[2]]),
+    });
+    boat
+}
+
+/// `AbstractBoat.hasEnoughSpaceFor` measures the boat it is asked of, whatever size a mod
+/// gave it. A pig is 0.9 blocks wide, a horse 1.3964844 and a normal boat 1.375.
+#[test]
+#[ignore = "daily"]
+fn a_boat_resized_by_a_mod_picks_up_the_mobs_that_fit_it() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let at = Vec3::new(0.0, 0.86875, 0.0);
+        for (id, (mob, width, boards)) in (72..).zip([
+            ("minecraft:horse", None, false),
+            ("minecraft:horse", Some(3.0), true),
+            ("minecraft:pig", None, true),
+            ("minecraft:pig", Some(0.7), false),
+        ]) {
+            game.boats.clear();
+            game.mobs.clear();
+            let kind = game.res.mob_types().get(mob).unwrap().clone();
+            game.mobs.push(Mob::new(id, kind, at, 0.0));
+            game.boats.push(boat_of_width(71, at, width));
+            // The mob joined first, so one that fits takes its turn before the boat's.
+            let (join, area) = (game.boats[0].join, game.boats[0].bounds());
+            let turn = super::super::creatures::PickupVehicle::Boat {
+                width: game.boats[0].width(),
+            };
+            let early = game
+                .pre_tick_mobs_before_vehicle(71, join, area, turn)
+                .unwrap();
+            assert_eq!(early, boards, "{mob} and a boat {width:?} wide");
+            game.mobs.update(0, |m| m.position = at);
+            game.boat_contacts(0);
+            assert_eq!(
+                game.mobs[0].extra.mount,
+                boards.then_some(71),
+                "{mob} and a boat {width:?} wide"
+            );
+        }
+    });
+}
+
+/// `Spider.getVehicleAttachmentPoint` reads the boat's own width: 0.3125 below the seat in
+/// one no wider than the spider's 1.4 blocks, and on the seat, a third of the boat's
+/// height up, in a wider one.
+#[test]
+#[ignore = "daily"]
+fn a_spider_sits_by_the_width_a_mod_gave_its_boat() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let at = Vec3::new(0.0, 64.0, 0.0);
+        let kind = game
+            .res
+            .mob_types()
+            .get("minecraft:spider")
+            .unwrap()
+            .clone();
+        for (width, y) in [(None, 63.875), (Some(3.0), 64.1875)] {
+            game.boats.clear();
+            game.mobs.clear();
+            game.boats.push(boat_of_width(71, at, width));
+            let mut spider = Mob::new(72, kind.clone(), at, 0.0);
+            spider.extra.mount = Some(71);
+            game.mobs.push(spider);
+            game.position_riders();
+            let got = game.mobs[0].position.y;
+            assert!((got - y).abs() < 1.0e-6, "{got} in a boat {width:?} wide");
+        }
+    });
+}

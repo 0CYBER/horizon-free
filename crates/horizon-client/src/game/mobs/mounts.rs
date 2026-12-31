@@ -964,12 +964,7 @@ impl Game<'_> {
             poses: rider_poses(p),
             main_arm_left: self.settings.main_hand_left,
         };
-        boat_dismount_location(
-            boat.position,
-            boat.bounds(),
-            &rider,
-            &GameDismountWorld(self),
-        )
+        boat_dismount_location(boat, &rider, &GameDismountWorld(self))
     }
     /// `AbstractBoat.getDismountLocationForPassenger` for a mob rider: standing only
     /// (`LivingEntity.getDismountPoses`), in its own box.
@@ -984,12 +979,7 @@ impl Game<'_> {
         m: &Mob,
     ) -> (Vec3, Option<Pose>) {
         let rider = mob_rider(m);
-        boat_dismount_location(
-            boat.position,
-            boat.bounds(),
-            &rider,
-            &GameDismountWorld(self),
-        )
+        boat_dismount_location(boat, &rider, &GameDismountWorld(self))
     }
 
     /// `getDismountLocationForPassenger` for a mob rider off a mob vehicle:
@@ -1045,7 +1035,7 @@ impl Game<'_> {
         };
         let world = GameDismountWorld(self);
         if let Some(boat) = self.boat_object(vehicle) {
-            return Some(boat_dismount_location(boat.position, boat.bounds(), &rider, &world).0);
+            return Some(boat_dismount_location(boat, &rider, &world).0);
         }
         if let Some(mount) = self.mob_object(vehicle) {
             if mount.species() == Species::HappyGhast {
@@ -1675,16 +1665,15 @@ fn animal_dismount_location(
 /// of the rider's dismount poses that fits there; on top of the boat when the
 /// block below that spot is water or nothing fits.
 fn boat_dismount_location(
-    position: Vec3,
-    bounds: Aabb,
+    boat: &super::boats::Boat,
     rider: &Rider,
     world: &impl DismountWorld,
 ) -> (Vec3, Option<Pose>) {
     // this.getBbWidth() * Mth.SQRT_OF_TWO, a float product widened to double.
-    let vehicle = f64::from(super::boats::WIDTH as f32 * std::f32::consts::SQRT_2);
+    let vehicle = f64::from(boat.width() * std::f32::consts::SQRT_2);
     let direction = escape_vector(vehicle, f64::from(rider.width), rider.yaw);
-    let (x, z) = (position.x + direction.x, position.z + direction.z);
-    let top = bounds.max_position().y;
+    let (x, z) = (boat.position.x + direction.x, boat.position.z + direction.z);
+    let top = boat.bounds().max_position().y;
     // BlockPos.containing(targetX, getBoundingBox().maxY, targetZ) and below().
     let target = [x.floor() as i32, top.floor() as i32, z.floor() as i32];
     let below = [target[0], target[1] - 1, target[2]];
@@ -1706,7 +1695,7 @@ fn boat_dismount_location(
         }
     }
     // Entity.getDismountLocationForPassenger: on top of the boat's box.
-    (Vec3::new(position.x, top, position.z), None)
+    (Vec3::new(boat.position.x, top, boat.position.z), None)
 }
 /// `Entity.getCollisionHorizontalEscapeVector`: out of the vehicle's box
 /// along `yaw`, to the edge of the square it spans.

@@ -669,7 +669,9 @@ impl Game<'_> {
                             .bounds()
                             .expand_towards(self.boats[i].velocity)
                             .inflate(Vec3::new(3.0, 2.0, 3.0)),
-                        super::creatures::PickupVehicle::Boat,
+                        super::creatures::PickupVehicle::Boat {
+                            width: self.boats[i].width(),
+                        },
                     )?
                 {
                     driven = self.guest_vehicles();

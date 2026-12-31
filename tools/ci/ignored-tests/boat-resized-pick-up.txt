@@ -1,0 +1,2 @@
+horizon-client game::boat_passengers::tests::a_boat_resized_by_a_mod_picks_up_the_mobs_that_fit_it lib daily resources
+horizon-client game::boat_passengers::tests::a_spider_sits_by_the_width_a_mod_gave_its_boat lib daily resources

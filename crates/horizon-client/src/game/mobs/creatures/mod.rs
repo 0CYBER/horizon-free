@@ -266,7 +266,10 @@ impl MobTickFilter<'_> {
 /// moving (`ServerLevel.tickNonPassenger`).
 #[derive(Clone, Copy)]
 pub(in crate::game) enum PickupVehicle {
-    Boat,
+    /// With its `Entity.getBbWidth`, which a mod may have changed.
+    Boat {
+        width: f32,
+    },
     Cart,
 }
 /// Mob-system state owned by the game.

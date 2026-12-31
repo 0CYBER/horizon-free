@@ -588,8 +588,8 @@ impl DismountWorld for Shore {
 /// 0.5: the spot ahead is out of the boat's box at x 1.772, in the cell at x 1.
 fn boat_dismount_east(shore: &Shore) -> (Vec3, Option<Pose>) {
     let at = Vec3::new(0.5, 64.0, 0.5);
-    let bounds = crate::game::boats::Boat::bounds_at(at);
-    boat_dismount_location(at, bounds, &player(-90.0), shore)
+    let boat = crate::game::boats::Boat::new(1, "oak".into(), at, 0.0);
+    boat_dismount_location(&boat, &player(-90.0), shore)
 }
 
 fn assert_ahead(at: Vec3, y: f64) {
@@ -597,6 +597,28 @@ fn assert_ahead(at: Vec3, y: f64) {
     assert!((at.x - 1.772_27).abs() < 1.0e-4, "{at:?}");
     assert!((at.z - 0.5).abs() < 1.0e-6, "{at:?}");
     assert_eq!(at.y, y, "{at:?}");
+}
+
+/// `AbstractBoat.getDismountLocationForPassenger` steps out by the boat's own width,
+/// so out of the box of one that a mod made three blocks wide.
+#[test]
+fn getting_out_of_a_boat_a_mod_widened_lands_outside_it() {
+    let shore = Shore {
+        boxes: Vec::new(),
+        holes: Vec::new(),
+    };
+    let at = Vec3::new(0.5, 64.0, 0.5);
+    let mut boat = crate::game::boats::Boat::new(1, "oak".into(), at, 0.0);
+    let vanilla = boat.vanilla_dims();
+    boat.size_answer = Some(horizon_client::pose::SizeAnswer {
+        pose: Pose::Standing.into(),
+        vanilla,
+        size: Some([3.0, vanilla[1], vanilla[2]]),
+    });
+    let (out, pose) = boat_dismount_location(&boat, &player(-90.0), &shore);
+    // (3.0f * SQRT_OF_TWO + 0.6 + 1e-5) / 2 out of the boat's centre.
+    assert!((out.x - 2.921_33).abs() < 1.0e-4, "{out:?}");
+    assert_eq!((out.y, pose), (64.0, Some(Pose::Standing)));
 }
 
 /// `AbstractBoat.getDismountLocationForPassenger` keeps the block below the

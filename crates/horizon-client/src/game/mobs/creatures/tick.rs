@@ -139,13 +139,13 @@ impl Game<'_> {
                     ) && horizon_gameplay::minecarts::can_ride_cart(m.species(), 0)
                         && &*m.kind.id != "minecraft:player"
                 }
-                PickupVehicle::Boat => {
+                PickupVehicle::Boat { width } => {
                     horizon_gameplay::minecarts::offered_pickup(
                         m.pushable(),
                         m.species(),
                         m.alive(),
                     ) && super::boat_passengers::species_can_ride(m.species())
-                        && m.width() < super::boats::WIDTH as f32
+                        && m.width() < width
                         && !self.entity_type_is("minecraft:cannot_be_pushed_onto_boats", &m.kind.id)
                 }
             };
