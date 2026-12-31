@@ -40,10 +40,6 @@ impl Revised {
         self.touch_all();
         self.map.iter_mut()
     }
-    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut BlockEntity> {
-        self.touch_all();
-        self.map.values_mut()
-    }
     fn touch_all(&mut self) {
         for pos in self.map.keys() {
             self.revisions.insert(*pos, next_token());

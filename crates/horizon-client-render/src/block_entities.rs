@@ -190,6 +190,8 @@ pub struct BlockEntities {
     /// client ticks. One taken out stays in the set until `put` or `remove`; `listed` hides it
     /// while it is out of the map.
     listed: [FxHashSet<Pos>; LISTED_KINDS],
+    /// Whether a brushable block was lent out to be changed since `settle_brushables`.
+    brushables_lent: bool,
     /// Every block entity's position by chunk, including one taken out only until `take`
     /// unindexes it. Unloading a chunk reads this instead of the whole map.
     by_chunk: FxHashMap<(i32, i32), FxHashSet<Pos>>,
@@ -348,6 +350,9 @@ pub enum Listed {
     Beacon,
     Vault,
     Campfire,
+    /// Suspicious sand and gravel that may show an item: maps use them as terrain by the ten
+    /// thousand, so those no one has brushed stay out. One lent out to be changed is listed
+    /// whatever it holds, until [`BlockEntities::settle_brushables`].
     Brushable,
     Shelf,
     /// A client ticks spawners, trial spawners and vaults near the player, and potent sulfur
@@ -366,13 +371,28 @@ fn listed_kind(entity: &BlockEntity) -> Option<Listed> {
         BlockEntity::Beacon(_) => Some(Listed::Beacon),
         BlockEntity::Vault(_) => Some(Listed::Vault),
         BlockEntity::Campfire(_) => Some(Listed::Campfire),
-        BlockEntity::Brushable(_) => Some(Listed::Brushable),
+        BlockEntity::Brushable(b) => {
+            (b.item.is_some() && b.hit_direction.is_some()).then_some(Listed::Brushable)
+        }
         BlockEntity::Shelf(_) => Some(Listed::Shelf),
         BlockEntity::Spawner(_) => Some(Listed::Spawner),
         BlockEntity::TrialSpawner(_) => Some(Listed::TrialSpawner),
         BlockEntity::PotentSulfur(_) => Some(Listed::PotentSulfur),
         BlockEntity::EndGateway(_) => Some(Listed::EndGateway),
         _ => None,
+    }
+}
+
+/// Lists a brushable block whose data the caller may change: it can start showing an item.
+fn note_lent_brushable(
+    listed: &mut [FxHashSet<Pos>; LISTED_KINDS],
+    lent: &mut bool,
+    pos: Pos,
+    entity: &BlockEntity,
+) {
+    if matches!(entity, BlockEntity::Brushable(_)) {
+        *lent = true;
+        listed[Listed::Brushable as usize].insert(pos);
     }
 }
 
@@ -871,6 +891,7 @@ impl BlockEntities {
         self.carried.extend(region.carried.drain());
         self.client_snapshots
             .extend(region.client_snapshots.drain());
+        self.brushables_lent |= region.brushables_lent;
         for (all, part) in self.listed.iter_mut().zip(&mut region.listed) {
             all.extend(part.drain());
         }
@@ -1107,6 +1128,18 @@ impl BlockEntities {
             .iter()
             .filter_map(|pos| Some((pos, self.map.get(pos)?)))
     }
+    /// Takes the brushable blocks lent out since the last call off their list again, but for
+    /// those that now show an item. A frame calls it before it draws them.
+    pub fn settle_brushables(&mut self) {
+        if std::mem::take(&mut self.brushables_lent) {
+            let map = &self.map;
+            // One taken out of the map is noted again when it is put back.
+            self.listed[Listed::Brushable as usize].retain(|pos| {
+                map.get(pos)
+                    .is_none_or(|entity| listed_kind(entity).is_some())
+            });
+        }
+    }
     /// Keeps `pos` listed in `boxes` exactly while `entity` shows a box.
     fn note_box(&mut self, pos: Pos, entity: Option<&BlockEntity>) {
         if entity.is_some_and(shows_box) {
@@ -1206,12 +1239,16 @@ impl BlockEntities {
         if matches!(entity, BlockEntity::Sign(_) | BlockEntity::Skull(_)) {
             self.sign_revision.0 = next_sign_revision();
         }
+        note_lent_brushable(&mut self.listed, &mut self.brushables_lent, *pos, entity);
         Some(entity)
     }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Pos, &mut BlockEntity)> {
         self.wake_all();
         self.bump_sign_revision();
-        self.map.iter_mut()
+        let (listed, lent) = (&mut self.listed, &mut self.brushables_lent);
+        self.map
+            .iter_mut()
+            .inspect(|(pos, entity)| note_lent_brushable(listed, lent, **pos, entity))
     }
     /// Every block entity, read-only and without the revision bumps `iter_mut`
     /// makes: the shared state dump enumerates them without waking anything.
@@ -1219,9 +1256,7 @@ impl BlockEntities {
         self.map.iter()
     }
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut BlockEntity> {
-        self.wake_all();
-        self.bump_sign_revision();
-        self.map.values_mut()
+        self.iter_mut().map(|(_, entity)| entity)
     }
     pub fn sleep(&mut self, pos: Pos) {
         let pos = self.stored(pos);
@@ -1364,6 +1399,7 @@ impl BlockEntities {
         if absent {
             note_listed(&mut self.listed, pos, Some(entity));
         }
+        note_lent_brushable(&mut self.listed, &mut self.brushables_lent, pos, entity);
         if matches!(entity, BlockEntity::Sign(_) | BlockEntity::Skull(_)) {
             self.sign_revision.0 = next_sign_revision();
         }
@@ -1596,6 +1632,7 @@ impl BlockEntities {
             &mut self.attachments,
         );
         let (mods, boxes, listed) = (&mut self.mods, &mut self.boxes, &mut self.listed);
+        let lent = &mut self.brushables_lent;
         let by_chunk = &mut self.by_chunk;
         let generations = &mut self.generations;
         let observer = self.attachment_observer.as_ref();
@@ -1619,6 +1656,9 @@ impl BlockEntities {
                 sign_editors.remove(p);
             } else if matches!(e, BlockEntity::Sign(_) | BlockEntity::Skull(_)) && may_mutate_kept {
                 text_changed = true;
+            }
+            if kept && may_mutate_kept {
+                note_lent_brushable(listed, lent, *p, e);
             }
             kept
         });
@@ -2918,6 +2958,58 @@ mod tests {
         indexed.sort();
         assert_eq!(indexed, keys(&b));
         assert!(b.by_chunk.values().all(|set| !set.is_empty()));
+    }
+
+    #[test]
+    fn only_brushables_that_may_show_an_item_are_listed() {
+        use crate::chunk::block_entity::Brushable;
+        use crate::items::ItemStack;
+        let idle = || BlockEntity::Brushable(Box::default());
+        let shown = || {
+            BlockEntity::Brushable(Box::new(Brushable {
+                item: Some(ItemStack::new("minecraft:diamond", 1)),
+                hit_direction: Some(1),
+                ..Default::default()
+            }))
+        };
+        let listed = |b: &BlockEntities| {
+            let mut v: Vec<Pos> = b.listed(Listed::Brushable).map(|(p, _)| *p).collect();
+            v.sort();
+            v
+        };
+        let (p, q, r) = ((0, 0, 0), (1, 0, 0), (2, 0, 0));
+        let mut b = level();
+        b.load_chunk(vec![(p, idle()), (q, shown()), (r, idle())]);
+        assert_eq!(listed(&b), [q]);
+        // Brushing writes the item and the face through `get_mut`.
+        if let Some(BlockEntity::Brushable(brushed)) = b.get_mut(&p) {
+            brushed.item = Some(ItemStack::new("minecraft:diamond", 1));
+            brushed.hit_direction = Some(1);
+        }
+        assert_eq!(listed(&b), [p, q]);
+        // One lent out and left alone goes again; the brushed ones stay.
+        assert!(b.get_mut(&r).is_some());
+        assert_eq!(listed(&b), [p, q, r]);
+        b.settle_brushables();
+        assert_eq!(listed(&b), [p, q]);
+        // A server's update replaces the whole block entity.
+        b.insert(q, idle());
+        b.insert(r, shown());
+        assert_eq!(listed(&b), [p, r]);
+        b.remove(&p);
+        assert_eq!(listed(&b), [r]);
+        for change in [
+            (|b: &mut BlockEntities| b.iter_mut().for_each(drop)) as fn(&mut BlockEntities),
+            |b| b.values_mut().for_each(drop),
+            |b| b.retain(|_, _| true),
+        ] {
+            b.insert(q, idle());
+            assert_eq!(listed(&b), [r]);
+            change(&mut b);
+            assert_eq!(listed(&b), [q, r]);
+            b.settle_brushables();
+            assert_eq!(listed(&b), [r]);
+        }
     }
 
     #[test]
