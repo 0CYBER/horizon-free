@@ -9,7 +9,7 @@
 use horizon_assets::resource_source::{ResourceRoot, ResourceSource};
 pub mod cit;
 mod display;
-pub use display::ItemDisplayFrame;
+pub use display::{ItemDisplayCache, ItemDisplayFrame};
 #[cfg(test)]
 mod core_tag_tests;
 mod glint_atlas;

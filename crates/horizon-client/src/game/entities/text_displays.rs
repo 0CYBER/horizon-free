@@ -400,8 +400,11 @@ impl Game<'_> {
         };
         let mut displays = std::mem::take(&mut self.text_displays);
         let renderer = &self.pack.item_renderer;
-        let mut items =
-            horizon_client::item_render::ItemDisplayFrame::new(renderer, &self.gui.atlas.sprites);
+        let mut items = horizon_client::item_render::ItemDisplayFrame::new(
+            renderer,
+            &self.gui.atlas.sprites,
+            std::mem::take(&mut self.entity_draw.display_items),
+        );
         let lights = horizon_client::block_entity_render::diffuse_lights(self.nether_lighting());
         for shows in [Shows::Block, Shows::Item] {
             let (kind, span) = if shows == Shows::Block {
@@ -527,6 +530,7 @@ impl Game<'_> {
                 self.mod_entity_post(camera, out);
             }
         }
+        self.entity_draw.display_items = items.finish();
         self.mark_entity(out.len(), "");
         self.text_displays = displays;
     }

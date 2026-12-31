@@ -53,6 +53,7 @@ pub(super) struct Scratch {
     cushion: String,
     layers: Vec<horizon_client::item_render::LayerRender>,
     frames: frames::FrameScratch,
+    pub(super) display_items: horizon_client::item_render::ItemDisplayCache,
 }
 
 /// One cursor per typed list. Prepare its textures, view data and caches once,
