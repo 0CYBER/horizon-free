@@ -110,10 +110,10 @@ ArmorModelSet.get	skip:java		container lookup of baked models
 ArmorModelSet.map	skip:java		container of baked models
 ArmorModelSet.putFrom	skip:java		container of baked models
 ArmorModelSet.bake	skip:data		models are loaded from Horizon's assets, not baked from layer locations
-ArmorStandRenderer.extractRenderState	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_geometry	wiggle, small, marker and poses are read there
-ArmorStandRenderer.submit	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_geometry	small or big model
-ArmorStandRenderer.setupRotations	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_geometry	the wiggle turn after a hit
-ArmorStandRenderer.getRenderType	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_geometry	gap: minor: the translucent marker variant is not split out
+ArmorStandRenderer.extractRenderState	port	crates/horizon-client/src/game/entities/armor_stands/render.rs::Game::armor_stand_geometry	wiggle, small, marker and poses are read there
+ArmorStandRenderer.submit	port	crates/horizon-client/src/game/entities/armor_stands/render.rs::Game::armor_stand_geometry	small or big model
+ArmorStandRenderer.setupRotations	port	crates/horizon-client/src/game/entities/armor_stands/render.rs::Game::armor_stand_geometry	the wiggle turn after a hit
+ArmorStandRenderer.getRenderType	port	crates/horizon-client/src/game/entities/armor_stands/render.rs::Game::armor_stand_geometry	gap: minor: the translucent marker variant is not split out
 ArrowRenderer.submit	inline	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	the arrow model is drawn here, turned by its yaw and pitch
 ArrowRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	arrow yaw and pitch are read here
 AxolotlRenderer.extractRenderState	port	crates/horizon-client/src/mobs/axolotl.rs::Animation::tick	in-water, on-ground, moving and playing-dead factors are updated here; poses in body_anim::axolotl

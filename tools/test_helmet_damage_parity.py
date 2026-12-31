@@ -22,6 +22,7 @@ PARITY_RUST_SCOPE = [
     'crates/horizon-client/src/health.rs',
     'crates/horizon-client/src/game.rs',
     'crates/horizon-client/src/game/mobs/creatures',
+    'crates/horizon-client/src/game/items/potions',
     'crates/horizon-client/src/game/items/potions.rs',
     'crates/horizon-client/src/game/entities/falling_damage',
     'crates/horizon-client/src/game/entities/falling_damage.rs',

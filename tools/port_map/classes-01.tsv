@@ -3,29 +3,29 @@ GlowSquid.aiStep	port	crates/horizon-client/src/mobs/aquatic.rs::glow_squid_ai_s
 GlowSquid.checkGlowSquidSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::GlowSquid arm: 33 blocks below sea level, dark, in water
 GlowSquid.hurtServer	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::hurt_server	Squid's ink and return rule in Mob::hurt_server; aquatic::hurt_server sets dark ticks to 100 under the same last-attacker gate
 WolfSoundVariants	skip:data		registry bootstrap of the wolf sound sets; sounds are in species.rs and finalize.rs
-AbstractDragonPhaseInstance.getTurnSpeed	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_dragon	0.7 / dist / rot turn for every phase but Landing; only applied while a fly target is set
-DragonChargePlayerPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Charging arm: 10-tick countdown once close; gap: minor: no collision re-target
-DragonDeathPhase.doClientTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase
-DragonDeathPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Dying arm sets health 1 or 0; gap: minor: egg found with the leaves-excluded heightmap, vanilla uses MOTION_BLOCKING
-DragonHoldingPatternPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Holding arm; gap: minor: horizontal and vertical collision re-target not tracked (always false)
-DragonHoldingPatternPhase.findNewTarget	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Holding arm: landing roll, strafe pick by egg distance, ring path
-DragonHoldingPatternPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::next_target
-DragonHoldingPatternPhase.onCrystalDestroyed	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::destroy_crystal	sets strafe_request for the killer or the nearest; tick_phase strafes from Holding only
-DragonHoldingPatternPhase.strafePlayer	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	phase switch to Strafe and setTarget (strafe_begin) in the Holding arm and the strafe_request block
-DragonLandingApproachPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	LandingApproach arm; gap: minor: no collision re-target
-DragonLandingApproachPhase.findNewTarget	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	LandingApproach arm: path to the node by the nearest enemy to the egg, last node is the podium
-DragonLandingApproachPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::next_target
-DragonLandingPhase.doClientTick	port	crates/horizon-client/src/game/mobs/dragon.rs::breath_puffs	the fan of dragon breath at the head: eight a tick along getHeadLookVector(1) plus the dragon's motion; every client (single player on its server thread included) breathes it in remote_dragon_phase_tick
-DragonLandingPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Landing arm: sets flame count 0 and goes to Scanning on reaching the podium
-DragonLandingPhase.getTurnSpeed	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_dragon	Landing turn min(rot,40)/rot, the one turn formula that differs from the default
-DragonSittingAttackingPhase.doClientTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	gap: player: the growl is played once at the start of the 40 ticks; vanilla replays it on every client tick
-DragonSittingAttackingPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Attacking arm: 40 ticks then Flaming
-DragonSittingFlamingPhase.doClientTick	port	crates/horizon-client/src/game/mobs/dragon.rs::breath_puffs	on flame ticks 2, 4, 6 and 8: eight starts, each six puffs down the look line; every client breathes it in remote_dragon_phase_tick
-DragonSittingFlamingPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Flaming arm: the flame cloud at tick 10, 200 ticks, flame count 4 leads to Takeoff
-DragonSittingScanningPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Scanning arm; gap: minor: turns every tick, vanilla skips the turn while the target is within 10 degrees of the facing
-DragonTakeoffPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Takeoff arm: first tick finds a new target, later ticks go to Holding once 10 blocks from the podium
-DragonTakeoffPhase.findNewTarget	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Takeoff arm; gap: minor: no path leaves an empty path, vanilla leaves none and searches again next tick
-DragonTakeoffPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::next_target
+AbstractDragonPhaseInstance.getTurnSpeed	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_dragon	0.7 / dist / rot turn for every phase but Landing; only applied while a fly target is set
+DragonChargePlayerPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Charging arm: 10-tick countdown once close; gap: minor: no collision re-target
+DragonDeathPhase.doClientTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase
+DragonDeathPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Dying arm sets health 1 or 0; gap: minor: egg found with the leaves-excluded heightmap, vanilla uses MOTION_BLOCKING
+DragonHoldingPatternPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Holding arm; gap: minor: horizontal and vertical collision re-target not tracked (always false)
+DragonHoldingPatternPhase.findNewTarget	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Holding arm: landing roll, strafe pick by egg distance, ring path
+DragonHoldingPatternPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::next_target
+DragonHoldingPatternPhase.onCrystalDestroyed	inline	crates/horizon-client/src/game/mobs/dragon/fight.rs::Game::destroy_crystal	sets strafe_request for the killer or the nearest; tick_phase strafes from Holding only
+DragonHoldingPatternPhase.strafePlayer	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	phase switch to Strafe and setTarget (strafe_begin) in the Holding arm and the strafe_request block
+DragonLandingApproachPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	LandingApproach arm; gap: minor: no collision re-target
+DragonLandingApproachPhase.findNewTarget	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	LandingApproach arm: path to the node by the nearest enemy to the egg, last node is the podium
+DragonLandingApproachPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::next_target
+DragonLandingPhase.doClientTick	port	crates/horizon-client/src/game/mobs/dragon/breath.rs::breath_puffs	the fan of dragon breath at the head: eight a tick along getHeadLookVector(1) plus the dragon's motion; every client (single player on its server thread included) breathes it in remote_dragon_phase_tick
+DragonLandingPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Landing arm: sets flame count 0 and goes to Scanning on reaching the podium
+DragonLandingPhase.getTurnSpeed	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_dragon	Landing turn min(rot,40)/rot, the one turn formula that differs from the default
+DragonSittingAttackingPhase.doClientTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	gap: player: the growl is played once at the start of the 40 ticks; vanilla replays it on every client tick
+DragonSittingAttackingPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Attacking arm: 40 ticks then Flaming
+DragonSittingFlamingPhase.doClientTick	port	crates/horizon-client/src/game/mobs/dragon/breath.rs::breath_puffs	on flame ticks 2, 4, 6 and 8: eight starts, each six puffs down the look line; every client breathes it in remote_dragon_phase_tick
+DragonSittingFlamingPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Flaming arm: the flame cloud at tick 10, 200 ticks, flame count 4 leads to Takeoff
+DragonSittingScanningPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Scanning arm; gap: minor: turns every tick, vanilla skips the turn while the target is within 10 degrees of the facing
+DragonTakeoffPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Takeoff arm: first tick finds a new target, later ticks go to Holding once 10 blocks from the podium
+DragonTakeoffPhase.findNewTarget	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Takeoff arm; gap: minor: no path leaves an empty path, vanilla leaves none and searches again next tick
+DragonTakeoffPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::next_target
 EnderDragonPhase.create	skip:data		phase registry; the ids are fixed in Phase::id
 EnderDragonPhase.createInstance	port	crates/horizon-client/src/game/mobs/dragon.rs::Phase::from_id	builds the default instance for an id
 EnderDragonPhase.getById	port	crates/horizon-client/src/game/mobs/dragon.rs::Phase::from_id	id to phase, unknown ids fall back to Holding
@@ -78,7 +78,7 @@ Abilities.apply	port	crates/horizon-client/src/game/network/remote/abilities.rs:
 Abilities.pack	skip:java		record copy for the abilities packet; the flags are read in remote.rs
 PlayerSkin.with	missing		minor: skin patches (body, cape, elytra and model overrides) are not applied on top of a profile skin
 PlayerSkin.Patch.create	skip:java		record factory for the patch; the patch itself is missing (see PlayerSkin.with)
-SpectralArrow.doPostHurtEffects	port	crates/horizon-client/src/game/items/potions.rs::Game::arrow_post_hurt_effects	200-tick Glowing on any target a spectral arrow lands on (creatures.rs:3589); a bow, a crossbow and a dispenser also store the effect on the arrow
+SpectralArrow.doPostHurtEffects	port	crates/horizon-client/src/game/items/potions/effects.rs::Game::arrow_post_hurt_effects	200-tick Glowing on any target a spectral arrow lands on (creatures.rs:3589); a bow, a crossbow and a dispenser also store the effect on the arrow
 SpectralArrow.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::arrow_to_nbt	Saved integer Duration from modeled spectral state, including constructor default 200; no hit-effect duration claim
 SpectralArrow.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/projectiles.rs::arrow_from_nbt	Adopts signed integer Duration with default 200 into spectral saved state; no setter or hit-effect change
 SpectralArrow.tick	port	crates/horizon-client/src/game/network/remote_projectiles.rs::Game::arrow_effect_particles	client tick: an effect sparkle at the arrow's position while it is not stuck; the tipped arrow's colour swirls share the fn
@@ -171,7 +171,7 @@ ArrayItemProvider.peek	inline	crates/horizon-client/src/game/items/recipe_book.r
 ArrayItemProvider.setPosition	inline	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_ghost	ghost slot item list
 ArrayItemProvider.Cycled.computeNextItem	inline	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_ghost	ghost slot item list
 ArrayItemProvider.Cycled.findNext	inline	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_ghost	ghost slot item list
-BottleItem.use	port	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	glass bottle arm
+BottleItem.use	port	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_potion_item	glass bottle arm
 CreativeModeTab.buildContents	port	crates/horizon-client/src/creative.rs::Creative::items
 CreativeModeTab.getIconItem	inline	crates/horizon-client/src/creative.rs::Creative::tab_headers	tab header carries the icon
 CreativeModeTab.shouldDisplay	inline	crates/horizon-client/src/creative.rs::Creative::tab_headers	tabs listed from the data file
@@ -201,7 +201,7 @@ EggItem.use	inline	crates/horizon-client/src/game/mobs/creatures/projectile_tick
 EnderpearlItem.use	inline	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::throw_item	ender pearl throw
 ExperienceBottleItem.asProjectile	port	crates/horizon-client/src/game/items/potions.rs::thrown_kind	thrown bottle entity type
 ExperienceBottleItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	dispensed bottle flight
-ExperienceBottleItem.use	inline	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	thrown bottle path
+ExperienceBottleItem.use	inline	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_potion_item	thrown bottle path
 FireChargeItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	fire charge becomes a small fireball
 FireChargeItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	dispensed fire charge flight
 FireChargeItem.useOn	inline	crates/horizon-client/src/game/loop_split/game_block_tools.rs::Game::use_tool	lights a campfire or candle, else sets fire above the clicked block, with the fire charge's own pitch and one charge used
@@ -225,7 +225,7 @@ ItemProvider.FallbackItemProvider.peek	inline	crates/horizon-client/src/game/ite
 JukeboxSongs	skip:data		registry of jukebox songs; song data is read from files
 KnowledgeBookItem.use	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::use_knowledge_book	the recipes the book names become known and the book is used up; an invalid recipe knows nothing
 LingeringPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions.rs::thrown_kind	lingering entity type
-LingeringPotionItem.use	inline	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	lingering potion throw
+LingeringPotionItem.use	inline	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_potion_item	lingering potion throw
 NameTagItem.interactLivingEntity	port	crates/horizon-client/src/game/interface/names.rs::Game::name_mob	a tag with a custom name names the mob under the crosshair, makes it persistent and is used up, in creative too
 PlaceOnFluidBlockItem.use	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	use casts a SOURCE_ONLY ray and places above its hit through BlockItem.useOn
 PlaceOnFluidBlockItem.useOn	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	the targeted block gets its turn and the item passes until use

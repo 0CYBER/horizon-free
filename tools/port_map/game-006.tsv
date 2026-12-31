@@ -49,9 +49,9 @@ LivingEntity.updateInvisibilityStatus	inline	crates/horizon-client/src/mobs/trad
 LivingEntity.areAllEffectsAmbient	inline	crates/horizon-client/src/game/interface/client_ambient.rs::Game::effect_swirls	a server's flag is kept in Extra::effect_ambient; a mob's own effects are never ambient
 LivingEntity.removeAllEffects	port	crates/horizon-client-render/src/effects.rs::PlayerEffects::clear	player; a mob's list is cleared in commands/effects.rs::cmd_effect_clear
 LivingEntity.removeEffect	inline	crates/horizon-client/src/game/administration/commands/effects.rs::Game::cmd_effect_clear	retain by effect id for the player and for mobs
-LivingEntity.onEffectUpdated	port	crates/horizon-client/src/game/items/potions.rs::Game::apply_effect_status	gap: minor: player only; a mob's attributes follow just speed and slowness, strength, weakness, resistance and absorption do nothing on mobs
-LivingEntity.onEffectsRemoved	port	crates/horizon-client/src/game/items/potions.rs::Game::apply_effect_status	gap: minor: same as onEffectUpdated, mobs only react to speed and slowness
-LivingEntity.refreshDirtyAttributes	port	crates/horizon-client/src/game/items/potions.rs::Game::apply_effect_status	modifiers diffed against the applied list each tick (player)
+LivingEntity.onEffectUpdated	port	crates/horizon-client/src/game/items/potions/effects.rs::Game::apply_effect_status	gap: minor: player only; a mob's attributes follow just speed and slowness, strength, weakness, resistance and absorption do nothing on mobs
+LivingEntity.onEffectsRemoved	port	crates/horizon-client/src/game/items/potions/effects.rs::Game::apply_effect_status	gap: minor: same as onEffectUpdated, mobs only react to speed and slowness
+LivingEntity.refreshDirtyAttributes	port	crates/horizon-client/src/game/items/potions/effects.rs::Game::apply_effect_status	modifiers diffed against the applied list each tick (player)
 LivingEntity.dealDefaultKnockback	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	gap: minor: pushed away from the source position; an arrow uses its previous position, vanilla uses its flight direction
 LivingEntity.applyItemBlocking	port	crates/horizon-client/src/health.rs::Environment::apply_blocking	gap: minor: the player's shield only; a mob holding a shield never blocks
 LivingEntity.playSecondaryHurtSound	port	crates/horizon-client/src/game/items/enchant_effects.rs::Game::thorns	enchant.thorns.hit at the attacker

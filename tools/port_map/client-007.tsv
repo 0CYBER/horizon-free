@@ -49,7 +49,7 @@ BabyVillagerModel.createBodyModel	skip:data		layer baked into entity-models.json
 VillagerModel.createBodyModel	skip:data		layer baked into entity-models.json, loaded by key
 ArmorStandArmorModel.createArmorLayerSet	skip:data		layer baked into entity-models.json, loaded by key
 ArmorStandArmorModel.createBaseMesh	skip:data		layer baked into entity-models.json, loaded by key
-ArmorStandModel.translateToHand	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_items	held items drawn from the posed arms even when ShowArms hides them
+ArmorStandModel.translateToHand	port	crates/horizon-client/src/game/entities/armor_stands/render.rs::Game::armor_stand_items	held items drawn from the posed arms even when ShowArms hides them
 BannerFlagModel.createFlagLayer	skip:data		layer baked into entity-models.json, loaded by key
 BannerModel.createBodyLayer	skip:data		layer baked into entity-models.json, loaded by key
 BellModel.createBodyLayer	skip:data		layer baked into entity-models.json, loaded by key

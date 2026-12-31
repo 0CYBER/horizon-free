@@ -48,6 +48,7 @@ def main():
                                scope='Death-ray triangle positions, counts and RGBA gradients; no framebuffer comparison.',
                                sources_sha256=base.source_hashes([
                                    oracle, __file__, lab.ROOT / 'crates/horizon-client/src/game/mobs/dragon.rs',
+                                   lab.ROOT / 'crates/horizon-client/src/game/mobs/dragon/render.rs',
                                    lab.ROOT / 'crates/horizon-client-render/src/gfx.rs',
                                    lab.ROOT / 'crates/horizon-client-render/src/gfx/oit_features.rs',
                                    lab.ROOT / 'crates/horizon-client-render/src/entity.wgsl'])))

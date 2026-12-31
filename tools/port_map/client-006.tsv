@@ -132,7 +132,7 @@ CreeperModel.createBodyLayer	skip:data		geometry baked into entity-models.json, 
 CreeperModel.setupAnim	port	crates/horizon-client/src/mobs/anim.rs::setup	Anim::Creeper arm: head and legs
 EnderDragonModel.<init>	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 EnderDragonModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
-EnderDragonModel.poseLimbs	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_geometry	leg and foot pitches inside the dragon pose
+EnderDragonModel.poseLimbs	inline	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry	leg and foot pitches inside the dragon pose
 EndermanModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 EndermiteModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 GhastModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource

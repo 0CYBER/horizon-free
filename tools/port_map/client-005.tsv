@@ -33,8 +33,8 @@ Deadmau5EarsLayer.submit	port	crates/horizon-client/src/mobs/render.rs::ears	two
 DolphinCarryingItemLayer.submit	inline	crates/horizon-client/src/mobs/render.rs::held_item_transform	the dolphin branch: the main hand's item at the snout, lifted and pulled in as it pitches
 DrownedOuterLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	drowned outer layer, adult and baby
 EnergySwirlLayer.submit	port	crates/horizon-client/src/mobs/render.rs::energy_swirl	charged creeper and powered wither swirl, drawn in render_visible
-EquipmentLayerRenderer.renderLayers	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_layers	draws all humanoid layers of the equipment asset, including leather overlay
-EquipmentLayerRenderer.getColorForLayer	port	crates/horizon-client/src/game/entities/armor_stands.rs::layer_color	the stack's dyed colour when it has one, else the layer's undyed colour (red and blue swapped for the draw); -1 for a layer that is not dyeable
+EquipmentLayerRenderer.renderLayers	port	crates/horizon-client/src/game/entities/armor_stands/equipment.rs::Game::armor_layers	draws all humanoid layers of the equipment asset, including leather overlay
+EquipmentLayerRenderer.getColorForLayer	port	crates/horizon-client/src/game/entities/armor_stands/equipment.rs::layer_color	the stack's dyed colour when it has one, else the layer's undyed colour (red and blue swapped for the draw); -1 for a layer that is not dyeable
 EquipmentLayerRenderer.TrimTextureKey.createTextureWithNoPalette	port	crates/horizon-client-render/src/trims.rs::TrimTexture::generate	a trim with no palette is used as its own texture
 EyesLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	spider, enderman and phantom eyes
 FoxHeldItemLayer.submit	inline	crates/horizon-client/src/mobs/render.rs::held_item_transform	the fox branch: the main hand's item in its mouth, at fox_item_transform
@@ -94,7 +94,7 @@ AvatarRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render.rs:
 ArmedEntityRenderState.getArmPose	port	crates/horizon-client/src/mobs/anim.rs::setup	arm poses are chosen per species and hand inside setup
 ArmedEntityRenderState.extractArmedEntityRenderState	port	crates/horizon-client/src/mobs/anim.rs::state	swing and main arm; the held items are read in Game::held_item_geometry
 AvatarRenderState.fallFlyingScale	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	glide scale: ticks squared over 100, clamped to 1
-EnderDragonRenderState.getHeadPartYOffset	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_geometry	sitting, landing and the part 6 cases
+EnderDragonRenderState.getHeadPartYOffset	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry	sitting, landing and the part 6 cases
 EntityRenderState.fillCrashReportCategory	skip:debug		crash report detail only
 HumanoidRenderState.ticksUsingItem	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	use time for the hand that is using an item
 ItemClusterRenderState.extractItemGroupRenderState	port	crates/horizon-client/src/item_render.rs::rendered_amount	rendered count of the stack; the seed is taken in cluster_poses

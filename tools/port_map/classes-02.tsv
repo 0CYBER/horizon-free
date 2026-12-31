@@ -4,10 +4,10 @@ ShearsItem.mineBlock	port	crates/horizon-client/src/game/blocks/block_breaking.r
 ShearsItem.useOn	port	crates/horizon-client/src/game/blocks/growth.rs::Game::shears_crop	shears crop a growing plant head to age 25 with block.growing_plant.crop, a block_change and one wear; pumpkin carving is PumpkinBlock's own path (game/blocks/pumpkin.rs)
 SnowballItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	a dispensed snowball or egg is shot with the dispenser's own config
 SnowballItem.use	port	crates/horizon-client/src/game/mobs/creatures/projectile_tick.rs::Game::throw_item	throw at 1.5 power, throw sound, use cooldown, one consumed
-SplashPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions.rs::thrown_projectile	builds the thrown splash potion projectile from the stack at the launch position; use_potion_item launches it from eye-0.1F and dispensers use the same constructor
-SplashPotionItem.use	port	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	splash throw sound, throw at -20 degrees, one consumed
+SplashPotionItem.createPotion	port	crates/horizon-client/src/game/items/potions/thrown.rs::thrown_projectile	builds the thrown splash potion projectile from the stack at the launch position; use_potion_item launches it from eye-0.1F and dispensers use the same constructor
+SplashPotionItem.use	port	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_potion_item	splash throw sound, throw at -20 degrees, one consumed
 ThrowablePotionItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	splash, lingering and XP bottle: uncertainty 3.0 and power 1.375
-ThrowablePotionItem.use	port	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	throw at -20 degrees, one consumed
+ThrowablePotionItem.use	port	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_potion_item	throw at -20 degrees, one consumed
 StandingAndWallBlockItem.getPlacementState	port	crates/horizon-world/src/level/place.rs::Sim::placement	standing or wall state by nearest looking direction, with survival and unobstructed checks
 StandingAndWallBlockItem.registerBlocks	skip:data		wall block to item bindings come from the generated item table (level/data.rs)
 SwingAnimationType.byName	skip:data		swing names are data; Horizon hardcodes spear swings (spear.rs) and reads no swing_animation component

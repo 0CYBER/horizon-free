@@ -1,14 +1,14 @@
 DolphinRenderer.extractRenderState	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	gap: minor: isMoving (dolphin motion flag) is not read
-DragonFireballRenderer.submit	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_fireball_geometry
-DragonFireballRenderer.buildQuad	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_fireball_geometry	quad built inline
-DragonFireballRenderer.vertex	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_fireball_geometry	vertex built inline
+DragonFireballRenderer.submit	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_fireball_geometry
+DragonFireballRenderer.buildQuad	inline	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_fireball_geometry	quad built inline
+DragonFireballRenderer.vertex	inline	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_fireball_geometry	vertex built inline
 EndCrystalRenderer.submit	port	crates/horizon-client/src/game/world/end.rs::Game::end_crystal_geometry	model at scale 2 and the beam to the target
 EndCrystalRenderer.extractRenderState	inline	crates/horizon-client/src/game/world/end.rs::Game::end_crystal_geometry	age, show-bottom and beam target read from the crystal there
 EndCrystalRenderer.shouldRender	inline	crates/horizon-client/src/game/world/end.rs::Game::end_crystal_geometry	gap: minor: no frustum test; crystals within 256 blocks always draw, beam included
-EnderDragonRenderer.submit	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_geometry
-EnderDragonRenderer.submitRays	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_rays
-EnderDragonRenderer.submitCrystalBeams	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::crystal_beam
-EnderDragonRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_geometry	flap, death fade, hurt overlay, nearest-crystal beam and egg distance read there
+EnderDragonRenderer.submit	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry
+EnderDragonRenderer.submitRays	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_rays
+EnderDragonRenderer.submitCrystalBeams	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::crystal_beam
+EnderDragonRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry	flap, death fade, hurt overlay, nearest-crystal beam and egg distance read there
 EndermanRenderer.getRenderOffset	port	crates/horizon-client/src/mobs/render.rs::enderman_render_offset	EndermanRenderer.getRenderOffset's random side offset for a creepy enderman, 0.02 * minecraft:scale per axis
 EndermanRenderer.extractRenderState	inline	crates/horizon-client/src/mobs/enderman.rs::anim	gap: minor: carried block is drawn by game/mobs/mob_blocks.rs, not from this pose
 Entity.getLightProbePosition	port	crates/horizon-client/src/mobs/living.rs::PresentationPose::eye_probe_cell	the eye height over Mth.lerp(partialTick, xo, x) on each axis for a mob (`Mob::light_probe`) and a projectile (`Projectile::light_probe_y`); ArmorStand's marker scan overrides it (`entities.rs::ArmorStand::light_probe`)

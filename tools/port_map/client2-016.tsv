@@ -9,7 +9,7 @@ FriendsTab	skip:service		Mojang friends service UI (friend list, requests, prese
 IncomingEntry	skip:service		Mojang friends service UI (friend list, requests, presence): service. Horizon's Friends button opens its own invite-code screen (game/interface/screens.rs)
 OutgoingEntry	skip:service		Mojang friends service UI (friend list, requests, presence): service. Horizon's Friends button opens its own invite-code screen (game/interface/screens.rs)
 PendingTab	skip:service		Mojang friends service UI (friend list, requests, presence): service. Horizon's Friends button opens its own invite-code screen (game/interface/screens.rs)
-EffectsInInventory.extractRenderState	port	crates/horizon-client/src/game/items/potions.rs::Game::draw_inventory_effects	panel layout and visibility beside the survival and creative inventories; drawn by inventory_effects::paint
+EffectsInInventory.extractRenderState	port	crates/horizon-client/src/game/items/potions/hud.rs::Game::draw_inventory_effects	panel layout and visibility beside the survival and creative inventories; drawn by inventory_effects::paint
 EffectsInInventory.extractEffects	port	crates/horizon-client-render/src/inventory_effects.rs::paint	one row per effect: icon, then text and background
 EffectsInInventory.extractBackground	port	crates/horizon-client-render/src/inventory_effects.rs::background	nine-slice panel background, ambient variant included
 EffectsInInventory.extractText	port	crates/horizon-client-render/src/inventory_effects.rs::paint	name and duration text, clipping with ..., hover tooltip for compact panels
@@ -60,7 +60,7 @@ SmithingScreen.containerTick	inline	crates/horizon-client/src/game/blocks/statio
 SmithingScreen.getTemplateItem	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	the template is the first station input's item; smithing_slot_icons picks its base and addition icons from that id
 SmithingScreen.extractRenderState	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	gap: player: onboarding tooltips for empty slots are missing (see extractOnboardingTooltips)
 SmithingScreen.extractBackground	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	gap: player: the armour stand preview beside the slots is not drawn
-SmithingScreen.updateArmorStandPreview	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::draw_smithing_armor_stand	the armour stand wearing the upgraded item, beside the slots
+SmithingScreen.updateArmorStandPreview	port	crates/horizon-client/src/game/entities/armor_stands/render.rs::Game::draw_smithing_armor_stand	the armour stand wearing the upgraded item, beside the slots
 SmithingScreen.extractErrorIcon	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	error sprite at (65, 46) when all inputs are set and there is no result
 SmithingScreen.extractOnboardingTooltips	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	gap: player: only the upgrade error tooltip exists; the missing-template and slot description tooltips are not drawn
 StonecutterScreen.extractBackground	inline	crates/horizon-client/src/game/blocks/stations/draw.rs::Game::draw_station	background, scroller and the recipe grid

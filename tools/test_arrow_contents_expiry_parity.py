@@ -30,6 +30,7 @@ PRODUCTION = [
     'crates/horizon-client-render/src/brewing.rs',
     'crates/horizon-client/src/arrows.rs',
     'crates/horizon-client/src/game/items/potions.rs',
+    'crates/horizon-client/src/game/items/potions/effects.rs',
 ]
 
 

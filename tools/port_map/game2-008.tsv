@@ -146,7 +146,7 @@ MapItem.lockMap	port	crates/horizon-client/src/menu.rs::Menu::map_crafted	the lo
 MapItem.useOn	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::use_map_on_banner	a map used on a block in the `minecraft:banners` tag toggles that banner's marker (`MapData::toggle_banner`); a failed toggle ends the use without a swing, and `game/network/remote/mod.rs` predicts the same for its own map
 MobBucketItem.emptyContents	port	crates/horizon-world/src/level/buckets.rs::Sim::bucket_empty	the MobWater and Nothing contents
 PotionItem.getDefaultInstance	skip:data		default stack data
-PotionItem.useOn	port	crates/horizon-client/src/game/items/potions.rs::Game::use_water_bottle_on_block	a water bottle poured on #convertible_to_mud makes mud and empties the bottle
+PotionItem.useOn	port	crates/horizon-client/src/game/items/potions/use_item.rs::Game::use_water_bottle_on_block	a water bottle poured on #convertible_to_mud makes mud and empties the bottle
 PotionItem.getName	port	crates/horizon-client/src/game/blocks/stations.rs::Game::stack_hover_name	potion name from the contents
 ProjectileItem.DispenseConfig.Builder.build	inline	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	per-item dispense config
 ProjectileWeaponItem.getHeldProjectile	port	crates/horizon-client/src/game/items/crossbow.rs::Game::projectile_slot	offhand first, then the held slot

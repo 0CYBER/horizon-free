@@ -7,17 +7,17 @@ TridentItem.createAttributes	skip:data		attack damage 8 and attack speed -2.9 ar
 TridentItem.asProjectile	skip:other		ProjectileItem override that no code calls: no dispenser behaviour is registered for the trident in vanilla
 WindChargeItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	gap: minor: aims with the level random as vanilla does, then shoots with the dispenser uncertainty (6.67); vanilla's shoot is a no-op for wind charges, so the spread is wider in Horizon
 WindChargeItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	position function, uncertainty 6.6666665, power 1.0 and event 1051 match
-alchemy/Potion.hasInstantEffects	inline	crates/horizon-client/src/game/items/potions.rs::Game::splash	the instant check is written inline for the splash level event and sound (2007/1054 vs 2002/1053)
+alchemy/Potion.hasInstantEffects	inline	crates/horizon-client/src/game/items/potions/thrown.rs::Game::splash	the instant check is written inline for the splash level event and sound (2007/1054 vs 2002/1053)
 PotionContents.createItemStack	port	crates/horizon-items/src/item_data/stack.rs::ItemStack::with_potion	item stack plus the potion in its data
 PotionContents.is	inline	crates/horizon-client/src/cauldron.rs::interact	gap: minor: only the water check is here; other callers compare the potion id themselves (dispenser.rs, Enderman)
 PotionContents.isPotionWithoutCustomEffects	inline	crates/horizon-client-render/src/effects.rs::PlayerEffects::potion_effects	Horizon has no custom effects on a potion stack, so this is always the potion alone
 PotionContents.getAllEffects	port	crates/horizon-client-render/src/brewing.rs::contents_instances	the potion's effects and the stack's `custom_effects` with their ambient, show_particles and show_icon flags; drinking, splash and tipped arrows apply these instances (#20816)
 PotionContents.withPotion	port	crates/horizon-items/src/item_data/stack.rs::ItemStack::with_potion	sets the potion and keeps the other data
-PotionContents.withEffectAdded	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_breath	gap: minor: the dragon fireball cloud's instant damage (12) is hard-coded in the tick, not an added effect; the breath cloud's 6 is the same path
+PotionContents.withEffectAdded	inline	crates/horizon-client/src/game/mobs/dragon/breath.rs::Game::tick_breath	gap: minor: the dragon fireball cloud's instant damage (12) is hard-coded in the tick, not an added effect; the breath cloud's 6 is the same path
 PotionContents.getColorOptional	port	crates/horizon-world/src/potions.rs::potion_color	amplifier-weighted mix; base colour when there are no effects
-PotionContents.hasEffects	inline	crates/horizon-client/src/game/items/potions.rs::Game::splash	a lingering cloud is made only when the potion has effects
+PotionContents.hasEffects	inline	crates/horizon-client/src/game/items/potions/thrown.rs::Game::splash	a lingering cloud is made only when the potion has effects
 PotionContents.getPotionDescription	port	crates/horizon-client-render/src/brewing.rs::tooltip	effect name with potency; joined with a space, not the potion.withAmplifier translation
-PotionContents.onConsume	port	crates/horizon-client/src/game/items/potions.rs::Game::tick_drinking	gap: minor: duration scale is always 1.0; POTION_DURATION_SCALE is not read
+PotionContents.onConsume	port	crates/horizon-client/src/game/items/potions/use_item.rs::Game::tick_drinking	gap: minor: duration scale is always 1.0; POTION_DURATION_SCALE is not read
 AttackRange.defaultFor	inline	crates/horizon-client/src/game/items/hand.rs::attack_range_contains	gap: minor: fixed reach 0 to 3 with a 0.3 margin; no entity interaction range attribute
 AttackRange.getClosesetHit	port	crates/horizon-client/src/game/items/hand.rs::GameHands::hit	gap: minor: uses the crosshair's entity or block, not the closest hit along the attack range
 AttackRange.effectiveMaxRange	inline	crates/horizon-client/src/game/items/hand.rs::attack_range_contains	creative or survival reach; the mob factor is not used

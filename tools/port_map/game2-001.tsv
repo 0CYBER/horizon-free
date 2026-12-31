@@ -49,28 +49,28 @@ EndCrystal.readAdditionalSaveData	port	crates/horizon-client/src/game/mobs/drago
 EndCrystal.hurtClient	port	crates/horizon-client/src/game/network/remote/attack_target.rs::Game::remote_attack_entity	client sprint-hit slowdown runs in remote_attack_entity; dragon-sourced hit refusal remains uncovered
 EndCrystal.shouldRenderAtSqrDistance	skip:ui		render culling so beams draw from farther away; drawing only
 EnderDragon.<init>	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::new	gap: minor: parts are placed later by Game::place_dragon_parts
-EnderDragon.isFlapping	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_dragon
-EnderDragon.onFlap	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_remote_dragon	the client copy's flap sound at volume 5 and pitch 0.8 plus random 0.3, skipped when DATA_SILENT is set
-EnderDragon.defineSynchedData	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::lan_dragon_state	DATA_PHASE defined as hovering on the wire
-EnderDragon.tickPart	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::place_dragon_parts
-EnderDragon.getHeadYOffset	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::place_dragon_parts	sitting gives -1, else flight sample 5 minus sample 0
-EnderDragon.knockBack	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_contacts	wing zones push players and living mobs; head/neck contacts hurt living mobs
-EnderDragon.handleKillingBlow	inline	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::handle_killing_blow	health set to 1 and dying phase unless sitting
-EnderDragon.knockback	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::knockback	LivingEntity.knockback only while the phase is not sitting
-EnderDragon.findClosestNode	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::closest_node
-EnderDragon.findPath	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_path
-EnderDragon.reconstructPath	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_path	path list built inside the A* search
+EnderDragon.isFlapping	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_dragon
+EnderDragon.onFlap	port	crates/horizon-client/src/game/mobs/dragon/remote.rs::Game::tick_remote_dragon	the client copy's flap sound at volume 5 and pitch 0.8 plus random 0.3, skipped when DATA_SILENT is set
+EnderDragon.defineSynchedData	port	crates/horizon-client/src/game/mobs/dragon/remote.rs::Game::lan_dragon_state	DATA_PHASE defined as hovering on the wire
+EnderDragon.tickPart	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::place_dragon_parts
+EnderDragon.getHeadYOffset	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::place_dragon_parts	sitting gives -1, else flight sample 5 minus sample 0
+EnderDragon.knockBack	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::dragon_contacts	wing zones push players and living mobs; head/neck contacts hurt living mobs
+EnderDragon.handleKillingBlow	inline	crates/horizon-client/src/game/mobs/dragon/combat.rs::Dragon::handle_killing_blow	health set to 1 and dying phase unless sitting
+EnderDragon.knockback	port	crates/horizon-client/src/game/mobs/dragon/combat.rs::Dragon::knockback	LivingEntity.knockback only while the phase is not sitting
+EnderDragon.findClosestNode	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::closest_node
+EnderDragon.findPath	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::dragon_path
+EnderDragon.reconstructPath	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::dragon_path	path list built inside the A* search
 EnderDragon.addAdditionalSaveData	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::to_nbt
 EnderDragon.readAdditionalSaveData	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::from_nbt	health, phase, death time, NoAI and sitting_damage_received (getFloatOr, 0 when absent)
-EnderDragon.getHeadLookVector	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::dragon_look
-EnderDragon.onSyncedDataUpdated	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::remote_dragon_data	phase set on guests from synced data
-EnderDragon.recreateFromPacket	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::spawn_remote_dragon	gap: minor: part entity ids are not assigned; parts are indexes
-EnderDragonPart.hurtServer	port	crates/horizon-client/src/game/mobs/dragon.rs::Dragon::hurt_from_with	hits route to the dragon with the part index
+EnderDragon.getHeadLookVector	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::dragon_look
+EnderDragon.onSyncedDataUpdated	port	crates/horizon-client/src/game/mobs/dragon/remote.rs::Game::remote_dragon_data	phase set on guests from synced data
+EnderDragon.recreateFromPacket	port	crates/horizon-client/src/game/mobs/dragon/remote.rs::Game::spawn_remote_dragon	gap: minor: part entity ids are not assigned; parts are indexes
+EnderDragonPart.hurtServer	port	crates/horizon-client/src/game/mobs/dragon/combat.rs::Dragon::hurt_from_with	hits route to the dragon with the part index
 EnderDragonPart.is	skip:other		identity check; parts are SPECIAL+index ids in special_targets
-DragonStrafePlayerPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	Strafe arm: charge, sight, fireball, then holding pattern
-DragonStrafePlayerPhase.findNewTarget	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::ring_path
-DragonStrafePlayerPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon.rs::Game::next_target
-DragonStrafePlayerPhase.begin	inline	crates/horizon-client/src/game/mobs/dragon.rs::Game::tick_phase	fresh strafe state (charge 0, no path or target) when entered
+DragonStrafePlayerPhase.doServerTick	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	Strafe arm: charge, sight, fireball, then holding pattern
+DragonStrafePlayerPhase.findNewTarget	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::ring_path
+DragonStrafePlayerPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::next_target
+DragonStrafePlayerPhase.begin	inline	crates/horizon-client/src/game/mobs/dragon/ai.rs::Game::tick_phase	fresh strafe state (charge 0, no path or target) when entered
 EnderDragonPhaseManager.getPhase	skip:java		lazy cache of phase instances; Horizon phases are enum values
 WitherBoss.createNavigation	port	crates/horizon-client/src/mobs/wither.rs::register	gap: minor: door and float flags are not set here
 WitherBoss.canBeAffected	port	crates/horizon-client/src/mobs/effects.rs::Mob::can_be_affected	the wither effect; the wither rose's own refusal is now that one
@@ -87,20 +87,20 @@ WitherBoss.createAttributes	skip:data		attribute values come from data tables
 WitherBoss.isPowered	port	crates/horizon-client/src/mobs/wither.rs::powered
 ArmorStand.refreshDimensions	skip:other		no cached dimensions: bounds are computed from position, small and marker
 ArmorStand.defineSynchedData	port	crates/horizon-client/src/game/network/lan_entities.rs::Game::lan_object_states	flag and pose values sent to clients; defaults are the DEFAULT_POSE table
-ArmorStand.canUseSlot	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::interact_armor_stand	hand slots gated by show_arms; gap: minor: body and saddle are never offered and disabled bits are not read
+ArmorStand.canUseSlot	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::interact_armor_stand	hand slots gated by show_arms; gap: minor: body and saddle are never offered and disabled bits are not read
 ArmorStand.pushEntities	missing		minor: armour stands do not push nearby minecarts
-ArmorStand.interact	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::interact_armor_stand
-ArmorStand.getClickedSlot	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::interact_armor_stand	click height picks feet, chest, legs, head or offhand
-ArmorStand.isDisabled	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::interact_armor_stand	gap: minor: disabled-slot bits are not read; hands gated by show_arms only
-ArmorStand.handleEntityEvent	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_hit_event	event 32 on a client: lastHit (the wobble) and the local hit sound on NEUTRAL; reached from the remote EntityEvent arm
-ArmorStand.showBreakingParticles	port	crates/horizon-client/src/game/entities/armor_stands.rs::Game::show_breaking_particles	ticked in arismoko/horizon#3514; `ArmorStand.showBreakingParticles` is cited at crates/horizon-client/src/game/entities/armor_stands.rs:616
+ArmorStand.interact	port	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::interact_armor_stand
+ArmorStand.getClickedSlot	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::interact_armor_stand	click height picks feet, chest, legs, head or offhand
+ArmorStand.isDisabled	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::interact_armor_stand	gap: minor: disabled-slot bits are not read; hands gated by show_arms only
+ArmorStand.handleEntityEvent	port	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::armor_stand_hit_event	event 32 on a client: lastHit (the wobble) and the local hit sound on NEUTRAL; reached from the remote EntityEvent arm
+ArmorStand.showBreakingParticles	port	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::show_breaking_particles	ticked in arismoko/horizon#3514; `ArmorStand.showBreakingParticles` is cited at crates/horizon-client/src/game/entities/armor_stands.rs:616
 ArmorStand.causeDamage	port	crates/horizon-client/src/entities.rs::ArmorStand::environment_tick	gap: minor: fire damage only (4 per second burning, 0.15 per contact); hit and explosion paths are elsewhere
-ArmorStand.brokenByPlayer	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	stand item dropped, then the equipment
-ArmorStand.brokenByAnything	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	the hand-break path ends in break_armor_stand_with_source, whose broken_armor_stand_equipment leaves out vanishing-curse items as the burn path does
-ArmorStand.playBrokenSound	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	break sound on both break paths
+ArmorStand.brokenByPlayer	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	stand item dropped, then the equipment
+ArmorStand.brokenByAnything	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	the hand-break path ends in break_armor_stand_with_source, whose broken_armor_stand_equipment leaves out vanishing-curse items as the burn path does
+ArmorStand.playBrokenSound	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	break sound on both break paths
 ArmorStand.setYBodyRot	port	crates/horizon-client/src/entities.rs::ArmorStand::set_body_yaw	writes the previous body and rotation samples and both head samples
 ArmorStand.setYHeadRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
-ArmorStand.kill	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	removes the stand; no game event
+ArmorStand.kill	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	removes the stand; no game event
 ArmorStand.setSmall	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Small tag
 ArmorStand.isSmall	skip:other		accessor; reads the small field
 ArmorStand.setShowArms	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	ShowArms tag
@@ -112,7 +112,7 @@ ArmorStand.isMarker	skip:other		accessor; reads the marker field
 ArmorStand.setBit	skip:other		packed-flag helper; Horizon keeps separate bools and packs them when sent
 ArmorStand.skipAttackInteraction	missing		minor: adventure-mode protection on stand hits is not checked
 ArmorStand.onSyncedDataUpdated	skip:other		client refresh when flags sync; bounds are computed on demand
-ArmorStand.getDimensionsMarker	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::armor_stand_hit	marker stands are skipped, so they have no box
+ArmorStand.getDimensionsMarker	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::armor_stand_hit	marker stands are skipped, so they have no box
 ArmorStand.getLightProbePosition	port	crates/horizon-client/src/entities.rs::ArmorStand::light_probe	a marker walks the cells of its non-marker box (BlockPos.betweenClosed, x fastest) for a brightness-15 cell, else the brightest; any other stand is lit from its eye (eyeHeight 1.7775, 0.9875 small)
 ArmorStand.setArmorStandPose	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Pose tag read into the six pose parts
 ArmorStand.getArmorStandPose	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_to_nbt	Pose tag written from the six pose parts
