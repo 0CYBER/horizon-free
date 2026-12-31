@@ -1,0 +1,89 @@
+name: Build Horizon mod
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mod
+          persist-credentials: false
+
+      - name: Read the mod's SDK pin
+        id: project
+        working-directory: mod
+        shell: python
+        run: |
+          import os, re, tomllib
+          from pathlib import Path
+
+          manifest = tomllib.loads(Path("horizon-mod.toml").read_text())
+          if "native" in manifest:
+              sdk = manifest["native"]["horizon"]
+              mode = ""
+          else:
+              cargo = tomllib.loads(Path("Cargo.toml").read_text())
+              sdk = cargo["package"]["metadata"]["horizon"]["sdk"]
+              mode = "--wasm"
+          if not re.fullmatch("[0-9a-f]{40}", sdk):
+              raise SystemExit("Pin a full Horizon SDK commit in the mod project")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"sdk={sdk}", f"mode={mode}", sep="\n", file=out)
+
+      # Keep the tool's source outside the mod. SDK releases don't include the CLI.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: horizon-rust/horizon
+          ref: ${{ steps.project.outputs.sdk }}
+          path: horizon
+          persist-credentials: false
+
+      - name: Install the matching Rust compiler and mod tool
+        run: |
+          rust=$(cat horizon/tools/ci/rust-version)
+          components=()
+          if [[ "${{ steps.project.outputs.mode }}" == --wasm ]]; then
+            components=(--component rust-src --target wasm32-unknown-unknown)
+          fi
+          rustup toolchain install "$rust" --profile minimal "${components[@]}"
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+          CARGO_PROFILE_DEV_DEBUG=0 cargo +"$rust" install --locked --debug --path horizon/crates/cargo-horizon-mod
+
+      - name: Build and verify the package
+        working-directory: mod
+        shell: bash
+        env:
+          SDK: ${{ steps.project.outputs.sdk }}
+        run: |
+          cargo horizon-mod build ${{ steps.project.outputs.mode }}
+          # Older native tools fetch the SDK and pack the source without compiling it.
+          if [[ -z "${{ steps.project.outputs.mode }}" ]]; then
+            CARGO_PROFILE_DEV_DEBUG=0 cargo build --lib
+          fi
+          packages=(target/horizon-mod/*.hmod)
+          [[ ${#packages[@]} == 1 ]]
+          cargo horizon-mod check "${packages[0]}"
+          # fits reads the packed uses.json. A different SDK can fit too, so require our pin.
+          cargo horizon-mod fits "${packages[0]}" --build "$SDK"
+          unzip -p "${packages[0]}" uses.json | jq -e --arg sdk "$SDK" '
+            if .made_for == $sdk and (.entries | length > 0)
+            then "uses.json: \(.entries | length) entries for \(.made_for)"
+            else error("Empty uses.json or wrong SDK") end'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: horizon-mod
+          path: mod/target/horizon-mod/*.hmod
+          if-no-files-found: error

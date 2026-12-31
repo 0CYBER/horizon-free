@@ -14,6 +14,22 @@ Use the checker for the engine revision pinned by the registry. See the registry
 [submission instructions](https://github.com/horizon-rust/horizon-mods#submit) for installing it. Registry checks
 inspect submitted packages without compiling or executing their code.
 
+### Build a package with GitHub Actions
+
+Copy [build-mod.yml](https://github.com/horizon-rust/horizon/blob/main/docs/modding/build-mod.yml)
+to `.github/workflows/build-mod.yml` in your mod repository. Keep `horizon-mod.toml` and `Cargo.toml`
+at the repository root and use the [standalone SDK dependency](../reference/sdk/03-in-a-project.md).
+Building against the game checkout can leave out [`uses.json`](../reference/sdk/04-fit.md#usesjson),
+the record that lets Horizon check your mod against another build.
+
+On each push or manual run, the workflow builds a WebAssembly or native API mod against your
+pinned SDK on Linux x64. It compiles the native library with Cargo even when the pinned mod tool
+only packs the source. It runs `check` and `fits` on the package and requires a nonempty `uses.json`
+for that pin. Content mods and mods that change game code are outside its scope.
+
+Download the **horizon-mod** artifact from the Actions run and extract the `.hmod` inside.
+The workflow needs no secrets and publishes nothing.
+
 ## 2. Publish the source
 
 Put the mod's source in a public repository under a suitable licence. Attach the `.hmod` file to a GitHub
