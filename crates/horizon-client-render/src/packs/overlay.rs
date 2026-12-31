@@ -224,6 +224,7 @@ fn resolved_source(
     } = resolved;
     let filters: Vec<_> = packs.iter().flat_map(|pack| &pack.filter).collect();
     let mut merged = merged_resources(&base, packs, &stacks);
+    let languages = merged_languages(&base, packs, &stacks);
     let cut = add_atlas_sprites(
         &base,
         &merged,
@@ -246,7 +247,7 @@ fn resolved_source(
     let mut unmerged = BTreeMap::new();
     for (name, (_, (_, source, inner))) in files {
         let resource = Resource::file(source, inner);
-        if merged.contains_key(&name) {
+        if merged.contains_key(&name) || languages.contains_key(&name) {
             unmerged.insert(name, resource);
         } else {
             index.insert(name, resource);
@@ -255,6 +256,7 @@ fn resolved_source(
     for (name, bytes) in merged {
         index.insert(name, Resource::bytes(bytes));
     }
+    index.extend(languages);
     // A pack's root `pack.mcmeta` is not an `assets/` file, so nothing above
     // indexes it — but language discovery reads its declarations from the
     // merged source's `pack.mcmeta`. Union them in (see `merged_pack_mcmeta`).
@@ -324,6 +326,38 @@ fn merged_pack_mcmeta(
     serde_json::to_vec(&serde_json::Value::Object(top)).ok()
 }
 
+/// The language files, each merged when it is first read: a pack may add every language, and the
+/// game reads English and the selected one.
+fn merged_languages(
+    base: &crate::resource_source::ResourceSource,
+    packs: &[Pack],
+    stacks: &BTreeMap<String, Vec<(usize, Provided)>>,
+) -> BTreeMap<String, crate::resource_source::Resource> {
+    use crate::resource_source::Resource;
+    let filters: Vec<_> = packs.iter().flat_map(|pack| &pack.filter).collect();
+    let mut languages = BTreeMap::new();
+    for (name, stack) in stacks {
+        if merge_kind(name) != Some(Merge::Lang) {
+            continue;
+        }
+        let mut layers = Vec::new();
+        if !filters.iter().any(|filter| filter.blocks(name)) && base.contains(name) {
+            layers.push(Resource::file(base.clone(), name.clone()));
+        }
+        layers.extend(
+            stack
+                .iter()
+                .map(|(_, (_, source, inner))| Resource::file(source.clone(), inner.clone())),
+        );
+        languages.insert(
+            name.clone(),
+            Resource::merged(layers, |layers| merge(Merge::Lang, layers)),
+        );
+    }
+    languages
+}
+
+/// Every other merged file ([`merged_languages`] has the languages).
 fn merged_resources(
     base: &crate::resource_source::ResourceSource,
     packs: &[Pack],
@@ -332,14 +366,17 @@ fn merged_resources(
     let filters: Vec<_> = packs.iter().flat_map(|pack| &pack.filter).collect();
     let mut merged = BTreeMap::new();
     for (name, stack) in stacks {
+        let Some(kind) = merge_kind(name).filter(|kind| *kind != Merge::Lang) else {
+            continue;
+        };
         let mut layers = Vec::new();
         if !filters.iter().any(|filter| filter.blocks(name)) {
             layers.extend(base.read(name).ok());
         }
         for (owner, (_, source, inner)) in stack {
             let bytes = source.read(inner).ok();
-            let bytes = match (bytes, merge_kind(name)) {
-                (Some(bytes), Some(Merge::Sounds)) => Some(
+            let bytes = match (bytes, kind) {
+                (Some(bytes), Merge::Sounds) => Some(
                     packs
                         .get(*owner)
                         .and_then(|pack| {
@@ -354,9 +391,7 @@ fn merged_resources(
             };
             layers.extend(bytes);
         }
-        if let Some(kind) = merge_kind(name)
-            && let Some(bytes) = merge(kind, &layers)
-        {
+        if let Some(bytes) = merge(kind, &layers) {
             merged.insert(name.clone(), bytes);
         }
     }
@@ -384,13 +419,13 @@ fn build_overlay_uncached(
     for name in stacks.keys() {
         dependencies.file(&vanilla.join(name));
     }
-    let mut merged = merged_resources(
-        &crate::resource_source::ResourceSource::directory(vanilla.to_owned()),
-        packs,
-        &stacks,
-    );
+    let base = crate::resource_source::ResourceSource::directory(vanilla.to_owned());
+    let mut merged = merged_resources(&base, packs, &stacks);
+    for (name, language) in merged_languages(&base, packs, &stacks) {
+        merged.insert(name, language.read()?);
+    }
     let cut = add_atlas_sprites(
-        &crate::resource_source::ResourceSource::directory(vanilla.to_owned()),
+        &base,
         &merged,
         &filters,
         &mut files,

@@ -11,7 +11,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 /// File identity/change stamps for resource-cache keys, following symlinks.
@@ -36,6 +36,10 @@ pub(crate) fn metadata_fingerprint(metadata: &fs::Metadata) -> io::Result<u64> {
         metadata.creation_time().hash(&mut hash);
     }
     Ok(hash.finish())
+}
+
+fn head(bytes: &[u8], max: u64) -> Vec<u8> {
+    bytes[..bytes.len().min(usize::try_from(max).unwrap_or(usize::MAX))].to_vec()
 }
 
 fn copy_resource_bytes(
@@ -88,7 +92,8 @@ enum Storage {
 }
 
 /// A winning resource keeps its source alive; merged resources keep only their
-/// derived bytes. Reading an archive entry remains lazy after pack resolution.
+/// derived bytes, or their layers until the first read ([`Resource::merged`]).
+/// Reading an archive entry remains lazy after pack resolution.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Resource(ResourceStorage, Option<Arc<str>>);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -98,7 +103,44 @@ enum ResourceStorage {
         name: String,
     },
     Bytes(Arc<[u8]>),
+    Merged(Arc<Merged>),
 }
+
+/// Layers merged when the file is first read, and once for every clone.
+struct Merged {
+    layers: Vec<Resource>,
+    merge: fn(&[Vec<u8>]) -> Option<Vec<u8>>,
+    bytes: OnceLock<Option<Vec<u8>>>,
+}
+impl Merged {
+    fn bytes(&self) -> io::Result<&[u8]> {
+        self.bytes
+            .get_or_init(|| {
+                let layers: Vec<_> = self.layers.iter().filter_map(|l| l.read().ok()).collect();
+                (self.merge)(&layers)
+            })
+            .as_deref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unmergeable layers"))
+    }
+}
+impl std::fmt::Debug for Merged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Merged").field(&self.layers).finish()
+    }
+}
+/// The same merge of one pack resolution, as a source's equality is its generation.
+impl PartialEq for Merged {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+impl Eq for Merged {}
+impl Hash for Merged {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::ptr::hash(self, state);
+    }
+}
+
 impl Resource {
     fn fingerprint(&self, archives: &mut HashMap<usize, u64>) -> Option<u64> {
         match &self.0 {
@@ -106,6 +148,14 @@ impl Resource {
             ResourceStorage::Bytes(bytes) => {
                 let mut hash = DefaultHasher::new();
                 bytes.hash(&mut hash);
+                Some(hash.finish())
+            }
+            // What the bytes derive from, so that a fingerprint merges nothing.
+            ResourceStorage::Merged(merged) => {
+                let mut hash = DefaultHasher::new();
+                for layer in &merged.layers {
+                    layer.fingerprint(archives)?.hash(&mut hash);
+                }
                 Some(hash.finish())
             }
         }
@@ -122,6 +172,16 @@ impl Resource {
     pub fn bytes(bytes: Vec<u8>) -> Self {
         Self(ResourceStorage::Bytes(bytes.into()), None)
     }
+    /// `merge` of `layers` (bottom first, unreadable ones left out), done when the file is first
+    /// read. For files that are many and mostly unread, such as languages.
+    pub fn merged(layers: Vec<Self>, merge: fn(&[Vec<u8>]) -> Option<Vec<u8>>) -> Self {
+        let merged = Merged {
+            layers,
+            merge,
+            bytes: OnceLock::new(),
+        };
+        Self(ResourceStorage::Merged(Arc::new(merged)), None)
+    }
     pub fn owner(&self) -> Option<&str> {
         self.1.as_deref()
     }
@@ -133,6 +193,7 @@ impl Resource {
         match &self.0 {
             ResourceStorage::File { source, name } => source.read(name),
             ResourceStorage::Bytes(bytes) => Ok(bytes.to_vec()),
+            ResourceStorage::Merged(merged) => merged.bytes().map(<[u8]>::to_vec),
         }
     }
     /// Read only when the complete resource fits `max` bytes.
@@ -140,14 +201,18 @@ impl Resource {
         self.read_limited_cow(max).map(Cow::into_owned)
     }
     fn read_limited_cow(&self, max: u64) -> io::Result<Cow<'_, [u8]>> {
-        match &self.0 {
-            ResourceStorage::File { source, name } => source.read_limited_cow(name, max),
-            ResourceStorage::Bytes(bytes) if bytes.len() as u64 <= max => Ok(Cow::Borrowed(bytes)),
-            ResourceStorage::Bytes(_) => Err(io::Error::new(
+        let bytes: &[u8] = match &self.0 {
+            ResourceStorage::File { source, name } => return source.read_limited_cow(name, max),
+            ResourceStorage::Bytes(bytes) => bytes,
+            ResourceStorage::Merged(merged) => merged.bytes()?,
+        };
+        if bytes.len() as u64 > max {
+            return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "resource exceeds the size limit",
-            )),
+            ));
         }
+        Ok(Cow::Borrowed(bytes))
     }
 }
 
@@ -627,7 +692,7 @@ impl ResourceSource {
             Storage::Prefix { source, prefix } => source.folder_of(&format!("{prefix}{name}")),
             Storage::Index { files, .. } => match &files.get(name)?.0 {
                 ResourceStorage::File { source, name } => source.folder_of(name),
-                ResourceStorage::Bytes(_) => None,
+                ResourceStorage::Bytes(_) | ResourceStorage::Merged(_) => None,
             },
             Storage::Overlaid(_) => self.layer_of(name)?.folder_of(name),
         }
@@ -658,6 +723,9 @@ impl ResourceSource {
             {
                 ResourceStorage::File { source, name } => source.copy_to(name, out, budget),
                 ResourceStorage::Bytes(bytes) => copy_resource_bytes(bytes, out, budget),
+                ResourceStorage::Merged(merged) => {
+                    copy_resource_bytes(merged.bytes()?, out, budget)
+                }
             },
             Storage::Overlaid(_) => self
                 .layer_of(name)
@@ -695,9 +763,8 @@ impl ResourceSource {
                 .0
             {
                 ResourceStorage::File { source, name } => source.read_head(name, max),
-                ResourceStorage::Bytes(bytes) => Ok(bytes
-                    [..bytes.len().min(usize::try_from(max).unwrap_or(usize::MAX))]
-                    .to_vec()),
+                ResourceStorage::Bytes(bytes) => Ok(head(bytes, max)),
+                ResourceStorage::Merged(merged) => Ok(head(merged.bytes()?, max)),
             },
             Storage::Overlaid(_) => self
                 .layer_of(name)
@@ -1433,6 +1500,67 @@ mod tests {
             read_winning_resource(&sources, "../data/demo/config.json", 64),
             None
         );
+    }
+
+    #[test]
+    fn a_merged_resource_merges_on_its_first_read_and_only_once() {
+        static MERGES: AtomicU64 = AtomicU64::new(0);
+        let layers = |top: &[u8]| {
+            vec![
+                Resource::bytes(b"low".to_vec()),
+                Resource::file(ResourceSource::default(), "missing".into()),
+                Resource::bytes(top.to_vec()),
+            ]
+        };
+        let merge = |layers: &[Vec<u8>]| {
+            MERGES.fetch_add(1, Ordering::Relaxed);
+            Some(layers.join(&b'+'))
+        };
+        let source = |top: &[u8]| {
+            ResourceSource::indexed(BTreeMap::from([
+                ("lang/a.json".into(), Resource::merged(layers(top), merge)),
+                ("lang/b.json".into(), Resource::merged(layers(top), merge)),
+            ]))
+        };
+        let first = source(b"high");
+        let clone = first.clone();
+        assert_eq!(first.list("lang/").len(), 2);
+        assert!(first.contains("lang/a.json"));
+        assert_eq!(first.folder_of("lang/a.json"), None);
+        assert_eq!(MERGES.load(Ordering::Relaxed), 0);
+
+        assert_eq!(first.read("lang/a.json").unwrap(), b"low+high");
+        assert_eq!(clone.read_head("lang/a.json", 3).unwrap(), b"low");
+        assert_eq!(clone.read_limited("lang/a.json", 8).unwrap(), b"low+high");
+        assert!(clone.read_limited("lang/a.json", 7).is_err());
+        let mut copied = Vec::new();
+        clone
+            .copy_to("lang/a.json", &mut copied, &AtomicU64::new(8))
+            .unwrap();
+        assert_eq!(copied, b"low+high");
+        assert_eq!(MERGES.load(Ordering::Relaxed), 1);
+
+        let unmergeable = Resource::merged(layers(b"high"), |_| None);
+        assert_eq!(
+            unmergeable.read().unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn a_merged_resource_is_fingerprinted_by_its_layers() {
+        let source = |top: &[u8]| {
+            let layers = vec![
+                Resource::bytes(b"low".to_vec()),
+                Resource::bytes(top.to_vec()),
+            ];
+            let merged = Resource::merged(layers, |_| panic!("a fingerprint must not merge"));
+            ResourceSource::indexed(BTreeMap::from([("assets/demo/lang/a.json".into(), merged)]))
+                .fingerprint_under("assets", &["lang"])
+                .unwrap()
+        };
+        assert_eq!(source(b"high"), source(b"high"));
+        assert_ne!(source(b"high"), source(b"other"));
     }
 
     #[test]

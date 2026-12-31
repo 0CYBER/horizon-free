@@ -590,6 +590,44 @@ fn an_atlas_whose_every_file_is_refused_has_no_sources() {
         "{atlas}"
     );
 }
+/// A pack may bring every language: only the ones the game reads are merged, from every layer.
+#[test]
+fn pack_languages_are_merged_when_they_are_read() {
+    use crate::resource_source::{ResourceSource, read_resource_stack};
+    let root = std::env::temp_dir().join(format!("horizon-packs-lang-lazy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let write = |base: &str, name: &str, text: &str| {
+        let path = root.join(base).join("assets/minecraft/lang").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "vanilla",
+        "en_us.json",
+        r#"{"a":"vanilla a","b":"vanilla b"}"#,
+    );
+    write("vanilla", "fr_fr.json", r#"{"a":"vanilla fr"}"#);
+    write("low", "en_us.json", r#"{"b":"low b","c":"low c"}"#);
+    write("high", "en_us.json", "# comment\n{\"c\":\"high %d\"}");
+    write("high", "xx_yy.json", r#"{"a":"only the pack"}"#);
+    let packs = ["low", "high"].map(|id| Pack::mod_layer(id.into(), Source::Dir(root.join(id))));
+    let loaded = resources(ResourceSource::directory(root.join("vanilla")), &packs).unwrap();
+    // Written after the packs were resolved, so a merge made then would not have it.
+    write("low", "en_us.json", r#"{"b":"later b","c":"low c"}"#);
+    let read = |code: &str| -> serde_json::Value {
+        let bytes = loaded.read(&format!("assets/minecraft/lang/{code}.json"));
+        serde_json::from_slice(&bytes.unwrap()).unwrap()
+    };
+    assert_eq!(
+        read("en_us"),
+        serde_json::json!({"a":"vanilla a","b":"later b","c":"high %s"})
+    );
+    assert_eq!(read("fr_fr"), serde_json::json!({"a":"vanilla fr"}));
+    assert_eq!(read("xx_yy"), serde_json::json!({"a":"only the pack"}));
+    let stack = read_resource_stack(&[&loaded], "assets/minecraft/lang/en_us.json", 1024);
+    assert_eq!(stack.len(), 3, "the raw layers stay readable");
+    let _ = fs::remove_dir_all(&root);
+}
 #[test]
 fn stacked_resources_merge_like_vanilla() {
     let json = |v: &str| v.as_bytes().to_vec();
