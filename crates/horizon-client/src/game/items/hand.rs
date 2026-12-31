@@ -12,7 +12,7 @@ use horizon_client::{
     interaction_input::{Button, click_queue},
     items::ItemStack,
 };
-use std::cell::Cell;
+use std::cell::{Cell, LazyCell};
 
 thread_local! {
     /// Nesting depth of `can_harvest_block`, `player_harvest_check`, and `player_break_speed`
@@ -564,9 +564,12 @@ impl Game<'_> {
             && self
                 .crosshair
                 .with_reach(block_reach, || {
+                    // Attack and use classify objects differently and each runs targeting
+                    // hooks. Only the mob ray is identical, including a miss at this reach.
+                    let mob = LazyCell::new(|| self.mob_hit());
                     [true, false]
                         .into_iter()
-                        .filter_map(|attacking| self.crosshair_entity(attacking))
+                        .filter_map(|attacking| self.crosshair_entity_with_mob(attacking, || *mob))
                         .map(|p| p.distance)
                         .reduce(f64::min)
                 })
