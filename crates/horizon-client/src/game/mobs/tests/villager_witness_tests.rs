@@ -79,7 +79,7 @@ fn murder_by_the_trading_player_refreshes_the_witnesss_special_prices() {
             ..Default::default()
         }));
         game.mobs.push(witness);
-        assert!(game.interact_trader(0, "minecraft:air").unwrap());
+        assert!(game.interact_trader(0).unwrap());
         let diff = |game: &Game<'_>| {
             game.station
                 .as_ref()

@@ -472,7 +472,7 @@ pub(super) mod tests {
             }));
             assert_eq!(villager.offers(game), Some(Vec::new()));
             assert!(!villager.set_profession(game, "minecraft:farmer"));
-            assert!(game.interact_trader(0, "minecraft:air").unwrap());
+            assert!(game.interact_trader(0).unwrap());
             assert!(game.station.is_none());
             assert_eq!(game.mobs[0].extra.trade.as_ref().unwrap().offers.len(), 1);
             assert_eq!(

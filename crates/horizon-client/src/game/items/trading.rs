@@ -343,17 +343,12 @@ impl Game<'_> {
         offers
     }
     /// `Villager.mobInteract` / `WanderingTrader.mobInteract`: shake the
-    /// head without offers, else open the trading screen.
-    pub(super) fn interact_trader(
-        &mut self,
-        index: usize,
-        item: &str,
-    ) -> horizon_client::Result<bool> {
+    /// head without offers, else open the trading screen, whatever the hand holds.
+    pub(super) fn interact_trader(&mut self, index: usize) -> horizon_client::Result<bool> {
         let m = &self.mobs[index];
         let species = m.species();
         if !matches!(species, Species::Villager | Species::WanderingTrader)
             || !m.alive()
-            || item == "minecraft:villager_spawn_egg"
             || self.station.is_some()
             || m.extra.flag2
             || (species == Species::Villager && villager::sleeping(m))

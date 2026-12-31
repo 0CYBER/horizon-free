@@ -140,3 +140,34 @@ fn a_mooshroom_egg_child_rolls_the_colour_flip() {
         );
     }
 }
+
+#[test]
+#[ignore = "daily"]
+fn an_egg_whose_baby_a_mod_keeps_out_is_used_and_opens_no_trades() {
+    struct KeepsOut;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for KeepsOut {
+        fn entity_join_level(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            _: &mut mod_api::EntityJoinLevelEvent<'_>,
+        ) -> mod_api::Flow {
+            mod_api::Flow::Cancel
+        }
+    }
+    let mods = vec![mod_api::ModEntry::new("keeps-out", Box::new(KeepsOut))].into();
+    mod_platform::testing::with_mods(mods, || {
+        let mut resources = None;
+        let mut game = game(&mut resources);
+        spawn(&mut game, "minecraft:villager", 7, [2.5, 64.0, 2.5]);
+        // An armorer has trades to open.
+        game.mobs[0].extra.profession =
+            horizon_client::mobs::villager::ProfessionState::from_index(1);
+        game.native_joins_skip();
+        game.inventory[0] = Some(ItemStack::new("minecraft:villager_spawn_egg", 1));
+        assert!(game.interact_mob(target(7)).unwrap());
+        assert_eq!(game.mobs.len(), 1, "the baby stayed out");
+        assert!(game.inventory[0].is_none(), "the egg is used");
+        assert!(game.station.is_none(), "no trades open");
+    });
+}

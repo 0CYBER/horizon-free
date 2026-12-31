@@ -139,7 +139,7 @@ impl Game<'_> {
             self.mob_took_click(clicked, held.as_ref());
             return Ok(true);
         }
-        if self.interact_trader(index, &item)? {
+        if self.interact_trader(index)? {
             self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);

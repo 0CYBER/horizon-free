@@ -59,7 +59,10 @@ impl Game<'_> {
             return false;
         };
         let Some(id) = self.insert_spawned_mob(child) else {
-            return false;
+            // SpawnEggItem.spawnOffspringFromSpawnEgg ignores what `addFreshEntityWithPassengers`
+            // answers: a baby a mod keeps out still uses the egg and takes the click.
+            self.spawn_egg_click_taken(&stack, &target, at);
+            return true;
         };
         if let Some(child) = self.mobs.iter_mut().find(|m| m.id == id) {
             horizon_client::mobs::finalize::spawn_egg_offspring(
@@ -144,13 +147,22 @@ impl Game<'_> {
                 horizon_client::mobs::fox::add_trusted_entity(child, spawner);
             }
         }
+        self.spawn_egg_click_taken(&stack, &target, at);
+        true
+    }
+    /// The end of a click whose egg made a baby: one egg used, then the advancement trigger.
+    fn spawn_egg_click_taken(
+        &mut self,
+        stack: &ItemStack,
+        target: &horizon_client::advancements::EntityView,
+        at: [f64; 3],
+    ) {
         self.consume_held();
-        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
+        self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, target);
         // `Mob.interact`: the egg's `SUCCESS_SERVER` consumes the click, so the
         // interaction posts `ENTITY_INTERACT` with the player, at the mob.
         let ctx = self.who_context(Some(Who::Player), None);
         self.post_game_event("minecraft:entity_interact", at, ctx);
-        true
     }
     /// `SpawnEggItem.use`: the SOURCE_ONLY ray must hit a liquid block.
     pub(in crate::game) fn spawn_egg_fluid_hit(&self) -> Option<super::Hit> {

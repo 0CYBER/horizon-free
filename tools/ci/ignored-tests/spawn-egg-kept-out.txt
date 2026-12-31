@@ -1,0 +1,1 @@
+horizon-client game::creatures::spawn_egg_mob_tests::an_egg_whose_baby_a_mod_keeps_out_is_used_and_opens_no_trades lib daily resources

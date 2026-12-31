@@ -111,9 +111,9 @@ impl Game<'_> {
         match m.species() {
             // Villager.mobInteract: trading, or a baby's head shake. A sleeping
             // villager falls back to super.mobInteract, which passes.
-            Species::Villager => item != "minecraft:villager_spawn_egg" && !villager::sleeping(m),
+            Species::Villager => !villager::sleeping(m),
             // WanderingTrader.mobInteract: trading.
-            Species::WanderingTrader => item != "minecraft:villager_spawn_egg",
+            Species::WanderingTrader => true,
             // AbstractHorse, Camel: ridden (or their inventory opened); a baby only eats.
             s if equine::is_equine(s)
                 || llama::is_llama(s)
