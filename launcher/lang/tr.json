@@ -1424,5 +1424,8 @@
   "Optional": "İsteğe bağlı",
   "Required dependencies are installed automatically.": "Zorunlu bağımlılıklar otomatik olarak kurulur.",
   "Incompatible": "Uyumsuz",
-  "Couldn't load dependencies.": "Bağımlılıklar yüklenemedi."
+  "Couldn't load dependencies.": "Bağımlılıklar yüklenemedi.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

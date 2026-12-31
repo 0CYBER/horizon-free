@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "لازمی انحصارات خود بخود انسٹال ہو جاتے ہیں۔",
   "Incompatible": "غیر موافق",
   "Works with my build": "میری بلڈ کے ساتھ کام کرتا ہے",
-  "Couldn't load dependencies.": "انحصارات لوڈ نہیں ہو سکے۔"
+  "Couldn't load dependencies.": "انحصارات لوڈ نہیں ہو سکے۔",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

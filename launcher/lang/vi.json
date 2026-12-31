@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Các thành phần phụ thuộc bắt buộc sẽ được cài đặt tự động.",
   "Incompatible": "Không tương thích",
   "Works with my build": "Hoạt động với bản dựng của tôi",
-  "Couldn't load dependencies.": "Không tải được các thành phần phụ thuộc."
+  "Couldn't load dependencies.": "Không tải được các thành phần phụ thuộc.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

@@ -2258,5 +2258,8 @@
   "There are already files in {path}. Check Versions before installing again.": "В папке {path} уже есть файлы. Перед повторной установкой проверьте раздел «Версии».",
   "Version change cancelled.": "Смена версии отменена.",
   "Wait for the current version operation to finish, then choose again.": "Дождитесь завершения текущей операции с версией, затем повторите выбор.",
-  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Версия {version} совместима со всеми включёнными модами. Оставить те же файлы модов и перейти на эту версию?"
+  "{version} fits all your enabled mods. Keep the same mod files and switch?": "Версия {version} совместима со всеми включёнными модами. Оставить те же файлы модов и перейти на эту версию?",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

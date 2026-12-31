@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "A na-etinye ihe ndị dị mkpa na-akpaghị aka.",
   "Incompatible": "Adabaghị",
   "Works with my build": "Ọ na-arụ ọrụ na ụdị m",
-  "Couldn't load dependencies.": "Enweghị ike ibubata ihe ndị ọ dabere na ha."
+  "Couldn't load dependencies.": "Enweghị ike ibubata ihe ndị ọ dabere na ha.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Id-dipendenzi meħtieġa jiġu installati awtomatikament.",
   "Incompatible": "Inkompatibbli",
   "Works with my build": "Jaħdem bil-verżjoni tiegħi",
-  "Couldn't load dependencies.": "Ma setgħux jitgħabbew id-dipendenzi."
+  "Couldn't load dependencies.": "Ma setgħux jitgħabbew id-dipendenzi.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Obligātās atkarības tiek instalētas automātiski.",
   "Incompatible": "Nesaderīgs",
   "Works with my build": "Darbojas ar manu versiju",
-  "Couldn't load dependencies.": "Neizdevās ielādēt atkarības."
+  "Couldn't load dependencies.": "Neizdevās ielādēt atkarības.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

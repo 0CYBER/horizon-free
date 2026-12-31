@@ -1766,5 +1766,8 @@
   "Required dependencies are installed automatically.": "Обов’язкові залежності встановлюються автоматично.",
   "Incompatible": "Несумісно",
   "Works with my build": "Працює з моєю збіркою",
-  "Couldn't load dependencies.": "Не вдалося завантажити залежності."
+  "Couldn't load dependencies.": "Не вдалося завантажити залежності.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

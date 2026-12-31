@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Obligatoresch Ofhängegkeete ginn automatesch installéiert.",
   "Incompatible": "Net kompatibel",
   "Works with my build": "Leeft mat menger Versioun",
-  "Couldn't load dependencies.": "D’Ofhängegkeete konnten net geluede ginn."
+  "Couldn't load dependencies.": "D’Ofhängegkeete konnten net geluede ginn.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

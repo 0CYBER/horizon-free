@@ -184,6 +184,7 @@ fn installer_command(
 fn restart_command(target: &Path, args: Vec<OsString>, for_minimum: bool) -> Command {
     let mut cmd = crate::process::command(target);
     handoff_env(&mut cmd, for_minimum)
+        .env("HORIZON_LAUNCHER_RESTARTED", "1")
         .args(args)
         .stdin(Stdio::null());
     cmd

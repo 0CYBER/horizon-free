@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Kohustuslikud sõltuvused paigaldatakse automaatselt.",
   "Incompatible": "Ühildumatu",
   "Works with my build": "Töötab minu versiooniga",
-  "Couldn't load dependencies.": "Sõltuvuste laadimine nurjus."
+  "Couldn't load dependencies.": "Sõltuvuste laadimine nurjus.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

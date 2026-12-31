@@ -1426,5 +1426,8 @@
   "Required dependencies are installed automatically.": "ส่วนที่จำเป็นจะติดตั้งโดยอัตโนมัติ",
   "Incompatible": "ไม่เข้ากัน",
   "Works with my build": "ใช้ได้กับบิลด์ของฉัน",
-  "Couldn't load dependencies.": "โหลดส่วนที่ต้องใช้ร่วมกันไม่ได้"
+  "Couldn't load dependencies.": "โหลดส่วนที่ต้องใช้ร่วมกันไม่ได้",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

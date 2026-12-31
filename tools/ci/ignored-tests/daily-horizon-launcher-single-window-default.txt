@@ -1,0 +1,2 @@
+horizon-launcher startup::tests::the_launcher_lock_tells_a_second_launch_who_holds_it bin:horizon-launcher daily child-process
+horizon-launcher startup::tests::an_ordinary_launch_reuses_the_pending_survivor bin:horizon-launcher daily child-process

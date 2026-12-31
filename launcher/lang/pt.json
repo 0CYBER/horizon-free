@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "As dependências obrigatórias são instaladas automaticamente.",
   "Incompatible": "Incompatível",
   "Works with my build": "Funciona com a minha versão",
-  "Couldn't load dependencies.": "Não foi possível carregar as dependências."
+  "Couldn't load dependencies.": "Não foi possível carregar as dependências.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

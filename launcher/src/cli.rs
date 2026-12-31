@@ -50,6 +50,15 @@ pub fn command() -> clap::Command {
 /// command stays: the launcher, packagers and scripts need them, and none drives the game.
 pub const AI_COMMANDS: [&str; 2] = ["mcp", "agent-config"];
 
+/// Whether this launch asked for a new window even though one is already open
+/// (`--new-window`): recorded by `run` for the startup gate, which runs after
+/// CLI dispatch has decided this is a desktop launch.
+static NEW_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn new_window_requested() -> bool {
+    NEW_WINDOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The keys `settings` sets.
 const SETTING_KEYS: [&str; 14] = [
     "selected-version",
@@ -225,6 +234,9 @@ pub fn run() -> Option<i32> {
         crate::startup::cleanup_updates();
         eprintln!("error: {e}");
         return Some(1);
+    }
+    if cli.new_window && cli.command.is_none() {
+        NEW_WINDOW.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let command = cli.command?;
     // A command may return or exec before background work finishes; only the GUI defers this.

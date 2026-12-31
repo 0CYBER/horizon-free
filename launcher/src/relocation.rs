@@ -406,7 +406,8 @@ impl Worker {
             command
                 .env_remove("HORIZON_RELOCATION_ERROR")
                 .env_remove("HORIZON_RELOCATION_BACKUP")
-                .env_remove("HORIZON_RELOCATION_KEPT");
+                .env_remove("HORIZON_RELOCATION_KEPT")
+                .env("HORIZON_LAUNCHER_RESTARTED", "1");
             match result {
                 Ok(backup) => {
                     command.env("HORIZON_RELOCATION_BACKUP", backup);

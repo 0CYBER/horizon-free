@@ -2264,5 +2264,8 @@
   "Horizon checks the older release before installing it.": "Horizon checks the older release before installing it.",
   "Install {mod} {version}, made for Minecraft {game}?": "Install {mod} {version}, made for Minecraft {game}?",
   "Kept from an earlier Minecraft release": "Kept from an earlier Minecraft release",
-  "Made for Minecraft {game}": "Made for Minecraft {game}"
+  "Made for Minecraft {game}": "Made for Minecraft {game}",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

@@ -5777,7 +5777,9 @@ fn restart_command(
     for_minimum: bool,
 ) -> Command {
     let mut cmd = Command::new(target);
-    crate::update_handoff::handoff_env(&mut cmd, for_minimum).args(args);
+    crate::update_handoff::handoff_env(&mut cmd, for_minimum)
+        .env("HORIZON_LAUNCHER_RESTARTED", "1")
+        .args(args);
     cmd
 }
 

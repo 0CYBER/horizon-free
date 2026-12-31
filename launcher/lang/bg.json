@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Задължителните зависимости се инсталират автоматично.",
   "Incompatible": "Несъвместимо",
   "Works with my build": "Работи с моята версия",
-  "Couldn't load dependencies.": "Зависимостите не можаха да се заредят."
+  "Couldn't load dependencies.": "Зависимостите не можаха да се заредят.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }

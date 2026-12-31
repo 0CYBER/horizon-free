@@ -1418,5 +1418,8 @@
   "Required dependencies are installed automatically.": "Bákkolaš sorbenvuođat sajáiduhttojuvvojit automáhtalaččat.",
   "Incompatible": "Ii heive",
   "Works with my build": "Doaibmá mu veršuvnnain",
-  "Couldn't load dependencies.": "Sorbenvuođaid ii sáhttán viežžat."
+  "Couldn't load dependencies.": "Sorbenvuođaid ii sáhttán viežžat.",
+  "Horizon Launcher is already open.": "Horizon Launcher is already open.",
+  "OK": "OK",
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
 }
