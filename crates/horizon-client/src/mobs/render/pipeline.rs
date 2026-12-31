@@ -660,22 +660,23 @@ pub(super) fn render_visible_with_packs(
         && custom_body.is_none()
         && m.skin_3d.is_none()
         && m.emote.is_none()
-        && matches!(
-            m.species(),
-            Species::Zombie
-                | Species::Husk
-                | Species::Drowned
-                | Species::Frostbite
-                | Species::ZombieVillager
-                | Species::Skeleton
-                | Species::Stray
-                | Species::Bogged
-                | Species::Parched
-                | Species::WitherSkeleton
-                | Species::Piglin
-                | Species::PiglinBrute
-                | Species::ZombifiedPiglin
-        )
+        && (avatar(m)
+            || matches!(
+                m.species(),
+                Species::Zombie
+                    | Species::Husk
+                    | Species::Drowned
+                    | Species::Frostbite
+                    | Species::ZombieVillager
+                    | Species::Skeleton
+                    | Species::Stray
+                    | Species::Bogged
+                    | Species::Parched
+                    | Species::WitherSkeleton
+                    | Species::Piglin
+                    | Species::PiglinBrute
+                    | Species::ZombifiedPiglin
+            ))
     {
         for (off, item) in [
             (false, m.extra.main_hand_id()),

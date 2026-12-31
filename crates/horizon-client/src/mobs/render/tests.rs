@@ -1122,13 +1122,30 @@ fn held_transforms_match_the_standalone_layer_for_both_arms() {
     mob.extra.set_main_hand(Some("minecraft:iron_sword".into()));
     mob.anim.attack_anim = 0.6;
     mob.body_yaw = 42.0;
-    for (species, anim) in [
-        (Species::Zombie, super::super::Anim::Zombie),
-        (Species::Frostbite, super::super::Anim::Zombie),
-        (Species::WitherSkeleton, super::super::Anim::Skeleton),
-        (Species::Piglin, super::super::Anim::Piglin),
+    let player = super::super::Anim::Humanoid { zombie_arms: false };
+    let mob_id = mob.kind.id.clone();
+    for (id, species, anim, slim) in [
+        (None, Species::Zombie, super::super::Anim::Zombie, false),
+        (None, Species::Frostbite, super::super::Anim::Zombie, false),
+        (
+            None,
+            Species::WitherSkeleton,
+            super::super::Anim::Skeleton,
+            false,
+        ),
+        (None, Species::Piglin, super::super::Anim::Piglin, false),
+        (Some("minecraft:player"), Species::Mannequin, player, false),
+        (Some("minecraft:player"), Species::Mannequin, player, true),
+        (
+            Some("minecraft:mannequin"),
+            Species::Mannequin,
+            player,
+            true,
+        ),
     ] {
+        mob.slim = slim;
         let kind = std::sync::Arc::make_mut(&mut mob.kind);
+        kind.id = id.map_or_else(|| mob_id.clone(), Into::into);
         kind.species = species;
         kind.anim = anim;
         for left_main in [true, false] {

@@ -432,7 +432,10 @@ pub struct CachedQuads {
     animated: bool,
     pub lines: Lines,
     pub batch: crate::hud::HudBatch,
-    /// Where the opaque lines start in `batch` ([`Self::blended_and_solid`]).
+    /// `batch` as the world draws it ([`CORNERS`]), still in text units and without the
+    /// display's layer and light: a frame only moves it ([`place`]).
+    world: Vec<crate::mesher::Vertex>,
+    /// Where the opaque lines start in `world` ([`Self::blended_and_solid`]).
     solid: usize,
     bounds: (glam::Vec3, glam::Vec3),
 }
@@ -493,6 +496,7 @@ impl CachedQuads {
             animated,
             lines,
             batch: crate::hud::HudBatch::scratch([1, 1]),
+            world: Vec::new(),
             solid: 0,
             bounds: Default::default(),
         };
@@ -504,11 +508,19 @@ impl CachedQuads {
         self.paint_key = (d.background, d.opacity, d.flags, background);
         let behind = draw(&mut self.batch, atlas, d, &self.lines, background);
         // `canRenderAsSolid` looks at the text's colour alone: a translucent shadow stays with it.
-        self.solid = if d.opacity as u8 == u8::MAX {
+        let blends = if d.opacity as u8 == u8::MAX {
             behind
         } else {
             self.batch.vertices.len()
         };
+        self.solid = blends / 6 * 4;
+        self.world.clear();
+        for quad in self.batch.vertices.as_chunks::<6>().0 {
+            self.world.extend(CORNERS.map(|i| {
+                let v = quad[i];
+                v.world_text_vertex([v.pos[0], v.pos[1], v.depth], 0, 0)
+            }));
+        }
         let mut lo = glam::Vec3::splat(f32::INFINITY);
         let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
         for v in &self.batch.vertices {
@@ -522,13 +534,30 @@ impl CachedQuads {
     /// `SubmitNodeCollection.submitTextPart`: what blends (the background, and the lines of a
     /// translucent display), then the opaque lines, which vanilla draws before anything that
     /// blends. Only depth-tested text is split: see-through text has a phase of its own.
-    pub fn blended_and_solid(&self) -> (&[crate::hud::HudVertex], &[crate::hud::HudVertex]) {
-        self.batch.vertices.split_at(self.solid)
+    pub fn blended_and_solid(&self) -> (&[crate::mesher::Vertex], &[crate::mesher::Vertex]) {
+        self.world.split_at(self.solid)
     }
 
     pub fn transformed_bounds(&self, matrix: glam::Mat4) -> (glam::Vec3, glam::Vec3) {
         transformed_bounds(self.bounds, matrix)
     }
+}
+
+/// Adds cached text (`CachedQuads::blended_and_solid`) to `out`, moved by `matrix`.
+pub fn place(
+    text: &[crate::mesher::Vertex],
+    matrix: glam::Mat4,
+    layer: u32,
+    light: u32,
+    out: &mut Vec<crate::mesher::Vertex>,
+) {
+    let light = light & 0xffff;
+    out.extend(text.iter().map(|v| crate::mesher::Vertex {
+        pos: matrix.transform_point3(v.pos.into()).to_array(),
+        layer,
+        light: v.light | light,
+        ..*v
+    }));
 }
 
 fn transformed_bounds(
@@ -659,14 +688,49 @@ mod tests {
             };
             let quads = CachedQuads::new(&atlas, &d, 0);
             let (blends, solid) = quads.blended_and_solid();
-            assert!(solid.iter().all(|v| v.depth >= 0.0));
-            (blends.len() / 6, solid.len() / 6)
+            assert!(solid.iter().all(|v| v.pos[2] >= 0.0));
+            (blends.len() / 4, solid.len() / 4)
         };
         let (behind, letters) = split(0, -1);
         assert!(behind == 0 && letters > 0);
         assert_eq!(split(0x4000_0000, -1), (1, letters));
         assert_eq!(split(-1, -1), (1, letters));
         assert_eq!(split(-1, 40), (1 + letters, 0));
+    }
+
+    /// A kept text lands exactly where each of its glyph corners, posed alone, does.
+    #[test]
+    fn placed_text_matches_its_glyphs_posed_one_by_one() {
+        let atlas = crate::hud::HudAtlas::boot();
+        let d = TextDisplayData {
+            text: Arc::new(Text::literal("Two words\nand a line")),
+            background: 0x4000_0000,
+            ..Default::default()
+        };
+        let mut quads = CachedQuads::new(&atlas, &d, 0);
+        for (turn, layer, light) in [(0.3_f32, 2, 0x00f0), (2.1, 9, 0x8040)] {
+            let matrix = glam::Mat4::from_translation(glam::Vec3::new(3.7, -1.3, 12.9))
+                * d.matrix([turn * 50.0, 17.0], [turn * 31.0, -8.0])
+                * quads.lines.pose();
+            let mut placed = Vec::new();
+            let (blends, solid) = quads.blended_and_solid();
+            place(blends, matrix, layer, light, &mut placed);
+            place(solid, matrix, layer, light, &mut placed);
+            let expected: Vec<_> = (quads.batch.vertices.as_chunks::<6>().0.iter())
+                .flat_map(|quad| CORNERS.map(|i| quad[i]))
+                .map(|v| {
+                    let at = glam::Vec3::new(v.pos[0], v.pos[1], v.depth);
+                    v.world_text_vertex(matrix.transform_point3(at).to_array(), layer, light)
+                })
+                .collect();
+            assert!(!expected.is_empty());
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&placed),
+                bytemuck::cast_slice::<_, u8>(&expected)
+            );
+            // Painted again, it keeps nothing of the text before.
+            quads.refresh(&atlas, &d, 1);
+        }
     }
 
     #[test]

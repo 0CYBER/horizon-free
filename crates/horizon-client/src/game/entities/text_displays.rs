@@ -609,7 +609,7 @@ impl Game<'_> {
         // shader spreads over the screen must not hide the texts of the displays after it.
         // Backgrounds write depth, so the nearer of two must come last whichever was added first:
         // `RenderTypes.textPolygonOffset` has `sortOnUpload`.
-        let mut blended = Vec::new();
+        let mut blended = std::mem::take(&mut self.blended_texts);
         for (id, display) in in_spawn_order(&mut displays, |d| d.shows == Shows::Text) {
             display.last_progress = display.progress(partial as f32);
             let mut d = display.shown.blend(&display.from, display.last_progress);
@@ -682,15 +682,8 @@ impl Game<'_> {
             } else {
                 TEXT_POLYGON_OFFSET_OVERLAY
             };
-            let put = |vertices: &[horizon_client::hud::HudVertex], out: &mut Vec<Vertex>| {
-                for quad in vertices.as_chunks::<6>().0 {
-                    for i in text_display::CORNERS {
-                        let v = quad[i];
-                        let point =
-                            matrix.transform_point3(glam::Vec3::new(v.pos[0], v.pos[1], v.depth));
-                        out.push(v.world_text_vertex(point.to_array(), layer, light));
-                    }
-                }
+            let put = |text: &[Vertex], out: &mut Vec<Vertex>| {
+                text_display::place(text, matrix, layer, light, out);
             };
             let (blends, solid) = cached.blended_and_solid();
             if through {
@@ -704,6 +697,8 @@ impl Game<'_> {
             self.mod_entity_post(camera, normal);
         }
         horizon_client::gfx::append_far_to_near(normal, &blended);
+        blended.clear();
+        self.blended_texts = blended;
         self.text_displays = displays;
     }
 }
@@ -849,7 +844,7 @@ mod tests {
         d.opacity = 70;
         cache.refresh(&atlas, &d, 0);
         let (blended, solid) = cache.blended_and_solid();
-        assert_eq!(blended.len(), count);
+        assert_eq!(blended.len(), count / 6 * 4);
         assert!(solid.is_empty());
         assert_eq!(blended.last().unwrap().color >> 24, 70);
     }
