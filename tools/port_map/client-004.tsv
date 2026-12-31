@@ -21,7 +21,7 @@ EntityRenderDispatcher.onResourceManagerReload	skip:data		renderer rebuild on re
 EntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	the interpolated box at the frame's position (width by height at previous.lerp(position, alpha)), the getInterpolatedBoundingBox vanilla returns
 EntityRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::mob_geometry_inner	burning mobs, projectiles and dropped items drawn at full block light (game/mobs/creatures/mod.rs::Game::mob_geometry_inner, game/interface/item_draw.rs::Game::dropped_item_geometry); other entities use world light
 EntityRenderer.submit	inline	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	leash ropes and name tags drawn in their own passes from there
-EntityRenderer.shouldShowName	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	named mob under the crosshair
+EntityRenderer.shouldShowName	port	crates/horizon-gameplay/src/names.rs::name_tags	named mob under the crosshair
 EntityRenderer.submitNameDisplay	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_geometry
 EntityRenderer.createRenderState	skip:java		allocates the render-state object
 EntityRenderer.extractRenderState	inline	crates/horizon-client/src/game/loop_split/game_entity_geometry.rs::Game::entity_geometry	positions, invisibility, leash state, outline colour and light read there
@@ -80,7 +80,7 @@ LightningBoltRenderer.quad	inline	crates/horizon-client-render/src/gfx/lightning
 LivingEntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow all adds 0.5 on every axis for a living entity wearing a dragon head
 LivingEntityRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	upside-down flip for Dinnerbone and Grumm
 LivingEntityRenderer.isUpsideDownName	inline	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	name check folded into the flip
-LivingEntityRenderer.extractNameTags	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	gap: minor: unsure whether the name-tag distance attributes are read
+LivingEntityRenderer.extractNameTags	port	crates/horizon-gameplay/src/names.rs::name_tags	gap: minor: unsure whether the name-tag distance attributes are read
 LivingEntityRenderer.solveBodyRot	port	crates/horizon-client/src/mobs/riders.rs::solve_body_rot	mobs through anim::body_rot, the window's player through tick_player_model
 LlamaRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant and baby texture
 LlamaRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::llama	chest flag; decor layers in mobs/render.rs::layers

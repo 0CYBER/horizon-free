@@ -10,7 +10,6 @@
 //! (game/runtime/repro.rs).
 use super::{Game, Screen};
 use horizon_client::{Result, keybinds};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -33,105 +32,7 @@ const INTRUSION_GAP: Duration = Duration::from_secs(5);
 /// At most one `user-input` event per this long, so holding a key does not flood.
 const INTRUSION_QUIET: Duration = Duration::from_secs(2);
 
-/// Who caused an input event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum InputOrigin {
-    /// The window's own events: someone at this computer's keyboard, mouse or pad.
-    User,
-    /// The control socket: `horizon-ctl`, an MCP client, or a script.
-    Agent,
-    /// Neither: input the game made up itself (pad menus, UI tasks).
-    Game,
-}
-
-impl InputOrigin {
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            InputOrigin::User => "user",
-            InputOrigin::Agent => "agent",
-            InputOrigin::Game => "game",
-        }
-    }
-    fn index(self) -> usize {
-        self as usize
-    }
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "user" => Some(InputOrigin::User),
-            "agent" => Some(InputOrigin::Agent),
-            "game" => Some(InputOrigin::Game),
-            _ => None,
-        }
-    }
-}
-
-/// One input event, as `input-log` shows it and the recording writes it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct TraceEvent {
-    pub seq: u64,
-    pub tick: u64,
-    /// Milliseconds since the first event this run; the clock a replay keeps.
-    pub ms: u64,
-    pub origin: InputOrigin,
-    #[serde(flatten)]
-    pub kind: TraceKind,
-}
-
-/// What was pressed, clicked or typed. Key and button names are the game's own
-/// (`key.keyboard.w`, `key.mouse.left`), so a recording can feed them back.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub(super) enum TraceKind {
-    Key {
-        key: String,
-        /// `down`, `up` or `repeat` (the system's auto-repeat).
-        action: String,
-    },
-    Mouse {
-        button: String,
-        action: String,
-    },
-    Wheel {
-        x: f64,
-        y: f64,
-        /// The window gave lines (a notched wheel) rather than pixels.
-        lines: bool,
-    },
-    /// The pointer's screen position, kept while a screen is open: GUI clicks
-    /// are replayed at it.
-    Cursor {
-        x: f64,
-        y: f64,
-    },
-    /// Relative mouse motion, which turns the view.
-    Motion {
-        x: f64,
-        y: f64,
-    },
-    Pad {
-        button: String,
-        action: String,
-    },
-    /// A control-socket line: `key`, `mouse`, `goto`, anything an agent ran.
-    Command {
-        line: String,
-    },
-}
-
-impl TraceKind {
-    pub(super) fn name(&self) -> &'static str {
-        match self {
-            TraceKind::Key { .. } => "key",
-            TraceKind::Mouse { .. } => "mouse",
-            TraceKind::Wheel { .. } => "wheel",
-            TraceKind::Cursor { .. } => "cursor",
-            TraceKind::Motion { .. } => "motion",
-            TraceKind::Pad { .. } => "pad",
-            TraceKind::Command { .. } => "command",
-        }
-    }
-}
+pub(super) use horizon_gameplay::repro::{InputOrigin, TraceEvent, TraceKind};
 
 /// Commands that only read. Polling them must not flood the ring or make an
 /// agent that is merely watching look like it acted.

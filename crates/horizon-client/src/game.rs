@@ -1008,12 +1008,6 @@ struct DragView {
     slots: HashMap<usize, (u32, bool)>,
     left: u32,
 }
-fn equipment_modifier_applies(group: &str, slot: &str) -> bool {
-    group == slot
-        || group == "any"
-        || (group == "armor" && slot != "mainhand" && slot != "offhand")
-        || (group == "hand" && (slot == "mainhand" || slot == "offhand"))
-}
 /// Ctrl+Q reads the physical keyboard, independently of sprint key mappings.
 /// A chunk whose ticking future can complete (`ChunkMap.prepareTickingChunk`):
 /// lit, with its neighbours loaded, as `postprocess_chunks` waits for.

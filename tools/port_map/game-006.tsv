@@ -54,18 +54,18 @@ LivingEntity.onEffectsRemoved	port	crates/horizon-client/src/game/items/potions/
 LivingEntity.refreshDirtyAttributes	port	crates/horizon-client/src/game/items/potions/effects.rs::Game::apply_effect_status	modifiers diffed against the applied list each tick (player)
 LivingEntity.dealDefaultKnockback	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	gap: minor: pushed away from the source position; an arrow uses its previous position, vanilla uses its flight direction
 LivingEntity.applyItemBlocking	port	crates/horizon-client/src/health.rs::Environment::apply_blocking	gap: minor: the player's shield only; a mob holding a shield never blocks
-LivingEntity.playSecondaryHurtSound	port	crates/horizon-client/src/game/items/enchant_effects/retaliation.rs::Game::thorns	enchant.thorns.hit at the attacker
+LivingEntity.playSecondaryHurtSound	port	crates/horizon-gameplay/src/enchant_effects/retaliation.rs::thorns	enchant.thorns.hit at the attacker
 LivingEntity.resolveMobResponsibleForDamage	inline	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	gap: minor: last_hurt_by comes from any attacker; no #no_anger damage types or wind charge exemption
 LivingEntity.resolvePlayerResponsibleForDamage	inline	crates/horizon-client/src/game/mobs/creatures/death.rs::Game::resolve_player_responsible	a tamed wolf's or cat's hit is its owner's (setLastHurtByPlayer), so the kill drops experience and player-only loot
 LivingEntity.breakItem	port	crates/horizon-client/src/game/items/item_durability.rs::Game::damage_held	breaks report through player_equipment_broke's per-slot entity event; remote clients answer with breakItem (sound and crumbs, remote_equipment_break)
 LivingEntity.dropExperience	inline	crates/horizon-client/src/mobs/drops.rs::die	orbs only when a player killed it and mob_drops is on
-LivingEntity.getKnockback	port	crates/horizon-client/src/game/items/enchant_effects/combat_damage.rs::Game::extra_knockback	gap: minor: the Knockback enchant halved (player and gear::knockback for mobs); the attack_knockback attribute counts only for the hoglin shove
+LivingEntity.getKnockback	port	crates/horizon-gameplay/src/enchant_effects/combat_damage.rs::extra_knockback	gap: minor: the Knockback enchant halved (player and gear::knockback for mobs); the attack_knockback attribute counts only for the hoglin shove
 LivingEntity.dropFromLootTable	port	crates/horizon-client/src/mobs/drops.rs::roll	the entity table from its random sequence
 LivingEntity.dropFromEntityInteractLootTable	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::interact_armadillo	brush/armadillo is the only table that uses it
 LivingEntity.dropFromShearingLootTable	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	sheep by colour; snow golem and bogged in interact_shear_mob; gap: minor: a mooshroom's five mushrooms are hardcoded, not read from the table
 LivingEntity.getFallDamageSound	inline	crates/horizon-client/src/mobs/landing.rs::MobLanding::living_fall_sound	a monster gets entity.hostile.big_fall and entity.hostile.small_fall, anything else the generic pair; a player's comes from landing.rs
 LivingEntity.getHitbox	port	crates/horizon-client/src/mobs.rs::Mob::hitbox	a rider box starts no lower than its seat (getPassengerRidingPosition), and the box is what entity tracking and targeting read (mobs/seen.rs)
-LivingEntity.postPiercingAttack	port	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::post_piercing_attack	Lunge's dash after a jab
+LivingEntity.postPiercingAttack	port	crates/horizon-gameplay/src/enchant_effects/post_attack.rs::post_piercing_attack	Lunge's dash after a jab
 LivingEntity.trapdoorUsableAsLadder	port	crates/horizon-world/src/climbing.rs::on_climbable	gap: minor: the player only; a mob's ai.rs::on_climbable checks the climbable tag at its feet, no open trapdoor over a ladder
 LivingEntity.isAlive	port	crates/horizon-client/src/mobs.rs::Mob::alive	not removed and health above zero
 LivingEntity.setIgnoreFallDamageFromCurrentImpulse	port	crates/horizon-world/src/living_fall.rs::ImpulseContext::set_ignore_fall_damage	40 ticks of grace
@@ -84,7 +84,7 @@ LivingEntity.isInShallowFluid	inline	crates/horizon-client/src/mobs/living/trave
 LivingEntity.updateFallFlyingMovement	port	crates/horizon-client/src/motion.rs::fall_flying_movement	shared pure arithmetic for existing player travel and common Mob glide travel; dry-air Husk runtime proof
 LivingEntity.travelRidden	inline	crates/horizon-client/src/mobs/living/travel.rs::Mob::travel	the rider's input is applied in equine.rs ridden_step, nautilus.rs ridden and happy_ghast.rs ridden
 LivingEntity.calculateEntityAnimation	port	crates/horizon-client/src/mobs/living/travel.rs::Mob::update_walk_animation	a passenger's legs are held still at draw time (anim.rs)
-LivingEntity.causeExtraKnockback	port	crates/horizon-client/src/game/items/enchant_effects/combat_damage.rs::Game::extra_knockback_direction	target pushed along the attacker's yaw; the attacker stops sprinting
+LivingEntity.causeExtraKnockback	port	crates/horizon-gameplay/src/enchant_effects/combat_damage.rs::extra_knockback_direction	target pushed along the attacker's yaw; the attacker stops sprinting
 LivingEntity.wasRecentlyStabbed	inline	crates/horizon-client/src/game/items/spear.rs::Game::spear_tick	Game::stabbed with contact_cooldown_ticks
 LivingEntity.rememberStabbedEntity	inline	crates/horizon-client/src/game/items/spear.rs::Game::spear_tick	stabbed.insert(key, now)
 LivingEntity.stabbedEntities	port	crates/horizon-client/src/game/items/spear.rs::Game::spear_tick	the living entities stabbed in one use feed the minecraft:spear_mobs trigger

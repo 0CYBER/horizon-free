@@ -5,16 +5,7 @@ use horizon_core::nbt::Tag;
 use horizon_world::item_durability::{self, DurabilityStack, DurabilityWorld};
 use std::io;
 
-/// Who wears or uses a stack as it takes wear: `ItemStack.hurtAndBreak`'s entity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::game) enum Wearer {
-    /// The acting player (a server's player is swapped in).
-    Player,
-    /// The living entity with this id: a mob, an armour stand, the dragon.
-    Living(u32),
-    /// No entity: a dispenser's tool, a stack nobody holds.
-    Nobody,
-}
+pub(in crate::game) use horizon_gameplay::enchant_effects::Wearer;
 
 struct World<'a, 'g> {
     game: &'a mut Game<'g>,

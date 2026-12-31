@@ -36,7 +36,7 @@ Entity.setOldPos	skip:other		previous position is a field set where a move start
 Entity.setOldRot	skip:other		previous rotations are fields set where a tick starts
 Entity.distanceToSqr	port	crates/horizon-client/src/mobs.rs::Mob::distance_sqr	plain arithmetic; other entities use Vec3::distance_squared
 Entity.hurtOrSimulate	skip:other		dispatches to the server or client hurt; the owning side applies damage directly
-Entity.calculateViewQuaternion	inline	crates/horizon-client/src/game/items/enchant_effects/post_attack.rs::Game::apply_piercing_effect	its only use is the lunge enchantment's apply_impulse, which rotates the direction by pitch then yaw by hand
+Entity.calculateViewQuaternion	inline	crates/horizon-gameplay/src/enchant_effects/post_attack.rs::apply_piercing_effect	its only use is the lunge enchantment's apply_impulse, which rotates the direction by pitch then yaw by hand
 Entity.getPosition	port	crates/horizon-core/src/geometry/mod.rs::Vec3::lerp	previous to current position at the frame fraction
 Entity.awardKillScore	inline	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	the player's death branch fires entity_killed_player with the killer's type
 Entity.shouldRender	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::Game::entity_sight	range (callers pass default_range: 64x the mean box edge times the view scale) then the frustum/sight test
@@ -98,7 +98,7 @@ Entity.applyImplicitComponents	port	crates/horizon-client/src/game/entities/armo
 Entity.applyImplicitComponent	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	the stack's components (name, bucket data, variant, trim...) applied to the entity it spawns
 Entity.applyImplicitComponentIfPresent	inline	crates/horizon-client/src/entity_nbt/bucket_and_components.rs::apply_item_components	each component is applied only when the stack carries it
 EntityAttachments.scale	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	the vehicle attachment point is multiplied by the mob's minecraft:scale and the rider's own offset by its scale (vehicle_attachment); a baby hoglin and the avatars have their own points
-EntityAttachments.getNullable	inline	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	gap: minor: only the NAME_TAG default (0.5 above the height) is used, so a sniffer's tag (offset 2.05) sits 0.2 too high
+EntityAttachments.getNullable	inline	crates/horizon-gameplay/src/names.rs::name_tags	gap: minor: only the NAME_TAG default (0.5 above the height) is used, so a sniffer's tag (offset 2.05) sits 0.2 too high
 EntityAttachments.get	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	the point is always found: the species table or the top of the box
 EntityAttachments.getAverage	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	gap: minor: one point; a sheared harness or sulfur cube item spawns at the mob's centre or box top rather than at the average passenger point
 EntityAttachments.getClamped	inline	crates/horizon-client/src/mobs/riders.rs::seat	the point turned by the vehicle's yaw and added to its position

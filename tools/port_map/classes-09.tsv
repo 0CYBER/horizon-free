@@ -16,7 +16,7 @@ CompositeLootItemCondition	skip:java		codec only
 CompositeLootItemCondition.Builder	skip:java		builder (addTerm)
 ConditionUserBuilder	skip:java		builder interface for loot conditions
 DamageSourceCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	damage_source_properties arm (mob death loot)
-EnchantmentActiveCheck.test	inline	crates/horizon-client/src/game/items/enchant_effects/location_and_repair.rs::Game::tick_soul_speed	the soul speed modifiers switch on and off here; the ENCHANTMENT_ACTIVE flag itself is not read as a condition
+EnchantmentActiveCheck.test	inline	crates/horizon-gameplay/src/enchant_effects/location_and_repair.rs::tick_soul_speed	the soul speed modifiers switch on and off here; the ENCHANTMENT_ACTIVE flag itself is not read as a condition
 EntityHasScoreCondition.hasScore	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
 EntityHasScoreCondition.test	port	crates/horizon-world/src/loot/eval.rs::Context::condition	entity loot tables; predicates and advancements in advancements.rs::condition_leaf; gap: minor: tables the horizon-items engine rolls (blocks, gifts) do not read it
 EntityHasScoreCondition.validate	skip:data		datapack validation
@@ -127,7 +127,7 @@ PathAllowList.ConfigEntry.parse	skip:server		server file allow-list
 BlockHitResult.hitBorder	missing		`BlockHit` (`horizon-core/src/geometry/mod.rs`) carries the location, the direction, the block and `inside`, no world-border flag, so a projectile's border hit is not told apart from any other
 BlockHitResult.withDirection	skip:java		copy helper (Rust struct update)
 BlockHitResult.withPosition	skip:java		copy helper (Rust struct update)
-HitResult.distanceTo	port	crates/horizon-client/src/game/items/fishing.rs::rebound	the bobber's block-hit bounce: the squared distance to the hook scales the normalised velocity (`FishingHook.onHitBlock`)
+HitResult.distanceTo	port	crates/horizon-gameplay/src/fishing.rs::rebound	the bobber's block-hit bounce: the squared distance to the hook scales the normalised velocity (`FishingHook.onHitBlock`)
 Vec2.add	skip:other		2D vector maths; Horizon has no Vec2 type and keeps 2D maths in its callers
 Vec2.distanceToSqr	skip:other		2D vector maths; Horizon has no Vec2 type and keeps 2D maths in its callers
 Vec2.dot	skip:other		2D vector maths; Horizon has no Vec2 type and keeps 2D maths in its callers

@@ -100,7 +100,7 @@ ItemStack.getDamageValue	skip:other		field accessor; Horizon keeps damage on the
 ItemStack.setDamageValue	port	crates/horizon-client/src/stations.rs::set_damage_value	stored clamped to [0, max_damage]; the anvil repair paths and the grindstone result call it (a mob's slot damage goes through set_slot_damage in mobs/finalize.rs)
 ItemStack.isBroken	port	crates/horizon-world/src/item_durability.rs::DurabilityStack::is_broken	damageable and clamped damage at or over max_damage; Game::stack_broken (game/items/enchant_effects.rs) is the same test for equipment changes
 ItemStack.nextDamageWillBreak	inline	crates/horizon-client/src/game/items/trident.rs::Game::use_trident	gap: minor: only the trident's check is ported here
-ItemStack.processDurabilityChange	port	crates/horizon-client/src/game/items/enchant_effects/combat_damage.rs::Game::durability_loss	the Unbreaking-adjusted loss
+ItemStack.processDurabilityChange	port	crates/horizon-gameplay/src/enchant_effects/combat_damage.rs::durability_loss	the Unbreaking-adjusted loss
 ItemStack.applyDamage	port	crates/horizon-world/src/item_durability.rs::apply_damage	hurt_and_break process_change then apply_damage sets the damage and shrinks at broken; the client's durability_changed fires trigger_item_durability, so the old no-trigger gap is closed
 ItemStack.hurtAndConvertOnBreak	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::use_steering_stick	steering-stick wear uses the shared durability path; a broken stick becomes a fishing rod retaining its components with damage reset
 ItemStack.hurtEnemy	port	crates/horizon-client/src/game/items/mace.rs::Game::weapon_wear	the per-hit durability loss of a weapon

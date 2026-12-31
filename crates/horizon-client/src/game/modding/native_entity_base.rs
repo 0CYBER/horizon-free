@@ -13,15 +13,7 @@ use horizon_client::projectiles::ProjectileKind;
 use horizon_core::nbt::{JavaString, Tag};
 use std::sync::LazyLock;
 
-/// The five vanilla `Entity` base-state values kept per entity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::game) struct EntityBaseState {
-    pub fire_ticks: i32,
-    pub silent: bool,
-    pub glowing: bool,
-    pub no_gravity: bool,
-    pub invulnerable: bool,
-}
+pub(in crate::game) use horizon_gameplay::entity_base::EntityBaseState;
 
 /// A read of an entity's base state together with its type's fire rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

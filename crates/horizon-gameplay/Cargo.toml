@@ -7,6 +7,8 @@ rust-version.workspace = true
 description = "Vanilla's logical side: the gameplay the server jar holds, common code included"
 
 [dependencies]
+chrono = { version = "0.4.42", default-features = false, features = ["clock", "std"] }
+glam = "0.30"
 horizon-assets = { path = "../horizon-assets" }
 horizon-client-core = { path = "../horizon-client-core" }
 horizon-client-lib = { path = "../horizon-client-lib", default-features = false }
@@ -21,7 +23,13 @@ horizon-threads = { path = "../horizon-threads" }
 horizon-world = { path = "../horizon-world" }
 log = "0.4"
 mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
+zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+bytemuck = { version = "1.24", features = ["derive"] }
+png = "0.18"
 
 [features]
 # Source retention only, as in horizon-client: the helper-thread profiling hooks.

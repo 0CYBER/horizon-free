@@ -2952,6 +2952,9 @@ dependencies = [
 name = "horizon-gameplay"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "chrono",
+ "glam",
  "horizon-assets",
  "horizon-client-core",
  "horizon-client-lib",
@@ -2966,7 +2969,10 @@ dependencies = [
  "horizon-threads",
  "horizon-world",
  "log",
+ "png",
+ "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
