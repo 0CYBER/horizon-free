@@ -584,8 +584,9 @@ fn build_overlay_uncached(
 ///
 /// An `unstitch` region follows the same rules, but no file holds its pixels: they are cut from
 /// its sheet and returned as PNGs by resource name, without a `.mcmeta`, as vanilla's
-/// `Unstitcher.RegionInstance` gives its sprite no metadata (#29896). `sheet` is told each sheet an
-/// atlas names, there or not: the packs' file, or `None` for vanilla's of that name.
+/// `Unstitcher.RegionInstance` gives its sprite no metadata (#29896). Block models also need
+/// the generated PNG of each palette permutation. Track all inputs, including missing files,
+/// so the disk overlay is rebuilt when a base texture or either palette changes.
 fn add_atlas_sprites(
     vanilla: &crate::resource_source::ResourceSource,
     merged: &BTreeMap<String, Vec<u8>>,
@@ -603,35 +604,52 @@ fn add_atlas_sprites(
             .to_string_lossy()
             .replace('\\', "/")
     };
-    let atlases: Vec<Vec<SpriteSource>> = ["blocks", "items"]
-        .into_iter()
-        .filter_map(|atlas| merged.get(&format!("assets/minecraft/atlases/{atlas}.json")))
-        .filter_map(|bytes| decode(std::str::from_utf8(bytes).ok()?).ok())
-        .collect();
-    let adds_sprites = |source: &SpriteSource| match source {
-        SpriteSource::Single {
-            resource,
-            sprite: Some(sprite),
-        } => sprite != resource,
-        SpriteSource::Unstitch { regions, .. } => !regions.is_empty(),
-        _ => false,
-    };
-    if !atlases.iter().flatten().any(adds_sprites) {
-        return BTreeMap::new();
-    }
-    // Before `list` drops the sheets that aren't there: one added later has to be noticed too.
-    let sheets: BTreeSet<String> = atlases
-        .iter()
-        .flatten()
-        .filter_map(|source| match source {
+    let [blocks, items] = ["blocks", "items"].map(|atlas| {
+        merged
+            .get(&format!("assets/minecraft/atlases/{atlas}.json"))
+            .and_then(|bytes| decode(std::str::from_utf8(bytes).ok()?).ok())
+            .unwrap_or_default()
+    });
+    let mut inputs = BTreeSet::new();
+    let mut has_renames = false;
+    for source in blocks.iter().chain(&items) {
+        match source {
+            SpriteSource::Single {
+                resource,
+                sprite: Some(sprite),
+            } => has_renames |= sprite != resource,
             SpriteSource::Unstitch {
                 resource, regions, ..
-            } if !regions.is_empty() => Some(texture_resource(resource, "textures")),
-            _ => None,
-        })
-        .filter(|name| stays_inside(name))
-        .collect();
-    for name in &sheets {
+            } if !regions.is_empty() => {
+                inputs.insert(texture_resource(resource, "textures"));
+            }
+            _ => {}
+        }
+    }
+    // The item renderer already generates its own palette permutations.
+    for source in &blocks {
+        if let SpriteSource::PalettedPermutations {
+            textures,
+            palette_key,
+            permutations,
+            ..
+        } = source
+            && !textures.is_empty()
+            && !permutations.is_empty()
+        {
+            inputs.extend(textures.iter().map(|id| texture_resource(id, "textures")));
+            inputs.insert(texture_resource(palette_key, "textures/palettes"));
+            inputs.extend(
+                permutations
+                    .values()
+                    .map(|id| texture_resource(id, "textures/palettes")),
+            );
+        }
+    }
+    if !has_renames && inputs.is_empty() {
+        return BTreeMap::new();
+    }
+    for name in inputs.iter().filter(|name| stays_inside(name)) {
         sheet(files.get(name).map(|(_, file)| file), name);
     }
     // The textures a source can list: the packs' and vanilla's the packs leave visible.
@@ -649,13 +667,16 @@ fn add_atlas_sprites(
         .collect();
     textures.sort();
     textures.dedup();
-    // Each sprite's resource or region, `None` where an atlas lists it any other way.
+    // Keep only unambiguous origins when both atlases list the same sprite.
     let mut added: BTreeMap<String, Option<SpriteOrigin>> = BTreeMap::new();
-    for sources in &atlases {
+    for (is_block, sources) in [(true, &blocks), (false, &items)] {
         for (sprite, origin) in list(sources, &textures, &mut crate::atlas_sources::unasked) {
             let from = match origin {
                 SpriteOrigin::File(ref resource) if *resource != sprite => Some(origin),
                 SpriteOrigin::Region { .. } => Some(origin),
+                SpriteOrigin::Paletted { .. } if is_block || added.contains_key(&sprite) => {
+                    Some(origin)
+                }
                 _ => None,
             };
             added
@@ -669,14 +690,14 @@ fn add_atlas_sprites(
         }
     }
     let mut renames = Vec::new();
-    let mut regions = Vec::new();
+    let mut generated = Vec::new();
     for (sprite, origin) in added {
         if textures.binary_search(&sprite).is_ok() {
             continue;
         }
         match origin {
             Some(SpriteOrigin::File(resource)) => renames.push((png(&resource), png(&sprite))),
-            Some(region) => regions.push((region, png(&sprite))),
+            Some(origin) => generated.push((origin, png(&sprite))),
             None => {}
         }
     }
@@ -692,11 +713,11 @@ fn add_atlas_sprites(
         });
         let load = |id: &str, directory: &str| sheets.get(&texture_resource(id, directory));
         let mut left = MAX_CUT_BYTES;
-        for (region, to) in regions {
+        for (origin, to) in generated {
             if !stays_inside(&to) {
                 continue;
             }
-            let Some(image) = generate_within(&region, &load, left) else {
+            let Some(image) = generate_within(&origin, &load, left) else {
                 continue;
             };
             left -= image.2.len();
@@ -753,8 +774,7 @@ fn add_atlas_sprites(
     }
     cut
 }
-/// The pixels the packs' `unstitch` regions may add up to: a small atlas file can name any
-/// number of regions of any size.
+/// Limit the combined pixels of generated regions and palette permutations.
 const MAX_CUT_BYTES: usize = 512 << 20;
 
 fn encode_png((width, height, pixels): &crate::atlas_sources::Image) -> Option<Vec<u8>> {

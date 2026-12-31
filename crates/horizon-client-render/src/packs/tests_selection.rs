@@ -379,6 +379,123 @@ fn an_unstitched_atlas_sprite_reads_its_region() {
     }
     let _ = fs::remove_dir_all(base);
 }
+/// #32185: a block model names a sprite a `blocks.json` `paletted_permutations` source makes.
+#[test]
+fn a_paletted_block_atlas_sprite_generates_its_pixels() {
+    let base = std::env::temp_dir().join(format!("horizon-paletted-block-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let write = |path: PathBuf, bytes: &[u8]| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    };
+    let vanilla = base.join("vanilla");
+    let base_png = encode_png(&(2, 1, vec![10, 10, 10, 128, 200, 0, 0, 255])).unwrap();
+    write(
+        vanilla.join("assets/minecraft/textures/block/base.png"),
+        &base_png,
+    );
+    let pack = base.join("packs/P");
+    write(
+        pack.join("pack.mcmeta"),
+        br#"{"pack":{"description":"d","pack_format":104}}"#,
+    );
+    let from = encode_png(&(1, 1, vec![10, 10, 10, 255])).unwrap();
+    let blue = encode_png(&(1, 1, vec![0, 0, 255, 255])).unwrap();
+    let green = encode_png(&(1, 1, vec![0, 255, 0, 255])).unwrap();
+    let yellow = encode_png(&(1, 1, vec![255, 255, 0, 255])).unwrap();
+    write(pack.join("assets/m/textures/palettes/p/from.png"), &from);
+    write(pack.join("assets/m/textures/palettes/p/blue.png"), &blue);
+    write(pack.join("assets/m/textures/palettes/p/green.png"), &green);
+    write(
+        pack.join("assets/minecraft/textures/block/base_blue.png.mcmeta"),
+        b"{\"animation\":{}}",
+    );
+    write(
+        pack.join("assets/minecraft/textures/block/base_own.png"),
+        b"own",
+    );
+    write(
+        pack.join("assets/minecraft/atlases/blocks.json"),
+        br#"{"sources":[
+            {"type":"minecraft:paletted_permutations","textures":["minecraft:block/base"],"palette_key":"m:p/from","permutations":{"blue":"m:p/blue","late":"m:p/late","own":"m:p/blue","conflict":"m:p/blue","filtered":"m:p/blue"}},
+            {"type":"minecraft:paletted_permutations","textures":["minecraft:block/base"],"separator":"-","palette_key":"m:p/from","permutations":{"shared":"m:p/blue"}},
+            {"type":"filter","pattern":{"namespace":"minecraft","path":"block/base_filtered"}}
+        ]}"#,
+    );
+    write(
+        pack.join("assets/minecraft/atlases/items.json"),
+        br#"{"sources":[
+            {"type":"minecraft:paletted_permutations","textures":["minecraft:block/base"],"separator":"-","palette_key":"m:p/from","permutations":{"shared":"m:p/blue","item_only":"m:p/blue"}},
+            {"type":"minecraft:paletted_permutations","textures":["minecraft:block/base"],"palette_key":"m:p/from","permutations":{"conflict":"m:p/green"}}
+        ]}"#,
+    );
+    let packs = discover(&vanilla, &base.join("packs"));
+    let out = base.join("overlay");
+    build_overlay(&vanilla, &packs, &out).unwrap();
+    let mirrored = crate::resource_source::ResourceSource::directory(out.clone());
+    let layered = resolved_source(
+        crate::resource_source::ResourceSource::directory(vanilla.clone()),
+        &packs,
+        resolve(&packs).unwrap(),
+    );
+    let expected_blue = Some((2, 1, vec![0, 0, 255, 128, 200, 0, 0, 255]));
+    for source in [mirrored, layered] {
+        let pixels = |id: &str| {
+            let bytes = source
+                .read(&format!("assets/minecraft/textures/block/{id}.png"))
+                .ok()?;
+            crate::hud::decode_bytes(&bytes).ok()
+        };
+        assert_eq!(pixels("base_blue"), expected_blue);
+        assert!(!source.contains("assets/minecraft/textures/block/base_blue.png.mcmeta"));
+        assert_eq!(pixels("base-shared"), expected_blue);
+        assert_eq!(pixels("base-item_only"), None);
+        assert_eq!(pixels("base_conflict"), None);
+        assert_eq!(pixels("base_filtered"), None);
+        assert_eq!(pixels("base_late"), None);
+        assert_eq!(
+            source
+                .read("assets/minecraft/textures/block/base_own.png")
+                .unwrap(),
+            b"own"
+        );
+    }
+    // Editing a palette in place invalidates the overlay on its own rebuild.
+    write(pack.join("assets/m/textures/palettes/p/blue.png"), &yellow);
+    build_overlay(&vanilla, &packs, &out).unwrap();
+    assert_eq!(
+        crate::hud::decode_bytes(
+            &fs::read(out.join("assets/minecraft/textures/block/base_blue.png")).unwrap()
+        )
+        .ok(),
+        Some((2, 1, vec![255, 255, 0, 128, 200, 0, 0, 255]))
+    );
+    // Adding a previously missing vanilla palette invalidates the overlay in a separate rebuild.
+    write(
+        vanilla.join("assets/m/textures/palettes/p/late.png"),
+        &green,
+    );
+    build_overlay(&vanilla, &packs, &out).unwrap();
+    assert_eq!(
+        crate::hud::decode_bytes(
+            &fs::read(out.join("assets/minecraft/textures/block/base_late.png")).unwrap()
+        )
+        .ok(),
+        Some((2, 1, vec![0, 255, 0, 128, 200, 0, 0, 255]))
+    );
+    // Respects the byte limit before allocating output buffers.
+    let origin = crate::atlas_sources::SpriteOrigin::Paletted {
+        texture: "t".into(),
+        palette_key: "k".into(),
+        palette: "p".into(),
+    };
+    let load = |_: &str, _: &str| Some(std::sync::Arc::new((1u32, 1u32, vec![10, 10, 10, 255])));
+    assert_eq!(
+        crate::atlas_sources::generate_within(&origin, &load, 3),
+        None
+    );
+    let _ = fs::remove_dir_all(base);
+}
 #[test]
 fn every_file_of_a_big_stack_comes_from_its_top_pack() {
     use std::io::Write as _;

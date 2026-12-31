@@ -553,7 +553,7 @@ pub fn generate(
 ) -> Option<Image> {
     generate_within(origin, load, usize::MAX)
 }
-/// [`generate`], skipping a region of more than `limit` bytes of pixels before allocating it.
+/// [`generate`], skipping regions and palette outputs over `limit` bytes before allocating them.
 pub fn generate_within(
     origin: &SpriteOrigin,
     load: &dyn Fn(&str, &str) -> Option<std::sync::Arc<Image>>,
@@ -662,6 +662,9 @@ pub fn generate_within(
             palette,
         } => {
             let image = load(texture, "textures")?;
+            if image.2.len() > limit {
+                return None;
+            }
             let (w, h) = (image.0, image.1);
             let key = load(palette_key, "textures/palettes")?;
             let target = load(palette, "textures/palettes")?;
