@@ -480,8 +480,10 @@ Path(calls).write_text('{"calls":[]}')
         self.api.queue_entries.return_value = (self.base, [entry])
         env = {"REPO": "horizon-rust/horizon", "BASE_SHA": self.base, "HEAD_SHA": entry.squash,
                "QUEUE_GROWTH": json.dumps({entry.squash: False})}
-        with patched_environment(env, clear=True), mock.patch.object(mc, "Api", return_value=self.api), \
+        with patched_environment(env), mock.patch.object(mc, "Api", return_value=self.api), \
                 redirect_stdout(io.StringIO()):
+            # Keep PATH for the real Git calls on Windows.
+            os.environ.pop("MERGE_APP_BOT_ID", None)
             self.assertEqual(mc.verify_merge_group(), 0)
         self.api.check_design.assert_called_once_with(5, HEAD, False)
         self.api.delegation_answers.assert_not_called()
