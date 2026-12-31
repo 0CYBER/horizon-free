@@ -41,6 +41,9 @@ def main():
                      "not just the hand-picked tinted families; per-face tint indices, no level/biome. "
                      "Not model or framebuffer parity.",
         sources=[lab.ROOT / "tools/test_block_tint_parity.py", lab.ROOT / "crates/horizon-client-render/src/mesher.rs",
+                 lab.ROOT / "crates/horizon-client-render/src/mesher/info.rs",
+                 lab.ROOT / "crates/horizon-client-render/src/mesher/tables.rs",
+                 lab.ROOT / "crates/horizon-client-render/src/mesher/tints.rs",
                  lab.ROOT / "crates/horizon-client/src/item_render.rs"])
 
 

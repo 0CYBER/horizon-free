@@ -68,15 +68,15 @@ KeyframeAnimations.degreeVec	inline	crates/horizon-client/src/mobs/keyframes.rs:
 KeyframeAnimations.scaleVec	inline	crates/horizon-client/src/mobs/keyframes.rs::Animation::apply	the definitions call scaleVec first, so a keyframe scale arrives with 1 already subtracted and adds onto the part's scale, as ModelPart.offsetScale does
 ColorLerper.getLerpedColor	port	crates/horizon-client/src/mobs/render/textures.rs::jeb_wool_rgb	a sheep whose custom name is exactly jeb_ cycles through the dye colours by age, as MobRenderer.checkMagicName does
 ColorLerper.getModifiedColor	inline	crates/horizon-client/src/mobs/render/textures.rs::jeb_wool_rgb	the same table walk, inlined for the jeb_ name
-BlockColors.getTintSource	port	crates/horizon-client-render/src/mesher.rs::MeshTables::tint_source	the tint source at a tint index of a state, None past the layer count or for an untinted face, as getTintSource returns null
+BlockColors.getTintSource	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::tint_source	the tint source at a tint index of a state, None past the layer count or for an untinted face, as getTintSource returns null
 BlockColors.register	skip:data		tint sources come from block data in Horizon
 BlockColors.getColoringProperties	skip:other		only ModelGroupCollector uses it to group block states; Horizon bakes each state
-BlockTintCache.getColor	port	crates/horizon-client-render/src/mesher.rs::Tints::get
+BlockTintCache.getColor	port	crates/horizon-client-render/src/mesher/tints.rs::Tints::get
 BlockTintCache.invalidateForChunk	skip:java		the tint cache lives per section job (Tints::new); nothing to invalidate
 BlockTintCache.invalidateAll	skip:java		see invalidateForChunk
 BlockTintCache.findOrCreateChunkCache	skip:java		see invalidateForChunk
 BlockTintCache.CacheData.getLayer	skip:java		see invalidateForChunk
-BlockTintSources.constant	port	crates/horizon-client-render/src/mesher.rs::source_of	Tint::Constant(c) becomes TintSource::Fixed(c); world_tint and default_color carry the same constant arm for the in-world and hand colours
+BlockTintSources.constant	port	crates/horizon-client-render/src/mesher/tables.rs::source_of	Tint::Constant(c) becomes TintSource::Fixed(c); world_tint and default_color carry the same constant arm for the in-world and hand colours
 CustomModelDataSource.calculate	port	crates/horizon-assets/src/item_model.rs::Resolve::tint
 Firework.calculate	port	crates/horizon-assets/src/item_model.rs::Resolve::tint
 ItemTintSources.bootstrap	skip:data		item tint ids are registered from data

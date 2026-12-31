@@ -137,7 +137,7 @@ SignBlock.otherPlayerIsEditingSign	missing		unsure: minor: no check that another
 SignBlock.setPlacedBy	inline	crates/horizon-client/src/game/items/use_hand.rs::Game::use_hand	the setPlacedBy match opens the front text edit for an unwaxed sign with editable front text, and open_text_edit stores the editor's uuid; minor: has_editable_text takes the plain-text copy only (Horizon keeps no filtered text)
 SnifferEggBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	sniffer egg arm: moss boost, place event and the hatch timer
 SnowLayerBlock.isPathfindable	skip:data		path types come from the per-state path data (mobs/path.rs)
-SnowLayerBlock.getShadeBrightness	inline	crates/horizon-client-render/src/mesher.rs::MeshTables::new	a full eight-layer snow block shades 0.2 like a full cube, fewer layers 1.0, in the shade table
+SnowLayerBlock.getShadeBrightness	inline	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::new	a full eight-layer snow block shades 0.2 like a full cube, fewer layers 1.0, in the shade table
 SnowLayerBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	snow layer arm: air when it cannot survive
 SnowLayerBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::random_tick_block
 SnowLayerBlock.canBeReplaced	port	crates/horizon-world/src/level/place.rs::Sim::can_be_replaced

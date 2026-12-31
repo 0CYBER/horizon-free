@@ -94,7 +94,7 @@ BlockModelLighter.prepareQuadFlat	port	crates/horizon-client-render/src/mesher/l
 BlockModelLighter.prepareQuadShape	port	crates/horizon-client-render/src/models/catalog.rs::QuadShape::new	face bounds, partial and cubic flags
 BlockModelLighter.getDirectionalBrightness	port	crates/horizon-client-render/src/mesher/lighting.rs::cardinal	face shade; the shade direction override is read in Mesher::face
 BlockModelLighter.Cache.getLightCoords	port	crates/horizon-client-render/src/mesher/lighting.rs::coords	packed light for a position
-BlockModelLighter.Cache.getShadeBrightness	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	shade per block state (Info.shade), not cached per position
+BlockModelLighter.Cache.getShadeBrightness	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::new	shade per block state (Info.shade), not cached per position
 BlockModelRenderState.clear	skip:java		reuse of a pooled render state object
 BlockModelRenderState.tintLayers	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	gap: minor: the caller tints every face with one sprite tint, not per tint index
 BlockModelRenderState.setupModel	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	model parts with the transform matrix
@@ -102,7 +102,7 @@ BlockModelRenderState.submit	port	crates/horizon-client/src/game/entities/mineca
 BlockModelRenderState.submitModel	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	faces written to the vertex list
 BlockModelRenderState.scratchRandomSource	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	seeded variant choice through collect_seeded
 BlockModelResolver.update	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	resolves the seeded model for a block state; light is passed in by the caller
-BlockModelSet.createFallbackModel	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	per-state tint sources (Info.tints) and the plain model
+BlockModelSet.createFallbackModel	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::new	per-state tint sources (Info.tints) and the plain model
 BuiltInBlockModels.special	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	special model name to Kind
 BuiltInBlockModels.createMobHead	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	Skull kind for mob heads
 BuiltInBlockModels.createMobWallHead	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	Skull kind for wall mob heads
@@ -120,25 +120,25 @@ BuiltInBlockModels.createFlowerBedModel	port	crates/horizon-client/src/game/mobs
 BuiltInBlockModels.createEnchantingTable	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	EnchantingTable kind
 BuiltInBlockModels.specialModelWithPropertyDispatch	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	property dispatch by block state values
 BuiltInBlockModels.Builder.put	skip:java		builder map of special models
-FluidModel.Unbaked.bake	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	gap: minor: water and lava layers hard-wired; translucency picked in fluid tesselate
-FluidModel.Unbaked.getAndValidateMaterial	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	sprite lookup through layer(); no separate atlas check
+FluidModel.Unbaked.bake	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::new	gap: minor: water and lava layers hard-wired; translucency picked in fluid tesselate
+FluidModel.Unbaked.getAndValidateMaterial	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::new	sprite lookup through layer(); no separate atlas check
 FluidRenderer.isFaceOccludedByState	port	crates/horizon-client-render/src/mesher/fluid.rs::occluded_by	fluid face occlusion by the neighbour's face shape
 FluidRenderer.shouldRenderFace	port	crates/horizon-client-render/src/mesher/fluid.rs::tesselate	render_up, render_down and side checks, neighbour-same-fluid and self occlusion
 FluidRenderer.addFace	inline	crates/horizon-client-render/src/mesher/fluid.rs::tesselate	quad closure in tesselate
 FluidRenderer.calculateAverageHeight	inline	crates/horizon-client-render/src/mesher/fluid.rs::tesselate	average closure in tesselate
 FluidRenderer.addWeightedHeight	inline	crates/horizon-client-render/src/mesher/fluid.rs::tesselate	weighted sum inside the average closure
 FluidRenderer.vertex	inline	crates/horizon-client-render/src/mesher/fluid.rs::tesselate	vertex built in the quad closure
-FluidStateModelSet.bake	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	fluid layers and tints baked per fluid
+FluidStateModelSet.bake	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::new	fluid layers and tints baked per fluid
 LoadedBlockModels.bake	port	crates/horizon-assets/src/bake.rs::bake_block_model	bakes each block model; the loop over the set is the caller's
 ModelBlockRenderer.tesselateBlock	port	crates/horizon-client-render/src/mesher.rs::Mesher::mesh	per block: fluids, models, smooth-light choice
-ModelBlockRenderer.configureTintCache	port	crates/horizon-client-render/src/mesher.rs::Tints::new	per section tint tables
-ModelBlockRenderer.resetTintCache	inline	crates/horizon-client-render/src/mesher.rs::Tints::new	tables are built fresh per section, no reset
+ModelBlockRenderer.configureTintCache	port	crates/horizon-client-render/src/mesher/tints.rs::Tints::new	per section tint tables
+ModelBlockRenderer.resetTintCache	inline	crates/horizon-client-render/src/mesher/tints.rs::Tints::new	tables are built fresh per section, no reset
 ModelBlockRenderer.tesselateAmbientOcclusion	port	crates/horizon-client-render/src/mesher.rs::Mesher::face	AO branch of face
 ModelBlockRenderer.tesselateFlat	port	crates/horizon-client-render/src/mesher.rs::Mesher::face	flat branch of face
 ModelBlockRenderer.shouldRenderFace	port	crates/horizon-world/src/block_render.rs::FaceVisibility::should_render_face	per face visibility, called from Mesher::mesh
 ModelBlockRenderer.putQuadWithTint	port	crates/horizon-client-render/src/mesher.rs::Mesher::face	tinted vertex write
-ModelBlockRenderer.getTintColor	port	crates/horizon-client-render/src/mesher.rs::MeshTables::tint_at	tint source index to its in-world colour (colorInWorld by tint kind, mod layers included), None for an untinted or out-of-range index where vanilla caches -1
-ModelBlockRenderer.computeTintColor	port	crates/horizon-client-render/src/mesher.rs::Tints::get	biome colour average over the blend radius
+ModelBlockRenderer.getTintColor	port	crates/horizon-client-render/src/mesher/tables.rs::MeshTables::tint_at	tint source index to its in-world colour (colorInWorld by tint kind, mod layers included), None for an untinted or out-of-range index where vanilla caches -1
+ModelBlockRenderer.computeTintColor	port	crates/horizon-client-render/src/mesher/tints.rs::Tints::get	biome colour average over the blend radius
 MovingBlockRenderState.getBlockTint	port	crates/horizon-client/src/game/blocks/moving_pistons.rs::Game::moving_block_vertices	gap: minor: tint is the particle colour at the source position, not the biome tint at the moved spot
 MovingBlockRenderState.getBlockState	port	crates/horizon-client/src/game/blocks/moving_pistons.rs::Game::moving_piston_blocks	moved block and piston base
 SelectBlockModel.update	missing		minor: display-context switch (copper golem hand, flower bed) is not applied; block items use the normal transform

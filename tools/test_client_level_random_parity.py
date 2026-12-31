@@ -38,7 +38,8 @@ def main():
         'crates/horizon-client/src/game/modding/mod_api_host.rs',
         'crates/horizon-client/src/game/interface/level_sounds.rs',
         'crates/horizon-client/src/game/network/remote/level_sound_tests.rs',
-        'crates/horizon-client-render/src/audio.rs', 'crates/horizon-client-render/src/sound_engine.rs',
+        'crates/horizon-client-render/src/audio.rs', 'crates/horizon-client-render/src/audio/backend.rs',
+        'crates/horizon-client-render/src/audio/playback.rs', 'crates/horizon-client-render/src/sound_engine.rs',
         'crates/horizon-client-render/src/sound_events.rs', 'crates/horizon-core/src/random.rs',
         'crates/horizon-mod-vocab/src/backend.rs')]
     hashes = h.base.source_hashes(sources)
