@@ -91,7 +91,7 @@ AbstractBoatRenderer.extractRenderState	inline	crates/horizon-client/src/game/en
 AbstractCubeMobRenderer.downscaleSlightly	port	crates/horizon-client/src/mobs/cube.rs::scale	slime only: the 0.999 scale and small lift
 AbstractCubeMobRenderer.applySizeAndSquish	port	crates/horizon-client/src/mobs/cube.rs::scale	size and squish scale
 AbstractCubeMobRenderer.extractRenderState	port	crates/horizon-client/src/mobs/cube.rs::scale	squish and size are read from the mob at draw time
-AbstractHoglinRenderer.extractRenderState	port	crates/horizon-client/src/mobs/piglin.rs::hoglin_anim	the headbutt count (anim_ticks) drives the head pose
+AbstractHoglinRenderer.extractRenderState	port	crates/horizon-client/src/mobs/piglin/anim.rs::hoglin_anim	the headbutt count (anim_ticks) drives the head pose
 AbstractHorseRenderer.extractRenderState	port	crates/horizon-client/src/mobs/equine.rs::anim	eat, stand and mouth poses; saddle and armour come from render.rs layers
 AbstractMinecartRenderer.submit	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	cart and its displayed block, including hurt tilt and id-dependent offset jitter
 AbstractMinecartRenderer.newRender	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	the new path's seat translation after the yaw/pitch rotation, drawn when `minecart_improvements()` is on or a lerp is queued
@@ -102,8 +102,8 @@ AbstractMinecartRenderer.getRenderOffset	missing		minor: only the new render pat
 AbstractSkeletonRenderer.extractRenderState	port	crates/horizon-client/src/mobs/anim.rs::setup	the aggressive and bow flags are read in setup; the freeze-conversion shake is render::shaking
 AbstractSkeletonRenderer.getArmPose	port	crates/horizon-client/src/mobs/anim.rs::setup	bow-and-arrow arm pose when aggressive with a bow
 AbstractZombieRenderer.extractRenderState	port	crates/horizon-client/src/mobs/anim.rs::setup	aggressive arms (zombie arm pose)
-AbstractZombieRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking	converting zombies and husks shake
-AgeableMobRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	baby or adult model choice
+AbstractZombieRenderer.isShaking	port	crates/horizon-client/src/mobs/render/transforms.rs::shaking	converting zombies and husks shake
+AgeableMobRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	baby or adult model choice
 AllayRenderer.extractRenderState	port	crates/horizon-client/src/mobs/allay.rs::animate	dance, spin and hold clocks
 ArmadilloRenderer.extractRenderState	port	crates/horizon-client/src/mobs/armadillo.rs::animate	roll-out, roll-up and peek states; hiding_in_shell covers the shell flag
 ArmorModelSet.get	skip:java		container lookup of baked models
@@ -120,19 +120,19 @@ AxolotlRenderer.extractRenderState	port	crates/horizon-client/src/mobs/axolotl.r
 BatRenderer.extractRenderState	port	crates/horizon-client/src/mobs/bat.rs::setup_animation_states	flying and resting states; resting() is the flag
 BeeRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::bee	stinger, wings on the ground, angry and roll read there
 BreezeRenderer.extractRenderState	port	crates/horizon-client/src/mobs/breeze.rs::anim	idle, shoot, slide, inhale and long-jump states
-CamelRenderer.createCamelSaddleLayer	port	crates/horizon-client/src/mobs/render.rs::layers	camel uses the equine saddle branch
+CamelRenderer.createCamelSaddleLayer	port	crates/horizon-client/src/mobs/render/layers.rs::layers	camel uses the equine saddle branch
 CamelRenderer.extractAdditionalState	port	crates/horizon-client/src/mobs/camel.rs::animation_states	sit, stand, idle and dash states; the dash cooldown is in dash()
 CatRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame.rs::cat_anim	sitting, lie-down (lieDownAmount, lieDownAmountTail), relaxed and crouch/sprint poses are read; the lying roll is tame::cat_rotations
 ChickenRenderer.bakeModels	skip:data		models are loaded from Horizon's assets
-ChickenRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	adult, baby and cold model choice
-ChickenRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	texture by variant and age
+ChickenRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	adult, baby and cold model choice
+ChickenRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	texture by variant and age
 ChickenRenderer.extractRenderState	port	crates/horizon-client/src/mobs/anim.rs::setup	wing flap and flap speed; the variant is read in render.rs::body
 CodRenderer.setupRotations	port	crates/horizon-client/src/mobs/aquatic.rs::rotations	cod, salmon and tropical fish wiggle by 4.3 degrees and flop on land; the pufferfish bobs instead
 CopperGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/copper_golem.rs::anim	chest and idle animation states; the weathering texture comes from texture()
 CowRenderer.bakeModels	skip:data		models are loaded from Horizon's assets
-CowRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant texture, baby texture for babies
-CowRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::body	variant is read there
-CowRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	model per variant and age
+CowRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant texture, baby texture for babies
+CowRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant is read there
+CowRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	model per variant and age
 CreakingRenderer.extractRenderState	port	crates/horizon-client/src/mobs/creaking.rs::animate	attack, invulnerability and death clocks
 CreeperRenderer.extractRenderState	port	crates/horizon-client-render/src/overlay.rs::creeper_progress	white flash from swelling; the charged layer is in render.rs (energy swirl)
 CushionRenderer.extractRenderState	port	crates/horizon-client/src/game/entities/cushions.rs::Game::cushion_geometry	yaw and colour texture are read there

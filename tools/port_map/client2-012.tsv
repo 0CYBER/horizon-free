@@ -24,7 +24,7 @@ MenuTabBar.MenuTabButton.renderMenuBackground	inline	crates/horizon-client/src/t
 MenuTabBar.MenuTabButton.renderLabel	port	crates/horizon-client-render/src/ui.rs::menu_tab_label	the Create World and Statistics tabs: centred, 3 px lower on unselected tabs, gray on inactive ones; a label wider than the tab (margin 1) scrolls
 MenuTabBar.MenuTabButton.renderFocusUnderline	inline	crates/horizon-client/src/title/create_world.rs::Title::draw_create	1 px underline under the selected tab label
 TabManager.setTabArea	skip:ui		tab area layout; create world computes the tab row on every draw (tabs())
-TabManager.setCurrentTab	port	crates/horizon-client/src/title.rs::Title::click	a click on a tab sets options.tab
+TabManager.setCurrentTab	port	crates/horizon-client/src/title/click.rs::Title::click	a click on a tab sets options.tab
 TabNavigationBar.arrangeElements	skip:ui		layout of the tab row
 TabNavigationBar.isMouseOver	port	crates/horizon-client/src/title/create_world.rs::tab_at	pointer over a tab
 TabNavigationBar.setFocused	missing		minor: the tab row cannot take keyboard focus
@@ -33,10 +33,10 @@ TabNavigationBar.narrationPriority	inline	crates/horizon-client/src/screen_narra
 TabNavigationBar.updateWidgetNarration	port	crates/horizon-client/src/screen_narrator.rs::narrate	the tabs list's narration: gui.narrate.tab of the tab under the mouse else the open one, plus narration.tab_navigation.usage while the row has focus
 TabNavigationBar.narrateListElementPosition	inline	crates/horizon-client/src/screen_narrator.rs::narrate	narrator.position.tab with the tab's index and the tab count, in the same branch
 TabNavigationBar.extractWidgetRenderState	port	crates/horizon-client/src/title/create_world.rs::Title::draw_create	tab row drawn in draw_create
-TabNavigationBar.selectTab	port	crates/horizon-client/src/title.rs::Title::select_create_tab	the tab set by index, the focus cleared, from a click on the row and from Ctrl+number
+TabNavigationBar.selectTab	port	crates/horizon-client/src/title/click.rs::Title::select_create_tab	the tab set by index, the focus cleared, from a click on the row and from Ctrl+number
 TabNavigationBar.setTabActiveState	inline	crates/horizon-client/src/game/interface/stats_screen.rs::Game::stats_tab_active	the Items and Mobs tabs are active only while their list has rows: an inactive tab does not click (stats_screen.rs:582) and its label draws inactive (stats_screen.rs:317-337)
 TabNavigationBar.setTabTooltip	missing		minor: the tab row has no per-tab tooltip
-TabNavigationBar.keyPressed	port	crates/horizon-client/src/title.rs::Title::tab_bar_key	Ctrl+1 to Ctrl+0 and Ctrl+Tab (back with Shift) switch the Create World tabs, a digit past the last clamping to it; the rules and experiments screens keep the keys first
+TabNavigationBar.keyPressed	port	crates/horizon-client/src/title/click.rs::Title::tab_bar_key	Ctrl+1 to Ctrl+0 and Ctrl+Tab (back with Shift) switch the Create World tabs, a digit past the last clamping to it; the rules and experiments screens keep the keys first
 TabNavigationBar.getNextTabIndex	port	crates/horizon-client/src/title/create_world.rs::next_tab_index	the tab Ctrl plus a digit asks for, Ctrl+1 the first and Ctrl+0 the tenth, or one step for Tab, wrapping; the caller clamps to the tabs there are
 TabNavigationBar.currentTabIndex	skip:other		accessor; Horizon keeps the open tab in options.tab
 TabNavigationBar.currentTabButton	skip:other		accessor; Horizon draws the tabs from options.tab

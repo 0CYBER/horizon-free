@@ -31,7 +31,7 @@ Gui.addSocialInteractionsToast	skip:service		social interactions are not offered
 Gui.handleKeybinds	port	crates/horizon-client/src/game/interface/play_keys.rs::Game::key_pressed	gap: minor: the social interactions key has no port (see addSocialInteractionsToast)
 Gui.openChatScreen	port	crates/horizon-client/src/game/interface/chat.rs::Game::open_chat_method	T and / call it with "" and "/"; the saved draft is restored when it may be, else the prefix
 Gui.openChatAndAddText	port	crates/horizon-client/src/game/modding/native_net.rs::Game::open_chat	opens the chat with the text as its initial input (begin_chat_screen), as the mod API's open_chat
-Gui.buildInitialScreens	port	crates/horizon-client/src/title.rs::Title::next_ban_notice	the queue ban_notice::initial_notices fills (from Title::poll_account) is popped one notice at a time, the title last
+Gui.buildInitialScreens	port	crates/horizon-client/src/title/navigation.rs::Title::next_ban_notice	the queue ban_notice::initial_notices fills (from Title::poll_account) is popped one notice at a time, the title last
 Gui.addInitialScreens	port	crates/horizon-client-render/src/ban_notice.rs::initial_notices	the ban notices in vanilla's order; the accessibility onboarding is queued by Title::start_onboarding
 Gui.canInterruptScreen	missing		minor: unsure: no check that stops a server-opened screen from replacing an open one was found
 Gui.renderActiveTextDebug	skip:debug		debug overlay of text bounds
@@ -145,7 +145,7 @@ AbstractTextAreaWidget.withinContentAreaTopBottom	skip:ui		visibility cull while
 AbstractWidget.extractRenderState	port	crates/horizon-client-render/src/ui.rs::hovered	gap: minor: the scissor test is not part of the hover check
 AbstractWidget.extractTooltipForNextRenderPass	port	crates/horizon-client-render/src/ui.rs::tooltip	widgets with a delay wait it out: the social rows' buttons use social_screen::TooltipDelay (PlayerEntry.TOOLTIP_DELAY, 500 ms); others have vanilla's zero delay
 AbstractWidget.extractScrollingStringOverContents	port	crates/horizon-client-render/src/ui.rs::scrolling_text	ui::button and ui::slider (margin 2) draw it for the HudBatch widgets; screen_draw.rs::scrolling_string_over_contents for the screen_draw ones
-AbstractWidget.mouseClicked	port	crates/horizon-client/src/title.rs::Title::click	gap: minor: click dispatch is per screen; the press sound is audio.rs Audio::play_button_click
+AbstractWidget.mouseClicked	port	crates/horizon-client/src/title/click.rs::Title::click	gap: minor: click dispatch is per screen; the press sound is audio.rs Audio::play_button_click
 AbstractWidget.mouseReleased	port	crates/horizon-client-render/src/ui.rs::Scroll::release	gap: minor: only the scroll release; widget onRelease is per screen
 AbstractWidget.mouseDragged	port	crates/horizon-client-render/src/ui.rs::Scroll::drag	gap: minor: only scroll drag; widget onDrag is per screen
 AbstractWidget.nextFocusPath	port	crates/horizon-client/src/game/interface/key_focus.rs::act	focus navigation is per screen: act and gamepad::focus_step_rect answer nextFocusPath for the arrows, tab_step for Tab

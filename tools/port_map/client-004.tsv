@@ -9,11 +9,11 @@ EnderDragonRenderer.submit	port	crates/horizon-client/src/game/mobs/dragon/rende
 EnderDragonRenderer.submitRays	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_rays
 EnderDragonRenderer.submitCrystalBeams	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::crystal_beam
 EnderDragonRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry	flap, death fade, hurt overlay, nearest-crystal beam and egg distance read there
-EndermanRenderer.getRenderOffset	port	crates/horizon-client/src/mobs/render.rs::enderman_render_offset	EndermanRenderer.getRenderOffset's random side offset for a creepy enderman, 0.02 * minecraft:scale per axis
+EndermanRenderer.getRenderOffset	port	crates/horizon-client/src/mobs/render/transforms.rs::enderman_render_offset	EndermanRenderer.getRenderOffset's random side offset for a creepy enderman, 0.02 * minecraft:scale per axis
 EndermanRenderer.extractRenderState	inline	crates/horizon-client/src/mobs/enderman.rs::anim	gap: minor: carried block is drawn by game/mobs/mob_blocks.rs, not from this pose
 Entity.getLightProbePosition	port	crates/horizon-client/src/mobs/living.rs::PresentationPose::eye_probe_cell	the eye height over Mth.lerp(partialTick, xo, x) on each axis for a mob (`Mob::light_probe`) and a projectile (`Projectile::light_probe_y`); ArmorStand's marker scan overrides it (`entities.rs::ArmorStand::light_probe`)
 EntityRenderDispatcher.getRenderer	skip:other		renderer lookup; Horizon dispatches by mob kind in game.rs::Game::entity_geometry and game/mobs/creatures/mod.rs::Game::mob_geometry_inner
-EntityRenderDispatcher.getAvatarRenderer	port	crates/horizon-client/src/mobs/render.rs::body	slim or wide arm model by skin
+EntityRenderDispatcher.getAvatarRenderer	port	crates/horizon-client/src/mobs/render/textures.rs::body	slim or wide arm model by skin
 EntityRenderDispatcher.shouldRender	skip:other		frustum culling only; Horizon culls with its own entity culler
 EntityRenderDispatcher.extractEntity	skip:other		render-state wrapper with a crash report; Horizon has no separate extraction stage
 EntityRenderDispatcher.fillRendererDetails	skip:debug		crash report detail
@@ -57,19 +57,19 @@ GuardianRenderer.vertex	inline	crates/horizon-client/src/mobs/guardian.rs::beam_
 GuardianRenderer.extractRenderState	port	crates/horizon-client/src/mobs/guardian.rs::beam	beam attack scale and time
 HappyGhastRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow down grows the box by height/2 below, for the riders hanging under a happy ghast
 HappyGhastRenderer.extractRenderState	port	crates/horizon-client/src/mobs/happy_ghast.rs::wearing_harness	the harnessed state is read here; the harness (body item) is drawn by render::layers
-HoglinRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking	converting hoglin shakes
-HorseRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
+HoglinRenderer.isShaking	port	crates/horizon-client/src/mobs/render/transforms.rs::shaking	converting hoglin shakes
+HorseRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant and baby texture
 HorseRenderer.extractRenderState	port	crates/horizon-client/src/mobs/equine.rs::markings	variant, markings and armour layer
 HumanoidMobRenderer.getArmPose	port	crates/horizon-client/src/mobs/anim.rs::humanoid_arm_poses	item declarations and get_arm_pose replacements staged by gameplay before humanoid animation
 HumanoidMobRenderer.usesSpearPose	inline	crates/horizon-client/src/mobs/anim.rs::pose_arm	spear pose check folded into the arm pose
 HumanoidMobRenderer.extractRenderState	port	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::extract_remote_arm_poses_body	stages held arm poses for both arms (ClientHost get_arm_pose answers), the use animation and the crossbow charge duration for remote humanoid mobs; other render-state fields are read from the mob by the anim/render code
 HumanoidMobRenderer.extractHumanoidRenderState	port	crates/horizon-client/src/game/interface/perspective.rs::held_arm_poses	borrow typed held items, main arm, use state and selected poses for get_arm_pose
-HumanoidMobRenderer.getEquipmentIfRenderable	port	crates/horizon-client/src/mobs/render.rs::humanoid_armor	armour slot shown only when renderable
+HumanoidMobRenderer.getEquipmentIfRenderable	port	crates/horizon-client/src/mobs/render/layers.rs::humanoid_armor	armour slot shown only when renderable
 IllagerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/illager.rs::holding_crossbow	crossbow charge and aggressive pose
 IllusionerRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow side adds 3 each way, room for the mirror images drawn outside the box
 IllusionerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/illusioner.rs::offsets	mirror-image offsets; casting flag
 IronGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/golem.rs::client_tick	the offered poppy is drawn by game/mobs/mob_blocks.rs::Game::golem_flower_geometry, the damage cracks by render::layers (golem::crackiness)
-IronGolemRenderer.setupRotations	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	the 6.5-degree triangle wave over a 13-block walk phase
+IronGolemRenderer.setupRotations	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	the 6.5-degree triangle wave over a 13-block walk phase
 ItemEntityRenderer.extractRenderState	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::item_entity_geometry	bob offset, spin and spread; the light is Entity.getLightProbePosition's eye (0.2125 up, on the frame's position) over getBlockLightLevel's isOnFire rule (`entities.rs::ItemEntity::light_probe`, `render_light`)
 ItemEntityRenderer.renderMultipleFromCount	port	crates/horizon-client/src/item_render.rs::cluster_poses	copies of a stack laid out by depth
 ItemFrameRenderer.submit	port	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	frame model, item or map
@@ -78,18 +78,18 @@ ItemFrameRenderer.extractRenderState	inline	crates/horizon-client/src/game/entit
 LeashKnotRenderer.submit	port	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	knot drawn with the rope pass
 LightningBoltRenderer.quad	inline	crates/horizon-client-render/src/gfx/lightning.rs::geometry	quad built inline
 LivingEntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	CullGrow all adds 0.5 on every axis for a living entity wearing a dragon head
-LivingEntityRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	upside-down flip for Dinnerbone and Grumm
-LivingEntityRenderer.isUpsideDownName	inline	crates/horizon-client/src/mobs/render.rs::base_transform_at	name check folded into the flip
+LivingEntityRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	upside-down flip for Dinnerbone and Grumm
+LivingEntityRenderer.isUpsideDownName	inline	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	name check folded into the flip
 LivingEntityRenderer.extractNameTags	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	gap: minor: unsure whether the name-tag distance attributes are read
 LivingEntityRenderer.solveBodyRot	port	crates/horizon-client/src/mobs/riders.rs::solve_body_rot	mobs through anim::body_rot, the window's player through tick_player_model
-LlamaRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
+LlamaRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant and baby texture
 LlamaRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::llama	chest flag; decor layers in mobs/render.rs::layers
 LlamaSpitRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	gap: minor: drawn as a camera-facing sprite, not the spit model with its rotation
 LlamaSpitRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	rotation read there
-MobRenderer.checkMagicName	inline	crates/horizon-client/src/mobs/render.rs::body	Toast is handled here; jeb_ (rainbow wool) is matched in render::layers
-MushroomCowRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
-MushroomCowRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::body	the mushroom blocks are drawn by crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry
-NautilusRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::layers	saddle and armour layers
+MobRenderer.checkMagicName	inline	crates/horizon-client/src/mobs/render/textures.rs::body	Toast is handled here; jeb_ (rainbow wool) is matched in render::layers
+MushroomCowRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant and baby texture
+MushroomCowRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/textures.rs::body	the mushroom blocks are drawn by crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry
+NautilusRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/layers.rs::layers	saddle and armour layers
 OcelotRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame.rs::cat_anim	isCrouching and isSprinting are read (feline poses, shared with cats; tame::feline_server_ai_step sets them)
 OminousItemSpawnerRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::ominous_item_spawner_geometry	item and age read there
 OminousItemSpawnerRenderer.submit	port	crates/horizon-client/src/game/mobs/ominous_item_spawner/mod.rs::Game::ominous_item_spawner_geometry	spinning item cluster, scaled in during the first 50 ticks
@@ -100,22 +100,22 @@ PaintingRenderer.vertex	inline	crates/horizon-client/src/game/entities/paintings
 PandaRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::panda	sit, lie, sneeze and roll states
 ParrotRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::parrot	pose and flap angle
 PhantomRenderer.extractRenderState	port	crates/horizon-client/src/mobs/phantom.rs::anim	size is drawn by render::species_scale (PhantomRenderer.scale: 15% bigger per size)
-PhantomRenderer.scale	port	crates/horizon-client/src/mobs/render.rs::species_scale	1 + 0.15 * size, with the model's 1.3125 offset
+PhantomRenderer.scale	port	crates/horizon-client/src/mobs/render/transforms.rs::species_scale	1 + 0.15 * size, with the model's 1.3125 offset
 PhantomRenderer.setupRotations	port	crates/horizon-client/src/mobs/phantom.rs::anim	gap: minor: body pitch (xRot) is not applied; wings and tail are
 PigRenderer.bakeModels	skip:data		model baking; Horizon loads model data from files
-PigRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	cold or normal model by variant
-PigRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
-PigRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::layers	saddle layer and variant
-PiglinRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	brute, baby and zombified texture
+PigRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	cold or normal model by variant
+PigRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	variant and baby texture
+PigRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/layers.rs::layers	saddle layer and variant
+PiglinRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	brute, baby and zombified texture
 PiglinRenderer.extractRenderState	port	crates/horizon-client/src/mobs/anim.rs::humanoid	brute flag, arm pose and crossbow charge
-PiglinRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking	converting piglin shakes
+PiglinRenderer.isShaking	port	crates/horizon-client/src/mobs/render/transforms.rs::shaking	converting piglin shakes
 PolarBearRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::polar_bear	standing scale
-PufferfishRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	small, medium or big model by size
-PufferfishRenderer.setupRotations	port	crates/horizon-client/src/mobs/render.rs::pufferfish_bob	the 0.08-block bob
+PufferfishRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	small, medium or big model by size
+PufferfishRenderer.setupRotations	port	crates/horizon-client/src/mobs/render/transforms.rs::pufferfish_bob	the 0.08-block bob
 RabbitRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::rabbit	hop and idle head-tilt animations; Toast name in mobs/render.rs::body
 RavagerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/ravager.rs::anim	stun, bite and roar clocks
 SalmonRenderer.setupRotations	port	crates/horizon-client/src/mobs/aquatic.rs::rotations	the 4.3-amplitude swim wiggle and the flop
-SheepRenderer.extractRenderState	inline	crates/horizon-client/src/mobs/render.rs::layers	the sheep's extra layers: a jeb_ custom name takes jeb_wool_rgb(age), else pack_dyes::sheep_wool(color); the undercoat and sheared rules are in the same arm, head eat and age elsewhere
+SheepRenderer.extractRenderState	inline	crates/horizon-client/src/mobs/render/layers.rs::layers	the sheep's extra layers: a jeb_ custom name takes jeb_wool_rgb(age), else pack_dyes::sheep_wool(color); the undercoat and sheared rules are in the same arm, head eat and age elsewhere
 ShulkerBulletRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	gap: minor: drawn as a spark sprite, not the spinning two-layer model
 ShulkerBulletRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	15 block light wherever the bullet flies; the same pass carries `EntityRenderer.getBlockLightLevel`'s isOnFire rule and `getPackedLightCoords`' eye probe
 ShulkerBulletRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::projectile_geometry	rotation read there
@@ -127,10 +127,10 @@ SnifferRenderer.extractRenderState	port	crates/horizon-client/src/mobs/sniffer.r
 SnowGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::snow_golem	the carved pumpkin is drawn unless sheared, by crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry
 SquidRenderer.extractRenderState	port	crates/horizon-client/src/mobs/aquatic.rs::squid_ai_step	tentacle cycle clock
 SquidRenderer.setupRotations	inline	crates/horizon-client/src/mobs/aquatic.rs::rotations	the body tilt alongside the ink vector rotation
-StriderRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	cold texture when suffocating
+StriderRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	cold texture when suffocating
 StriderRenderer.getShadowRadius	port	crates/horizon-client/src/shadows.rs::mob_shadow_radius	a baby strider's radius is halved twice over: 0.5 for the age and 0.5 for the renderer's own factor
 StriderRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::strider	saddle, suffocating and ridden states
-StriderRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking	suffocating strider shakes
+StriderRenderer.isShaking	port	crates/horizon-client/src/mobs/render/transforms.rs::shaking	suffocating strider shakes
 SulfurCubeRenderer.submit	port	crates/horizon-client/src/mobs/sulfur_cube.rs::body	normal or small model
 SulfurCubeRenderer.extractRenderState	port	crates/horizon-client/src/game/mobs/sulfur_cubes.rs::Game::sulfur_cube_body_geometry	fuse flash, contained block and worn head
 SulfurCubeRenderer.applySizeAndSquish	port	crates/horizon-client/src/mobs/sulfur_cube.rs::scale	size and squish scale
@@ -146,9 +146,9 @@ TntRenderer.submit	port	crates/horizon-client/src/game/entities/tnt_draw.rs::Gam
 TntRenderer.getSwellAmount	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_drawer	swell curve folded in
 TntRenderer.isLit	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_drawer	flash every 5 ticks
 TntRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_drawer	fuse read there
-TropicalFishRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	small or large texture
-TropicalFishRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::body_color	pattern colours
-TropicalFishRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	small or large model
+TropicalFishRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	small or large texture
+TropicalFishRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/textures.rs::body_color	pattern colours
+TropicalFishRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	small or large model
 TropicalFishRenderer.setupRotations	inline	crates/horizon-client/src/mobs/aquatic.rs::rotations	the same body rotation, cod included
 TurtleRenderer.getShadowRadius	inline	crates/horizon-client/src/shadows.rs::mob_shadow_radius	the same path, with the turtle's 0.3 age factor and its 0.83 renderer factor
 TurtleRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::turtle	on-land, laying and egg states

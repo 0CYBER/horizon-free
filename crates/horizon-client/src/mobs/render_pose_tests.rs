@@ -544,12 +544,7 @@ fn armour_draws_the_covered_outer_layer_flat_instead_of_extruded() {
     // closure cannot name that lifetime tie.
     fn worn_with<'a>(layers: &'a [(String, Option<u32>)], slots: [bool; 4]) -> WornArmor<'a> {
         WornArmor {
-            armor: std::array::from_fn(|i| {
-                slots[i].then_some(WornPiece {
-                    layers,
-                    trim: None,
-                })
-            }),
+            armor: std::array::from_fn(|i| slots[i].then_some(WornPiece { layers, trim: None })),
             body: None,
         }
     }
@@ -632,7 +627,10 @@ fn armour_draws_the_covered_outer_layer_flat_instead_of_extruded() {
     // colour either), is skipped at draw time: it covers nothing.
     let dyeable_no_colour: &[(String, Option<u32>)] = &[("texture".to_string(), Some(0))];
     assert_eq!(
-        shown(&mob, &worn_with(dyeable_no_colour, [true, false, false, false])),
+        shown(
+            &mob,
+            &worn_with(dyeable_no_colour, [true, false, false, false])
+        ),
         all_shown,
         "a dyeable helmet layer with no colour when undyed covers nothing"
     );
@@ -671,15 +669,29 @@ fn armour_draws_the_covered_outer_layer_flat_instead_of_extruded() {
     let face = 4;
     // Six base parts at one face, six outer parts extruded at two faces.
     let whole = draw(&mob, &worn([false; 4]));
-    assert_eq!(whole, 18 * face, "six base parts and six extruded outer parts");
-    assert_eq!(flat_anywhere(&mob, &worn([false; 4])), 0, "nothing is flat without armour");
     assert_eq!(
-        draw(&mob, &worn_with(dyeable_no_colour, [true, false, false, false])),
+        whole,
+        18 * face,
+        "six base parts and six extruded outer parts"
+    );
+    assert_eq!(
+        flat_anywhere(&mob, &worn([false; 4])),
+        0,
+        "nothing is flat without armour"
+    );
+    assert_eq!(
+        draw(
+            &mob,
+            &worn_with(dyeable_no_colour, [true, false, false, false])
+        ),
         whole,
         "the undyed dyeable helmet leaves the whole outer layer extruded"
     );
     assert_eq!(
-        flat_anywhere(&mob, &worn_with(dyeable_no_colour, [true, false, false, false])),
+        flat_anywhere(
+            &mob,
+            &worn_with(dyeable_no_colour, [true, false, false, false])
+        ),
         0,
         "the undyed dyeable helmet draws nothing flat"
     );
@@ -752,7 +764,11 @@ fn armour_draws_the_covered_outer_layer_flat_instead_of_extruded() {
         0.0,
     );
     flat.age = mob.age;
-    assert_eq!(draw(&flat, &worn([false; 4])), 12 * face, "the flat body's own draw");
+    assert_eq!(
+        draw(&flat, &worn([false; 4])),
+        12 * face,
+        "the flat body's own draw"
+    );
     assert_eq!(draw(&flat, &worn([true; 4])), 12 * face);
 }
 

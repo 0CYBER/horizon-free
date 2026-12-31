@@ -24,9 +24,9 @@ Vindicator.VindicatorBreakDoorGoal.canContinueToUse	port	crates/horizon-client/s
 AbstractPiglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	writes IsImmuneToZombification and TimeInOverworld
 AbstractPiglin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	CanPickUpLoot (true by default for piglin and piglin brute), IsImmuneToZombification and TimeInOverworld
 Piglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	CannotHunt written from the live flag; the read is in mob_from_nbt
-AbstractPiglin.customServerAiStep	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	check the dimension's piglins_zombify flag after updating activity
-AbstractPiglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	spawns the zombified piglin with nausea and removes the old one
-Piglin.readAdditionalSaveData	port	crates/horizon-client/src/mobs/piglin.rs::read_brain	baby and inventory are read in entity_nbt::mob_from_nbt; read_brain restores CannotHunt, the anger UUID and remaining anger and hunt TTLs
+AbstractPiglin.customServerAiStep	port	crates/horizon-client/src/mobs/piglin/conversion.rs::tick_conversion	check the dimension's piglins_zombify flag after updating activity
+AbstractPiglin.finishConversion	port	crates/horizon-client/src/mobs/piglin/conversion.rs::tick_conversion	spawns the zombified piglin with nausea and removes the old one
+Piglin.readAdditionalSaveData	port	crates/horizon-client/src/mobs/piglin/anim.rs::read_brain	baby and inventory are read in entity_nbt::mob_from_nbt; read_brain restores CannotHunt, the anger UUID and remaining anger and hunt TTLs
 Piglin.getSlot	port	crates/horizon-client/src/game/administration/commands/items.rs::Game::slots_named	mob.inventory.N is id 300 + N, below the eight slots villager::inventory_size gives it
 Piglin.defineSynchedData	skip:java		synched-data registration; Horizon keeps baby, crossbow and dancing state in Mob fields
 Piglin.createAttributes	skip:data		attribute defaults (health 16, speed 0.35, attack 5) live in data tables
@@ -35,61 +35,61 @@ Piglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::pigli
 Piglin.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::populate	golden armour at 10 percent per adult slot
 Piglin.mobInteract	port	crates/horizon-gameplay/src/piglins.rs::give_piglin	a gold ingot handed over starts admiring
 Piglin.setBaby	port	crates/horizon-client/src/mobs/finalize.rs::set_baby	gap: minor: sets the baby age only; the speed modifier is not set in this fn
-Piglin.customServerAiStep	port	crates/horizon-client/src/mobs/piglin.rs::brain_step	after the registered goals, forget memories, sense, run behaviours, update activity and check conversion
-Piglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::finish_conversion_drops	cancels the admire and drops the admired item and inventory before conversion
-Piglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin.rs::celebrate	gap: player: a hit by a player does not stop an admiring piglin or start its admiring-disabled wait; babies do not flee the attacker
+Piglin.customServerAiStep	port	crates/horizon-client/src/mobs/piglin/sensors.rs::brain_step	after the registered goals, forget memories, sense, run behaviours, update activity and check conversion
+Piglin.finishConversion	port	crates/horizon-client/src/mobs/piglin/conversion.rs::finish_conversion_drops	cancels the admire and drops the admired item and inventory before conversion
+Piglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin/conversion.rs::celebrate	gap: player: a hit by a player does not stop an admiring piglin or start its admiring-disabled wait; babies do not flee the attacker
 Piglin.canUseNonMeleeWeapon	port	crates/horizon-gameplay/src/piglins.rs::piglin_wanted	gap: minor: checks the preferred-weapons tag only, not the usable-crossbow tag or the kinetic weapon component
 Piglin.holdInOffHand	port	crates/horizon-client/src/mobs/piglin.rs::hold_in_offhand	equips the item (drop chance 2.0 as setItemSlotAndDropWhenKilled) and makes the piglin persistent unless it is the barter item
 Piglin.wantsToPickUp	port	crates/horizon-gameplay/src/piglins.rs::piglin_wants	gap: minor: does not check the admiring-disabled wait after a hit by a player
 Piglin.startRiding	port	crates/horizon-client/src/mobs/riders.rs::start_riding	the boarding tests (not the vehicle it is on, not one it carries, the boarding cooldown, a free vehicle) plus the `Piglin` case: a baby piglin on a hoglin goes on top of the up-to-three piglins already there
 Piglin.getTopPassenger	port	crates/horizon-client/src/mobs/riders.rs::top_passenger	the top of the passenger chain, capped at four passengers on a hoglin
-Piglin.getAmbientSound	port	crates/horizon-client/src/mobs/piglin.rs::piglin_ambient	the sound of the activity: angry, retreat, admiring, celebrate, jealous, or the plain grunt
-PiglinAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: no babyAvoidNemesis (babies do not flee a nemesis); avoidZombified and admiring stop are covered by goals
-PiglinAi.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: no ride for baby piglins and no look at or interact with other piglins; hunting and repellent avoidance are present
-PiglinAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: no spear approach or attack, no back-off for crossbow piglins, no erase of the attack target near zombified piglins
-PiglinAi.initCelebrateActivity	inline	crates/horizon-client/src/mobs/piglin.rs::Celebrate::walk	gap: minor: walks to the spot only; no look at gold-holding players and no random strolls
-PiglinAi.initAdmireItemActivity	inline	crates/horizon-client/src/mobs/piglin.rs::GoToWantedItem::can_use	gap: minor: no give-up after 9 blocks or 200 ticks of trying to reach the item
-PiglinAi.initRetreatActivity	port	crates/horizon-client/src/mobs/piglin.rs::register_piglin
-PiglinAi.initRideHoglinActivity	inline	crates/horizon-client/src/mobs/piglin.rs::brain_step	the ride activity's behaviours: mount the RIDE_TARGET and dismount or skip the mounting
-PiglinAi.createLookBehaviors	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: looks at players only; piglins and random look targets are not there
-PiglinAi.createIdleLookBehaviors	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: looks at players only, no idle look at piglins or random points
-PiglinAi.createIdleMovementBehaviors	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: strolls only; no walking up to other piglins or to a look target
-PiglinAi.updateActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: the activity choice is the goal priority order; the aggressive and dancing flags are set elsewhere
-PiglinAi.isBabyRidingBaby	port	crates/horizon-client/src/mobs/piglin.rs::is_baby_riding_baby	a baby piglin on a baby piglin or a baby hoglin
+Piglin.getAmbientSound	port	crates/horizon-client/src/mobs/piglin/sensors.rs::piglin_ambient	the sound of the activity: angry, retreat, admiring, celebrate, jealous, or the plain grunt
+PiglinAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: no babyAvoidNemesis (babies do not flee a nemesis); avoidZombified and admiring stop are covered by goals
+PiglinAi.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: no ride for baby piglins and no look at or interact with other piglins; hunting and repellent avoidance are present
+PiglinAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: no spear approach or attack, no back-off for crossbow piglins, no erase of the attack target near zombified piglins
+PiglinAi.initCelebrateActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::Celebrate::walk	gap: minor: walks to the spot only; no look at gold-holding players and no random strolls
+PiglinAi.initAdmireItemActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::GoToWantedItem::can_use	gap: minor: no give-up after 9 blocks or 200 ticks of trying to reach the item
+PiglinAi.initRetreatActivity	port	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin
+PiglinAi.initRideHoglinActivity	inline	crates/horizon-client/src/mobs/piglin/sensors.rs::brain_step	the ride activity's behaviours: mount the RIDE_TARGET and dismount or skip the mounting
+PiglinAi.createLookBehaviors	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: looks at players only; piglins and random look targets are not there
+PiglinAi.createIdleLookBehaviors	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: looks at players only, no idle look at piglins or random points
+PiglinAi.createIdleMovementBehaviors	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: strolls only; no walking up to other piglins or to a look target
+PiglinAi.updateActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: the activity choice is the goal priority order; the aggressive and dancing flags are set elsewhere
+PiglinAi.isBabyRidingBaby	port	crates/horizon-client/src/mobs/piglin/sensors.rs::is_baby_riding_baby	a baby piglin on a baby piglin or a baby hoglin
 PiglinAi.pickUpItem	port	crates/horizon-gameplay/src/piglins.rs::piglin_pickups	loved item admired, food eaten, else worn or stored
 PiglinAi.holdInOffhand	port	crates/horizon-gameplay/src/piglins.rs::start_admiring	drops what the off hand held, whole, then holds the item through hold_in_offhand (Piglin.holdInOffHand), which sets persistence
 PiglinAi.removeOneItemFromItemEntity	port	crates/horizon-gameplay/src/piglins.rs::piglin_pickups	takes one item from the stack (nuggets whole)
-PiglinAi.cancelAdmiring	port	crates/horizon-client/src/mobs/piglin.rs::stop_admiring	the off hand is emptied and admiring is disabled for a while
+PiglinAi.cancelAdmiring	port	crates/horizon-client/src/mobs/piglin/behavior.rs::stop_admiring	the off hand is emptied and admiring is disabled for a while
 PiglinAi.throwItems	port	crates/horizon-gameplay/src/piglins.rs::finish_admiring	gap: minor: only the barter path throws; the target choice is nearest player within 16, else a spot nearby
 PiglinAi.throwItemsTowardPos	port	crates/horizon-gameplay/src/piglins.rs::piglin_throw	gap: minor: no off-hand swing animation
 PiglinAi.getBarterResponseItems	port	crates/horizon-gameplay/src/piglins.rs::finish_admiring	rolls minecraft:gameplay/piglin_bartering for an adult; a baby gets the ingot back
-PiglinAi.wantsToStopRiding	port	crates/horizon-client/src/mobs/piglin.rs::wants_to_stop_riding	a ride target that is not a baby hoglin, or one that is too far or gone
-PiglinAi.isNearestValidAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::piglin_is_nearest_valid_attack_target	`check_target` drops an adult piglin's held Fight target that `piglin_find_nearest_valid_attack_target` no longer picks, so a higher branch or a nearer nemesis replaces it, as StopAttackingIfTargetInvalid re-deriving does
-PiglinAi.isNearZombified	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	gap: minor: the 6-block avoid is an AvoidEntity goal; the attack target is not erased near a zombified piglin
-PiglinAi.findNearestValidAttackTarget	port	crates/horizon-client/src/mobs/piglin.rs::piglin_find_nearest_valid_attack_target	the whole branch order (near-zombified empty, ANGRY_AT ignoring line of sight, universal-anger visible player, sensed nemesis, sensed gold-less player rechecked attackable); acquisition stays the AngryTarget and piglin_nemesis_gate/piglin_gold_less_player target goals, and `check_target` gives up a held target this no longer picks
+PiglinAi.wantsToStopRiding	port	crates/horizon-client/src/mobs/piglin/behavior.rs::wants_to_stop_riding	a ride target that is not a baby hoglin, or one that is too far or gone
+PiglinAi.isNearestValidAttackTarget	inline	crates/horizon-client/src/mobs/piglin/combat.rs::piglin_is_nearest_valid_attack_target	`check_target` drops an adult piglin's held Fight target that `piglin_find_nearest_valid_attack_target` no longer picks, so a higher branch or a nearer nemesis replaces it, as StopAttackingIfTargetInvalid re-deriving does
+PiglinAi.isNearZombified	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	gap: minor: the 6-block avoid is an AvoidEntity goal; the attack target is not erased near a zombified piglin
+PiglinAi.findNearestValidAttackTarget	port	crates/horizon-client/src/mobs/piglin/combat.rs::piglin_find_nearest_valid_attack_target	the whole branch order (near-zombified empty, ANGRY_AT ignoring line of sight, universal-anger visible player, sensed nemesis, sensed gold-less player rechecked attackable); acquisition stays the AngryTarget and piglin_nemesis_gate/piglin_gold_less_player target goals, and `check_target` gives up a held target this no longer picks
 PiglinAi.canAdmire	port	crates/horizon-gameplay/src/piglins.rs::give_piglin	adult piglin takes a gold ingot from the hand
 PiglinAi.maybeRetaliate	inline	crates/horizon-client/src/mobs/goals.rs::HurtByTarget::start	gap: minor: the hurt mob becomes the target; the 600-tick anger timer and the too-far check are not kept
-PiglinAi.getSoundForActivity	port	crates/horizon-client/src/mobs/piglin.rs::piglin_sound	angry, retreat, admiring, celebrate, jealous and plain grunts, activity by activity
-PiglinAi.isNearAvoidTarget	inline	crates/horizon-client/src/mobs/piglin.rs::piglin_sound	the avoid target within 12 blocks picks the retreat grunt
-PiglinAi.babySometimesRideBabyHoglin	port	crates/horizon-client/src/mobs/piglin.rs::baby_sometimes_ride_baby_hoglin	the idle activity copies NEAREST_VISIBLE_BABY_HOGLIN into RIDE_TARGET for 10 to 30 seconds
+PiglinAi.getSoundForActivity	port	crates/horizon-client/src/mobs/piglin/sensors.rs::piglin_sound	angry, retreat, admiring, celebrate, jealous and plain grunts, activity by activity
+PiglinAi.isNearAvoidTarget	inline	crates/horizon-client/src/mobs/piglin/sensors.rs::piglin_sound	the avoid target within 12 blocks picks the retreat grunt
+PiglinAi.babySometimesRideBabyHoglin	port	crates/horizon-client/src/mobs/piglin/behavior.rs::baby_sometimes_ride_baby_hoglin	the idle activity copies NEAREST_VISIBLE_BABY_HOGLIN into RIDE_TARGET for 10 to 30 seconds
 PiglinAi.broadcastAngerTarget	inline	crates/horizon-client/src/mobs/goals.rs::HurtByTarget::start	gap: minor: alerts same-kind mobs nearby; no closer-target check and no hoglin rule; fixed: broadcast_anger offers the attacker to every sensed adult piglin/brute, retargeting only when it is nearer than the recipient's ANGRY_AT target, with the per-recipient hoglin canHunt/canBeHunted rule
 PiglinAi.broadcastUniversalAnger	missing		the rule reaches the mob world (`creatures.rs:788` sets `universal_anger`) and the wolf's target goal reads it (`tame.rs:81`, `NeutralMob.isAngryAt`), but nothing in `mobs/piglin.rs`: the piglin anger broadcast is `broadcast_anger` (`broadcastAngerTarget`) only, so no piglin is angered for a rule that is on
 PiglinAi.setAngerTarget	port	crates/horizon-client/src/game/mobs/piglins.rs::Game::anger_piglins	anger at a hoglin sets the hunt wait; the player paths are set_guarded_anger_target and set_universal_anger_target
 PiglinAi.setAngerTargetToNearestTargetablePlayerIfFound	missing		part of `broadcastUniversalAnger`, which the piglin AI does not run; `tame.rs:81` is the one place the rule picks a player, for the wolf
 PiglinAi.setAngerTargetIfCloserThanCurrent	inline	crates/horizon-client/src/mobs/goals.rs::HurtByTarget::start	gap: minor: alerts nearby piglins but never keeps a closer target
-PiglinAi.getAvoidTarget	port	crates/horizon-client/src/mobs/piglin.rs::avoid_target	the avoid target while its memory is there
+PiglinAi.getAvoidTarget	port	crates/horizon-client/src/mobs/piglin/behavior.rs::avoid_target	the avoid target while its memory is there
 PiglinAi.getNearestVisibleTargetablePlayer	missing		only used by `broadcastUniversalAnger` and its anger target, neither of which the piglin AI runs
-PiglinAi.broadcastRetreat	port	crates/horizon-client/src/mobs/piglin.rs::broadcast_retreat	every adult piglin in range takes the retreat
-PiglinAi.retreatFromNearestTarget	port	crates/horizon-client/src/mobs/piglin.rs::retreat_from_nearest	RETREAT_DURATION of avoiding the nearest target
-PiglinAi.wantsToStopFleeing	port	crates/horizon-client/src/mobs/piglin.rs::wants_to_stop_fleeing	the avoid target is gone or nearby and no hoglin outnumbers the piglin
-PiglinAi.hoglinsOutnumberPiglins	port	crates/horizon-client/src/mobs/piglin.rs::hoglins_outnumber_piglins	a piglin counts itself and sees more adult hoglins than adult piglins
-PiglinAi.setAvoidTargetAndDontHuntForAWhile	port	crates/horizon-client/src/mobs/piglin.rs::set_avoid_target_and_dont_hunt	the hunt is pushed back by 30 to 120 seconds
-PiglinAi.dontKillAnyMoreHoglinsForAWhile	port	crates/horizon-client/src/mobs/piglin.rs::dont_hunt_for_a_while	set the remaining HUNTED_RECENTLY wait from the level random after anger, retreat or a hunt; a hoglin hit's victim and a broadcast recipient whose ANGRY_AT changes to the hoglin (`PiglinAngerTarget` delivery, `apply_piglin_anger_target`) start the wait too
+PiglinAi.broadcastRetreat	port	crates/horizon-client/src/mobs/piglin/behavior.rs::broadcast_retreat	every adult piglin in range takes the retreat
+PiglinAi.retreatFromNearestTarget	port	crates/horizon-client/src/mobs/piglin/behavior.rs::retreat_from_nearest	RETREAT_DURATION of avoiding the nearest target
+PiglinAi.wantsToStopFleeing	port	crates/horizon-client/src/mobs/piglin/behavior.rs::wants_to_stop_fleeing	the avoid target is gone or nearby and no hoglin outnumbers the piglin
+PiglinAi.hoglinsOutnumberPiglins	port	crates/horizon-client/src/mobs/piglin/behavior.rs::hoglins_outnumber_piglins	a piglin counts itself and sees more adult hoglins than adult piglins
+PiglinAi.setAvoidTargetAndDontHuntForAWhile	port	crates/horizon-client/src/mobs/piglin/behavior.rs::set_avoid_target_and_dont_hunt	the hunt is pushed back by 30 to 120 seconds
+PiglinAi.dontKillAnyMoreHoglinsForAWhile	port	crates/horizon-client/src/mobs/piglin/behavior.rs::dont_hunt_for_a_while	set the remaining HUNTED_RECENTLY wait from the level random after anger, retreat or a hunt; a hoglin hit's victim and a broadcast recipient whose ANGRY_AT changes to the hoglin (`PiglinAngerTarget` delivery, `apply_piglin_anger_target`) start the wait too
 PiglinAi.getRandomNearbyPos	inline	crates/horizon-gameplay/src/piglins.rs::finish_admiring	gap: minor: a random spot within 4 blocks, not a land position
-PiglinAi.isPlayerHoldingLovedItem	port	crates/horizon-client/src/mobs/piglin.rs::holds_loved	gold in either hand of the nearest player
+PiglinAi.isPlayerHoldingLovedItem	port	crates/horizon-client/src/mobs/piglin/sensors.rs::holds_loved	gold in either hand of the nearest player
 PiglinAi.isNotHoldingLovedItemInOffHand	inline	crates/horizon-gameplay/src/piglins.rs::piglin_wants	the off hand holds no loved item test
-PiglinAi.isZombified	inline	crates/horizon-client/src/mobs/piglin.rs::register_piglin	the zombified piglin and zoglin species list of the avoid goal
-PiglinAi.findNearbyAdultPiglins	inline	crates/horizon-client/src/mobs/piglin.rs::HuntHoglin::start	gap: minor: uses the follow range, not the sensor's nearest living entities list; fixed: reads the stored NEARBY_ADULT_PIGLINS sensor list (Memories::nearby_adults)
+PiglinAi.isZombified	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_piglin	the zombified piglin and zoglin species list of the avoid goal
+PiglinAi.findNearbyAdultPiglins	inline	crates/horizon-client/src/mobs/piglin/goals.rs::HuntHoglin::start	gap: minor: uses the follow range, not the sensor's nearest living entities list; fixed: reads the stored NEARBY_ADULT_PIGLINS sensor list (Memories::nearby_adults)
 AbstractSkeleton.registerGoals	port	crates/horizon-client/src/mobs/undead.rs::register	restrict sun, flee sun, wolf avoid, stroll, look, targets
 AbstractSkeleton.rideTick	port	crates/horizon-client/src/mobs/riders.rs::takes_vehicle_body	the body yaw of a PathfinderMob it steers (getControlledVehicle)
 AbstractSkeleton.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::skeleton	equipment, enchantments, pick-up chance, halloween pumpkin; the weapon goal is re-picked on the next tick

@@ -13,92 +13,92 @@ WitherSkullRenderer.extractRenderState	port	crates/horizon-client/src/game/mobs/
 WolfRenderer.getModelTint	port	crates/horizon-client/src/mobs/tame.rs::tint	wet shade as a vertex colour
 WolfRenderer.extractRenderState	port	crates/horizon-client/src/mobs/tame.rs::anim	tail angle, head roll and shake body roll; texture, collar and armour are read at draw
 ZombieNautilusRenderer.bakeModels	skip:data		models are baked into entity-models.json
-ZombieNautilusRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	model chosen by variant
-ZombieNautilusRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	texture by variant
-ZombieNautilusRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::layers	saddle and armour layers
-ZombieVillagerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::shaking	converting shake; type and profession are in layers, aggressive arms in anim
-ZombieVillagerRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking	converting zombie villagers shake
+ZombieNautilusRenderer.submit	port	crates/horizon-client/src/mobs/render/textures.rs::body	model chosen by variant
+ZombieNautilusRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render/textures.rs::body	texture by variant
+ZombieNautilusRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/layers.rs::layers	saddle and armour layers
+ZombieVillagerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render/transforms.rs::shaking	converting shake; type and profession are in layers, aggressive arms in anim
+ZombieVillagerRenderer.isShaking	port	crates/horizon-client/src/mobs/render/transforms.rs::shaking	converting zombie villagers shake
 BlockDecorationLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::antenna_block_geometry	the antenna slot's block item with its block_state component applied, under applyBlockOnAntennaTransform
-BreezeEyesLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	breeze eyes layer, full bright
-BreezeWindLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	the wind layer scrolls (BREEZE_WIND_SCROLL)
+BreezeEyesLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	breeze eyes layer, full bright
+BreezeWindLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	the wind layer scrolls (BREEZE_WIND_SCROLL)
 CapeLayer.hasLayer	inline	crates/horizon-client/src/game/interface/perspective.rs::Game::player_cape_geometry	only a skin with a cape sprite draws one, and never an invisible player
-CapeLayer.submit	port	crates/horizon-client/src/mobs/render.rs::cape	the body posed as the player's, the cape turned by the flap and leans
+CapeLayer.submit	port	crates/horizon-client/src/mobs/render/accessories.rs::cape	the body posed as the player's, the cape turned by the flap and leans
 CarriedBlockLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::mob_block_geometry	the enderman's carried block
-CatCollarLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	dyed collar
-CrossedArmsItemLayer.submit	inline	crates/horizon-client/src/mobs/render.rs::held_item_transform	the villager and wandering trader branch: the main hand's item over the folded arms
-CrossedArmsItemLayer.applyTranslation	port	crates/horizon-client/src/mobs/render.rs::crossed_arms_matrix	translateToArms, then the item's placement over the folded arms
+CatCollarLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	dyed collar
+CrossedArmsItemLayer.submit	inline	crates/horizon-client/src/mobs/render/held.rs::held_item_transform	the villager and wandering trader branch: the main hand's item over the folded arms
+CrossedArmsItemLayer.applyTranslation	port	crates/horizon-client/src/mobs/render/held.rs::crossed_arms_matrix	translateToArms, then the item's placement over the folded arms
 CustomHeadLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::head_item_geometry	non-armour head items (carved pumpkins, mob heads, skulls) on players and mobs
 CustomHeadLayer.resolveSkullRenderType	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::head_item_geometry	a worn player head takes its profile's skin (entityTranslucent), else the skull model's texture
-Deadmau5EarsLayer.submit	port	crates/horizon-client/src/mobs/render.rs::ears	two ears in the player's own skin, for a player named deadmau5
-DolphinCarryingItemLayer.submit	inline	crates/horizon-client/src/mobs/render.rs::held_item_transform	the dolphin branch: the main hand's item at the snout, lifted and pulled in as it pitches
-DrownedOuterLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	drowned outer layer, adult and baby
-EnergySwirlLayer.submit	port	crates/horizon-client/src/mobs/render.rs::energy_swirl	charged creeper and powered wither swirl, drawn in render_visible
+Deadmau5EarsLayer.submit	port	crates/horizon-client/src/mobs/render/accessories.rs::ears	two ears in the player's own skin, for a player named deadmau5
+DolphinCarryingItemLayer.submit	inline	crates/horizon-client/src/mobs/render/held.rs::held_item_transform	the dolphin branch: the main hand's item at the snout, lifted and pulled in as it pitches
+DrownedOuterLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	drowned outer layer, adult and baby
+EnergySwirlLayer.submit	port	crates/horizon-client/src/mobs/render/pipeline.rs::energy_swirl	charged creeper and powered wither swirl, drawn in render_visible
 EquipmentLayerRenderer.renderLayers	port	crates/horizon-client/src/game/entities/armor_stands/equipment.rs::Game::armor_layers	draws all humanoid layers of the equipment asset, including leather overlay
 EquipmentLayerRenderer.getColorForLayer	port	crates/horizon-client/src/game/entities/armor_stands/equipment.rs::layer_color	the stack's dyed colour when it has one, else the layer's undyed colour (red and blue swapped for the draw); -1 for a layer that is not dyeable
 EquipmentLayerRenderer.TrimTextureKey.createTextureWithNoPalette	port	crates/horizon-client-render/src/trims.rs::TrimTexture::generate	a trim with no palette is used as its own texture
-EyesLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	spider, enderman and phantom eyes
-FoxHeldItemLayer.submit	inline	crates/horizon-client/src/mobs/render.rs::held_item_transform	the fox branch: the main hand's item in its mouth, at fox_item_transform
-FrostbiteOuterLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	frostbite outer layer, an adult only
-HorseMarkingLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	horse markings layer
-HumanoidArmorLayer.shouldRender	port	crates/horizon-client/src/mobs/render.rs::humanoid_armor	slot read from the item id suffix (_helmet and so on); players use Game::armor_layers
-HumanoidArmorLayer.submit	port	crates/horizon-client/src/mobs/render.rs::humanoid_armor	armour for mobs; players use Game::armor_layers
-HumanoidArmorLayer.renderArmorPiece	port	crates/horizon-client/src/mobs/render.rs::humanoid_armor	one armour piece per slot with its layer model
-HumanoidArmorLayer.getArmorModel	port	crates/horizon-client/src/mobs/render.rs::humanoid_armor	armour model is the body's #helmet, #chestplate, #leggings or #boots part
-IronGolemCrackinessLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	crack levels via golem::crackiness
+EyesLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	spider, enderman and phantom eyes
+FoxHeldItemLayer.submit	inline	crates/horizon-client/src/mobs/render/held.rs::held_item_transform	the fox branch: the main hand's item in its mouth, at fox_item_transform
+FrostbiteOuterLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	frostbite outer layer, an adult only
+HorseMarkingLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	horse markings layer
+HumanoidArmorLayer.shouldRender	port	crates/horizon-client/src/mobs/render/layers.rs::humanoid_armor	slot read from the item id suffix (_helmet and so on); players use Game::armor_layers
+HumanoidArmorLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::humanoid_armor	armour for mobs; players use Game::armor_layers
+HumanoidArmorLayer.renderArmorPiece	port	crates/horizon-client/src/mobs/render/layers.rs::humanoid_armor	one armour piece per slot with its layer model
+HumanoidArmorLayer.getArmorModel	port	crates/horizon-client/src/mobs/render/layers.rs::humanoid_armor	armour model is the body's #helmet, #chestplate, #leggings or #boots part
+IronGolemCrackinessLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	crack levels via golem::crackiness
 IronGolemFlowerLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::golem_flower_geometry	the poppy in the right arm while the offer tick runs
 ItemInHandLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	both hands through the item pipeline
-ItemInHandLayer.useBabyOffset	port	crates/horizon-client/src/mobs/render.rs::hand_base	baby hand offset
-LivingEntityEmissiveLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	emissive layers drawn full bright; warden alpha is in warden::emissive_layers
-LlamaDecorLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers_into	adult body equipment or the trader's blanket via llama::trader_decor
-LlamaDecorLayer.renderEquipment	port	crates/horizon-client/src/mobs/render.rs::body_equipment	llama_body asset layers on the decor model
+ItemInHandLayer.useBabyOffset	port	crates/horizon-client/src/mobs/render/held.rs::hand_base	baby hand offset
+LivingEntityEmissiveLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	emissive layers drawn full bright; warden alpha is in warden::emissive_layers
+LlamaDecorLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers_into	adult body equipment or the trader's blanket via llama::trader_decor
+LlamaDecorLayer.renderEquipment	port	crates/horizon-client/src/mobs/render/layers.rs::body_equipment	llama_body asset layers on the decor model
 MushroomCowMushroomLayer.submitMushroomBlock	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry	mushrooms on an adult mooshroom
 PandaHoldsItemLayer.submit	port	crates/horizon-client/src/mobs/panda.rs::item_offset	item in the mouth of a sitting panda, with the eating bob
-ParrotOnShoulderLayer.submit	port	crates/horizon-client/src/mobs/render.rs::shoulder_parrot
-ParrotOnShoulderLayer.submitOnShoulder	port	crates/horizon-client/src/mobs/render.rs::shoulder_parrot	the shoulder's parrot in the ON_SHOULDER pose with the avatar's walk animation, age and head turn
+ParrotOnShoulderLayer.submit	port	crates/horizon-client/src/mobs/render/accessories.rs::shoulder_parrot
+ParrotOnShoulderLayer.submitOnShoulder	port	crates/horizon-client/src/mobs/render/accessories.rs::shoulder_parrot	the shoulder's parrot in the ON_SHOULDER pose with the avatar's walk animation, age and head turn
 PlayerItemInHandLayer.submitArmWithItem	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	the spyglass in use is drawn raised to the eye (render::held_to_eye_matrix, renderItemHeldToEye)
-PlayerItemInHandLayer.renderItemHeldToEye	port	crates/horizon-client/src/mobs/render.rs::held_to_eye_matrix	a spyglass in use, with no swing in progress, held at the eye
-RenderLayer.coloredCutoutModelCopyLayerRender	port	crates/horizon-client/src/mobs/render.rs::render_visible	coloured cutout layers drawn in render_visible
-RenderLayer.renderColoredCutoutModel	port	crates/horizon-client/src/mobs/render.rs::render_visible	coloured cutout layers drawn in render_visible
-RopesLayer.submit	inline	crates/horizon-client/src/mobs/render.rs::layers	the ropes layer over a harnessed happy ghast that holds a leash
-SheepWoolLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	gap: minor: the outline-only pass for an invisible glowing sheep is not drawn
-SheepWoolUndercoatLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	drawn for a dyed sheep or one named jeb_, sheared or not
-SimpleEquipmentLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	pig, strider and nautilus saddles and the happy ghast harness
-SkeletonClothingLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	stray and bogged overlay
-SlimeOuterLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	translucent outer slime cube
+PlayerItemInHandLayer.renderItemHeldToEye	port	crates/horizon-client/src/mobs/render/held.rs::held_to_eye_matrix	a spyglass in use, with no swing in progress, held at the eye
+RenderLayer.coloredCutoutModelCopyLayerRender	port	crates/horizon-client/src/mobs/render/pipeline.rs::render_visible	coloured cutout layers drawn in render_visible
+RenderLayer.renderColoredCutoutModel	port	crates/horizon-client/src/mobs/render/pipeline.rs::render_visible	coloured cutout layers drawn in render_visible
+RopesLayer.submit	inline	crates/horizon-client/src/mobs/render/layers.rs::layers	the ropes layer over a harnessed happy ghast that holds a leash
+SheepWoolLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	gap: minor: the outline-only pass for an invisible glowing sheep is not drawn
+SheepWoolUndercoatLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	drawn for a dyed sheep or one named jeb_, sheared or not
+SimpleEquipmentLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	pig, strider and nautilus saddles and the happy ghast harness
+SkeletonClothingLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	stray and bogged overlay
+SlimeOuterLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	translucent outer slime cube
 SnowGolemHeadLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry	carved pumpkin on the snow golem
 SpinAttackEffectLayer.submit	port	crates/horizon-client/src/game/interface/perspective.rs::Game::spin_attack_geometry	riptide spin model
-StuckInBodyLayer.submitStuckItem	port	crates/horizon-client/src/mobs/render.rs::stuck_in_body	each arrow or stinger in a random cube of the posed body, ON_SURFACE snapping to a face
+StuckInBodyLayer.submitStuckItem	port	crates/horizon-client/src/mobs/render/accessories.rs::stuck_in_body	each arrow or stinger in a random cube of the posed body, ON_SURFACE snapping to a face
 StuckInBodyLayer.submit	inline	crates/horizon-client/src/game/interface/perspective.rs::Game::stuck_in_body_geometry	the arrow and stinger counts, for another player and for the local player
 SulfurCubeInnerLayer.submit	port	crates/horizon-client/src/game/mobs/sulfur_cubes.rs::Game::sulfur_cube_body_geometry	gap: player: a swallowed skull or head is not drawn (skull items return early), and a swallowed block ignores its item's block_state
-TropicalFishPatternLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	pattern on the small or large model, tinted
-VillagerProfessionLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	type, profession and level layers; hat masks applied in render_visible
-VillagerProfessionLayer.getIdentifier	port	crates/horizon-client/src/mobs/render.rs::layers	texture paths built per type, profession and level
+TropicalFishPatternLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	pattern on the small or large model, tinted
+VillagerProfessionLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	type, profession and level layers; hat masks applied in render_visible
+VillagerProfessionLayer.getIdentifier	port	crates/horizon-client/src/mobs/render/layers.rs::layers	texture paths built per type, profession and level
 VillagerProfessionLayer.getHatData	port	crates/horizon-client/src/mobs/villager_hats.rs::VillagerHats::load	hat metadata read from the resources
 WingsLayer.submit	port	crates/horizon-client/src/game/interface/perspective.rs::Game::wings_geometry	gap: minor: the wings texture comes from the equipment asset; a skin's own elytra or cape texture is not used; players and armour stands only, humanoid mobs draw no wings (arismoko/horizon#3843)
 WingsLayer.getPlayerElytraTexture	port	crates/horizon-client/src/game/interface/perspective.rs::Game::player_elytra_geometry	gap: minor: a skin elytra or cape texture is never chosen
-WitchItemLayer.applyTranslation	port	crates/horizon-client/src/mobs/render.rs::held_item_transform
-WolfArmorLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	gap: minor: the armour texture is fixed to the armadillo scute; the equipment asset is not read
-WolfArmorLayer.maybeRenderCracks	port	crates/horizon-client/src/mobs/render.rs::layers	cracks at three damage levels
-WolfCollarLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	dyed collar
+WitchItemLayer.applyTranslation	port	crates/horizon-client/src/mobs/render/held.rs::held_item_transform
+WolfArmorLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	gap: minor: the armour texture is fixed to the armadillo scute; the equipment asset is not read
+WolfArmorLayer.maybeRenderCracks	port	crates/horizon-client/src/mobs/render/layers.rs::layers	cracks at three damage levels
+WolfCollarLayer.submit	port	crates/horizon-client/src/mobs/render/layers.rs::layers	dyed collar
 AvatarRenderer.<init>	port	crates/horizon-client/src/game/mobs/creatures/render.rs::Game::mob_geometry_inner	gap: player: no cape, ears, worn head, parrot or stuck-arrow layer; armour, held items, wings and spin are drawn
 AvatarRenderer.getRenderOffset	port	crates/horizon-client/src/game/interface/perspective.rs::Game::tick_player_model	gap: minor: other players are not lowered 0.125 when sneaking; only the local model is
 AvatarRenderer.submitNameDisplay	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_geometry	gap: minor: the 10 unit lift for ears is not applied (no ears)
 AvatarRenderer.extractRenderState	port	crates/horizon-client/src/mobs/model_render.rs::Mob::tick_avatar_pose	glide count, wings and swim read here; stuck arrows and stingers, shoulder parrots, ears, the cape and the spyglass are drawn by game/perspective.rs and render::cape
 AvatarRenderer.shouldShowName	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	name tags for players and named mobs
-AvatarRenderer.extractFlightData	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	glide time drives the tilt; the body turns toward the flight direction (lerped velocity)
+AvatarRenderer.extractFlightData	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	glide time drives the tilt; the body turns toward the flight direction (lerped velocity)
 AvatarRenderer.extractCapeState	port	crates/horizon-client-render/src/camera.rs::AvatarBob::cape	the cape flap, lean and lean2 from the cloak lagging behind the body
 AvatarRenderer.renderRightHand	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::first_person_arm	the right arm (left=false) with the player's skin in its rest pose turned 0.1 radians out, as renderHand draws model.rightArm
 AvatarRenderer.renderLeftHand	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::first_person_arm	the left arm with the player's skin in its rest pose turned 0.1 radians out, as renderHand draws model.leftArm
 AvatarRenderer.renderHand	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::first_person_arm	rest pose (x/y rotations zeroed) with only the drawn arm's z rotation set to +/-0.1 and the skin texture region, mods asked first through RenderArm
-AvatarRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	Dinnerbone and Grumm flip; gap: minor: the cape-shown check is missing and the flip applies to every mob
+AvatarRenderer.isEntityUpsideDown	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	Dinnerbone and Grumm flip; gap: minor: the cape-shown check is missing and the flip applies to every mob
 ArmedEntityRenderState.getArmPose	port	crates/horizon-client/src/mobs/anim.rs::setup	arm poses are chosen per species and hand inside setup
 ArmedEntityRenderState.extractArmedEntityRenderState	port	crates/horizon-client/src/mobs/anim.rs::state	swing and main arm; the held items are read in Game::held_item_geometry
-AvatarRenderState.fallFlyingScale	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	glide scale: ticks squared over 100, clamped to 1
+AvatarRenderState.fallFlyingScale	port	crates/horizon-client/src/mobs/render/transforms.rs::base_transform_at	glide scale: ticks squared over 100, clamped to 1
 EnderDragonRenderState.getHeadPartYOffset	port	crates/horizon-client/src/game/mobs/dragon/render.rs::Game::dragon_geometry	sitting, landing and the part 6 cases
 EntityRenderState.fillCrashReportCategory	skip:debug		crash report detail only
 HumanoidRenderState.ticksUsingItem	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	use time for the hand that is using an item
 ItemClusterRenderState.extractItemGroupRenderState	port	crates/horizon-client/src/item_render.rs::rendered_amount	rendered count of the stack; the seed is taken in cluster_poses
-SheepRenderState.getWoolColor	inline	crates/horizon-client/src/mobs/render.rs::layers	the wool colour the layers draw: a jeb_ custom name lerps the 16 dye colours over 25 ticks (jeb_wool_rgb), any other sheep uses pack_dyes::sheep_wool(color)
+SheepRenderState.getWoolColor	inline	crates/horizon-client/src/mobs/render/layers.rs::layers	the wool colour the layers draw: a jeb_ custom name lerps the 16 dye colours over 25 ticks (jeb_wool_rgb), any other sheep uses pack_dyes::sheep_wool(color)
 BabyModelTransform.apply	skip:data		baby meshes are baked into entity-models.json
 HumanoidModel.createMesh	skip:data		humanoid mesh is baked into entity-models.json
 HumanoidModel.createArmorMeshSet	skip:data		armour meshes are baked into entity-models.json
@@ -110,7 +110,7 @@ QuadrupedModel.createBodyMesh	skip:data		quadruped mesh is baked into entity-mod
 QuadrupedModel.createLegs	skip:data		leg meshes are baked into entity-models.json
 BatModel.createBodyLayer	skip:data		bat model is baked into entity-models.json
 AllayModel.createBodyLayer	skip:data		allay model is baked into entity-models.json
-AllayModel.translateToHand	port	crates/horizon-client/src/mobs/render.rs::allay_hand
+AllayModel.translateToHand	port	crates/horizon-client/src/mobs/render/held.rs::allay_hand
 AdultArmadilloModel.createBodyLayer	skip:data		armadillo model is baked into entity-models.json
 BabyArmadilloModel.createBodyLayer	skip:data		baby armadillo model is baked into entity-models.json
 AdultAxolotlModel.setupAnim	port	crates/horizon-client/src/mobs/body_anim.rs::axolotl	the axolotl pose dispatch

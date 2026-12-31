@@ -27,6 +27,7 @@ def main():
         'Off-hand components are outside this identity-only regression.',
         sources=[lab.ROOT / 'tools/test_held_item_stack_parity.py',
                  lab.ROOT / 'crates/horizon-client/src/mobs/render.rs',
+                 lab.ROOT / 'crates/horizon-client/src/mobs/render/held.rs',
                  lab.ROOT / 'crates/horizon-client/src/mobs.rs',
                  lab.ROOT / 'crates/horizon-client/src/game/mobs/mob_blocks.rs'], expected_lines=100)
 

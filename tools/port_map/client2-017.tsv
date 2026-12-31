@@ -25,7 +25,7 @@ JoinMultiplayerScreen.deleteCallback	port	crates/horizon-client/src/multiplayer.
 JoinMultiplayerScreen.editServerCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	edit save (id 50); the list reloads and re-pings after it
 JoinMultiplayerScreen.addServerCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	a saved address brings a hidden entry of the same address back into the list (ServerList.unhide) and saves both lists; add and edit share id 50
 JoinMultiplayerScreen.directJoinCallback	port	crates/horizon-client/src/multiplayer.rs::Screen::click	an address no shown or hidden entry has is saved first as a hidden entry named selectServer.defaultName (remember_direct_join); direct join (id 52) connects
-JoinMultiplayerScreen.keyPressed	port	crates/horizon-client/src/title.rs::Title::refresh_servers	F5 refreshes the server list, wired in game/interface/startup_menu.rs
+JoinMultiplayerScreen.keyPressed	port	crates/horizon-client/src/title/navigation.rs::Title::refresh_servers	F5 refreshes the server list, wired in game/interface/startup_menu.rs
 JoinMultiplayerScreen.join	port	crates/horizon-client/src/multiplayer.rs::Screen::click	returns Outcome::Connect for the selected server, LAN game or friend invite
 JoinMultiplayerScreen.onSelectedChange	port	crates/horizon-client/src/multiplayer.rs::Screen::buttons	Join enabled with a selection; Edit and Delete only for a saved server
 RestrictionsScreen.createPermissionStatus	port	crates/horizon-client/src/game/network/lan_screen.rs::Restrictions::new	allowed or denied line per permission, green or red

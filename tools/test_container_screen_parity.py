@@ -136,7 +136,13 @@ def main():
     harness.differential(
         'rust-container-screen-parity', 'VanillaContainerScreenOracle', 'container_screen_probe', make_cases, scope,
         sources=[lab.ROOT / 'crates/horizon-client/src/container_screen.rs',
-                 lab.ROOT / 'crates/horizon-client/src/menu.rs'])
+                 lab.ROOT / 'crates/horizon-client/src/menu.rs',
+                 lab.ROOT / 'crates/horizon-client/src/menu/layout.rs',
+                 lab.ROOT / 'crates/horizon-client/src/menu/slots.rs',
+                 lab.ROOT / 'crates/horizon-client/src/menu/stations.rs',
+                 lab.ROOT / 'crates/horizon-client/src/menu/quick_move.rs',
+                 lab.ROOT / 'crates/horizon-client/src/menu/merchant.rs',
+                 lab.ROOT / 'crates/horizon-client/src/menu/helpers.rs'])
 
 
 if __name__ == '__main__':

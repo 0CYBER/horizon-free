@@ -40,7 +40,7 @@ CopperGolemModel.createBodyLayer	skip:data		geometry baked into entity-models.js
 CopperGolemModel.createRunningPoseBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 CopperGolemModel.createSittingPoseBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 CopperGolemModel.createStarPoseBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
-CopperGolemModel.translateToHand	port	crates/horizon-client/src/mobs/render.rs::hand_base
+CopperGolemModel.translateToHand	port	crates/horizon-client/src/mobs/render/held.rs::hand_base
 CopperGolemModel.translateToHead	skip:other		only CustomHeadLayer calls it, and a copper golem has no head slot (its only extra slot is the antenna)
 CopperGolemModel.applyBlockOnAntennaTransform	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::antenna_block_matrix	the unit cube's bottom centre to the antenna centre, then the 1.75 drop
 IronGolemModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
@@ -140,7 +140,7 @@ GuardianModel.createBodyLayer	skip:data		geometry baked into entity-models.json,
 GuardianModel.setupSpikes	inline	crates/horizon-client/src/mobs/guardian.rs::anim	spike offsets and positions, inside the guardian setupAnim
 GuardianModel.getSpikeOffset	inline	crates/horizon-client/src/mobs/guardian.rs::anim	spike offsets and positions, inside the guardian setupAnim
 GuardianModel.getSpikeY	inline	crates/horizon-client/src/mobs/guardian.rs::anim	spike offsets and positions, inside the guardian setupAnim
-BabyHoglinModel.animateHeadbutt	inline	crates/horizon-client/src/mobs/piglin.rs::hoglin_anim	baby head lift in the headbutt; adult head lerp is in the same fn
+BabyHoglinModel.animateHeadbutt	inline	crates/horizon-client/src/mobs/piglin/anim.rs::hoglin_anim	baby head lift in the headbutt; adult head lerp is in the same fn
 BabyHoglinModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 HoglinModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource
 IllagerModel.createBodyLayer	skip:data		geometry baked into entity-models.json, which Horizon loads as a resource

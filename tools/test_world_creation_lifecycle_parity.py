@@ -65,5 +65,7 @@ if __name__ == '__main__':
     harness.differential(
         'world-creation-lifecycle-parity', 'VanillaWorldCreationLifecycleOracle', 'world_creation_lifecycle_fixture',
         cases, 'baked dimension lifecycle and experimental feature flags of world creation',
-        sources=[lab.ROOT / 'crates/horizon-client/src/save.rs', lab.ROOT / 'crates/horizon-client/src/title.rs'],
+        sources=[lab.ROOT / 'crates/horizon-client/src/save.rs', lab.ROOT / 'crates/horizon-client/src/title.rs',
+                 lab.ROOT / 'crates/horizon-client/src/title/worlds.rs',
+                 lab.ROOT / 'crates/horizon-client/src/title/navigation.rs'],
         expected_lines=2 * (7 + 8 + len(FLAGS)))

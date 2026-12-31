@@ -27,19 +27,19 @@ Vex.populateDefaultEquipmentSlots	port	crates/horizon-client/src/mobs/finalize.r
 Witch.registerGoals	port	crates/horizon-client/src/mobs/witch.rs::register	gap: minor: raiders that hurt a witch are still targeted back (vanilla ignores them)
 Witch.handleEntityEvent	port	crates/horizon-client/src/game/network/remote_mob_particles.rs::Game::witch_magic_particles	event 15: `nextInt(35) + 10` purple puffs half a block over the head, the count drawn again every pass as the Java loop condition does; `game/network/remote/mod.rs:3949` hands it every witch entity event (the rest of the handler is LivingEntity's)
 Witch.getDamageAfterMagicAbsorb	port	crates/horizon-client/src/mobs/hurt.rs::Mob::damage_with	85% less from #witch_resistant_to, nothing from its own hit
-Zoglin.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them
-Zoglin.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	gap: minor: idle is a stroll only; no look-target sometimes and no do-nothing pauses
-Zoglin.initFightActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no zoglin brain)
-Zoglin.findNearestValidAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	target filter: not a creeper or a zoglin
+Zoglin.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them
+Zoglin.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: idle is a stroll only; no look-target sometimes and no do-nothing pauses
+Zoglin.initFightActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no zoglin brain)
+Zoglin.findNearestValidAttackTarget	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	target filter: not a creeper or a zoglin
 Zoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	Zoglin arm: 20 percent start as babies
 Zoglin.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
-Zoglin.doHurtTarget	port	crates/horizon-client/src/mobs/piglin.rs::hoglin_hurt_target	headbutt event, zoglin attack sound, hurt and throw
-Zoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	gap: minor: HurtByTarget sets the attacker as target with no 4-block check against a much nearer current target
-Zoglin.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::register_zoglin	gap: minor: target has no 200-tick expiry; Horizon sets the target directly
-Zoglin.updateActivity	port	crates/horizon-client/src/mobs/piglin.rs::zoglin_step	on entering the fight activity it plays `entity.zoglin.angry`; `mobs/ai.rs:1718` runs it for every zoglin after the brain
-Zoglin.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin.rs::zoglin_step	gap: minor: the brain tick is not run; the zoglin goal set runs in the general AI loop
+Zoglin.doHurtTarget	port	crates/horizon-client/src/mobs/piglin/conversion.rs::hoglin_hurt_target	headbutt event, zoglin attack sound, hurt and throw
+Zoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: HurtByTarget sets the attacker as target with no 4-block check against a much nearer current target
+Zoglin.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_zoglin	gap: minor: target has no 200-tick expiry; Horizon sets the target directly
+Zoglin.updateActivity	port	crates/horizon-client/src/mobs/piglin/sensors.rs::zoglin_step	on entering the fight activity it plays `entity.zoglin.angry`; `mobs/ai.rs:1718` runs it for every zoglin after the brain
+Zoglin.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin/sensors.rs::zoglin_step	gap: minor: the brain tick is not run; the zoglin goal set runs in the general AI loop
 Zoglin.setBaby	port	crates/horizon-client/src/mobs/finalize.rs::set_baby	Zoglin arm: non-ageable baby age and 0.5 attack damage
-Zoglin.handleEntityEvent	port	crates/horizon-client/src/mobs/piglin.rs::client_event	event 4 starts the headbutt; the attack sound comes from hoglin_hurt_target
+Zoglin.handleEntityEvent	port	crates/horizon-client/src/mobs/piglin/anim.rs::client_event	event 4 starts the headbutt; the attack sound comes from hoglin_hurt_target
 Zoglin.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient
 Breeze.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
 Breeze.makeBrain	port	crates/horizon-client/src/mobs/monster_brain.rs::init	breezes get the fight default activity
@@ -129,29 +129,29 @@ SulfurCube.canBeLeashed	port	crates/horizon-client/src/mobs/leash.rs::can_be_lea
 SulfurCube.SulfurCubeTemptGoal.stopNavigation	port	crates/horizon-client/src/mobs/sulfur_cube.rs::SulfurTempt::stop	stops the cube's wanted movement
 SulfurCube.SulfurCubeTemptGoal.navigateTowards	port	crates/horizon-client/src/mobs/sulfur_cube.rs::SulfurTempt::tick	looks at the player and sets the cube's direction
 Hoglin.createAttributes	skip:data		attribute defaults come from the data tables (mobs.rs attr lookup)
-Hoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin.rs::hoglin_repellent	gap: player: a hit ends the pacified state and the attacker is targeted, but a hit hoglin never retreats from piglins (no AVOID activity)
+Hoglin.hurtServer	inline	crates/horizon-client/src/mobs/piglin/conversion.rs::hoglin_repellent	gap: player: a hit ends the pacified state and the attacker is targeted, but a hit hoglin never retreats from piglins (no AVOID activity)
 Hoglin.ageBoundaryReached	port	crates/horizon-client/src/mobs/finalize.rs::age_boundary_reached	baby or adult attack damage; the xp of 3 or 5 is in drops.rs::xp_reward
 Hoglin.checkHoglinSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	not spawned on a nether wart block
 Hoglin.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	20 percent start as babies
 Hoglin.mobInteract	port	crates/horizon-client/src/game/mobs/creatures/interaction.rs::Game::interact_species	takes #hoglin_food as an Animal, then stays
-Hoglin.finishConversion	port	crates/horizon-client/src/mobs/piglin.rs::tick_conversion	zombification turns it into a zoglin with nausea
+Hoglin.finishConversion	port	crates/horizon-client/src/mobs/piglin/conversion.rs::tick_conversion	zombification turns it into a zoglin with nausea
 Hoglin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	gap: minor: CannotBeHunted is not written
 Hoglin.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	IsImmuneToZombification, TimeInOverworld and CannotBeHunted (false when absent; the former CannotBeHunted gap is closed)
 Hoglin.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/breeding_exec.rs::Game::breed	gap: minor: the hoglin child is not made persistent
-HoglinAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them
-HoglinAi.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: player: hoglins do not walk away from adult piglins within 8 blocks; the rest of the idle is there
-HoglinAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no hoglin brain)
-HoglinAi.initRetreatActivity	port	crates/horizon-client/src/mobs/piglin.rs::register_hoglin
-HoglinAi.createIdleMovementBehaviors	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: no look-target walk or do-nothing pauses; a plain stroll only
-HoglinAi.updateActivity	port	crates/horizon-client/src/mobs/piglin.rs::update_activity	takes the first valid activity and voices the one it changed to (`hoglin_sound`: angry in a fight, retreat when avoiding or converting, else ambient); the same fn covers PiglinAi and PiglinBruteAi
-HoglinAi.onHitTarget	inline	crates/horizon-client/src/mobs/piglin.rs::hoglin_hurt_target	the piglin-retreat branch or the attack-target broadcast to the visible adult hoglins
-HoglinAi.retreatFromNearestTarget	port	crates/horizon-client/src/mobs/piglin.rs::retreat_from_nearest	the nearest of the new target, the avoid target and the attack target retreats `who` (`BehaviorUtils.getNearestTarget`: strictly closer wins), then a hoglin sets an avoid target and a piglin also stops hunting
-HoglinAi.setAvoidTarget	port	crates/horizon-client/src/mobs/piglin.rs::set_avoid_target	forgets the attack target and the walk and avoids `who` for a 5 to 20 second retreat, sampled from the level random
-HoglinAi.isPosNearNearestRepellent	inline	crates/horizon-client/src/mobs/piglin.rs::HoglinAvoidRepellent::can_use	the 8-block repellent distance check
-HoglinAi.piglinsOutnumberHoglins	port	crates/horizon-client/src/mobs/piglin.rs::piglins_outnumber_hoglins	an adult hoglin counts itself and sees more adult piglins than hoglins (`piglins > hoglins + 1`)
-HoglinAi.maybeRetaliate	port	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: no check for hoglin attackers or the 4-block nearer-target rule; HurtByTarget alerts others
-HoglinAi.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: target has no 200-tick expiry; taking a target erases the breed target without touching the love timer
-HoglinAi.setAttackTargetIfCloserThanCurrent	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	NearestTarget keeps the closest target and skips pacified hoglins
+HoglinAi.initCoreActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	gap: minor: look-at-target and move-to-target sinks are not separate; the goal set stands in for them
+HoglinAi.initIdleActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	gap: player: hoglins do not walk away from adult piglins within 8 blocks; the rest of the idle is there
+HoglinAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	MeleeAttack.create(40) for adults and create(15) for babies (`MeleeAttack::intervals(40, 15)`); the brain's own order has no tick parity here (the probe has no hoglin brain)
+HoglinAi.initRetreatActivity	port	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin
+HoglinAi.createIdleMovementBehaviors	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	gap: minor: no look-target walk or do-nothing pauses; a plain stroll only
+HoglinAi.updateActivity	port	crates/horizon-client/src/mobs/piglin/sensors.rs::update_activity	takes the first valid activity and voices the one it changed to (`hoglin_sound`: angry in a fight, retreat when avoiding or converting, else ambient); the same fn covers PiglinAi and PiglinBruteAi
+HoglinAi.onHitTarget	inline	crates/horizon-client/src/mobs/piglin/conversion.rs::hoglin_hurt_target	the piglin-retreat branch or the attack-target broadcast to the visible adult hoglins
+HoglinAi.retreatFromNearestTarget	port	crates/horizon-client/src/mobs/piglin/behavior.rs::retreat_from_nearest	the nearest of the new target, the avoid target and the attack target retreats `who` (`BehaviorUtils.getNearestTarget`: strictly closer wins), then a hoglin sets an avoid target and a piglin also stops hunting
+HoglinAi.setAvoidTarget	port	crates/horizon-client/src/mobs/piglin/behavior.rs::set_avoid_target	forgets the attack target and the walk and avoids `who` for a 5 to 20 second retreat, sampled from the level random
+HoglinAi.isPosNearNearestRepellent	inline	crates/horizon-client/src/mobs/piglin/goals.rs::HoglinAvoidRepellent::can_use	the 8-block repellent distance check
+HoglinAi.piglinsOutnumberHoglins	port	crates/horizon-client/src/mobs/piglin/behavior.rs::piglins_outnumber_hoglins	an adult hoglin counts itself and sees more adult piglins than hoglins (`piglins > hoglins + 1`)
+HoglinAi.maybeRetaliate	port	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	gap: minor: no check for hoglin attackers or the 4-block nearer-target rule; HurtByTarget alerts others
+HoglinAi.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	gap: minor: target has no 200-tick expiry; taking a target erases the breed target without touching the love timer
+HoglinAi.setAttackTargetIfCloserThanCurrent	inline	crates/horizon-client/src/mobs/piglin/goals.rs::register_hoglin	NearestTarget keeps the closest target and skips pacified hoglins
 HoglinAi.getSoundForActivity	inline	crates/horizon-client/src/mobs/ai/sounds.rs::play_ambient	gap: player: the retreat grunt near repellents or while retreating is missing; the angry grunt while a target is set is ported
 Evoker.EvokerAttackSpellGoal.createSpellEntity	port	crates/horizon-client/src/mobs/illager.rs::fang_floor	gap: minor: the sturdy-face test is a full-collision test on the block below; the fang event comes from cast_fangs
 SulfurCube.doPush	inline	crates/horizon-client/src/mobs/sulfur_cube.rs::mob_contacts	mob contact stage only; ordinary AI push impulse remains in ai::push_entities

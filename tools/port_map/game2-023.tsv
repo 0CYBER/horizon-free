@@ -113,17 +113,17 @@ LevelStorageSource.LevelStorageAccess.releaseTemporarilyAndRun	skip:other	-	used
 LevelStorageSource.LevelStorageAccess.safeClose	skip:other	-	closes the session lock and logs a failure; Horizon releases its lock when the session drops
 LevelStorageSource.LevelStorageAccess.getLevelPath	skip:other	-	path helper for level resources; Horizon builds these paths where they are used (save.rs::saved_data_path)
 LevelStorageSource.LevelStorageAccess.collectIssues	port	crates/horizon-client/src/save/level_storage.rs::level_dat_issue	the issue line of each file on RecoverWorldDataScreen (title.rs)
-LevelStorageSource.LevelStorageAccess.fixAndGetSummaryFromTag	port	crates/horizon-client/src/title.rs::list_worlds	gap: minor: the world list reads name and last played directly, without a data fix first
+LevelStorageSource.LevelStorageAccess.fixAndGetSummaryFromTag	port	crates/horizon-client/src/title/worlds.rs::list_worlds	gap: minor: the world list reads name and last played directly, without a data fix first
 LevelStorageSource.LevelStorageAccess.getUnfixedDataTagWithFallback	port	crates/horizon-client/src/save/level_storage.rs::fall_back_to_level_dat_old	the dedicated server (Main) takes level.dat_old and restores it; the client asks on RecoverWorldDataScreen instead (WorldOpenFlows)
 LevelStorageSource.LevelStorageAccess.getUnfixedDataTag	inline	crates/horizon-client/src/save/level.rs::Level::read	the Data compound of level.dat is read inside Level::read
 LevelStorageSource.LevelStorageAccess.saveDataTag	inline	crates/horizon-client/src/save/level.rs::Level::write	level.dat is written inside Level::write
 LevelStorageSource.LevelStorageAccess.saveLevelData	port	crates/horizon-client/src/save/dat_io.rs::write_dat	the temp file, the level.dat_old swap and the write are in write_dat
-LevelStorageSource.LevelStorageAccess.getIconFile	port	crates/horizon-client/src/title.rs::Title::icon	gap: minor: no session-lock check; Horizon reads icon.png whenever it is there
+LevelStorageSource.LevelStorageAccess.getIconFile	port	crates/horizon-client/src/title/worlds.rs::Title::icon	gap: minor: no session-lock check; Horizon reads icon.png whenever it is there
 LevelStorageSource.LevelStorageAccess.renameLevel	port	crates/horizon-client/src/title/world_management.rs::rename	-
 LevelStorageSource.LevelStorageAccess.renameAndDropPlayer	port	crates/horizon-client/src/realms/download.rs::rename_and_drop_player	when a downloaded Realms world has no links: level.dat's LevelName becomes the folder's name and singleplayer_uuid is dropped; a failure only logs
 LevelStorageSource.LevelStorageAccess.modifyLevelDataWithoutDatafix	inline	crates/horizon-client/src/title/world_management.rs::rename	read, change the Data compound and write back; rename is the only edit Horizon makes
 LevelStorageSource.LevelStorageAccess.makeWorldBackup	port	crates/horizon-client/src/title/world_management.rs::backup	-
-LevelStorageSource.LevelStorageAccess.hasWorldData	inline	crates/horizon-client/src/title.rs::list_worlds	gap: minor: a folder counts as a world only when its level.dat reads; level.dat_old is not checked
+LevelStorageSource.LevelStorageAccess.hasWorldData	inline	crates/horizon-client/src/title/worlds.rs::list_worlds	gap: minor: a folder counts as a world only when its level.dat reads; level.dat_old is not checked
 LevelStorageSource.LevelStorageAccess.restoreLevelDataFromOld	port	crates/horizon-client/src/save/level_storage.rs::restore_level_data_from_old	keeps the broken file as level.dat_corrupted_<time>; gap: minor: a failed move puts level.dat back and reports the failure (vanilla reports success with noRollback)
 PlayerDataStorage.backup	port	crates/horizon-client/src/save/dat_io.rs::back_up_player	a damaged player file is copied to <uuid>_corrupted_<time>.dat before using a fallback
 SavedDataStorage.getDataFile	port	crates/horizon-client/src/save/saved_data.rs::saved_data_path	data/minecraft/{name}.dat under the world folder; gap: minor: no check that the path stays inside the data folder (names come from fixed callers)
