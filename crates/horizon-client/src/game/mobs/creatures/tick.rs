@@ -38,6 +38,7 @@ impl Game<'_> {
     }
     /// Clears per-tick pre-vehicle mob bookkeeping at the start of a level tick.
     pub(in crate::game) fn clear_pre_ticked_mobs(&mut self) {
+        self.creatures.seen_buf.clear();
         self.creatures.pre_ticked_mobs.clear();
         self.creatures.pre_ticked_ran.clear();
         self.creatures.boarded_after_pre_tick.clear();
@@ -354,15 +355,29 @@ impl Game<'_> {
             }));
         }
         let ticking = self.entity_ticking_area();
-        for (m, &climbing) in self.mobs.iter_mut().zip(climbing.iter()) {
-            if let Some(climbing) = climbing {
-                m.on_climbable = climbing;
+        // Mutable access invalidates a mob's cached view, so only borrow rows
+        // whose pushability inputs changed. The block and chunk checks stay live.
+        for (i, &climbing) in climbing.iter().enumerate() {
+            let m = &self.mobs[i];
+            let active = ticking(m.position.x.floor() as i32, m.position.z.floor() as i32);
+            let climbs = climbing.unwrap_or(m.on_climbable);
+            if active != m.entity_ticking || climbs != m.on_climbable {
+                let m = &mut self.mobs[i];
+                m.on_climbable = climbs;
+                m.entity_ticking = active;
             }
-            m.entity_ticking = ticking(m.position.x.floor() as i32, m.position.z.floor() as i32);
         }
         self.creatures.climb_buf = climbing;
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
-        snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, self.items())));
+        if main_pass {
+            snapshot.clear();
+            snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, self.items())));
+        } else {
+            let items = world_items!(self);
+            self.creatures
+                .vehicle_views
+                .refresh(&mut self.mobs, &mut snapshot, |m| seen(m, uuid, items));
+        }
         let mut events = std::mem::take(&mut self.creatures.event_buf);
         events.clear();
         let passenger_objects = self.retained_passenger_snapshot(uuid);
@@ -485,7 +500,9 @@ impl Game<'_> {
             *self.world.path_writes.get_or_insert_default() = path_writes;
         }
         self.died = died;
-        snapshot.clear();
+        if main_pass || dispatch_panic.is_some() {
+            snapshot.clear();
+        }
         self.creatures.seen_buf = snapshot;
         let pre_ran = (!main_pass).then(|| ticked.clone());
         if main_pass && !pre_ticked_ran.is_empty() {
@@ -561,9 +578,10 @@ impl Game<'_> {
             self.villager_pickups();
             laps.lap("creature_villagers");
         } else if let Some(ran) = pre_ran.as_ref() {
-            for m in &mut self.mobs {
-                if ran.contains(&m.id) && m.extra.boarding_cooldown > 0 {
-                    m.extra.boarding_cooldown -= 1;
+            for i in 0..self.mobs.len() {
+                let m = &self.mobs[i];
+                if m.extra.boarding_cooldown > 0 && ran.contains(&m.id) {
+                    self.mobs[i].extra.boarding_cooldown -= 1;
                 }
             }
             // Seat any mob-on-mob descendants that pre-ticked with their root
@@ -663,9 +681,10 @@ impl Game<'_> {
         } else {
             self.drain_entity_inside();
             let mut queued = Vec::new();
-            for m in &mut self.mobs {
-                if filter.includes(m.id) {
-                    queued.append(&mut m.outbox);
+            for i in 0..self.mobs.len() {
+                let m = &self.mobs[i];
+                if !m.outbox.is_empty() && filter.includes(m.id) {
+                    queued.append(&mut self.mobs[i].outbox);
                 }
             }
             self.handle_mob_events(queued)?;

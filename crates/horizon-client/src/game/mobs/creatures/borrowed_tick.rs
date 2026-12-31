@@ -427,6 +427,11 @@ impl Game<'_> {
         if dispatch_panic.is_none() {
             pass.slots.finish_pass(self, &mut mobs, pass.effects.pushes);
         }
+        // A host callback can replace or append snapshot rows by identity.
+        // Start the next vehicle from the live list after such a rebuild.
+        if pass.slots.positions.is_some() {
+            pass.slots.snapshot.clear();
+        }
         pass.sections.finish(self);
         self.creatures.tick_keep = pass.slots.keep;
         self.creatures.tick_grid = pass.slots.grid;
@@ -1452,8 +1457,13 @@ impl<'a> TickSnapshot<'a> {
         } else {
             mobs.retain(|m| self.kept(m.id));
         }
-        for m in mobs {
-            horizon_client::mobs::apply_mob_pushes(m, pushes);
+        for i in 0..mobs.len() {
+            if pushes.is_empty() {
+                break;
+            }
+            if pushes.has_for(mobs[i].id) {
+                horizon_client::mobs::apply_mob_pushes(&mut mobs[i], pushes);
+            }
         }
     }
 }

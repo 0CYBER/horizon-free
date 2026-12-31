@@ -579,8 +579,9 @@ impl Game<'_> {
                 // Entity.startRiding: a mod may cancel it (EntityMountEvent).
                 if can_ride_cart(species, cooldown)
                     && self.native_mob_may_ride(mob, id, true)
-                    && let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob)
+                    && let Some(j) = self.mobs.iter().position(|m| m.id == mob)
                 {
+                    let m = &mut self.mobs[j];
                     horizon_client::mobs::shulker::on_start_riding(m);
                     m.extra.mount = Some(id);
                     m.extra.passenger = true;
@@ -651,8 +652,9 @@ impl Game<'_> {
                 .map(|m| m.id);
             if let Some(mob) = candidate
                 && self.native_mob_may_ride(mob, c.id, true)
-                && let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob)
+                && let Some(j) = self.mobs.iter().position(|m| m.id == mob)
             {
+                let m = &mut self.mobs[j];
                 horizon_client::mobs::shulker::on_start_riding(m);
                 m.extra.mount = Some(c.id);
                 m.extra.passenger = true;

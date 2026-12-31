@@ -181,3 +181,42 @@ fn boat_pickup_nested_rider_and_nearby_unboarded_pig_follow_vanilla_turn_counts(
         assert_eq!(top.extra.age, -198, "nested rider got both turns");
     });
 }
+
+/// A later-joined bystander has no turn before either boat. The second pig
+/// still pushes it at its new position (LivingEntity.pushEntities).
+#[test]
+#[ignore = "daily"]
+fn a_second_boat_turn_sees_a_bystander_moved_after_the_first() {
+    with_game(|game| {
+        setup_rail_lane(game);
+        let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        let at = |x| Vec3::new(x, 104.0, 4.5);
+        let make = |id, x| {
+            let mut m = horizon_client::mobs::Mob::new(id, pig.clone(), at(x), 0.0);
+            m.no_gravity = true;
+            m.no_ai = true;
+            m
+        };
+        game.mobs.push(make(71, 2.5));
+        game.mobs.push(make(72, 12.5));
+        for (id, x) in [(73, 2.5), (74, 12.5)] {
+            game.boats
+                .push(crate::game::boats::Boat::new(id, "oak".into(), at(x), 0.0));
+        }
+        game.mobs.push(make(75, 7.5));
+        game.begin_ordered_ticks();
+        let before_boat = |game: &mut Game<'_>, i: usize| {
+            let b = &game.boats[i];
+            let pickup = crate::game::creatures::PickupVehicle::Boat { width: b.width() };
+            assert!(
+                game.pre_tick_mobs_before_vehicle(b.id, b.join, b.bounds(), pickup)
+                    .unwrap()
+            );
+        };
+        before_boat(game, 0);
+        game.mobs.update(2, |m| m.position = at(12.75));
+        before_boat(game, 1);
+        assert_eq!(game.mobs[2].age, 0);
+        assert_eq!(game.mobs[2].velocity.x, f64::from(0.025_f32));
+    });
+}

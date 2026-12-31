@@ -180,3 +180,53 @@ impl Seen {
         self.effects.contains(&effect)
     }
 }
+
+/// A copy of a mob can be edited away from its list and put back in the same slot.
+#[derive(Debug, Default)]
+struct VehicleView(u64);
+
+impl Clone for VehicleView {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// Each filtered pass reserves a fresh range of row numbers. A number matches only
+/// the same untouched mob in the same slot of the immediately preceding snapshot,
+/// even across compaction, level swaps and removal followed by reuse of an id.
+#[derive(Default)]
+pub struct VehicleViews {
+    first: u64,
+}
+
+impl VehicleViews {
+    pub fn refresh(
+        &mut self,
+        mobs: &mut crate::join_seq::JoinList<Mob>,
+        rows: &mut Vec<Seen>,
+        view: impl Fn(&Mob) -> Seen,
+    ) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let first = NEXT.fetch_add(mobs.len() as u64, Ordering::Relaxed);
+        rows.truncate(mobs.len());
+        rows.reserve(mobs.len() - rows.len());
+        let mut i = 0;
+        // Only record the row number here. Normal list writes call Joined::touch.
+        mobs.for_each_quiet(|m| {
+            // Equipment visibility and villager food read the active item
+            // tables. A native replacement can also change food points.
+            let uses_items = !m.extra.equipment.is_empty()
+                || (m.species() == Species::Villager
+                    && villager::ext(m).is_some_and(|e| !e.inventory.is_empty()));
+            if i == rows.len() {
+                rows.push(view(m));
+            } else if uses_items || m.vehicle_view.0 != self.first + i as u64 {
+                rows[i] = view(m);
+            }
+            m.vehicle_view = VehicleView(first + i as u64);
+            i += 1;
+        });
+        self.first = first;
+    }
+}

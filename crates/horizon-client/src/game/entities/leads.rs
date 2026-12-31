@@ -783,17 +783,16 @@ impl Game<'_> {
     /// when that is not where it is now.
     fn drop_leash(&mut self, id: u32, drop: bool, sound: bool, used: bool, from: Option<[f64; 3]>) {
         let killer = self.lead_killers.remove(&id).map(|(killer, _)| killer);
-        let Some((at, kind, holder)) = self.mobs.iter_mut().find(|m| m.id == id).and_then(|m| {
-            let holder = m.extra.leash;
-            horizon_client::mobs::leash::remove(m)?;
-            Some((
-                from.unwrap_or([m.position.x, m.position.y, m.position.z]),
-                super::native_hooks::mob_kind(m),
-                holder,
-            ))
-        }) else {
+        let Some(i) = self.mobs.iter().position(|m| m.id == id) else {
             return;
         };
+        let m = &mut self.mobs[i];
+        let holder = m.extra.leash;
+        if horizon_client::mobs::leash::remove(m).is_none() {
+            return;
+        }
+        let at = from.unwrap_or([m.position.x, m.position.y, m.position.z]);
+        let kind = super::native_hooks::mob_kind(m);
         self.notify_knot_leashee_removed(holder, id);
         self.native_entity_unleash(id, &kind);
         if used

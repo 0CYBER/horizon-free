@@ -660,13 +660,14 @@ impl Game<'_> {
                         if !allowed || count >= max {
                             continue;
                         }
-                        let Some(m) = self
+                        let Some(j) = self
                             .mobs
-                            .iter_mut()
-                            .find(|m| m.id == mob && !m.removed && m.extra.mount.is_none())
+                            .iter()
+                            .position(|m| m.id == mob && !m.removed && m.extra.mount.is_none())
                         else {
                             continue;
                         };
+                        let m = &mut self.mobs[j];
                         horizon_client::mobs::shulker::on_start_riding(m);
                         m.extra.mount = Some(id);
                         m.extra.passenger = true;

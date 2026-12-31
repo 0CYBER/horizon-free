@@ -117,7 +117,15 @@ impl Game<'_> {
     /// with the same gear reads no item data and allocates nothing.
     pub(super) fn refresh_gear_knockback_resistance(&mut self) {
         let items = self.res.items();
-        for m in &mut self.mobs {
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if m.extra.equipment.is_empty()
+                && m.extra.gear_knockback.is_none()
+                && m.gear_knockback_resistance.is_none()
+            {
+                continue;
+            }
+            let m = &mut self.mobs[i];
             let worn = GEAR.map(|(slot, _)| m.extra.slot_stack(slot));
             if worn.iter().all(Option::is_none) {
                 m.extra.gear_knockback = None;

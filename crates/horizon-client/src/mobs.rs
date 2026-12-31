@@ -232,6 +232,8 @@ mod powder_snow_move_tests;
 
 #[derive(Clone, Debug)]
 pub struct Mob {
+    /// Which pre-vehicle snapshot row still describes this mob. Cleared on mutable access.
+    vehicle_view: VehicleView,
     /// Entity-owned registration metadata; content clones are detached.
     pub attachment_lifetime: horizon_mod_runtime::attachments::AttachmentLifetime,
     /// When it joined its list ([`crate::join_seq`]); set by the list, not by the spawn site.
@@ -953,6 +955,7 @@ impl Mob {
         random: EntityRandom,
     ) -> Self {
         let mut mob = Self {
+            vehicle_view: VehicleView::default(),
             emote: None,
             mod_pose: None,
             attachment_lifetime: Default::default(),
@@ -1507,7 +1510,19 @@ impl Mob {
     }
 }
 
-crate::impl_joined!(Mob);
+impl crate::join_seq::Joined for Mob {
+    fn join_seq(&self) -> crate::join_seq::JoinSeq {
+        self.join
+    }
+
+    fn set_join_seq(&mut self, seq: crate::join_seq::JoinSeq) {
+        self.join = seq;
+    }
+
+    fn touch(&mut self) {
+        self.vehicle_view = VehicleView::default();
+    }
+}
 horizon_mod_runtime::impl_attachment_lifetime!(Mob);
 
 #[cfg(test)]

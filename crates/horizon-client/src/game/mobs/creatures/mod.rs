@@ -303,9 +303,10 @@ pub(super) struct Creatures {
     /// Explosion packets from a guest's turn, waiting for it to end
     /// (game/network/lan_particles.rs).
     pub lan_explosions: Vec<super::lan_particles::LanExplosion>,
-    /// The snapshot's buffer between ticks, empty: ~400 bytes a mob, so
-    /// thousands of mobs would allocate and free megabytes every tick.
+    /// Filtered vehicle passes keep their rows for the next one. The main pass
+    /// starts fresh and leaves only the allocation for the next tick.
     seen_buf: Vec<Seen>,
+    vehicle_views: horizon_client::mobs::VehicleViews,
     /// Per-tick scratch retained between creature ticks.
     event_buf: Vec<MobEvent>,
     /// The pre-tick `on_climbable` answers, retained between creature ticks
@@ -452,9 +453,9 @@ impl Game<'_> {
     /// restored, before its first tick adopts the body's archetype
     /// modifiers. A map already there (commands, armor) is kept.
     fn init_sulfur_attribute_maps(&mut self) {
-        for m in &mut self.mobs {
-            if m.species() == horizon_client::mobs::Species::SulfurCube {
-                horizon_client::mobs::armor::ensure_map(m, &self.motion.attributes);
+        for i in 0..self.mobs.len() {
+            if self.mobs[i].species() == horizon_client::mobs::Species::SulfurCube {
+                horizon_client::mobs::armor::ensure_map(&mut self.mobs[i], &self.motion.attributes);
             }
         }
     }
