@@ -123,8 +123,8 @@ pub fn refusal(server: Option<&str>, client: Option<&str>, detail: &str) -> Opti
 }
 
 /// Which of two builds is newer, when their names say: two nightlies or snapshots by their date,
-/// two releases by their version. A build from source names only its crate version, which no
-/// release bumps, so it compares with nothing.
+/// two releases by their version. A build from source (`Custom build`) says neither, so it
+/// compares with nothing.
 fn compare(a: &str, b: &str) -> Option<Ordering> {
     let order = match (key(a)?, key(b)?) {
         (Key::Dated(a), Key::Dated(b)) => a.cmp(b),

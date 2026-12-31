@@ -23,6 +23,24 @@ pub const NIGHTLY: Option<&str> = match option_env!("HORIZON_NIGHTLY") {
     _ => None,
 };
 
+/// The name someone gave their own build (`HORIZON_BUILD_NAME`, e.g. `my-server-0c02067`, at most 100
+/// characters: docs/versioning.md), so its reports don't read as those of the release or nightly it
+/// started from. None for ours.
+const BUILD_NAME: Option<&str> = match option_env!("HORIZON_BUILD_NAME") {
+    Some(name) if !name.is_empty() => Some(name),
+    _ => None,
+};
+
+/// What a build names itself where players read it: a named custom build, else [`nightly_label`].
+/// None for a release and for a build from source without a name.
+pub fn build_label() -> Option<String> {
+    BUILD_NAME.map(custom).or_else(nightly_label)
+}
+
+fn custom(name: &str) -> String {
+    format!("Custom build {name}")
+}
+
 /// How a nightly or a snapshot names itself where players read it, so their reports say which
 /// build they come from: `Nightly 2026-10-28 · 0c02067`, `Snapshot 2026-11-13 · 0c02067`. None for
 /// any other build.
@@ -69,6 +87,11 @@ mod tests {
         );
         assert_eq!(super::label("Nightly", "2026-10-28"), "Nightly 2026-10-28");
         assert_eq!(super::nightly_label().is_some(), super::NIGHTLY.is_some());
+    }
+
+    #[test]
+    fn a_named_custom_build_says_so() {
+        assert_eq!(super::custom("mine-0c02067"), "Custom build mine-0c02067");
     }
 
     #[test]

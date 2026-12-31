@@ -57,6 +57,10 @@ the website's `src/versions.js` (horizon-rust/horizon-site).
   version without its `v` in `HORIZON_VERSION`, so `horizon_core::release::VERSION` (and `--version`, the user
   agents and crash reports) say `0.2.3`. No version-bump commits: `Cargo.toml` versions are what builds
   from source say. The build checks that `horizon-server --version` and `horizon-prepare --version` say it.
+- **Your own build**: without `HORIZON_VERSION` the game calls itself `Custom build` in crash reports, logs and to
+  mods (`--version` still says the `Cargo.toml` version). Set `HORIZON_BUILD_NAME` when building, at most 100
+  characters and best with the commit in it (`my-server-0c02067`), and it says `Custom build my-server-0c02067`, on
+  the title screen too. The name wins over a nightly's label.
 - **`launcher.yml`**: `decide --kind launcher` picks `launcher@0.2.N`; the build gets `HORIZON_LAUNCHER_VERSION`
   (`0.2.N`) and `HORIZON_LAUNCHER_TAG` (`launcher@0.2.N`). The tag tells the launcher which line it is on: a release
   built with only the version (every launcher before 0.2) is a `launcher-v` one.

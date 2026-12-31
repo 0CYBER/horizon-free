@@ -254,9 +254,11 @@ fn an_emulated_build_names_both_architectures() {
 #[test]
 fn a_release_reports_its_built_in_version() {
     // release.yml builds with HORIZON_VERSION (docs/versioning.md): `v0.2.3`, wherever it is installed.
-    if let Some(label) = horizon_core::release::nightly_label() {
+    if let Some(label) = horizon_core::release::build_label() {
         assert_eq!(super::version(), label);
-        assert_eq!(release_tag(), horizon_core::release::nightly_version());
+        if let Some(nightly) = horizon_core::release::nightly_version() {
+            assert_eq!(release_tag(), Some(nightly));
+        }
         return;
     }
     match horizon_core::release::RELEASE {
@@ -264,7 +266,9 @@ fn a_release_reports_its_built_in_version() {
             assert_eq!(release_tag(), Some(format!("v{version}")));
             assert_eq!(super::version(), format!("v{version}"));
         }
-        None => assert!(release_tag().is_none() || super::version().contains("(client ")),
+        None if release_tag().is_some() => assert!(super::version().contains("(client ")),
+        // Not a version number: every build from source has the same one.
+        None => assert_eq!(super::version(), "Custom build"),
     }
 }
 

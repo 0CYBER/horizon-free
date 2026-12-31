@@ -291,17 +291,16 @@ fn write_disconnect_report(
 }
 
 /// The release this binary is (`v0.2.3`); a nightly's label (`Nightly 2026-10-28 · 0c02067`); for a
-/// release from before 0.2, its tag and the client's crate version; for a build from source, that
-/// version alone.
+/// release from before 0.2, its tag and the client's crate version; for a build from source,
+/// `Custom build` and its name if it was given one (`HORIZON_BUILD_NAME`).
 pub fn version() -> String {
-    if let Some(label) = horizon_core::release::nightly_label() {
+    if let Some(label) = horizon_core::release::build_label() {
         return label;
     }
-    let version = env!("CARGO_PKG_VERSION");
     match (horizon_core::release::RELEASE, release_tag()) {
         (Some(_), Some(tag)) => tag,
-        (None, Some(tag)) => format!("{tag} (client {version})"),
-        (_, None) => version.to_owned(),
+        (None, Some(tag)) => format!("{tag} (client {})", env!("CARGO_PKG_VERSION")),
+        (_, None) => "Custom build".to_owned(),
     }
 }
 
