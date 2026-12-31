@@ -1169,7 +1169,10 @@ fn schedule_backups(shared: Arc<Shared>) {
     let _ = thread::Builder::new()
         .name("backups".into())
         .spawn(move || {
-            let mut last = Instant::now();
+            // The last automatic backup, and how old it was at that moment. The newest one in
+            // the folder counts too: a server that is ended before the interval has passed
+            // would otherwise never get one.
+            let mut last: Option<(Instant, Duration)> = None;
             // A restart refused the last try: the zip was not made, so the next
             // tick tries again instead of waiting out another whole interval.
             let mut retry = false;
@@ -1181,15 +1184,19 @@ fn schedule_backups(shared: Arc<Shared>) {
                 let Ok(Some(every)) = config.backups.interval() else {
                     continue;
                 };
+                let now = Instant::now();
+                let made = *last.get_or_insert_with(|| {
+                    let age = backup::auto_age(&shared.dir, &config, std::time::SystemTime::now());
+                    (now, age.unwrap_or(Duration::MAX))
+                });
                 if shared.state.lock().unwrap().phase != Phase::Running {
                     continue;
                 }
-                let now = Instant::now();
-                if !backup_due(last, every, retry, now) {
+                if !backup_due(made, every, retry, now) {
                     continue;
                 }
                 retry = false;
-                last = now;
+                last = Some((now, Duration::ZERO));
                 match shared.back_up_with_config(&backup::auto_name(std::time::SystemTime::now())) {
                     Ok(made) => {
                         note(
@@ -1224,9 +1231,11 @@ fn schedule_backups(shared: Arc<Shared>) {
 }
 
 /// Whether the automatic backup is due: the interval has passed since the last
-/// one, or that one was refused because a restart still had the old game saving.
-fn backup_due(last: Instant, every: Duration, retry: bool, now: Instant) -> bool {
-    retry || now.duration_since(last) >= every
+/// one (`last`: a moment, and that backup's age then), or that one was refused
+/// because a restart still had the old game saving.
+fn backup_due(last: (Instant, Duration), every: Duration, retry: bool, now: Instant) -> bool {
+    let (at, age) = last;
+    retry || now.duration_since(at).saturating_add(age) >= every
 }
 
 /// How a finished game run is classified (the `supervise` loop's exit match):

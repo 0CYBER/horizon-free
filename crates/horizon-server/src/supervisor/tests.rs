@@ -61,14 +61,23 @@ fn a_stop_typed_while_a_crashed_game_waits_to_restart_ends_the_server() {
 fn a_restart_refusal_retries_the_automatic_backup_at_the_next_tick() {
     let now = Instant::now();
     let every = Duration::from_secs(6 * 60 * 60);
-    assert!(!backup_due(
-        now,
-        every,
-        false,
-        now + Duration::from_secs(30)
-    ));
-    assert!(backup_due(now, every, false, now + every));
-    assert!(backup_due(now, every, true, now + Duration::from_secs(30)));
+    let tick = now + Duration::from_secs(30);
+    let last = (now, Duration::ZERO);
+    assert!(!backup_due(last, every, false, tick));
+    assert!(backup_due(last, every, false, now + every));
+    assert!(backup_due(last, every, true, tick));
+}
+
+/// The interval runs across restarts of the server: what counts is the age of the newest
+/// automatic backup, and a server without one gets it at the first tick.
+#[test]
+fn the_backup_interval_goes_on_after_the_server_was_ended() {
+    let now = Instant::now();
+    let every = Duration::from_secs(6 * 60 * 60);
+    let hours = |n: u64| Duration::from_secs(n * 60 * 60);
+    assert!(!backup_due((now, hours(2)), every, false, now + hours(3)));
+    assert!(backup_due((now, hours(2)), every, false, now + hours(4)));
+    assert!(backup_due((now, Duration::MAX), every, false, now));
 }
 
 /// A restore asked for while the game is stopped is done before the next start (the loop's
