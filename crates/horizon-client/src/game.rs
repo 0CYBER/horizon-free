@@ -1316,6 +1316,7 @@ struct Game<'a> {
     world_biomes_base: Option<Arc<Biomes>>,
     streaming: Streaming,
     lod: Option<horizon_client::lod::Lod>,
+    ending_lod: ending_lod::EndingLod,
     lod_request: Option<integrated::LodRequest>,
     lod_source_attempted: bool,
     lod_cache_invalidated: bool,

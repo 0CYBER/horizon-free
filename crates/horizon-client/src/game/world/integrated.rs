@@ -565,6 +565,16 @@ impl Integrated {
     pub fn post(&self, f: impl FnOnce(&mut Game<'_>) + Send + 'static) -> bool {
         self.tasks.send(Box::new(f)).is_ok()
     }
+    /// [`Self::post`] for another thread to do later.
+    pub(super) fn poster<F: FnOnce(&mut Game<'_>) + Send + 'static>(
+        &self,
+        f: F,
+    ) -> impl FnOnce() + Send + use<F> {
+        let tasks = self.tasks.clone();
+        move || {
+            let _ = tasks.send(Box::new(f));
+        }
+    }
     /// `IntegratedServer.halt(true)`: returns once the world is saved and let go.
     pub fn stop(mut self) -> Result<()> {
         self.halt()

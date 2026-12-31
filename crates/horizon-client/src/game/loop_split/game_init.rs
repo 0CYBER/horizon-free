@@ -163,6 +163,7 @@ impl<'a> Game<'a> {
             world,
             streaming,
             lod: None,
+            ending_lod: Default::default(),
             lod_request: None,
             lod_source_attempted: false,
             lod_cache_invalidated: false,

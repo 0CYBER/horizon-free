@@ -390,7 +390,7 @@ impl Game<'_> {
         self.player_beds.clear();
         self.clear_entities();
         self.set_screen(Screen::Playing);
-        self.clear_lod();
+        self.release_lod();
         self.lod_first_load = false;
         self.pending_uploads.clear();
         if let Some(r) = self.renderer.as_mut() {

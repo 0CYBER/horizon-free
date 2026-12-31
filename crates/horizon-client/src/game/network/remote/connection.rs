@@ -946,7 +946,7 @@ impl Game<'_> {
         self.native_replaced_screen = None;
         self.set_screen(Screen::Playing);
         self.container = None;
-        self.clear_lod();
+        self.release_lod();
         self.lod_first_load = false;
         self.pending_uploads.clear();
         if !transferring {

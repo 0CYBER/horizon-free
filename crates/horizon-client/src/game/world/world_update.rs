@@ -215,14 +215,35 @@ impl Game<'_> {
             });
         }
     }
+    /// Clears far terrain and waits until its workers let go of the level: before the level's
+    /// save closes or its files are deleted.
+    pub(super) fn release_lod(&mut self) {
+        self.clear_lod();
+        self.ending_lod.wait();
+    }
+    /// Clears far terrain. On the integrated server its workers, which may be generating a chunk,
+    /// end off the frame (`EndingLod`), and `prepare_lod` makes the next one once they have.
+    /// Another server's changed columns can unload meanwhile, and no handoff keeps those for the
+    /// next one: there its workers, which generate nothing, end here.
     pub(super) fn clear_lod(&mut self) {
-        let had_lod = self.lod.is_some();
         // The samplers waiting on the server stop first: dropping the far
         // terrain joins them.
         if let Some(remote) = &self.remote {
             remote.session.cancel_far_terrain();
         }
-        self.lod = None;
+        if let Some(lod) = self.lod.take() {
+            // After the drop: its samplers fill these caches until they end.
+            if let Some(server) = &self.integrated {
+                let clear_caches = server.poster(|g| {
+                    g.save.clear_lod_caches();
+                    g.levels.clear_lod_caches();
+                });
+                self.ending_lod.end(move || {
+                    drop(lod);
+                    clear_caches();
+                });
+            }
+        }
         if let Some(request) = self.lod_request.take() {
             // The server may already have published edits for the next level.
             drop(horizon_client::lan::handoff::take_changed(request.dim.id()));
@@ -233,12 +254,6 @@ impl Game<'_> {
         self.lod_covered_at = None;
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_lods();
-        }
-        if had_lod && let Some(server) = &self.integrated {
-            server.post(|g| {
-                g.save.clear_lod_caches();
-                g.levels.clear_lod_caches();
-            });
         }
     }
     /// Clears far terrain for a world or dimension change, arming the next
@@ -257,7 +272,7 @@ impl Game<'_> {
         else {
             return;
         };
-        self.clear_lod();
+        self.release_lod();
         if let Some(server) = &self.integrated {
             server.ack_lod_eviction(target);
         }
@@ -312,11 +327,15 @@ impl Game<'_> {
             dir, bobby, validate,
         ))
     }
+    fn in_drawn_world(&self) -> bool {
+        self.renderer.is_some() && self.player.is_some() && self.title.is_none()
+    }
+    fn wants_lod(&self) -> bool {
+        self.in_drawn_world() && self.far_terrain_choice().0 > 0
+    }
     pub(super) fn prepare_lod(&mut self) {
         self.service_integrated_lod_eviction();
-        let in_world = self.renderer.is_some() && self.player.is_some() && self.title.is_none();
-        let enabled = in_world && self.far_terrain_choice().0 > 0;
-        if !enabled {
+        if !self.wants_lod() {
             if self.lod.is_some() || self.lod_source_attempted || self.lod_request.is_some() {
                 // Turning far terrain off drops its tiles here, not through
                 // `Lod::removed`: that drop is the unload the pending
@@ -329,7 +348,7 @@ impl Game<'_> {
                 );
                 self.clear_lod();
             }
-            if in_world {
+            if self.in_drawn_world() {
                 // Far terrain is off in an already-entered world: toggling it
                 // on later must not start a world-entry first-load hold.
                 self.lod_first_load = false;
@@ -349,6 +368,8 @@ impl Game<'_> {
         if (self.lod_cache_invalidated && self.server_far_terrain().is_none())
             || self.lod_source_attempted
             || self.export_server_calls_blocked()
+            // One at a time: they would share the level's files and caches.
+            || self.ending_lod.running()
         {
             return;
         }
@@ -474,12 +495,14 @@ impl Game<'_> {
     /// The integrated handoff: the columns the single-player server changed
     /// in bulk without sending them, which far terrain still drew as this
     /// window last saw them, summarized again. Keep the latest edits in the
-    /// bounded handoff while waiting for the source. These columns aren't
+    /// bounded handoff until the next far terrain is made: it may still wait
+    /// for the last one to end, or for its source. These columns aren't
     /// resident, so the initial replay of loaded chunks can't recover them.
     fn apply_handoff_lod_edits(&mut self) {
         // Only the owner has the integrated server. A split-screen guest
         // updates in the same process while the owner's lookup is pending.
-        if self.integrated.is_some() && self.remote.is_some() && self.lod_request.is_none() {
+        let waiting = self.lod.is_none() && !self.lod_source_attempted && self.wants_lod();
+        if self.integrated.is_some() && self.remote.is_some() && !waiting {
             let changed = horizon_client::lan::handoff::take_changed(self.dim.id());
             if let Some(lod) = &mut self.lod {
                 for chunk in changed {

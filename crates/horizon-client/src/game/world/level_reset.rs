@@ -144,9 +144,7 @@ impl Game<'_> {
         if let Some(serving) = self.serving.as_ref() {
             serving.forget_terrain(&ids);
         }
-        if self.lod.is_some() || self.lod_request.is_some() {
-            self.clear_lod();
-        }
+        self.release_lod();
         let native_world = horizon_client::save::is_native_world(&self.world_root);
         // On an integrated server, the window's own `Game` can still hold a shared `SaveDir`
         // inside its `Lod` / pending `LodRequest` until the window thread drops it.
