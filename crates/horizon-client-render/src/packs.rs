@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::{LazyLock, RwLock},
 };
 
 /// SharedConstants resource pack format of 26.4 (major, minor).
@@ -223,7 +224,7 @@ pub(crate) fn first_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> serde_
     }
 }
 /// A pack's Polytone config entries (`assets/<namespace>/polytone/config_entries/<name>.json`,
-/// in the pack's base, not its overlays) at their default values.
+/// in the pack's base, not its overlays) with the player's choices applied.
 pub fn polytone_configs(source: &Source) -> horizon_polytone::pack::Configs {
     let mut configs = horizon_polytone::pack::Configs::default();
     let id_of = |name: &str| -> Option<String> {
@@ -258,8 +259,10 @@ pub use horizon_polytone::pack::{ConfigValue, Configs};
 
 /// The player's Polytone config choices (#11486): what they changed from the packs' defaults,
 /// by entry id, for every pack. `polytone_configs` lays them over each pack's defaults.
-static POLYTONE_CHOICES: std::sync::RwLock<BTreeMap<String, horizon_polytone::pack::ConfigValue>> =
-    std::sync::RwLock::new(BTreeMap::new());
+/// Read once on first use, after startup has selected the player's directory and
+/// before pack discovery tests the conditions on each overlay.
+static POLYTONE_CHOICES: LazyLock<RwLock<BTreeMap<String, ConfigValue>>> =
+    LazyLock::new(|| RwLock::new(load_polytone_choices(&polytone_choices_file())));
 
 pub fn polytone_choices() -> BTreeMap<String, horizon_polytone::pack::ConfigValue> {
     POLYTONE_CHOICES
