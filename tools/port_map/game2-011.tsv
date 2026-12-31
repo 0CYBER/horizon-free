@@ -10,10 +10,10 @@ NaturalSpawner.SpawnState.canSpawnForCategoryLocal	port	crates/horizon-client/sr
 NoiseColumn.getBlock	port	crates/horizon-world/src/worldgen/structure/start.rs::NoiseColumn::get	air outside the column height
 NoiseColumn.setBlock	skip:other		no callers in vanilla; Horizon builds the column once and never writes it
 PotentialCalculator.PointCharge.getPotentialChange	inline	crates/horizon-client/src/mobs/spawn_selection.rs::SpawnState::energy_change	one charge's term charge over distance, infinity at zero distance, summed in energy_change
-ServerExplosion.interactWithBlocks	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::server_explode_as	shuffles the targets, runs each block's explosion hit, then pops the merged drops
-ServerExplosion.createFire	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::server_explode_as	one in three chance on air above a solid block, with the block's fire state
+ServerExplosion.interactWithBlocks	inline	crates/horizon-client/src/game/entities/explosion/blocks.rs::Game::server_explode_as	shuffles the targets, runs each block's explosion hit, then pops the merged drops
+ServerExplosion.createFire	inline	crates/horizon-client/src/game/entities/explosion/blocks.rs::Game::server_explode_as	one in three chance on air above a solid block, with the block's fire state
 ServerExplosion.canTriggerBlocks	inline	crates/horizon-client/src/game/interface/wind.rs::Game::wind_burst	breeze charges need mob griefing before the trigger pass; the trigger-only check is implicit because only wind bursts reach it
-ServerExplosion.StackCollector.tryMerge	port	crates/horizon-client/src/game/entities/explosion.rs::add_or_append_stack	merges up to 16 of the same item and damage
+ServerExplosion.StackCollector.tryMerge	port	crates/horizon-client/src/game/entities/explosion/blocks.rs::add_or_append_stack	merges up to 16 of the same item and damage
 SignalGetter.getBestOwnOrNeighbourSignal	inline	crates/horizon-client/src/game/mobs/sulfur_cubes.rs::Game::sulfur_cube_power_priming	best_neighbor_signal at the cube; no block overrides ownSignal
 SpawnData.CustomSpawnRules.checkLightBoundaries	skip:java		codec validation of the light limit range; Horizon decodes the limits in spawner.rs
 StructureManager.forWorldGenRegion	skip:other		wraps the level as a worldgen region view; Horizon passes the level into worldgen fns, no manager object

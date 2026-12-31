@@ -23,7 +23,7 @@ ServerChunkCache.runDistanceManagerUpdates	inline	crates/horizon-client/src/game
 ServerChunkCache.isPositionTicking	port	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::is_ticking_chunk	block-ticking ticket level and a lit chunk with its neighbours loaded
 ServerChunkCache.close	inline	crates/horizon-client/src/game/world/autosave.rs::Game::save_game	save with wait; nothing else to close
 ServerChunkCache.broadcastChangedChunks	port	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_block_changes	block changes grouped by section as BlockUpdate or SectionBlocksUpdate, bulk columns sent whole, plus block entity data; light is in broadcast_light_changes
-ServerChunkCache.getFullChunk	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawn_natural	the spawn pass reads World::chunks directly
+ServerChunkCache.getFullChunk	inline	crates/horizon-client/src/game/mobs/natural_spawning/pass.rs::Game::spawn_natural	the spawn pass reads World::chunks directly
 ServerChunkCache.blockChanged	inline	crates/horizon-client-render/src/world.rs::World::set	World::set pushes the position onto block_log, which the hub drains
 ServerChunkCache.onLightUpdate	port	crates/horizon-client/src/lan/hub/block_changes.rs::Hub::broadcast_light_changes	light_log read once a tick; sent to players for whom the column is on the tracked border
 ServerChunkCache.addTicketAndLoadWithRadius	inline	crates/horizon-client-render/src/streaming/commit.rs::Streaming::update	spawn search and guest placement wait for streaming to produce the columns; no ticket-with-radius future
@@ -61,7 +61,7 @@ ServerLevel.unload	inline	crates/horizon-client/src/game/world/world_update.rs::
 ServerLevel.playSeededSound	port	crates/horizon-client/src/lan/containers.rs::Hub::sound
 ServerLevel.sendBlockUpdated	inline	crates/horizon-client/src/mobs/brain_events.rs::blocks_changed	a write that changes a collision shape re-paths the mobs whose path runs near it (should_recompute_path), found once per tick (collision_changes)
 ServerLevel.neighborChanged	port	crates/horizon-world/src/level/hooks.rs::Sim::neighbor_changed
-ServerLevel.getDestroyType	port	crates/horizon-client/src/game/entities/explosion.rs::Game::destroy_type	mob explosions pick Keep, Destroy or DestroyWithDecay: destroy_type picks decay vs destroy by rule, Keep when griefing is refused
+ServerLevel.getDestroyType	port	crates/horizon-client/src/game/entities/explosion/blocks.rs::Game::destroy_type	mob explosions pick Keep, Destroy or DestroyWithDecay: destroy_type picks decay vs destroy by rule, Keep when griefing is refused
 ServerLevel.doBlockEvent	inline	crates/horizon-world/src/level/pistons.rs::Behaviours::run_block_events
 ServerLevel.getEntityInAnyDimension	missing		minor: owner and target references resolve in the level in place only; parked levels are not searched
 ServerLevel.getEntityOrPart	inline	crates/horizon-client/src/game/network/lan_actions/interaction.rs::Game::look_at_entity	an entity id from a guest finds a mob, an object or a tracked dragon part or end crystal
@@ -78,7 +78,7 @@ ServerLevel.getTypeCount	skip:debug
 ServerLevel.onStructureStartsAvailable	skip:other		Horizon computes structure starts from the seed (VanillaTerrain) instead of caching them in a StructureCheck
 ServerLevel.waitForEntities	skip:other		entities load together with their chunk, so a spawning player has nothing to wait for
 ServerLevel.areEntitiesActuallyLoadedAndTicking	skip:debug		only game tests call it
-ServerLevel.anyPlayerCloseEnoughForSpawning	port	crates/horizon-client/src/game/mobs/natural_spawning.rs::close_enough_for_spawning
+ServerLevel.anyPlayerCloseEnoughForSpawning	port	crates/horizon-client/src/game/mobs/natural_spawning/scratch.rs::close_enough_for_spawning
 ServerLevel.fillReportDetails	skip:debug		crash report detail
 ServerLevel.EntityCallbacks.onCreated	inline	crates/horizon-client/src/lan/waypoints.rs::Waypoints::track	players are the only waypoint transmitters Horizon has
 ServerLevel.EntityCallbacks.onDestroyed	inline	crates/horizon-client/src/lan/waypoints.rs::Waypoints::untrack	a dead non-player entity also runs Scoreboard.entityRemoved (game/interface/scoreboard/mod.rs::score_entity_removed: its scores are reset and it leaves its team)

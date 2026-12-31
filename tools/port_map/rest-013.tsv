@@ -69,13 +69,13 @@ MinecraftServer.prepareLevels	port	crates/horizon-client/src/game/world/initial_
 MinecraftServer.saveEverything	port	crates/horizon-client/src/game/world/autosave.rs::Game::save_game_with	gap: minor: no low-disk warning
 MinecraftServer.finishMeasuringTaskExecutionTime	skip:server		tick timing for the profiler
 MinecraftServer.constructOrExtractCrashReport	skip:debug		crash report wrapping
-MinecraftServer.haveTime	inline	crates/horizon-client/src/game/world/levels.rs::Game::wait_for_next_server_tick	gap: minor: no time budget for queued tasks
-MinecraftServer.waitUntilNextTick	port	crates/horizon-client/src/game/world/levels.rs::Game::wait_for_next_server_tick	gap: minor: queued tasks are not run before the wait
-MinecraftServer.waitForTasks	inline	crates/horizon-client/src/game/world/levels.rs::Game::wait_for_next_server_tick	idle sleep until the next tick
+MinecraftServer.haveTime	inline	crates/horizon-client/src/game/world/levels/ticking.rs::Game::wait_for_next_server_tick	gap: minor: no time budget for queued tasks
+MinecraftServer.waitUntilNextTick	port	crates/horizon-client/src/game/world/levels/ticking.rs::Game::wait_for_next_server_tick	gap: minor: queued tasks are not run before the wait
+MinecraftServer.waitForTasks	inline	crates/horizon-client/src/game/world/levels/ticking.rs::Game::wait_for_next_server_tick	idle sleep until the next tick
 MinecraftServer.shouldRun	skip:other		Horizon has no haveTime budget to defer against: the only queued-task pass (IntegratedServer::run_tasks) drains the window's requests once per tick with no tick stamp and no clock, so tasks are never starved; a faithful port is a server-loop redesign
 MinecraftServer.pollTaskInternal	inline	crates/horizon-client/src/game/world/integrated.rs::Game::run_tasks	gap: minor: only the task queue; chunk-source tasks are not polled here
 MinecraftServer.loadStatusIcon	inline	crates/horizon-client/src/game/interface/dedicated/mod.rs::Game::run_dedicated	gap: minor: only server-icon.png; no world icon fallback
-MinecraftServer.processPacketsAndTick	port	crates/horizon-client/src/game/world/levels.rs::Game::tick_server	reads the network, then ticks the levels
+MinecraftServer.processPacketsAndTick	port	crates/horizon-client/src/game/world/levels/ticking.rs::Game::tick_server	reads the network, then ticks the levels
 MinecraftServer.autoSave	inline	crates/horizon-client/src/game/loop_split/game_world_tick.rs::Game::tick	gap: minor: the save runs every 6000 ticks; /save-off is checked in the dedicated loop, where the check does nothing, so it does not stop the save
 MinecraftServer.logTickMethodTime	skip:server		tick timing log for the profiler
 MinecraftServer.computeNextAutosaveInterval	port	crates/horizon-client/src/game/world/autosave.rs::Game::next_autosave_interval	Math.max(100, (int)(rate * 300.0F)) ticks counted down a tick at a time, at the tick rate or the measured rate while /tick sprint runs; twenty a second is still the six thousand a world autosaved on
@@ -85,7 +85,7 @@ MinecraftServer.updateEffectiveRespawnData	inline	crates/horizon-client/src/game
 MinecraftServer.forceGameTimeSynchronization	port	crates/horizon-client/src/lan/hub.rs::Hub::sync_world	game time sent to guests with SetTime
 MinecraftServer.fillSystemReport	skip:debug		system report for crash and debug output
 MinecraftServer.setDifficulty	port	crates/horizon-client/src/game/administration/commands/difficulty.rs::Game::set_difficulty_forced	hardcore forces hard, the level data takes the new difficulty, rules resync, and every guest is now sent ChangeDifficulty (the old LAN gap is closed); the lock check stays with the non-forced callers
-MinecraftServer.updateMobSpawningFlags	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawn_natural	rules are read at each spawn; no cached spawn flag
+MinecraftServer.updateMobSpawningFlags	inline	crates/horizon-client/src/game/mobs/natural_spawning/pass.rs::Game::spawn_natural	rules are read at each spawn; no cached spawn flag
 MinecraftServer.sendDifficultyUpdate	inline	crates/horizon-client/src/lan/hub/join.rs::Hub::place_new_player	gap: player: sent when a guest joins, respawns or changes dimension; see setDifficulty
 MinecraftServer.enforceGameTypeForPlayers	inline	crates/horizon-client/src/game/network/lan/mod.rs::enforce_guest_game_mode	applies the default mode to online players when force game mode is enabled
 MinecraftServer.executeIfPossible	skip:java		rejects tasks during shutdown

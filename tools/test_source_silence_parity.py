@@ -32,12 +32,15 @@ def main():
         lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaSourceSilenceOracle.java',
         *[lab.ROOT / 'crates/horizon-client/src' / p for p in (
             'game.rs', 'mobs.rs', 'mobs/hostile.rs', 'mobs/wither.rs', 'mobs/sulfur_cube.rs',
-            'game/entities/explosion.rs', 'game/entities/tnt.rs', 'game/items/potions.rs',
+            'game/entities/explosion.rs', 'game/entities/explosion/blocks.rs',
+            'game/entities/explosion/damage.rs', 'game/entities/explosion/rays.rs',
+            'game/entities/tnt.rs', 'game/items/potions.rs',
             'game/items/potions/clouds.rs', 'game/items/potions/effects.rs', 'game/items/potions/thrown.rs',
             'game/world/persist.rs',
             'game/mobs/creatures/mod.rs', 'game/mobs/wither.rs', 'game/mobs/dragon.rs',
             'game/mobs/dragon/ai.rs', 'game/mobs/dragon/combat.rs', 'game/mobs/dragon/fight.rs',
-            'game/entities/minecarts.rs')]]
+            'game/entities/minecarts.rs', 'game/entities/minecarts/physics.rs',
+            'game/entities/minecarts/riding.rs', 'game/entities/minecarts/tick.rs')]]
     hashes = h.base.source_hashes(sources)
     classes, dependencies, _ = h.compile_oracle(build, 'VanillaSourceSilenceOracle',
         jars, baking.client_libraries(), lock['minecraft']['java_major'])

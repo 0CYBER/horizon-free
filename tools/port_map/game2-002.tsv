@@ -1,7 +1,7 @@
 ItemFrame.defineSynchedData	skip:other		entity data defaults; ItemFrame starts with item None and rotation 0 in place_item_frame
 ItemFrame.setDirection	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	facing sets the pose in frame_geometry; the box comes from ItemFrame::bounds
 ItemFrame.recalculateBoundingBox	inline	crates/horizon-client/src/entities/hanging.rs::ItemFrame::bounds	boxes are computed on demand; the position sync codec is network-only
-ItemFrame.shouldDamageDropItem	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	a blast breaks a frame in reach and drops its item (`explosion_breaks_frames`)
+ItemFrame.shouldDamageDropItem	inline	crates/horizon-client/src/game/entities/explosion/damage.rs::Game::explosion_hurt_entities	a blast breaks a frame in reach and drops its item (`explosion_breaks_frames`)
 ItemFrame.canHurtWhenFixed	port	crates/horizon-client/src/game/entities/frames.rs::attack_frame	a fixed frame refuses a non-creative hit (attack_ticks reset, no break) and lets a creative player break it
 ItemFrame.hurtClient	inline	crates/horizon-client/src/game/entities/frames.rs::Game::attack_frame	gap: minor: no separate client-side fixed-frame gate; the creative exception is missing
 ItemFrame.removeFramedMap	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::remove_framed_map	the map the frame holds forgets the frame (`MapItemSavedData.removedFromFrame`: the decoration and the frames entry); drop_frame_items calls it when the frame breaks, and skips it only when the drops are off and a player caused the break, which is vanilla's null `causedBy`; live Item replacement calls it with the old frame before adoption
@@ -34,7 +34,7 @@ ItemEntity.restoreFrom	skip:other		the ItemEntity value moves between levels wit
 ItemEntity.setFluidMovement	inline	crates/horizon-client/src/entities/item_entity.rs::ItemEntity::set_fluid_movement	water and lava drag and buoyancy
 ItemEntity.fireImmune	inline	crates/horizon-client/src/entities/item_environment.rs::ItemEntity::environment_tick	fire immunity via resists_fire in environment_tick
 ItemEntity.hurtClient	skip:other		client-side hurt prediction; items are not attackable, so there is no client-side hurt path
-ItemEntity.hurtServer	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	gap: minor: explosions destroy items at damage 5 without subtracting health; fire and lava hurt are in environment_tick
+ItemEntity.hurtServer	inline	crates/horizon-client/src/game/entities/explosion/damage.rs::Game::explosion_hurt_entities	gap: minor: explosions destroy items at damage 5 without subtracting health; fire and lava hurt are in environment_tick
 ItemEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::item_entity_to_nbt
 ItemEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::item_entity_from_nbt	a missing Item returns None, which matches the discard
 ItemEntity.getName	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::target_name	the command target's name for a dropped item: its saved CustomName, else the stack's `item_name` (minecraft:item_name), else the item's display name

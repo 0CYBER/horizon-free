@@ -96,12 +96,12 @@ BlockModelLighter.getDirectionalBrightness	port	crates/horizon-client-render/src
 BlockModelLighter.Cache.getLightCoords	port	crates/horizon-client-render/src/mesher/lighting.rs::coords	packed light for a position
 BlockModelLighter.Cache.getShadeBrightness	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	shade per block state (Info.shade), not cached per position
 BlockModelRenderState.clear	skip:java		reuse of a pooled render state object
-BlockModelRenderState.tintLayers	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::block_model_vertices	gap: minor: the caller tints every face with one sprite tint, not per tint index
-BlockModelRenderState.setupModel	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::block_model_vertices	model parts with the transform matrix
-BlockModelRenderState.submit	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::block_model_vertices	faces written to the vertex list
-BlockModelRenderState.submitModel	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::block_model_vertices	faces written to the vertex list
-BlockModelRenderState.scratchRandomSource	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::block_model_vertices	seeded variant choice through collect_seeded
-BlockModelResolver.update	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::block_model_vertices	resolves the seeded model for a block state; light is passed in by the caller
+BlockModelRenderState.tintLayers	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	gap: minor: the caller tints every face with one sprite tint, not per tint index
+BlockModelRenderState.setupModel	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	model parts with the transform matrix
+BlockModelRenderState.submit	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	faces written to the vertex list
+BlockModelRenderState.submitModel	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	faces written to the vertex list
+BlockModelRenderState.scratchRandomSource	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	seeded variant choice through collect_seeded
+BlockModelResolver.update	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::block_model_vertices	resolves the seeded model for a block state; light is passed in by the caller
 BlockModelSet.createFallbackModel	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	per-state tint sources (Info.tints) and the plain model
 BuiltInBlockModels.special	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	special model name to Kind
 BuiltInBlockModels.createMobHead	port	crates/horizon-client-render/src/block_entity_render/classify.rs::classify	Skull kind for mob heads

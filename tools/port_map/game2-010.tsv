@@ -122,7 +122,7 @@ CollisionGetter.clipIncludingBorder	port	crates/horizon-client/src/projectiles.r
 CollisionGetter.collidesWithSuffocatingBlock	inline	crates/horizon-client/src/motion/closest_space.rs::closest_space_nudge	the player's column query skips excluded cells and tests suffocating shapes for overlap; unlike the general block iterator it only visits cells in that column
 EntityGetter.getEntitiesOfClass	skip:other		class filter repeated at each caller over the entity lists; no shared lookup
 EntityGetter.getPlayerByUUID	skip:other		uuid find repeated at each caller (e.g. allays.rs)
-Explosion.getIndirectSourceEntity	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	the projectile owner rule is folded into the hurt loop
+Explosion.getIndirectSourceEntity	inline	crates/horizon-client/src/game/entities/explosion/damage.rs::Game::explosion_hurt_entities	the projectile owner rule is folded into the hurt loop
 GameType.byName	port	crates/horizon-core/src/game_mode.rs::GameMode::from_name	exact name lookup returning Option; byName(String)'s SURVIVAL default (and the args error) stays at the caller, as in horizon-command args
 GameType.isValidId	missing		minor: no id check; set_mode_id falls back to survival for unknown ids
 LevelAccessor.createTick	port	crates/horizon-world/src/level/update.rs::Sim::schedule_tick	the scheduled tick; no tick object is returned

@@ -139,9 +139,9 @@ ThrownItemRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs
 ThrownTridentRenderer.submit	port	crates/horizon-client/src/game/items/trident.rs::Game::draw_tridents	gap: minor: foil glint is not drawn on a thrown trident
 ThrownTridentRenderer.extractRenderState	inline	crates/horizon-client/src/game/items/trident.rs::Game::draw_tridents	yaw, pitch and foil read there
 TippableArrowRenderer.extractRenderState	port	crates/horizon-client/src/projectiles.rs::Projectile::arrow_effect_color	brewing::potion_color gives a tipped arrow its potion colour
-TntMinecartRenderer.submitMinecartContents	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	TNT block swell and white flash
-TntMinecartRenderer.submitWhiteSolidBlock	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	white overlay built inline
-TntMinecartRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	fuse read from the cart
+TntMinecartRenderer.submitMinecartContents	port	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::cart_geometry	TNT block swell and white flash
+TntMinecartRenderer.submitWhiteSolidBlock	inline	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::cart_geometry	white overlay built inline
+TntMinecartRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/minecarts/render.rs::Game::cart_geometry	fuse read from the cart
 TntRenderer.submit	port	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_drawer	swell and white flash
 TntRenderer.getSwellAmount	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_drawer	swell curve folded in
 TntRenderer.isLit	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_drawer	flash every 5 ticks

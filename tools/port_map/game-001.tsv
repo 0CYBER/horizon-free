@@ -60,8 +60,8 @@ ChunkMap.readChunk	port	crates/horizon-client/src/save/save_dir_read.rs::SaveDir
 ChunkMap.upgradeChunkTag	inline	crates/horizon-world/src/datafix/files.rs::upgrade_world_data	chunks are upgraded all at once when an older world opens, not as each is read
 ChunkMap.getChunkDataFixContextTag	inline	crates/horizon-world/src/datafix/files.rs::upgrade_world_data	dimension id and generator type passed to update_chunk per dimension folder
 ChunkMap.forEachBlockTickingChunk	port	crates/horizon-client/src/ticket_levels.rs::Levels::random_ticking	simulation entity ticking and a ticking chunk
-ChunkMap.anyPlayerCloseEnoughForSpawningInternal	inline	crates/horizon-client/src/game/mobs/natural_spawning.rs::Game::spawning_chunks	any non-spectator within 128 blocks of the chunk centre
-ChunkMap.playerIsCloseEnoughForSpawning	port	crates/horizon-client/src/game/mobs/natural_spawning.rs::close_enough_for_spawning
+ChunkMap.anyPlayerCloseEnoughForSpawningInternal	inline	crates/horizon-client/src/game/mobs/natural_spawning/pass.rs::Game::spawning_chunks	any non-spectator within 128 blocks of the chunk centre
+ChunkMap.playerIsCloseEnoughForSpawning	port	crates/horizon-client/src/game/mobs/natural_spawning/scratch.rs::close_enough_for_spawning
 ChunkMap.playerIsCloseEnoughTo	inline	crates/horizon-client/src/game/blocks/level_access.rs::GameLevel::can_spread_fire_around	the only caller (fire spread radius), spectators left out
 ChunkMap.skipPlayer	port	crates/horizon-client/src/game/interface/game_mode.rs::loads_chunks	a skipped player holds no ticket and streams no chunks; sending chunks to a spectator is unchanged
 ChunkMap.updatePlayerStatus	inline	crates/horizon-client/src/game/loop_split/game_level_events.rs::Game::update_chunk_tickets	tickets follow every player in the level each tick; a leaving guest's view is dropped by the hub
