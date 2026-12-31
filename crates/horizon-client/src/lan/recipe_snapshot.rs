@@ -132,7 +132,7 @@ fn memo_enabled() -> bool {
 /// Whether the packs add nothing the network copy reads: only kinds of file it never opens
 /// (functions, predicates, item modifiers, slot sources, dialogs, dimension types, data maps,
 /// villager trades) and no filter hiding the root's files. Such packs give the copy of no packs.
-fn overlay_is_inert(overlay: &PackOverlay) -> bool {
+pub fn overlay_is_inert(overlay: &PackOverlay) -> bool {
     const INERT: [&str; 9] = [
         "function",
         "predicate",

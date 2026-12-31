@@ -106,6 +106,8 @@ pub(super) fn load_world_rest(
         files: &files,
         hidden: &[],
     };
+    // Reuse the files already read here instead of scanning the mods again at world open.
+    let content_is_inert = horizon_client::lan::recipe_snapshot::overlay_is_inert(overlay);
     progress.set(6);
     // Asked before and after the tables are built: a mod switched on or off meanwhile counts.
     let shaped_before = super::world_entry::mods_shape_recipe_tables();
@@ -428,6 +430,7 @@ pub(super) fn load_world_rest(
         table_inputs: WorldTableInputs {
             root: root.to_owned(),
             content: resource_root.data_changes().clone(),
+            content_is_inert,
             conditions: conditions.recipes,
             registry: registry.clone(),
             recipes_use_class_tags,

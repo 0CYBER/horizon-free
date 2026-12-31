@@ -860,6 +860,8 @@ struct WorldRest {
 struct WorldTableInputs {
     root: PathBuf,
     content: horizon_assets::resource_source::ResourceSource,
+    /// Whether the vanilla network recipe memo can serve this content layer.
+    content_is_inert: bool,
     conditions: horizon_world::conditions::LoadConditions,
     registry: horizon_world::registry::BlockRegistry,
     recipes_use_class_tags: bool,
