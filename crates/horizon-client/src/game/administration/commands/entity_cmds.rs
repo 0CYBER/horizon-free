@@ -335,10 +335,12 @@ impl Game<'_> {
             // With an NBT argument the entity is built from it, unfinalized.
             let before = self.spawned_mark();
             let name = match self.summon_with_nbt(&kind, pos, &nbt)? {
+                // Their saved compound keeps a CustomName that `Entity.load` refuses.
+                Some(Target::Fangs(_) | Target::Cloud(_) | Target::Orb(_)) => {
+                    summon_custom_name(&nbt).unwrap_or_else(|| data::summon_type_name(&kind))
+                }
                 Some(target) => self.target_name(target),
-                // Spawned as a kind no command target stands for (evoker
-                // fangs, area effect clouds, experience orbs):
-                // `Entity.getDisplayName`, its loaded CustomName, else its type's name.
+                // An item with no stack, which never joins the level.
                 None if self.spawned_mark() != before => {
                     summon_custom_name(&nbt).unwrap_or_else(|| data::summon_type_name(&kind))
                 }

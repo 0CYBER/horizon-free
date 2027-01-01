@@ -526,54 +526,9 @@ impl Game<'_> {
         self.spawn_loaded_entities();
         waiting.append(&mut self.world.loaded_entities);
         self.world.loaded_entities = waiting;
-        if self.next_entity == before {
-            return None;
-        }
-        // The root of the stack is the first entity spawned.
-        let id = before + 1;
-        if self
-            .resident_entities
-            .general
-            .rows
-            .iter()
-            .any(|row| row.id == id)
-        {
-            Some(Target::General(id))
-        } else if self.mobs.iter().any(|m| m.id == id) {
-            Some(Target::Mob(id))
-        } else if self.dropped.iter().any(|e| e.id == id) {
-            Some(Target::Item(id))
-        } else if self.armor_stands.iter().any(|a| a.id == id) {
-            Some(Target::Stand(id))
-        } else if self.item_frames.iter().any(|f| f.id == id) {
-            Some(Target::Frame(id))
-        } else if self.paintings.iter().any(|p| p.id == id) {
-            Some(Target::Painting(id))
-        } else if self.boats.iter().any(|b| b.id == id) {
-            Some(Target::Boat(id))
-        } else if self.carts.iter().any(|c| c.id == id) {
-            Some(Target::Cart(id))
-        } else if self.others.iter().any(|o| o.id == id) {
-            Some(Target::Other(id))
-        } else if self.tnts.iter().any(|t| t.id == id) {
-            Some(Target::Tnt(id))
-        } else if self.crystals.iter().any(|c| c.id == id) {
-            Some(Target::Crystal(id))
-        } else if self.cushions.iter().any(|c| c.id == id) {
-            Some(Target::Cushion(id))
-        } else if self.falling.iter().any(|f| f.id == id) {
-            Some(Target::Falling(id))
-        } else if self.rockets.iter().any(|r| r.id == id) {
-            Some(Target::Rocket(id))
-        } else if self.tridents.iter().any(|t| t.id == id) {
-            Some(Target::Trident(id))
-        } else if self.ominous_spawners.iter().any(|s| s.id == id) {
-            Some(Target::Spawner(id))
-        } else if self.creatures.projectiles.iter().any(|p| p.id == id) {
-            Some(Target::Projectile(id))
-        } else {
-            None
-        }
+        // The root of the stack is the first entity spawned. An item with no
+        // stack took its id too, but never joins the level.
+        self.level_entity((before + 1) as i32)
     }
     /// The `summon <entity> <pos> <nbt>` form.
     pub(in crate::game) fn summon_with_nbt(
