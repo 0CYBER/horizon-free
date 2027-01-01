@@ -20,6 +20,9 @@ impl Game<'_> {
 
     /// `Entity.saveWithoutId` writes the live passenger tree in its owning level.
     fn command_target_nbt_here(&mut self, t: Target) -> Option<Tag> {
+        if let Some(left) = self.left_entity(t) {
+            return Some(left.nbt.clone());
+        }
         let mut body = self.entity_nbt_in_level(t)?;
         if !matches!(t, Target::Mob(_) | Target::Guest(_) | Target::General(_)) {
             self.put_saved_passenger_position(&mut body, t);

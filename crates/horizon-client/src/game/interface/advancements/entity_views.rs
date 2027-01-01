@@ -154,6 +154,7 @@ impl Game<'_> {
     fn unmounted_view_of(&self, t: super::commands::Target, passengers: bool) -> EntityView {
         use super::commands::Target;
         let mut view = match t {
+            _ if let Some(left) = self.left_entity(t) => self.left_entity_view(left),
             Target::Player => self.player_snapshot(true, true, false),
             Target::Mob(id) => self
                 .mobs

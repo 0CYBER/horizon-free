@@ -25,6 +25,9 @@ impl Game<'_> {
     /// retains its existing point fallback for those kinds. A listed kind is found through the resident
     /// table (`find_listed`), so a selector over every entity does not scan a whole list per candidate.
     pub(in crate::game) fn selector_target_bounds(&self, target: Target) -> Option<Aabb> {
+        if let Some(left) = self.left_entity(target) {
+            return left.bounds;
+        }
         match target {
             Target::General(id) => self.general_row(id).map(Entity::bounds),
             Target::Player => self.player.as_ref().map(|p| p.bounds()),

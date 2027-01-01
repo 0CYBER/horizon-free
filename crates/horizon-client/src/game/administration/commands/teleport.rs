@@ -844,11 +844,15 @@ impl Game<'_> {
                     .unwrap_or_else(Text::empty)
             });
             for &t in &targets {
+                // Entity.teleport does nothing for a removed entity.
+                if self.left_entity(t).is_some() {
+                    continue;
+                }
                 let Some(pos) = self.teleport_command_target(t, level, pos) else {
                     continue;
                 };
                 if self.teleport_across(t, level, pos, rotation, true, TeleportMotion::Stop)? {
-                    self.clicked_mob_lands(t);
+                    self.left_entity_lands(t);
                 } else {
                     // TeleportCommand.teleportToEntity: the destination's angles,
                     // which the riders turn to as well.
@@ -935,6 +939,9 @@ impl Game<'_> {
                 .unwrap_or_else(Text::empty)
         });
         for &t in &targets {
+            if self.left_entity(t).is_some() {
+                continue;
+            }
             let Some(pos) = self.teleport_command_target(t, source_level, pos) else {
                 continue;
             };
@@ -966,7 +973,14 @@ impl Game<'_> {
                 turn_riders,
                 TeleportMotion::KeepAxes(relative),
             )? {
-                self.clicked_mob_lands(t);
+                // LookAt.perform turns the entity that stayed behind, from where it stands.
+                if let Some(from) = self.left_entity(t).map(|left| left.position)
+                    && let Some([yaw, pitch]) = look_at(self, t, from)
+                    && let Some(left) = self.left_entity_mut(t)
+                {
+                    left.turn(yaw, Some(pitch));
+                }
+                self.left_entity_lands(t);
                 continue;
             }
             // TeleportCommand.performTeleport passes resetCamera=true.

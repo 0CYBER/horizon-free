@@ -47,7 +47,9 @@ impl Game<'_> {
             })
         } else {
             self.in_target_level(target, |g| {
-                g.attribute_in_level(id, ctx, target, &attribute)
+                g.with_left_body(target, |g| {
+                    g.attribute_in_level(id, ctx, target, &attribute)
+                })
             })
         }
         .unwrap_or(Ok(None))?;

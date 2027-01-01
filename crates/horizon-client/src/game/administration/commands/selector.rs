@@ -402,7 +402,10 @@ impl Game<'_> {
         t: Target,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        let dim = self.resident_target_dimension(t)?;
+        let dim = match self.left_entity(t) {
+            Some(left) => left.level,
+            None => self.resident_target_dimension(t)?,
+        };
         if dim == self.dim {
             return Some(f(self));
         }
@@ -421,7 +424,7 @@ impl Game<'_> {
         t: Target,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        if self.resident_target_dimension(t).is_some() {
+        if self.left_entity(t).is_some() || self.resident_target_dimension(t).is_some() {
             return self.in_target_level(t, f);
         }
         let conn = match t {

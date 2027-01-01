@@ -504,6 +504,7 @@ impl<'a> Game<'a> {
             server_trips: Vec::new(),
             level_teleports: Vec::new(),
             clicked_mob: None,
+            left_entities: Vec::new(),
             teleport_notes: Vec::new(),
             levels: Default::default(),
             level_pass: Default::default(),

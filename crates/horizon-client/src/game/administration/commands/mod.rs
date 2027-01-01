@@ -18,6 +18,7 @@ pub(super) mod extra;
 mod give;
 mod item_predicate;
 pub(in crate::game) mod items;
+pub(in crate::game) mod left_entities;
 pub(in crate::game) mod message;
 mod misc;
 mod modprofile;
@@ -574,6 +575,9 @@ impl Game<'_> {
     }
     /// Entity.getDisplayName.
     pub(super) fn target_name(&self, t: Target) -> Text {
+        if let Some(left) = self.left_entity(t) {
+            return self.left_name(left);
+        }
         match t {
             Target::Player => {
                 let name = self.acting_player_name();
@@ -601,13 +605,7 @@ impl Game<'_> {
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                match self.dropped.iter().find(|i| i.id == id).map(|i| &i.stack) {
-                    Some(stack) => self.part_item_name(stack).unwrap_or_else(|| {
-                        horizon_client::stations::item_name_text(&self.pack.names, stack)
-                    }),
-                    // `ItemStack.EMPTY`: the air item's name.
-                    None => self.pack.names.default_item_text("minecraft:air"),
-                }
+                self.target_type_name(t)
             }
             // FallingBlockEntity.getTypeName: `entity.minecraft.falling_block_type`
             // with the block's name.
@@ -624,14 +622,7 @@ impl Game<'_> {
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                let block = self
-                    .falling
-                    .iter()
-                    .find(|f| f.id == id)
-                    .map(|f| self.res.facts().get(f.state).name.replace(':', "."))
-                    .unwrap_or_default();
-                let block = Text::translate(&format!("block.{block}"), &[]);
-                Text::translate("entity.minecraft.falling_block_type", &[block])
+                self.target_type_name(t)
             }
             Target::Mob(id) => self.mob_command_name(id),
             // `Entity.getName`: the name the stand has now. A name tag changes

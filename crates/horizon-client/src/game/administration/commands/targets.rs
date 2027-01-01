@@ -37,6 +37,9 @@ impl Game<'_> {
     /// own, which need not be the one in place; everything else is in the
     /// level in place.
     pub(in crate::game) fn target_level(&self, t: Target) -> Dim {
+        if let Some(left) = self.left_entity(t) {
+            return left.level;
+        }
         let conn = match t {
             Target::Player => self.lan_acting,
             Target::Guest(conn) => Some(conn),
@@ -139,6 +142,9 @@ impl Game<'_> {
             .map(|i| &self.mobs[i])
     }
     pub(in crate::game) fn target_position(&self, t: Target) -> Option<[f64; 3]> {
+        if let Some(left) = self.left_entity(t) {
+            return Some(left.position);
+        }
         match t {
             Target::Player => self
                 .player
@@ -345,6 +351,9 @@ impl Game<'_> {
     /// own a string. The text is exactly `target_type`'s.
     pub(in crate::game) fn target_type_cow(&self, t: Target) -> std::borrow::Cow<'static, str> {
         use std::borrow::Cow;
+        if let Some(left) = self.left_entity(t) {
+            return left.kind.clone();
+        }
         match t {
             Target::Player | Target::Guest(_) => Cow::Borrowed("minecraft:player"),
             Target::Mob(id) => self.mob_by_id(id).map_or(Cow::Borrowed(""), |m| {

@@ -149,6 +149,7 @@ impl Game<'_> {
             return Ok(Outcome::NoReturn);
         }
         self.exec.functions.push(f.id.clone());
+        let frame = self.hold_sources();
         let outer = self.exec.returned.take();
         // A pick made for the command that called the function is not the pick of its lines' selectors.
         let pins = std::mem::take(&mut self.exec.pins);
@@ -198,6 +199,7 @@ impl Game<'_> {
         self.exec.held_stores = held;
         self.exec.stores_elsewhere = elsewhere;
         self.exec.functions.pop();
+        self.release_sources(frame);
         Ok(match returned {
             None => Outcome::NoReturn,
             Some(Some(v)) => Outcome::Value(v),

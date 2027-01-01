@@ -201,7 +201,9 @@ impl Game<'_> {
                     to = moved;
                 }
             }
+            // `Entity.teleportTo` does nothing for a removed entity.
             if !skip
+                && self.left_entity(t).is_none()
                 && !self.teleport_across(
                     t,
                     self.source_level(),

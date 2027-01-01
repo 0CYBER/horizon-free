@@ -1991,6 +1991,8 @@ struct Game<'a> {
     /// The mob that the click in progress is on, and what it left behind when a reward function
     /// took it to another level (`mob_took_click`).
     clicked_mob: Option<(u32, Option<Box<vehicle_teleport::LeftMob>>)>,
+    /// The entities that running command sources still name after they left their level.
+    left_entities: commands::left_entities::LeftEntities,
     /// Teleports a command made inside a level, for `native_player_teleported`
     /// once the player's move has reached their client (`leave_guest`).
     teleport_notes: Vec<server_travel::TeleportNote>,

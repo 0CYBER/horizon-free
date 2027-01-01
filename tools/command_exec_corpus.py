@@ -3298,6 +3298,12 @@ def function_return_fixtures(group_names):
         except ImportError:
             from command_exec_groups import liquid_bucket_advancements
         functions.update(liquid_bucket_advancements.functions())
+    if 'source changes dimension' in group_names:
+        try:
+            from .command_exec_groups import source_changes_dimension
+        except ImportError:
+            from command_exec_groups import source_changes_dimension
+        functions.update(source_changes_dimension.functions())
     if 'tamed mob leaves' in group_names:
         try:
             from .command_exec_groups import tamed_mob_leaves
