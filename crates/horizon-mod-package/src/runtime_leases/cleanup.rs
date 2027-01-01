@@ -22,7 +22,8 @@ impl Cleanup {
             &directory,
             "gate",
             LockMode::Exclusive,
-            Release::Close,
+            // Nothing inherits it: a process the launcher starts meanwhile must not hold on to it.
+            Release::Unlock,
             false,
         )?;
         Ok(Self { data, _gate: gate })

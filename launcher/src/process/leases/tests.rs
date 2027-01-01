@@ -8,20 +8,33 @@ fn directory(path: &Path) -> Dir {
     Dir::open_ambient_dir(path, cap_std::ambient_authority()).unwrap()
 }
 
+/// Takes each lock exclusively once its last owner is gone.
 #[cfg(unix)]
-fn released(registry: &std::sync::Arc<Registry>, tree: &Dir) {
-    // Another parallel fork can briefly retain an untouched CLOEXEC copy until its exec.
+fn released(registry: std::sync::Arc<Registry>, tree: &Dir, gate: &File) {
+    // Another parallel fork can briefly retain untouched CLOEXEC copies until its exec, which
+    // closes them one by one: the gate's can still be open when the tree's is gone.
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let wait = |held: &str| {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{held} remained held after failed exec or child exit"
+        );
+        std::thread::yield_now();
+    };
     loop {
         match registry.lock(tree, LockMode::Exclusive) {
-            Ok(claim) => {
-                drop(claim);
-                return;
-            }
-            Err(Error::Busy) if std::time::Instant::now() < deadline => std::thread::yield_now(),
-            _ => panic!("claim remained held after failed exec or child exit"),
+            Ok(_claim) => break,
+            Err(Error::Busy) => wait("claim"),
+            Err(error) => panic!("{error:?}"),
         }
     }
+    // It holds the gate itself.
+    drop(registry);
+    while let Err(error) = gate.try_lock() {
+        assert!(matches!(error, std::fs::TryLockError::WouldBlock));
+        wait("gate");
+    }
+    gate.unlock().unwrap();
 }
 
 #[cfg(unix)]
@@ -124,10 +137,7 @@ fn child_keeps_gate_and_tree_after_creator_closes_its_copies() {
         .read_to_string(&mut errors)
         .unwrap();
     assert!(errors.contains("BRIDGE-STDERR"));
-    released(&registry, &trees[0]);
-    drop(registry);
-    gate.try_lock().unwrap();
-    gate.unlock().unwrap();
+    released(registry, &trees[0], &gate);
 }
 
 #[cfg(windows)]
@@ -293,13 +303,10 @@ fn failed_exec_leaves_no_tree_or_gate_owner() {
         .spawn(Command::new(root.path().join("missing-program")))
         .is_err());
     let registry = Registry::with_release(&data, Release::Unlock).unwrap();
-    released(&registry, &trees[0]);
-    drop(registry);
     let gate = File::options()
         .read(true)
         .write(true)
         .open(data.join("run-leases/gate"))
         .unwrap();
-    gate.try_lock().unwrap();
-    gate.unlock().unwrap();
+    released(registry, &trees[0], &gate);
 }
