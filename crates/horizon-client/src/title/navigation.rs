@@ -220,8 +220,8 @@ impl Title {
         self.set_mode(Mode::Select { worlds, selected });
     }
     /// Deletes the world `Mode::Delete` asks about and goes back to the
-    /// refreshed list; a failure (the world is open elsewhere, say) shows the
-    /// error instead and leaves the world. Returns the deleted world's row in
+    /// refreshed list; a failure (the world is open elsewhere, say) leaves the
+    /// world and shows the toast over that list. Returns the deleted world's row in
     /// the list before it went, for a layout that moves the selection there.
     pub(crate) fn confirm_delete(&mut self) -> Option<usize> {
         let Mode::Delete { world } = &self.mode else {
@@ -232,7 +232,9 @@ impl Title {
             .iter()
             .position(|w| w.folder == folder);
         if let Err(error) = world_management::delete(&self.saves, &folder) {
-            self.failed(error);
+            log::error!("Failed to delete world {folder}: {error}");
+            self.pending_toast = Some(WorldToast::DeleteFailure(folder));
+            self.return_to_list(None);
             return None;
         }
         self.return_to_list(None);

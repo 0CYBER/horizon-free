@@ -9,6 +9,8 @@ pub(super) enum WorldToast {
     Failed(String),
     /// `SystemToast.onWorldAccessFailure`: the folder of a world that couldn't be locked.
     AccessFailure(String),
+    /// `SystemToast.onWorldDeleteFailure`: the folder of a world that couldn't be deleted.
+    DeleteFailure(String),
     /// `SystemToast.onPackCopyFailure`: the folder of a world that wasn't created without its data packs.
     PackCopyFailure(String),
 }
@@ -28,6 +30,10 @@ impl WorldToast {
             ),
             Self::AccessFailure(folder) => (
                 Text::translate("selectWorld.access_failure", &[]),
+                Text::literal(folder),
+            ),
+            Self::DeleteFailure(folder) => (
+                Text::translate("selectWorld.delete_failure", &[]),
                 Text::literal(folder),
             ),
             Self::PackCopyFailure(folder) => (

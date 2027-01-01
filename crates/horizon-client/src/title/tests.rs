@@ -570,6 +570,22 @@ fn delete_requires_confirmation_and_both_cancel_paths_preserve_world() {
 }
 
 #[test]
+fn a_world_that_cannot_be_deleted_shows_the_toast_over_the_list() {
+    let mut f = Fixture::new();
+    f.world("World", "World");
+    f.select();
+    f.click("Delete");
+    let open = crate::save::SessionLock::acquire(&f.title.saves.join("World")).unwrap();
+    f.click("Delete");
+    drop(open);
+    assert!(
+        matches!(&f.title.pending_toast, Some(WorldToast::DeleteFailure(folder)) if folder == "World")
+    );
+    assert!(matches!(&f.title.mode, Mode::Select { worlds, .. } if worlds.len() == 1));
+    assert!(f.title.saves.join("World/level.dat").is_file());
+}
+
+#[test]
 fn deleting_one_of_two_worlds_keeps_the_list() {
     let mut f = Fixture::new();
     f.world("One", "One");
