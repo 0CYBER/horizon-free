@@ -1,7 +1,7 @@
 //! The classic cloud draw needs one instance stream, in ring order. Its count stays
 //! on the GPU. OIT needs CPU sector ranges and shader packs need entity vertices;
 //! those draws still use the CPU builder, as do devices without compute or indirect.
-use super::{CloudMask, Input, MaskSource, MeshKey, Uniform, frame_targets};
+use super::{CloudMask, Input, MaskSource, MeshKey, Uniform, WALL_CELLS, frame_targets};
 use crate::gfx::{pack_timing::PassTiming, upload::Uploads};
 use wgpu::BufferUsages as Usage;
 
@@ -130,11 +130,12 @@ impl Work {
         let groups = (1 + 2 * rings * (rings + 1)).div_ceil(LANES);
         let scratch = u64::from(groups * LANES) * 4;
         // Charge the two planes to a filled cell and a side to the empty cell it
-        // faces. Sides face the camera cell, so their neighbours are in the square.
-        // An empty cell gets at most one side per axis, except on the camera's
-        // row/column where it can get both. Only the inner 3x3 adds inward faces.
+        // faces. Sides face a cell the camera may be in, so their neighbours are in the
+        // square. An empty cell gets at most one side per axis, except in those cells'
+        // rows/columns where it can get both. Only the inner 3x3 adds inward faces.
         let width = 2 * radius + 1;
-        let instances = u64::from(2 * width * width + 2 * width + 9 * 6) * 4;
+        let both = (WALL_CELLS[1] - WALL_CELLS[0] + 1) as u32;
+        let instances = u64::from(2 * width * width + 2 * both * width + 9 * 6) * 4;
         let limits = device.limits();
         let limit = limits
             .max_buffer_size
@@ -151,7 +152,8 @@ impl Work {
                     mapped_at_creation: false,
                 })
             };
-            let params = buffer("Cloud key", 32, Usage::UNIFORM | Usage::COPY_DST);
+            // `Params` is 40 bytes; OpenGL (std140) rounds the block up to 48.
+            let params = buffer("Cloud key", 48, Usage::UNIFORM | Usage::COPY_DST);
             let cells = buffer("Cloud face masks and offsets", scratch, Usage::STORAGE);
             let draw = Draw {
                 command: buffer(
@@ -272,6 +274,7 @@ impl Builder {
         let work = self.work.as_mut()?;
         let start =
             |cell: i64, size| (cell - i64::from(key.radius)).rem_euclid(i64::from(size)) as u32;
+        let [first, last] = key.wall_cells();
         let params = [
             start(key.cell_x, mask.w),
             start(key.cell_z, mask.h),
@@ -281,6 +284,8 @@ impl Builder {
             key.sub_z as u32,
             key.radius as u32,
             u32::from(key.top) | (u32::from(key.bottom) << 1),
+            first as u32,
+            last as u32,
         ];
         uploads.buffer(encoder, &work.params, 0, bytemuck::bytes_of(&params));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {

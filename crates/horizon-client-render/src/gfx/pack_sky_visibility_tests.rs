@@ -97,11 +97,30 @@ fn render_pack_sky(
     frame: &super::super::Frame<'_>,
     properties: &str,
 ) -> [[u8; 3]; 8] {
+    render_pack(
+        (device, queue, adapter),
+        pack,
+        inputs,
+        properties,
+        None,
+        |post, encoder| post.draw_sky(device, queue, encoder, [8, 1], frame),
+    )
+}
+
+/// The eight pixels `draw` leaves of a pack's geometry on black.
+fn render_pack(
+    (device, queue, adapter): (&wgpu::Device, &wgpu::Queue, &wgpu::Adapter),
+    pack: &horizon_shaders::Pack,
+    inputs: &horizon_shaders::GameInputs,
+    properties: &str,
+    clouds: Option<&wgpu::BindGroupLayout>,
+    draw: impl FnOnce(&mut PackPost, &mut wgpu::CommandEncoder),
+) -> [[u8; 3]; 8] {
     let macros = horizon_shaders::Macros::standard();
     let properties = horizon_shaders::Properties::parse(properties, &macros);
     let loaded = horizon_shaders::load_post(pack, "", &properties, &macros, inputs);
     assert!(
-        loaded.sky.is_some() || loaded.sky_textured.is_some(),
+        loaded.sky.is_some() || loaded.sky_textured.is_some() || loaded.clouds.is_some(),
         "{:?}",
         loaded.notes
     );
@@ -129,7 +148,7 @@ fn render_pack_sky(
         block_ids: &[],
         celestial: None,
         gui_size: [8, 1],
-        clouds: None,
+        clouds,
         weather: false,
         hand: false,
     };
@@ -169,7 +188,7 @@ fn render_pack_sky(
             ..Default::default()
         });
     }
-    post.draw_sky(device, queue, &mut encoder, [8, 1], frame);
+    draw(&mut post, &mut encoder);
     let read = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: 256,
@@ -743,4 +762,115 @@ fn pack_sky_property_gates_native_fallback_submissions() {
             read.unmap();
         }
     }
+}
+
+// `RenderPipelines.clouds` culls back faces; the cloud mesh has walls turned away from the camera.
+#[test]
+fn a_pack_draws_only_the_cloud_faces_turned_to_the_camera() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("hz-cloud-faces-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("shaders")).unwrap();
+    std::fs::write(
+        dir.join("shaders/gbuffers_clouds.vsh"),
+        "#version 120\nvoid main(){gl_Position=gl_Vertex;gl_FrontColor=gl_Color;}",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("shaders/gbuffers_clouds.fsh"),
+        "#version 120\nvoid main(){gl_FragData[0]=gl_Color;}",
+    )
+    .unwrap();
+    let pack = horizon_shaders::Pack::open(&dir).unwrap();
+    let inputs = horizon_shaders::GameInputs {
+        clouds: Some(super::super::pack_entities::cloud_inputs()),
+        ..Default::default()
+    };
+    let buffer = |contents: &[u8], usage| {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: contents.len() as u64,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buffer, 0, contents);
+        buffer
+    };
+    // `clouds::Uniform`: no offset, a white palette, and the faces a pack does not read.
+    let mut uniform = [0f32; 36];
+    uniform[4..20].fill(1.0);
+    let uniform = buffer(bytemuck::cast_slice(&uniform), wgpu::BufferUsages::UNIFORM);
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }],
+    });
+    // The left half counterclockwise, as the game's front faces; the right half clockwise.
+    let vertices: Vec<_> = [
+        [[-1.0, -1.0], [0.0, -1.0], [0.0, 1.0], [-1.0, 1.0]],
+        [[0.0, 1.0], [1.0, 1.0], [1.0, -1.0], [0.0, -1.0]],
+    ]
+    .into_iter()
+    .flatten()
+    .map(|[x, y]| super::super::Vertex {
+        pos: [x, y, 0.0],
+        color: u32::MAX,
+        uv: [0.0; 2],
+        layer: 4,
+        light: 0,
+        normal: [0; 4],
+        glint_uv: [0.0; 2],
+    })
+    .collect();
+    let vertices = buffer(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
+    let indices = buffer(
+        bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]),
+        wgpu::BufferUsages::INDEX,
+    );
+    let pixels = render_pack(
+        (&device, &queue, &adapter),
+        &pack,
+        &inputs,
+        "",
+        Some(&layout),
+        |post, encoder| {
+            post.set_clouds(Some(Clouds {
+                vertices,
+                group,
+                indices,
+                quads: 2,
+            }));
+            post.draw_clouds(&device, &queue, encoder, [8, 1]);
+        },
+    );
+    assert_eq!(pixels[1..3], [[255; 3]; 2]);
+    assert_eq!(pixels[5..7], [[0; 3]; 2]);
+    std::fs::remove_dir_all(dir).unwrap();
 }

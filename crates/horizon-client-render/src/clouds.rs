@@ -107,6 +107,14 @@ const STAND_IN_SLACK: f32 = 2.0;
 /// in the mesh; the cells past it have alpha 0 (`entity.wgsl`'s `fs_entity`).
 const MARGIN_CELLS: i32 = SNAP_CELLS as i32 + 2;
 
+/// The side walls a mesh has while the camera is outside the layer, by the cell's place from the
+/// snapped origin on the wall's axis: north and west walls past the first, south and east walls
+/// before the last. They are the first and last cell the camera may be in while the mesh is
+/// drawn, [`STAND_IN_SLACK`] included, so the mesh has every wall vanilla builds for any of them.
+/// The few that face away from the camera are culled.
+const WALL_CELLS: [i32; 2] = [-1, SNAP_CELLS as i32];
+const _: () = assert!(STAND_IN_SLACK <= 12.0);
+
 /// From this many cells a rebuild shares them with the frame's helper threads
 /// (`crate::par::extend_frame`): a few hundred microseconds of cells on one core, where waking
 /// the helpers costs tens. The default 128-chunk range walks about 96,000, a rebuild of
@@ -201,10 +209,23 @@ struct MeshKey {
     // The two vertical face tests include both surfaces at the boundaries.
     top: bool,
     bottom: bool,
-    // The camera's cell within the snapped origin's, for the 3x3 cells whose inward
-    // faces are drawn. Only read while the camera is inside the layer.
+    // The camera's cell within the snapped origin's while it is inside the layer, for the
+    // 3x3 cells whose inward faces are drawn and for the side walls; 0 outside it.
     sub_x: i32,
     sub_z: i32,
+}
+
+impl MeshKey {
+    /// North and west walls are built past the first cell, south and east walls before the last,
+    /// both from `sub_x` and `sub_z`. Inside the layer that is the camera's own cell, as in
+    /// `CloudRenderer.buildExtrudedCell`; outside it, [`WALL_CELLS`].
+    fn wall_cells(&self) -> [i32; 2] {
+        if self.top && self.bottom {
+            [0, 0]
+        } else {
+            WALL_CELLS
+        }
+    }
 }
 
 #[repr(C)]
@@ -263,7 +284,8 @@ impl Input<'_> {
             let top = bottom <= 0.0;
             let bottom_face = bottom + 4.0 >= 0.0;
             // The inward faces of the 3x3 cells around the camera are only seen from inside the
-            // layer; outside it they are back-facing, so the mesh need not follow the camera there.
+            // layer; outside it the cells' outer faces hide them, and `WALL_CELLS` has the walls of
+            // every cell the camera may be in, so the mesh need not follow the camera there.
             let (sub_x, sub_z) = if top && bottom_face {
                 (
                     (x / 12.0).floor() as i32 - cell_x as i32,
@@ -531,6 +553,7 @@ fn emit_fancy_cell(
     vert_mask: u8,
     side_bits: u8,
     rel: [i32; 2],
+    [first, last]: [i32; 2],
     cell: (i16, i16),
 ) {
     let (x, z) = cell;
@@ -542,10 +565,10 @@ fn emit_fancy_cell(
         push(1);
     }
     let [rel_x, rel_z] = rel;
-    let vis = (u8::from(rel_z > 0) << 2)
-        | (u8::from(rel_z < 0) << 3)
-        | (u8::from(rel_x > 0) << 4)
-        | (u8::from(rel_x < 0) << 5);
+    let vis = (u8::from(rel_z > first) << 2)
+        | (u8::from(rel_z < last) << 3)
+        | (u8::from(rel_x > first) << 4)
+        | (u8::from(rel_x < last) << 5);
     let sides = side_bits & vis;
     if sides != 0 {
         for face in 2..6 {
@@ -755,6 +778,7 @@ impl Mesh {
         let (cell_x, cell_z) = (key.cell_x, key.cell_z);
         let vert_mask = u8::from(key.bottom) | (u8::from(key.top) << 1);
         let (sub_x, sub_z) = (key.sub_x, key.sub_z);
+        let walls = key.wall_cells();
         // Each cell's quads come from its own texel alone: a large range's cells are shared with
         // the frame's helper threads, their quads appended in the cells' order either way.
         let share = helpers && self.cells.len() >= SHARED_CELLS;
@@ -788,7 +812,7 @@ impl Mesh {
                             continue;
                         }
                         let rel = [dx - sub_x, dz - sub_z];
-                        emit_fancy_cell(out, vert_mask, bits, rel, (dx as i16, dz as i16));
+                        emit_fancy_cell(out, vert_mask, bits, rel, walls, (dx as i16, dz as i16));
                     }
                 });
             }
@@ -838,7 +862,7 @@ impl Mesh {
                             continue;
                         }
                         let rel = [dx - sub_x, dz - sub_z];
-                        emit_fancy_cell(out, vert_mask, bits, rel, (dx as i16, dz as i16));
+                        emit_fancy_cell(out, vert_mask, bits, rel, walls, (dx as i16, dz as i16));
                     }
                 });
             }
@@ -1436,6 +1460,121 @@ mod tests {
         assert!(mesh.prepare(&input).0);
     }
 
+    /// `CloudRenderer.buildExtrudedCell`'s walls for the camera's own cell, by where they stand in
+    /// the world: none is missing from a mesh wherever the camera is while it is drawn.
+    #[test]
+    fn a_drawn_mesh_has_every_wall_vanilla_builds_for_the_cameras_cell() {
+        const SIDE: i32 = 16;
+        let texture = (
+            SIDE as u32,
+            SIDE as u32,
+            (0..SIDE * SIDE)
+                .map(|i| (i * 7 + i / SIDE * 3) % 5 < 3)
+                .collect::<Vec<_>>(),
+        );
+        let filled =
+            |x: i32, z: i32| texture.2[(z.rem_euclid(SIDE) * SIDE + x.rem_euclid(SIDE)) as usize];
+        let range = 4;
+        let input = |x, y, z| Input {
+            texture: &texture,
+            uv: [0.5; 2],
+            camera: glam::DVec3::new(x, y, z - 3.96),
+            height: CLOUD_HEIGHT,
+            time: 0,
+            partial_tick: 0.0,
+            range,
+            fast: false,
+            color: [1.0; 4],
+        };
+        // The snapped origin's cell, and where the camera can be from it: the ends are the
+        // farthest a mesh stands in for the next one, on either side.
+        let origin = 8;
+        let places = [-1.99, 1.0, 13.0, 25.0, 37.0, 47.9, 49.99];
+        for (y, inside) in [
+            (150.0, false),
+            (192.0, false),
+            (194.0, true),
+            (197.0, false),
+        ] {
+            for (x, z) in places.iter().flat_map(|&x| places.map(|z| (x, z))) {
+                let stands_in = [x, z].iter().any(|p| !(0.0..48.0).contains(p));
+                if inside && stands_in {
+                    continue;
+                }
+                let at = |p| f64::from(origin * 12) + p;
+                let mut mesh = Mesh::default();
+                // Inside the layer each of the camera's cells has its own mesh.
+                let built = if inside { [x, z] } else { [1.0, 1.0] };
+                mesh.prepare(&input(at(built[0]), y, at(built[1])));
+                if !stands_in {
+                    assert!(!mesh.prepare(&input(at(x), y, at(z))).0);
+                }
+                let walls: std::collections::HashSet<_> = mesh
+                    .vertices()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|quad| quad[0].normal[1] == 0)
+                    .map(|quad| {
+                        let [low, high] = [f32::min, f32::max].map(|pick| {
+                            [0, 2].map(|axis| {
+                                let end = quad.iter().map(|v| v.pos[axis]).reduce(pick);
+                                end.unwrap() as i32 + origin * 12
+                            })
+                        });
+                        (low, high, quad[0].normal)
+                    })
+                    .collect();
+                let camera = [x, z].map(|p| (at(p) / 12.0).floor() as i32);
+                let mut expected = 0;
+                for (dx, dz) in cells(radius_cells(range)) {
+                    let (cx, cz) = (camera[0] + dx, camera[1] + dz);
+                    if !filled(cx, cz) {
+                        continue;
+                    }
+                    let (x0, z0) = (cx * 12, cz * 12);
+                    let (x1, z1) = (x0 + 12, z0 + 12);
+                    for (built, low, high, normal) in [
+                        (
+                            dz > 0 && !filled(cx, cz - 1),
+                            [x0, z0],
+                            [x1, z0],
+                            [0, 0, -127, 0],
+                        ),
+                        (
+                            dz < 0 && !filled(cx, cz + 1),
+                            [x0, z1],
+                            [x1, z1],
+                            [0, 0, 127, 0],
+                        ),
+                        (
+                            dx > 0 && !filled(cx - 1, cz),
+                            [x0, z0],
+                            [x0, z1],
+                            [-127, 0, 0, 0],
+                        ),
+                        (
+                            dx < 0 && !filled(cx + 1, cz),
+                            [x1, z0],
+                            [x1, z1],
+                            [127, 0, 0, 0],
+                        ),
+                    ] {
+                        if built {
+                            expected += 1;
+                            assert!(
+                                walls.contains(&(low, high, normal)),
+                                "camera {x}, {y}, {z} from the origin: no wall {low:?} to {high:?}, \
+                                 normal {normal:?}"
+                            );
+                        }
+                    }
+                }
+                assert!(expected > 20);
+            }
+        }
+    }
+
     #[test]
     fn settings_and_packed_alpha_gate_clouds() {
         for mode in ["false", "fast", "true"] {
@@ -1599,17 +1738,19 @@ mod tests {
                     push_quad(&mut out, up, 0, [0; 4], input.uv);
                     continue;
                 }
-                let mask = face_mask(
-                    dx - key.sub_x,
-                    dz - key.sub_z,
-                    bottom,
-                    [
-                        !filled(cx, cz - 1),
-                        !filled(cx, cz + 1),
-                        !filled(cx - 1, cz),
-                        !filled(cx + 1, cz),
-                    ],
-                );
+                let empty = [
+                    !filled(cx, cz - 1),
+                    !filled(cx, cz + 1),
+                    !filled(cx - 1, cz),
+                    !filled(cx + 1, cz),
+                ];
+                let mut mask = face_mask(dx - key.sub_x, dz - key.sub_z, bottom, empty);
+                if !(key.top && key.bottom) {
+                    // Outside the layer: the walls of every cell the camera may be in.
+                    for camera in -1..=4 {
+                        mask |= face_mask(dx - camera, dz - camera, bottom, empty) & (15 << 2);
+                    }
+                }
                 for (d, inside) in faces(mask) {
                     let x1 = x0 + 12.0;
                     let z1 = z0 + 12.0;

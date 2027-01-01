@@ -2,6 +2,387 @@ use super::*;
 use crate::clouds::{CLOUD_HEIGHT, Input, Mesh, Rebuild, Target, Uniform};
 use bytemuck::Zeroable;
 
+const SIDE: u32 = 64;
+const PIXELS: u64 = (4 * SIDE * SIDE) as u64;
+
+/// The game's cloud shader, depth test and blending, and a small picture to draw them in.
+struct Scene {
+    indices: wgpu::Buffer,
+    globals: wgpu::Buffer,
+    info: wgpu::Buffer,
+    world: wgpu::BindGroup,
+    cloud: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    color: wgpu::Texture,
+    target: wgpu::TextureView,
+    depth: wgpu::TextureView,
+}
+
+enum Stream<'a> {
+    Direct(&'a wgpu::Buffer, u32),
+    Indirect(&'a crate::clouds::gpu::Draw),
+}
+
+impl Scene {
+    fn new(device: &wgpu::Device) -> Self {
+        let indices = Renderer::quad_indices(device, 1).unwrap();
+        let uniform = |size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let globals = uniform(size_of::<Globals>() as u64);
+        let info = uniform(size_of::<Uniform>() as u64);
+        let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let [world, cloud] = [&globals, &info].map(|buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &bindings,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            })
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            bind_group_layouts: &[Some(&bindings), Some(&bindings)],
+            ..Default::default()
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(entity_shader().into()),
+        });
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let pipeline = entity_pipeline_factory(
+            &reuse::Reuse::default().on(device),
+            &layout,
+            &layout,
+            &module,
+            &[],
+            format,
+            false,
+        )(EntityPipelineOptions {
+            label: "Clouds",
+            cull_mode: Some(wgpu::Face::Back),
+            depth_write: true,
+            compare: wgpu::CompareFunction::GreaterEqual,
+            bias: Default::default(),
+            blend: wgpu::BlendState::ALPHA_BLENDING,
+            clouds: true,
+            vertex: "vs_cloud",
+            fragment: "fs_cloud",
+            write_mask: wgpu::ColorWrites::ALL,
+        });
+        let texture = |format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: SIDE,
+                    height: SIDE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let color = texture(format);
+        let target = color.create_view(&Default::default());
+        let depth = texture(wgpu::TextureFormat::Depth32Float).create_view(&Default::default());
+        Self {
+            indices,
+            globals,
+            info,
+            world,
+            cloud,
+            pipeline,
+            color,
+            target,
+            depth,
+        }
+    }
+
+    fn view(
+        &self,
+        uploads: &mut upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        look: Vec3,
+        fog_end: f32,
+    ) {
+        let mut globals = Globals::zeroed();
+        globals.view_proj = (Mat4::perspective_infinite_reverse_rh(1.4, 1., 0.05)
+            * Mat4::look_to_rh(Vec3::ZERO, look.normalize(), Vec3::Y))
+        .to_cols_array_2d();
+        globals.fog_ends[1] = fog_end;
+        uploads.buffer(encoder, &self.globals, 0, bytemuck::bytes_of(&globals));
+    }
+
+    /// Draws `clouds` and copies the picture to `result` at `offset`.
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        clouds: Stream<'_>,
+        result: &wgpu::Buffer,
+        offset: u64,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.world, &[]);
+        pass.set_bind_group(1, &self.cloud, &[]);
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        match clouds {
+            Stream::Direct(instances, count) => {
+                pass.set_vertex_buffer(0, instances.slice(..));
+                pass.draw_indexed(0..6, 0, 0..count);
+            }
+            Stream::Indirect(draw) => draw.draw(&mut pass),
+        }
+        drop(pass);
+        encoder.copy_texture_to_buffer(
+            self.color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: result,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset,
+                    bytes_per_row: Some(SIDE * 4),
+                    rows_per_image: None,
+                },
+            },
+            self.color.size(),
+        );
+    }
+}
+
+/// The instances of vanilla's faces (`face_mask`, which the cloud parity harness checks) for the
+/// camera's own cell, over the cells of a mesh whose origin is `offset` from the camera.
+fn vanilla_instances(input: &Input<'_>, offset: [f32; 3], radius: i32) -> Vec<u32> {
+    let (w, h, filled) = input.texture;
+    let camera = [offset[0], offset[2]].map(|o| (-o / 12.).floor() as i32);
+    // The camera's drift and place put the origin at these cells of the texture.
+    let drift = crate::clouds::drift(input.time, input.partial_tick, *w) * 0.030_000_001;
+    let origin = [
+        input.camera.x + drift + f64::from(offset[0]),
+        input.camera.z + 3.96 + f64::from(offset[2]),
+    ]
+    .map(|o| (o / 12.).round() as i32);
+    let filled = |x: i32, z: i32| {
+        let (x, z) = (origin[0] + x, origin[1] + z);
+        filled[(z.rem_euclid(*h as i32) * *w as i32 + x.rem_euclid(*w as i32)) as usize]
+    };
+    let mut out = Vec::new();
+    for (x, z) in crate::clouds::cells(radius).filter(|&(x, z)| filled(x, z)) {
+        let empty = [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|(i, j)| !filled(x + i, z + j));
+        // The outer faces for the camera's cell; the inward ones, which those hide, where the
+        // mesh has them.
+        let outer = crate::clouds::face_mask(x - camera[0], z - camera[1], offset[1], empty);
+        let inward = crate::clouds::face_mask(x, z, offset[1], empty);
+        let mask = outer & 63 | inward & !63;
+        for (direction, inward) in crate::clouds::faces(mask) {
+            let face = match direction {
+                _ if inward => 6 + direction,
+                0 => 1,
+                1 => 0,
+                side => side,
+            };
+            out.push(((x as u32) << 18) | ((z as u32 & 0x3fff) << 4) | u32::from(face));
+        }
+    }
+    out
+}
+
+// Opaque, so that only the nearest face shows: the walls a mesh has for other cells of the camera
+// must be culled, and none the camera sees may be missing. Outside the layer, for both builders
+// and for a mesh standing in for the next.
+#[test]
+fn clouds_from_outside_the_layer_look_like_vanillas_for_the_cameras_cell() {
+    let _gpu = test_gpu::lock();
+    let Some((adapter, device, queue)) = test_gpu::optional_device() else {
+        return;
+    };
+    let computes = test_gpu::require_support(
+        crate::clouds::gpu::supported(&adapter, &device),
+        "cloud compute and indirect drawing",
+    );
+    let queue = submit::Queue::new(queue, false);
+    let mut uploads = upload::Uploads::new(&device);
+    let scene = Scene::new(&device);
+    let texture = (
+        16,
+        16,
+        (0..256).map(|i| (i * 7 + i / 16 * 3) % 5 < 3).collect(),
+    );
+    let buffer = |size, usage| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    };
+    let result = buffer(2 * PIXELS, wgpu::BufferUsages::MAP_READ);
+    for gpu in [false, true] {
+        if gpu && !computes {
+            continue;
+        }
+        let range = if gpu { 64 } else { 4 };
+        let input = |x: f64, y, z: f64| Input {
+            texture: &texture,
+            uv: [0.5; 2],
+            camera: glam::DVec3::new(96. + x, y, 96. + z - 3.96),
+            height: CLOUD_HEIGHT,
+            time: 0,
+            partial_tick: 0.,
+            range,
+            fast: false,
+            color: [1.; 4],
+        };
+        for y in [188.5, 198.5] {
+            for (x, z) in [
+                (1., 1.),
+                (43., 41.),
+                (5., 29.),
+                (31., 7.),
+                (49.5, 17.),
+                (29., 49.5),
+                (-1.5, 30.),
+                (40., -1.5),
+            ] {
+                let stands_in = [x, z].iter().any(|p| !(0. ..48.).contains(p));
+                // The GPU's mesh is always built for the frame's own origin.
+                if gpu && stands_in {
+                    continue;
+                }
+                let (mut cpu, mut mesh, mut vertices) = (Rebuild::default(), Mesh::default(), None);
+                let mut instances = buffer(4, wgpu::BufferUsages::VERTEX);
+                let mut computed = Rebuild::new(&adapter, &device, None);
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let mut prepare = |input: &Input<'_>| {
+                    let target = Target {
+                        mesh: &mut mesh,
+                        instances: &mut instances,
+                        vertices: &mut vertices,
+                    };
+                    cpu.prepare(target, &device, &queue, input, false).unwrap()
+                };
+                let camera = input(x, y, z);
+                let (count, uniform, draw) = if gpu {
+                    let (uniform, draw) = computed
+                        .gpu
+                        .prepare(&device, &mut encoder, &mut uploads, None, &camera)
+                        .expect("GPU build");
+                    (0, uniform, Some(draw))
+                } else {
+                    prepare(&input(1., y, 1.));
+                    let (count, uniform) = prepare(&camera);
+                    (count, uniform, None)
+                };
+                let offset = uniform.offset();
+                // The origin stayed where the first camera put it.
+                assert_eq!([offset[0], offset[2]], [-x as f32, -z as f32]);
+                let expected = vanilla_instances(&camera, offset, if gpu { 92 } else { 12 });
+                let vanilla = buffer(expected.len() as u64 * 4, wgpu::BufferUsages::VERTEX);
+                uploads.buffer(&mut encoder, &vanilla, 0, bytemuck::cast_slice(&expected));
+                uploads.buffer(&mut encoder, &scene.info, 0, bytemuck::bytes_of(&uniform));
+                uploads.finish(&encoder);
+                queue.submit([encoder.finish()]);
+                // The mesh drawn is the one from before the next took its place.
+                let drawn = instances.clone();
+                if stands_in {
+                    let mut prepare = |input: &Input<'_>| {
+                        let target = Target {
+                            mesh: &mut mesh,
+                            instances: &mut instances,
+                            vertices: &mut vertices,
+                        };
+                        cpu.prepare(target, &device, &queue, input, false).unwrap()
+                    };
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    while prepare(&camera).1.offset() == offset {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "the next mesh never came"
+                        );
+                        std::thread::yield_now();
+                    }
+                }
+                for look in [[1., 0.6], [-0.6, 1.], [-1., -0.6], [0.6, -1.]] {
+                    let look = Vec3::new(look[0], (193. - y) as f32 * 0.07, look[1]);
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    scene.view(&mut uploads, &mut encoder, look, 1e9);
+                    let clouds = match &draw {
+                        Some(draw) => Stream::Indirect(draw),
+                        None => Stream::Direct(&drawn, count),
+                    };
+                    scene.draw(&mut encoder, clouds, &result, 0);
+                    let vanilla = Stream::Direct(&vanilla, expected.len() as u32);
+                    scene.draw(&mut encoder, vanilla, &result, PIXELS);
+                    uploads.finish(&encoder);
+                    queue.submit([encoder.finish()]);
+                    result
+                        .slice(..)
+                        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+                    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                    {
+                        let data = result.slice(..).get_mapped_range().unwrap();
+                        let (ours, vanillas) = data.split_at(PIXELS as usize);
+                        assert!(vanillas.iter().any(|&v| v != 0));
+                        let off = ours
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(vanillas.as_chunks::<4>().0)
+                            .filter(|(a, b)| a != b)
+                            .count();
+                        assert_eq!(
+                            off, 0,
+                            "pixels off at {x}, {y}, {z}, look {look}, GPU {gpu}"
+                        );
+                    }
+                    result.unmap();
+                }
+            }
+        }
+    }
+}
+
 // Draw the exact two streams with the game's shader, depth test and blending. Read back the
 // indirect arguments and instances too: a camera only sees a fraction of the disc.
 #[test]
@@ -28,91 +409,7 @@ fn indirect_clouds_match_submitted_rings_and_pixels() {
         mapped_at_creation: false,
     });
     let mut computed_mesh = Rebuild::new(&adapter, &device, None);
-    let indices = Renderer::quad_indices(&device, 1).unwrap();
-    let uniform = |size| {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    };
-    let globals = uniform(size_of::<Globals>() as u64);
-    let info = uniform(size_of::<Uniform>() as u64);
-    let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: None,
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    });
-    let [world, cloud] = [&globals, &info].map(|buffer| {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &bindings,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
-        })
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        bind_group_layouts: &[Some(&bindings), Some(&bindings)],
-        ..Default::default()
-    });
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: None,
-        source: wgpu::ShaderSource::Wgsl(entity_shader().into()),
-    });
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    let pipeline = entity_pipeline_factory(
-        &reuse::Reuse::default().on(&device),
-        &layout,
-        &layout,
-        &module,
-        &[],
-        format,
-        false,
-    )(EntityPipelineOptions {
-        label: "Clouds",
-        cull_mode: Some(wgpu::Face::Back),
-        depth_write: true,
-        compare: wgpu::CompareFunction::GreaterEqual,
-        bias: Default::default(),
-        blend: wgpu::BlendState::ALPHA_BLENDING,
-        clouds: true,
-        vertex: "vs_cloud",
-        fragment: "fs_cloud",
-        write_mask: wgpu::ColorWrites::ALL,
-    });
-    const SIDE: u32 = 64;
-    const PIXELS: u64 = (4 * SIDE * SIDE) as u64;
-    let texture = |format| {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: SIDE,
-                height: SIDE,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-    };
-    let color = texture(format);
-    let target = color.create_view(&Default::default());
-    let depth = texture(wgpu::TextureFormat::Depth32Float).create_view(&Default::default());
+    let scene = Scene::new(&device);
     let odd = (7, 5, (0..35).map(|i| (i * 13) % 17 < 9).collect());
     let full = (8, 8, vec![true; 64]);
     let checker = (2, 2, vec![true, false, false, true]);
@@ -172,14 +469,9 @@ fn indirect_clouds_match_submitted_rings_and_pixels() {
             .prepare(&device, &mut encoder, &mut uploads, None, &input)
             .expect("GPU build");
         assert_eq!(bytemuck::bytes_of(&direct), bytemuck::bytes_of(&computed));
-        let mut scene = Globals::zeroed();
         let look = Vec3::new(0.35, ((193. - y) as f32 * 0.02).clamp(-0.7, 0.7), -1.);
-        scene.view_proj = (Mat4::perspective_infinite_reverse_rh(1.4, 1., 0.05)
-            * Mat4::look_to_rh(Vec3::ZERO, look.normalize(), Vec3::Y))
-        .to_cols_array_2d();
-        scene.fog_ends[1] = (16 * range) as f32;
-        uploads.buffer(&mut encoder, &globals, 0, bytemuck::bytes_of(&scene));
-        uploads.buffer(&mut encoder, &info, 0, bytemuck::bytes_of(&computed));
+        scene.view(&mut uploads, &mut encoder, look, (16 * range) as f32);
+        uploads.buffer(&mut encoder, &scene.info, 0, bytemuck::bytes_of(&computed));
         let bytes = u64::from(count) * 4;
         let base = 2 * PIXELS + 20;
         let result = device.create_buffer(&wgpu::BufferDescriptor {
@@ -189,49 +481,12 @@ fn indirect_clouds_match_submitted_rings_and_pixels() {
             mapped_at_creation: false,
         });
         for indirect in [false, true] {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &world, &[]);
-            pass.set_bind_group(1, &cloud, &[]);
-            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            if indirect {
-                draw.draw(&mut pass);
+            let clouds = if indirect {
+                Stream::Indirect(&draw)
             } else {
-                pass.set_vertex_buffer(0, instances.slice(..));
-                pass.draw_indexed(0..6, 0, 0..count);
-            }
-            drop(pass);
-            encoder.copy_texture_to_buffer(
-                color.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &result,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: u64::from(indirect) * PIXELS,
-                        bytes_per_row: Some(SIDE * 4),
-                        rows_per_image: None,
-                    },
-                },
-                color.size(),
-            );
+                Stream::Direct(&instances, count)
+            };
+            scene.draw(&mut encoder, clouds, &result, u64::from(indirect) * PIXELS);
         }
         encoder.copy_buffer_to_buffer(&draw.command, 0, &result, 2 * PIXELS, 20);
         if count > 0 {

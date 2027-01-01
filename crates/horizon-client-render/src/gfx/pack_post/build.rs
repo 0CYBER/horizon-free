@@ -553,9 +553,11 @@ impl PackPost {
         let entities = builder
             .entities(entity_programs, entity_geometry.as_ref())
             .with_vertices(entity_vertices);
-        let cloud_geometry = world
-            .clouds
-            .map(|layout| Geometry::entity(&entity_buffers, layout, &world));
+        let cloud_geometry = world.clouds.map(|layout| Geometry {
+            // `RenderPipelines.clouds` culls them, and the mesh has faces turned away.
+            cull: true,
+            ..Geometry::entity(&entity_buffers, layout, &world)
+        });
         let hides_clouds = post.clouds_off || post.clouds.is_some() && cloud_geometry.is_some();
         // Rain and snow test depth but never write it: Iris 1.11.7 left none of either in
         // `depthtex0`, whatever `rain.depth` said (probe packs of ours, #10492).

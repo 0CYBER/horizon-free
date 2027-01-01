@@ -7,6 +7,8 @@ struct Params {
     sub: vec2<i32>,
     radius: i32,
     planes: u32,
+    // `MeshKey::wall_cells`.
+    walls: vec2<i32>,
 }
 struct Command {
     // DrawIndexedIndirectArgs, followed by one total (then exclusive offset) per group.
@@ -45,8 +47,8 @@ fn faces(pos: vec2<i32>) -> u32 {
     if bits == 0u { return 0u; }
     if params.planes == 0u { return 0x3000u; }
     let rel = pos - params.sub;
-    let sides = (u32(rel.y > 0) << 2u) | (u32(rel.y < 0) << 3u)
-              | (u32(rel.x > 0) << 4u) | (u32(rel.x < 0) << 5u);
+    let sides = (u32(rel.y > params.walls.x) << 2u) | (u32(rel.y < params.walls.y) << 3u)
+              | (u32(rel.x > params.walls.x) << 4u) | (u32(rel.x < params.walls.y) << 5u);
     return params.planes | (bits & sides) | select(0u, 0xfc0u, all(abs(rel) <= vec2(1i)));
 }
 
@@ -67,7 +69,7 @@ fn count(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation
     let visible = faces(cell(id.x));
     let n = countOneBits(visible);
     let end = inclusive(lane, n);
-    // At most four exterior faces per cell and 54 interior faces in the entire disc.
+    // At most five exterior faces per cell and 54 interior faces in the entire disc.
     cells[id.x] = ((end - n) << 16u) | visible;
     if lane == 127u { command.groups[id.x / 128u] = end; }
 }
