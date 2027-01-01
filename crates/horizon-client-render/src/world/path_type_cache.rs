@@ -238,12 +238,18 @@ impl World {
             return false;
         }
         let (cx, cz) = (pos.x >> 4, pos.z >> 4);
-        let west = pos.x.saturating_sub(1) >> 4;
-        let east = pos.x.saturating_add(1) >> 4;
-        let north = pos.z.saturating_sub(1) >> 4;
-        let south = pos.z.saturating_add(1) >> 4;
-        for chunk_x in [west, cx, east] {
-            for chunk_z in [north, cz, south] {
+        // Packed-domain checks above leave room for a one-block offset.
+        let west = (pos.x - 1) >> 4;
+        let east = (pos.x + 1) >> 4;
+        let north = (pos.z - 1) >> 4;
+        let south = (pos.z + 1) >> 4;
+        // An interior block reads only its own column. At an edge or corner,
+        // walk the distinct columns in the one-block neighbourhood.
+        if west == east && north == south {
+            return self.chunks.contains_key(&(cx, cz));
+        }
+        for chunk_x in west..=east {
+            for chunk_z in north..=south {
                 if (chunk_x != cx || chunk_z != cz)
                     && !self.chunks.contains_key(&(chunk_x, chunk_z))
                 {
@@ -468,6 +474,48 @@ mod tests {
         assert_eq!(read(&world), PathType::Open);
         assert_eq!(calls.get(), 3);
     }
+    #[test]
+    fn static_cache_admission_matches_all_neighbour_column_subsets() {
+        for (cx, cz) in [(0, 0), (-3, -5)] {
+            let columns: Vec<_> = (-1..=1)
+                .flat_map(|dx| (-1..=1).map(move |dz| (cx + dx, cz + dz)))
+                .map(|(x, z)| {
+                    (
+                        (x, z),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(x, z)),
+                    )
+                })
+                .collect();
+            for mask in 0..512u16 {
+                let mut world = World::new(BlockStateId(0), 0);
+                for (index, (key, chunk)) in columns.iter().enumerate() {
+                    if mask & (1 << index) != 0 {
+                        world.chunks.insert(*key, chunk.clone());
+                    }
+                }
+                for x in [0, 1, 8, 14, 15] {
+                    for z in [0, 1, 8, 14, 15] {
+                        let pos = BlockPos::new(cx * 16 + x, 64, cz * 16 + z);
+                        // Enumerate actual block neighbours, independently of the
+                        // optimized column iteration.
+                        let expected = (-1..=1).all(|dx| {
+                            (-1..=1).all(|dz| {
+                                let x = ((pos.x + dx) >> 4) - cx + 1;
+                                let z = ((pos.z + dz) >> 4) - cz + 1;
+                                mask & (1 << (3 * x + z)) != 0
+                            })
+                        });
+                        assert_eq!(
+                            world.static_cacheable(pos),
+                            expected,
+                            "pos {pos:?}, mask {mask:09b}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A static type whose neighbour column is absent reads that neighbour
     /// as air; caching it would outlive the chunk's arrival, which no block
     /// update announces. The cache is bypassed while a dependency column is
