@@ -735,7 +735,7 @@ fn a_java_instance_lists_its_jars_on_and_off() {
 
 /// Two installed native mods, the second also tracked by the browser, and native mods allowed.
 /// Their manifests can't be read as projects, so their routes are found without the network.
-fn two_native_mods() {
+pub(crate) fn two_native_mods() {
     use horizon_launcher::browser::installed::{Entry, Installed};
     use std::io::Write;
 
@@ -1039,4 +1039,71 @@ fn a_local_mod_switch_that_fails_says_so_without_moving_the_page(cx: &mut gpui::
             Some("something else")
         );
     });
+}
+
+/// Hand-put files in `horizon-mods/`, listed, with the game having refused `a` and been unable to
+/// compare `b` on version `one`.
+fn answered_about_two_files(home: &Path) -> InstanceMods {
+    let folder = home.join("horizon-mods");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.hmod"), b"a").unwrap();
+    std::fs::write(folder.join("b.hmod"), b"b").unwrap();
+    let mut mods = InstanceMods {
+        list: read(home, false),
+        fingerprint: "first".into(),
+        ..InstanceMods::default()
+    };
+    let asked = mods.begin_wasm_check("one").expect("nothing was asked yet");
+    assert_eq!(asked, ["horizon-mods/a.hmod", "horizon-mods/b.hmod"]);
+    mods.refused
+        .insert("horizon-mods/a.hmod".into(), "why".into());
+    mods.unchecked.insert("horizon-mods/b.hmod".into());
+    mods
+}
+
+/// What is shown now of `a` and `b`.
+fn shown(mods: &InstanceMods) -> (bool, bool) {
+    (
+        mods.refused.contains_key("horizon-mods/a.hmod"),
+        mods.unchecked.contains("horizon-mods/b.hmod"),
+    )
+}
+
+#[test]
+fn a_switch_keeps_what_the_game_said_of_unchanged_files_until_it_answers_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mods = answered_about_two_files(dir.path());
+    // Nothing changed: nothing to ask.
+    assert_eq!(mods.begin_wasm_check("one"), None);
+    // A switch changes the folder, not the files; a second may come before the answer.
+    for fingerprint in ["switched off", "switched on"] {
+        mods.fingerprint = fingerprint.into();
+        assert_eq!(mods.begin_wasm_check("one").map(|f| f.len()), Some(2));
+        assert_eq!(shown(&mods), (true, true), "{fingerprint}");
+    }
+}
+
+#[test]
+fn what_the_game_said_of_a_replaced_or_removed_file_is_dropped_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mods = answered_about_two_files(dir.path());
+    std::fs::write(dir.path().join("horizon-mods/a.hmod"), b"another a").unwrap();
+    mods.list = read(dir.path(), false);
+    mods.fingerprint = "a replaced".into();
+    mods.begin_wasm_check("one");
+    assert_eq!(shown(&mods), (false, true));
+
+    std::fs::remove_file(dir.path().join("horizon-mods/b.hmod")).unwrap();
+    mods.list = read(dir.path(), false);
+    mods.fingerprint = "b removed".into();
+    mods.begin_wasm_check("one");
+    assert_eq!(shown(&mods), (false, false));
+}
+
+#[test]
+fn what_one_game_said_is_not_shown_for_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mods = answered_about_two_files(dir.path());
+    mods.begin_wasm_check("two");
+    assert_eq!(shown(&mods), (false, false));
 }

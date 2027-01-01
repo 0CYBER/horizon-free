@@ -70,6 +70,7 @@ fn row(name: &str, kind: ModKind, error: Option<&str>) -> ModRow {
         kind: Some((kind, name.into())),
         required_by: Vec::new(),
         missing_deps: Vec::new(),
+        stamp: None,
     }
 }
 
