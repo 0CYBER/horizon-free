@@ -73,10 +73,16 @@ pub struct TerrainRegion<B: TerrainBlockStates> {
     /// (the registry resolves those by name).
     tick_defaults: Vec<(BlockStateId, BlockStateId)>,
 }
-/// Where each chunk of a region sits in its list: a grid over the chunks'
-/// bounding box while it is small (the usual square of neighbours), else a
+/// Where each chunk of a region sits in its list, which is ordered by X then Z:
+/// computed where the chunks fill a rectangle (the usual square of
+/// neighbours), else a grid over their bounding box while it is small, else a
 /// map (chunks spread far apart).
 enum ChunkIndex {
+    Full {
+        origin: (i32, i32),
+        columns: u32,
+        rows: u32,
+    },
     Grid {
         origin: (i32, i32),
         columns: i64,
@@ -89,12 +95,24 @@ enum ChunkIndex {
 impl ChunkIndex {
     /// The largest grid, in chunk columns.
     const GRID_CELLS: i64 = 1 << 20;
-    /// `None` when two chunks share a position.
+    /// `positions` in the list's order. `None` when two chunks share a position.
     fn new(positions: &[(i32, i32)]) -> Option<Self> {
         let x0 = positions.iter().map(|p| p.0).min()?;
         let z0 = positions.iter().map(|p| p.1).min()?;
         let columns = i64::from(positions.iter().map(|p| p.0).max()?) - i64::from(x0) + 1;
         let rows = i64::from(positions.iter().map(|p| p.1).max()?) - i64::from(z0) + 1;
+        if columns * rows == positions.len() as i64
+            && positions.iter().enumerate().all(|(i, &(x, z))| {
+                let (dx, dz) = (i as i64 / rows, i as i64 % rows);
+                (i64::from(x), i64::from(z)) == (i64::from(x0) + dx, i64::from(z0) + dz)
+            })
+        {
+            return Some(Self::Full {
+                origin: (x0, z0),
+                columns: columns as u32,
+                rows: rows as u32,
+            });
+        }
         if columns * rows > Self::GRID_CELLS {
             let mut map = HashMap::with_capacity(positions.len());
             for (i, &p) in positions.iter().enumerate() {
@@ -125,6 +143,16 @@ impl ChunkIndex {
     #[inline(always)]
     fn get(&self, x: i32, z: i32) -> Option<usize> {
         match self {
+            Self::Full {
+                origin,
+                columns,
+                rows,
+            } => {
+                // Below or past the rectangle wraps to at least its size.
+                let dx = x.wrapping_sub(origin.0) as u32;
+                let dz = z.wrapping_sub(origin.1) as u32;
+                (dx < *columns && dz < *rows).then(|| (dx * rows + dz) as usize)
+            }
             Self::Grid {
                 origin,
                 columns,

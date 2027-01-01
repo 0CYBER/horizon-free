@@ -16,7 +16,9 @@ Sites: the spots of two reports on seed 1891623539983467248 (an old-growth
 taiga forest at 204 108 -239; a stronghold with sculk and a geode at 4870 -22
 401), a set of tree-heavy biomes on that seed, and the nearest mineshaft,
 village, ancient city, trial chambers and stronghold-free structures found by
-scanning it and a second seed.
+scanning it and a second seed. Some sites are done once more for a player who
+left while the first view was a quarter decorated: how far loading got then
+decides the order, on a fast generator and a slow one.
 
 usage: test_decorated_region_parity.py [--view N] [--filter REGEX] [--limit N]
 """
@@ -56,6 +58,11 @@ SITES = [
 STRUCTURES = ['mineshaft', 'village', 'ancient_city', 'trial_chambers']
 STRUCTURE_SEEDS = [REPORTS, 12345]
 SCAN_RADIUS = 120
+# Where the player went from a view that was a quarter decorated, in chunks.
+LEFT = (4, -2)
+LEFT_SITES = ['old_growth_spruce_taiga', 'dark_forest', 'jungle']
+# In a smaller view the chunks left behind lie outside the ones decorated here.
+LEFT_VIEW = 4
 
 
 def build_dir():
@@ -68,6 +75,15 @@ def vanilla_order(binary, cx, cz, view):
     out = subprocess.run([str(binary), 'chunk_dump', str(cg.RESOURCES), '0', 'overworld'], capture_output=True, text=True, check=True,
                          env=dict(os.environ, HORIZON_LIST_ORDER=f'{cx},{cz},{view}'), cwd=lab.ROOT).stdout
     return [tuple(map(int, line.split())) for line in out.splitlines()]
+
+
+def left_order(binary, cx, cz, view):
+    """A quarter of the order around the chunk LEFT behind, then the rest around (cx, cz)."""
+    before = vanilla_order(binary, cx - LEFT[0], cz - LEFT[1], view)
+    before = before[: len(before) // 4]
+    assert all(max(abs(x - cx), abs(z - cz)) <= view + 3 for x, z in before), 'outside the decorated area'
+    done = set(before)
+    return before + [c for c in vanilla_order(binary, cx, cz, view) if c not in done]
 
 
 def structure_sites(oracle):
@@ -94,9 +110,15 @@ def main():
     oracle = cg.Oracle(build)
     binary = cg.rust_binary()
     names = cg.state_names()
-    sites = list(SITES) + ([] if args.no_structures else structure_sites(oracle))
+    left = [(seed, f'left early: {label}', cx, cz) for seed, label, cx, cz in SITES if label in LEFT_SITES]
+    if args.view < LEFT_VIEW:
+        print(f'Skipped {len(left)} sites left early: they need --view {LEFT_VIEW} or more')
+        left = []
+    sites = SITES + left + ([] if args.no_structures else structure_sites(oracle))
     if args.filter:
         sites = [s for s in sites if re.search(args.filter, s[1])]
+    if not sites:
+        sys.exit('no site to compare')
     totals, started = Counter(), time.time()
     jobs = []
     for seed, label, cx, cz in sites:
@@ -105,8 +127,11 @@ def main():
         r = args.view + 2
         rect = f'{cx - r},{cz - r},{cx + r},{cz + r}'
         tag = f'{seed}-{cx}-{cz}-v{args.view}'
+        make = vanilla_order
+        if label.startswith('left early'):
+            tag, make = f'{tag}-left', left_order
         order = build / f'order-{tag}.txt'
-        order.write_text(''.join(f'{x} {z}\n' for x, z in vanilla_order(binary, cx, cz, args.view)))
+        order.write_text(''.join(f'{x} {z}\n' for x, z in make(binary, cx, cz, args.view)))
         jobs.append(cg.Dump(tag, seed, 'overworld', [rect], order=order))
     for (seed, label, cx, cz), (vanilla, rust, stderr) in zip(sites, cg.dumps(oracle, binary, jobs), strict=True):
         for line in stderr.splitlines()[:3]:

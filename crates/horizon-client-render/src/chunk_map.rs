@@ -716,17 +716,23 @@ impl ChunkMap {
     /// The fresh keys in the chunk map's own iteration order, so the spawns
     /// they drive run in the order a scan of the columns gave.
     pub fn fresh_keys_ordered(&self) -> Vec<Key> {
-        if self.fresh.is_empty() {
-            Vec::new()
-        } else if self.fresh.len() == 1 {
-            self.fresh.iter().copied().collect()
-        } else {
-            self.columns
-                .keys()
-                .filter(|k| self.fresh.contains(k))
-                .copied()
-                .collect()
+        self.fresh_keys_ordered_where(|_| true)
+    }
+    /// [`Self::fresh_keys_ordered`] of the columns `ready` accepts. While new terrain arrives most
+    /// fresh columns are not ready yet, and the map is only walked when some are, up to the last.
+    pub fn fresh_keys_ordered_where(&self, ready: impl Fn(&Chunk) -> bool) -> Vec<Key> {
+        let wanted: FxHashSet<Key> = (self.fresh.iter())
+            .filter(|k| self.columns.get(k).is_some_and(|c| ready(c)))
+            .copied()
+            .collect();
+        if wanted.len() < 2 {
+            return wanted.into_iter().collect();
         }
+        (self.columns.keys())
+            .filter(|k| wanted.contains(k))
+            .take(wanted.len())
+            .copied()
+            .collect()
     }
     pub fn remove_fresh(&mut self, key: &Key) {
         self.fresh.remove(&self.canonical(*key));
@@ -1449,6 +1455,11 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(ordered, expected);
         assert_eq!(ordered.len(), 3);
+        // Of some only, still in the map's order.
+        let some = map.fresh_keys_ordered_where(|c| c.x != 0);
+        let expected: Vec<Key> = ordered.into_iter().filter(|k| k.0 != 0).collect();
+        assert_eq!(some, expected);
+        assert_eq!(some.len(), 2);
     }
 
     #[test]

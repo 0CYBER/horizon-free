@@ -486,6 +486,9 @@ impl Ranges<'_> {
     /// circles, so a fixed margin alone misses the corners of those squares
     /// (render distance 2 never finished the chunks next to the player).
     pub(super) fn near_finished(&self, x: i32, z: i32, reach: i32) -> bool {
+        if !self.alias.is_some() {
+            return self.near_finished_flat(x, z, reach);
+        }
         self.images(x, z)
             .any(|(x, z)| self.near_finished_flat(x, z, reach))
     }
@@ -511,6 +514,9 @@ impl Ranges<'_> {
             || self.in_band(x, z, 1 + reach)
     }
     pub(super) fn in_range(&self, x: i32, z: i32, margin: i32) -> bool {
+        if !self.alias.is_some() {
+            return self.in_range_flat(x, z, margin);
+        }
         self.images(x, z)
             .any(|(x, z)| self.in_range_flat(x, z, margin))
     }

@@ -1008,8 +1008,7 @@ impl DecorationWorld for World<'_> {
         let mut seen = [0u64; 128];
         let mut seen_spill = Vec::new();
         let mut last = None;
-        let mut section = 0;
-        while let Some(values) = biomes.section(section) {
+        for values in biomes.distinct_sections() {
             for &id in values {
                 if last == Some(id) {
                     continue;
@@ -1026,7 +1025,6 @@ impl DecorationWorld for World<'_> {
                     seen_spill[spill_word] |= 1 << (id.0 % 64);
                 }
             }
-            section += 1;
         }
         let count = seen
             .iter()

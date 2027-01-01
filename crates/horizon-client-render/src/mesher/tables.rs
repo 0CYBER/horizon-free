@@ -745,6 +745,14 @@ impl MeshTables {
                 ALL_VISIBLE
             };
         }
+        // A palette all of one kind answers without the blocks: most hidden sections underground.
+        let listed = !section.blocks.is_global();
+        if listed && !section.blocks.maybe_has(opaque) {
+            return ALL_VISIBLE;
+        }
+        if listed && !section.blocks.maybe_has(|id| !opaque(id)) {
+            return 0;
+        }
         let mut blocks = [0; 4096];
         section.unpack(&mut blocks);
         let mut open = [0; 256];

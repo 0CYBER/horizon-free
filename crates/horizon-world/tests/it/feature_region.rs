@@ -131,6 +131,50 @@ fn rejects_incompatible_regions_and_routes_negative_chunk_coordinates() {
     ));
     assert_eq!(region.block([0, 7, 0]).unwrap(), BlockStateId(0));
 }
+/// A block is found in its own chunk whatever order the chunks came in, in a
+/// full rectangle and in one with a gap; a chunk outside on any side is missing.
+#[test]
+fn finds_each_chunk_of_a_rectangle_and_none_outside_it() {
+    let registry = registry();
+    let context = WorldGenerationContext::new(0, 16, 8);
+    let rectangle: Vec<(i32, i32)> = (-2..1).flat_map(|x| (4..6).map(move |z| (x, z))).collect();
+    let gapped: Vec<(i32, i32)> = rectangle
+        .iter()
+        .copied()
+        .filter(|&c| c != (-1, 5))
+        .collect();
+    for positions in [&rectangle, &gapped] {
+        let chunks = (positions.iter().rev())
+            .map(|&(x, z)| {
+                TerrainChunk::new(ChunkPos::new(x, z), 0, 16, &registry, Properties).unwrap()
+            })
+            .collect();
+        let mut region = TerrainRegion::new(chunks, context).unwrap();
+        let state = |i: usize| BlockStateId([2, 3, 4, 5, 6, 7][i]);
+        for (i, &(x, z)) in positions.iter().enumerate() {
+            region
+                .set_block_worldgen([x * 16, 3, z * 16 + 15], state(i))
+                .unwrap();
+        }
+        for x in -3..3 {
+            for z in 2..8 {
+                let read = region.block([x * 16, 3, z * 16 + 15]);
+                match positions.iter().position(|&c| c == (x, z)) {
+                    Some(i) => assert_eq!(read.unwrap(), state(i), "{x} {z}"),
+                    None => assert!(read.is_err(), "{x} {z}"),
+                }
+            }
+        }
+        assert!(region.block([i32::MAX, 3, 79]).is_err());
+        assert!(region.block([i32::MIN, 3, 79]).is_err());
+        // The chunks themselves have the blocks too, not only a lookup that agrees with itself.
+        for chunk in region.into_chunks() {
+            let at = (chunk.position().x, chunk.position().z);
+            let i = positions.iter().position(|&c| c == at).unwrap();
+            assert_eq!(chunk.block(0, 3, 15), state(i), "{at:?}");
+        }
+    }
+}
 /// The column scan matches reading block by block: from inside and outside
 /// the build range, both ways, across all-air and mixed sections.
 #[test]

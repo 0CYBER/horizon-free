@@ -338,9 +338,10 @@ pub fn block_state(
             .properties
             .insert((*k).to_owned(), (*v).to_owned());
     }
-    registry
-        .resolve(&descriptor)
-        .ok()
+    // Without properties it is the default state: no need to find it by its properties.
+    (!properties.is_empty())
+        .then(|| registry.resolve(&descriptor).ok())
+        .flatten()
         .or_else(|| registry.default_state(&descriptor.name))
         .unwrap_or_else(|| registry.default_state("minecraft:air").unwrap())
 }
@@ -570,7 +571,8 @@ impl PieceFrame {
         if c.chunk_box.is_inside(pos) {
             c.world.block(pos)
         } else {
-            Ok(c.state("air"))
+            let registry = &c.resources.registry;
+            Ok(registry.default_state("minecraft:air").unwrap())
         }
     }
     pub fn is_interior(&self, c: &mut PieceContext<'_>, x: i32, y: i32, z: i32) -> Result<bool> {
