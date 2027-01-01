@@ -684,8 +684,9 @@ impl super::Adapter {
 
         private_caps.set(
             super::PrivateCapabilities::BUFFER_ALLOCATION,
-            extensions.contains("GL_EXT_buffer_storage")
-                || extensions.contains("GL_ARB_buffer_storage"),
+            (extensions.contains("GL_EXT_buffer_storage")
+                || extensions.contains("GL_ARB_buffer_storage"))
+                && !(cfg!(windows) && stale_persistent_maps(&vendor, full_ver)),
         );
         private_caps.set(
             super::PrivateCapabilities::SHADER_BINDING_LAYOUT,
@@ -1516,6 +1517,14 @@ unsafe impl Sync for super::Adapter {}
 #[cfg(send_sync)]
 unsafe impl Send for super::Adapter {}
 
+/// Horizon patch (#32824): Intel's Windows drivers below OpenGL 4.4 offer
+/// `GL_ARB_buffer_storage`, but a texture copy from a reused, still mapped buffer can read what
+/// the buffer held at its first copy. Without buffer storage, uploads come from client memory,
+/// which GL reads during the call.
+fn stale_persistent_maps(vendor: &str, desktop_version: Option<(u8, u8)>) -> bool {
+    vendor.to_lowercase().contains("intel") && desktop_version.is_some_and(|v| v < (4, 4))
+}
+
 /// The sampled-texture (and sampler) limit per shader stage of a context whose vertex and
 /// fragment stages hold `vertex` and `fragment` texture units: both stages must fit, GL
 /// guarantees 16, and the arrays hold `MAX_TEXTURE_SLOTS`.
@@ -1541,6 +1550,19 @@ mod tests {
         assert_eq!(texture_unit_limit(0, 0), 16);
         // The shared limit is the lower of the two stages.
         assert_eq!(texture_unit_limit(16, 32), 16);
+    }
+
+    /// #32824: the pause menu drew the atlas's first rows on an Intel HD Graphics 2500.
+    #[test]
+    fn old_intel_drivers_upload_from_client_memory() {
+        let stale = |vendor, version| {
+            let version = Adapter::parse_full_version(version).unwrap();
+            super::stale_persistent_maps(vendor, Some(version))
+        };
+        assert!(stale("Intel", "4.0.0 - Build 10.18.10.5161"));
+        assert!(!stale("Intel", "4.6.0 - Build 31.0.101.2115"));
+        assert!(!stale("NVIDIA Corporation", "4.3.0 NVIDIA 391.35"));
+        assert!(!super::stale_persistent_maps("Intel", None));
     }
 
     #[test]
