@@ -41,6 +41,7 @@ struct Citizen {
     events: Events,
     ages: Arc<Mutex<Vec<(u32, Option<i32>)>>>,
     panic_on: Arc<AtomicU32>,
+    deeds: Deeds,
 }
 
 #[mod_api::horizon_part]
@@ -59,6 +60,14 @@ impl EntityPart for Citizen {
             .unwrap()
             .push((id, event.entity.tick_count(host)));
         self.events.lock().unwrap().push((id, "tick"));
+        for &(_, deed) in self.deeds.lock().unwrap().iter().filter(|d| d.0 == id) {
+            match deed {
+                Deed::Move(other, to) => {
+                    assert!(host.entity(other).unwrap().teleport_to(host, to, None));
+                }
+                Deed::Discard(other) => assert!(host.entity(other).unwrap().discard(host)),
+            }
+        }
         if self.panic_on.load(Ordering::Relaxed) == id {
             panic!("citizen tick boom");
         }
@@ -72,6 +81,7 @@ struct Declare {
     events: Events,
     ages: Arc<Mutex<Vec<(u32, Option<i32>)>>>,
     panic_on: Arc<AtomicU32>,
+    deeds: Deeds,
     each: bool,
 }
 
@@ -85,6 +95,7 @@ impl Hooks for Declare {
                     events: self.events.clone(),
                     ages: self.ages.clone(),
                     panic_on: self.panic_on.clone(),
+                    deeds: self.deeds.clone(),
                 },
             );
         }
@@ -108,11 +119,20 @@ impl Hooks for Declare {
     }
 }
 
+/// What a citizen's tick also does to another mob, by the id of the citizen that does it.
+type Deeds = Arc<Mutex<Vec<(u32, Deed)>>>;
+#[derive(Clone, Copy)]
+enum Deed {
+    Move(u32, [f64; 3]),
+    Discard(u32),
+}
+
 /// The test's handles into the fixture's listeners.
 struct Levers {
     events: Events,
     ages: Arc<Mutex<Vec<(u32, Option<i32>)>>>,
     panic_on: Arc<AtomicU32>,
+    deeds: Deeds,
 }
 
 const CITIZEN_A: u32 = 81;
@@ -126,12 +146,14 @@ fn with_citizens(each: bool, test: impl FnOnce(&mut Game<'_>, Levers)) {
         events: Arc::default(),
         ages: Arc::default(),
         panic_on: Arc::new(AtomicU32::new(0)),
+        deeds: Arc::default(),
         each,
     };
     let levers = Levers {
         events: declare.events.clone(),
         ages: declare.ages.clone(),
         panic_on: declare.panic_on.clone(),
+        deeds: declare.deeds.clone(),
     };
     mod_platform::__private::initialize().expect("test registration requires the mod API runtime");
     let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Registration);
@@ -211,6 +233,46 @@ fn a_template_mob_hears_its_own_tick_after_the_template_tick_each_pass() {
                 (CITIZEN_B, Some(2)),
             ]
         );
+        // The mob after it sees what a citizen's tick did to another one: the trader
+        // pushes the citizen moved beside it, whose own turn is over.
+        let moved = |game: &Game<'_>| {
+            game.mobs
+                .iter()
+                .find(|m| m.id == CITIZEN_A)
+                .unwrap()
+                .velocity
+        };
+        assert_eq!(moved(game).x, 0.0);
+        let beside_the_trader = Deed::Move(CITIZEN_A, [4.75, 80.0, 0.5]);
+        *l.deeds.lock().unwrap() = vec![(CITIZEN_B, beside_the_trader)];
+        game.tick_creature_entities().unwrap();
+        assert!(
+            moved(game).x < 0.0,
+            "the trader did not push the moved citizen"
+        );
+        // A mob discarded in another's tick gets no turn.
+        *l.deeds.lock().unwrap() = vec![(CITIZEN_A, Deed::Discard(CITIZEN_B))];
+        game.tick_creature_entities().unwrap();
+        l.deeds.lock().unwrap().clear();
+        assert_eq!(l.ages.lock().unwrap().last(), Some(&(CITIZEN_A, Some(4))));
+        // A crowd of them: each tick makes a row or two again, not the crowd's (#32591).
+        let kind = game.mobs[0].kind.clone();
+        for i in 0..60 {
+            let at = Vec3::new(
+                1.0 + f64::from(i % 8) * 1.5,
+                90.0 + f64::from(i / 8) * 3.0,
+                8.5,
+            );
+            let mut mob = Mob::new(200 + i, Arc::clone(&kind), at, 0.0);
+            mob.no_ai = true;
+            mob.no_gravity = true;
+            game.mobs.push(mob);
+        }
+        let rows = &super::super::borrowed_tick::CALLBACK_ROWS;
+        rows.set(0);
+        game.tick_creature_entities().unwrap();
+        assert_eq!(counter(game, 259), 1, "the last of the crowd was told");
+        assert!(rows.get() <= 3 * game.mobs.len(), "{} rows", rows.get());
     });
 }
 

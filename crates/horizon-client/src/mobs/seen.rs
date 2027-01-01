@@ -191,6 +191,21 @@ impl Clone for VehicleView {
     }
 }
 
+/// Reserves `rows` row numbers no mob carries yet.
+fn reserve_rows(rows: usize) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(rows as u64, Ordering::Relaxed)
+}
+/// Whether the view of `m` reads the active item tables (equipment visibility,
+/// villager food), which can change without a write to the mob. A native
+/// replacement can also change food points.
+fn reads_items(m: &Mob) -> bool {
+    !m.extra.equipment.is_empty()
+        || (m.species() == Species::Villager
+            && villager::ext(m).is_some_and(|e| !e.inventory.is_empty()))
+}
+
 /// Each filtered pass reserves a fresh range of row numbers. A number matches only
 /// the same untouched mob in the same slot of the immediately preceding snapshot,
 /// even across compaction, level swaps and removal followed by reuse of an id.
@@ -206,27 +221,76 @@ impl VehicleViews {
         rows: &mut Vec<Seen>,
         view: impl Fn(&Mob) -> Seen,
     ) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let first = NEXT.fetch_add(mobs.len() as u64, Ordering::Relaxed);
+        let first = reserve_rows(mobs.len());
         rows.truncate(mobs.len());
         rows.reserve(mobs.len() - rows.len());
         let mut i = 0;
         // Only record the row number here. Normal list writes call Joined::touch.
         mobs.for_each_quiet(|m| {
-            // Equipment visibility and villager food read the active item
-            // tables. A native replacement can also change food points.
-            let uses_items = !m.extra.equipment.is_empty()
-                || (m.species() == Species::Villager
-                    && villager::ext(m).is_some_and(|e| !e.inventory.is_empty()));
             if i == rows.len() {
                 rows.push(view(m));
-            } else if uses_items || m.vehicle_view.0 != self.first + i as u64 {
+            } else if reads_items(m) || m.vehicle_view.0 != self.first + i as u64 {
                 rows[i] = view(m);
             }
             m.vehicle_view = VehicleView(first + i as u64);
             i += 1;
         });
         self.first = first;
+    }
+}
+
+/// Which rows of a mob pass are still current after a host callback. Every mutable
+/// loan of a mob clears its number ([`crate::join_seq::Joined::touch`]), so a number
+/// that still matches covers the whole time since the row was made: the callback, and
+/// what other mobs' turns did to this one before it.
+#[derive(Default)]
+pub struct CallbackViews {
+    first: u64,
+    /// The list's ids, in order, when every row was last made.
+    ids: Vec<u32>,
+}
+
+/// What [`CallbackViews::check`] says of one place in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    Current,
+    /// The same mob, perhaps changed: make its row again.
+    Stale,
+    /// Another mob stands here: make every row again.
+    Moved,
+}
+
+impl CallbackViews {
+    /// Every row was just made from `mobs`.
+    pub fn rebuilt(&mut self, mobs: &mut crate::join_seq::JoinList<Mob>) {
+        self.first = reserve_rows(mobs.len());
+        self.ids.clear();
+        mobs.for_each_quiet(|m| {
+            let row = self.first + self.ids.len() as u64;
+            self.ids.push(m.id);
+            Self::number(m, row);
+        });
+    }
+    /// The row of the mob at `index` was just made again.
+    pub fn refreshed(&self, mobs: &mut crate::join_seq::JoinList<Mob>, index: usize) {
+        mobs.update_quiet(index, |m| Self::number(m, self.first + index as u64));
+    }
+    /// Whether `mobs` can hold the same mobs in the same places ([`Self::check`] tells of each).
+    pub fn same_len(&self, mobs: &[Mob]) -> bool {
+        self.ids.len() == mobs.len()
+    }
+    #[inline]
+    pub fn check(&self, index: usize, m: &Mob) -> RowState {
+        if m.vehicle_view.0 == self.first + index as u64 {
+            RowState::Current
+        } else if self.ids[index] == m.id {
+            RowState::Stale
+        } else {
+            RowState::Moved
+        }
+    }
+    /// A row that reads the item tables gets no number: it is made again every time.
+    fn number(m: &mut Mob, row: u64) {
+        m.vehicle_view = VehicleView(if reads_items(m) { 0 } else { row });
     }
 }

@@ -11,7 +11,7 @@ use horizon_client::{
     health::{DamageLevel, LentLevel},
     join_seq::JoinList,
     mobs::{
-        MobType, PendingPushes,
+        CallbackViews, MobType, PendingPushes, RowState,
         ai::{BreathingPause, TickProgress},
         player_selection::{PlayerSelection, TickPlayer},
         seen_grid::SeenGrid,
@@ -20,6 +20,12 @@ use horizon_client::{
     },
 };
 use std::collections::{HashMap, HashSet};
+
+#[cfg(test)]
+thread_local! {
+    /// Rows made again after host callbacks on this thread.
+    pub(super) static CALLBACK_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Route each player event to the player selected when it was emitted.
 /// Untagged events go to the tick's guest binding, or to the player a goal
@@ -420,7 +426,8 @@ impl Game<'_> {
                 pass.slots
                     .refresh_breathing(cursor, seen(&mobs[i], pass.uuid, world_items!(self)));
             } else {
-                pass.slots.rebuild_after_callback(self, &mobs, pass.uuid);
+                pass.slots
+                    .refresh_after_callback(&mut mobs, |m| seen(m, pass.uuid, world_items!(self)));
             }
         };
         laps.lap("creature_loop");
@@ -1150,6 +1157,8 @@ struct TickSnapshot<'a> {
     villager_slots: Vec<u32>,
     index: FxHashMap<u32, u32>,
     positions: Option<FxHashMap<u32, usize>>,
+    /// Which rows are still current, from the first rebuild after a callback on.
+    views: CallbackViews,
     grid: SeenGrid,
     keep: Vec<bool>,
 }
@@ -1193,6 +1202,7 @@ impl<'a> TickSnapshot<'a> {
             villager_slots,
             index,
             positions,
+            views: CallbackViews::default(),
             grid,
             keep,
         }
@@ -1227,29 +1237,66 @@ impl<'a> TickSnapshot<'a> {
         self.grid.update(slot, self.snapshot[slot].bounds);
     }
 
-    fn rebuild_after_callback(
-        &mut self,
-        game: &Game<'_>,
-        mobs: &JoinList<Mob>,
-        uuid: Option<[i32; 4]>,
-    ) {
-        let snapshot = &mut *self.snapshot;
+    /// Brings the rows to the list a host callback gave back. Most callbacks leave the
+    /// list's order alone and write a few mobs at most: only the rows of the mobs written
+    /// since their row was made are made again.
+    fn refresh_after_callback(&mut self, mobs: &mut JoinList<Mob>, view: impl Fn(&Mob) -> Seen) {
+        if self.positions.is_none() || !self.views.same_len(mobs) {
+            return self.rebuild_after_callback(mobs, view);
+        }
+        for i in 0..mobs.len() {
+            let m = &mobs[i];
+            match self.views.check(i, m) {
+                RowState::Current => continue,
+                RowState::Stale => {}
+                RowState::Moved => return self.rebuild_after_callback(mobs, view),
+            }
+            let slot = self.index[&m.id] as usize;
+            let fresh = self.row_of(slot, view(m));
+            // The lists by species are made with all the rows. Its own turn can have
+            // changed its species too, and `publish` keeps only `species_slots`.
+            let listed = |slots: &[u32]| slots.binary_search(&(slot as u32)).is_ok();
+            if self.snapshot[slot].species != fresh.species
+                || listed(&self.villager_slots) != (fresh.species == Species::Villager)
+                || listed(&self.solid_slots) != fresh.may_block_mobs()
+            {
+                return self.rebuild_after_callback(mobs, view);
+            }
+            self.grid.update(slot, fresh.bounds);
+            self.snapshot[slot] = fresh;
+            self.views.refreshed(mobs, i);
+        }
+        // The callback can have written the blocks under the villagers' sites.
+        self.village = VillageIndex::default();
+    }
+
+    /// Slot `slot`'s row, from the view of its mob as it is now.
+    fn row_of(&self, slot: usize, mut s: Seen) -> Seen {
+        #[cfg(test)]
+        CALLBACK_ROWS.set(CALLBACK_ROWS.get() + 1);
+        let keep = self.keep.get(slot).copied().unwrap_or(true);
+        s.alive &= keep;
+        s.removed |= !keep;
+        s
+    }
+
+    fn rebuild_after_callback(&mut self, mobs: &mut JoinList<Mob>, view: impl Fn(&Mob) -> Seen) {
         let current: FxHashMap<_, _> = mobs.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
-        for (slot, s) in snapshot.iter_mut().enumerate() {
-            if let Some(&i) = current.get(&s.id) {
-                *s = seen(&mobs[i], uuid, world_items!(game));
-                s.alive &= self.keep.get(slot).copied().unwrap_or(true);
-                s.removed |= !self.keep.get(slot).copied().unwrap_or(true);
+        for slot in 0..self.snapshot.len() {
+            if let Some(&i) = current.get(&self.snapshot[slot].id) {
+                self.snapshot[slot] = self.row_of(slot, view(&mobs[i]));
             } else {
+                let s = &mut self.snapshot[slot];
                 s.alive = false;
                 s.removed = true;
             }
         }
-        for m in mobs {
+        let snapshot = &mut *self.snapshot;
+        for m in mobs.iter() {
             if let std::collections::hash_map::Entry::Vacant(entry) = self.index.entry(m.id) {
                 let slot = snapshot.len();
                 entry.insert(slot as u32);
-                snapshot.push(seen(m, uuid, world_items!(game)));
+                snapshot.push(view(m));
             }
         }
         self.villager_slots.clear();
@@ -1266,6 +1313,7 @@ impl<'a> TickSnapshot<'a> {
         }
         self.grid.rebuild(snapshot.iter().map(|s| s.bounds));
         self.positions = Some(current);
+        self.views.rebuilt(mobs);
     }
 
     /// A callback can remove a row before we reach its original slot.
@@ -1999,3 +2047,7 @@ mod weapon_guest_routing_tests {
 #[cfg(test)]
 #[path = "mob_tick_access_tests.rs"]
 mod mob_tick_access_tests;
+
+#[cfg(test)]
+#[path = "callback_rows_tests.rs"]
+mod callback_rows_tests;
