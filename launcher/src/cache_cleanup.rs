@@ -482,7 +482,8 @@ fn delete_unit(
         rebase_managed_root(path, &game_home, &real_game_home)
     });
     let path = rebased.as_deref().unwrap_or(path);
-    let registry = Registry::with_release(&real_data, Release::Close)
+    // Unlocked when done: a process the launcher starts meanwhile must not keep the unit busy.
+    let registry = Registry::with_release(&real_data, Release::Unlock)
         .map_err(|error| Error::from(error).on(&data))?;
     registry.remove_unit(path, |directory, is_directory| {
         Access::for_unit(path)?.check(proof)?;

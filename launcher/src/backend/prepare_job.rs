@@ -237,6 +237,7 @@ fn run(
     }
     #[cfg(not(target_os = "android"))]
     {
+        use horizon_platform::mod_package::locks::{locked, LockMode};
         let (cmd, minecraft, sounds) = super::preparer(tag, minecraft, from, log, stop)?;
         if stop.requested() {
             return Err(cancelled());
@@ -255,8 +256,9 @@ fn run(
                     .open(&lock)
             })
             .map_err(|e| format!("{}: {e}", lock.display()))?;
-        job.try_lock()
-            .map_err(|e| format!("{}: {e}", lock.display()))?;
+        // Unlocked when done: a process the launcher starts meanwhile must not keep the job.
+        let _job =
+            locked(job, LockMode::Exclusive).map_err(|e| format!("{}: {e}", lock.display()))?;
         let resources = super::resources_at(&version);
         let say = |line: &str| log(line.to_string());
         let id = getrandom::u64().map_err(|e| e.to_string())?;
