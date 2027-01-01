@@ -3,13 +3,17 @@
 //! debug overlay's GUI scale. The statuses live in `debug-profile.json`
 //! (`horizon_client::debug_entries`).
 //! https://mcsrc.dev/2/26.3/net/minecraft/client/gui/screens/debug/DebugOptionsScreen
-use super::{Game, Screen};
+use super::{
+    Game, Screen,
+    screen_info::{Tr, tr},
+};
 use horizon_client::{
     debug_entries::{Category, Entry, Profile, Status, search},
     hud::HudBatch,
     options_file::V,
     text::Text,
     ui::{self, EditBox, Scroll},
+    widgets::{self, Narratable, ScreenInfo, What},
 };
 use mod_api::{DebugChart, DebugEntryStatus};
 use winit::event::{ElementState, KeyEvent};
@@ -96,6 +100,22 @@ const BUTTONS: [(Status, &str, u32); 3] = [
     (Status::InOverlay, "debug.entry.overlay", OVERLAY),
     (Status::AlwaysOn, "debug.entry.always", WARNING),
 ];
+
+/// `OptionEntry.narrateButton`: what the entry is set to now, then the button's
+/// text, with a cycle button's usage while it can be pressed. Its booleans
+/// both show the same text, so that is also the value a press moves to.
+fn status_button(name: &str, now: Status, button: Status, label: &str, tr: Tr<'_>) -> What {
+    let now_key = match now {
+        Status::AlwaysOn => "debug.entry.currently.alwaysOn",
+        Status::InOverlay => "debug.entry.currently.inOverlay",
+        Status::Never => "debug.entry.currently.never",
+    };
+    What::NamedCycle {
+        title: tr("options.generic_value", &[&tr(now_key, &[name]), label]),
+        next: label.to_owned(),
+        active: now != button,
+    }
+}
 
 /// The path of the entry `id` names, if there is one: a vanilla id with or without
 /// `minecraft:`, or a mod's own id, which that prefix never goes in front of.
@@ -241,30 +261,36 @@ impl Game<'_> {
     }
     /// `debugGuiScale`'s button: `GUI Scale: Unchanged`, `Auto` or the scale.
     fn debug_gui_scale_label(&self) -> Text {
-        let value = match self.settings.file.int("debugGuiScale") {
-            -1 => Text::translate("options.debugGuiScale.unchanged", &[]),
-            0 => Text::translate("options.guiScale.auto", &[]),
-            n => Text::literal(n.to_string()),
-        };
+        let value = Self::debug_gui_scale_value(self.settings.file.int("debugGuiScale"));
         Text::translate(
             "options.generic_value",
             &[Text::translate("options.guiScale", &[]), value],
         )
     }
+    fn debug_gui_scale_value(scale: i32) -> Text {
+        match scale {
+            -1 => Text::translate("options.debugGuiScale.unchanged", &[]),
+            0 => Text::translate("options.guiScale.auto", &[]),
+            n => Text::literal(n.to_string()),
+        }
+    }
     /// `ClampingLazyMaxIntRange(-1, window.calculateScale(0, unicode))` as a
     /// CycleButton: the next value, or the previous one with Shift.
-    fn cycle_debug_gui_scale(&mut self, back: bool) {
+    fn next_debug_gui_scale(&self, back: bool) -> i32 {
         let size = self.renderer.as_ref().map_or([1280, 720], |r| {
             [r.config.width as i32, r.config.height as i32]
         });
         let max = horizon_client::window::calculate_scale(size, 0, self.settings.force_unicode);
         let current = self.settings.file.int("debugGuiScale").clamp(-1, max);
-        let next = match (back, current) {
+        match (back, current) {
             (false, c) if c >= max => -1,
             (false, c) => c + 1,
             (true, -1) => max,
             (true, c) => c - 1,
-        };
+        }
+    }
+    fn cycle_debug_gui_scale(&mut self, back: bool) {
+        let next = self.next_debug_gui_scale(back);
         self.settings.file.set("debugGuiScale", V::Int(next));
         self.settings.save(&Self::options_path());
     }
@@ -300,11 +326,21 @@ impl Game<'_> {
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         let (title_x, header_top, lines) = self.debug_options_header(w);
         let gui_scale_label = self.debug_gui_scale_label();
+        let next_gui_scale = self.next_debug_gui_scale(self.has_shift_down());
+        widgets::begin_screen(|| ScreenInfo::new("debug_options", tr("debug.options.title", &[])));
         let s = self.debug_options.as_mut().unwrap();
         let first = batch.vertices.len();
         let left = row_left(w);
         let inside = cursor.1 >= top && cursor.1 < bottom;
         let mut tooltip = None;
+        let list = widgets::key_of(&"debug options");
+        widgets::narratable(|| {
+            let hovered = (inside && ui::hovered(cursor, left, top, ROW_WIDTH, bottom - top))
+                .then(|| ((cursor.1 - top - 2.0 + s.scroll.amount.trunc()) / ITEM).floor())
+                .filter(|&row| row >= 0.0 && row < rows.len() as f32);
+            let rect = [0.0, top, w, bottom - top];
+            Narratable::container_list(rows.len(), hovered.map(|row| row as usize), rect).key(list)
+        });
         for (i, row) in rows.iter().enumerate() {
             let y = top + 2.0 - s.scroll.amount.trunc() + i as f32 * ITEM;
             if y + ITEM < top || y > bottom {
@@ -319,6 +355,11 @@ impl Game<'_> {
                     let lw = atlas.font.width_text(&label);
                     let lx = (cx + (ROW_WIDTH - 4.0) / 2.0 - (lw + 8.0) / 2.0).floor() + 4.0;
                     batch.text_styled(atlas, &label, lx, cy + 4.0, u32::MAX, true);
+                    widgets::narratable(|| {
+                        Narratable::text(label.plain(), [lx - 4.0, cy, lw + 8.0, 17.0])
+                            .without_tooltip()
+                            .child_of(list, i)
+                    });
                 }
                 Row::Option(entry) => {
                     let allowed = entry.reduced || !reduced;
@@ -339,6 +380,14 @@ impl Game<'_> {
                         });
                         let hover = inside && ui::hovered(cursor, x, cy, BUTTON, 16.0);
                         ui::button(batch, atlas, x, cy, BUTTON, 16.0, &label, !selected, hover);
+                        widgets::last_narratable(|n| {
+                            n.what =
+                                status_button(entry.path, status, status_of, &label.plain(), &tr);
+                            n.key = widgets::key_of(&(entry.path, key));
+                            n.hovered = Some(hover);
+                            n.hint = Some(String::new());
+                            n.parent = Some((list, i));
+                        });
                     }
                     if !allowed && inside && ui::hovered(cursor, cx, y, xs[0] - cx, ITEM) {
                         tooltip = Some(Text::translate("debug.options.notAllowed.tooltip", &[]));
@@ -363,6 +412,12 @@ impl Game<'_> {
         s.search.y = header_top;
         let hovered = s.search.hovered_at(cursor);
         s.search.draw_hovered(batch, atlas, None, hovered);
+        // The header's box is added before the list.
+        widgets::last_narratable_at(0, |n| {
+            if let What::EditBox { message, .. } = &mut n.what {
+                *message = tr("debug.options.search", &[]);
+            }
+        });
         if s.search.value.is_empty() {
             let hint = Text::translate("debug.options.search", &[])
                 .with_color(HINT)
@@ -414,6 +469,15 @@ impl Game<'_> {
                 active[i],
                 hover,
             );
+            if i == 2 {
+                widgets::last_narratable(|n| {
+                    n.what = What::Cycle {
+                        message: label.plain(),
+                        next: Self::debug_gui_scale_value(next_gui_scale).plain(),
+                        active: true,
+                    };
+                });
+            }
             if i == 2 && hover {
                 tooltip = Some(Text::translate("options.debugGuiScale.tooltip", &[]));
             }
@@ -650,6 +714,26 @@ mod tests {
         assert_eq!(row_left(427.0), 38.0);
         assert_eq!(button_xs(40.0), [206.0, 266.0, 326.0]);
         assert_eq!(footer(427.0, 240.0), ([2.0, 126.0, 250.0, 364.0], 213.0));
+    }
+
+    /// `OptionEntry.narrateButton`: the entry's present status, then the button.
+    #[test]
+    fn a_status_button_says_the_entry_its_status_and_itself() {
+        let tr = |key: &str, args: &[&str]| format!("{key}({})", args.join(", "));
+        let button = |of, label: &str| status_button("fps", Status::AlwaysOn, of, label, &tr);
+        assert_eq!(
+            button(Status::InOverlay, "In Overlay"),
+            What::NamedCycle {
+                title: "options.generic_value(debug.entry.currently.alwaysOn(fps), In Overlay)"
+                    .into(),
+                next: "In Overlay".into(),
+                active: true,
+            }
+        );
+        assert!(matches!(
+            button(Status::AlwaysOn, "Always"),
+            What::NamedCycle { active: false, .. }
+        ));
     }
 
     /// F3+F6 interrupts every screen whose Esc would close it
