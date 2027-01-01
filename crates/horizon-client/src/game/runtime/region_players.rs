@@ -47,17 +47,23 @@ impl Game<'_> {
     /// Kicks the player `uuid` in the region that holds them (a task that follows them); nothing when no other
     /// game holds them.
     pub(super) fn kick_away(&mut self, uuid: u128, reason: Tag) {
-        let away = self
-            .lan
-            .as_ref()
-            .is_some_and(|h| h.hub.roster_others_list().iter().any(|e| e.uuid == uuid));
-        if !away {
-            return;
+        let away = (self.lan.as_ref()).and_then(|h| {
+            (h.hub.roster_others_list().iter())
+                .find(|e| e.uuid == uuid)
+                .map(|e| e.conn)
+        });
+        if let Some(conn) = away {
+            self.kick_away_conn(uuid, conn, reason);
         }
+    }
+
+    /// Kicks the player `uuid` as long as they are on `conn`: by the time the task runs they can have left, and be
+    /// back with another connection.
+    fn kick_away_conn(&mut self, uuid: u128, conn: u32, reason: Tag) {
         self.regions.tasks.entity(
             uuid,
             move |owner| {
-                owner.kick_uuid_here(uuid, reason);
+                owner.kick_conn(conn, reason);
             },
             None,
             self.regions.abandoned.as_deref(),
@@ -69,10 +75,11 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
-        let uuids = std::mem::take(&mut host.hub.away_duplicates);
-        for uuid in uuids {
-            self.kick_away(
+        let duplicates = std::mem::take(&mut host.hub.away_duplicates);
+        for (uuid, conn) in duplicates {
+            self.kick_away_conn(
                 uuid,
+                conn,
                 horizon_protocol::text::translatable("multiplayer.disconnect.duplicate_login", &[]),
             );
         }

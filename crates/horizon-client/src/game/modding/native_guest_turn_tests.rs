@@ -15,6 +15,28 @@ use std::sync::{
     atomic::{AtomicI32, AtomicUsize},
 };
 
+/// A player on `conn` who is still logging in.
+pub(in crate::game) fn guest(conn: u32, uuid: u128) -> Guest {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    Guest::new(
+        Joined {
+            conn,
+            uuid,
+            name: format!("guest{uuid}"),
+            properties: Vec::new(),
+            info: ClientInformation::new(8),
+            brand: String::new(),
+            sender: PlayerSender::new(tx, Arc::new(AtomicUsize::new(0))),
+            latency: Arc::new(AtomicI32::new(0)),
+            address: "127.0.0.1:1".parse().unwrap(),
+            expected: false,
+        },
+        conn as i32,
+        [3.0, 64.0, 5.0],
+        10,
+    )
+}
+
 pub(in crate::game) fn with_guests(test: impl FnOnce(&mut super::Game<'_>)) {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     with_guests_at(root, test);
@@ -53,24 +75,7 @@ pub(in crate::game) fn with_guests_at(
         };
         game.lan_host(settings, net, config).unwrap();
         for id in [12, 13] {
-            let (tx, _rx) = std::sync::mpsc::channel();
-            let mut guest = Guest::new(
-                Joined {
-                    conn: id,
-                    uuid: u128::from(id),
-                    name: format!("guest{id}"),
-                    properties: Vec::new(),
-                    info: ClientInformation::new(8),
-                    brand: String::new(),
-                    sender: PlayerSender::new(tx, Arc::new(AtomicUsize::new(0))),
-                    latency: Arc::new(AtomicI32::new(0)),
-                    address: "127.0.0.1:1".parse().unwrap(),
-                    expected: false,
-                },
-                id as i32,
-                [3.0, 64.0, 5.0],
-                10,
-            );
+            let mut guest = guest(id, u128::from(id));
             guest.placed = true;
             game.lan.as_mut().unwrap().hub.guests.push(guest);
         }

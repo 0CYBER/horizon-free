@@ -586,8 +586,8 @@ pub struct Hub {
     /// `away_inbox` for it (a resident region, `regions.rs`).
     pub away: std::collections::HashSet<u32>,
     /// Players who logged in again from another place while a region holds them: the server's game asks their
-    /// region to kick them (`Game::kick_away_duplicates`).
-    pub away_duplicates: Vec<u128>,
+    /// region to kick them off the connection they had (`Game::kick_away_duplicates`).
+    pub away_duplicates: Vec<(u128, u32)>,
     /// The events of away players, by connection, shared by the server's hub and every region's
     /// ([`AwayInbox`]).
     pub(crate) away_inbox: Arc<AwayInbox>,
@@ -1441,8 +1441,9 @@ impl Hub {
                 }
                 // The player is away in a region: the server's game asks it to kick them (a task that follows the
                 // player), and the new login waits for the leave as it does here.
-                if self.remote_roster().iter().any(|e| e.uuid == uuid) {
-                    self.away_duplicates.push(uuid);
+                let away = (self.remote_roster().into_iter()).find(|e| e.uuid == uuid);
+                if let Some(conn) = away.map(|e| e.conn) {
+                    self.away_duplicates.push((uuid, conn));
                 }
             }
         }
