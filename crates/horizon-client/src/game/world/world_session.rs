@@ -55,6 +55,12 @@ impl Game<'_> {
                 self.open_options_at(true, horizon_client::options_ui::Page::Language)
             }
             Action::Sounds => self.open_options_at(true, horizon_client::options_ui::Page::Sound),
+            Action::Narrator => {
+                let back = self.has_shift_down();
+                super::narrator::step_status(&mut self.settings, back);
+                self.narrator_status_changed();
+                self.settings.save(&Self::options_path());
+            }
             Action::Credits => {
                 self.open_options_at(true, horizon_client::options_ui::Page::Credits)
             }

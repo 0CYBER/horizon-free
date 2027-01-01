@@ -150,6 +150,12 @@ impl GameNarrator {
             }
         }
     }
+    /// `Narrator.getNarrator().say(message, true, volume)`, called past
+    /// `GameNarrator`: said whatever the status, `Off` included.
+    pub fn say_always(&mut self, message: &str) {
+        self.log(message);
+        self.narrate(message, true);
+    }
     fn narrate(&mut self, message: &str, interrupt: bool) {
         let volume = self.volume;
         if let Some(sink) = &mut self.sink {
@@ -259,6 +265,9 @@ pub fn say_system_queued(message: &str) {
 }
 pub fn say_system_now(message: &str) {
     narrator().say_system_now(message);
+}
+pub fn say_always(message: &str) {
+    narrator().say_always(message);
 }
 pub fn update_status(status: Status, announcement: &str) {
     narrator().update_status(status, announcement);
@@ -407,6 +416,17 @@ mod tests {
                 Call::Say("Narrator : Narrates All".into(), true, 1.0)
             ]
         );
+    }
+
+    #[test]
+    fn the_onboarding_prompt_is_said_with_the_narrator_off() {
+        let (mut n, r) = narrator(Status::Off);
+        n.say_system_now("Options");
+        assert!(r.take().is_empty());
+        n.say_always("Press enter to enable the narrator");
+        let prompt = "Press enter to enable the narrator";
+        assert_eq!(r.take(), vec![Call::Say(prompt.into(), true, 1.0)]);
+        assert_eq!(n.recent(), [prompt]);
     }
 
     #[test]

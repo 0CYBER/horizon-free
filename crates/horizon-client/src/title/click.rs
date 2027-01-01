@@ -281,6 +281,7 @@ impl Title {
                 );
                 Action::None
             }
+            (Mode::Onboarding(_), Some(onboarding::NARRATOR)) => Action::Narrator,
             (Mode::Onboarding(_), Some(onboarding::SOUNDS)) => Action::Sounds,
             (Mode::Onboarding(_), Some(onboarding::ACCESSIBILITY)) => Action::Accessibility,
             (Mode::Onboarding(_), Some(onboarding::LANGUAGE)) => Action::Language,

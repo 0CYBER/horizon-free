@@ -1509,6 +1509,9 @@ impl Game<'_> {
         let screen = self.key_screen();
         if another_screen_is_front(&mut self.focus_screen, screen) {
             self.clear_screen_click_focus();
+            if let Some(title) = self.title.as_mut() {
+                title.focus_onboarding();
+            }
         }
     }
 

@@ -980,6 +980,16 @@ impl Loading {
             Action::Accessibility => self.open_menu_options(Page::Accessibility),
             Action::Language => self.open_menu_options(Page::Language),
             Action::Sounds => self.open_menu_options(Page::Sound),
+            Action::Narrator => {
+                let back = self.menu.modifiers.shift_key();
+                super::narrator::step_status(&mut self.settings, back);
+                super::narrator::update_status(
+                    self.settings.narrator(),
+                    &mut self.menu.pending_narrator_toast,
+                    Some,
+                );
+                self.save_menu_settings();
+            }
             Action::Credits => self.open_menu_options(Page::Credits),
             Action::Mods => {
                 if let Some(options) = &self.options {
@@ -1553,6 +1563,7 @@ impl Loading {
                 && !matches!(title.mode, horizon_client::title::Mode::MissingMods { .. })
             {
                 title.focused_button = None;
+                title.focus_onboarding();
             }
         }
         if self.menu.pending.is_some() {
@@ -1612,6 +1623,10 @@ impl Loading {
         } else if let Some(title) = &mut self.menu.title {
             title.mods = self.settings.mods.installed.len();
             title.poll_backup();
+            if self.window.as_ref().is_none_or(|w| w.has_focus()) && title.take_onboarding_prompt()
+            {
+                super::narrator::say_onboarding_prompt();
+            }
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.
                 self.settings.file.set(

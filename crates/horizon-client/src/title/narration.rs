@@ -252,6 +252,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::Multiplayer(screen) => {
                 return screen.button_narration(b.id, rect, &b.label, b.enabled);
             }
+            Mode::Onboarding(_) if b.id == onboarding::NARRATOR => {
+                let next = narration_text(horizon_narrator::status().next().key(), &[]);
+                return Narratable::cycle(b.label.clone(), next, rect, b.enabled);
+            }
             _ => return Narratable::button(b.label.clone(), rect, b.enabled),
         }
         // CommonButtons and FriendsButton narrate their `.narration`, and

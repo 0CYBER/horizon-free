@@ -191,6 +191,9 @@ impl Game<'_> {
         self.answer_graphics_api();
         if let Some(title) = &mut self.title {
             title.mods = self.settings.mods.installed.len();
+            if self.focused && title.take_onboarding_prompt() {
+                super::narrator::say_onboarding_prompt();
+            }
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.
                 self.settings.file.set(

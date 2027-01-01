@@ -7,7 +7,11 @@ use crate::{
     hud::{HudAtlas, HudBatch, rgba},
     lang,
 };
-use std::{cell::Cell, time::Instant};
+use horizon_narrator::Status;
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 /// `AccessibilityOnboardingScreen.TEXT_WIDGET_WIDTH`.
 const TEXT_WIDTH: f32 = 374.0;
@@ -17,6 +21,8 @@ const FOOTER: f32 = 33.0;
 /// `fadeInStart` runs for 2000 ms, `FADE_OUT_TIME` is 1000 ms.
 const FADE_IN_SECONDS: f32 = 2.0;
 const FADE_OUT_SECONDS: f32 = 1.0;
+/// `handleInitialNarrationDelay`: 40 ticks before the narrator's prompt.
+const PROMPT_DELAY: Duration = Duration::from_secs(2);
 
 /// The ids of the screen's buttons.
 pub(super) const NARRATOR: u8 = 80;
@@ -33,6 +39,9 @@ pub struct Onboarding {
     fade_out_start: Cell<Option<Instant>>,
     /// The widget alpha of the frame being drawn.
     alpha: Cell<f32>,
+    /// When the prompt's delay began, and whether it was said (`hasNarrated`).
+    prompt_start: Cell<Option<Instant>>,
+    prompted: Cell<bool>,
 }
 
 impl Onboarding {
@@ -42,6 +51,8 @@ impl Onboarding {
             fading_in: Cell::new(true),
             fade_out_start: Cell::new(None),
             alpha: Cell::new(1.0),
+            prompt_start: Cell::new(None),
+            prompted: Cell::new(false),
         }
     }
 
@@ -74,6 +85,13 @@ impl Onboarding {
             };
         }
         alpha
+    }
+
+    /// `handleInitialNarrationDelay` at `now`: whether the prompt is said.
+    fn prompt(&self, now: Instant) -> bool {
+        let start = self.prompt_start.get().unwrap_or(now);
+        self.prompt_start.set(Some(start));
+        now.saturating_duration_since(start) >= PROMPT_DELAY && !self.prompted.replace(true)
     }
 
     /// `onClose`: starts the fade out once.
@@ -158,10 +176,36 @@ pub(super) fn title_lines(atlas: &HudAtlas) -> Vec<String> {
     lines
 }
 
+/// The Narrator button (`Options.narrator`): its status, or
+/// `options.narrator.notavailable` without a narrator.
+fn narrator_label(speech: bool, status: Status) -> String {
+    let value = if speech {
+        status.key()
+    } else {
+        "options.narrator.notavailable"
+    };
+    translate(
+        "options.generic_value",
+        "%s: %s",
+        &[
+            &lang::get_or("options.narrator", "Narrator"),
+            &lang::get(value),
+        ],
+    )
+}
+
 impl Title {
     /// The first screen of a first launch (`addInitialScreens`).
     pub fn start_onboarding(&mut self) {
         self.set_mode(Mode::Onboarding(Onboarding::new()));
+    }
+
+    /// `setInitialFocus`, each time the screen comes to the front: Enter turns
+    /// the narrator on, as the prompt says.
+    pub fn focus_onboarding(&mut self) {
+        if matches!(self.mode, Mode::Onboarding(_)) && horizon_narrator::is_active() {
+            self.focused_button = Some(NARRATOR);
+        }
     }
 
     /// `onClose`: Escape and Continue fade the screen out.
@@ -169,6 +213,13 @@ impl Title {
         if let Mode::Onboarding(screen) = &self.mode {
             screen.close(Instant::now());
         }
+    }
+
+    /// Whether "Press enter to enable the narrator" is to be said now: once,
+    /// two seconds in, with a narrator there and the window active.
+    pub fn take_onboarding_prompt(&self) -> bool {
+        matches!(&self.mode, Mode::Onboarding(screen)
+            if horizon_narrator::is_active() && screen.prompt(Instant::now()))
     }
 
     /// Once the fade out is over the title follows and the owner stores that
@@ -198,18 +249,10 @@ impl Title {
                 trailing: icon,
                 action: None,
             };
-        // The Narrator button is inactive without a narrator, and shows
-        // `options.narrator.notavailable`.
-        let narrator = translate(
-            "options.generic_value",
-            "%s: %s",
-            &[
-                &lang::get_or("options.narrator", "Narrator"),
-                &lang::get_or("options.narrator.notavailable", "Not Available"),
-            ],
-        );
+        let speech = horizon_narrator::is_active();
+        let narrator = narrator_label(speech, horizon_narrator::status());
         vec![
-            button(layout.grid[0], narrator, false, NARRATOR, None),
+            button(layout.grid[0], narrator, speech, NARRATOR, None),
             button(
                 layout.grid[1],
                 lang::get_or("options.sounds", "Music & Sounds..."),
@@ -308,7 +351,6 @@ impl Title {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn the_widgets_sit_where_the_layouts_put_them() {
@@ -342,6 +384,29 @@ mod tests {
         assert!((screen.fade(at(3.25)) - 0.5).abs() < 1e-3);
         assert_eq!(screen.fade(at(4.0)), 0.0);
         assert!(screen.closed(at(4.0)));
+    }
+
+    #[test]
+    fn the_narrator_is_offered_once_after_two_seconds() {
+        let screen = Onboarding::new();
+        let t0 = Instant::now();
+        assert!(!screen.prompt(t0));
+        assert!(!screen.prompt(t0 + Duration::from_millis(1900)));
+        assert!(screen.prompt(t0 + Duration::from_secs(3)));
+        assert!(!screen.prompt(t0 + Duration::from_secs(9)));
+    }
+
+    #[test]
+    fn the_narrator_button_shows_its_status_where_speech_works() {
+        let name = lang::get_or("options.narrator", "Narrator");
+        let off = lang::get("options.narrator.off");
+        let missing = lang::get("options.narrator.notavailable");
+        assert_ne!(off, missing);
+        assert_eq!(narrator_label(true, Status::Off), format!("{name}: {off}"));
+        assert_eq!(
+            narrator_label(false, Status::Off),
+            format!("{name}: {missing}")
+        );
     }
 
     #[test]
