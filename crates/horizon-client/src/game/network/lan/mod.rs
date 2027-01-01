@@ -1352,7 +1352,7 @@ impl Game<'_> {
             // before them (`lan_broadcast_changes`): the guest re-runs a
             // piston's `triggerEvent` on the blocks as they were before the
             // move, a base the last tick restored included.
-            for (pos, b0, b1, state) in std::mem::take(&mut self.lan_block_events) {
+            for (pos, b0, b1, state) in std::mem::take(&mut self.level_outbox.block_events) {
                 host.hub.block_event(&self.world, pos, b0, b1, state);
             }
             let entities = states.as_slice();
@@ -1364,7 +1364,7 @@ impl Game<'_> {
             // ChunkMap.TrackedEntity sends to its current viewers. Drain before
             // tick_level changes those pairs, including before equipment clears
             // and removals. Only an entity still awaiting AddEntity has to wait.
-            self.lan_entity_events.retain(|queued| {
+            self.level_outbox.entity_events.retain(|queued| {
                 let (id, event) = queued.packet;
                 if !host.hub.tracks(id)
                     && horizon_client::mobs::item_break::equipment_break_slot(event).is_none()
@@ -1769,7 +1769,7 @@ impl Game<'_> {
     pub(super) fn lan_block_event(&mut self, pos: [i32; 3], b0: i32, b1: i32) {
         if self.audio.capture.is_some() {
             let state = self.world.block(pos[0], pos[1], pos[2]).0;
-            self.lan_block_events.push((pos, b0, b1, state));
+            self.level_outbox.block_events.push((pos, b0, b1, state));
         }
     }
 }

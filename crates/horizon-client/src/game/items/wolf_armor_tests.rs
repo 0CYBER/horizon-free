@@ -61,7 +61,7 @@ fn thorns_wear_a_wolfs_body_piece_and_a_break_sends_its_event() {
     wolf.invulnerable = 0;
     wolf.last_hurt = 0.0;
     game.audio.capture.as_mut().unwrap().clear();
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     assert!(game.mob_hits_mob(WOLF, 1.0, Damage::of(DamageKind::MobAttack)));
     drain(&mut game);
     let wolf = game.mobs.iter().find(|m| m.id == WOLF).unwrap();
@@ -72,7 +72,7 @@ fn thorns_wear_a_wolfs_body_piece_and_a_break_sends_its_event() {
             .iter()
             .any(|&(id, event)| id == WOLF as i32 && event == 65),
         "the body slot's break event: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     assert!(
         !game

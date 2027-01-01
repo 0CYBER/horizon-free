@@ -280,7 +280,7 @@ impl Game<'_> {
                     let before = self.world.block(p[0], p[1], p[2]);
                     let was_auto = self.command_block_auto(key);
                     if self.data_block_name(*p) == "minecraft:hopper" {
-                        self.hoppers.insert(
+                        self.block_activity.hoppers.insert(
                             self.world.block_entities.stored(key),
                             super::super::machines::HopperState::load(&tag),
                         );

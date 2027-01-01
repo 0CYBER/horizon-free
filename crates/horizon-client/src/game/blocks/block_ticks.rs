@@ -949,7 +949,7 @@ impl Game<'_> {
             retain_removed_chunk_machines(
                 removed,
                 &mut ticks.comparator_outputs,
-                &mut self.hoppers,
+                &mut self.block_activity.hoppers,
                 &mut ticks.moving_pistons,
             );
         }

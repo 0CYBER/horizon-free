@@ -1159,13 +1159,15 @@ impl Game<'_> {
     pub(super) fn tick_lecterns(&mut self) {
         self.follow_lectern();
         let mut done = Vec::new();
-        for (key, left) in &mut self.lectern_pulses {
+        for (key, left) in &mut self.block_activity.lectern_pulses {
             *left -= 1;
             if *left <= 0 {
                 done.push(*key);
             }
         }
-        self.lectern_pulses.retain(|(_, left)| *left > 0);
+        self.block_activity
+            .lectern_pulses
+            .retain(|(_, left)| *left > 0);
         for key in done {
             self.set_lectern_powered(key, false);
         }
@@ -1503,7 +1505,7 @@ impl Game<'_> {
             self.with_level(|b, level, ticks| {
                 b.schedule_tick(level, ticks, BlockPos::new(key.0, key.1, key.2), 2)
             });
-            self.lectern_pulses.push((key, 2));
+            self.block_activity.lectern_pulses.push((key, 2));
             self.level_event_at(1043, [key.0, key.1, key.2], 0);
             self.container_changed(key);
             if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone())

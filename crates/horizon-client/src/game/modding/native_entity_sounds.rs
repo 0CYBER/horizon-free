@@ -261,7 +261,7 @@ mod tests {
             let stale = EntityRef::new(WorldEpoch::new(cow.epoch().get() + 1), 10);
             assert!(!game.entity_broadcast_event(stale, 3));
             assert!(!game.entity_game_event(stale, "minecraft:step"));
-            assert_eq!(game.lan_entity_events.len(), 1);
+            assert_eq!(game.level_outbox.entity_events.len(), 1);
         });
     }
 

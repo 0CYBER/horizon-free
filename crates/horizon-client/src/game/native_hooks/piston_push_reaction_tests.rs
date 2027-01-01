@@ -880,10 +880,11 @@ fn piston_push_reaction_position_state_opens_ticks_and_saves() {
                     game.world.set_block_entity_extras(from, extras);
                 }
                 if case == "hopper" || case == "same-scope" {
-                    game.hoppers
+                    game.block_activity
+                        .hoppers
                         .insert(from, crate::game::machines::HopperState::with_cooldown(40));
                 }
-                game.lid_openers.insert(from, 2);
+                game.block_activity.lid_openers.insert(from, 2);
                 game.world.chest_openers.insert(from, (2, 4.0));
                 game.be_anims.chests.insert(
                     [3, 64, 2],
@@ -915,7 +916,10 @@ fn piston_push_reaction_position_state_opens_ticks_and_saves() {
                         assert!(level.land_carried_block_entity(BlockPos::new(5, 64, 2)));
                     });
                     assert_eq!(game.hopper_cooldown(far), 40);
-                    assert!(!game.hoppers.contains_key(&from) && !game.hoppers.contains_key(&to));
+                    assert!(
+                        !game.block_activity.hoppers.contains_key(&from)
+                            && !game.block_activity.hoppers.contains_key(&to)
+                    );
                     assert!(
                         matches!(game.world.block_entities.get(&far),Some(BlockEntity::Chest(after)) if after==&slots)
                     );
@@ -942,7 +946,7 @@ fn piston_push_reaction_position_state_opens_ticks_and_saves() {
                 assert!(!game.world.block_names.contains_key(&from));
                 assert!(game.world.block_lock(from).is_none());
                 assert_eq!(game.world.container_stack_limit(from), None);
-                assert!(!game.lid_openers.contains_key(&from));
+                assert!(!game.block_activity.lid_openers.contains_key(&from));
                 assert!(!game.world.chest_openers.contains_key(&from));
                 assert!(!game.be_anims.chests.contains_key(&[3, 64, 2]));
                 // Save/reload in flight also keeps the position-owned fields.
@@ -1004,7 +1008,7 @@ fn piston_push_reaction_position_state_opens_ticks_and_saves() {
                         matches!(game.world.block_entities.get(&to),Some(BlockEntity::Chest(after)) if after==&slots)
                     );
                     if case == "hopper" {
-                        assert!(!game.hoppers.contains_key(&from));
+                        assert!(!game.block_activity.hoppers.contains_key(&from));
                         assert_eq!(game.hopper_cooldown(to), 40);
                     } else if case != "loot" && case != "mixed-loot" {
                         game.spectator_open_menu([4, 64, 2]);

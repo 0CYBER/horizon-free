@@ -127,7 +127,7 @@ fn spawn_animal(game: &mut Game<'_>, kind: &str, age: i32) -> u32 {
     mob.extra.tame = true;
     mob.health = mob.attrs.max_health;
     game.mobs.push(mob);
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     id
 }
 

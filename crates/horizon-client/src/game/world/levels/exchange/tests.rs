@@ -521,10 +521,10 @@ fn refused_exchanges_preserve_occupied_and_unavailable_regions() {
         assert_eq!(driver.exchange(game), Err(Error::Occupied));
         game.player.as_mut().unwrap().position = Vec3::ZERO;
         let parked = game.levels.parked_mut(Dim::Nether).unwrap();
-        parked.lid_openers.insert((8, 100, 8), 1);
+        parked.block_activity.lid_openers.insert((8, 100, 8), 1);
         assert_eq!(driver.exchange(game), Err(Error::Busy));
         let parked = game.levels.parked_mut(Dim::Nether).unwrap();
-        parked.lid_openers.clear();
+        parked.block_activity.lid_openers.clear();
         parked
             .block_ticks
             .blocks

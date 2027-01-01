@@ -107,7 +107,7 @@ fn a_heart_spawn_posts_entity_place_and_the_poof() {
         poofs,
         vec![(id as i32, 60, at)],
         "{:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
 }
 
@@ -203,7 +203,7 @@ fn melee_hit_completes_creaking_heart_reaction_before_tick() {
         .iter()
         .position(|m| m.id == id)
         .expect("the creaking");
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
 
     let events = posted(&mut game, |g| {
@@ -216,7 +216,7 @@ fn melee_hit_completes_creaking_heart_reaction_before_tick() {
             .iter()
             .any(|&(mob, event)| mob == id as i32 && event == 66),
         "entity event 66 must fire inside hurt_by_player: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     let action_pos = events
         .iter()
@@ -250,7 +250,7 @@ fn melee_hit_completes_creaking_heart_reaction_before_tick() {
     );
 
     // Next mob tick must not repeat event 66, resin spread, or sway.
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
     let tick_events = posted(&mut game, |g| {
         g.tick_mobs().unwrap();
@@ -262,7 +262,7 @@ fn melee_hit_completes_creaking_heart_reaction_before_tick() {
             .iter()
             .any(|&(mob, event)| mob == id as i32 && event == 66),
         "tick must not repeat entity event 66: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     assert!(
         !tick_events
@@ -298,7 +298,7 @@ fn player_arrow_completes_creaking_heart_reaction_before_tick() {
     arrow.id = 901;
     arrow.previous = arrow.position;
     arrow.velocity = Vec3::new(-1.0, 0.0, 0.0);
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
 
     let events = posted(&mut game, |g| {
@@ -318,7 +318,7 @@ fn player_arrow_completes_creaking_heart_reaction_before_tick() {
             .iter()
             .any(|&(mob, event)| mob == id as i32 && event == 66),
         "entity event 66 must fire inside projectile_hit: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     assert!(
         events
@@ -334,7 +334,7 @@ fn player_arrow_completes_creaking_heart_reaction_before_tick() {
     );
 
     // Next mob tick must not repeat the reaction.
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
     let tick_events = posted(&mut game, |g| {
         g.tick_mobs().unwrap();
@@ -367,7 +367,7 @@ fn credited_blast_completes_creaking_heart_reaction_before_tick() {
     let mut resources = None;
     let mut game = game(&mut resources);
     let (id, at) = heart_with_a_creaking(&mut game);
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
 
     let events = posted(&mut game, |g| {
@@ -387,7 +387,7 @@ fn credited_blast_completes_creaking_heart_reaction_before_tick() {
             .iter()
             .any(|&(mob, event)| mob == id as i32 && event == 66),
         "entity event 66 must fire inside credited blast: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     assert!(
         events
@@ -403,7 +403,7 @@ fn credited_blast_completes_creaking_heart_reaction_before_tick() {
     );
 
     // Next mob tick must not repeat the reaction.
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
     let tick_events = posted(&mut game, |g| {
         g.tick_mobs().unwrap();
@@ -454,7 +454,7 @@ fn a_heart_bound_creaking_ignores_an_evokers_fangs() {
         .find(|m| m.species() == Species::Evoker)
         .expect("the evoker")
         .id;
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
 
     // `indirectMagic(fangs, owner)` bites at warmup -8.
@@ -471,7 +471,7 @@ fn a_heart_bound_creaking_ignores_an_evokers_fangs() {
             .iter()
             .any(|&(mob, event)| mob != id as i32 && event == 4),
         "the fangs must have struck: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     assert!(
         !game
@@ -479,7 +479,7 @@ fn a_heart_bound_creaking_ignores_an_evokers_fangs() {
             .iter()
             .any(|&(mob, event)| mob == id as i32 && event == 66),
         "no entity event 66: {:?}",
-        game.lan_entity_events
+        game.level_outbox.entity_events
     );
     assert!(
         !sounds

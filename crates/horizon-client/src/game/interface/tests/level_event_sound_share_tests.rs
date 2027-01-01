@@ -78,7 +78,7 @@ fn level_event_sounds_reach_guests_only_as_the_level_event() {
             captured.is_empty(),
             "no level event sound is sent as a sound packet too: {captured:?}"
         );
-        let sent: Vec<_> = g.lan_events.iter().map(|e| e.kind).collect();
+        let sent: Vec<_> = g.level_outbox.events.iter().map(|e| e.kind).collect();
         assert_eq!(
             sent,
             events.iter().map(|&(id, _)| id).collect::<Vec<_>>(),

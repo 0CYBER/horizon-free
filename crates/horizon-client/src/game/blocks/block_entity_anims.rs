@@ -208,12 +208,12 @@ impl Game<'_> {
     /// One opener more (`open`) or less at `key`: the count before and after
     /// (`ContainerOpenersCounter.incrementOpeners` / `decrementOpeners`).
     fn count_opener(&mut self, key: (i32, i32, i32), open: bool) -> (i32, i32) {
-        let count = self.lid_openers.entry(key).or_default();
+        let count = self.block_activity.lid_openers.entry(key).or_default();
         let before = *count;
         *count = (before + if open { 1 } else { -1 }).max(0);
         let after = *count;
         if after == 0 {
-            self.lid_openers.remove(&key);
+            self.block_activity.lid_openers.remove(&key);
         }
         // `ContainerOpenersCounter.incrementOpeners`: the first opener
         // schedules the five-tick recheck of who still has the container open
@@ -1637,7 +1637,7 @@ mod content_chest_tests {
             // The opener edge and the block event 1 go through the lid ticker.
             let chest = (1, 64, 1);
             assert!(game.container_openers_changed(chest, true));
-            assert_eq!(game.lid_openers.get(&chest), Some(&1));
+            assert_eq!(game.block_activity.lid_openers.get(&chest), Some(&1));
             assert_eq!(
                 game.be_anims
                     .chests
@@ -1649,10 +1649,10 @@ mod content_chest_tests {
                 !game.container_openers_changed(chest, true),
                 "a second opener does not cross zero"
             );
-            assert_eq!(game.lid_openers.get(&chest), Some(&2));
+            assert_eq!(game.block_activity.lid_openers.get(&chest), Some(&2));
             assert!(!game.container_openers_changed(chest, false));
             assert!(game.container_openers_changed(chest, false));
-            assert_eq!(game.lid_openers.get(&chest), None);
+            assert_eq!(game.block_activity.lid_openers.get(&chest), None);
             assert_eq!(
                 game.be_anims
                     .chests

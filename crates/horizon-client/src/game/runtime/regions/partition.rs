@@ -192,11 +192,9 @@ pub(in crate::game) struct RegionPart {
     pub(in crate::game) ominous_spawners:
         Vec<crate::game::ominous_item_spawner::OminousItemSpawner>,
     pub(in crate::game) tnts: Vec<crate::game::tnt::PrimedTnt>,
-    pub(in crate::game) hoppers: FxHashMap<(i32, i32, i32), crate::game::machines::HopperState>,
+    pub(in crate::game) block_activity: crate::game::BlockActivity,
     pub(in crate::game) jukebox_sounds: HashMap<(i32, i32, i32), crate::game::jukebox::PlayingSong>,
-    pub(in crate::game) lid_openers: HashMap<(i32, i32, i32), i32>,
     pub(in crate::game) knot_ids: HashMap<[i32; 3], u32>,
-    pub(in crate::game) lectern_pulses: Vec<((i32, i32, i32), i32)>,
     pub(in crate::game) anims: horizon_client::block_entity_anim::BlockEntityAnims,
 }
 
@@ -331,24 +329,29 @@ impl Game<'_> {
             let mut ominous_spawners =
                 split_resident(&mut self.ominous_spawners, regions, |o| a3(&o.position));
             let mut tnts = split_list(&mut self.tnts, regions, |t| v3(&t.position));
-            let mut hoppers = fx_split(&mut self.hoppers, regions, |p| block_chunk(*p));
+            let mut hoppers = fx_split(&mut self.block_activity.hoppers, regions, |p| {
+                block_chunk(*p)
+            });
             let mut jukebox_sounds =
                 split_map(&mut self.jukebox_sounds, regions, |p| block_chunk(*p));
-            let mut lid_openers = split_map(&mut self.lid_openers, regions, |p| block_chunk(*p));
+            let mut lid_openers = split_map(&mut self.block_activity.lid_openers, regions, |p| {
+                block_chunk(*p)
+            });
             let mut knot_ids = split_map(&mut self.knot_ids, regions, array_chunk);
             let mut scanned =
                 self.creaking
                     .split_scanned(n, |key| regions.of_chunk(key), scope_ref);
             let mut lectern_pulses: Vec<Vec<((i32, i32, i32), i32)>> =
                 (0..n).map(|_| Vec::new()).collect();
-            self.lectern_pulses
-                .retain(|&(p, t)| match regions.of_chunk(block_chunk(p)) {
+            self.block_activity.lectern_pulses.retain(|&(p, t)| {
+                match regions.of_chunk(block_chunk(p)) {
                     Some(r) => {
                         lectern_pulses[r].push((p, t));
                         false
                     }
                     None => true,
-                });
+                }
+            });
             let mut animations = animations::split(&mut self.be_anims, regions);
             let (worlds, ticks, sections) = match (worlds.join(), ticks.join(), sections.join()) {
                 (Ok(w), Ok(t), Ok(s)) => (w, t, s),
@@ -387,11 +390,13 @@ impl Game<'_> {
                     rockets: std::mem::take(&mut rockets[r]),
                     ominous_spawners: std::mem::take(&mut ominous_spawners[r]),
                     tnts: std::mem::take(&mut tnts[r]),
-                    hoppers: std::mem::take(&mut hoppers[r]),
+                    block_activity: crate::game::BlockActivity {
+                        hoppers: std::mem::take(&mut hoppers[r]),
+                        lid_openers: std::mem::take(&mut lid_openers[r]),
+                        lectern_pulses: std::mem::take(&mut lectern_pulses[r]),
+                    },
                     jukebox_sounds: std::mem::take(&mut jukebox_sounds[r]),
-                    lid_openers: std::mem::take(&mut lid_openers[r]),
                     knot_ids: std::mem::take(&mut knot_ids[r]),
-                    lectern_pulses: std::mem::take(&mut lectern_pulses[r]),
                     scanned: std::mem::take(&mut scanned[r]),
                     anims: animations(r),
                 });

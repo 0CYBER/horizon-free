@@ -9,13 +9,16 @@ impl BlockEntityTickSlot for Throttle {
         if tick.kind != TickedKind::Hopper {
             return LoopFlow::Continue;
         }
-        match tick.game.hoppers.get_mut(&tick.pos) {
+        match tick.game.block_activity.hoppers.get_mut(&tick.pos) {
             Some(state) if state.cooldown > 1 => {
                 let cooldown = state.cooldown;
                 state.cooldown -= 1;
                 self.skipped += 1;
                 if self.skipped % 1000 == 1 {
-                    fnr_loop::note(&format!("throttle skips #{}: cooldown {cooldown}", self.skipped));
+                    fnr_loop::note(&format!(
+                        "throttle skips #{}: cooldown {cooldown}",
+                        self.skipped
+                    ));
                 }
                 LoopFlow::Skip
             }

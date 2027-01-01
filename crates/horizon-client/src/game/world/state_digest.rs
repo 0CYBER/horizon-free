@@ -211,7 +211,7 @@ impl Game<'_> {
                         horizon_client::save::block_entity_encode::encode(**pos, e, &name);
                     if let horizon_core::nbt::Tag::Compound(c) = &mut tag {
                         if name == "minecraft:hopper"
-                            && let Some(state) = self.hoppers.get(pos)
+                            && let Some(state) = self.block_activity.hoppers.get(pos)
                         {
                             c.insert(
                                 "TransferCooldown".into(),

@@ -9,6 +9,7 @@ impl Game<'_> {
         // (`HopperBlockEntity.tickedGameTime`), idle ones too: a hopper that
         // receives an item reads it for its cooldown (8, or 7 once it ticked).
         let state = self
+            .block_activity
             .hoppers
             .entry(self.world.block_entities.stored(pos))
             .or_default();
@@ -24,7 +25,9 @@ impl Game<'_> {
         if horizon_client::block_entity_types::factory_block(&self.res.facts().get(state).name)
             != "minecraft:hopper"
         {
-            self.hoppers.remove(&self.world.block_entities.stored(pos));
+            self.block_activity
+                .hoppers
+                .remove(&self.world.block_entities.stored(pos));
             return;
         }
         self.hopper_try_move_items_with_state(pos, state);
@@ -41,8 +44,7 @@ impl Game<'_> {
     /// `prepare_hopper_transfer` subscriber, or has a hopper beside or above it;
     /// a hopper placed there later wakes it (`BlockEntities::wake_neighbours`).
     fn sleep_idle_hopper(&mut self, pos: Pos, state: BlockStateId) {
-        if self
-            .hoppers
+        if self.block_activity.hoppers
             .get(&self.world.block_entities.stored(pos))
             .is_some_and(|h| h.cooldown > 0)
             // `prepare_hopper_transfer` runs for every attempt of an enabled
@@ -131,7 +133,7 @@ impl Game<'_> {
     /// Drops the cooldowns of hoppers whose block entity is gone.
     pub(super) fn forget_gone_hoppers(&mut self) {
         let entities = &self.world.block_entities;
-        self.hoppers.retain(|p, _| {
+        self.block_activity.hoppers.retain(|p, _| {
             matches!(entities.get(p), Some(BlockEntity::Chest(items)) if items.len() == HOPPER_SLOTS)
         });
     }
@@ -147,6 +149,7 @@ impl Game<'_> {
             return;
         };
         if self
+            .block_activity
             .hoppers
             .get(&self.world.block_entities.stored(pos))
             .is_some_and(|h| h.cooldown > 0)
@@ -165,7 +168,8 @@ impl Game<'_> {
             changed |= self.hopper_suck(pos, &view);
         }
         if changed {
-            self.hoppers
+            self.block_activity
+                .hoppers
                 .entry(self.world.block_entities.stored(pos))
                 .or_default()
                 .cooldown = 8;
@@ -252,6 +256,7 @@ impl Game<'_> {
     /// item entity was taken whole.
     fn hopper_take_item(&mut self, pos: Pos, i: usize) -> bool {
         if self
+            .block_activity
             .hoppers
             .get(&self.world.block_entities.stored(pos))
             .is_some_and(|h| h.cooldown > 0)
@@ -296,7 +301,8 @@ impl Game<'_> {
             }
         }
         if changed {
-            self.hoppers
+            self.block_activity
+                .hoppers
                 .entry(self.world.block_entities.stored(pos))
                 .or_default()
                 .cooldown = 8;

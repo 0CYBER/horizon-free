@@ -347,7 +347,7 @@ fn a_player_attack_from_damage_wobbles_then_breaks_the_stand() {
     );
     assert!(game.run_command("summon pig 14.5 100 2.5 {NoAI:1b}"));
     let id = game.armor_stands[0].id as i32;
-    game.lan_entity_events.clear();
+    game.level_outbox.entity_events.clear();
     game.audio.capture = Some(Vec::new());
     // First hit: hurtServer sets lastHit and returns true; the stand stays.
     let (ok, said) = say(

@@ -19,8 +19,8 @@ use super::commands::Target;
 use super::entity_residency::{define_resident_access, resident_owners};
 use super::{
     Dim, ExperienceOrb, FallingBlock, Game, ItemEntity, Mob, boats, commands,
-    creaking::CreakingState, dragon, fireworks, lightning, machines, minecarts,
-    ominous_item_spawner, persist, raids::Raiding, sculk::SculkState, tnt, trident,
+    creaking::CreakingState, dragon, fireworks, lightning, minecarts, ominous_item_spawner,
+    persist, raids::Raiding, sculk::SculkState, tnt, trident,
 };
 use horizon_client::join_seq::{
     Joined,
@@ -199,7 +199,7 @@ pub(super) struct Parked {
     /// their joins (`ordered_tick::TickRestarts`).
     tick_restarts: super::ordered_tick::TickRestarts,
     general: super::general::GeneralStore,
-    hoppers: horizon_client::fast_hash::FxHashMap<(i32, i32, i32), machines::HopperState>,
+    block_activity: super::BlockActivity,
     pub(super) mobs: horizon_client::join_seq::JoinList<Mob>,
     /// The entity ids of the level's fence knots (`knot_ids`).
     knot_ids: HashMap<[i32; 3], u32>,
@@ -209,12 +209,7 @@ pub(super) struct Parked {
     orbs: horizon_client::join_seq::JoinList<ExperienceOrb>,
     orb_grid: crate::game::item_entities::OrbGrid,
     persist: persist::EntityMemory,
-    lectern_pulses: Vec<((i32, i32, i32), i32)>,
-    lid_openers: HashMap<(i32, i32, i32), i32>,
-    lan_events: Vec<super::QueuedLevelEvent>,
-    lan_block_events: Vec<([i32; 3], i32, i32, u32)>,
-    lan_entity_events: Vec<super::QueuedEntityEvent>,
-    lan_critical_hits: Vec<(Option<u32>, i32, bool)>,
+    outbox: super::LevelOutbox,
     /// The hub's tracked entities of this level (`LanHost::states`), as its last tick described
     /// them: what its players' moves are checked against before this tick describes them again.
     lan_states: horizon_client::lan::entity::States,

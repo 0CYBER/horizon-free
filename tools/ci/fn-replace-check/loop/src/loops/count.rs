@@ -26,14 +26,15 @@ impl BlockEntityTickSlot for Count {
     fn before(&mut self, tick: &mut BlockEntityTick<'_, '_>) -> LoopFlow {
         self.visited += 1;
         if self.visited % 1000 == 1 {
-            let cooldown = tick.game.hoppers.get(&tick.pos).map(|state| state.cooldown);
+            let cooldown = tick
+                .game
+                .block_activity
+                .hoppers
+                .get(&tick.pos)
+                .map(|state| state.cooldown);
             fnr_loop::note(&format!(
                 "count before #{}: {:?} at {:?} in {:?}, time {}, cooldown {cooldown:?}",
-                self.visited,
-                tick.kind,
-                tick.pos,
-                tick.game.dim,
-                tick.game.world.game_time,
+                self.visited, tick.kind, tick.pos, tick.game.dim, tick.game.world.game_time,
             ));
         }
         if self.own.contains(tick) {
@@ -50,7 +51,10 @@ impl BlockEntityTickSlot for Count {
         }
         if self.visited == 500 {
             let nested = tick.game.tick_block_entities();
-            fnr_loop::note(&format!("count ran the loop again inside it: {}", nested.is_ok()));
+            fnr_loop::note(&format!(
+                "count ran the loop again inside it: {}",
+                nested.is_ok()
+            ));
         }
         LoopFlow::Continue
     }

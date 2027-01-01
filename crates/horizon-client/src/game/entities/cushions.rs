@@ -552,7 +552,7 @@ impl Game<'_> {
         // Guest actions temporarily take self.lan; flush once the hub is back.
         // Queue before resolving a sprite: a dedicated server has no renderer.
         if self.audio.capture.is_some() {
-            self.lan_cushion_breaks.push((state, particle_at));
+            self.hub_outbox.cushion_breaks.push((state, particle_at));
         }
         let at = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
         let Some((sprite, tint)) = self.particle_sprite(state, at) else {

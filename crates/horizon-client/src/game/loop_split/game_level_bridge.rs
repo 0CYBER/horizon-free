@@ -653,7 +653,7 @@ impl Game<'_> {
             command_block_transition: None,
             positions: piston_carry_state::PositionState {
                 gateways: &mut self.be_anims.gateway_servers,
-                hoppers: &mut self.hoppers,
+                hoppers: &mut self.block_activity.hoppers,
             },
             border: self.border.geometry(),
             redstone_experiments: self
@@ -745,7 +745,7 @@ impl Game<'_> {
             tickets: self.tickets.levels(),
             command_harness_scheduled_tick_range: self.command_harness_scheduled_tick_range,
             random_tick_sections: &mut self.random_tick_sections,
-            lid_openers: &mut self.lid_openers,
+            lid_openers: &mut self.block_activity.lid_openers,
             open_containers: snapshots.open_containers,
             golem_chests: snapshots.golem_chests,
             client_side: self.remote.is_some(),

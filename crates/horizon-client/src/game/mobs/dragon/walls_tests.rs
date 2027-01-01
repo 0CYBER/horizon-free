@@ -214,7 +214,8 @@ fn a_breaking_dragon_sends_2008_at_a_random_block_of_the_box() {
         }
         assert!(!game.dragon.as_ref().unwrap().in_wall);
         let sent: Vec<([i32; 3], i32)> = game
-            .lan_events
+            .level_outbox
+            .events
             .iter()
             .filter(|e| e.kind == 2008)
             .map(|e| (e.pos, e.data))
@@ -249,14 +250,14 @@ fn a_breaking_dragon_sends_2008_at_a_random_block_of_the_box() {
         // With griefing off the block stays, the dragon is in a wall, and
         // neither a 2008 nor a puff goes out.
         game.particles.requested = Some(Vec::new());
-        game.lan_events.clear();
+        game.level_outbox.events.clear();
         griefing(game, false);
         game.world.set(at[0], at[1], at[2], glass).unwrap();
         game.dragon_check_walls();
         assert_eq!(game.world.block(at[0], at[1], at[2]), glass);
         assert!(game.dragon.as_ref().unwrap().in_wall);
         assert!(
-            game.lan_events.iter().all(|e| e.kind != 2008),
+            game.level_outbox.events.iter().all(|e| e.kind != 2008),
             "no 2008 when nothing broke"
         );
         assert!(

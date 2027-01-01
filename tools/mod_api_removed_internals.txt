@@ -395,6 +395,29 @@ horizon_client::game::prediction::entity_near  #21543
 horizon_client::game::prediction::excused  #21543
 horizon_client::game::prediction::player_near  #21543
 horizon_client::game::frames::Game<'_>::projectile_hurts_frame  kind=method  #22174
+# Block activity moves together on dimension and region handoff.
+horizon_client::game::Game<'_>::hoppers  kind=field  #28905
+horizon_client::game::Game<'_>::lectern_pulses  kind=field  #28905
+horizon_client::game::Game<'_>::lid_openers  kind=field  #28905
+horizon_client::game::levels::Parked::hoppers  kind=field  #28905
+horizon_client::game::levels::Parked::lectern_pulses  kind=field  #28905
+horizon_client::game::levels::Parked::lid_openers  kind=field  #28905
+horizon_client::game::regions::partition::RegionPart::hoppers  kind=field  #28905
+horizon_client::game::regions::partition::RegionPart::lectern_pulses  kind=field  #28905
+horizon_client::game::regions::partition::RegionPart::lid_openers  kind=field  #28905
+# Queues for guests follow their dimension or stay with the server hub.
+horizon_client::game::Game<'_>::lan_events  kind=field  #28905
+horizon_client::game::Game<'_>::lan_block_events  kind=field  #28905
+horizon_client::game::Game<'_>::lan_entity_events  kind=field  #28905
+horizon_client::game::Game<'_>::lan_critical_hits  kind=field  #28905
+horizon_client::game::Game<'_>::lan_songs  kind=field  #28905
+horizon_client::game::Game<'_>::lan_cushion_breaks  kind=field  #28905
+horizon_client::game::Game<'_>::lan_kinetic_hits  kind=field  #28905
+horizon_client::game::Game<'_>::lan_global_events  kind=field  #28905
+horizon_client::game::levels::Parked::lan_events  kind=field  #28905
+horizon_client::game::levels::Parked::lan_block_events  kind=field  #28905
+horizon_client::game::levels::Parked::lan_entity_events  kind=field  #28905
+horizon_client::game::levels::Parked::lan_critical_hits  kind=field  #28905
 # Piston movement now lasts the entire tick; only cactus damage is local to a run of pushes.
 horizon_client::game::piston_push::Game<'_>::end_piston_pushes  #22878
 horizon_client::game::piston_push::PistonDeltas::pricked  #22878

@@ -37,7 +37,7 @@ impl BlockEntityTickSlot for Throttle {
         if tick.kind != TickedKind::Hopper {
             return LoopFlow::Continue;
         }
-        match tick.game.hoppers.get_mut(&tick.pos) {
+        match tick.game.block_activity.hoppers.get_mut(&tick.pos) {
             Some(state) if state.cooldown > 1 => {
                 state.cooldown -= 1;
                 self.skipped += 1;
@@ -87,7 +87,7 @@ live and not asleep. The cursor `tick` has:
 
 | Member | What it is |
 | --- | --- |
-| `game` | `&mut Game`: the whole game, including its level and its `hoppers`. |
+| `game` | `&mut Game`: the whole game, including its level and its `block_activity.hoppers` map. |
 | `pos` | The block entity's position. |
 | `kind` | A `TickedKind`: `Hopper`, `Crafter`, `Jukebox`, `Beacon`, `CreakingHeart`, `Spawner`, `TrialSpawner`, `Vault`, `Beehive`, `Furnace`, `BrewingStand`, `DaylightDetector`, `EndGateway`, `Campfire`, `PotentSulfur`, or `Mod` for any mod's block entity. |
 | `block_entity()` | The block entity itself, `Option<&mut BlockEntity>`; `None` if it is gone from the level. |

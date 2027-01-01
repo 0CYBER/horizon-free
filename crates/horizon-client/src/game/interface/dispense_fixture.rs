@@ -208,7 +208,7 @@ impl Game<'_> {
         self.orbs.clear();
         self.falling.clear();
         // Hopper cooldowns of an earlier case.
-        self.hoppers.clear();
+        self.block_activity.hoppers.clear();
         self.ui.rules = Default::default();
         self.dim = super::Dim::Overworld;
         self.respawn_config = None;

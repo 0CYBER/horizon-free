@@ -302,10 +302,10 @@ impl Game<'_> {
         self.world.light_log = None;
         self.audio.capture = None;
         self.bound_sounds.clear();
-        self.lan_events.clear();
-        self.lan_songs.clear();
-        self.lan_critical_hits.clear();
-        self.lan_cushion_breaks.clear();
+        self.level_outbox.events.clear();
+        self.hub_outbox.songs.clear();
+        self.level_outbox.critical_hits.clear();
+        self.hub_outbox.cushion_breaks.clear();
         self.streaming.extra.clear();
         if announce {
             self.system_message(Text::translate(

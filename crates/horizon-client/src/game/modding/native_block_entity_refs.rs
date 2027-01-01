@@ -151,7 +151,9 @@ impl Game<'_> {
         }
         let key = (pos[0], pos[1], pos[2]);
         self.journal_remove_block_entity(key);
-        self.hoppers.remove(&self.world.block_entities.stored(key));
+        self.block_activity
+            .hoppers
+            .remove(&self.world.block_entities.stored(key));
         self.world.set_block_name(key, None);
         self.world.forget_block_entity_source(key);
         self.be_anims.gateway_servers.remove(&pos);

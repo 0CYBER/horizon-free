@@ -462,7 +462,7 @@ fn comparator_and_hopper_live_state_survives_chunk_reload() {
         game.world.block_entities.insert(*p, entity.clone());
     }
     game.world.chunks.insert((0, 0), Arc::new(restored));
-    game.hoppers.clear();
+    game.block_activity.hoppers.clear();
     game.block_ticks = horizon_world::level::Ticks::new(0);
     game.tick_chunks.clear();
     // Frozen: data must already show the saved values before any tick.
@@ -501,7 +501,7 @@ fn comparator_and_hopper_live_state_survives_chunk_reload() {
     }
     game.world.chunks.clear();
     game.sync_tick_chunks();
-    assert!(!game.hoppers.contains_key(&hopper));
+    assert!(!game.block_activity.hoppers.contains_key(&hopper));
     assert!(
         !game
             .block_ticks

@@ -617,7 +617,7 @@ fn received(rx: &mpsc::Receiver<Out>) -> Vec<C> {
 /// The positions of the digging's level events (2019, 2020) the guests' ticks queued for the
 /// players around, taken from the queue.
 fn dig_events(game: &mut Game<'_>) -> Vec<[i32; 3]> {
-    std::mem::take(&mut game.lan_events)
+    std::mem::take(&mut game.level_outbox.events)
         .into_iter()
         .filter(|e| matches!(e.kind, 2019 | 2020))
         .map(|e| e.pos)

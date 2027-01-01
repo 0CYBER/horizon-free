@@ -358,7 +358,10 @@ fn a_shulker_box_and_an_ender_chest_a_fake_player_used_are_left_shut() {
             game.ender_items[0], diamonds,
             "the server's own ender items changed"
         );
-        assert!(!game.lid_openers.contains_key(&key), "its lid stayed open");
+        assert!(
+            !game.block_activity.lid_openers.contains_key(&key),
+            "its lid stayed open"
+        );
     });
 }
 

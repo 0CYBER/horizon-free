@@ -102,7 +102,7 @@ impl Game<'_> {
             sea_level: self.dim.sea_level(),
             teams: std::sync::Arc::new(teams),
             items: Some(self.items()),
-            lid_openers: &self.lid_openers,
+            lid_openers: &self.block_activity.lid_openers,
             mod_effects: if self.remote.is_none() {
                 Some(self)
             } else {

@@ -322,7 +322,7 @@ impl Game<'_> {
         // at this position.
         if matches!(entity, BlockEntity::Chest(_)) {
             let pos = [key.0, key.1, key.2];
-            self.lid_openers.remove(&key);
+            self.block_activity.lid_openers.remove(&key);
             self.be_anims.chests.remove(&pos);
             self.be_anims.shulkers.remove(&pos);
             self.world.shulkers.remove(&pos);

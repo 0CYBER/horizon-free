@@ -298,7 +298,7 @@ fn a_content_block_takes_what_its_template_takes() {
                 .unwrap()
                 .slots_mut()[0] = Some(ItemStack::new("minecraft:pumpkin_pie", 1));
             // The last round's hopper left its cooldown here.
-            game.hoppers.clear();
+            game.block_activity.hoppers.clear();
             game.hopper_try_move_items(above);
             assert_eq!(property(game, "level"), "2", "{namespace}");
             place_at(game, [above.0, above.1, above.2], "minecraft:air", &[]);

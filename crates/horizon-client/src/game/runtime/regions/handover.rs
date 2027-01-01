@@ -111,11 +111,9 @@ impl Game<'_> {
         w.ominous_spawners
             .append(&mut part.ominous_spawners.into_iter().collect());
         w.tnts.extend(part.tnts);
-        w.hoppers = part.hoppers;
+        w.block_activity = part.block_activity;
         w.jukebox_sounds = part.jukebox_sounds;
-        w.lid_openers = part.lid_openers;
         w.knot_ids = part.knot_ids;
-        w.lectern_pulses = part.lectern_pulses;
         animations::install(&mut w.be_anims, &mut part.anims);
         // The ids of the region's entities: what is remembered of each goes with them.
         let mut ids: Vec<u32> = w.mobs.iter().map(|m| m.id).collect();
@@ -372,11 +370,9 @@ impl Game<'_> {
         self.rockets.append(&mut w.rockets);
         self.ominous_spawners.append(&mut w.ominous_spawners);
         self.tnts.append(&mut w.tnts);
-        self.hoppers.extend(w.hoppers.drain());
+        self.block_activity.absorb(&mut w.block_activity);
         self.jukebox_sounds.extend(w.jukebox_sounds.drain());
-        self.lid_openers.extend(w.lid_openers.drain());
         self.knot_ids.extend(w.knot_ids.drain());
-        self.lectern_pulses.append(&mut w.lectern_pulses);
         animations::absorb(&mut self.be_anims, &mut w.be_anims);
         self.persist.uuids.append(&mut w.persist.uuids);
         (self.persist.stored_items).absorb(&mut w.persist.stored_items);
@@ -473,14 +469,8 @@ impl Game<'_> {
         self.creatures
             .lan_particles
             .append(&mut w.creatures.lan_particles);
-        self.lan_events.append(&mut w.lan_events);
-        self.lan_block_events.append(&mut w.lan_block_events);
-        self.lan_entity_events.append(&mut w.lan_entity_events);
-        self.lan_critical_hits.append(&mut w.lan_critical_hits);
-        self.lan_cushion_breaks.append(&mut w.lan_cushion_breaks);
-        self.lan_songs.append(&mut w.lan_songs);
-        self.lan_kinetic_hits.append(&mut w.lan_kinetic_hits);
-        self.lan_global_events.append(&mut w.lan_global_events);
+        self.level_outbox.absorb(&mut w.level_outbox);
+        self.hub_outbox.absorb(&mut w.hub_outbox);
         self.level_teleports.append(&mut w.level_teleports);
         self.server_trips.append(&mut w.server_trips);
         // The region's running game tests move with its chunks and its test block.

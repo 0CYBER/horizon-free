@@ -992,7 +992,7 @@ impl Game<'_> {
         level.block_entities.entry(pos).or_insert_with(|| {
             Kept::capture(
                 &self.world,
-                &self.hoppers,
+                &self.block_activity.hoppers,
                 &self.be_anims.gateway_servers,
                 pos,
             )
@@ -1952,9 +1952,13 @@ impl Game<'_> {
             }
             match kept.hopper {
                 Some(hopper) => self
+                    .block_activity
                     .hoppers
                     .insert(self.world.block_entities.stored(pos), hopper),
-                None => self.hoppers.remove(&self.world.block_entities.stored(pos)),
+                None => self
+                    .block_activity
+                    .hoppers
+                    .remove(&self.world.block_entities.stored(pos)),
             };
             let at = [pos.0, pos.1, pos.2];
             match kept.gateway {

@@ -14,7 +14,8 @@ impl Game<'_> {
                 .iter()
                 .filter(move |(p, _)| (p.x >> 4, p.z >> 4) == key)
                 .map(|(p, output)| (*p, *output)),
-            self.hoppers
+            self.block_activity
+                .hoppers
                 .iter()
                 .filter(move |(p, _)| (p.0 >> 4, p.2 >> 4) == key)
                 .map(|(p, state)| (*p, *state)),
@@ -76,7 +77,7 @@ impl Game<'_> {
                     .push((*p, *output));
             }
         }
-        for (p, state) in &self.hoppers {
+        for (p, state) in &self.block_activity.hoppers {
             let key = (p.0 >> 4, p.2 >> 4);
             if keys.contains(&key) {
                 batch.entry(key).or_default().hoppers.push((*p, *state));
@@ -256,7 +257,7 @@ impl Game<'_> {
                 if text(tag.get("id")).as_deref() == Some("minecraft:hopper")
                     && self.data_block_name([p.0, p.1, p.2]) == "minecraft:hopper"
                 {
-                    self.hoppers.insert(
+                    self.block_activity.hoppers.insert(
                         self.world.block_entities.stored(*p),
                         super::machines::HopperState::load(tag),
                     );

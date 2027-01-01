@@ -200,7 +200,7 @@ fn hopper_pull_unpacks_source_once() {
         g.hopper_try_move_items((8, 63, 8));
         consumed(g, POS);
         assert_eq!(count(g, (8, 63, 8), "minecraft:diamond"), 1);
-        g.hoppers.insert(
+        g.block_activity.hoppers.insert(
             (8, 63, 8),
             crate::game::machines::HopperState::with_cooldown(0),
         );
@@ -239,7 +239,7 @@ fn hopper_push_unpacks_destination_once() {
         assert_eq!(count(g, POS, "minecraft:diamond"), 1);
         assert_eq!(count(g, POS, "minecraft:cobblestone"), 1);
         assert!(g.run_command("item replace block 7 64 8 container.0 with minecraft:cobblestone"));
-        g.hoppers.insert(
+        g.block_activity.hoppers.insert(
             (7, 64, 8),
             crate::game::machines::HopperState::with_cooldown(0),
         );
@@ -773,7 +773,7 @@ fn double_chest_hopper_pull_reads_only_needed_half() {
         consumed(g, (9, 64, 8));
         pending(g, POS);
         assert_eq!(count(g, (8, 63, 8), "minecraft:emerald"), 1);
-        g.hoppers.insert(
+        g.block_activity.hoppers.insert(
             (8, 63, 8),
             crate::game::machines::HopperState::with_cooldown(0),
         );
@@ -781,7 +781,7 @@ fn double_chest_hopper_pull_reads_only_needed_half() {
         pending(g, POS);
         assert_eq!(count(g, (8, 63, 8), "minecraft:emerald"), 2);
         for _ in 0..2 {
-            g.hoppers.insert(
+            g.block_activity.hoppers.insert(
                 (8, 63, 8),
                 crate::game::machines::HopperState::with_cooldown(0),
             );
@@ -803,7 +803,7 @@ fn double_chest_hopper_push_keeps_other_half_pending() {
         assert_eq!(count(g, (9, 64, 8), "minecraft:emerald"), 2);
         assert_eq!(count(g, (9, 64, 8), "minecraft:cobblestone"), 1);
         assert!(g.run_command("item replace block 7 64 8 container.0 with minecraft:cobblestone"));
-        g.hoppers.insert(
+        g.block_activity.hoppers.insert(
             (7, 64, 8),
             crate::game::machines::HopperState::with_cooldown(0),
         );

@@ -95,7 +95,7 @@ impl Game<'_> {
     pub(super) fn hopper_cooldown(&self, pos: Pos) -> i32 {
         // Kept, and saved, at the stored position: `pos` may name any alias.
         let pos = self.world.block_entities.stored(pos);
-        self.hoppers.get(&pos).map_or_else(
+        self.block_activity.hoppers.get(&pos).map_or_else(
             || {
                 self.world
                     .chunks
@@ -349,11 +349,13 @@ impl Game<'_> {
         if success && was_empty && view.kind == Kind::Hopper {
             let dest = view.parts[0].0;
             let from_ticked = from_hopper.and_then(|p| {
-                self.hoppers
+                self.block_activity
+                    .hoppers
                     .get(&self.world.block_entities.stored(p))
                     .map(|h| h.ticked)
             });
             let state = self
+                .block_activity
                 .hoppers
                 .entry(self.world.block_entities.stored(dest))
                 .or_default();

@@ -687,7 +687,7 @@ mod birth_tests {
         game.mobs[0].extra.variant = 2;
         game.native_joins_skip();
         game.audio.capture = Some(Vec::new());
-        game.lan_entity_events.clear();
+        game.level_outbox.entity_events.clear();
         (parent, partner)
     }
 
@@ -747,7 +747,7 @@ mod birth_tests {
                 assert_eq!(joins.load(Ordering::SeqCst), 1);
                 assert_eq!(game.mobs.len(), 2);
                 assert!(bed_owners(game).is_empty());
-                assert!(game.lan_entity_events.is_empty());
+                assert!(game.level_outbox.entity_events.is_empty());
             });
         });
     }

@@ -175,7 +175,7 @@ impl SignalAccess for ReadLevel<'_, '_> {
             &self.game.world,
             &self.game.pack.assets.registry,
             self.game.items(),
-            &self.game.lid_openers,
+            &self.game.block_activity.lid_openers,
             pos,
             state,
         )

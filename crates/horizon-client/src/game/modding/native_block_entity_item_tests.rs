@@ -816,7 +816,7 @@ fn whole_state(game: &super::Game<'_>, pos: (i32, i32, i32)) -> String {
     format!(
         "{:?} {:?} {:?}",
         game.world.block_entities.get(&pos),
-        game.hoppers.get(&pos).map(|h| h.cooldown),
+        game.block_activity.hoppers.get(&pos).map(|h| h.cooldown),
         crate::game::spill::saved_entity(&game.world, [pos.0, pos.1, pos.2])
     )
 }
@@ -860,7 +860,7 @@ fn storage_writes_abort_to_the_exact_state_of_every_container_kind() {
                     game.level_set_block(level, [3, 64, 1], state, mod_api::BlockUpdateFlags::NONE)
                         .unwrap();
                 }
-                game.hoppers.remove(&pos);
+                game.block_activity.hoppers.remove(&pos);
                 let Some(storage) = level.capability(game, &mod_api::STORAGE, [3, 64, 1], side)
                 else {
                     continue;

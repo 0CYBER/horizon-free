@@ -112,7 +112,7 @@ impl Game<'_> {
                         self.world
                             .chest_openers
                             .remove(&self.world.block_entities.stored(at));
-                        self.lid_openers.remove(&at);
+                        self.block_activity.lid_openers.remove(&at);
                         self.far_beacons.remove(&at);
                         self.test_highlights.remove(&at);
                     }
@@ -170,7 +170,9 @@ impl Game<'_> {
                         self.world
                             .set_block_entity_extras(at, BlockEntityExtras::default());
                         self.world.set_block_name(at, None);
-                        self.hoppers.remove(&self.world.block_entities.stored(at));
+                        self.block_activity
+                            .hoppers
+                            .remove(&self.world.block_entities.stored(at));
                     }
                     self.mark_block_entity_updated(at);
                 }

@@ -2565,7 +2565,7 @@ pub(super) mod tests {
 
             // Two pushes in a row, one look at each menu.
             game.hopper_try_move_items((0, 64, 0));
-            game.hoppers.clear();
+            game.block_activity.hoppers.clear();
             game.hopper_try_move_items((0, 64, 0));
             assert_eq!(bin.held.lock().unwrap().as_ref().unwrap().1, 2);
             assert_eq!(queued(game), 2);
@@ -2770,7 +2770,7 @@ pub(super) mod tests {
             assert_eq!(menu_events(game), 0);
 
             // A real change still shows.
-            game.hoppers.clear();
+            game.block_activity.hoppers.clear();
             game.hopper_try_move_items((0, 64, 0));
             game.run_native_menu_events();
             assert_eq!([1, 2].map(|conn| bin_shown(game, conn)), [Some(2); 2]);

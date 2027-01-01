@@ -155,7 +155,7 @@ fn queued_events_delegate_and_broadcast_only_accepted_events_in_order() {
             ]
         );
         assert_eq!(
-            game.lan_block_events,
+            game.level_outbox.block_events,
             [
                 (POS, 1, 300, state.0),
                 (bare, 3, 72, receiver.0),
@@ -222,7 +222,7 @@ fn a_client_replays_events_on_the_loaded_machine_without_sending() {
             [("block", 1, 44), ("block", 3, 255), ("client", 3, 255)]
         );
         assert!(game.block_ticks.block_events.is_empty());
-        assert!(game.lan_block_events.is_empty());
+        assert!(game.level_outbox.block_events.is_empty());
     });
 }
 

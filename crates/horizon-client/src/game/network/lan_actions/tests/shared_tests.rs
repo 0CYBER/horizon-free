@@ -926,9 +926,9 @@ fn block_menu_handle_and_use_each_count_the_guest_once() {
         );
         // A handle starts here, without an earlier use's `open_menu`.
         assert_eq!(game.open_block_menu(12, pos), super::MenuOpen::Opened);
-        assert_eq!(game.lid_openers.get(&pos), Some(&1));
+        assert_eq!(game.block_activity.lid_openers.get(&pos), Some(&1));
         game.guest_close_all(12);
-        assert!(!game.lid_openers.contains_key(&pos));
+        assert!(!game.block_activity.lid_openers.contains_key(&pos));
         // A block use starts once, when the hand-off installs the menu.
         assert!(
             game.as_guest(12, |game| game
@@ -936,9 +936,9 @@ fn block_menu_handle_and_use_each_count_the_guest_once() {
                 .is_some()
         );
         assert!(game.lan.as_ref().unwrap().hub.guests[0].menu.is_some());
-        assert_eq!(game.lid_openers.get(&pos), Some(&1));
+        assert_eq!(game.block_activity.lid_openers.get(&pos), Some(&1));
         game.guest_close_all(12);
-        assert!(!game.lid_openers.contains_key(&pos));
+        assert!(!game.block_activity.lid_openers.contains_key(&pos));
         {
             let value = 3;
             game.lan
@@ -949,9 +949,9 @@ fn block_menu_handle_and_use_each_count_the_guest_once() {
                 .update(0, |guest| guest.game_mode = value);
         }
         assert_eq!(game.open_block_menu(12, pos), super::MenuOpen::Opened);
-        assert!(!game.lid_openers.contains_key(&pos));
+        assert!(!game.block_activity.lid_openers.contains_key(&pos));
         game.guest_close_all(12);
-        assert!(!game.lid_openers.contains_key(&pos));
+        assert!(!game.block_activity.lid_openers.contains_key(&pos));
         // The incoming double-count bug kept a shulker open after its last close.
         {
             let value = 0;

@@ -180,7 +180,7 @@ fn level_events_from_a_server_play_their_sounds_and_particles() {
             "the guests hear these from the level event, not a sound packet: {shared:?}"
         );
         assert_eq!(
-            g.lan_events.len(),
+            g.level_outbox.events.len(),
             sounds.len(),
             "each one reaches the guests as its level event"
         );

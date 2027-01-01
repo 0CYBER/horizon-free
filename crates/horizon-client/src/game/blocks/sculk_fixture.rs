@@ -523,7 +523,7 @@ impl Game<'_> {
         let mut region_last: HashMap<[i32; 3], String> = HashMap::new();
         let (mut last_player, mut last_rng) = (String::new(), String::new());
         let mut out = String::new();
-        self.lan_entity_events.clear();
+        self.level_outbox.entity_events.clear();
         for t in 0..=s.ticks {
             dispense_fixture::start_recording();
             if t > 0 {
@@ -632,7 +632,7 @@ impl Game<'_> {
                         "pos": [p.position.x, p.position.y, p.position.z]})
                     ));
                 }
-                for queued in self.lan_entity_events.drain(..) {
+                for queued in self.level_outbox.entity_events.drain(..) {
                     let (_, event) = queued.packet;
                     lines.push(format!("entity_event {event}"));
                 }

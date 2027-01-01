@@ -34,7 +34,7 @@ impl Game<'_> {
         self.last_hurt_by_player.clear();
         self.dropped.clear();
         self.orbs.clear();
-        self.hoppers.clear();
+        self.block_activity.hoppers.clear();
         self.level_events.clear();
         self.ui.rules = Default::default();
         self.dim = super::super::Dim::Overworld;

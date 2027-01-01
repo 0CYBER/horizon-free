@@ -535,7 +535,8 @@ fn container_limits_preserve_capacity_and_transaction_rollback() {
             Ok::<_, ()>(())
         })
         .unwrap();
-        game.hoppers
+        game.block_activity
+            .hoppers
             .remove(&game.world.block_entities.stored((0, 64, 4)));
         game.hopper_try_move_items((0, 64, 4));
         assert_eq!(slots(game, (1, 64, 4)), 270);
@@ -543,7 +544,8 @@ fn container_limits_preserve_capacity_and_transaction_rollback() {
             assert!(target.set_max_stack_size(host, tx, 64));
             Err::<(), ()>(())
         });
-        game.hoppers
+        game.block_activity
+            .hoppers
             .remove(&game.world.block_entities.stored((0, 64, 4)));
         game.hopper_try_move_items((0, 64, 4));
         assert_eq!(slots(game, (1, 64, 4)), 270);
@@ -1075,7 +1077,8 @@ fn an_aborted_transaction_puts_back_what_it_and_its_committed_children_changed()
         if let Some(BlockEntity::Chest(items)) = game.world.block_entities.get_mut(&(2, 64, 4)) {
             items.fill(None);
         }
-        game.hoppers
+        game.block_activity
+            .hoppers
             .remove(&game.world.block_entities.stored((0, 64, 4)));
         game.hopper_try_move_items((0, 64, 4));
         assert_eq!(slots(&game, (0, 64, 4)), 2 - moved, "{id}");

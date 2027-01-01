@@ -379,7 +379,7 @@ impl Game<'_> {
         };
         let actor = self.lan_acting;
         if self.audio.capture.is_some() {
-            self.lan_kinetic_hits.push(actor);
+            self.hub_outbox.kinetic_hits.push(actor);
         }
         let who = actor.map_or(OWN, |conn| conn as i32);
         self.kinetic_hit_feedback(who, kinetic, [feet.x, feet.y, feet.z]);
