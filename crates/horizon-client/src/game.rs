@@ -5,7 +5,8 @@ use key_codes::{
     glfw_button, glfw_modifiers, keyboard_button,
 };
 use loading_screen::{
-    App, Loading, leave_fullscreen_after, missing_resources, run_event_loop, unclean_start_recovery,
+    App, Loading, leave_fullscreen_after, missing_resources, run_event_loop,
+    unclean_start_recovery, window_size,
 };
 use motion_ids::{motion_at, motion_block_entity};
 #[cfg(any(test, feature = "commands-bench", feature = "mob-tick-bench"))]
