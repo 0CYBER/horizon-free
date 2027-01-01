@@ -459,6 +459,7 @@ fn coverage_follows_hud_blends_discard_scissor_and_depth_without_changing_colour
         (Blend::Invert, rgba(255, 255, 255, 32), 0.0, 1, 255),
         (Blend::EndPortal, rgba(255, 255, 255, 255), 0.0, 1, 255),
         (Blend::Vignette, rgba(102, 102, 102, 255), 0.0, 1, 102),
+        (Blend::SpriteVignette, rgba(102, 102, 102, 255), 0.0, 1, 102),
     ] {
         let mut batch = HudBatch::new(
             [4, 2],
@@ -470,8 +471,8 @@ fn coverage_follows_hud_blends_discard_scissor_and_depth_without_changing_colour
         for _ in 0..count {
             quad(&mut batch, blend, color, 0.0, 0.25);
         }
-        // Crosshair fragments with zero texture alpha discard; EndPortal has no discard.
-        if blend == Blend::Invert {
+        // Sprite fragments with zero texture alpha discard; EndPortal has no discard.
+        if matches!(blend, Blend::Invert | Blend::SpriteVignette) {
             quad(&mut batch, blend, color, 2.0, 0.75);
         }
         gpu.check(

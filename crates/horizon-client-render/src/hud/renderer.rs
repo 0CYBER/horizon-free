@@ -43,6 +43,19 @@ pub(super) const GUI_INVERT: wgpu::BlendState = wgpu::BlendState {
     },
     alpha: wgpu::BlendComponent::REPLACE,
 };
+/// `RenderPipelines.VIGNETTE`: `ZERO, ONE_MINUS_SRC_COLOR, ZERO, ONE`.
+const GUI_VIGNETTE: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrc,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 pub(super) const GUI_ADD: wgpu::BlendComponent = wgpu::BlendComponent {
     src_factor: wgpu::BlendFactor::One,
     dst_factor: wgpu::BlendFactor::One,
@@ -297,24 +310,9 @@ impl HudRenderer {
             "fs_main",
             Some((wgpu::CompareFunction::LessEqual, false)),
         );
-        // RenderPipelines.VIGNETTE: ZERO, ONE_MINUS_SRC_COLOR, ZERO, ONE.
-        let vignette_pipeline = create(
-            "HUD vignette",
-            wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::Zero,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrc,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::Zero,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-            },
-            "fs_vignette",
-            None,
-        );
+        let vignette_pipeline = create("HUD vignette", GUI_VIGNETTE, "fs_vignette", None);
+        let sprite_vignette_pipeline =
+            create("HUD sprite vignette", GUI_VIGNETTE, "fs_crosshair", None);
         // RenderPipelines.END_PORTAL: opaque.
         let end_portal_pipeline = create(
             "HUD end portal",
@@ -352,6 +350,7 @@ impl HudRenderer {
             through_walls_overlay_pipeline,
             depth_glint_pipeline,
             vignette_pipeline,
+            sprite_vignette_pipeline,
             end_portal_pipeline,
             layout,
             group,
@@ -785,6 +784,7 @@ impl HudRenderer {
                         ..
                     } => &self.through_walls_overlay_pipeline,
                     Blend::Vignette => &self.vignette_pipeline,
+                    Blend::SpriteVignette => &self.sprite_vignette_pipeline,
                     Blend::EndPortal => &self.end_portal_pipeline,
                     Blend::ItemPictureNative(id, _, _)
                         if self.item_pictures.group(*id).is_some() =>

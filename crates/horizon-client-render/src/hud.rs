@@ -548,8 +548,10 @@ pub enum Blend {
         overlay: Option<OverlayDepth>,
     },
     /// `RenderPipelines.VIGNETTE`: the destination darkened by the texture
-    /// (`ZERO, ONE_MINUS_SRC_COLOR`).
+    /// (`ZERO, ONE_MINUS_SRC_COLOR`). Sampled smoothly, as the credits vignette is.
     Vignette,
+    /// The same blend for a GUI sprite: sharp texels, the fully transparent ones left out.
+    SpriteVignette,
     /// `RenderPipelines.END_PORTAL` as a GUI fill: the End portal's layers
     /// projected from the screen (`HudBatch::end_portal` sets the textures).
     EndPortal,
@@ -695,6 +697,7 @@ pub struct HudRenderer {
     /// `RenderPipelines.GLINT` over a GUI model (`Blend::DepthGlint`).
     depth_glint_pipeline: Pipeline,
     vignette_pipeline: Pipeline,
+    sprite_vignette_pipeline: Pipeline,
     end_portal_pipeline: Pipeline,
     /// The layout of `group`, which the CIT glint pipelines share.
     layout: wgpu::BindGroupLayout,
