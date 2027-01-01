@@ -53,17 +53,36 @@ impl Field {
             Self::Multi(edit) => edit.value(),
         }
     }
+    fn text_color(&mut self) -> &mut u32 {
+        match self {
+            Self::Line(edit) => &mut edit.text_color,
+            Self::Multi(edit) => &mut edit.text_color,
+        }
+    }
+    /// `InputControlHandlers.checkForSignsOfPII`, after an edit: a value with an email address
+    /// in it turns the text red, and it stays so.
+    fn edited(&mut self) {
+        if has_email(&self.value()) {
+            *self.text_color() = PII_COLOR;
+        }
+    }
     fn insert_text(&mut self, font: &Font, text: &str) {
         match self {
             Self::Line(edit) => edit.insert_text(text),
             Self::Multi(edit) => edit.insert_text(font, text),
         }
+        self.edited();
     }
     fn key(&mut self, font: &Font, key: KeyCode, ctrl: bool, shift: bool) -> bool {
-        match self {
+        let before = self.value();
+        let taken = match self {
             Self::Line(edit) => edit.key(key, ctrl, shift),
             Self::Multi(edit) => edit.key(font, key, ctrl, shift),
+        };
+        if self.value() != before {
+            self.edited();
         }
+        taken
     }
     fn shortcut(
         &mut self,
@@ -71,6 +90,7 @@ impl Field {
         shortcut: EditShortcut,
         clipboard: &mut dyn horizon_client::clipboard::Clipboard,
     ) {
+        let before = self.value();
         match self {
             Self::Line(edit) => {
                 edit.shortcut(shortcut, clipboard);
@@ -79,7 +99,29 @@ impl Field {
                 edit.shortcut(font, shortcut, clipboard);
             }
         }
+        if self.value() != before {
+            self.edited();
+        }
     }
+}
+
+/// `checkForSignsOfPII`'s `setTextColor(-65536)`.
+const PII_COLOR: u32 = rgba(255, 0, 0, 255);
+
+/// `InputControlHandlers.EMAIL_PREDICATE`: `\S*\w@\w\S*\.\S+` somewhere in `text`.
+fn has_email(text: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    text.split(|c: char| matches!(c, ' ' | '\t'..='\r'))
+        .any(|run| {
+            run.match_indices('@').any(|(at, _)| {
+                let domain = &run[at + 1..];
+                run[..at].ends_with(word)
+                    && domain.starts_with(word)
+                    && domain
+                        .match_indices('.')
+                        .any(|(dot, _)| dot + 1 < domain.len())
+            })
+        })
 }
 
 /// The dialog screens a server can open.
@@ -610,6 +652,16 @@ impl Game<'_> {
                 }
                 Part::Field { input, rect } => {
                     let focused = open.focus == Some(input);
+                    if let Some(Some(field)) = open.fields.get_mut(input)
+                        && *field.text_color() == PII_COLOR
+                        && in_area(cursor.1)
+                        && ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3])
+                    {
+                        tooltip = Some(
+                            Text::translate("menu.custom_screen_info.input.tooltip", &[])
+                                .with_color(horizon_client::text::named_color("red").unwrap()),
+                        );
+                    }
                     // The edit box is named after its input's label.
                     let label = match &open.dialog.inputs[input].control {
                         Control::Text { label, .. } if widgets::narrating() => label.plain(),

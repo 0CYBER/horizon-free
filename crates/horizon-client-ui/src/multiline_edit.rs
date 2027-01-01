@@ -78,6 +78,8 @@ pub struct MultiLineEdit {
     pub width: f32,
     pub height: f32,
     pub focused: bool,
+    /// `setTextColor`.
+    pub text_color: u32,
     focused_at: Instant,
     pub scroll: Scroll,
 }
@@ -97,6 +99,7 @@ impl MultiLineEdit {
             width,
             height,
             focused: false,
+            text_color: rgba(224, 224, 224, 255),
             focused_at: Instant::now(),
             scroll: Scroll::default(),
         };
@@ -539,7 +542,7 @@ impl MultiLineEdit {
         // The non-placeholder branch: a hovered box asks for the I-beam.
         crate::widgets::text_cursor(hovered, true);
         let font = &atlas.font;
-        let text_color = rgba(224, 224, 224, 255);
+        let text_color = self.text_color;
         let cursor_color = rgba(208, 208, 208, 255);
         let slice =
             |begin: usize, end: usize| -> String { self.chars[begin..end].iter().collect() };

@@ -54,3 +54,14 @@ fn a_word_modifier_backspace_deletes_the_word_on_a_dialog_input() {
     };
     assert_eq!(edit.value, "hello ");
 }
+
+/// Expected values from `java.util.regex` with vanilla's pattern.
+#[test]
+fn an_email_address_is_found_as_vanillas_pattern_finds_it() {
+    for text in ["a@b.c", "write to me@example.org now", "x!a@b..c", "@a@b.c"] {
+        assert!(super::has_email(text), "{text}");
+    }
+    for text in ["", "a@b", "a@b.", "a@.c", "!@b.c", "a@b .c", "a @b.c"] {
+        assert!(!super::has_email(text), "{text}");
+    }
+}
