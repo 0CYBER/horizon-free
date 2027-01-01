@@ -1,3 +1,4 @@
 # Which sides a redstone wire's signal asks about.
 horizon-world level::tests::redstone::a_wire_points_where_its_connection_state_says lib daily resources
 horizon-world level::tests::redstone::a_wires_signal_asks_a_signal_source_listener_about_every_side_in_order lib daily resources
+horizon-world level::tests::redstone::hooked_wire_signals_match_live_connections_and_ordered_callbacks lib daily resources

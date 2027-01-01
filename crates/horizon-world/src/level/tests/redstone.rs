@@ -1984,3 +1984,284 @@ fn a_wires_signal_asks_a_signal_source_listener_about_every_side_in_order() {
         .collect();
     assert_eq!(asked, [stone, lamp], "north is asked before east");
 }
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum WireAsk {
+    Source(BlockStateId, bool, bool),
+    Connection(BlockPos, BlockStateId, Option<Direction>, bool, bool),
+    Shulker(BlockPos, Option<bool>),
+}
+
+/// Exercise the real signal evaluator with stateful listeners, not just an
+/// always-true connection override. Every query starts at the same listener state.
+struct WireHookLevel<'a> {
+    inner: &'a TestLevel,
+    mode: u8,
+    change_answers: bool,
+    record: bool,
+    calls: std::cell::Cell<usize>,
+    trace: RefCell<Vec<WireAsk>>,
+}
+
+impl<'a> WireHookLevel<'a> {
+    fn new(inner: &'a TestLevel, mode: u8, change_answers: bool, record: bool) -> Self {
+        Self {
+            inner,
+            mode,
+            change_answers,
+            record,
+            calls: std::cell::Cell::new(0),
+            trace: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn answer(&self, vanilla: bool, every: usize) -> bool {
+        let n = self.calls.get();
+        self.calls.set(n + 1);
+        vanilla ^ (self.change_answers && n.is_multiple_of(every))
+    }
+
+    fn ask(&self, event: WireAsk) {
+        if self.record {
+            self.trace.borrow_mut().push(event);
+        }
+    }
+}
+
+impl crate::level::signal_access::SignalAccess for WireHookLevel<'_> {
+    fn block_state(&self, pos: BlockPos) -> BlockStateId {
+        LevelAccess::block_state(self.inner, pos)
+    }
+    fn shulker_is_closed(&self, pos: BlockPos) -> Option<bool> {
+        let closed = LevelAccess::shulker_is_closed(self.inner, pos);
+        self.ask(WireAsk::Shulker(pos, closed));
+        closed
+    }
+    fn has_signal_source_hook(&self) -> bool {
+        self.mode & 1 != 0
+    }
+    fn adjust_signal_source(&self, state: BlockStateId, vanilla: bool) -> bool {
+        if !self.has_signal_source_hook() {
+            return vanilla;
+        }
+        let result = self.answer(vanilla, 5);
+        self.ask(WireAsk::Source(state, vanilla, result));
+        result
+    }
+    fn has_weak_power_hook(&self) -> bool {
+        false
+    }
+    fn adjust_should_check_weak_power(
+        &self,
+        _: BlockPos,
+        _: BlockStateId,
+        _: Direction,
+        vanilla: bool,
+    ) -> bool {
+        vanilla
+    }
+    fn has_redstone_wire_connection_hook(&self) -> bool {
+        self.mode & 2 != 0
+    }
+    fn adjust_should_redstone_wire_connect_to(
+        &self,
+        pos: BlockPos,
+        state: BlockStateId,
+        direction: Option<Direction>,
+        vanilla: bool,
+    ) -> bool {
+        if !self.has_redstone_wire_connection_hook() {
+            return vanilla;
+        }
+        let result = self.answer(vanilla, 7);
+        self.ask(WireAsk::Connection(pos, state, direction, vanilla, result));
+        result
+    }
+    fn adjust_signal(
+        &self,
+        _: BlockPos,
+        _: BlockStateId,
+        _: Direction,
+        _: bool,
+        vanilla: i32,
+    ) -> i32 {
+        vanilla
+    }
+    fn block_entity_signal(&self, _: BlockPos, _: BlockStateId, _: Direction) -> i32 {
+        0
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn hooked_wire_signals_match_live_connections_and_ordered_callbacks() {
+    let mut w = world!();
+    let at = BlockPos::new(0, 5, 0);
+    let sides = [
+        (Direction::North, "north"),
+        (Direction::East, "east"),
+        (Direction::South, "south"),
+        (Direction::West, "west"),
+    ];
+    let b = w.b();
+    let wire = |connections: [&str; 4], power: &str| {
+        w.id(
+            "redstone_wire",
+            &[
+                ("north", connections[0]),
+                ("east", connections[1]),
+                ("south", connections[2]),
+                ("west", connections[3]),
+                ("power", power),
+            ],
+        )
+    };
+    let dot = wire(["none"; 4], "9");
+    let cross = wire(["side"; 4], "9");
+    let line = wire(["up", "none", "side", "none"], "4");
+    let shulker = w.id("shulker_box", &[("facing", "up")]);
+    let palette = [
+        b.air(),
+        w.id("stone", &[]),
+        w.id("glass", &[]),
+        w.id("hopper", &[]),
+        w.id("observer", &[("facing", "east")]),
+        w.id("repeater", &[("facing", "west")]),
+        w.id("redstone_block", &[]),
+        w.id("oak_trapdoor", &[("half", "top")]),
+        w.id("oak_slab", &[("type", "top")]),
+        w.id("redstone_lamp", &[]),
+        dot,
+        shulker,
+    ];
+    let mut seed = 0x0003_1564_2641_u64;
+    let mut pick = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % n
+    };
+    let mut seen = [0_usize; 3];
+    let mut outputs = [0_usize; 2];
+    for round in 0..512 {
+        for y in 4..=6 {
+            for (x, z) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let pos = BlockPos::new(x, y, z);
+                w.put(pos, palette[pick(palette.len())]);
+                w.level.shulker_closed.insert(pos, pick(2) == 0);
+            }
+        }
+        let state = [dot, cross, line][pick(3)];
+        w.put(at, state);
+        for mode in 1..=3 {
+            for (direction, name) in sides {
+                let reference = WireHookLevel::new(&w.level, mode, true, true);
+                let whole = b
+                    .signals(&reference, &w.ticks)
+                    .wire_connection_state(state, at);
+                let expected = b.table.text(whole, b.table.key_of(name).unwrap()) != "none";
+                let expected_signal = if expected {
+                    b.table.int(state, b.props.power)
+                } else {
+                    0
+                };
+                outputs[usize::from(expected)] += 1;
+                for event in reference.trace.borrow().iter() {
+                    seen[match event {
+                        WireAsk::Source(..) => {
+                            assert_ne!(mode & 1, 0);
+                            0
+                        }
+                        WireAsk::Connection(..) => {
+                            assert_ne!(mode & 2, 0);
+                            1
+                        }
+                        WireAsk::Shulker(..) => 2,
+                    }] += 1;
+                }
+                for direct in [false, true] {
+                    let actual = WireHookLevel::new(&w.level, mode, true, true);
+                    let signals = b.signals(&actual, &w.ticks);
+                    let signal = if direct {
+                        signals.direct_signal(at, direction.opposite())
+                    } else {
+                        signals.signal(at, direction.opposite())
+                    };
+                    assert_eq!(
+                        signal, expected_signal,
+                        "round {round}, mode {mode}, {name}"
+                    );
+                    assert_eq!(*actual.trace.borrow(), *reference.trace.borrow());
+                }
+            }
+        }
+    }
+    assert!(
+        seen.iter().all(|&n| n > 0),
+        "listeners and live support were read: {seen:?}"
+    );
+    assert!(
+        outputs.iter().all(|&n| n > 0),
+        "both outputs were tested: {outputs:?}"
+    );
+
+    // A shulker's lid changes the live support for stepping up onto the wire.
+    // The same subscribed hooks pass vanilla through in this particular case.
+    for y in 4..=6 {
+        for (x, z) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            w.put(BlockPos::new(x, y, z), b.air());
+        }
+    }
+    w.put(at, dot);
+    let beside = BlockPos::new(1, 5, 0);
+    w.put(beside, shulker);
+    w.put(BlockPos::new(1, 6, 0), dot);
+    for (closed, expected) in [(true, 9), (false, 0)] {
+        w.level.shulker_closed.insert(beside, closed);
+        for mode in 1..=3 {
+            let hooked = WireHookLevel::new(&w.level, mode, false, true);
+            assert_eq!(
+                b.signals(&hooked, &w.ticks).signal(at, Direction::West),
+                expected
+            );
+            assert!(
+                hooked
+                    .trace
+                    .borrow()
+                    .contains(&WireAsk::Shulker(beside, Some(closed)))
+            );
+        }
+    }
+
+    // A moving support is absent at the start of the move and present when
+    // the same block's collision shape reaches its destination.
+    w.put(
+        beside,
+        w.id("moving_piston", &[("facing", "east"), ("type", "normal")]),
+    );
+    let stone = w.id("stone", &[]);
+    for (progress, expected) in [(0.0, 0), (1.0, 9)] {
+        w.ticks.add_moving_piston(
+            beside,
+            crate::level::pistons::MovingPiston {
+                moved_state: stone,
+                direction: Direction::East,
+                extending: true,
+                source: false,
+                progress,
+                progress_o: 0.0,
+                last_ticked: 0,
+                death_ticks: 0,
+                id: 0,
+            },
+        );
+        for mode in 1..=3 {
+            let hooked = WireHookLevel::new(&w.level, mode, false, true);
+            assert_eq!(
+                b.signals(&hooked, &w.ticks).signal(at, Direction::West),
+                expected
+            );
+        }
+        w.ticks.take_moving_piston(beside);
+    }
+}

@@ -1395,9 +1395,26 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         pos: BlockPos,
         toward: Direction,
     ) -> bool {
-        if self.level.has_redstone_wire_connection_hook() || self.level.has_signal_source_hook() {
-            // A mod's Part is asked for all four sides, in vanilla's order.
-            return self.wire_connected(self.wire_connection_state(state, pos), toward);
+        let has_hook = self.level.has_redstone_wire_connection_hook();
+        if has_hook || self.level.has_signal_source_hook() {
+            // A mod's Part is asked for all four sides, in vanilla's order, even
+            // when the requested side is already connected. Only the presence
+            // of a connection matters here, not its "side"/"up" state value.
+            let Some(side) = HORIZONTAL.iter().position(|&d| d == toward) else {
+                return self.wire_connected(self.wire_connection_state(state, pos), toward);
+            };
+            let default = self.b.default_of(self.b.named.redstone_wire);
+            let can_up = self.wire_can_connect_up(pos);
+            let connected = HORIZONTAL.map(|direction| {
+                self.wire_connected(default, direction)
+                    || self.wire_connecting_side(pos, direction, can_up, has_hook) != "none"
+            });
+            // The same dot exception and perpendicular fill-ins as
+            // wire_connection_state_with_hook, without any property writes.
+            return connected[side]
+                || (!connected[(side + 1) % 4]
+                    && !connected[(side + 3) % 4]
+                    && (!self.wire_is_dot(state) || connected[(side + 2) % 4]));
         }
         let can_up = self.wire_can_connect_up(pos);
         if self.wire_side_connects(pos, toward, can_up) {
