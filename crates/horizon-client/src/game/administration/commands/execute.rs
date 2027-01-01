@@ -638,6 +638,10 @@ impl Game<'_> {
             .int_at(horizon_client::gamerules::vanilla::MAX_COMMAND_SEQUENCE_LENGTH)
             .max(1) as u32;
         if self.exec.commands > limit {
+            // `ExecutionContext.runCommandQueue`, once for everything the first command ran.
+            if self.exec.commands - 1 == limit {
+                log::info!("Command execution stopped due to limit (executed {limit} commands)");
+            }
             return Err(err("command.failed", &[]));
         }
         match root.literals.first().map(String::as_str) {
