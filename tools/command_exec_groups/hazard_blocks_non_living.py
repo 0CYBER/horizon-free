@@ -144,6 +144,53 @@ def cases(cmd, setup):
             ops += setup(*[f'/setblock {x} {y0 + 2} {z} redstone_block' for x, z in spots[:2]])
         ops += [{'op': 'tick', 'n': 1}, *read]
     ops += clear + setup(f'/fill {x0} {y0 + 1} {z0} {x0 + 32} {y0 + 2} {z0 + 32} air')
+    # What one move crosses acts in order, whatever it ends in.
+    ops += setup(f'/fill {x0} {y0 - 1} {z0} {x0 + 32} {y0 - 1} {z0 + 32} stone')
+    crossings = [
+        # (blocks by their offset, the orb's height, motion and NBT)
+        ({(1, 0): 'water'}, 0.3, '2.0d,0d,0d', 'Fire:300s'),
+        ({(1, 0): 'water', (2, 0): 'fire'}, 0.3, '2.6d,0d,0d', 'Fire:300s'),
+        ({(1, 0): 'fire', (2, 0): 'powder_snow', (3, 0): 'fire'}, 0.3, '4.0d,0d,0d', 'Health:2s'),
+        ({(1, 0): 'fire', (2, 0): 'powder_snow', (3, 0): 'fire'}, 0.3, '4.0d,0d,0d', ''),
+        ({(1, 0): 'fire', (2, 0): 'fire'}, 0.3, '3.0d,0d,0d', 'Fire:-2s'),
+        ({(1, 0): 'cobweb', (2, 0): 'powder_snow'}, 0.95, '2.0d,0d,0d', 'fall_distance:3.0d'),
+        ({(0, 0): 'lava_cauldron'}, 1.3, '0d,-0.6d,0d', ''),
+        ({(1, 0): 'lava', (2, 0): 'powder_snow'}, 0.3, '2.2d,0d,0d', ''),
+        ({(1, 0): 'lava'}, 0.3, '1.0d,0d,0d', 'Invulnerable:1b'),
+        # A torch is a block too, so it ends the step that the fire on the next leg would share.
+        ({(1, 0): 'powder_snow', (2, 0): 'torch', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
+        ({(1, 0): 'powder_snow', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
+        # A cactus hurts before the effects of the blocks around it.
+        ({(1, 0): 'powder_snow', (2, 0): 'fire', (3, 0): 'cactus'}, 0.3, '4.0d,0d,0d', 'Health:1s,Fire:301s'),
+        ({(1, 0): 'water', (1, 1): 'torch'}, 0.95, '1.0d,0d,1.0d', 'Fire:300s'),
+        # A move has 16 steps for all of its legs, so it never gets to this snow.
+        ({(9, 7): 'powder_snow'}, 0.3, '9.0d,0d,8.0d', 'Fire:300s'),
+        ({(9, 2): 'powder_snow'}, 0.3, '9.0d,0d,8.0d', 'Fire:300s'),
+    ]
+    read = []
+    for n, (blocks, height, motion, nbt) in enumerate(crossings):
+        x, z = (x0 + 1 + n % 4 * 8, z0 + 1 + n // 4 * 3) if n < 13 else (x0 + 1 + (n - 13) * 14, z0 + 16)
+        for (dx, dz), block in blocks.items():
+            if block == 'cactus':
+                ops += setup(f'/setblock {x + dx} {y0 - 2} {z + dz} stone', f'/setblock {x + dx} {y0 - 1} {z + dz} sand')
+            ops += setup(f'/setblock {x + dx} {y0} {z + dz} {block}')
+        ops += setup(f'/summon experience_orb {x}.5 {y0 + height} {z}.5 {{' + ','.join(
+            filter(None, [f'UUID:[I;91,9,0,{n}]', f'Value:{n + 1}', 'NoGravity:1b', f'Motion:[{motion}]', nbt])) + '}')
+        read += [cmd(f'/data get entity 0000005b-0000-0009-0000-{n:012x} {field}')
+                 for field in ('Fire', 'Health', 'Pos', 'fall_distance')
+                 if field != 'Pos' or 'Invulnerable' not in nbt]  # lava pushes it at random
+        read += [cmd(f'/execute if block {x + dx} {y0} {z + dz} {block}') for (dx, dz), block in blocks.items()]
+    # Lava that only borders a stand does not light it.
+    for n, (block, dx, nbt) in enumerate([('water', 0.5, 'Fire:300s,Motion:[2.5d,0d,0d]'), ('lava', 0.75, ''),
+                                          ('powder_snow', 0.5, 'Fire:300s,Motion:[2.5d,0d,0d]')]):
+        x, z = x0 + 12 + 6 * n, z0 + 13
+        ops += setup(f'/setblock {x + 1} {y0} {z} {block}',
+                     f'/summon armor_stand {x + dx} {y0} {z}.5 {{UUID:[I;91,9,1,{n}],{nbt}}}')
+        read += [cmd(f'/data get entity 0000005b-0000-0009-0000-0001{n:08x} {field}') for field in ('Fire', 'Health', 'Pos')]
+        read += [cmd(f'/execute if block {x + 1} {y0} {z} {block}')]
+    for _ in range(3):
+        ops += [{'op': 'tick', 'n': 1}, *read]
+    ops += clear
     # Rain keeps a stand from burning, and it burns once the rain ends, unless a roof covers it from the start. It puts an orb out too.
     ops += setup(*[f'/fillbiome {x} {y0 - 2} {z} {x + 15} {y0 + 5} {z + 15} plains'
                    for x in (x0, x0 + 16) for z in (z0, z0 + 16)],

@@ -1,9 +1,8 @@
 //! What a cactus does to the entities that are not living, and the
 //! `entity_damage` game event of their hits: `CactusBlock.entityInside` hurts
 //! every entity inside it, so a boat (`AbstractBoat.tick`'s two
-//! `applyEffectsFromBlocks`), a minecart (its behaviour's) and an experience
-//! orb (`ExperienceOrb.tick`'s) wear down in one, and `VehicleEntity.hurtServer`
-//! and `ItemEntity.hurtServer` post `entity_damage` for every hit they take.
+//! `applyEffectsFromBlocks`) and a minecart (its behaviour's) wear down in one, and
+//! `VehicleEntity.hurtServer` and `ItemEntity.hurtServer` post `entity_damage` for every hit they take.
 use super::commands::Target;
 use super::*;
 use horizon_client::mobs::Who;
@@ -83,35 +82,6 @@ impl Game<'_> {
             }
         }
         false
-    }
-    /// `ExperienceOrb.tick`'s `applyEffectsFromBlocks` after its move: each
-    /// cactus its move met (`hits`) takes a point off its 5 health
-    /// (`ExperienceOrb.hurtServer`, no event), unless its
-    /// `isInvulnerableToBase` refuses `cactus` (an `Invulnerable` orb, or a
-    /// mod's hook). True when that destroyed it.
-    pub(super) fn orb_cactus_hits(&mut self, i: usize, hits: usize) -> bool {
-        if self.remote.is_some() {
-            return false;
-        }
-        let id = self.orbs[i].id;
-        (0..hits).any(|_| {
-            let source = horizon_client::health::HurtSource {
-                damage_type: "minecraft:cactus",
-                causing: 0,
-                direct: 0,
-                position: None,
-            };
-            let vanilla = self.saved_refuses_damage(id, "minecraft:cactus", false);
-            let refused = crate::game::entity::damage_level_of!(self).invulnerability_check(
-                horizon_client::health::Hurting::Entity(
-                    id as i32,
-                    "minecraft:experience_orb",
-                    source,
-                ),
-                vanilla,
-            );
-            !refused && self.orbs[i].hurt(1.0)
-        })
     }
 }
 

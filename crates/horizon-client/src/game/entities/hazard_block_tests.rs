@@ -130,3 +130,18 @@ fn snow_puts_an_orb_out_only_after_the_fire() {
         });
     }
 }
+
+/// Water an orb crosses puts it out (`Entity.applyEffectsFromBlocks`), though it ends in dry air.
+#[test]
+#[ignore = "daily"]
+fn water_an_orb_flies_through_puts_it_out() {
+    game(|game| {
+        assert!(game.run_command("setblock 6 64 8 water"));
+        assert!(game.run_command(
+            "summon experience_orb 5.5 64.3 8.5 {Value:3,NoGravity:1b,Fire:300s,Motion:[2d,0d,0d]}"
+        ));
+        tick_orbs(game, 1);
+        assert_eq!(game.orbs[0].fire_ticks, 0);
+        assert!(game.orbs[0].position.x > 7.25, "the orb left the water");
+    });
+}

@@ -174,9 +174,9 @@ mod hanging;
 mod item_entity;
 mod lava_cauldron;
 
-pub use experience_orb::{ORB_QUAD, ORB_QUAD_SCALE};
 #[cfg(test)]
-use experience_orb::{OrbLava, orb_lava_contacts};
+use experience_orb::orb_inside_blocks;
+pub use experience_orb::{ORB_QUAD, ORB_QUAD_SCALE};
 pub use hanging::dye_index;
 use item_entity::ItemWater;
 #[cfg(test)]
@@ -469,8 +469,6 @@ pub struct OrbMove {
     pub clear_freeze: bool,
     /// `Entity.isOnFire` before the block effects, which the extinguish sound compares.
     pub was_on_fire: bool,
-    /// The cactus blocks the move met, each of which hurts the orb.
-    pub cactuses: usize,
 }
 
 /// `Entity.moveTowardsClosestSpace` from the middle of an entity's box

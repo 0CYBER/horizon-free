@@ -363,137 +363,148 @@ pub struct PutOut {
     pub fire: Option<i32>,
 }
 
-/// The fire ticks a block at `p` gives an entity whose box `start` moves by `delta`: 160 in fire
-/// (`FIRE_IGNITE`), 300 in lava or a lava cauldron (`LAVA_IGNITE`), else 0.
-pub fn ignites(
+/// What a block does to the fire of an entity that moves through it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flame {
+    /// Fire (`FIRE_IGNITE`, 160 ticks), with its damage.
+    Fire(f32),
+    /// Lava or a lava cauldron (`LAVA_IGNITE`, 300 ticks).
+    Lava,
+    /// Powder snow or a filled cauldron (`EXTINGUISH`), which a burning entity melts or lowers.
+    Melts,
+    /// Water (`EXTINGUISH`).
+    Water,
+    /// Any other block. It only ends the step before it, as `advanceStep` runs for every block.
+    Nothing,
+}
+
+/// What the block at `p` does to the fire of an entity whose box `start` moves by `delta` and that
+/// fell `fall_distance`. None in air or if the move misses its shape, so the walk may ask again.
+/// Without a `registry` nothing melts.
+pub fn flame_at(
     world: &crate::world::World,
     facts: &crate::blocks::BlockFacts,
     fluids: &crate::motion::FluidResources,
+    registry: Option<&horizon_world::registry::BlockRegistry>,
+    fall_distance: f64,
     p: BlockPos,
     start: horizon_core::geometry::Aabb,
     delta: horizon_core::geometry::Vec3,
-) -> i32 {
-    use horizon_core::geometry::{Aabb, Vec3};
-    use horizon_items::blocks::contact::{FIRE, LAVA_CAULDRON, SOUL_FIRE};
-    let state = world.block(p.x, p.y, p.z);
-    match facts.contact(state) {
-        FIRE | SOUL_FIRE => return 160,
+) -> Option<Flame> {
+    use horizon_items::blocks::contact::{
+        AIR, FIRE, LAVA_CAULDRON, POWDER_SNOW, POWDER_SNOW_CAULDRON, SOUL_FIRE, WATER_CAULDRON,
+    };
+    use horizon_world::fluid::FluidKind;
+    let id = world.block(p.x, p.y, p.z);
+    let contact = facts.contact(id);
+    let special = match contact {
+        AIR => return None,
+        FIRE => return Some(Flame::Fire(1.0)),
+        SOUL_FIRE => return Some(Flame::Fire(2.0)),
         LAVA_CAULDRON => {
-            return 300 * i32::from(crate::entities::touches_lava_cauldron(p, start, delta));
+            return crate::entities::touches_lava_cauldron(p, start, delta).then_some(Flame::Lava);
         }
-        _ => {}
-    }
-    let fluid = fluids.fluid(state);
-    if !fluid
-        .kind()
-        .same_family(horizon_world::fluid::FluidKind::Lava)
+        POWDER_SNOW | WATER_CAULDRON | POWDER_SNOW_CAULDRON => Some(Flame::Melts),
+        _ => matches!(
+            &*facts.get(id).name,
+            "minecraft:tripwire" | "minecraft:end_portal"
+        )
+        .then_some(Flame::Nothing),
+    };
+    let mut inside = true;
+    if let Some(flame) = special
+        && let Some(state) = registry.and_then(|registry| registry.state(id))
     {
-        return 0;
+        inside = match entity_inside_shape(&state.name, &state.properties, fall_distance, p) {
+            InsideShape::Full => true,
+            InsideShape::Empty => false,
+            InsideShape::Boxes(boxes) => start.collided_along_vector(delta, &boxes),
+        };
+        if inside && flame == Flame::Melts {
+            return Some(flame);
+        }
     }
+    let block = inside.then_some(Flame::Nothing);
+    let fluid = fluids.fluid(id);
+    let flame = if fluid.kind().same_family(FluidKind::Lava) {
+        Flame::Lava
+    } else if fluid.kind().same_family(FluidKind::Water) {
+        Flame::Water
+    } else {
+        return block;
+    };
     let above = fluids.fluid(world.block(p.x, p.y + 1, p.z));
     let height = if fluid.kind().same_family(above.kind()) {
         1.0
     } else {
         f64::from(fluid.own_height())
     };
-    let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-    let lava = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
-    300 * i32::from(start.collided_along_vector(delta, &[lava]))
+    if meets_fluid(p, height, start, delta) {
+        Some(flame)
+    } else {
+        block
+    }
 }
 
-/// What puts out an entity that was `burning` as its move began, or that the move lights, along
-/// the axis-ordered legs of the move (`Entity.checkInsideBlocks`). `wanted`, the movement before
-/// collisions, decides their order. The effects run step by step
-/// (`InsideBlockEffectApplier.StepBasedCollector`), in each step what lights (`ignite`) before
-/// what puts out, so snow met before the fire leaves it burning.
-pub fn put_out_along<'a>(
+/// `Entity.collidedWithFluid`: the box `start` moved by `delta` meets a fluid `height` high at `p`.
+pub(crate) fn meets_fluid(
+    p: BlockPos,
+    height: f64,
+    start: horizon_core::geometry::Aabb,
+    delta: horizon_core::geometry::Vec3,
+) -> bool {
+    use horizon_core::geometry::{Aabb, Vec3};
+    let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+    let fluid = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
+    start.collided_along_vector(delta, &[fluid])
+}
+
+/// What a move does to an entity that was `burning` as it began, along the move's axis-ordered
+/// legs (`Entity.checkInsideBlocks`). The effects run step by step
+/// (`InsideBlockEffectApplier.StepBasedCollector`), in each step what lights before what puts
+/// out, so snow met before the fire leaves it burning.
+pub fn put_out_along(
+    bounds: impl Fn(horizon_core::geometry::Vec3) -> horizon_core::geometry::Aabb,
     from: horizon_core::geometry::Vec3,
     to: horizon_core::geometry::Vec3,
-    wanted: horizon_core::geometry::Vec3,
-    bounds: horizon_core::geometry::Aabb,
-    fall_distance: f64,
     mut burning: bool,
-    ignite: impl Fn(BlockPos, horizon_core::geometry::Aabb, horizon_core::geometry::Vec3) -> i32,
-    block: impl Fn(BlockPos) -> Option<&'a horizon_world::chunk::BlockState>,
+    flame: impl Fn(
+        BlockPos,
+        horizon_core::geometry::Aabb,
+        horizon_core::geometry::Vec3,
+    ) -> Option<Flame>,
 ) -> PutOut {
-    use horizon_core::geometry::Vec3;
-    let eps = f64::from(1.0e-5_f32);
+    let mut met: Vec<(i32, BlockPos, Flame)> = Vec::new();
+    let legs = Some(to.subtract(from));
+    crate::falling_block::inside_blocks_by_step(
+        &bounds,
+        from,
+        to,
+        legs,
+        |p, _, start, end, step| {
+            let found = flame(p, bounds(start), end.subtract(start));
+            met.extend(found.map(|flame| (step, p, flame)));
+            found.is_some()
+        },
+    );
     let mut out = PutOut::default();
-    let mut seen: Vec<BlockPos> = Vec::new();
-    let mut flush = |lit: &mut i32, met: &mut Vec<BlockPos>| {
-        if *lit > 0 {
+    for step in met.chunk_by(|a, b| a.0 == b.0) {
+        let lit = step.iter().map(|(.., flame)| match flame {
+            Flame::Fire(_) => 160,
+            Flame::Lava => 300,
+            _ => 0,
+        });
+        let lit = lit.max().unwrap_or(0);
+        if lit > 0 {
             burning = true;
-            out.fire = out.fire.map(|ticks| ticks.max(*lit));
+            out.fire = out.fire.map(|ticks| ticks.max(lit));
         }
-        if burning && !met.is_empty() {
+        let puts_out = |flame| matches!(flame, Flame::Melts | Flame::Water);
+        if burning && step.iter().any(|&(.., flame)| puts_out(flame)) {
             burning = false;
             out.fire = Some(0);
-            out.blocks.append(met);
-        }
-        *lit = 0;
-        met.clear();
-    };
-    let mut leg = |start: Vec3, end: Vec3| {
-        let (delta, last) = (end.subtract(start), bounds.move_by(end.subtract(to)));
-        let first = last.move_by(start.subtract(end));
-        let (mut lit, mut met, mut at) = (0, Vec::new(), 0);
-        let _ = horizon_core::geometry::sweep_intersected_blocks(
-            start,
-            end,
-            last.deflate(Vec3::new(eps, eps, eps)),
-            1_000_000,
-            |p, step| {
-                if step >= 16 {
-                    return false;
-                }
-                if step != at {
-                    flush(&mut lit, &mut met);
-                    at = step;
-                }
-                if seen.contains(&p) {
-                    return true;
-                }
-                let ticks = ignite(p, first, delta);
-                let puts_out = ticks == 0
-                    && block(p).is_some_and(|state| {
-                        puts_fire_out(&state.name)
-                            && match entity_inside_shape(
-                                &state.name,
-                                &state.properties,
-                                fall_distance,
-                                p,
-                            ) {
-                                InsideShape::Full => true,
-                                InsideShape::Empty => false,
-                                InsideShape::Boxes(boxes) => {
-                                    first.collided_along_vector(delta, &boxes)
-                                }
-                            }
-                    });
-                lit = lit.max(ticks);
-                if puts_out {
-                    met.push(p);
-                }
-                if puts_out || ticks > 0 {
-                    seen.push(p);
-                }
-                true
-            },
-        );
-        flush(&mut lit, &mut met);
-    };
-    let delta = to.subtract(from);
-    if delta.length_squared() == 0.0 {
-        leg(from, to);
-        return out;
-    }
-    let mut at = from.components();
-    for axis in wanted.step_order() {
-        let step = delta.component(axis);
-        if step != 0.0 {
-            let start = Vec3::new(at[0], at[1], at[2]);
-            at[axis as usize] += step;
-            leg(start, Vec3::new(at[0], at[1], at[2]));
+            let melted = step.iter().filter(|(.., flame)| *flame == Flame::Melts);
+            out.blocks.extend(melted.map(|&(_, p, _)| p));
         }
     }
     out

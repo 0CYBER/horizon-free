@@ -12,6 +12,8 @@ horizon_client::game::creative_screen::Game<'_>::creative_cell_name  kind=method
 horizon_client::game::creative_screen::NarratedCell  kind=struct  #32712
 horizon_client::game::creative_screen::NarratedCell::plain  kind=field  #32712
 horizon_client::game::creative_screen::NarratedCell::position  kind=field  #32712
+# An orb's cactus hits run inside its tick, before the effects its move queued.
+horizon_client::game::nonliving_hurt::Game<'_>::orb_cactus_hits  kind=method  #32818
 # Display frames now use the entity view angles so only yaw wraps.
 horizon_client::game::text_displays::angle  kind=fn  #31633
 # The dragon's hits share dragon_hits_player; hurt_player_by is again the source without a cause.

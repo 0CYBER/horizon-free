@@ -868,7 +868,7 @@ impl Game<'_> {
         let (at, bounds) = (a.position, a.bounds());
         let wet = a.fire_ticks > 0
             && !Entity::no_physics(a, a.no_physics)
-            && (self.bounds_in_water(bounds) || self.in_rain(at, bounds.max_position().y));
+            && self.in_rain(at, bounds.max_position().y);
         let facts = self.res.facts();
         let a = &self.armor_stands[i];
         let snow = if Entity::no_physics(a, a.no_physics) {
@@ -881,18 +881,25 @@ impl Game<'_> {
         let out = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
             let registry = &self.pack.assets.registry;
             let (world, fluids) = (&self.world, &self.res.motion().fluids);
+            let fall = a.enchantment_fall_distance;
             horizon_client::block_contact::put_out_along(
+                |at| a.bounds_at(at),
                 a.previous,
                 a.position,
-                a.position.subtract(a.previous),
-                a.bounds(),
-                a.enchantment_fall_distance,
                 // A campfire hurts, and so lights, before any of the move's effects run.
                 was_on_fire || a.campfire_lit,
                 |p, start, delta| {
-                    horizon_client::block_contact::ignites(world, facts, fluids, p, start, delta)
+                    horizon_client::block_contact::flame_at(
+                        world,
+                        facts,
+                        fluids,
+                        Some(registry),
+                        fall,
+                        p,
+                        start,
+                        delta,
+                    )
                 },
-                |p| registry.state(world.block(p.x, p.y, p.z)),
             )
         } else {
             Default::default()

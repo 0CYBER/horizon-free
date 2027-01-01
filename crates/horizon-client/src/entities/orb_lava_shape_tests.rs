@@ -4,11 +4,17 @@ fn orb_dims() -> crate::pose::Dimensions {
     crate::pose::Dimensions::from_array([0.5, 0.5, 0.425])
 }
 
-fn contacts(from: Vec3, to: Vec3) -> usize {
-    orb_lava_contacts(orb_dims(), from, to, to.subtract(from), |p| {
-        (p == BlockPos::new(0, 0, 0)).then_some(OrbLava::Fluid(f64::from(8.0_f32 / 9.0)))
+/// How often an orb moved from `from` to `to` meets lava `height` high at the origin.
+fn lava_contacts(from: Vec3, to: Vec3, wanted: Vec3, height: f64) -> usize {
+    let dims = orb_dims();
+    orb_inside_blocks(dims, from, to, wanted, |p, start, end, _, _| {
+        let (at, delta) = (dims.bounds(start), end.subtract(start));
+        p == BlockPos::new(0, 0, 0) && crate::block_contact::meets_fluid(p, height, at, delta)
     })
-    .0
+}
+
+fn contacts(from: Vec3, to: Vec3) -> usize {
+    lava_contacts(from, to, to.subtract(from), f64::from(8.0_f32 / 9.0))
 }
 
 #[test]
@@ -26,12 +32,19 @@ fn lava_uses_the_swept_box_and_fluid_height_not_the_feet_block() {
 
 #[test]
 fn a_swept_cauldron_is_one_hit_even_across_two_legs() {
-    let start = Vec3::new(-1.0, 0.5, 0.5);
+    let (dims, start) = (orb_dims(), Vec3::new(-1.0, 0.5, 0.5));
     let end = Vec3::new(0.5, 0.5, 1.5);
-    let contacts = orb_lava_contacts(orb_dims(), start, end, end.subtract(start), |p| {
-        (p == BlockPos::new(0, 0, 0)).then_some(OrbLava::Cauldron)
-    });
-    assert_eq!(contacts, (1, true));
+    let contacts = orb_inside_blocks(
+        dims,
+        start,
+        end,
+        end.subtract(start),
+        |p, from, to, _, _| {
+            p == BlockPos::new(0, 0, 0)
+                && touches_lava_cauldron(p, dims.bounds(from), to.subtract(from))
+        },
+    );
+    assert_eq!(contacts, 1);
 }
 
 #[test]
@@ -39,12 +52,7 @@ fn axis_segments_do_not_damage_twice_for_the_same_lava_cell() {
     let from = Vec3::new(0.1, 0.1, 0.1);
     let to = Vec3::new(0.7, 0.2, 0.7);
     assert_eq!(contacts(from, to), 1);
-    assert_eq!(
-        orb_lava_contacts(orb_dims(), from, to, Vec3::new(0.1, 0.1, 0.9), |p| {
-            (p == BlockPos::new(0, 0, 0)).then_some(OrbLava::Fluid(1.0))
-        }),
-        (1, false)
-    );
+    assert_eq!(lava_contacts(from, to, Vec3::new(0.1, 0.1, 0.9), 1.0), 1);
 }
 
 #[test]

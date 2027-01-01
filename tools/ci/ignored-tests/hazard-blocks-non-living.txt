@@ -5,3 +5,4 @@ horizon-client game::hazard_block_tests::a_cactus_hurts_the_orb_that_leaves_it l
 horizon-client game::hazard_block_tests::powder_snow_slows_an_orb_and_catches_a_long_fall lib daily resources
 horizon-client game::piston_push::h255_mob_piston_ground_tests::a_piston_pushes_an_orb_out_of_a_cobweb lib daily resources
 horizon-client game::hazard_block_tests::snow_puts_an_orb_out_only_after_the_fire lib daily resources
+horizon-client game::hazard_block_tests::water_an_orb_flies_through_puts_it_out lib daily resources

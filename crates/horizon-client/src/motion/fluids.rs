@@ -23,8 +23,6 @@ pub const LAVA: FluidTagId = FluidTagId(1);
 /// Per-state fluid facts the player's immersion and fall-reset rays read.
 pub struct FluidResources {
     states: FluidStateTable,
-    /// `LavaCauldronBlock` is a block contact, not a fluid state.
-    pub(crate) lava_cauldron: Option<BlockStateId>,
     /// `isFaceSturdy(FULL)` per `Direction` (bit = ordinal).
     sturdy: Vec<u8>,
     /// `#minecraft:blocks_fluid_flow` membership.
@@ -49,7 +47,6 @@ impl FluidResources {
     ) -> Result<Self> {
         Ok(Self {
             states: FluidStateTable::new(registry)?,
-            lava_cauldron: registry.default_state("minecraft:lava_cauldron"),
             sturdy: facts.states.iter().map(|s| s.sturdy_full).collect(),
             blocks_flow: facts
                 .states

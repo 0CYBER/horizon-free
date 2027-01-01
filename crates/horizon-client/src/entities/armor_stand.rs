@@ -591,11 +591,20 @@ impl ArmorStand {
         let (lo, hi) = (self.bounds().min_position(), self.bounds().max_position());
         // The damage type of the last hit that lowered its health.
         let mut hit_by = None;
-        let mut lava = false;
+        let (mut lava, mut lava_ignites) = (false, false);
+        // `Entity.checkInsideBlocks` walks the cells of the box less 1e-5 and asks each for the
+        // lava's height, so lava that only borders the stand or ends below it lights nothing.
+        let walked = self.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
         for x in lo.x.floor_i32()..=hi.x.floor_i32() {
             for y in lo.y.floor_i32()..hi.y.ceil() as i32 {
                 for z in lo.z.floor_i32()..=hi.z.floor_i32() {
-                    lava |= facts.get(world.block(x, y, z)).fluid == Fluid::Lava;
+                    if facts.get(world.block(x, y, z)).fluid != Fluid::Lava {
+                        continue;
+                    }
+                    let p = BlockPos::new(x, y, z);
+                    lava = true;
+                    lava_ignites |= crate::block_contact::fluid_box_at(world, facts, p)
+                        .is_some_and(|fluid| walked.intersects(fluid));
                 }
             }
         }
@@ -671,7 +680,7 @@ impl ArmorStand {
         }
         // LAVA_IGNITE after FIRE_IGNITE (`InsideBlockEffectType` order). `hurtServer` takes no
         // `lava` damage.
-        if lava || (affected && self.in_lava_cauldron(world, facts)) {
+        if lava_ignites || (affected && self.in_lava_cauldron(world, facts)) {
             self.fire_ticks = self.fire_ticks.max(300);
         }
         // Broken only by damage taken this tick (`ArmorStand.causeDamage`

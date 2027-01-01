@@ -432,6 +432,7 @@ fn an_invulnerable_orb_keeps_its_health_on_fire() {
                 Some(&mut |_, _| {}),
                 &[],
                 None,
+                None,
                 &mut |_, damage| {
                     asked.push(damage.to_string());
                     refuses
@@ -466,6 +467,7 @@ fn an_invulnerable_orb_keeps_its_health_and_makes_no_lava_sound() {
                 crate::test_resources::server_loop_context(),
                 Some(&mut |_, _| sounds += 1),
                 &[],
+                None,
                 None,
                 &mut |_, damage| {
                     assert_eq!(damage, "minecraft:lava");
@@ -609,14 +611,19 @@ fn negative_case_non_contact_or_client_orb_does_not_play_burn_sound() {
         let mut zero_health_air = sample_orb(Vec3::new(22.5, 4.1, 22.5), 0);
         sounds.clear();
         let mut air_draws = 0;
-        let discarded_in_air = zero_health_air.apply_lava_contact_damage(
+        let discarded_in_air = !zero_health_air.tick(
             world,
-            fluids,
-            Vec3::ZERO,
+            facts,
+            collision,
+            None,
+            true,
             &mut || {
                 air_draws += 1;
                 0.5
             },
+            None,
+            fluids,
+            crate::test_resources::server_loop_context(),
             &mut |pos, pitch| sounds.push((pos, pitch)),
         );
         assert!(
@@ -633,17 +640,23 @@ fn negative_case_non_contact_or_client_orb_does_not_play_burn_sound() {
         );
 
         // Once lava contacts a zero-health orb, hurt() discards it and plays the burn sound.
-        let mut zero_health_lava = sample_orb(Vec3::new(20.5, 4.1, 20.5), 0);
+        let mut zero_health_lava = sample_orb(Vec3::new(19.5, 4.1, 20.5), 0);
+        zero_health_lava.velocity.x = 1.0;
         sounds.clear();
         let mut lava_draws = 0;
-        let discarded_in_lava = zero_health_lava.apply_lava_contact_damage(
+        let discarded_in_lava = !zero_health_lava.tick(
             world,
-            fluids,
-            Vec3::ZERO,
+            facts,
+            collision,
+            None,
+            true,
             &mut || {
                 lava_draws += 1;
                 0.5
             },
+            None,
+            fluids,
+            crate::test_resources::server_loop_context(),
             &mut |pos, pitch| sounds.push((pos, pitch)),
         );
         assert!(
@@ -738,16 +751,20 @@ fn boundary_case_surviving_and_discarding_and_multi_contact_in_one_tick() {
 
         // 2. Multiple lava contacts in a single tick
         world.set(21, 4, 20, lava).unwrap();
-        let mut multi_orb = sample_orb(Vec3::new(21.5, 4.1, 20.5), 5);
-        multi_orb.previous = Vec3::new(19.8, 4.1, 20.5);
-        let wanted = Vec3::new(1.7, 0.0, 0.0);
+        let mut multi_orb = sample_orb(Vec3::new(19.5, 4.1, 20.5), 5);
+        multi_orb.velocity = Vec3::new(2.0, 0.0, 0.0);
         let mut float_draws = vec![0.2_f32, 0.8_f32];
         let mut multi_sounds = Vec::new();
-        let discarded = multi_orb.apply_lava_contact_damage(
+        let discarded = !multi_orb.tick(
             world,
-            fluids,
-            wanted,
+            facts,
+            collision,
+            None,
+            true,
             &mut || float_draws.remove(0),
+            None,
+            fluids,
+            crate::test_resources::server_loop_context(),
             &mut |pos, pitch| multi_sounds.push((pos, pitch)),
         );
         assert!(discarded, "orb is discarded after two contacts");
