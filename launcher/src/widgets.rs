@@ -1189,6 +1189,19 @@ pub(crate) fn download_error(error: &str) -> String {
     }
 }
 
+/// Why the releases list isn't loaded, without the list's own "could not be fetched", which the
+/// page says already: a lost connection in plain words with its details under them, anything else
+/// as `other` puts it.
+pub(crate) fn list_error(error: &str, other: impl FnOnce(&str) -> String) -> String {
+    let why = error
+        .split_once(" could not be fetched: ")
+        .map_or(error, |(_, why)| why);
+    match why.starts_with("No connection") {
+        true => format!("{}\n({why})", download_error(why)),
+        false => other(why),
+    }
+}
+
 pub(crate) fn megabytes(bytes: u64) -> String {
     if bytes < 1_000_000 {
         return tr("under 1 MB").to_string();
@@ -1253,6 +1266,23 @@ pub(crate) fn progress_bar(fraction: Option<(f32, f32)>, t: &Theme) -> Div {
 mod tests {
     use super::*;
     use crate::test_lock::poison_lock;
+
+    #[test]
+    fn a_list_error_is_said_once_and_keeps_its_reason() {
+        let said = |why: &str| {
+            let error = format!("Horizon's releases list could not be fetched: {why}");
+            list_error(&error, |why| format!("Not loaded. {why}"))
+        };
+        assert_eq!(
+            said("No connection: timed out"),
+            "Horizon couldn't reach the internet. Check your connection, then try again.\n\
+             (No connection: timed out)"
+        );
+        assert_eq!(
+            said("Download interrupted: reset"),
+            "Not loaded. Download interrupted: reset"
+        );
+    }
 
     #[test]
     fn a_notices_copy_button_id_follows_its_text() {

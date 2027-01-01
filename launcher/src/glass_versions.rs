@@ -513,11 +513,12 @@ impl Launcher {
                 return page.child(state_card(tr("Loading versions…").into(), false, cx))
             }
             Load::Failed(e) => {
-                // A lost connection in plain words; anything else after what failed.
-                let said = match e.starts_with("No connection") {
-                    true => download_error(e),
-                    false => trf("Couldn't load Horizon's versions. {error}", &[("error", e)]),
-                };
+                let said = list_error(e, |why| {
+                    trf(
+                        "Couldn't load Horizon's versions. {error}",
+                        &[("error", why)],
+                    )
+                });
                 return page.child(state_card(said, true, cx));
             }
             Load::Ready(r) if r.is_empty() => {

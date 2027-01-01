@@ -25,7 +25,7 @@ impl Launcher {
                 )),
                 (None, None, Load::Failed(e)) => Some((
                     tr("Couldn't get the list of Horizon versions.").to_string(),
-                    e.clone(),
+                    list_error(e, str::to_owned),
                     None,
                 )),
                 _ => None,

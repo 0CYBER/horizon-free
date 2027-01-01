@@ -599,6 +599,7 @@ impl Launcher {
         let wanted = self.play_after_build.take();
         let built = result.as_ref().ok().cloned();
         let cancelled = matches!(&result, Err(native_mods::Failed::Other(error)) if error == native_mods::CANCELLED);
+        self.native_unfetched = matches!(&result, Err(native_mods::Failed::Unfetched(_)));
         self.native_done = match (&result, cancelled) {
             (Ok(_), _) => last,
             (Err(_), true) => Some(tr(native_mods::CANCELLED).into()),

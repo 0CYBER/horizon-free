@@ -545,12 +545,18 @@ pub enum Failed {
     NotPrepared(String),
     /// Native mods pinned to a different revision of a developer checkout.
     Mismatch(String),
+    /// Horizon's lists, or the mod tools they name, could not be had: asking for the lists again
+    /// can help.
+    Unfetched(String),
     Other(String),
 }
 
 impl From<Stopped> for Failed {
     fn from(stopped: Stopped) -> Self {
-        Self::Other(stopped.into())
+        match stopped.fetching && *stopped != *CANCELLED {
+            true => Self::Unfetched(stopped.into()),
+            false => Self::Other(stopped.into()),
+        }
     }
 }
 
@@ -563,7 +569,9 @@ impl From<String> for Failed {
 impl std::fmt::Display for Failed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Mods { error, .. } | Self::Other(error) => f.write_str(error),
+            Self::Mods { error, .. } | Self::Unfetched(error) | Self::Other(error) => {
+                f.write_str(error)
+            }
             Self::Mismatch(list) => write!(f, "{MISMATCH}{list}; rebuild against this game."),
             Self::Worlds(stake) => f.write_str(&stake.text),
             Self::NotPrepared(tag) => f.write_str(&backend::prepare_hint(tag)),

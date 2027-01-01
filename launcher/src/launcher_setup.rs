@@ -207,6 +207,7 @@ impl Launcher {
             play_after_build: None,
             native_done: None,
             native_error: None,
+            native_unfetched: false,
             native_failed_mods: Vec::new(),
             native_unreadable: Vec::new(),
             native_worlds: None,

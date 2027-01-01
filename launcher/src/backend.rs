@@ -726,20 +726,66 @@ pub fn compare_launcher_versions(a: &str, b: &str) -> std::cmp::Ordering {
 /// How long a refreshed list is used before the bases are asked again.
 const FRESH: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-/// The signed lists for one operation ([`crate::dist::snapshot`]), refreshed first when the last
-/// refresh is older than [`FRESH`] (`fresh`: always). A refresh that fails keeps the record, so
-/// offline still works; without a record its error is said.
-fn release_list_with(fresh: bool) -> Result<crate::dist::Snapshot, String> {
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    let due = fresh || {
-        let last = *LAST.lock().unwrap_or_else(|e| e.into_inner());
-        last.is_none_or(|t| t.elapsed() >= FRESH)
-    };
-    if !due {
-        return crate::dist::snapshot();
+/// When the bases were last asked for the lists, answered or not, and the one request that runs.
+struct ListAsks {
+    last: Mutex<Option<std::time::Instant>>,
+    running: Mutex<()>,
+}
+
+static LIST_ASKS: ListAsks = ListAsks::new();
+
+impl ListAsks {
+    const fn new() -> Self {
+        Self {
+            last: Mutex::new(None),
+            running: Mutex::new(()),
+        }
     }
-    let refreshed = crate::dist::refresh();
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+
+    fn last(&self) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `request`, when one is due: none ended since `pressed`, when a person asked, else within
+    /// [`FRESH`]. One that runs already is waited for, and its answer serves whoever waited.
+    fn ask<T>(
+        &self,
+        pressed: Option<std::time::Instant>,
+        request: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let due = || {
+            self.last().is_none_or(|last| match pressed {
+                Some(pressed) => last <= pressed,
+                None => last.elapsed() >= FRESH,
+            })
+        };
+        if !due() {
+            return None;
+        }
+        let _running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if !due() {
+            return None;
+        }
+        let answer = request();
+        *self.last() = Some(std::time::Instant::now());
+        Some(answer)
+    }
+}
+
+/// A person pressed Try again on what reads the lists itself (a build, an update check): that
+/// asks the bases, however recently they were asked.
+pub fn ask_lists_again() {
+    *LIST_ASKS.last() = None;
+}
+
+/// The signed lists for one operation ([`crate::dist::snapshot`]), refreshed first when the last
+/// refresh is older than [`FRESH`] (`fresh`: a person asked, so always; see [`ListAsks::ask`]). A
+/// refresh that fails keeps the record, so offline still works; without a record its error is said.
+fn release_list_with(fresh: bool) -> Result<crate::dist::Snapshot, String> {
+    let pressed = fresh.then(std::time::Instant::now);
+    let Some(refreshed) = LIST_ASKS.ask(pressed, crate::dist::refresh) else {
+        return crate::dist::snapshot();
+    };
     match refreshed {
         // Keep the snapshot that was checked, not a later read of a possibly different record.
         Ok(r) => Ok(r.snapshot),
@@ -999,9 +1045,10 @@ fn list_links(list: &horizon_release_sign::dist::Releases) -> Links {
     Links::parse(&list.links.to_string())
 }
 
-/// A retry on the Versions page also updates the links and minimum launcher version.
+/// A retry on the Versions page asks the bases now, and also updates the links and minimum
+/// launcher version.
 pub fn releases_with_links() -> Result<(Vec<Release>, Links), String> {
-    let snapshot = release_list()?;
+    let snapshot = release_list_with(true)?;
     let list = snapshot.releases()?;
     Ok((game_releases(list), list_links(list)))
 }
@@ -5834,6 +5881,33 @@ mod java_tests;
 mod tests {
     use super::*;
     use crate::test_lock::poison_lock;
+
+    /// Try again asks the network even right after a failure, automatic checks still wait, and
+    /// presses while a request runs share its answer.
+    #[test]
+    fn try_again_asks_for_the_lists_at_once_and_never_twice_at_a_time() {
+        use std::time::{Duration, Instant};
+        let asks = ListAsks::new();
+        let failed = || Err::<(), _>("No connection");
+        assert!(asks.ask(None, failed).is_some());
+        assert!(asks.ask(None, failed).is_none());
+        assert!(asks.ask(Some(Instant::now()), failed).is_some());
+        assert!(asks.ask(None, failed).is_none());
+
+        let (sent, second) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let asked = asks.ask(Some(Instant::now()), || {
+                let pressed = Some(Instant::now());
+                for _ in 0..3 {
+                    let (asks, sent) = (&asks, sent.clone());
+                    threads.spawn(move || asks.ask(pressed, || sent.send(())));
+                }
+                second.recv_timeout(Duration::from_millis(100)).is_err()
+            });
+            assert_eq!(asked, Some(true), "a second request ran beside the first");
+        });
+        assert!(second.try_recv().is_err(), "a press asked once more");
+    }
 
     #[test]
     fn only_a_reused_mojang_manifest_is_passed_to_both_older_commands() {

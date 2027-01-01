@@ -52,6 +52,8 @@ pub(super) struct Stopped {
     text: String,
     about: Option<About>,
     pub preparing_patch: bool,
+    /// See [`super::Failed::Unfetched`].
+    pub fetching: bool,
     /// The mods this build gave other versions of their crates than the ones they locked.
     pub moved: BTreeSet<String>,
 }
@@ -68,9 +70,17 @@ struct About {
 impl Stopped {
     /// Includes errors reported directly by the SDK reader and generator,
     /// before the external patcher runs.
-    pub fn preparing_patch(text: String) -> Self {
+    pub fn preparing_patch(error: Self) -> Self {
         Self {
             preparing_patch: true,
+            ..error
+        }
+    }
+
+    /// Horizon's lists, or something they name, could not be had.
+    pub fn fetching(text: String) -> Self {
+        Self {
+            fetching: true,
             ..Self::from(text)
         }
     }
@@ -103,6 +113,7 @@ impl Stopped {
                 why: why.map(|why| shown_error(&why)),
             }),
             preparing_patch: false,
+            fetching: false,
             moved: BTreeSet::new(),
         }
     }
@@ -154,6 +165,7 @@ impl From<String> for Stopped {
             text,
             about: None,
             preparing_patch: false,
+            fetching: false,
             moved: BTreeSet::new(),
         }
     }

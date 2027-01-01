@@ -76,6 +76,7 @@ impl Launcher {
         if self.native_step.is_some() {
             return;
         }
+        self.ask_if_unfetched();
         self.native_along = None;
         let Some(instance) = self.selected_instance().cloned() else {
             return;
@@ -242,7 +243,16 @@ impl Launcher {
     /// build stays on the Horizon the instance plays (`native_mods::base_for`), unless the
     /// warning was Update's: then it moves to that newer Horizon.
     pub(super) fn build_native(&mut self) {
+        self.ask_if_unfetched();
         self.build_native_on(None, BackUp::Ask)
+    }
+
+    /// A build is pressed again: after one that ended on the lists or the mod tools, the lists are
+    /// asked for now. Any other failure, a compile error say, needs no network.
+    fn ask_if_unfetched(&mut self) {
+        if std::mem::take(&mut self.native_unfetched) {
+            backend::ask_lists_again();
+        }
     }
 
     /// [`Self::build_native`] on `base` when given (an update's newer release or Nightly) instead
@@ -781,6 +791,38 @@ mod tests {
             assert_eq!(this.play_after_build.as_ref(), Some(&id));
             this.cancel_native_consent();
             assert!(this.play_after_build.is_none());
+        });
+    }
+
+    /// Only a build that ended on the lists or the mod tools makes the next press ask for the
+    /// lists: after a compile error an offline author waits for nothing.
+    #[gpui::test]
+    fn only_an_unfetched_build_asks_for_the_lists_again(cx: &mut gpui::TestAppContext) {
+        const CHILD: &str = "HORIZON_UNFETCHED_BUILD_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            crate::launcher_messages::tests::run_status_test(
+                "native_build::tests::only_an_unfetched_build_asks_for_the_lists_again",
+                CHILD,
+                "Player",
+            );
+            return;
+        }
+        use native_mods::Failed;
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        let window = cx.window_handle();
+        launcher.update(cx, |this, cx| {
+            let mut ended = |this: &mut Launcher, failed| {
+                this.tx.send(Msg::Native(Err(failed))).unwrap();
+                this.drain(window, cx);
+                assert!(this.native_error.is_some());
+                this.native_unfetched
+            };
+            assert!(ended(this, Failed::Unfetched("No connection".into())));
+            // Nothing is installed, so the press ends before a build starts.
+            this.build_native();
+            assert!(!this.native_unfetched, "asked once");
+            assert!(ended(this, Failed::Unfetched("No connection".into())));
+            assert!(!ended(this, Failed::Other("error[E0308]".into())));
         });
     }
 

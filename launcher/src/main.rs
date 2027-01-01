@@ -422,6 +422,9 @@ struct Launcher {
     /// How the last native build ended ("Your mods are built", or "Up to date").
     native_done: Option<String>,
     native_error: Option<String>,
+    /// The last build ended on Horizon's lists or the mod tools ([`native_mods::Failed::Unfetched`]):
+    /// the next one asks for the lists again.
+    native_unfetched: bool,
     /// The mods that stopped the last build (`native_mods::Failed::Mods`): their rows say Failed,
     /// the others keep their own state.
     native_failed_mods: Vec<String>,

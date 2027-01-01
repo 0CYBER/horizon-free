@@ -524,6 +524,12 @@ fn a_list_named_base_is_tried_after_the_built_in_ones() {
     );
     let done = refresh(&dir, &anchor, &built_in(&[PRIMARY]), hosts.fetch()).unwrap();
     assert_eq!(title(&done.snapshot), "two");
+    // Only the releases list names the second base, so its missing registry list is no reason.
+    let gone = |kind| (kind, "404".to_owned());
+    assert_eq!(
+        done.snapshot.failed,
+        [gone(Kind::Releases), gone(Kind::Registry)]
+    );
 }
 
 #[test]

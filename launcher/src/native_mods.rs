@@ -116,10 +116,11 @@ pub use types::{
     Progress, ServerExport, Stage, Step, Target,
 };
 use world_guard::{
-    check_mod_consents, guard_reused, guard_worlds, judge_all, live_content, refused,
-    refused_unless_stopped, trial_key,
+    check_mod_consents, guard_reused, guard_worlds, judge_all, live_content, sdk_failed, trial_key,
 };
 pub use world_guard::{installed_build_grant, require_consent, trust_native_code};
+#[cfg(test)]
+use world_guard::{refused, refused_unless_stopped};
 
 // Settings and logs are shared by native-build and diagnostics tests.
 #[cfg(test)]

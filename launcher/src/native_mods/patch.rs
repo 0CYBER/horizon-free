@@ -619,7 +619,7 @@ pub(super) fn prepare<'a>(
     sdk: &Identity,
     verbose: bool,
     progress: &dyn Fn(Step),
-) -> Result<Option<Prepared<'a>>, String> {
+) -> Result<Option<Prepared<'a>>, super::Stopped> {
     let bundles: Vec<&Bundle> = projects
         .iter()
         .map(|project| project.bundle)
@@ -657,9 +657,11 @@ pub(super) fn prepare<'a>(
     let tool = if rows.is_empty() {
         None
     } else {
-        Some(super::mixins_patch::tool(rust, &progress, verbose)?)
+        let tool = super::mixins_patch::tool(rust, &progress, verbose);
+        Some(tool.map_err(super::Stopped::fetching)?)
     };
-    let source = super::source_until(sdk.commit(), &super::check_cancelled, progress)?;
+    let source = super::source_until(sdk.commit(), &super::check_cancelled, progress)
+        .map_err(super::Stopped::fetching)?;
     progress(Step::Mixins);
     let started = std::time::Instant::now();
     let index = function_index(game, sdk.commit())?;
@@ -685,7 +687,7 @@ pub(super) fn prepare<'a>(
             .collect(),
     };
     if !refusals.is_empty() {
-        return Err(refusals.join("\n"));
+        return Err(refusals.join("\n").into());
     }
     let generated = generated.expect("no refusals");
     let ids: HashMap<&str, &str> = generated

@@ -553,6 +553,7 @@ impl Launcher {
         match checking {
             true => disabled(retry),
             false => retry.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                backend::ask_lists_again();
                 this.mods.native_update.borrow_mut().take();
                 cx.notify();
             })),

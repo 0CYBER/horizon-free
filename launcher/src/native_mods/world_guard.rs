@@ -176,6 +176,21 @@ pub(super) fn refused_unless_stopped(refusal: sdk_cache::Refusal) -> String {
     }
 }
 
+/// [`refused_unless_stopped`], as a build fails with it: whether asking for the lists and the mod
+/// tools again can help.
+pub(super) fn sdk_failed(refusal: sdk_cache::Refusal) -> Failed {
+    use sdk_cache::Refusal::{NoSdk, Offline, Refused, Unsigned};
+    let fetching = matches!(
+        refusal,
+        NoSdk { .. } | Offline { .. } | Unsigned { .. } | Refused { .. }
+    );
+    let said = refused_unless_stopped(refusal);
+    match fetching {
+        true => Stopped::fetching(said).into(),
+        false => said.into(),
+    }
+}
+
 /// A build's refusal of the mod tools, as the player reads it. A refused signature is short on
 /// screen, so its reason goes to the build log, where a report can quote it.
 pub(super) fn refused(refusal: sdk_cache::Refusal) -> String {

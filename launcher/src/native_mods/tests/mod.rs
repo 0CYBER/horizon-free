@@ -2719,7 +2719,7 @@ fn an_unchanged_installed_build_needs_no_tools_but_still_checks_consent() {
         )
     };
     // That build isn't used again: the mod is tried anew, which here needs the network.
-    assert!(matches!(run(), Err(Failed::Other(_))));
+    assert!(matches!(run(), Err(Failed::Unfetched(_))));
     let version = kept(RULES, &[]);
     assert_eq!(run().unwrap(), version);
     let log = fs::read_to_string(log_path()).unwrap();
@@ -3640,6 +3640,57 @@ fn a_failed_index_request_while_stopping_ends_as_the_stop() {
     let stopped = refused_unless_stopped(offline());
     arm_cancel();
     assert_eq!(stopped, CANCELLED);
+}
+
+/// Only what asking for the lists or the mod tools again can help is [`Failed::Unfetched`], also
+/// once mods were left out and from the patch step; a compile error and a stop are not.
+#[test]
+fn only_a_failed_fetch_is_unfetched() {
+    use sdk_cache::Refusal;
+    let _guard = scratch_state();
+    arm_cancel();
+    let build = || "the Nov 13 update".to_owned();
+    let offline = || Refusal::Offline {
+        build: build(),
+        bytes: None,
+        why: None,
+    };
+    for refusal in [offline(), Refusal::NoSdk { build: build() }] {
+        assert!(matches!(sdk_failed(refusal), Failed::Unfetched(_)));
+    }
+    for refusal in [Refusal::Host, Refusal::Cache("disk full".into())] {
+        assert!(matches!(sdk_failed(refusal), Failed::Other(_)));
+    }
+    let patch = Stopped::preparing_patch(Stopped::fetching("no list".into()));
+    assert!(patch.preparing_patch && matches!(patch.into(), Failed::Unfetched(_)));
+    let compile = Stopped::from("error[E0308]: mismatched types");
+    assert!(matches!(compile.into(), Failed::Other(_)));
+    let stop = Stopped::fetching(CANCELLED.into());
+    assert!(matches!(stop.into(), Failed::Other(_)));
+
+    let result = isolated(
+        |skip| match skip.is_empty() {
+            true => Err(Failed::Mods {
+                left: vec![LeftOut {
+                    id: "broken".into(),
+                    version: "1.0.0".into(),
+                    why: isolate::Why::OtherVersion,
+                }],
+                error: "compiler failure".into(),
+                compiling: true,
+                grouped: false,
+            }),
+            false => Err(sdk_failed(offline())),
+        },
+        &|_| {},
+    );
+    let Err(Failed::Unfetched(said)) = result else {
+        panic!("{result:?}");
+    };
+    assert!(
+        said.contains("broken") && said.contains("can't be reached"),
+        "{said}"
+    );
 }
 
 /// #18669: native mods turned off in Storage while a build waits for the last cleanup stop
