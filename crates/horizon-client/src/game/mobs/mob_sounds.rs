@@ -58,14 +58,13 @@ impl Game<'_> {
             && self.riding_sound != Some(sound.id)
             && !sound.silent
         {
-            let nautilus = matches!(
-                ridden.map(|r| r.0),
-                Some(Species::Nautilus | Species::ZombieNautilus)
-            );
-            let instance = if nautilus {
-                SoundInstance::riding_nautilus(&sound, random_source::create())
-            } else {
-                SoundInstance::riding_happy_ghast(&sound, random_source::create())
+            let random = random_source::create();
+            let instance = match ridden.map(|r| r.0) {
+                Some(Species::HappyGhast) => SoundInstance::riding_happy_ghast(&sound, random),
+                species => {
+                    let zombie = species == Some(Species::ZombieNautilus);
+                    SoundInstance::riding_nautilus(&sound, zombie, random)
+                }
             };
             self.audio.play_instance(instance, false);
         }

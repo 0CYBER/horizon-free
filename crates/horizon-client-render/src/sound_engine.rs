@@ -536,10 +536,15 @@ impl SoundInstance {
         Self::riding_entity("minecraft:entity.happy_ghast.riding", ghast, false, random)
     }
     /// `new RidingEntitySoundInstance(player, nautilus, true,
-    /// NAUTILUS_RIDING, nautilus.getSoundSource(), 0, 1, 5)`, from
+    /// nautilus.getRidingSound(), nautilus.getSoundSource(), 0, 1, 5)`, from
     /// `LocalPlayer.startRiding`.
-    pub fn riding_nautilus(nautilus: &RiddenSound, random: LegacyRandom) -> Self {
-        Self::riding_entity("minecraft:entity.nautilus.riding", nautilus, true, random)
+    pub fn riding_nautilus(nautilus: &RiddenSound, zombie: bool, random: LegacyRandom) -> Self {
+        let id = if zombie {
+            "minecraft:entity.zombie_nautilus.riding"
+        } else {
+            "minecraft:entity.nautilus.riding"
+        };
+        Self::riding_entity(id, nautilus, true, random)
     }
     fn riding_entity(
         id: &str,
@@ -2368,7 +2373,8 @@ mod tests {
             silent: false,
             underwater: true,
         };
-        let mut s = SoundInstance::riding_nautilus(&nautilus, crate::random_source::create());
+        let mut s =
+            SoundInstance::riding_nautilus(&nautilus, false, crate::random_source::create());
         let mut ctx = TickContext {
             ridden: Some(nautilus),
             ..TickContext::default()
