@@ -104,14 +104,31 @@ impl Renderer {
     /// themselves and keep two queued. `low_latency`: the setting.
     pub fn hold_next_frame(&mut self, drawn: bool, low_latency: bool) -> std::time::Duration {
         let mode = low_latency::mode(low_latency);
-        let paced = drawn && mode != Mode::Off && !self.paced_elsewhere && !self.frame_gen.shown();
+        let own_pace = drawn && !self.paced_elsewhere && !self.frame_gen.shown();
+        let paced = own_pace && mode != Mode::Off;
         self.queue_one = paced && mode == Mode::On;
         let blocked = std::mem::take(&mut self.blocked);
+        if !own_pace || !self.queue.threaded() {
+            self.early_wait = Default::default();
+        } else if self
+            .early_wait
+            .frame(blocked + self.pacer.delay(), self.queue.worked())
+        {
+            // The frames after it have another room.
+            self.pacer.reset();
+        }
+        let thread_blocked = std::mem::take(&mut self.thread_blocked);
         self.held = if !paced {
             self.pacer.reset();
+            self.thread_pacer.reset();
             std::time::Duration::ZERO
-        } else {
+        } else if self.early_wait.on() || !self.queue.threaded() {
+            self.thread_pacer.reset();
             self.pacer.frame(blocked)
+        } else {
+            self.pacer
+                .frame(blocked)
+                .max(self.thread_pacer.frame(thread_blocked))
         };
         self.held
     }

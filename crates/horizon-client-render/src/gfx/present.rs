@@ -333,6 +333,13 @@ impl Renderer {
                     self.restore_drawn_world(world);
                     // no face was drawn in this frame (`has_drawn`): reads those drawn before
                     self.cube_submitted();
+                    if self.early_wait.on() {
+                        let landing = Instant::now();
+                        self.land_frame();
+                        self.last_wait += landing.elapsed();
+                        // Inside the landing's time already.
+                        self.queue.take_waited();
+                    }
                     return Ok(true);
                 }
                 Err((back, first)) => {

@@ -24,6 +24,7 @@ pub mod heap_owner;
 pub mod heap_sample;
 pub mod jobs;
 pub mod memory_budget;
+pub mod message_wait;
 #[cfg(windows)]
 pub mod process_job;
 pub mod process_memory;

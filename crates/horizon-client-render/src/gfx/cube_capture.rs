@@ -457,6 +457,9 @@ impl Renderer {
             None => {}
         }
         if !active.mappings.is_empty() {
+            // wgpu locks polling out while the submit thread presents: wait for that here, where
+            // the window's messages are answered.
+            self.queue.wait();
             let _ = self.device.poll(wgpu::PollType::Poll);
         }
         let size = active.size;

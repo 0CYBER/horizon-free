@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 const MARGIN: f32 = 0.000_3;
 /// A wait this short is only the cost of asking: the GPU was done already.
 const NO_WAIT: f32 = 0.000_05;
+/// [`MARGIN`] and [`NO_WAIT`] for the submit thread ([`Pacer::for_thread`]): its frames take a
+/// fraction of a millisecond, and a late one costs only the time it is late by.
+const THREAD_MARGIN: f32 = 0.000_04;
+const THREAD_NO_WAIT: f32 = 0.000_01;
 /// The longest a frame is held back.
 const MAX_DELAY: f32 = 0.05;
 /// How fast the delay and the average room follow. A frame starts as unevenly as the delay
@@ -121,8 +125,10 @@ impl Probe {
 /// How long to hold back the next frame, from the room the ones before it had: how long each
 /// would have waited had it not been held back. Unlike the wait left, that does not depend on
 /// the delay, so the delay does not chase its own changes.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Pacer {
+    margin: f32,
+    no_wait: f32,
     delay: f32,
     /// The average room; `None` before the first frame.
     room: Option<f32>,
@@ -131,7 +137,33 @@ pub struct Pacer {
     reserve: f32,
 }
 
+impl Default for Pacer {
+    fn default() -> Self {
+        Self {
+            margin: MARGIN,
+            no_wait: NO_WAIT,
+            delay: 0.0,
+            room: None,
+            reserve: 0.0,
+        }
+    }
+}
+
 impl Pacer {
+    /// Paces the waits for the submit thread to be done with the frame before.
+    pub fn for_thread() -> Self {
+        Self {
+            margin: THREAD_MARGIN,
+            no_wait: THREAD_NO_WAIT,
+            ..Self::default()
+        }
+    }
+
+    /// How long the next frame is held back.
+    pub fn delay(&self) -> Duration {
+        Duration::from_secs_f32(self.delay)
+    }
+
     /// Takes in a drawn frame that was blocked for `waited` by the GPU or the display after its
     /// input was read (only what starting later shortens, `Renderer::blocked`), and returns how
     /// long to wait before the next frame's input is read.
@@ -140,7 +172,7 @@ impl Pacer {
         let room = waited + self.delay;
         let average = self.room.get_or_insert(room);
         self.reserve *= KEEP;
-        if waited < NO_WAIT {
+        if waited < self.no_wait {
             // Late by an unknown amount: it had less room than the delay. The delay goes down
             // fast, in case the GPU has less to do now.
             self.reserve = self.reserve.max(*average - self.delay);
@@ -148,22 +180,92 @@ impl Pacer {
         } else {
             self.reserve = self.reserve.max(*average - room);
             *average += FOLLOW * (room - *average);
-            let wanted = (*average - self.reserve - MARGIN).clamp(0.0, MAX_DELAY);
+            let wanted = (*average - self.reserve - self.margin).clamp(0.0, MAX_DELAY);
             self.delay += FOLLOW * (wanted - self.delay);
         }
-        Duration::from_secs_f32(self.delay)
+        self.delay()
     }
 
     /// Forgets the waits: the frames after a pause, a refused frame or a changed setting have
     /// nothing to do with the ones before.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            margin: self.margin,
+            no_wait: self.no_wait,
+            ..Self::default()
+        };
+    }
+}
+
+/// Whether a frame handed to the submit thread is waited for before the next one reads its
+/// input. While the GPU is the limit the thread saves nothing, and going on without that wait
+/// keeps one more frame queued: its input is older by a whole GPU frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EarlyWait {
+    on: bool,
+    /// Frames in a row that spoke against `on`.
+    against: u8,
+}
+
+impl EarlyWait {
+    /// Frames in a row it takes to change: one slow frame says nothing about the limit.
+    const FRAMES: u8 = 8;
+
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
+    /// Takes in a frame that had `room` (its wait for the GPU and how long it was held back),
+    /// and the time the submit thread took for one, `submit`. Returns whether it changed.
+    ///
+    /// The early wait puts `submit` back into each frame, so it starts only where the room
+    /// covers that, and ends where the GPU no longer makes a frame wait.
+    pub fn frame(&mut self, room: Duration, submit: Duration) -> bool {
+        let needed = if self.on { Duration::ZERO } else { submit };
+        let gpu_limits = room > needed + Duration::from_secs_f32(NO_WAIT);
+        if gpu_limits == self.on {
+            self.against = 0;
+            return false;
+        }
+        self.against += 1;
+        if self.against < Self::FRAMES {
+            return false;
+        }
+        *self = Self {
+            on: gpu_limits,
+            against: 0,
+        };
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_are_waited_for_early_only_while_the_gpu_is_the_limit() {
+        let us = Duration::from_micros;
+        let submit = us(200);
+        let mut early = EarlyWait::default();
+        let mut feed = |room, frames| {
+            for _ in 0..frames {
+                early.frame(us(room), submit);
+            }
+            early.on()
+        };
+        // Less room than the submission takes: waiting for it would cost frame rate.
+        assert!(!feed(150, 100));
+        // One slow GPU frame changes nothing, a GPU-bound view does.
+        assert!(!feed(2000, 1));
+        assert!(!feed(0, 1));
+        assert!(feed(1200, 20));
+        // The submission is part of the frame now, so there is less room; it stays.
+        assert!(feed(150, 100));
+        assert!(feed(0, 1));
+        assert!(feed(150, 1));
+        assert!(!feed(0, 20));
+    }
 
     /// A GPU that takes `gpu` seconds a frame and a CPU that takes `cpu`, with one frame
     /// queued at most. Returns the mean frame time and the mean age of the input when its
@@ -206,6 +308,26 @@ mod tests {
         // 2 ms of CPU and 10 ms of GPU work are the least there is; unpaced it is 20 ms.
         assert!(plain_age > 0.0195, "{plain_age}");
         assert!(age < 0.0135, "{age}");
+    }
+
+    #[test]
+    fn short_waits_for_the_submit_thread_move_ahead_of_the_input() {
+        // 0.17 ms of room a frame, give or take 0.01 ms: too short for the GPU's pacer.
+        let left = |mut pacer: Pacer| {
+            let (mut delay, mut waits) = (0.0_f32, 0.0_f32);
+            for i in 0..2000 {
+                let room = if i % 2 == 0 { 0.000_16 } else { 0.000_18 };
+                let waited = room - delay;
+                assert!(waited > 0.0, "frame {i} is late");
+                delay = pacer.frame(Duration::from_secs_f32(waited)).as_secs_f32();
+                if i >= 1000 {
+                    waits += waited / 1000.0;
+                }
+            }
+            waits
+        };
+        assert!(left(Pacer::default()) > 0.000_16);
+        assert!(left(Pacer::for_thread()) < 0.000_07);
     }
 
     #[test]
