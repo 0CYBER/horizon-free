@@ -49,11 +49,23 @@ impl Game<'_> {
                     c.fall_distance = 0.0;
                 }
                 match name {
-                    "minecraft:powder_snow" => froze = true,
+                    "minecraft:powder_snow" => {
+                        if !horizon_client::falling_block::enters_powder_snow(
+                            p,
+                            c.fall_distance,
+                            bounds_at(start),
+                            end.subtract(start),
+                        ) {
+                            return false;
+                        }
+                        froze = true;
+                        c.fall_distance = 0.0;
+                        c.stuck = horizon_client::falling_block::powder_snow_multiplier();
+                    }
                     "minecraft:cactus" if self.remote.is_none() => c.cactus_hits += 1,
                     "minecraft:cobweb" => {
                         c.fall_distance = 0.0;
-                        c.stuck = Vec3::new(0.25, f64::from(0.05_f32), 0.25);
+                        c.stuck = horizon_client::falling_block::web_multiplier();
                     }
                     "minecraft:lava_cauldron" => {
                         let hit = horizon_client::entities::touches_lava_cauldron(

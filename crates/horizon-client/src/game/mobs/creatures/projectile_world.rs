@@ -10,24 +10,22 @@ pub(crate) struct ProjWorld<'a, 'w> {
     pub(crate) border: Option<[f64; 4]>,
 }
 
-impl ProjectileWorld for ProjWorld<'_, '_> {
-    fn below_world_y(&self) -> f64 {
-        self.w.world.below_world_y()
-    }
-    fn clip(&self, from: Vec3, to: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
-        self.clip_with_border_flag(from, to).0
-    }
-    fn clip_with_border_flag(
+impl ProjWorld<'_, '_> {
+    /// `CollisionGetter.clipIncludingBorder` with the projectile's own collision
+    /// context, and whether the hit is the border's.
+    fn clip_to_border(
         &self,
         from: Vec3,
         to: Vec3,
+        fall_distance: f64,
     ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
+        let subject = Some(PowderSnowSubject::falling(fall_distance));
         let mut scene = SceneCollisions {
             world: self.w.world,
             binding: self.w.collision,
-            subject: None,
+            subject,
         };
-        let context = horizon_world::collision_context::CollisionContext::position(from.y);
+        let context = SceneCollisions::subject_context(subject, from.y);
         let r = traverse_blocks(from, to, 256, |p: BlockPos| {
             let state = self.w.world.block(p.x, p.y, p.z);
             if self.w.facts.is_air(state) {
@@ -57,6 +55,30 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
             Some(stop) => (Some(stop.hit()), true),
             None => (hit, false),
         }
+    }
+}
+
+impl ProjectileWorld for ProjWorld<'_, '_> {
+    fn below_world_y(&self) -> f64 {
+        self.w.world.below_world_y()
+    }
+    fn clip(&self, from: Vec3, to: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+        self.clip_with_border_flag(from, to).0
+    }
+    fn clip_falling(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        fall_distance: f64,
+    ) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+        self.clip_to_border(from, to, fall_distance).0
+    }
+    fn clip_with_border_flag(
+        &self,
+        from: Vec3,
+        to: Vec3,
+    ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
+        self.clip_to_border(from, to, 0.0)
     }
     /// Entity.updateFluidInteraction over the projectile's box, not the
     /// block at its feet (#3072).
@@ -152,6 +174,17 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
         horizon_client::projectiles::stuck_speed_of(
             &self.w.facts.get(self.w.world.block(p[0], p[1], p[2])).name,
         )
+    }
+    fn stuck_in(&self, p: BlockPos, fall_distance: f64, start: Aabb, movement: Vec3) -> bool {
+        let name = &*self.w.facts.get(self.w.world.block(p.x, p.y, p.z)).name;
+        horizon_client::projectiles::stuck_speed_of(name).is_some()
+            && (name != "minecraft:powder_snow"
+                || horizon_client::falling_block::enters_powder_snow(
+                    p,
+                    fall_distance,
+                    start,
+                    movement,
+                ))
     }
     fn put_out_by(&self, from: Vec3, to: Vec3, bounds: Aabb, fall_distance: f64) -> Vec<BlockPos> {
         horizon_client::block_contact::put_out_by(from, to, bounds, fall_distance, |p| {

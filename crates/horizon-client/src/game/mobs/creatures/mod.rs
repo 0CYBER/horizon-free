@@ -61,7 +61,7 @@ use horizon_client::{
     Result,
     arrows::EntityHit,
     blocks::Fluid,
-    collisions::SceneCollisions,
+    collisions::{PowderSnowSubject, SceneCollisions},
     crafting::Recipes,
     graphics::EntityCullingMode,
     health::{Attack, HealthEvent, HurtSource, Hurting, Knock},

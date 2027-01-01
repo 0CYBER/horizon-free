@@ -129,6 +129,17 @@ pub fn web_multiplier() -> Vec3 {
 pub fn powder_snow_multiplier() -> Vec3 {
     Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
 }
+/// Whether a step of `movement` by the box `start` is inside the powder snow at `p`
+/// (`PowderSnowBlock.getEntityInsideCollisionShape`): after a fall over 2.5 the shape is
+/// the 0.9-high top, which only counts once the step reaches it.
+pub fn enters_powder_snow(p: BlockPos, fall_distance: f64, start: Aabb, movement: Vec3) -> bool {
+    let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+    let top = Aabb::new(
+        corner,
+        corner.add_vector(Vec3::new(1.0, f64::from(0.9_f32), 1.0)),
+    );
+    fall_distance <= 2.5 || start.collided_along_vector(movement, &[top])
+}
 /// What a block a falling block moves through does to it in `entityInside`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inside {
@@ -209,15 +220,12 @@ pub fn apply_effects_from_blocks_of(
                 true
             }
             Inside::PowderSnow => {
-                // getEntityInsideCollisionShape: after a fall over 2.5 it is the
-                // 0.9-high top, which only counts once the step reaches it.
-                let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-                let top = Aabb::new(
-                    corner,
-                    corner.add_vector(Vec3::new(1.0, f64::from(0.9_f32), 1.0)),
+                let entered = enters_powder_snow(
+                    p,
+                    *fall_distance,
+                    bounds(step_from),
+                    step_to.subtract(step_from),
                 );
-                let entered = *fall_distance <= 2.5
-                    || bounds(step_from).collided_along_vector(step_to.subtract(step_from), &[top]);
                 if entered {
                     *fall_distance = 0.0;
                     effects.stuck = Some(powder_snow_multiplier());

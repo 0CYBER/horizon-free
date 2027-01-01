@@ -7,7 +7,6 @@ use super::level_sounds::LevelSound;
 use super::{Game, commands::Target, creatures::ProjectileHitter, minecarts::CartHit};
 use horizon_client::{
     arrows::{BlockReaction, Pickup, back_off, clip_block_hit},
-    collisions::SceneCollisions,
     enchant::EffectContext,
     items::ItemStack,
     lan::guest::Guest,
@@ -16,7 +15,7 @@ use horizon_client::{
     projectiles::{Projectile, ProjectileKind, border_stop},
 };
 use horizon_core::{
-    geometry::{Aabb, Vec3, traverse_blocks},
+    geometry::{Aabb, Vec3},
     position::BlockPos,
     random::{EntityRandom, LegacyRandom, RandomSource},
 };
@@ -190,35 +189,10 @@ impl Game<'_> {
             .play("minecraft:item.trident.thunder", Some(at), 5.0, 1.0);
     }
     /// `minecraft:hit_block` of Channeling (`AbstractArrow.hitBlockEnchantmentEffects`):
-    /// the block the trident's path first hits, if it is a lightning rod, with
-    /// the hit location clamped into the block (`BlockPos.clampLocationWithin`).
-    fn channel_rod_hit(&mut self, from: Vec3, velocity: Vec3, guest: Option<u32>) {
-        let to = Vec3::new(
-            from.x + velocity.x,
-            from.y + velocity.y,
-            from.z + velocity.z,
-        );
-        let mut scene = SceneCollisions {
-            world: &self.world,
-            binding: self.collision,
-            subject: None,
-        };
-        // ClipContext.Block.COLLIDER with Fluid.NONE.
-        let hit = traverse_blocks(from, to, 1024, |p: BlockPos| {
-            let state = self.world.block(p.x, p.y, p.z);
-            if self.res.facts().is_air(state) {
-                return None;
-            }
-            let shape = self
-                .collision
-                .collision_shape(&mut scene, state, [p.x, p.y, p.z])
-                .ok()?;
-            shape.clip(from, to, p)
-        });
-        let Some(hit) = hit.ok().flatten() else {
-            return;
-        };
-        let state = self.world.block(hit.block.x, hit.block.y, hit.block.z);
+    /// the block the trident hit at `at`, if it is a lightning rod, with the hit
+    /// location clamped into the block (`BlockPos.clampLocationWithin`).
+    fn channel_rod_hit(&mut self, block: BlockPos, at: Vec3, guest: Option<u32>) {
+        let state = self.world.block(block.x, block.y, block.z);
         if !self.in_lightning_rods_tag(state) {
             return;
         }
@@ -227,9 +201,9 @@ impl Game<'_> {
             |v: f64, origin: i32| v.clamp(f64::from(origin) + edge, f64::from(origin) + 1.0 - edge);
         self.channel_lightning(
             [
-                clamp(hit.location.x, hit.block.x),
-                clamp(hit.location.y, hit.block.y),
-                clamp(hit.location.z, hit.block.z),
+                clamp(at.x, block.x),
+                clamp(at.y, block.y),
+                clamp(at.z, block.z),
             ],
             guest,
         );
@@ -781,7 +755,12 @@ impl Game<'_> {
             // resets the fall.
             let (ticks, extinguished, visited_fluids, put_out_by) =
                 scene.apply_block_effects(from, to, fall_distance, fire_ticks, |state, p, _| {
-                    if &*facts.get(state).name == "minecraft:honey_block"
+                    let name = &*facts.get(state).name;
+                    // Entity.makeStuckInBlock forgets the fall.
+                    if horizon_client::projectiles::stuck_speed_of(name).is_some() {
+                        t.fall_distance = 0.0;
+                    }
+                    if name == "minecraft:honey_block"
                         && let Some(v) = horizon_client::projectiles::honey_slide(
                             t.velocity,
                             to,
@@ -1149,8 +1128,14 @@ impl Game<'_> {
                 // `hitTargetOrDeflectSelf` below then runs instead.
                 let from = t.position;
                 let flight = t.velocity;
-                let clip =
-                    clip_block_hit(&self.world, self.res.facts(), self.collision, from, flight);
+                let clip = clip_block_hit(
+                    &self.world,
+                    self.res.facts(),
+                    self.collision,
+                    from,
+                    flight,
+                    t.fall_distance,
+                );
                 let end = clip.map_or(from.add_vector(flight), |(at, _, _)| at);
                 let border = border_stop(from, end, self.border.bounds());
                 // The clipped segment the entity search runs along: from to
@@ -1611,8 +1596,10 @@ impl Game<'_> {
                                 f64::from(block.z) + 0.5,
                             ],
                         );
-                        if t.stack.enchantment_level("minecraft:channeling") > 0 {
-                            self.channel_rod_hit(from, flight, t.guest);
+                        if let Some(at) = hit_at
+                            && t.stack.enchantment_level("minecraft:channeling") > 0
+                        {
+                            self.channel_rod_hit(block, at, t.guest);
                         }
                         // `ThrownTrident.hitBlockEnchantmentEffects`: the
                         // stack's datapack hit-block effects at the struck

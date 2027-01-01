@@ -237,14 +237,17 @@ impl Projectile {
         honey: impl Fn([i32; 3]) -> bool,
         columns: bool,
     ) {
-        let _ = self.sweep_bubbles_and_honey(from, column, honey, columns);
+        let _ = self.sweep_inside_blocks(from, column, honey, |_, _, _, _| false, columns);
     }
 
-    pub(super) fn sweep_bubbles_and_honey(
+    /// [`bubble_columns_since`](Self::bubble_columns_since) with `stuck_in`
+    /// telling the blocks that hold the projectile, from the fall it has left.
+    pub fn sweep_inside_blocks(
         &mut self,
         from: Vec3,
         column: impl Fn([i32; 3]) -> Option<(bool, bool)>,
         honey: impl Fn([i32; 3]) -> bool,
+        stuck_in: impl Fn(BlockPos, f64, Aabb, Vec3) -> bool,
         columns: bool,
     ) -> Option<BlockPos> {
         let to = self.position;
@@ -253,7 +256,18 @@ impl Projectile {
         let far = from.distance_squared(to) > 0.999_990_000_000_252_6f64 * 0.999_990_000_000_252_6;
         let mut reset_at = None;
         // Each block once, in the sweep's order.
+        let movement = to.subtract(from);
+        let start = self.bounds().move_by(from.subtract(to));
         for p in swept_cells(from, to, deflated) {
+            if stuck_in(p, self.fall_distance, start, movement) {
+                // Entity.makeStuckInBlock starts with resetFallDistance.
+                reset_at.get_or_insert(p);
+                self.fall_distance = 0.0;
+                if let Some(arrow) = self.arrow.as_mut() {
+                    arrow.fall_distance = 0.0;
+                }
+                continue;
+            }
             if honey([p.x, p.y, p.z]) {
                 // HoneyBlock.doSlideMovement ends with resetFallDistance.
                 if self.honey_slide([p.x, p.y, p.z]) {
@@ -328,8 +342,13 @@ impl Projectile {
         let mut result = self.tick_inner(w, impact, client_side);
         if self.applies_block_effects() {
             let before = self.fall_distance;
-            let reset_at =
-                self.sweep_bubbles_and_honey(from, |p| w.bubble_column(p), |p| w.honey(p), true);
+            let reset_at = self.sweep_inside_blocks(
+                from,
+                |p| w.bubble_column(p),
+                |p| w.honey(p),
+                |p, fall, start, movement| w.stuck_in(p, fall, start, movement),
+                true,
+            );
             if !client_side {
                 let after_reset = self.update_fall_distance(w, from, was_in_water, base_first);
                 self.block_contact_fall_distances = Some(ProjectileContactFall {
@@ -551,7 +570,7 @@ impl Projectile {
             from.y + self.velocity.y,
             from.z + self.velocity.z,
         );
-        let block = w.clip(from, to);
+        let block = w.clip_falling(from, to, self.fall_distance);
         let end = block.map_or(to, |b| b.0);
         // ProjectileUtil.getEntityHitResult: boxes inflated by `computeMargin` along the path.
         let margin = self.hit_margin();

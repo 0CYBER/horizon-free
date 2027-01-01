@@ -6,7 +6,7 @@ use super::{Game, Hit, dragon::FightWho, item_draw::owner_at, view_vector};
 use horizon_assets::item_model::DisplayContext;
 use horizon_client::{
     block_entity_render::vertex_light,
-    collisions::SceneCollisions,
+    collisions::{PowderSnowSubject, SceneCollisions},
     health::Attack,
     items::ItemStack,
     mesher::Vertex,
@@ -478,7 +478,7 @@ impl Game<'_> {
                 let mut scene = SceneCollisions {
                     world: &self.world,
                     binding: self.collision,
-                    subject: None,
+                    subject: Some(PowderSnowSubject::falling(r.fall_distance)),
                 };
                 if let Some(flight) = r.free_flight(&mut scene, &self.loop_context) {
                     self.rocket_moved(&mut r, flight, water > 0.0, lava > 0.0);
@@ -550,6 +550,15 @@ impl Game<'_> {
                         );
                     }
                     ProjectileHit::Block { pos, at, face } if !canceled => {
+                        // `FireworkRocketEntity.onHitBlock` runs the block's `entityInside`
+                        // first: of the blocks a rocket hits, powder snow holds it.
+                        let state = self.world.block(pos[0], pos[1], pos[2]);
+                        if let Some(stuck) = horizon_client::projectiles::stuck_speed_of(
+                            &self.res.facts().get(state).name,
+                        ) {
+                            r.stuck = stuck;
+                            r.fall_distance = 0.0;
+                        }
                         burst = !r.explosions.is_empty();
                         let shot = self.rocket_shot(&r);
                         if burst {
@@ -866,7 +875,7 @@ impl Game<'_> {
             targets: &[],
             border: Some(self.border.bounds()),
         })
-        .clip(from, to);
+        .clip_falling(from, to, r.fall_distance);
         if let Some((at, ..)) = block {
             to = at;
         }

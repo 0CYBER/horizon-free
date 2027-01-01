@@ -71,13 +71,23 @@ pub struct PowderSnowSubject<'a> {
     /// `getLiquidCollisionShape`.
     pub lava_walker: bool,
     /// Collide with the position context's entity class (none), so content shapes declared
-    /// for the living class do not apply: an armor stand without leather boots.
+    /// for the living class do not apply: an armor stand without leather boots, a vehicle,
+    /// a projectile.
     pub position_class: bool,
     /// The `powder_snow_walkable` hook to run on vanilla's answer, when the
     /// tick's loop context and the entity's network id are known.
     pub walkable: Option<PowderSnowWalkable<'a>>,
 }
 impl<'a> PowderSnowSubject<'a> {
+    /// A vehicle or a projectile: powder snow holds it up once it has fallen more than
+    /// 2.5 blocks, whatever it wears or is.
+    pub fn falling(fall_distance: f64) -> Self {
+        Self {
+            fall_distance,
+            position_class: true,
+            ..Self::default()
+        }
+    }
     /// Bind `powder_snow_walkable` to `context` and the entity with network id
     /// `entity`; the hook runs on each powder snow collision query.
     pub fn with_walkable(

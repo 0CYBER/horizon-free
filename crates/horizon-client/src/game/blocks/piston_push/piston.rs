@@ -212,44 +212,12 @@ impl Game<'_> {
     /// `moveEntityByPiston`'s `applyEffectsFromBlocks(previousPos, position)`
     /// for projectile `i`: a cobweb (`WebBlock.entityInside`) or powder snow
     /// (`PowderSnowBlock.entityInside`) its box met on the way makes it stuck
-    /// (`makeStuckInBlock`), the last one met deciding. A push moves along one
-    /// axis, so the boxes it started and ended in cover the blocks it crossed.
+    /// (`makeStuckInBlock`), the last one met deciding.
     fn projectile_piston_block_effects(&mut self, i: usize, from: Vec3) {
         let p = &self.creatures.projectiles[i];
         // `Entity.isAffectedByBlocks`: nothing acts on an arrow without physics.
         if p.arrow.as_ref().is_some_and(|a| a.no_physics) {
             return;
-        }
-        let end = p.aabb();
-        let offset = from.subtract(p.position);
-        let start = end.move_by(offset);
-        let (lo, hi) = (
-            Vec3::new(
-                start.min_position().x.min(end.min_position().x) + 1.0e-5,
-                start.min_position().y.min(end.min_position().y) + 1.0e-5,
-                start.min_position().z.min(end.min_position().z) + 1.0e-5,
-            ),
-            Vec3::new(
-                start.max_position().x.max(end.max_position().x) - 1.0e-5,
-                start.max_position().y.max(end.max_position().y) - 1.0e-5,
-                start.max_position().z.max(end.max_position().z) - 1.0e-5,
-            ),
-        );
-        let mut stuck = None;
-        for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-            for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
-                    let name = &self.res.facts().get(self.world.block(x, y, z)).name;
-                    if let Some(s) = horizon_client::projectiles::stuck_speed_of(name) {
-                        stuck = Some(s);
-                    }
-                }
-            }
-        }
-        if let Some(stuck) = stuck {
-            self.creatures
-                .projectiles
-                .update(i, |p| p.stuck_speed = stuck);
         }
         // The honey (`HoneyBlock.entityInside`) and bubble columns
         // (`Projectile.onInsideBubbleColumn` / `onAboveBubbleColumn`) it went
@@ -270,7 +238,8 @@ impl Game<'_> {
             );
             let tops = self.creatures.projectiles.update(i, |p| {
                 p.bubble_surfaces.clear();
-                p.bubble_columns_since(
+                let stuck = std::cell::Cell::new(None);
+                let _ = p.sweep_inside_blocks(
                     from,
                     |at| {
                         horizon_client::motion::bubble_column_at(
@@ -286,8 +255,23 @@ impl Game<'_> {
                         &*facts.get(world.block(at[0], at[1], at[2])).name
                             == "minecraft:honey_block"
                     },
+                    |at, fall, start, movement| {
+                        let name = &*facts.get(world.block(at.x, at.y, at.z)).name;
+                        let speed =
+                            horizon_client::projectiles::stuck_speed_of(name).filter(|_| {
+                                name != "minecraft:powder_snow"
+                                    || horizon_client::falling_block::enters_powder_snow(
+                                        at, fall, start, movement,
+                                    )
+                            });
+                        stuck.set(speed.or(stuck.get()));
+                        speed.is_some()
+                    },
                     !stuck_arrow,
                 );
+                if let Some(stuck) = stuck.get() {
+                    p.stuck_speed = stuck;
+                }
                 std::mem::take(&mut p.bubble_surfaces)
             });
             if self.remote.is_none() {

@@ -7,7 +7,7 @@
 use crate::entity_rules::EntityRules;
 use crate::{
     blocks::BlockFacts,
-    collisions::SceneCollisions,
+    collisions::{PowderSnowSubject, SceneCollisions},
     mobs::Who,
     motion::{FluidResources, WATER},
     projectiles::{Hit, Projectile, ProjectileKind},
@@ -584,14 +584,17 @@ impl ArrowScene<'_> {
         from: Vec3,
         to: Vec3,
         ignored: Option<BlockPos>,
+        fall_distance: f64,
     ) -> Option<(Vec3, BlockPos, [i32; 3])> {
+        // CollisionContext.of(arrow): scaffolding is open from below, and powder
+        // snow stops an arrow that fell far.
+        let subject = Some(PowderSnowSubject::falling(fall_distance));
         let mut scene = SceneCollisions {
             world: self.world,
             binding: self.collision,
-            subject: None,
+            subject,
         };
-        // CollisionContext.of(arrow): scaffolding is open from below.
-        let context = horizon_world::collision_context::CollisionContext::position(from.y);
+        let context = SceneCollisions::subject_context(subject, from.y);
         let hit = horizon_core::geometry::traverse_blocks(from, to, 1024, |p: BlockPos| {
             if Some(p) == ignored {
                 return None;
@@ -617,8 +620,9 @@ impl ArrowScene<'_> {
         from: Vec3,
         to: Vec3,
         ignored: Option<BlockPos>,
+        fall_distance: f64,
     ) -> (Option<(Vec3, BlockPos, [i32; 3])>, bool) {
-        let hit = self.clip(from, to, ignored);
+        let hit = self.clip(from, to, ignored, fall_distance);
         let end = hit.map_or(to, |h| h.0);
         match self
             .border
@@ -687,30 +691,34 @@ pub fn clip_block_stop(
     from: Vec3,
     movement: Vec3,
 ) -> Option<(Vec3, BlockPos, [i32; 3])> {
-    let (location, block, normal) = clip_block_hit(world, facts, collision, from, movement)?;
+    let (location, block, normal) = clip_block_hit(world, facts, collision, from, movement, 0.0)?;
     Some((back_off(location, movement), block, normal))
 }
 /// The clip of `clip_block_stop` before the back-off: the hit location (what a
-/// `BlockHitResult` carries), the block and the normal of the face.
+/// `BlockHitResult` carries), the block and the normal of the face, for a
+/// projectile that has fallen `fall_distance`.
 pub fn clip_block_hit(
     world: &World,
     facts: &BlockFacts,
     collision: &BlockCollisionRegistry,
     from: Vec3,
     movement: Vec3,
+    fall_distance: f64,
 ) -> Option<(Vec3, BlockPos, [i32; 3])> {
     let to = Vec3::new(
         from.x + movement.x,
         from.y + movement.y,
         from.z + movement.z,
     );
+    // CollisionContext.of(projectile): scaffolding is open from below, and powder
+    // snow stops a projectile that fell far.
+    let subject = Some(PowderSnowSubject::falling(fall_distance));
     let mut scene = SceneCollisions {
         world,
         binding: collision,
-        subject: None,
+        subject,
     };
-    // CollisionContext.of(projectile): scaffolding is open from below.
-    let context = horizon_world::collision_context::CollisionContext::position(from.y);
+    let context = SceneCollisions::subject_context(subject, from.y);
     let hit = horizon_core::geometry::traverse_blocks(from, to, 1024, |p: BlockPos| {
         let state = world.block(p.x, p.y, p.z);
         if facts.is_air(state) {
@@ -1247,7 +1255,9 @@ impl Ticker<'_, '_, '_> {
             .st
             .canceled_impact_inside
             .then(|| self.block_position());
-        let (block, border_hit) = self.scene.clip_including_border(from, to, ignored);
+        let (block, border_hit) =
+            self.scene
+                .clip_including_border(from, to, ignored, self.st.fall_distance);
         let end = block.map_or(to, |b| b.0);
         // findHitEntities: ProjectileUtil.computeMargin and the search box.
         let margin = f64::from(((self.p.age as i32 - 2) as f32 / 20.0).clamp(0.0, 0.3));
@@ -1347,7 +1357,7 @@ impl Ticker<'_, '_, '_> {
         let centre = b.center();
         let towards = self
             .scene
-            .clip(outside, centre, None)
+            .clip(outside, centre, None, self.st.fall_distance)
             .map_or(centre, |h| h.0);
         b.clip(outside, towards).map(|_| outside)
     }
@@ -1536,6 +1546,10 @@ impl Ticker<'_, '_, '_> {
                 }
                 // HoneyBlock.entityInside: the slide resets the fall.
                 if name == "minecraft:honey_block" && self.p.honey_slide([p.x, p.y, p.z]) {
+                    self.st.fall_distance = 0.0;
+                }
+                // Entity.makeStuckInBlock forgets the fall.
+                if crate::projectiles::stuck_speed_of(name).is_some() {
                     self.st.fall_distance = 0.0;
                 }
             },

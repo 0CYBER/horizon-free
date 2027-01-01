@@ -353,11 +353,9 @@ impl Rocket {
         };
         let horizontal = (moved.x - wanted.x).abs() > 1e-7 || (moved.z - wanted.z).abs() > 1e-7;
         self.horizontal_collision = horizontal;
-        self.position = Vec3::new(
-            self.position.x + moved.x,
-            self.position.y + moved.y,
-            self.position.z + moved.z,
-        );
+        if horizon_client::entities::move_applies(wanted, moved) {
+            self.position = self.position.add_vector(moved);
+        }
         if wanted.y != 0.0 || context.side() == horizon_world::native_load_context::LoopSide::Server
         {
             self.on_ground = wanted.y < 0.0 && moved.y != wanted.y;

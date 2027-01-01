@@ -529,6 +529,70 @@ fn a_pushed_arrow_without_physics_ignores_the_honey_beside_it() {
         assert_eq!(pushed(true), Vec3::new(0.0, -0.5, 0.0));
     });
 }
+/// `makeStuckInBlock` forgets the fall at each block a push goes through, so
+/// powder snow holds a projectile that met a cobweb first. Alone, its 0.9 high
+/// shape is below the box.
+#[test]
+#[ignore = "daily"]
+fn powder_snow_after_a_cobweb_in_one_push_holds_a_projectile_that_fell_far() {
+    with_game(|game| {
+        let web = Vec3::new(0.25, f64::from(0.05_f32), 0.25);
+        let snow = Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32));
+        for (near, far, held) in [
+            ("cobweb", "powder_snow", snow),
+            ("powder_snow", "cobweb", web),
+        ] {
+            game.creatures.projectiles.clear();
+            assert!(game.run_command(&format!("setblock 7 202 4 {near}")));
+            assert!(game.run_command(&format!("setblock 7 202 5 {far}")));
+            assert!(game.run_command("summon snowball 6.8 202.92 5.0 {fall_distance:3d}"));
+            let p = &game.creatures.projectiles[0];
+            let (bounds, at) = (p.bounds(), [p.position.x, p.position.z]);
+            game.move_pushed(
+                MoveWho::Entity(EntityHandle::Projectile(0)),
+                bounds,
+                at,
+                0.0,
+                false,
+                Vec3::new(0.3, 0.0, 0.0),
+                Direction::East,
+                &mut Vec::new(),
+            );
+            let p = &game.creatures.projectiles[0];
+            assert_eq!(p.position.x, 6.8 + 0.3, "{near} then {far}");
+            assert_eq!(p.stuck_speed, held, "{near} then {far}");
+            assert_eq!(p.fall_distance, 0.0, "{near} then {far}");
+        }
+    });
+}
+/// `Entity.checkSupportingBlock` reads the fall too: a cart pushed down on
+/// powder snow after a far fall rests on it.
+#[test]
+#[ignore = "daily"]
+fn a_cart_pushed_down_on_powder_snow_after_a_far_fall_is_supported_by_it() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 6 202 4 powder_snow"));
+        assert!(game.run_command("summon minecart 6.5 203.1 4.5 {fall_distance:3d}"));
+        let cart = &game.carts[0];
+        let (bounds, at) = (cart.bounds(), [cart.position.x, cart.position.z]);
+        game.move_pushed(
+            MoveWho::Entity(EntityHandle::Cart(0)),
+            bounds,
+            at,
+            0.0,
+            false,
+            Vec3::new(0.0, -0.5, 0.0),
+            Direction::Down,
+            &mut Vec::new(),
+        );
+        let cart = &game.carts[0];
+        assert!(cart.on_ground);
+        assert_eq!(
+            cart.support.supporting_block,
+            Some(BlockPos::new(6, 202, 4))
+        );
+    });
+}
 /// `moveEntityByPiston` applies the block effects itself: frogspawn breaks in the push of a
 /// falling block that takes it out of the cell, before its own tick, and not in a push of TNT.
 #[test]

@@ -2,7 +2,7 @@
 //! the move gate (arismoko/horizon#2414) — in its own module so `minecarts.rs` keeps its size.
 use super::Game;
 use super::minecarts::{CartKind, Minecart, RiderFall};
-use horizon_client::collisions::SceneCollisions;
+use horizon_client::collisions::{PowderSnowSubject, SceneCollisions};
 use horizon_client::entities::body_blocks::{BodyOnBlocks, BounceRules};
 use horizon_client::entity_rules::EntityRules;
 use horizon_core::{geometry::Vec3, position::BlockPos};
@@ -103,10 +103,15 @@ impl Game<'_> {
             c.stuck = Vec3::ZERO;
             c.velocity = Vec3::ZERO;
         }
+        let subject = PowderSnowSubject::falling(c.fall_distance).with_walkable(
+            &self.loop_context,
+            c.id,
+            horizon_client::motion::powder_snow_walkable,
+        );
         let scene = SceneCollisions {
             world: &self.world,
             binding: self.collision,
-            subject: None,
+            subject: Some(subject),
         };
         // A zero move stays zero whatever surrounds it (`Entity.collide`, and the
         // step-up needs a blocked horizontal move): a cart standing on its rails,
@@ -122,13 +127,14 @@ impl Game<'_> {
             border: Some((self.border.geometry(), [c.position.x, c.position.z])),
         };
         let mut vertical = false;
-        if let Ok(moved) = horizon_client::move_gate::entities_resolve(
+        if let Ok(moved) = horizon_client::move_gate::entities_resolve_with_context(
             &mut gate,
             &mut scene,
             c.bounds(),
             delta,
             0.0,
             c.on_ground,
+            SceneCollisions::subject_context(Some(subject), c.position.y),
         ) {
             // `Entity.move`: a step cut short to under `sqrt(1e-7)` is dropped, as for items and
             // TNT; a derailed cart that has nearly stopped on the ground stays put.

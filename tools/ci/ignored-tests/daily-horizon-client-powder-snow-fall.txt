@@ -1,0 +1,4 @@
+horizon-client game::powder_snow_fall_tests::powder_snow_holds_a_cart_and_forgets_its_fall lib daily resources
+horizon-client game::powder_snow_fall_tests::powder_snow_holds_up_what_fell_far lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_cart_pushed_down_on_powder_snow_after_a_far_fall_is_supported_by_it lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::powder_snow_after_a_cobweb_in_one_push_holds_a_projectile_that_fell_far lib daily resources

@@ -19,7 +19,7 @@ use super::{
 };
 use horizon_client::block_entity_anim::Shulker;
 use horizon_client::collisions::{
-    EntityCollisions, SceneCollisions, no_collision_empty, with_piston_noclip,
+    EntityCollisions, PowderSnowSubject, SceneCollisions, no_collision_empty, with_piston_noclip,
 };
 use horizon_client::mobs::Species;
 use horizon_client::motion::MotionWorld;

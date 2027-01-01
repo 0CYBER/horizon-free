@@ -189,7 +189,7 @@ impl Projectile {
         }
         let from = self.position;
         let to = from.add_vector(self.velocity);
-        let block = w.clip(from, to);
+        let block = w.clip_falling(from, to, self.fall_distance);
         let end = block.map_or(to, |b| b.0);
         let margin = self.hit_margin();
         let mut best: Option<(Who, Vec3, f64)> = None;
