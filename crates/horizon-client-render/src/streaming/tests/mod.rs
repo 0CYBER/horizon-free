@@ -159,6 +159,15 @@ fn waits_for_blocks_overlapping_neighbours_beside_final_chunks_without_deadlock(
     assert!(!wait_failed.waits_for(-33, -3));
     assert!(wait_failed.waits_for(-33, -1));
 
+    // One that failed to decorate has its terrain: (-33, -3) decorates over it, before (-32, -3)
+    // and the others after it.
+    let terrain = FxHashMap::from_iter([((-32, -3), None)]);
+    let wait_undecorated = DecorationWait {
+        protos: &terrain,
+        ..wait_failed
+    };
+    assert!(wait_undecorated.waits_for(-33, -3));
+
     // Deadlock-freedom: every remaining wanted chunk (including all chunks beside
     // the final seam) makes progress to completion in strictly non-decreasing rank order.
     let mut remaining: Vec<(i32, i32)> = (-7..=-1)

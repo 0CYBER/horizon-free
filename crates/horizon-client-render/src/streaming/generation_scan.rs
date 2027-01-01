@@ -73,6 +73,7 @@ impl DecorationWait<'_> {
 
     pub(super) fn wants(&self, x: i32, z: i32) -> bool {
         !self.decorated.contains(&(x, z))
+            && !self.failed.contains(&(x, z))
             && !self.world.chunks.contains_key(&(x, z))
             && (self.ranges.in_range(x, z, 2) || self.ranges.near_finished(x, z, 1))
     }
@@ -89,10 +90,12 @@ impl DecorationWait<'_> {
                     if self.world.chunks.contains_key(&n) {
                         self.saves_beside_final
                     } else {
-                        !self.failed.contains(&n)
-                            && (self.protos.contains_key(&n)
-                                || self.generating.contains(&n)
-                                || self.ranges.requested(n.0, n.1, true))
+                        // A column that failed to decorate has its terrain: others decorate
+                        // over it.
+                        self.protos.contains_key(&n)
+                            || !self.failed.contains(&n)
+                                && (self.generating.contains(&n)
+                                    || self.ranges.requested(n.0, n.1, true))
                     }
                 })
             })

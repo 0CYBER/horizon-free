@@ -81,6 +81,8 @@ pub(super) enum Job {
 /// What decoration wrote into the final chunks of its region.
 #[derive(Default)]
 pub struct FinalWrites {
+    /// A temporary neighbour failed, so the region could not be decorated.
+    pub(super) incomplete: bool,
     pub(super) blocks: Vec<([i32; 3], u32)>,
     pub(super) block_entities: Vec<((i32, i32, i32), crate::chunk::block_entity::BlockEntity)>,
 }
@@ -518,12 +520,32 @@ impl<G: ChunkGenerator> Jobs<G> {
             Job::Decorate(x, z, mut region, finals) => {
                 // The final chunks' proto chunks, made here: a
                 // generated proto chunk holding their blocks.
-                for (i, snapshot) in &finals {
-                    if let Some(proto) = generator.proto_beside_final(&mut *worker, snapshot) {
-                        region[*i] = proto;
-                    }
+                let ready = finals.iter().all(|(i, snapshot)| {
+                    let Some(proto) = generator.proto_beside_final(worker, snapshot) else {
+                        return false;
+                    };
+                    region[*i] = proto;
+                    generator.generated(&region[*i])
+                });
+                // The temporary chunks go away below. Report a failed stand-in before
+                // losing the only evidence that decoration was skipped.
+                if !ready {
+                    log::error!(
+                        "Horizon: cannot decorate chunk ({x}, {z}) because a saved neighbour could not be prepared; the chunk stays unloaded"
+                    );
+                    let finals = finals.into_iter().map(|(i, _)| i).collect();
+                    return Some(Done::Decorated(
+                        x,
+                        z,
+                        region,
+                        finals,
+                        FinalWrites {
+                            incomplete: true,
+                            ..FinalWrites::default()
+                        },
+                    ));
                 }
-                generator.decorate(&mut *worker, &mut region);
+                generator.decorate(worker, &mut region);
                 let mut writes = FinalWrites::default();
                 let blocks: [Vec<_>; 9] = std::array::from_fn(|n| {
                     finals.get(n).map_or_else(Vec::new, |(i, snapshot)| {

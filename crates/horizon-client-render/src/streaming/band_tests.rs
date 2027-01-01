@@ -659,3 +659,31 @@ fn a_band_in_a_repeated_part_of_a_level_is_swept() {
         streaming.wait(Duration::from_millis(1));
     }
 }
+
+#[test]
+fn a_failed_final_neighbour_cannot_finish_an_undecorated_column() {
+    let generator = Arc::new(NotingGenerator {
+        beside_final: true,
+        failing: Some((1, 0)),
+        ..Default::default()
+    });
+    let mut streaming = streamer(&generator, 2);
+    let mut world = World::new(BlockStateId(0), 0);
+    // The saved neighbours are usable, but generating a stand-in for one of them fails.
+    for z in -1..=1 {
+        for x in -1..=1 {
+            if (x, z) != (0, 0) {
+                world.chunks.insert((x, z), Arc::new(Chunk::empty(x, z)));
+            }
+        }
+    }
+    for _ in 0..3 {
+        assert!(!streaming.load_full_chunk(&mut world, (0, 0)));
+        assert!(streaming.load_failed(&world, (0, 0), 0));
+        assert!(world.chunks.contains_key(&(1, 0)));
+    }
+    // A sweep with no requests releases the failed area for a later visit.
+    streaming.center = (100, 100);
+    let _ = streaming.update(&mut world);
+    assert!(!streaming.load_failed(&world, (0, 0), 0));
+}

@@ -999,6 +999,15 @@ impl Streaming {
                 self.failed.insert(*key);
             }
         }
+        if writes.incomplete {
+            // Keep the centre's terrain and any writes from earlier neighbours for
+            // the next attempt. The live final neighbour itself is still usable.
+            if !world.chunks.contains_key(&(x, z)) {
+                self.failed.insert((x, z));
+                self.ready.touch((x, z), ready_columns::LOST);
+            }
+            return;
+        }
         // A region with a failed proto chunk was not decorated: the columns
         // around it wait for the failed one, which is asked for again later.
         if failed.is_empty() {

@@ -613,13 +613,10 @@ impl Streaming {
                     band: self.band.as_ref(),
                     alias: &self.alias,
                 };
+                let wait = self.decoration_wait(&ranges, world);
                 decoration_queue(
                     &mut order,
-                    present_protos(&self.protos, columns).filter(|&(x, z)| {
-                        !self.decorated.contains(&(x, z))
-                            && !world.chunks.contains_key(&(x, z))
-                            && (ranges.in_range(x, z, 2) || ranges.near_finished(x, z, 1))
-                    }),
+                    present_protos(&self.protos, columns).filter(|&(x, z)| wait.wants(x, z)),
                     |x, z| ranges.priority(x, z),
                 )
             };
