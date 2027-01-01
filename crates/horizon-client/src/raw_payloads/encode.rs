@@ -5,11 +5,22 @@ use mod_api::{PayloadBytes, PayloadId};
 /// Encode vanilla packet id + declared channel + exact body, with no mod envelope.
 /// Call only after resolving the declaration against the connection's frozen table.
 pub fn encode(phase: Phase, side: Side, id: &PayloadId, bytes: PayloadBytes) -> Vec<u8> {
+    encode_bytes(phase, side, id, bytes.0)
+}
+
+/// Encode vanilla packet id + declared channel + owned or borrowed body, consuming `bytes`
+/// so an owned buffer is dropped before subsequent remap, compression, or queueing.
+pub(super) fn encode_bytes(
+    phase: Phase,
+    side: Side,
+    id: &PayloadId,
+    bytes: impl AsRef<[u8]>,
+) -> Vec<u8> {
     let packet = packet_id(phase, side);
     let mut body = Writer::new();
     body.varint(packet);
     body.string(&id.0);
-    body.data.extend_from_slice(&bytes.0);
+    body.data.extend_from_slice(bytes.as_ref());
     body.data
 }
 

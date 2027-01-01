@@ -242,3 +242,47 @@ fn a_raw_declaration_colliding_with_a_typed_payload_refuses_load() {
         );
     });
 }
+
+#[test]
+fn prepare_slice_matches_prepare_bytes_and_error_precedence() {
+    with_vanilla_peer(|transport| {
+        let (sender, out) = PlayerSender::payload_executor_test_sender(transport.clone());
+        let endpoint = Endpoint::server(sender);
+        let epoch = transport.epoch().unwrap();
+        let id = PayloadId(SEND_ONLY.into());
+        let body = b"\x00\x07Connect\x00\x05lobby";
+        endpoint
+            .prepare(&epoch, &id, PayloadBytes(body.to_vec()))
+            .unwrap()
+            .publish()
+            .unwrap();
+        endpoint
+            .prepare_slice(&epoch, &id, body)
+            .unwrap()
+            .publish()
+            .unwrap();
+        let packets = out();
+        assert_eq!(packets.len(), 2);
+        assert_eq!(packets[0], packets[1]);
+        assert_eq!(
+            endpoint
+                .prepare_slice(&epoch, &id, &vec![0u8; 1_048_577])
+                .err(),
+            Some(PayloadSendError::PayloadTooLarge {
+                id: id.clone(),
+                size: 1_048_577,
+                limit: 1_048_576,
+            })
+        );
+        let undeclared = PayloadId("other:channel".into());
+        assert_eq!(
+            endpoint.prepare_slice(&epoch, &undeclared, &[1]).err(),
+            Some(PayloadSendError::UnknownPayload(undeclared))
+        );
+        transport.close();
+        assert_eq!(
+            endpoint.prepare_slice(&epoch, &id, body).err(),
+            Some(PayloadSendError::StaleEpoch)
+        );
+    });
+}

@@ -1,5 +1,5 @@
 //! Physical reply targets usable by either receiving executor without borrowing Game.
-use super::{Side, Transport, connection::Epoch, encode, encoded_len};
+use super::{Side, Transport, connection::Epoch, encode, encode::encode_bytes, encoded_len};
 use crate::{
     lan::{PlayerSender, config_payloads::ConfigSender},
     net::{Event, PreparedPayload, queued_writer::QueuedWriter},
@@ -132,6 +132,24 @@ impl Endpoint {
         id: &PayloadId,
         bytes: PayloadBytes,
     ) -> Result<Prepared, PayloadSendError> {
+        self.prepare_bytes(epoch, id, bytes.0)
+    }
+    /// Same as [`Self::prepare`], borrowing the payload body until synchronous framing copies it
+    /// into an owned packet buffer.
+    pub fn prepare_slice(
+        &self,
+        epoch: &Arc<Epoch>,
+        id: &PayloadId,
+        bytes: &[u8],
+    ) -> Result<Prepared, PayloadSendError> {
+        self.prepare_bytes(epoch, id, bytes)
+    }
+    fn prepare_bytes(
+        &self,
+        epoch: &Arc<Epoch>,
+        id: &PayloadId,
+        bytes: impl AsRef<[u8]>,
+    ) -> Result<Prepared, PayloadSendError> {
         #[cfg(any(test, feature = "test-payload-probe"))]
         super::staging_probe::capture(&id.0, self);
         if !epoch.active() {
@@ -140,14 +158,15 @@ impl Endpoint {
         epoch.can_send(id)?;
         // A raw channel keeps vanilla's clientbound custom-payload limit, by name.
         let limit = horizon_protocol::packets::custom_payload::CLIENTBOUND_LIMIT;
-        if epoch.peer.local.is_raw(&id.0) && bytes.0.len() > limit {
+        let body_len = bytes.as_ref().len();
+        if epoch.peer.local.is_raw(&id.0) && body_len > limit {
             return Err(PayloadSendError::PayloadTooLarge {
                 id: id.clone(),
-                size: bytes.0.len() as u64,
+                size: body_len as u64,
                 limit: limit as u64,
             });
         }
-        let len = encoded_len(epoch.phase, self.side(), id, bytes.0.len());
+        let len = encoded_len(epoch.phase, self.side(), id, body_len);
         match &self.0 {
             Target::Client {
                 writer,
@@ -164,9 +183,8 @@ impl Endpoint {
                     .cloned()
                     .ok_or(PayloadSendError::Disconnected)?;
                 preflight(writer.framing(), writer.payload_capacity(), len, id)?;
-                writer
-                    .prepare_payload(encode(epoch.phase, self.side(), id, bytes), id)
-                    .map(Prepared::Client)
+                let encoded = encode_bytes(epoch.phase, self.side(), id, bytes);
+                writer.prepare_payload(encoded, id).map(Prepared::Client)
             }
             Target::Server(sender) => {
                 preflight(sender.payload_framing(), sender.payload_capacity(), len, id)?;
@@ -175,16 +193,16 @@ impl Endpoint {
                     Phase::Play => horizon_protocol::State::Play,
                 };
                 // Framed here, not by the connection's session: an older client takes it under its own id.
+                let encoded = encode_bytes(epoch.phase, self.side(), id, bytes);
                 let body = sender
-                    .body_for_client(state, encode(epoch.phase, self.side(), id, bytes))
+                    .body_for_client(state, encoded)
                     .ok_or_else(|| PayloadSendError::WrongProtocol(id.clone()))?;
                 sender.prepare_payload(body, id).map(Prepared::Server)
             }
             Target::Configuration(sender) => {
                 preflight(sender.framing(), sender.payload_capacity(), len, id)?;
-                sender
-                    .prepare_payload(encode(epoch.phase, self.side(), id, bytes), id)
-                    .map(Prepared::Client)
+                let encoded = encode_bytes(epoch.phase, self.side(), id, bytes);
+                sender.prepare_payload(encoded, id).map(Prepared::Client)
             }
         }
     }

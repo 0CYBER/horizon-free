@@ -503,7 +503,8 @@ fn attachment_sync_follows_the_negotiated_route() {
                     .unwrap()
                     .sender
                     .clone();
-                let refused = server.queue_attachment_sync(&peer, &body);
+                let id = mod_api::PayloadId(attachment_sync::CHANNEL.into());
+                let refused = server.queue_attachment_sync(&peer, &id, &body);
                 // The same value through the level's own pass, as a mod's edit sends it.
                 BLOB.set(store(server), Holder::Level, blob).unwrap();
                 refused

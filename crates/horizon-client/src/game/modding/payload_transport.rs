@@ -213,6 +213,19 @@ impl Game<'_> {
             .ok_or(PayloadSendError::NotNegotiated)?;
         self.queue_payload(endpoint, epoch, id, bytes)
     }
+    pub(super) fn queue_current_payload_slice(
+        &mut self,
+        endpoint: Endpoint,
+        id: &PayloadId,
+        bytes: &[u8],
+    ) -> Result<PayloadAccepted, PayloadSendError> {
+        let epoch = endpoint
+            .transport()
+            .epoch()
+            .ok_or(PayloadSendError::NotNegotiated)?;
+        let prepared = endpoint.prepare_slice(&epoch, id, bytes)?;
+        self.stage_prepared_payload(endpoint.side(), id, epoch, prepared)
+    }
     fn queue_payload(
         &mut self,
         endpoint: Endpoint,
@@ -221,14 +234,20 @@ impl Game<'_> {
         bytes: PayloadBytes,
     ) -> Result<PayloadAccepted, PayloadSendError> {
         let prepared = endpoint.prepare(&epoch, id, bytes)?;
+        self.stage_prepared_payload(endpoint.side(), id, epoch, prepared)
+    }
+    fn stage_prepared_payload(
+        &mut self,
+        side: Side,
+        id: &PayloadId,
+        epoch: Arc<Epoch>,
+        prepared: Prepared,
+    ) -> Result<PayloadAccepted, PayloadSendError> {
         self.after_commit(super::transactions::After::Payload(Deferred::new(
-            endpoint.side(),
-            id,
-            epoch,
-            prepared,
+            side, id, epoch, prepared,
         )));
         #[cfg(test)]
-        wasm_tests::staged_reply(endpoint.side() == Side::Server && id.0 == "raw_probe:receipt");
+        wasm_tests::staged_reply(side == Side::Server && id.0 == "raw_probe:receipt");
         Ok(PayloadAccepted::Queued)
     }
     pub(super) fn receive_client_payload(

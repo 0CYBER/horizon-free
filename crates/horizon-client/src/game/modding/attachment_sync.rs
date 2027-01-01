@@ -15,7 +15,7 @@ use crate::lan::{
 use horizon_client::{fast_hash::FxHashMap, raw_payloads::Endpoint};
 use horizon_mod_runtime::attachments::{Attachments, Holder};
 use horizon_protocol::attachment_sync::{self, Message};
-use mod_api::{PayloadBytes, PayloadId, PayloadSendError};
+use mod_api::{PayloadId, PayloadSendError};
 use std::{cell::Cell, collections::BTreeSet};
 
 thread_local! {
@@ -425,9 +425,10 @@ impl Game<'_> {
             return true;
         }
         let mut sent = true;
+        let id = PayloadId(attachment_sync::CHANNEL.into());
         let body = attachment_sync::encode(message).map_err(|e| e.to_string());
         for sender in senders {
-            let Err(error) = self.queue_attachment_sync(sender, &body) else {
+            let Err(error) = self.queue_attachment_sync(sender, &id, &body) else {
                 continue;
             };
             sent = false;
@@ -456,17 +457,14 @@ impl Game<'_> {
     fn queue_attachment_sync(
         &mut self,
         sender: &PlayerSender,
+        id: &PayloadId,
         body: &Result<Vec<u8>, String>,
     ) -> Result<(), PayloadSendError> {
         let body = body
             .as_ref()
             .map_err(|reason| PayloadSendError::EncodeFailed(reason.clone()))?;
-        self.queue_current_payload(
-            Endpoint::server(sender.clone()),
-            &PayloadId(attachment_sync::CHANNEL.into()),
-            PayloadBytes(body.clone()),
-        )
-        .map(|_| ())
+        self.queue_current_payload_slice(Endpoint::server(sender.clone()), id, body)
+            .map(|_| ())
     }
 }
 
