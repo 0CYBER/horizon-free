@@ -2354,7 +2354,7 @@ fn keychain_or_why() -> Result<Box<dyn SecretStore>, String> {
 }
 
 /// Microsoft sign-ins. Linux and FreeBSD: the Secret Service with the secrets file beside it
-/// ([`Layered`], #5095). macOS uses only the file. Memory with
+/// ([`Layered`], #5095). macOS and iOS use only the file. Memory with
 /// `HORIZON_NO_KEYCHAIN` (the launcher's own tests) or no keychain on Windows (said in the
 /// UI with [`no_keychain`]).
 pub fn store() -> &'static dyn SecretStore {
@@ -2372,7 +2372,7 @@ pub fn store() -> &'static dyn SecretStore {
                     FileStore::launcher(),
                 ));
             }
-            #[cfg(all(not(test), target_os = "macos"))]
+            #[cfg(all(not(test), any(target_os = "macos", target_os = "ios")))]
             if std::env::var_os("HORIZON_NO_KEYCHAIN").is_none() {
                 return Box::new(FileStore::launcher());
             }
@@ -2402,6 +2402,7 @@ pub fn keychain() -> &'static dyn SecretStore {
 pub fn in_secrets_file() -> bool {
     cfg!(any(
         target_os = "macos",
+        target_os = "ios",
         target_os = "linux",
         target_os = "freebsd"
     )) && store().persistent()
