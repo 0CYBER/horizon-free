@@ -38,7 +38,11 @@ pub(super) fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
 /// then whether it is open.
 pub(super) fn door_open(w: &MobWorld, p: [i32; 3]) -> Option<bool> {
     let name = w.block_name(p[0], p[1], p[2]);
-    (name.ends_with("_door") && w.has_tag("minecraft:mob_interactable_doors", name))
+    let door = w
+        .facts
+        .get(w.world.block(p[0], p[1], p[2]))
+        .has_class("DoorBlock");
+    (door && w.has_tag("minecraft:mob_interactable_doors", name))
         .then(|| w.prop(p[0], p[1], p[2], "open") == Some("true"))
 }
 
@@ -383,6 +387,37 @@ mod tests {
             t.tick();
         }
         assert_eq!(ticks, 3);
+    }
+}
+
+#[cfg(test)]
+mod door_tests {
+    use super::*;
+    use crate::mobs::villager_brain::test_world::Fixture;
+    use std::collections::{HashMap, HashSet};
+
+    /// A mob opens a `DoorBlock` in `#mob_interactable_doors`, whatever its id says.
+    #[test]
+    fn a_door_is_known_by_its_class_and_tag_not_its_id() {
+        let mut fx = Fixture::new();
+        fx.set(0, 64, 0, "minecraft:lectern");
+        for (name, classes, tagged, door) in [
+            ("demo:saloon_gate", &["DoorBlock"][..], true, true),
+            ("demo:saloon_gate", &["DoorBlock"], false, false),
+            ("demo:painted_door", &[], true, false),
+        ] {
+            let facts = fx.facts_as("minecraft:lectern", name, classes);
+            let doors = tagged.then(|| name.to_owned());
+            let tags = HashMap::from([(
+                "minecraft:mob_interactable_doors".to_owned(),
+                HashSet::from_iter(doors),
+            )]);
+            let mut w = fx.mob_world(&[], 0, 0);
+            w.facts = &facts;
+            w.block_tags = &tags;
+            let open = door_open(&w, [0, 64, 0]);
+            assert_eq!(open, door.then_some(false), "{name}, tagged: {tagged}");
+        }
     }
 }
 

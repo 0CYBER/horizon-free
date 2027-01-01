@@ -88,8 +88,8 @@ fn room_exceeds(m: &Mob, w: &MobWorld, cap: usize) -> bool {
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let side = (cell.0 + dx, cell.1, cell.2 + dz);
             let door = [0, 1].iter().any(|dy| {
-                let name = w.block_name(feet[0] + side.0, feet[1] + side.1 + dy, feet[2] + side.2);
-                name.ends_with("_door") && w.has_tag("minecraft:mob_interactable_doors", name)
+                let p = [feet[0] + side.0, feet[1] + side.1 + dy, feet[2] + side.2];
+                super::super::brain::door_open(w, p).is_some()
             });
             if door {
                 return true;

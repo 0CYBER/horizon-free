@@ -91,7 +91,8 @@ impl StandUpLevel<'_> {
     pub fn non_climbable_shape(&self, p: [i32; 3]) -> VoxelShape {
         let state = self.world.block(p[0], p[1], p[2]);
         let name = self.name(p);
-        let open_trapdoor = name.ends_with("_trapdoor") && self.prop(state, "open") == Some("true");
+        let open_trapdoor = self.facts.get(state).has_class("TrapDoorBlock")
+            && self.prop(state, "open") == Some("true");
         if self.tagged("minecraft:climbable", name) || open_trapdoor {
             return VoxelShape::empty();
         }

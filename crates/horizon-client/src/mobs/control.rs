@@ -318,7 +318,8 @@ impl Mob {
                 let state = w.world.block(bx, by, bz);
                 let top = w.data.state(state).top;
                 let name = &w.facts.get(state).name;
-                let door_or_fence = name.ends_with("_door") || name.ends_with("fence");
+                let door_or_fence =
+                    w.has_tag("minecraft:doors", name) || w.has_tag("minecraft:fences", name);
                 if yd > f64::from(self.max_up_step(w.attributes))
                     && xd * xd + zd * zd < f64::from(self.width().max(1.0))
                     || top > 0.0
@@ -528,6 +529,40 @@ impl Mob {
     /// a fresh ignition is positive and an extinguish already leaves 0.
     pub(super) fn reset_unlit_fire(&mut self) {
         self.fire_ticks = self.fire_ticks.max(0);
+    }
+}
+
+#[cfg(test)]
+mod jump_tests {
+    use crate::mobs::villager_brain::test_world::{Fixture, villager};
+    use horizon_core::geometry::Vec3;
+    use std::collections::{HashMap, HashSet};
+
+    /// `MoveControl.tick` jumps out of a block it stands inside, but not out of one in
+    /// `#doors` or `#fences`, whatever its id says.
+    #[test]
+    fn a_walker_jumps_unless_the_block_is_tagged_a_door_or_a_fence() {
+        let mut fx = Fixture::new();
+        fx.set(0, 64, 0, "minecraft:lectern");
+        for (name, tag, jumps) in [
+            ("demo:picket", Some("minecraft:fences"), false),
+            ("demo:saloon_gate", Some("minecraft:doors"), false),
+            ("demo:painted_door", None, true),
+            ("demo:small_fence", None, true),
+        ] {
+            let facts = fx.facts_as("minecraft:lectern", name, &[]);
+            let tags: HashMap<String, HashSet<String>> = tag
+                .map(|t| (t.to_owned(), HashSet::from([name.to_owned()])))
+                .into_iter()
+                .collect();
+            let mut w = fx.mob_world(&[], 0, 0);
+            w.facts = &facts;
+            w.block_tags = &tags;
+            let mut m = villager(1, Vec3::new(0.5, 64.0, 0.5));
+            m.ai.mov.set_wanted(3.5, 64.0, 0.5, 1.0);
+            m.ground_move_tick(&w, 0.5);
+            assert_eq!(m.ai.jump, jumps, "{name}");
+        }
     }
 }
 

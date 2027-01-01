@@ -1,0 +1,2 @@
+# Resource-backed trapdoor class test.
+horizon-client game::respawn_anchor::trapdoor_tests::an_open_trapdoor_is_known_by_its_class_not_its_id lib daily resources
