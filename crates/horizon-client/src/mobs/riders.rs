@@ -46,7 +46,7 @@ pub fn passenger_attachment(v: &Mob) -> [f64; 3] {
 pub fn passenger_attachment_at(v: &Mob, index: usize) -> [f64; 3] {
     let [x, y, z] = type_point(v, index);
     // AbstractHorse.getPassengerAttachmentPoint: a rearing horse slides it,
-    // after the scaled attachment (`rear_offset` scales with age itself).
+    // after the scaled attachment (`rear_offset` scales itself).
     let rear = super::equine::rear_offset(v);
     [x + rear[0], y + rear[1], z + rear[2]]
 }
@@ -73,6 +73,10 @@ pub fn type_attachment(v: &Mob) -> [f64; 3] {
 /// Passenger point `index` of the type in the size the mob has now: its scale, and what
 /// `getDefaultDimensions` makes of its state (a phantom's size, a goat's leap).
 fn type_point(v: &Mob, index: usize) -> [f64; 3] {
+    // `Camel.getPassengerAttachmentPoint` takes the scaled box and the scale itself.
+    if super::camel::is_camel(v.species()) {
+        return super::camel::passenger_attachment(v);
+    }
     let [x, y, z] = base_attachment_at(v, index);
     let ([across, up], s) = (attachment_points::state_scale(v), scale(v));
     [x * across * s, y * up * s, z * across * s]

@@ -248,6 +248,8 @@ impl Game<'_> {
                     // LivingEntity.lastEquipmentItems is runtime state Entity.load
                     // keeps: the next tick swaps the archetype modifiers.
                     slot.extra.adopted_body = old.extra.adopted_body;
+                    // `Entity.load` keeps the live box: a written scale sizes it at the next tick.
+                    slot.extra.model_scale = old.extra.model_scale;
                     slot.age = old.age;
                     slot.previous = slot.position;
                     // Wolf.readAdditionalSaveData initializes persistent anger at
@@ -368,6 +370,8 @@ impl Game<'_> {
                     new.fall_fly_ticks = slot.fall_fly_ticks;
                     // Keep the live tick count (not saved), including the effect phase.
                     new.age = slot.age;
+                    // And the live box: a written scale sizes it at the next tick.
+                    new.scale = slot.scale;
                     // Entity.load on a live stand does not overwrite its current body yaw.
                     new.body_yaw = slot.body_yaw;
                     new.previous_body_yaw = slot.previous_body_yaw;

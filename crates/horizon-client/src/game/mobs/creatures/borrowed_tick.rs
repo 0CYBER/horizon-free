@@ -602,6 +602,11 @@ impl Game<'_> {
                 // tells it once per tick as `Entity.tick` would.
                 && !template_ticks.hears(&m.kind)
                 && m.position.y >= f64::from(base.world.bottom_y() - 64)
+                // The full tick rebuilds the box of a changed scale.
+                && {
+                    self.collect_worn(m);
+                    !m.scale_changed(base.attributes)
+                }
             {
                 m.despawn = mod_api::Despawn::default();
                 super::super::inventory_tick::equipment_inventory_tick(
@@ -799,6 +804,11 @@ impl Game<'_> {
         };
         super::super::tick_profile::end_mob(level_id, sampled);
         let m = &mut mobs[i];
+        // `refreshDirtyAttributes` of a mob with gear, before the next entity ticks.
+        if kept && m.has_gear() {
+            self.collect_worn(m);
+            m.refresh_scale(&w);
+        }
         // A captured position write must be told while its row is readable.
         let section_yield = round.sections() && sections.capture(m, kept);
         if let Some(selection) = tick_selection

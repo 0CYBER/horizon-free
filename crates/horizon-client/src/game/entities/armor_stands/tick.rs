@@ -55,7 +55,7 @@ struct StandTickPass {
     obstacle_free: Option<bool>,
     dead: Vec<(u32, &'static str)>,
     expired: Vec<u32>,
-    /// Stands whose travel moved them this pass, by id.
+    /// Stands whose travel moved them this pass, or whose scale changed, by id.
     moved: Vec<u32>,
     /// `EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS` membership for armor stands,
     /// asked once per pass.
@@ -439,8 +439,11 @@ impl Game<'_> {
                 }
             }
             let at = self.armor_stands[i].position;
-            if self.stand_steps_on_ore(i).is_none() {
+            let Some(i) = self.stand_steps_on_ore(i) else {
                 return Ok(());
+            };
+            if self.refresh_stand_scale(i) {
+                pass.moved.push(id);
             }
             self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
             self.native_tick_post_one(round, id, "minecraft:armor_stand");
@@ -669,7 +672,8 @@ impl Game<'_> {
         } else {
             None
         };
-        if self.armor_stands[i].previous != self.armor_stands[i].position {
+        let resized = self.refresh_stand_scale(i);
+        if resized || self.armor_stands[i].previous != self.armor_stands[i].position {
             pass.moved.push(self.armor_stands[i].id);
         }
         let (id, from, to) = section_step;
@@ -687,6 +691,37 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+    /// `LivingEntity.onAttributeUpdated(SCALE)`, at the end of the stand's tick: a changed
+    /// `minecraft:scale` rebuilds its box. `ArmorStand.refreshDimensions` keeps its position.
+    /// Returns whether the box changed.
+    fn refresh_stand_scale(&mut self, i: usize) -> bool {
+        const SCALE: &str = "minecraft:scale";
+        const STAND: &str = "minecraft:armor_stand";
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return false;
+        }
+        let (catalog, a) = (&self.motion.attributes, &self.armor_stands[i]);
+        let scale = if a.live.built().is_some() || a.live.unbuilt_names(SCALE) {
+            let kind = horizon_world::attribute_map::ValueKind::Computed;
+            a.live.read(catalog, STAND, SCALE, kind, Vec::new)
+        } else {
+            catalog
+                .id(SCALE)
+                .and_then(|id| catalog.default_base(STAND, id))
+        }
+        .unwrap_or(1.0) as f32;
+        // Looked at without a `&mut`, which the list counts as a touch.
+        if a.scale == scale {
+            return false;
+        }
+        let a = &mut self.armor_stands[i];
+        a.scale = scale;
+        // The key of a resting stand does not hold its box.
+        a.rest = None;
+        // `refreshDimensions` asks a mod for the size again.
+        self.native_armor_stand_sizes();
+        true
     }
     /// The step of `Entity.applyEffectsFromBlocks` on redstone ore for stand `i`. Returns where the
     /// stand is listed afterwards: a mod's hook on the ore's change may have removed it.

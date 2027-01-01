@@ -1,0 +1,2 @@
+# A minecraft:scale written to a mob or an armor stand on the server.
+horizon-client game::living_attributes::tests::a_written_scale_sizes_a_mob_and_a_stand_at_their_next_tick lib daily resources

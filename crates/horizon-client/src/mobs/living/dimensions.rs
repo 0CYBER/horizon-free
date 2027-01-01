@@ -6,16 +6,63 @@ impl Mob {
     /// `entity_size` hook answers for the new size, then, past its first tick,
     /// a small mob whose box grew is moved to a free spot
     /// ([`fudge_position_after_size_change`](Self::fudge_position_after_size_change)).
+    /// `AbstractCubeMob.refreshDimensions` puts a cube back where it was.
     pub fn refresh_dimensions_after(&mut self, w: &MobWorld, old_w: f64, old_h: f64) {
         if let Some(host) = w.goal_host {
             host.mob_resized_in_tick(self, w);
         }
         let (new_w, new_h, _) = self.dims();
         let small = new_w <= 4.0 && new_h <= 4.0;
-        if self.age == 0 || self.no_physics() || !small || !(new_w > old_w || new_h > old_h) {
+        let cube = matches!(
+            self.species(),
+            super::super::Species::Slime
+                | super::super::Species::MagmaCube
+                | super::super::Species::SulfurCube
+        );
+        if self.age == 0 || self.no_physics || cube || !small || !(new_w > old_w || new_h > old_h) {
             return;
         }
         self.fudge_position_after_size_change(w, old_w, old_h);
+    }
+    /// `getAttributeValue(SCALE)`: the live map's value, with the worn items' modifiers.
+    fn scale_attribute(&self, catalog: &Arc<Catalog>) -> f32 {
+        const SCALE: &str = "minecraft:scale";
+        let default = self.kind.attributes.get(SCALE).copied().unwrap_or(1.0);
+        self.live_attribute(catalog, SCALE, default) as f32
+    }
+    /// Whether `minecraft:scale` is no longer the one the box was last built with.
+    pub fn scale_changed(&self, catalog: &Arc<Catalog>) -> bool {
+        let built = if self.extra.model_scale > 0.0 {
+            self.extra.model_scale
+        } else {
+            1.0
+        };
+        self.scale_attribute(catalog) != built
+    }
+    /// Takes over a changed `minecraft:scale`, and gives the width and height to grow from. A vex
+    /// has `noPhysics` all through its tick (`Vex.tick`), so nothing counts as growth for it.
+    pub fn adopt_scale(&mut self, catalog: &Arc<Catalog>) -> Option<(f64, f64)> {
+        if self.client_copy || !self.scale_changed(catalog) {
+            return None;
+        }
+        let (old_w, old_h, _) = self.dims();
+        self.extra.model_scale = self.scale_attribute(catalog);
+        if self.species() == super::super::Species::Vex {
+            return Some((f64::INFINITY, f64::INFINITY));
+        }
+        Some((old_w, old_h))
+    }
+    /// Whether the mob wears something, or its map still holds modifiers of worn items.
+    pub fn has_gear(&self) -> bool {
+        !self.extra.equipment.is_empty() || self.extra.live.has_worn()
+    }
+    /// `LivingEntity.onAttributeUpdated(SCALE)`, from the tick's `refreshDirtyAttributes`:
+    /// a changed `minecraft:scale` rebuilds the box (`refreshDimensions`). The map of a mob
+    /// [with gear](Self::has_gear) needs its worn modifiers collected first.
+    pub fn refresh_scale(&mut self, w: &MobWorld) {
+        if let Some((old_w, old_h)) = self.adopt_scale(w.attributes) {
+            self.refresh_dimensions_after(w, old_w, old_h);
+        }
     }
     /// `Entity.fudgePositionAfterSizeChange` from an `old_w` by `old_h` box:
     /// moves the mob to the free spot nearest its old centre where its box
@@ -37,34 +84,38 @@ impl Mob {
         let dh = (new_h - old_h).max(0.0) + 1.0e-6;
         let at = |allowed: Aabb, size_y: f64| free_position(w, allowed, center, new_w, size_y);
         if let Some(p) = at(Aabb::of_size(center, Vec3::new(dw, dh, dw)), new_h) {
-            teleports::set_pos_with(
-                self,
-                Vec3::new(p.x, p.y - new_h / 2.0, p.z),
-                w.section_writer.clone(),
-            );
+            self.set_fudged_position(w, Vec3::new(p.x, p.y - new_h / 2.0, p.z));
             return true;
         }
         if new_w > old_w
             && new_h > old_h
             && let Some(p) = at(Aabb::of_size(center, Vec3::new(dw, 1.0e-6, dw)), old_h)
         {
-            teleports::set_pos_with(
-                self,
-                Vec3::new(p.x, p.y - old_h / 2.0 + 1.0e-6, p.z),
-                w.section_writer.clone(),
-            );
+            self.set_fudged_position(w, Vec3::new(p.x, p.y - old_h / 2.0 + 1.0e-6, p.z));
             return true;
         }
         false
     }
-    pub(super) fn no_physics(&self) -> bool {
-        false
+    /// `setPos` of the free spot. `Shulker.setPos` snaps it to the block, and closes the
+    /// shell if that is another block.
+    fn set_fudged_position(&mut self, w: &MobWorld, at: Vec3) {
+        let at = super::super::shulker::server_dismount_pos(self, at);
+        if self.species() == super::super::Species::Shulker
+            && (at.x.floor() != self.position.x.floor()
+                || at.y.floor() != self.position.y.floor()
+                || at.z.floor() != self.position.z.floor())
+        {
+            self.extra.counter = 0;
+            self.needs_sync = true;
+        }
+        teleports::set_pos_with(self, at, w.section_writer.clone());
     }
     pub fn eye_y(&self) -> f64 {
         self.position.y + self.eye_height()
     }
-    /// `LivingEntity.getScale`: the `minecraft:scale` the server sent on this
-    /// living entity (`extra.model_scale`, 0 when none came), through the
+    /// `LivingEntity.getScale`: this living entity's `minecraft:scale`
+    /// (`extra.model_scale`, 0 when never set: a client copy takes what the server
+    /// sent, a server's mob [`refresh_scale`](Self::refresh_scale)), through the
     /// species' `sanitizeScale` override. Every box, eye height, seat and
     /// shadow radius takes it.
     pub fn model_scale(&self) -> f32 {

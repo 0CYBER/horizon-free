@@ -364,29 +364,19 @@ pub fn finish_load(m: &mut Mob, game_time: i64) {
     m.extra.egg_time = (i64::from(m.age) - since) as i32;
     note_tick(m, game_time);
 }
-/// `Camel.getDefaultDimensions`: the standing box, the type's or a baby's
-/// `BABY_STANDING_DIMENSIONS` (width and height).
-fn standing_dims(m: &Mob) -> (f32, f32) {
-    if m.is_baby() {
-        (0.95, 1.4)
-    } else {
-        (m.kind.width as f32, m.kind.height as f32)
-    }
-}
 /// `Camel.canCamelChangePose`: the box of the other pose fits where the camel
 /// is (`wouldNotSuffocateAtTargetPose`: no block in the way).
 pub fn can_change_pose(m: &Mob, w: &MobWorld) -> bool {
-    let (width, height) = if sitting(m) {
-        standing_dims(m)
+    let (width, height, _) = m.dims_in_pose(if sitting(m) {
+        mod_api::Pose::Standing
     } else {
-        let (width, height, _) = sitting_dims(m.is_baby());
-        (width, height)
-    };
-    let half = f64::from(width) / 2.0;
+        mod_api::Pose::Sitting
+    });
+    let half = width / 2.0;
     let at = m.position;
     w.no_collision(Aabb::new(
         Vec3::new(at.x - half, at.y, at.z - half),
-        Vec3::new(at.x + half, at.y + f64::from(height), at.z + half),
+        Vec3::new(at.x + half, at.y + height, at.z + half),
     ))
 }
 /// `Camel.onElasticLeashPull`: a taut lead stands a sitting camel up, once it
@@ -486,8 +476,9 @@ pub fn leash_offset(m: &Mob) -> [f64; 3] {
     ]
 }
 /// `Camel.getPassengerAttachmentPoint` of the first (driver) seat, before
-/// the camel's yaw turns it: half a block ahead (scaled by `getAgeScale`, 0.6
-/// for a baby) at the body anchor, which sinks while the camel sits.
+/// the camel's yaw turns it: half a block ahead (scaled by `getScale` and
+/// `getAgeScale`, 0.6 for a baby) at the body anchor, which sinks while the
+/// camel sits.
 pub fn passenger_attachment(m: &Mob) -> [f64; 3] {
     passenger_attachment_at(m, 0, 1, false)
 }
@@ -495,7 +486,7 @@ pub fn passenger_attachment(m: &Mob) -> [f64; 3] {
 /// (`getPassengers().indexOf`): with more than one aboard the second seat is
 /// 0.7 behind the middle, and an `Animal` sits 0.2 further ahead.
 pub fn passenger_attachment_at(m: &Mob, index: usize, count: usize, animal: bool) -> [f64; 3] {
-    let scale = if m.is_baby() { 0.6 } else { 1.0 };
+    let scale = m.model_scale() * if m.is_baby() { 0.6 } else { 1.0 };
     let driver = index == 0;
     let height = body_anchor_y(m, driver, m.height(), scale) as f32;
     let mut offset = 0.5_f32;

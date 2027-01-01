@@ -156,14 +156,6 @@ impl Entity for Mob {
             ThunderHit::Untouched
         }
     }
-    /// The kind's own size, as the strike has always read it.
-    fn thunder_bounds(&self) -> Aabb {
-        let (p, w) = (self.position, self.kind.width / 2.0);
-        Aabb::new(
-            Vec3::new(p.x - w, p.y, p.z - w),
-            Vec3::new(p.x + w, p.y + self.kind.height, p.z + w),
-        )
-    }
 }
 
 /// `Entity.setOnGroundWithMovement` also applies to an external shove, even

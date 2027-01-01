@@ -281,7 +281,8 @@ impl Game<'_> {
             }
             None => {
                 // getClickedSlot by the height of the click.
-                let y = (point[1] - a.position.y) / if a.small { 0.5 } else { 1.0 };
+                let size = a.scale * if a.small { 0.5 } else { 1.0 };
+                let y = (point[1] - a.position.y) / f64::from(size);
                 let has = |s: usize| a.equipment[s].is_some();
                 let small = a.small;
                 if y >= 0.1 && y < 0.1 + if small { 0.8 } else { 0.45 } && has(2) {

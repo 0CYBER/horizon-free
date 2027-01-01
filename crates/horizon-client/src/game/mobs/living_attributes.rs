@@ -297,6 +297,19 @@ impl Game<'_> {
         }
     }
 
+    /// `collectEquipmentChanges` of a mob lent out of the game for its own tick.
+    pub(super) fn collect_worn(&self, m: &mut Mob) {
+        if m.has_gear() {
+            let AttributeReads {
+                catalog,
+                items,
+                enchantments,
+            } = self.attribute_reads();
+            collect_equipment(catalog, items, enchantments, m);
+            finalize::refresh_dirty_absorption(m);
+        }
+    }
+
     /// `collectEquipmentChanges` of the mob `id` right away: equipment a mod
     /// wrote through a handle takes its attribute modifiers on the live map
     /// at once — its armor and the reads of arismoko/horizon#940 — not at the tick's pass.
