@@ -5506,3 +5506,27 @@ fn worker_wait_collects_outside_the_job_queue_locks() {
     });
     assert!(matches!(observed, Ok(Some(Job::Observe((5, -6))))));
 }
+
+/// A sampler rests once, after the whole poll without a job.
+#[test]
+fn a_sampler_rests_once_when_its_thread_stays_idle() {
+    struct Rests(usize);
+    impl LodSampler for Rests {
+        fn sample(&mut self, _x: i32, _z: i32) -> Option<Surface> {
+            None
+        }
+        fn rest(&mut self) {
+            self.0 += 1;
+        }
+    }
+    let mut sampler = Rests(0);
+    let now = std::time::Instant::now();
+    let mut idle = Some(now);
+    rest_when_idle(&mut idle, &mut sampler);
+    assert_eq!((sampler.0, idle), (0, Some(now)), "a job may come yet");
+
+    idle = Some(now.checked_sub(horizon_threads::RELEASE_POLL).unwrap());
+    rest_when_idle(&mut idle, &mut sampler);
+    rest_when_idle(&mut idle, &mut sampler);
+    assert_eq!((sampler.0, idle), (1, None));
+}

@@ -235,6 +235,12 @@ impl<G: ChunkGenerator> crate::streaming::LodSampler for SavedLodSampler<G> {
         self.stop = stop.clone();
         self.inner.set_stop(stop);
     }
+    /// Its decoded chunks: every thread has up to 128 of its own, and `lod_decoded` drops its
+    /// share of them after [`LOD_DECODED_TTL`] only for these to keep them in memory.
+    fn rest(&mut self) {
+        self.cache = Default::default();
+        self.inner.rest();
+    }
     fn request_detail(&mut self, chunks: &[(i32, i32)], center: [i32; 2]) {
         self.catch_up();
         let mut missing = Vec::new();

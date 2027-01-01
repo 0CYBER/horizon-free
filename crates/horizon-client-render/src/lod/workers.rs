@@ -580,6 +580,17 @@ pub(super) fn help_observe(jobs: &mut VecDeque<Job>) -> Option<SampleJob> {
     None
 }
 
+/// Rests `sampler` once when it has had no job since `idle` for
+/// [`horizon_threads::RELEASE_POLL`]. Threads also wake for jobs they don't get, so the time
+/// decides and not the wake.
+pub(super) fn rest_when_idle(idle: &mut Option<std::time::Instant>, sampler: &mut dyn LodSampler) {
+    if idle.is_some_and(|since| since.elapsed() >= horizon_threads::RELEASE_POLL) {
+        *idle = None;
+        sampler.rest();
+        horizon_threads::release_free_memory();
+    }
+}
+
 /// Pops the next sample job from `shared.jobs`, releasing the queue lock
 /// before calling `release` on a wait return (#19332).
 pub(super) fn take_sample_job(

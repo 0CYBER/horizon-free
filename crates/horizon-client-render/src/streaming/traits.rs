@@ -216,6 +216,8 @@ pub trait LodSampler: Send {
     /// Set once the far terrain is going away, for this sampler and its forks:
     /// nothing reads what they return any more, so long reads end early.
     fn set_stop(&mut self, _stop: &Arc<std::sync::atomic::AtomicBool>) {}
+    /// Nothing was asked of it for a while: drop what the next request can read again.
+    fn rest(&mut self) {}
     /// A loaded chunk's summary, made on the far-terrain worker.
     fn observed(&mut self, _key: (i32, i32), _columns: &Arc<[crate::lod::Column; 256]>) {}
     /// Reduced far detail (`graphics::FarDetail::Reduced`): `grid` may then

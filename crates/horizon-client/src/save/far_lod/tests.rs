@@ -190,6 +190,32 @@ fn a_saved_tile_skips_the_generator_and_shows_a_build_once_saved() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A resting sampler lets go of the chunks it read, and reads the same again.
+#[test]
+fn a_resting_sampler_keeps_no_chunks() {
+    let Some((assets, biomes, dir, save, chunk)) = fixture("rest") else {
+        return;
+    };
+    let tower = chunk(&assets, &biomes, true);
+    save.write_records("region", vec![((0, 0), Some(tower))], true)
+        .unwrap();
+    let mut sampler = sampler(assets, biomes, &dir, &save, Box::new(Unasked));
+    let before = sampler.grid(0, 0, 1, 16);
+    let Some(SavedFar::Columns(columns)) = sampler.cache[0].1.as_ref() else {
+        panic!("a tile of one block a column reads the whole chunk")
+    };
+    let kept = Arc::downgrade(columns);
+    save.clear_lod_caches();
+    assert!(kept.upgrade().is_some(), "the sampler alone holds it");
+    sampler.rest();
+    assert!(kept.upgrade().is_none());
+    assert!(sampler.grid(0, 0, 1, 16) == before);
+    save.flush().unwrap();
+    drop(sampler);
+    drop(save);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn prune_expired_lod_decoded_evicts_expired_cleans_stale_order_and_shrinks() {
     let dir = std::env::temp_dir().join(format!("horizon-far-prune-{}", std::process::id()));

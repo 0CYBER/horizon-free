@@ -447,10 +447,14 @@ impl Lod {
                                         horizon_threads::far_terrain_current();
                                         let mut behind = true;
                                         loop {
+                                            let mut idle = Some(std::time::Instant::now());
                                             let Some(job) = take_sample_job(
                                                 &shared,
                                                 horizon_threads::RELEASE_POLL,
-                                                horizon_threads::release_if_asked,
+                                                || {
+                                                    rest_when_idle(&mut idle, sample.as_mut());
+                                                    horizon_threads::release_if_asked()
+                                                },
                                             ) else {
                                                 return;
                                             };
@@ -488,8 +492,11 @@ impl Lod {
                             );
                         }
                         let mut asked = 0;
+                        let mut idle = Some(std::time::Instant::now());
                         'work: loop {
                             for (key, columns) in sampler.drain_details() {
+                                // Draining reads saved chunks too.
+                                idle = Some(std::time::Instant::now());
                                 // A batch takes long to reduce, and `Lod`'s drop waits for it.
                                 if worker.stop.load(Ordering::Relaxed) {
                                     break 'work;
@@ -514,7 +521,11 @@ impl Lod {
                             ) else {
                                 break;
                             };
-                            let Some(job) = job else { continue };
+                            let Some(job) = job else {
+                                rest_when_idle(&mut idle, sampler.as_mut());
+                                continue;
+                            };
+                            idle = Some(std::time::Instant::now());
                             step_behind(&worker, &mut behind);
                             let done = match job {
                                 Job::Observe(key) => {
