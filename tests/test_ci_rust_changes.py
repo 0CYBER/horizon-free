@@ -60,6 +60,16 @@ class RustChangesTests(unittest.TestCase):
         # Plain documentation still selects nothing, the book's own pages included.
         self.assertFalse(needs_rust(["docs/setup.md", "docs/modding/src/introduction.md", "README.md"]))
 
+    def test_documentation_read_by_rust_tests_selects_rust(self):
+        for path in [
+            "docs/hosting.md", "docs/horizon-ctl-commands.md", "docs/api/launch-reference.md",
+            "docs/api/server-reference.md", "docs/api/shaders-reference-0.2.md",
+            "docs/modding/src/how-to/native-mods/07-local-developer-builds.md",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_rust([path]))
+                self.assertTrue(needs_rust_alone([path]))
+
     def test_launcher_checks_follow_the_crates_it_builds(self):
         for path in ["crates/horizon-client/src/game.rs", "launcher/docs/a.md",
                      "launcher/README.md", "website/src/index.html", "tools/pr_ready.py"]:

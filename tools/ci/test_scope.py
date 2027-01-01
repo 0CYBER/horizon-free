@@ -18,7 +18,7 @@ from pathlib import Path
 
 # The repository root, appended so a script run finds `tools` without shadowing anything already importable.
 sys.path.append(str(Path(__file__).resolve().parents[2]))
-from tools.ci.rust_changes import changed_paths  # noqa: E402
+from tools.ci.rust_changes import RUST_TEST_READERS, changed_paths  # noqa: E402
 
 # Files and folders a package reads from outside its own directory (tests at run time, build scripts and
 # include_str!/include_bytes! at compile time). A changed path equal to or under an entry selects the package, as if its
@@ -29,7 +29,7 @@ HORIZON_CLIENT = [
     # The build script and the native hook tests read the hook targets' sources.
     "crates/horizon-client-render/src", "crates/horizon-world/src", "crates/horizon-items/src",
     "crates/horizon-guest-stack/src/guest_stack_constants.rs", "crates/horizon-mod-wasm/tests/fixture/src",
-    "docs/api/launch-reference.md", "docs/modding/examples/src/worldgen.rs",
+    *RUST_TEST_READERS["horizon-client"], "docs/modding/examples/src/worldgen.rs",
     "docs/parity/random-chance-seeded.jsonl", "packaging/executable_link.rs", "packaging/windows/exe.rs",
     "research-lock.json", "tests/fixture_support/item_resource_properties.rs", "tests/fixtures",
     # shader_packs.rs tests load the sample pack.
@@ -77,7 +77,7 @@ READERS = {
     # The daily Character comparator reads the original public-JDK API helper.
     "horizon-core": ["tools/JavaCharacterTables.java"],
     # The generated-reference test reads the reference; launch reads the research lock.
-    "horizon-ctl": ["docs/horizon-ctl-commands.md", "research-lock.json"],
+    "horizon-ctl": [*RUST_TEST_READERS["horizon-ctl"], "research-lock.json"],
     # The build scripts hand the repository root to the generator.
     "horizon-engine-slots": MOD_API_GEN,
     "horizon-game": ["packaging/windows/exe.rs"],
@@ -89,9 +89,7 @@ READERS = {
     # The struct mapping tests read the block state value.
     "horizon-mod-api-gen": [*MOD_API_GEN, "crates/horizon-gameplay/src/api_values/block_state.rs"],
     "horizon-mod-api-gen-tests": MOD_API_GEN,
-    "horizon-mod-package": [
-        "Cargo.lock", "docs/modding/src/how-to/native-mods/07-local-developer-builds.md",
-    ],
+    "horizon-mod-package": ["Cargo.lock", *RUST_TEST_READERS["horizon-mod-package"]],
     "horizon-mod-points": MOD_API_GEN,
     "horizon-mod-render": MOD_API_GEN,
     "horizon-mod-wasm": [*MOD_API_GEN, "crates/horizon-guest-stack/src/guest_stack_constants.rs"],
@@ -109,11 +107,11 @@ READERS = {
     "horizon-relay": ["docs/play-with-friends.md"],
     "horizon-release-sign": ["tools/ci/sign_release.sh"],
     "horizon-server": [
-        "crates/horizon-theme/fonts", "crates/horizon-theme/icons", "docs/api/server-reference.md",
+        "crates/horizon-theme/fonts", "crates/horizon-theme/icons", *RUST_TEST_READERS["horizon-server"],
         "packaging/executable_link.rs",
     ],
-    "horizon-server-launch": ["docs/hosting.md"],
-    "horizon-shader-api": ["docs/api/shaders-reference-0.2.md", "tools/fixtures/shaderpacks"],
+    "horizon-server-launch": [*RUST_TEST_READERS["horizon-server-launch"]],
+    "horizon-shader-api": [*RUST_TEST_READERS["horizon-shader-api"], "tools/fixtures/shaderpacks"],
     # The preset-pack catalog test reads the packs under tools/fixtures.
     "horizon-world": ["tools/fixtures/worldgen_preset_packs"],
     # Commands (tokens, icons, package), not tests: listed so the scan finds nothing unexplained.

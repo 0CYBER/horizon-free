@@ -30,6 +30,7 @@ EXEMPT = {
     "package_native_client.py": "packs the binaries into an archive",
     "build_release.py": "builds and packs the release",
     "release_train.py": "release bookkeeping",
+    "rust_changes.py": "names Rust test inputs for CI selection, starts no game",
     "pr_ready.py": "runs cargo checks and parity.py",
     "fast_bins.py": "names the packages and binaries harnesses build, starts no game",
     "test_scope.py": "names the crates a pull request's tests cover, starts no game",

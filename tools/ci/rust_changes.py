@@ -65,6 +65,18 @@ WGPU_HAL = "third_party/wgpu-hal/"
 # prose and assets no Rust build reads (EMBEDDED above aside).
 MODDING_EXAMPLES = "docs/modding/examples/"
 
+# Rust tests read these documentation files at run time. test_scope.py reuses this mapping so its package-level
+# selection and this workspace-level gate cannot drift apart.
+RUST_TEST_READERS = {
+    "horizon-client": ("docs/api/launch-reference.md",),
+    "horizon-ctl": ("docs/horizon-ctl-commands.md",),
+    "horizon-mod-package": ("docs/modding/src/how-to/native-mods/07-local-developer-builds.md",),
+    "horizon-server": ("docs/api/server-reference.md",),
+    "horizon-server-launch": ("docs/hosting.md",),
+    "horizon-shader-api": ("docs/api/shaders-reference-0.2.md",),
+}
+RUST_TEST_DOCUMENTS = frozenset(path for paths in RUST_TEST_READERS.values() for path in paths)
+
 
 def needs_rust(paths):
     # The vendored library tests live in verify-test, even for a README-only change there.
@@ -81,10 +93,13 @@ def needs_wgpu_hal(changes):
 
 def needs_rust_alone(paths):
     """needs_rust without EMBEDDED."""
-    return any(not (
-        path.startswith("docs/") and not path.startswith(MODDING_EXAMPLES) or path.endswith(".md")
-        or path.startswith(("tools/", "tests/")) and path.endswith(".py") and path not in RUST_DECIDES
-    ) for path in paths)
+    return any(
+        path in RUST_TEST_DOCUMENTS or not (
+            path.startswith("docs/") and not path.startswith(MODDING_EXAMPLES) or path.endswith(".md")
+            or path.startswith(("tools/", "tests/")) and path.endswith(".py") and path not in RUST_DECIDES
+        )
+        for path in paths
+    )
 
 
 # verify's second clippy, the server build (horizon-client without default features): what it checks differently from
