@@ -196,7 +196,28 @@ impl Game<'_> {
         if self.region_abandoned() {
             return None;
         }
-        let swap = self.enter_guest(c.conn)?;
+        // The raw packet drain keeps the level it began in, even after an
+        // earlier command moved this player. Open the player's present level
+        // before borrowing their body (only the dedicated, non-region path).
+        if !c.integrated && self.regions.link.is_none() {
+            let dimension = self.lan.as_ref()?.hub.guest(c.conn)?.dimension;
+            return self.in_guest_level(dimension, |game, outer| {
+                game.run_guest_command_in_level(c, outer)
+            });
+        }
+        self.run_guest_command_in_level(c, self.dim)
+    }
+
+    fn run_guest_command_in_level(
+        &mut self,
+        c: GuestCommand,
+        outer: Dim,
+    ) -> Option<(bool, Vec<horizon_client::text::Text>)> {
+        let swap = if outer == self.dim {
+            self.enter_guest(c.conn)?
+        } else {
+            self.enter_guest_in_dimension(c.conn, outer)?
+        };
         let (mut ok, mut lines, scattered, routed) = self.in_entered_turn(swap, |game| {
             game.chat_capture = Some(Vec::new());
             game.regions.routed_away = false;
