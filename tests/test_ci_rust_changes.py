@@ -105,7 +105,7 @@ class RustChangesTests(unittest.TestCase):
     def test_staged_sdk_follows_game_sources_generator_inputs_and_toolchain(self):
         for path in ("crates/horizon-client-render/src/gfx/pack_post/terrain.rs", "crates/horizon-core/Cargo.toml",
                      "crates/horizon-mod-api-gen/internals.txt", "crates/horizon-mod-vocab/changes/hook.toml",
-                     "tools/prebuilt_game.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
+                     "tools/prebuilt_game.py", "tools/sdk_api_source.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
             self.assertTrue(needs_sdk([path]), path)
         self.assertFalse(needs_sdk(["docs/ci-runners.md", "crates/horizon-core/README.md", "launcher/src/lib.rs",
                                     "launcher/Cargo.toml", "tools/lab.py", "tests/test_prebuilt_game.py"]))

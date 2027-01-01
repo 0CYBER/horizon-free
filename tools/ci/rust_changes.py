@@ -308,8 +308,9 @@ def holds_declared(path, declarations):
 def needs_sdk(paths):
     """The staged client libraries, their generator inputs and the compiler they ship with."""
     inputs = {"Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config.toml",
-              "tools/ci/rust-version", "tools/prebuilt_game.py", "tools/ci/install_rust.sh",
-              "tools/ci/build_folder.sh", "tools/ci/rust_changes.py", ".github/workflows/ci.yml"}
+              "tools/ci/rust-version", "tools/prebuilt_game.py", "tools/sdk_api_source.py",
+              "tools/ci/install_rust.sh", "tools/ci/build_folder.sh", "tools/ci/rust_changes.py",
+              ".github/workflows/ci.yml"}
     # Crates and patched dependencies also compile shaders, data and other non-Rust files.
     return any(path in inputs for path in paths) or needs_rust_alone(
         path for path in with_embedders(paths)

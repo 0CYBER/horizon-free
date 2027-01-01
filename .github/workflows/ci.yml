@@ -498,6 +498,8 @@ jobs:
         run: >-
           tools/ci/install_rust.sh libasound2-dev libudev-dev cmake
           libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxtst-dev
+      - name: Install the SDK's WebAssembly target
+        run: rustup target add wasm32-unknown-unknown --toolchain "${{ steps.rust.outputs.version }}"
       - name: Mount the build folder
         if: startsWith(runner.name, 'blacksmith-')
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
@@ -515,6 +517,12 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.version }}
         run: python3 tools/prebuilt_game.py check-staged
+      - name: Build and archive the SDK API source
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.version }}
+        run: |
+          python3 tools/sdk_api_source.py build "$RUNNER_TEMP/api-source"
+          python3 tools/sdk_api_source.py archive "$RUNNER_TEMP/api-source" "$RUNNER_TEMP/api-source.tar.xz"
       - name: Load probe
         if: always()
         continue-on-error: true
