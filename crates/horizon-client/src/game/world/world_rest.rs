@@ -327,6 +327,15 @@ pub(super) fn load_world_rest(
         end_environment,
     ) = if threads > 1 {
         std::thread::scope(|scope| {
+            // Warm only bytes. The item loader still parses and evaluates every
+            // condition on its original thread, in its original order.
+            let folders = (threads >= 3).then(|| {
+                named_scope(scope, "item-files", || {
+                    ["loot_table", "predicate", "enchantment"].map(|kind| {
+                        horizon_client::json_folder::read(&root.join("data/minecraft").join(kind))
+                    })
+                })
+            });
             let items = named_scope(scope, "items", || text(load_items()));
             let behaviours = named_scope(scope, "behaviours", || text(load_behaviours()));
             let block_entity_render = named_scope(scope, "block_entity_render", || {
@@ -368,8 +377,10 @@ pub(super) fn load_world_rest(
                     ))
                 })
             });
+            let items = items.join().unwrap();
+            drop(folders.map(|reader| reader.join().unwrap()));
             (
-                items.join().unwrap(),
+                items,
                 behaviours.join().unwrap(),
                 block_entity_render.join().unwrap(),
                 animate.join().unwrap(),

@@ -71,6 +71,13 @@ impl SuspiciousStewHolders {
     /// Resolve item -> block -> suspicious stew effects once from `root`:
     /// seeded with vanilla flowers and overlaid with mod block declarations.
     pub fn load(root: &Path) -> Result<Self> {
+        Self::load_with_bindings(root, None)
+    }
+
+    pub(crate) fn load_with_bindings(
+        root: &Path,
+        bindings: Option<&HashMap<String, String>>,
+    ) -> Result<Self> {
         let mut block_effects: HashMap<String, StewEffectList> = FLOWER_STEW_EFFECTS
             .iter()
             .map(|&(flower, effect, ticks)| {
@@ -98,7 +105,11 @@ impl SuspiciousStewHolders {
             Err(e) => return Err(format!("{}: {e}", mod_path.display()).into()),
         }
 
-        let item_to_block = load_item_block_bindings(root)?;
+        let (mut item_to_block, has_behaviours) = match bindings {
+            Some(bindings) => (bindings.clone(), true),
+            None => load_item_block_bindings(root)?,
+        };
+        apply_mod_bindings(root, &mut item_to_block, has_behaviours)?;
         let mut by_item = HashMap::new();
         for (item, block) in item_to_block {
             if let Some(effects) = block_effects.get(&block)
@@ -145,10 +156,8 @@ impl SuspiciousStewHolders {
     }
 }
 
-/// Resolve `BlockItem` bindings from `block-behaviours.json` and `MOD_ITEM_BLOCKS`,
-/// falling back to identity bindings for vanilla flowers when `block-behaviours.json`
-/// is absent.
-fn load_item_block_bindings(root: &Path) -> Result<HashMap<String, String>> {
+/// Read only compiled bindings. Mod overrides and flower fallbacks apply separately.
+pub(crate) fn load_item_block_bindings(root: &Path) -> Result<(HashMap<String, String>, bool)> {
     #[derive(Default, serde::Deserialize)]
     struct Bindings {
         #[serde(default)]
@@ -185,6 +194,14 @@ fn load_item_block_bindings(root: &Path) -> Result<HashMap<String, String>> {
         Err(e) => return Err(format!("{}: {e}", behaviours_path.display()).into()),
     };
 
+    Ok((item_to_block, has_behaviours))
+}
+
+fn apply_mod_bindings(
+    root: &Path,
+    item_to_block: &mut HashMap<String, String>,
+    has_behaviours: bool,
+) -> Result<()> {
     let mod_blocks_path = root.join(MOD_ITEM_BLOCKS);
     match fs::read(&mod_blocks_path) {
         Ok(bytes) => {
@@ -203,7 +220,7 @@ fn load_item_block_bindings(root: &Path) -> Result<HashMap<String, String>> {
                 .or_insert_with(|| flower.to_owned());
         }
     }
-    Ok(item_to_block)
+    Ok(())
 }
 
 /// Item ids in item registration (`protocol_id`) order from `registries.json`,

@@ -17,6 +17,16 @@ impl LazyJson {
             value: OnceLock::new(),
         }
     }
+    /// Validate raw JSON text with the same `Value` parser used on first
+    /// access, then discard the parsed tree and keep the raw text directly
+    /// (avoiding re-serialization).
+    pub(crate) fn from_json_str(json: &str) -> Result<Self, serde_json::Error> {
+        let _: Value = serde_json::from_str(json)?;
+        Ok(Self {
+            json: json.into(),
+            value: OnceLock::new(),
+        })
+    }
     /// The value, read once and kept.
     pub fn get(&self) -> &Value {
         self.value
@@ -84,5 +94,16 @@ mod tests {
         assert_eq!(lazy.get(), &value);
         assert_eq!(lazy["a"][2]["b"], Value::Array(vec![]));
         assert_eq!(*lazy.clone(), value);
+    }
+
+    #[test]
+    fn from_json_str_validates_and_parses_lazily() {
+        let lazy = LazyJson::from_json_str(r#"{"pools":[{"rolls":1}]}"#).unwrap();
+        assert!(lazy.value.get().is_none());
+        assert_eq!(lazy.get()["pools"][0]["rolls"], Value::from(1));
+        assert!(LazyJson::from_json_str("{not valid json").is_err());
+        let deep = format!(r#"{{"pools":{}{}}}"#, "[".repeat(130), "]".repeat(130));
+        assert!(LazyJson::from_json_str(&deep).is_err());
+        assert!(LazyJson::from_json_str(r#"{"pools":[],"name":"\ud800"}"#).is_err());
     }
 }

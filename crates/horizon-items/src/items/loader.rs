@@ -106,56 +106,46 @@ impl Items {
         kept: Option<&crate::enchant::Enchantments>,
     ) -> Result<Self> {
         let mut block_for_item: HashMap<&str, BlockStateId> = HashMap::new();
-        for (i, s) in facts.states.iter().enumerate() {
-            let default = registry.default_state(&s.name);
-            if default == Some(BlockStateId(i as u32)) && &*s.item != "minecraft:air" {
+        let mut block_items = HashMap::new();
+        // A block's states are contiguous. Keep the last state's item for the
+        // reverse map, but only the default state's item for placement.
+        let mut default = None;
+        let mut states = facts.states.iter().enumerate().peekable();
+        let mut previous = None;
+        while let Some((i, state)) = states.next() {
+            if previous != Some(&state.name) {
+                default = registry.default_state(&state.name);
+                previous = Some(&state.name);
+            }
+            if default == Some(BlockStateId(i as u32)) && &*state.item != "minecraft:air" {
                 block_for_item
-                    .entry(&s.item)
+                    .entry(&state.item)
                     .or_insert(BlockStateId(i as u32));
+            }
+            if states
+                .peek()
+                .is_none_or(|(_, next)| next.name != state.name)
+            {
+                block_items.insert(state.name.to_string(), state.item.to_string());
             }
         }
         // Block.asItem is not an inverse of BlockItem.getBlock: several items
         // may place the same block. Read their normal compiled bindings too.
-        #[derive(Default, serde::Deserialize)]
-        struct Bindings {
-            #[serde(default)]
-            items: HashMap<String, Binding>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Binding {
-            #[serde(default)]
-            class: Vec<String>,
-            #[serde(default)]
-            fields: Fields,
-        }
-        #[derive(Default, serde::Deserialize)]
-        struct Fields {
-            block: Option<String>,
-        }
-        let bindings = match fs::read(root.join("block-behaviours.json")) {
-            Ok(bytes) => serde_json::from_slice::<Bindings>(&bytes)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Bindings::default(),
-            Err(error) => return Err(error.into()),
-        };
-        for (item, binding) in &bindings.items {
-            if binding.class.iter().any(|name| name == "BlockItem")
-                && let Some(state) = binding
-                    .fields
-                    .block
-                    .as_deref()
-                    .and_then(|block| registry.default_state(block))
-            {
+        let (bindings, present) = crate::flowers::load_item_block_bindings(root)?;
+        for (item, block) in &bindings {
+            if let Some(state) = registry.default_state(block) {
                 block_for_item.entry(item).or_insert(state);
             }
         }
-        let mut items = Self::load_with(root, &block_for_item, overlay, defaults, kept)?;
-        items.block_items = Arc::new(
-            facts
-                .states
-                .iter()
-                .map(|state| (state.name.to_string(), state.item.to_string()))
-                .collect(),
-        );
+        let mut items = Self::load_bound(
+            root,
+            &block_for_item,
+            overlay,
+            defaults,
+            kept,
+            present.then_some(&bindings),
+        )?;
+        items.block_items = Arc::new(block_items);
         let path = root.join(MOD_ITEM_BLOCKS);
         match fs::read(&path) {
             Ok(bytes) => {
@@ -210,6 +200,17 @@ impl Items {
         overlay: &PackOverlay,
         defaults: &ItemDefaults,
         kept: Option<&crate::enchant::Enchantments>,
+    ) -> Result<Self> {
+        Self::load_bound(root, block_for_item, overlay, defaults, kept, None)
+    }
+
+    fn load_bound(
+        root: &Path,
+        block_for_item: &HashMap<&str, BlockStateId>,
+        overlay: &PackOverlay,
+        defaults: &ItemDefaults,
+        kept: Option<&crate::enchant::Enchantments>,
+        bindings: Option<&HashMap<String, String>>,
     ) -> Result<Self> {
         let entity_tag_order = load_tag_lists(root, "entity_type", overlay)?;
         let entity_tags = tag_sets(&entity_tag_order);
@@ -479,7 +480,9 @@ impl Items {
         let enchantments = Arc::new(crate::enchant::Enchantments::load_with_kept(
             root, overlay, defaults, kept,
         )?);
-        let stew_holders = Arc::new(crate::flowers::SuspiciousStewHolders::load(root)?);
+        let stew_holders = Arc::new(crate::flowers::SuspiciousStewHolders::load_with_bindings(
+            root, bindings,
+        )?);
         let mut table = Self {
             items: Arc::new(items),
             block_items: Default::default(),

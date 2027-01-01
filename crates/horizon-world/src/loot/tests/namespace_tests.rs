@@ -47,6 +47,10 @@ fn conditional_loot_selection_and_cache_follow_the_owning_inventory() {
     .unwrap();
     let conditional = br#"{"neoforge:conditions":[{"type":"neoforge:mod_loaded","modid":"package_id"}],"pools":[]}"#.to_vec();
     fs::write(root.join("data/demo/loot_table/base.json"), &conditional).unwrap();
+    fs::write(
+        root.join("data/demo/loot_table/escaped.json"),
+        br#"{"neoforge:conditio\u006es":[{"type":"neoforge:mod_loaded","modid":"package_id"}],"pools":[]}"#,
+    ).unwrap();
     let files = vec![
         ("loot_table/demo:replaced".into(), vec![br#"{"pools":[]}"#.to_vec(), conditional]),
         ("loot_table/demo:unknown".into(), vec![br#"{"neoforge:conditions":[{"type":"unsupported"}],"pools":[]}"#.to_vec()]),
@@ -68,10 +72,12 @@ fn conditional_loot_selection_and_cache_follow_the_owning_inventory() {
     };
     let absent = shared_tables(&root, &off).unwrap();
     assert!(!absent.contains_key("demo:base"));
+    assert!(!absent.contains_key("demo:escaped"));
     assert!(!absent.contains_key("demo:replaced")); // No lower-pack fallback.
     let present = shared_tables(&root, &on).unwrap();
     assert!(!Arc::ptr_eq(&absent, &present));
     assert!(present.contains_key("demo:base"));
+    assert!(present.contains_key("demo:escaped"));
     assert!(present.contains_key("demo:replaced"));
     assert!(!present.contains_key("demo:unknown"));
     assert!(Arc::ptr_eq(&absent, &shared_tables(&root, &off).unwrap()));
