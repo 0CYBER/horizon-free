@@ -173,6 +173,8 @@ pub(super) struct Mods {
     report: Option<String>,
     updates: HashMap<(SourceId, String), installed::Offer>,
     update_check: u64,
+    /// When the last check was asked for.
+    update_checked: Instant,
     /// Clear stale offers now, then start one check on the next tick.
     update_pending: bool,
     /// Generation of the latest background installed-list reload: results
@@ -334,8 +336,21 @@ impl Mods {
 
     pub(super) fn request_update_check(&mut self) {
         self.updates.clear();
+        self.recheck_updates();
+    }
+
+    /// Looks again on the next tick. The offers shown stay until the new ones arrive.
+    fn recheck_updates(&mut self) {
         self.update_check += 1;
+        self.update_checked = Instant::now();
         self.update_pending = true;
+    }
+
+    /// A launcher left open offers what the registry got since, as often as it reads its list.
+    fn recheck_stale_updates(&mut self) {
+        if self.java.is_none() && self.update_checked.elapsed() >= horizon::FRESH {
+            self.recheck_updates();
+        }
     }
 
     pub(super) fn home(&self) -> PathBuf {
@@ -424,6 +439,7 @@ impl Mods {
             dep_statuses: Default::default(),
             updates: HashMap::new(),
             update_check: 0,
+            update_checked: Instant::now(),
             update_pending: false,
             reload_gen: 0,
             reload_pending: false,

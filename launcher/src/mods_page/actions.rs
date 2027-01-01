@@ -170,6 +170,8 @@ impl Launcher {
                 Event::AutoUpdated(lines) => {
                     if !lines.is_empty() {
                         done = true;
+                        // What the lines name may be newer than the last check.
+                        m.recheck_updates();
                         m.report = Some(lines.join("\n"));
                         m.message = m.report.clone().map(Ok);
                         m.reload_pending = true;
@@ -610,6 +612,7 @@ impl Launcher {
             self.mods_taken_down();
             self.mods.loaded = true;
         }
+        self.mods.recheck_stale_updates();
     }
 
     /// Opens a project's page from Home's installed list; Back returns to Home's Installed mods tab.
