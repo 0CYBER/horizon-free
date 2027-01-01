@@ -319,8 +319,10 @@ impl Game<'_> {
         f: impl FnOnce(&mut Self) -> T,
     ) -> Option<T> {
         let conn = match t {
-            Target::Player => return Some(f(self)),
-            Target::Guest(conn) if self.lan_acting == Some(conn) => return Some(f(self)),
+            Target::Player => return self.in_acting_player_level(f),
+            Target::Guest(conn) if self.lan_acting == Some(conn) => {
+                return self.in_acting_player_level(f);
+            }
             Target::Guest(conn) => conn,
             _ => return None,
         };

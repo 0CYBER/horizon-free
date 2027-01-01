@@ -1,5 +1,7 @@
 use super::*;
 
+struct CommandGuestGone;
+
 impl Game<'_> {
     /// Commands.performCommand for a guest, with the message arguments it
     /// signed (none after an unsigned command packet). The packet's command has no chat slash, and
@@ -218,27 +220,34 @@ impl Game<'_> {
         } else {
             self.enter_guest_in_dimension(c.conn, outer)?
         };
-        let (mut ok, mut lines, scattered, routed) = self.in_entered_turn(swap, |game| {
-            game.chat_capture = Some(Vec::new());
-            game.regions.routed_away = false;
-            let level = std::mem::replace(&mut game.ui.registries.permission, c.permission);
-            game.regions.deferrable =
-                !c.quiet && crate::game::region_tasks::is_teleport_command(&c.command);
-            let ok = if game.perform_native_command(c.conn, c.permission, &c.command) {
-                true
-            } else if c.quiet {
-                game.run_command_quietly(&c.command)
-            } else {
-                game.run_command(&c.command)
-            };
-            game.ui.registries.permission = level;
-            game.regions.deferrable = false;
-            let lines = game.chat_capture.take().unwrap_or_default();
-            // What the command sent to other regions (region_scatter.rs): their answers come in a tick or two.
-            let scattered = game.take_scattered();
-            let routed = std::mem::take(&mut game.regions.routed_away);
-            (ok, lines, scattered, routed)
-        });
+        let resumable = self.is_dedicated_server()
+            && !c.integrated
+            && self.regions.link.is_none()
+            && !self.regions.worker
+            && self.lan_guest_swaps.len() == 1
+            && self.command_guest_turn.is_none();
+        let (mut ok, mut lines, scattered, routed) =
+            self.in_command_guest_turn(swap, outer, c.conn, resumable, |game| {
+                game.chat_capture = Some(Vec::new());
+                game.regions.routed_away = false;
+                let level = std::mem::replace(&mut game.ui.registries.permission, c.permission);
+                game.regions.deferrable =
+                    !c.quiet && crate::game::region_tasks::is_teleport_command(&c.command);
+                let ok = if game.perform_native_command(c.conn, c.permission, &c.command) {
+                    true
+                } else if c.quiet {
+                    game.run_command_quietly(&c.command)
+                } else {
+                    game.run_command(&c.command)
+                };
+                game.ui.registries.permission = level;
+                game.regions.deferrable = false;
+                let lines = game.chat_capture.take().unwrap_or_default();
+                // What the command sent to other regions (region_scatter.rs): their answers come in a tick or two.
+                let scattered = game.take_scattered();
+                let routed = std::mem::take(&mut game.regions.routed_away);
+                (ok, lines, scattered, routed)
+            })?;
         // The command asked another region something: it is held, and run again from the start once the answer
         // is in. What its failed run said is not told.
         if std::mem::take(&mut self.regions.command_deferred) {
@@ -306,6 +315,202 @@ impl Game<'_> {
         // The other operators hear of it; never the player whose command it was.
         self.send_admin_feedback(Some(c.conn));
         Some((ok, lines))
+    }
+
+    /// Keep a dedicated command's top-level loan accessible to a function line that
+    /// transfers its player. All other player turns retain their ordinary boundary.
+    fn in_command_guest_turn<R>(
+        &mut self,
+        swap: GuestSwap,
+        outer: Dim,
+        conn: u32,
+        resumable: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        if !resumable {
+            return Some(self.in_entered_turn(swap, f));
+        }
+        self.command_guest_turn = Some(Box::new(CommandGuestTurn {
+            swap,
+            outer,
+            conn,
+            renewed: false,
+        }));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        if let Some(turn) = self.command_guest_turn.take() {
+            if turn.renewed {
+                // Commit the body in its own new level. The surrounding
+                // in_guest_level guard restores the original outer level
+                // after the command's remaining feedback and death handling.
+                let level = self
+                    .lan
+                    .as_ref()
+                    .and_then(|host| host.hub.guest(conn))
+                    .map(|guest| Dim::from_name(guest.dimension));
+                if let Some(level) = level
+                    && level != self.dim
+                    && let Err(error) = self.enter_level(level)
+                {
+                    log::error!("could not restore command guest level: {error}");
+                }
+            }
+            self.leave_guest(turn.swap);
+        }
+        match result {
+            Ok(value) => Some(value),
+            Err(payload) => {
+                if payload.is::<CommandGuestGone>() {
+                    // The player's record may have been removed by a travel hook.
+                    // A suspended command may not leave its capture or routing active.
+                    self.chat_capture = None;
+                    self.regions.deferrable = false;
+                    self.regions.routed_away = false;
+                    None
+                } else {
+                    std::panic::resume_unwind(payload)
+                }
+            }
+        }
+    }
+
+    /// Finish new ordinary command transfers between function lines. The
+    /// command Source stays where it was created; only the authoritative
+    /// player records change. Region handoffs and other kinds of transfer
+    /// retain their existing boundary.
+    pub(in crate::game) fn finish_function_guest_travel(&mut self, before: usize) {
+        if !self.is_dedicated_server()
+            || self.regions.link.is_some()
+            || self.regions.worker
+            || before != 0
+            || self.level_teleports.is_empty()
+            || self
+                .level_teleports
+                .iter()
+                .any(|t| t.from.is_some() || t.vehicle.is_some() || t.hurt.is_some())
+        {
+            return;
+        }
+        let Some(turn) = self.command_guest_turn.as_ref() else {
+            // Console, scheduled and command-block functions have no borrowed
+            // player. Do not disturb a different kind of active player turn.
+            if self.lan_guest_swaps.is_empty() {
+                self.with_function_travel_frame(|game| game.drain_function_transfers());
+            }
+            return;
+        };
+        let conn = turn.conn;
+        if self.lan_acting != Some(conn) || self.lan_guest_swaps.len() != 1 {
+            return;
+        }
+        let Some(source) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .map(|guest| Dim::from_name(guest.dimension))
+        else {
+            return;
+        };
+        let place = self.dim;
+        if let Err(error) = self.enter_level(source) {
+            log::error!(
+                "could not open command guest {conn}'s source level {}: {error}",
+                source.id()
+            );
+            return;
+        }
+        let turn = self
+            .command_guest_turn
+            .take()
+            .expect("the command loan is active");
+        let permission = self.ui.registries.permission;
+        let outer = turn.outer;
+        let swap = self.with_function_travel_frame(|game| {
+            game.leave_guest(turn.swap);
+            game.drain_function_transfers();
+            let destination = game
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(conn))
+                .map(|guest| Dim::from_name(guest.dimension))?;
+            if let Err(error) = game.enter_level(destination) {
+                log::error!(
+                    "could not reopen command guest {conn}'s level {}: {error}",
+                    destination.id()
+                );
+                return None;
+            }
+            let index = game.guest_index(conn)?;
+            match game.enter_guest_at(index, conn, outer) {
+                Ok(swap) => Some(swap),
+                Err(reason) => {
+                    log::error!("could not renew command guest {conn}'s turn: {reason:?}");
+                    None
+                }
+            }
+        });
+        if let Some(swap) = swap {
+            self.command_guest_turn = Some(Box::new(CommandGuestTurn {
+                swap,
+                outer,
+                conn,
+                renewed: true,
+            }));
+            self.ui.registries.permission = permission;
+            match self.enter_level(place) {
+                Ok(()) => return,
+                Err(error) => log::error!(
+                    "could not restore command guest {conn}'s function level {}: {error}",
+                    place.id()
+                ),
+            }
+        }
+        // Do not continue another player's function in the unborrowed server.
+        std::panic::resume_unwind(Box::new(CommandGuestGone));
+    }
+
+    /// Travel hooks have their own command context, not the suspended function's.
+    fn with_function_travel_frame<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let command = self.command_source.take();
+        let eyes = self.command_source_eyes.take();
+        let capture = self.chat_capture.take();
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.with_command_frame(f)));
+        self.command_source = command;
+        self.command_source_eyes = eyes;
+        self.chat_capture = capture;
+        result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    }
+
+    /// The ordinary travel path expects the leaving player's level in place.
+    /// A function can target several players in different levels. Preserve
+    /// their queued order and keep any follow-up travel for the usual drain.
+    fn drain_function_transfers(&mut self) {
+        let pending = std::mem::take(&mut self.level_teleports);
+        let place = self.dim;
+        let mut deferred = Vec::new();
+        for travel in pending {
+            let dimension = self
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(travel.conn))
+                .map(|guest| guest.dimension);
+            let Some(dimension) = dimension else {
+                deferred.push(travel);
+                continue;
+            };
+            let source = Dim::from_name(dimension);
+            if source.id() != dimension.as_str() || self.enter_level(source).is_err() {
+                deferred.push(travel);
+                continue;
+            }
+            self.level_teleports.push(travel);
+            self.run_level_teleports();
+            deferred.append(&mut self.level_teleports);
+        }
+        self.level_teleports = deferred;
+        if let Err(error) = self.enter_level(place) {
+            log::error!("could not reopen function level: {error}");
+        }
     }
 
     /// Holds the lines of a command that also ran in other regions until they answer, then tells the player what
@@ -781,3 +986,43 @@ mod merge_tests {
 #[cfg(test)]
 #[path = "tests/kill_order_tests.rs"]
 mod kill_order_tests;
+
+#[cfg(test)]
+mod travel_frame_tests {
+    use super::*;
+    use crate::game::{commands::Target, native_entity_refs::tests::with_game};
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_nested_travel_command_keeps_the_suspended_mob_source() {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.build_registries();
+            assert!(game.as_console(|g| g.run_command(
+                "summon pig 2.5 122 2.5 {UUID:[I;31445,0,0,1],NoAI:1b,NoGravity:1b}"
+            )));
+            let id = *game
+                .persist
+                .uuids
+                .iter()
+                .find(|(_, words)| **words == [31445, 0, 0, 1])
+                .unwrap()
+                .0;
+            let target = Target::Mob(id);
+            let held = game.hold_sources();
+            // A travel hook runs its own command, moving the entity that the
+            // suspended function's source refers to. The old body is retained
+            // even after that independent execute chain releases its sources.
+            game.with_function_travel_frame(|g| {
+                assert!(g.as_console(|g| g.run_command(
+                    "execute as @e[type=pig,limit=1] run execute in minecraft:the_nether run tp @s 11.5 122 11.5"
+                )));
+            });
+            assert_eq!(game.target_level(target), Dim::Overworld);
+            assert_eq!(game.target_position(target), Some([2.5, 122.0, 2.5]));
+            assert!(game.left_entity(target).is_some());
+            game.release_sources(held);
+            assert!(game.left_entity(target).is_none());
+        });
+    }
+}

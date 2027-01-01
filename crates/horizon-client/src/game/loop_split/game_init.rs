@@ -814,6 +814,7 @@ impl<'a> Game<'a> {
             lan_building_boxes: Default::default(),
             save_after_guest_turn: Vec::new(),
             lan_guest_swaps: Vec::new(),
+            command_guest_turn: None,
             provenance_gone: Vec::new(),
             provenance_finished_guests: Vec::new(),
             lan_outer_ridings: Vec::new(),

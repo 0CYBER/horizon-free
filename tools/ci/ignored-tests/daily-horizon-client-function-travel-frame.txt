@@ -1,0 +1,2 @@
+# Suspended function sources survive synchronous nested travel commands.
+horizon-client game::lan_actions::commands::travel_frame_tests::a_nested_travel_command_keeps_the_suspended_mob_source lib daily resources

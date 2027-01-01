@@ -2591,6 +2591,9 @@ struct Game<'a> {
     save_after_guest_turn: Vec<commands::DeferredSaveAll>,
     /// Guests whose records are displaced by nested player swaps, outer first.
     lan_guest_swaps: Vec<u32>,
+    /// The outer dedicated command loan, which a synchronous function transfer may return
+    /// and reborrow without discarding the command's immutable source.
+    command_guest_turn: Option<Box<lan_actions::CommandGuestTurn>>,
     provenance_gone: Vec<lan_actions::Gone>,
     provenance_finished_guests: Vec<u32>,
     /// Outer vehicle(s) displaced by nested guest turns, outer first.

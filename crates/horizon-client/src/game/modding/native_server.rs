@@ -336,8 +336,7 @@ impl Game<'_> {
             {
                 return false;
             }
-            f(self);
-            return true;
+            return self.in_acting_player_level(f).is_some();
         };
         self.as_guest_in_own_level(conn, f).is_some()
     }
@@ -385,8 +384,7 @@ impl Game<'_> {
             {
                 return false;
             }
-            f(self);
-            return true;
+            return self.in_acting_player_level(f).is_some();
         }
         false
     }

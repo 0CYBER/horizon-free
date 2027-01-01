@@ -562,6 +562,10 @@ impl Game<'_> {
     /// Standalone commands can run synchronously from a mod hook in another command.
     pub(in crate::game) fn with_command_frame<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         let outer = std::mem::take(&mut self.exec);
+        // Results and stores belong to this invocation, but left_entities is
+        // shared. Keep the enclosing source holds alive through a nested
+        // command, including one run by a function's travel callback.
+        self.exec.source_frames = outer.source_frames;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(self)));
         self.exec = outer;
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))

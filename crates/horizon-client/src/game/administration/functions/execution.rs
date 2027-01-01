@@ -180,7 +180,9 @@ impl Game<'_> {
                     }
                 },
             };
+            let pending = self.level_teleports.len();
             let _ = self.execute_line(line, inner);
+            self.finish_function_guest_travel(pending);
             if self.exec.returned.is_some() {
                 break;
             }
