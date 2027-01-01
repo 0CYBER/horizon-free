@@ -7654,6 +7654,10 @@ fn a_servers_player_gets_its_skin_with_chat_open_or_the_hud_hidden() {
         remote.logged_in = true;
         remote.level_players.insert(66, 0x1234);
         let skin = |game: &Game<'_>| game.mobs.iter().find(|m| m.id == 66).unwrap().skin.clone();
+        // Maps hold every map slot, so none is lent to the skins: the one slot below is all.
+        for i in 1..=horizon_client::hud::MAP_SLOTS as i32 {
+            game.maps.slots.claim(-i).unwrap();
+        }
 
         for (screen, hide_gui) in [
             (Screen::Chat, false),

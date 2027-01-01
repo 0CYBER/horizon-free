@@ -79,8 +79,13 @@ fn a_mods_entity_type_puts_its_chain_on_while_spectated() {
             assert_eq!(game.spectated_post_effect, None);
             game.check_entity_post_effect(true);
             assert_eq!(game.spectated_post_effect, Some("example:cow_vision"));
-            // The entity leaving returns the view to the player, with no chain.
+            // `ClientLevel.removeEntity` does not move the camera: the view and its chain stay
+            // until the server puts the camera back on the player.
             game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![31] }))
+                .unwrap();
+            assert_eq!(game.spectated_post_effect, Some("example:cow_vision"));
+            let camera_id = game.remote.as_ref().unwrap().entity_id;
+            game.handle_packet(C::SetCamera(play::SetCamera { camera_id }))
                 .unwrap();
             assert_eq!(game.spectated_post_effect, None);
 

@@ -14,7 +14,7 @@ horizon-client game::commands::world_cmds::particle_command_tests::particle_opti
 horizon-client game::commands::world_cmds::particle_command_tests::the_success_line_names_the_registry_key lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::a_landing_orb_runs_the_blocks_fall_on lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::an_anvils_wear_leaves_the_level_random_alone lib daily resources
-horizon-client game::creatures::loaded_arrow_shot_tests::an_item_dropping_through_water_onto_honey_slides_before_it_splashes lib daily resources
+horizon-client game::creatures::loaded_arrow_shot_tests::an_item_dropping_onto_honey_slides_but_through_water_only_splashes lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::primed_tnt_landing_runs_the_blocks_fall_on lib daily resources
 horizon-client game::dedicated::management::tests::a_management_distance_change_moves_the_servers_tickets_too lib daily resources
 horizon-client game::entity_culling::ray_only_tests::what_the_camera_drops_within_reach_goes_to_the_layer_and_nothing_else_changes lib daily resources

@@ -318,6 +318,9 @@ pub(in crate::game) mod client_screen_tests {
     fn opening_the_inventory_is_local_and_needs_no_screen() {
         with_client_game(|game| {
             let mut reader = logged_in(game);
+            assert!(!game.open_inventory(), "the loading screen takes the key");
+            assert_eq!(game.screen, Screen::Playing);
+            game.remote.as_mut().unwrap().level_load.finish();
             assert!(game.open_inventory());
             assert_eq!(game.screen, Screen::Inventory);
             assert!(

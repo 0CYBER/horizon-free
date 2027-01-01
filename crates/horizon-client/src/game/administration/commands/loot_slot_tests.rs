@@ -143,7 +143,6 @@ fn item_modify_limits_and_damages_by_number_providers() {
             ("stone 10", limit(&format!("{{max:{zero}}}")), (0, 0)),
             ("stone 10", limit(&format!("{{max:{stored}}}")), (10, 0)),
             ("iron_sword", damage("0.5"), (1, 125)),
-            ("iron_sword", damage("{min:0.5,max:0.5}"), (1, 125)),
             ("iron_sword", damage(half), (1, 125)),
             (
                 "iron_sword",
@@ -170,6 +169,14 @@ fn item_modify_limits_and_damages_by_number_providers() {
                 .map(|s| (s.count, s.damage));
             assert_eq!(found.unwrap_or_default(), expected, "{modifier}");
         }
+        // `ContextFloatProviders.DIRECT_CODEC`: a number or a provider with its `type`.
+        assert!(
+            game.run_command("item replace block 4 200 4 container.0 with minecraft:iron_sword")
+        );
+        let untyped = damage("{min:0.5,max:0.5}");
+        assert!(!game.run_command(&format!("item modify block 4 200 4 container.0 {untyped}")));
+        let kept = game.slot_get(&Slot::Block([4, 200, 4], 0)).unwrap();
+        assert_eq!((kept.count, kept.damage), (1, 0));
     });
 }
 

@@ -295,21 +295,23 @@ fn every_walk_family_of_the_entity_lists_fires_its_case() {
                 "the walk visits exactly the census cases' families"
             );
             log.lock().unwrap().clear();
-            // One round of every family's tick, the ordered pass covering
-            // items, orbs, TNT and falling blocks in join order.
-            let _ = game.tick_creatures();
-            game.tick_boats();
-            game.tick_carts();
-            game.tick_rockets();
-            let _ = game.tick_armor_stands();
-            let _ = game.tick_projectiles();
-            game.tick_tridents();
+            // One round of every family's tick in `tick_world`'s order: a boat
+            // or cart ticks the earlier mobs in its reach ahead of itself, and
+            // the mobs' own pass, which comes after, leaves those out. The
+            // ordered pass covers items, orbs, TNT and falling blocks.
             game.tickets.update(None);
             // Existing residents whose spawn packets were already announced
             // (as the ordered tick's own test sets it): the round's TNT and
             // falling blocks go in the first pass.
             game.ordered.announced = horizon_client::join_seq::JoinSeq::MAX;
             game.begin_ordered_ticks();
+            let _ = game.tick_armor_stands();
+            game.tick_boats();
+            game.tick_carts();
+            game.tick_tridents();
+            game.tick_rockets();
+            let _ = game.tick_creatures();
+            let _ = game.tick_projectiles();
             game.run_ordered_ticks(horizon_client::join_seq::JoinSeq::MAX, false)
                 .unwrap();
             game.tick_general().unwrap();
