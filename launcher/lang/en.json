@@ -319,6 +319,7 @@
   "Copied build log.": "Copied build log.",
   "Copied the picture": "Copied the picture",
   "Copied to the clipboard.": "Copied to the clipboard.",
+  "Could not copy the picture. Linux needs wl-clipboard (Wayland) or xclip (X11) for this.": "Could not copy the picture. Linux needs wl-clipboard (Wayland) or xclip (X11) for this.",
   "Copied to {name}.": "Copied to {name}.",
   "Copied {count} lines": "Copied {count} lines",
   "Copied {text}": "Copied {text}",

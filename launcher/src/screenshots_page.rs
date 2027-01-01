@@ -4,7 +4,7 @@
 //! shown size (`picture_cache`), never decoded whole.
 use super::*;
 use crate::picture_cache::Look;
-use gpui::{ClipboardItem, Image, ImageFormat};
+use gpui::{Image, ImageFormat};
 use horizon_launcher::screenshots::{self, Shot};
 use std::path::PathBuf;
 
@@ -82,19 +82,37 @@ impl Launcher {
             Some(x) if x.eq_ignore_ascii_case("png") => ImageFormat::Png,
             _ => ImageFormat::Jpeg,
         };
-        self.screenshots.note = Some(match std::fs::read(&shot.path) {
-            Ok(bytes) => {
-                copy_to_clipboard(
-                    cx,
-                    ClipboardItem::new_image(&Image::from_bytes(format, bytes)),
-                );
-                Ok(tr("Copied to the clipboard.").into())
+        let bytes = match std::fs::read(&shot.path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.screenshots.note = Some(Err(trf(
+                    "Could not read {name}: {error}",
+                    &[("name", &shot.name), ("error", &e.to_string())],
+                )));
+                return;
             }
-            Err(e) => Err(trf(
-                "Could not read {name}: {error}",
-                &[("name", &shot.name), ("error", &e.to_string())],
-            )),
-        });
+        };
+        self.screenshots.note = None;
+        let copied = copy_picture(cx, Image::from_bytes(format, bytes));
+        let path = shot.path.clone();
+        cx.spawn(async move |this, cx| {
+            let note = if copied.await {
+                glass_toast::say(tr("Copied the picture"));
+                Ok(tr("Copied to the clipboard.").into())
+            } else {
+                Err(tr("Could not copy the picture. Linux needs wl-clipboard (Wayland) or xclip (X11) for this.").into())
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Another picture may have been opened meanwhile.
+                let shots = &this.screenshots;
+                let open = shots.viewing.and_then(|i| shots.list.get(i));
+                if open.is_some_and(|shot| shot.path == path) {
+                    this.screenshots.note = Some(note);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn delete_screenshot(&mut self, shot: &Shot) {

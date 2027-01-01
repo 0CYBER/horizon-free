@@ -265,6 +265,7 @@
   "Copied build log.": "已复制构建日志。",
   "Copied the picture": "已复制图片",
   "Copied to the clipboard.": "已复制到剪贴板。",
+  "Could not copy the picture. Linux needs wl-clipboard (Wayland) or xclip (X11) for this.": "无法复制图片。在 Linux 上需要 wl-clipboard（Wayland）或 xclip（X11）。",
   "Copied to {name}.": "已复制到 {name}。",
   "Copied {count} lines": "已复制 {count} 行",
   "Copied {text}": "已复制：{text}",

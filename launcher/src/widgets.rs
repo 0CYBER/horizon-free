@@ -442,11 +442,27 @@ pub(crate) fn copy_to_clipboard_quietly(cx: &mut App, item: gpui::ClipboardItem)
 /// Copies to the clipboard, or into `HORIZON_LAUNCHER_CLIPBOARD` when a test run sets it
 /// (`horizon_launcher::desktop_seams`).
 pub(crate) fn copy_to_clipboard(cx: &mut App, item: gpui::ClipboardItem) {
-    match item.text() {
-        Some(text) => glass_toast::say(copied_message(&text)),
-        None => glass_toast::say(tr("Copied the picture")),
+    if let Some(text) = item.text() {
+        glass_toast::say(copied_message(&text));
     }
     copy_to_clipboard_quietly(cx, item);
+}
+
+/// Copies a picture, without a toast. Whether it was copied: on Linux GPUI offers text only, so
+/// the desktop's own tool has to take the picture, and without one the clipboard stays as it was.
+pub(crate) fn copy_picture(cx: &mut App, image: gpui::Image) -> gpui::Task<bool> {
+    #[cfg(target_os = "linux")]
+    if horizon_launcher::desktop_seams::clipboard_file().is_none() {
+        // Its own thread: `wl-copy` can wait until the desktop gives it the focus.
+        let (done, taken) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let mime = Some(image.format.mime_type());
+            let _ = done.send_blocking(give_to_desktop(&image.bytes, mime));
+        });
+        return cx.spawn(async move |_| taken.recv().await.unwrap_or(false));
+    }
+    copy_to_clipboard_quietly(cx, gpui::ClipboardItem::new_image(&image));
+    gpui::Task::ready(true)
 }
 
 /// GPUI's Windows clipboard only writes custom registered formats (`"PNG"`, `"JFIF"`), omitting
@@ -534,44 +550,72 @@ fn sync_windows_clipboard_image(bytes: &[u8], format: gpui::ImageFormat) {
     }
 }
 
-/// GPUI's Wayland clipboard sends the last key press's serial, which a compositor ignores
-/// after a mouse click: hand the text to the desktop's own tool too, the first one present
-/// for this session (`wl-copy` on Wayland, `xclip` or `xsel` on X11).
+/// A Wayland compositor can ignore GPUI's copy: hand the text to the desktop's own tool too.
 #[cfg(target_os = "linux")]
-pub(crate) fn sync_system_clipboard(text: String) {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    const TOOLS: [(&str, &str, &[&str]); 3] = [
-        ("WAYLAND_DISPLAY", "wl-copy", &[]),
-        ("DISPLAY", "xclip", &["-selection", "clipboard"]),
-        ("DISPLAY", "xsel", &["--clipboard", "--input"]),
-    ];
+fn sync_system_clipboard(text: String) {
     if text.is_empty() {
         return;
     }
     // Off the UI thread: a tool can take its time.
-    std::thread::spawn(move || {
-        for (session, tool, args) in TOOLS {
-            if std::env::var_os(session).is_none() {
-                continue;
-            }
-            let Ok(mut child) = Command::new(tool)
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            else {
-                continue;
-            };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            if child.wait().is_ok_and(|status| status.success()) {
-                return;
-            }
+    std::thread::spawn(move || give_to_desktop(text.as_bytes(), None));
+}
+
+/// [`offer_to_clipboard_tool`] with this session and its installed tools.
+#[cfg(target_os = "linux")]
+fn give_to_desktop(bytes: &[u8], mime: Option<&str>) -> bool {
+    offer_to_clipboard_tool(
+        bytes,
+        mime,
+        |variable| std::env::var_os(variable).is_some(),
+        |tool| std::process::Command::new(tool),
+    )
+}
+
+/// Gives `bytes` to the first clipboard tool that works in this session: `wl-copy` on Wayland,
+/// `xclip` or `xsel` on X11. Whether one took them. `mime` is a picture's type, None for text;
+/// `xsel` cannot name a type, so it only gets text.
+#[cfg(target_os = "linux")]
+fn offer_to_clipboard_tool(
+    bytes: &[u8],
+    mime: Option<&str>,
+    session: impl Fn(&str) -> bool,
+    command: impl Fn(&str) -> std::process::Command,
+) -> bool {
+    use std::io::Write;
+    use std::process::Stdio;
+    // The session's variable, the tool, its arguments and its option for the type.
+    const TOOLS: [(&str, &str, &[&str], Option<&str>); 3] = [
+        ("WAYLAND_DISPLAY", "wl-copy", &[], Some("--type")),
+        ("DISPLAY", "xclip", &["-selection", "clipboard"], Some("-t")),
+        ("DISPLAY", "xsel", &["--clipboard", "--input"], None),
+    ];
+    TOOLS.iter().any(|&(variable, tool, args, type_option)| {
+        if !session(variable) {
+            return false;
         }
-    });
+        let mut command = command(tool);
+        command.args(args);
+        if let Some(mime) = mime {
+            let Some(option) = type_option else {
+                return false;
+            };
+            command.args([option, mime]);
+        }
+        let Ok(mut child) = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        // Closing the pipe tells the tool that the copy is complete.
+        let whole = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin| stdin.write_all(bytes).is_ok());
+        child.wait().is_ok_and(|status| status.success()) && whole
+    })
 }
 
 /// An on/off switch: a square knob sliding in a sunk track that turns violet when on.
@@ -1214,6 +1258,132 @@ mod tests {
     fn a_notices_copy_button_id_follows_its_text() {
         assert_eq!(notice_copy_id("boom"), notice_copy_id("boom"));
         assert_ne!(notice_copy_id("boom"), notice_copy_id("other boom"));
+    }
+
+    /// What a stand-in does with the copy: takes it, reads it but fails, or reads none of it.
+    #[cfg(target_os = "linux")]
+    const TAKES: &str = "cat > \"$0.bytes\"";
+    #[cfg(target_os = "linux")]
+    const FAILS: &str = "cat > \"$0.bytes\"; exit 1";
+    #[cfg(target_os = "linux")]
+    const READS_NOTHING: &str = ": > \"$0.bytes\"";
+
+    /// Runs `offer_to_clipboard_tool` with only `tools` installed and returns whether one took
+    /// the copy, with what each tool was given: its arguments, then the bytes. The stubs run
+    /// through `sh`, because starting a file written a moment ago can fail while tests run at once.
+    #[cfg(target_os = "linux")]
+    fn offer_to_stubs(
+        bytes: &[u8],
+        mime: Option<&str>,
+        session: &[&str],
+        tools: &[(&str, &str)],
+    ) -> (bool, Vec<(String, String, Vec<u8>)>) {
+        let folder = tempfile::tempdir().unwrap();
+        for (tool, does) in tools {
+            let script = format!("printf '%s' \"$*\" > \"$0.args\"\n{does}\n");
+            std::fs::write(folder.path().join(tool), script).unwrap();
+        }
+        let taken = offer_to_clipboard_tool(
+            bytes,
+            mime,
+            |name| session.contains(&name),
+            |tool| {
+                let stub = folder.path().join(tool);
+                if !stub.exists() {
+                    return std::process::Command::new(stub);
+                }
+                let mut sh = std::process::Command::new("sh");
+                sh.arg(stub);
+                sh
+            },
+        );
+        let mut given = Vec::new();
+        for (tool, _) in tools {
+            let stub = folder.path().join(tool);
+            if let Ok(args) = std::fs::read_to_string(stub.with_extension("args")) {
+                let bytes = std::fs::read(stub.with_extension("bytes")).unwrap();
+                given.push((tool.to_string(), args, bytes));
+            }
+        }
+        (taken, given)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copied_picture_reaches_the_clipboard_tool_unchanged_with_its_type() {
+        // Larger than a pipe holds, with every byte value: no text conversion may touch it.
+        let picture: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + i / 256) as u8).collect();
+        let offer = |mime, session: &[&str], tools: &[(&str, &str)]| {
+            offer_to_stubs(&picture, Some(mime), session, tools)
+        };
+        let gave = |tool: &str, args: &str| (tool.to_owned(), args.to_owned(), picture.clone());
+
+        assert_eq!(
+            offer("image/png", &["WAYLAND_DISPLAY"], &[("wl-copy", TAKES)]),
+            (true, vec![gave("wl-copy", "--type image/png")])
+        );
+        assert_eq!(
+            offer(
+                "image/jpeg",
+                &["DISPLAY"],
+                &[("xclip", TAKES), ("xsel", TAKES)]
+            ),
+            (
+                true,
+                vec![gave("xclip", "-selection clipboard -t image/jpeg")]
+            )
+        );
+        // A tool that fails is followed by the next one.
+        assert_eq!(
+            offer(
+                "image/png",
+                &["WAYLAND_DISPLAY", "DISPLAY"],
+                &[("wl-copy", FAILS), ("xclip", TAKES)]
+            ),
+            (
+                true,
+                vec![
+                    gave("wl-copy", "--type image/png"),
+                    gave("xclip", "-selection clipboard -t image/png")
+                ]
+            )
+        );
+        // So is one that stops reading early, even if it reports success.
+        let (taken, given) = offer(
+            "image/png",
+            &["WAYLAND_DISPLAY", "DISPLAY"],
+            &[("wl-copy", READS_NOTHING), ("xclip", TAKES)],
+        );
+        assert!(taken);
+        assert_eq!(
+            given.last(),
+            Some(&gave("xclip", "-selection clipboard -t image/png"))
+        );
+        // xsel would offer the picture as text, so it is not asked.
+        assert_eq!(
+            offer("image/png", &["DISPLAY"], &[("xsel", TAKES)]),
+            (false, Vec::new())
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copied_text_still_goes_to_the_first_clipboard_tool_without_a_type() {
+        let gave =
+            |tool: &str, args: &str| (tool.to_owned(), args.to_owned(), b"hi \xc3\xa9".to_vec());
+        assert_eq!(
+            offer_to_stubs(
+                "hi é".as_bytes(),
+                None,
+                &["WAYLAND_DISPLAY"],
+                &[("wl-copy", TAKES)]
+            ),
+            (true, vec![gave("wl-copy", "")])
+        );
+        assert_eq!(
+            offer_to_stubs("hi é".as_bytes(), None, &["DISPLAY"], &[("xsel", TAKES)]),
+            (true, vec![gave("xsel", "--clipboard --input")])
+        );
     }
 
     #[test]
