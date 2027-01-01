@@ -1,0 +1,1 @@
+horizon-client game::server_travel::tests::a_vehicle_in_a_portal_leaves_with_every_rider_once_their_teleport_ends lib daily resources

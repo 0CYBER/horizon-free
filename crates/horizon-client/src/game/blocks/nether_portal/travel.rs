@@ -99,7 +99,9 @@ impl Game<'_> {
                 if has_portal_state {
                     ids.push((
                         entity.id(),
-                        can_sweep && entity.can_use_portal(self),
+                        can_sweep
+                            && entity.can_use_portal(self)
+                            && !self.carries_guest_on_trip(entity.id()),
                         self.dimension_changing_delay(entity.id()),
                     ));
                 }
