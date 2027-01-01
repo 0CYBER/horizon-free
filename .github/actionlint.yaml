@@ -12,3 +12,28 @@ self-hosted-runner:
     - blacksmith-6vcpu-macos-15
     - blacksmith-32vcpu-windows-2025
     - blacksmith-12vcpu-macos-15
+
+paths:
+  # Blacksmith cache metadata is consumed by the runner service, not GitHub Actions.
+  .github/workflows/daily-tests.yml:
+    ignore:
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'
+  .github/workflows/parity-fuzz.yml:
+    ignore:
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'
+  .github/workflows/recordings.yml:
+    ignore:
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'
+  # The command workflows use the runner service's concurrency queue extension.
+  .github/workflows/claim-command.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/design.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/merge-command.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/triage-command.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
