@@ -514,7 +514,22 @@ impl SaveDir {
                 // `ChunkAccess.getBiome`: a cell above the level reads its highest block.
                 let y = (y * 4).clamp(floor, top);
                 if let Some(palette) = neighbours.get(&((x >> 2, z >> 2), y >> 4)) {
-                    return biome_at(palette, [x * 4, y, z * 4]);
+                    let found = biome_at(palette, [x * 4, y, z * 4]);
+                    // A chunk that a Horizon build of December 2026 upgraded can have the table's
+                    // first biome in its outermost cells, where the column goes on past the level.
+                    // It never got to the last height here, so a biome 0 there is the chunk's own.
+                    let further_in = if y < floor + 4 && layout.min_y() < floor {
+                        [floor + 2; 2]
+                    } else if y > top - 4 && layout.max_y() > top + 1 {
+                        [top - 3, top - 6]
+                    } else {
+                        return found;
+                    };
+                    if found != 0 || palette.strategy().entries() == 64 {
+                        return found;
+                    }
+                    let ids = further_in.map(|y| biome_at(palette, [x * 4, y, z * 4]));
+                    return ids.into_iter().find(|&id| id != 0).unwrap_or(0);
                 }
                 // At the edge of saved terrain extend the last available cell.
                 let x = x.wrapping_sub(pos.x.wrapping_mul(4)).clamp(0, 3);
