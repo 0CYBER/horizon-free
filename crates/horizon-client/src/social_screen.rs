@@ -115,8 +115,9 @@ fn list_end(h: f32) -> f32 {
 fn row_left(w: f32) -> f32 {
     ((w - ROW_WIDTH) / 2.0).floor()
 }
-/// `SocialInteractionsPlayerList.sortPlayerEntries`: the local player first, then names that
-/// start with a letter, a digit or `_`, then the rest, each by name ignoring case.
+/// `SocialInteractionsPlayerList`'s order: a server's NPCs (UUID version 2) last, then names that
+/// start with a letter, a digit or `_` before the rest, the players still online before those who
+/// left (`FriendsListOrder.DEFAULT_SORTING`), and each by name ignoring case.
 pub fn sort_entries(entries: &mut [Entry]) {
     entries.sort_by_key(|e| {
         let plain = e
@@ -124,7 +125,8 @@ pub fn sort_entries(entries: &mut [Entry]) {
             .chars()
             .next()
             .is_some_and(|c| c == '_' || c.is_ascii_alphanumeric());
-        (!e.local, !plain, e.name.to_lowercase())
+        let npc = (e.id >> 76) & 0xF == 2;
+        (!e.local, npc, !plain, e.removed, e.name.to_lowercase())
     });
 }
 /// The most the list scrolls: its rows less its height.
@@ -669,7 +671,17 @@ mod tests {
             removed: false,
             local,
         };
+        let npc = Entry {
+            id: 0x0000_0000_0000_2000_8000_0000_0000_0000,
+            ..entry("Aaron", false)
+        };
+        let left = Entry {
+            removed: true,
+            ..entry("Bob", false)
+        };
         let mut rows = vec![
+            npc,
+            left,
             entry("zed", false),
             entry("Alpha", false),
             entry("§odd", false),
@@ -678,7 +690,7 @@ mod tests {
         ];
         sort_entries(&mut rows);
         let names: Vec<_> = rows.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["me", "_x", "Alpha", "zed", "§odd"]);
+        assert_eq!(names, ["me", "_x", "Alpha", "zed", "Bob", "§odd", "Aaron"]);
     }
 
     /// `PlayerEntry.TOOLTIP_DELAY` (500 ms): the row buttons' tooltips wait
